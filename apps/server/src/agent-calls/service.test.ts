@@ -9,6 +9,11 @@ const CODEX: NativeBackendCatalogEntry = {
   profiles: [{ id: 'default', backendId: 'codex', name: 'Default', isDefault: true }, { id: 'work', backendId: 'codex', name: 'Work', isDefault: false }],
   capabilities: { consultPermission: 'read-only' } as NativeBackendCapabilities,
 };
+const DROID: NativeBackendCatalogEntry = {
+  backendId: 'droid', label: 'Droid', available: true, models: [],
+  profiles: [{ id: 'default', backendId: 'droid', name: 'Droid', isDefault: true }],
+  capabilities: {} as NativeBackendCapabilities,
+};
 const select = (id: string, category: string, currentValue: string, values: string[]) => ({ id, name: id, category, type: 'select' as const, currentValue, options: values.map(value => ({ value, name: value })) });
 const MODELS: ModelInfo[] = [{
   value: 'gpt-5.5', name: 'GPT-5.5',
@@ -45,14 +50,14 @@ function harness(members: AgentMember[] = []) {
         return store.acceptNativeRun(sessionId, commandId, text(body), { mode: 'default' });
       },
     },
-    agents: async () => [CODEX],
-    capabilities: async () => CODEX.capabilities,
-    catalog: async () => ({ ...CODEX, models: MODELS, defaultModel: 'gpt-5.5' }),
+    agents: async () => [CODEX, DROID],
+    capabilities: async backendId => backendId === CODEX.backendId ? CODEX.capabilities : DROID.capabilities,
+    catalog: async backendId => backendId === CODEX.backendId ? ({ ...CODEX, models: MODELS, defaultModel: 'gpt-5.5' }) : DROID,
     usage: async () => undefined,
     worktree: async () => { throw new AppError('NO_WORKTREE', 'not in this test'); },
     cancel: (_sessionId, runId) => { store.updateRun(runId, { state: 'cancelled' }); },
     notify: () => {},
-    label: backendId => backendId === 'codex' ? 'Codex' : backendId,
+    label: backendId => backendId === 'codex' ? 'Codex' : backendId === 'droid' ? 'Droid' : backendId,
   });
   /** A conversation of the owner's whose first message mentions `agents`; its turn has ended. */
   const caller = (agents?: AgentMention[], agentMemberId?: string): Session => {
@@ -213,5 +218,24 @@ describe('AgentCallService', () => {
     expect(listedAgents).toContain('member/finance');
     expect(listedAgents).not.toContain('member/default');
     await expect(h.service.agentCall(chief, { agent: 'member/default', prompt: 'self', wait: 0 })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+  });
+
+  it('runs consult and default work calls in the caller project without requiring consultPermission or a git worktree', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: DROID.backendId }]);
+    const listed = await h.service.agentList(caller);
+    expect((listed.agents as Array<{ modes: string[] }>)[0]!.modes).toEqual(['consult', 'work']);
+
+    const consult = await h.service.agentCall(caller, { agent: DROID.backendId, prompt: 'hello', wait: 0 });
+    const consultSession = h.store.getSession(consult.call);
+    expect(consultSession.projectId).toBe(h.project.id);
+    expect(consultSession.approval).toBeUndefined();
+
+    const work = await h.service.agentCall(caller, { agent: DROID.backendId, prompt: 'edit files', mode: 'work', wait: 0 });
+    const workSession = h.store.getSession(work.call);
+    expect(workSession.projectId).toBe(h.project.id);
+
+    await expect(h.service.agentCall(caller, { agent: DROID.backendId, prompt: 'hello', mode: 'consult', worktree: true, wait: 0 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(h.service.agentCall(caller, { agent: DROID.backendId, prompt: 'isolated edit', mode: 'work', worktree: true, wait: 0 })).rejects.toMatchObject({ code: 'NO_WORKTREE' });
   });
 });

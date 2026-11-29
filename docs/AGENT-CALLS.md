@@ -23,7 +23,7 @@
 
 - **调用（call）**：一段被调用的会话，`id` 就是这段会话的 id。来源 `origin: {kind: 'call', sessionId: <调用方>, runId: <发起的那一轮>}`。
 - **调用轮次**：调用方的一次 `agent_call` 是被调用会话的一轮。续聊是同一调用里的下一轮。
-- **方式**：`consult`（咨询，默认）在调用方的项目里只读运行；`work`（动手）在从调用方项目切出的新 worktree 里运行，可以改文件。
+- **方式**：`consult`（咨询，默认）在调用方的项目里只读咨询；`work`（动手）允许修改文件，默认也在调用方项目里运行，Git 仓库下需要隔离改动时再传 `worktree: true` 切独立 worktree。
 
 被调用会话是普通会话：服务端照常列出、搜索、推送。Web 侧栏在调用方还在时把它收在调用方下面，不平铺（§6）。删除调用方不连带删除它，它回到列表里成为普通会话。
 
@@ -54,8 +54,8 @@
 
 | 工具 | 输入 | 结果 |
 |---|---|---|
-| `agent_list` | `agent?` | 不带 `agent`：可调用的每个供应商（`agent` 值、名称、能否 `consult`、默认模型、模型列表、读者指定的模型 `pinnedModel`）与这个会话的调用及状态。带 `agent`：这个供应商的完整信息，即每个模型的参数（`id`、类别、可选值、默认值）与负载、额度，以及账户额度 `account` |
-| `agent_call` | `agent` 或 `call`（续聊）、`prompt`、`mode?`、`model?`、`params?`、`wait?` | `wait` 秒内结束就带回答；否则 `working`，结束后作为新消息送达。结果带实际用的 `model` |
+| `agent_list` | `agent?` | 不带 `agent`：可调用的每个供应商（`agent` 值、名称、可用模式、默认模型、模型列表、读者指定的模型 `pinnedModel`）与这个会话的调用及状态。带 `agent`：这个供应商的完整信息，即每个模型的参数（`id`、类别、可选值、默认值）与负载、额度，以及账户额度 `account` |
+| `agent_call` | `agent` 或 `call`（续聊）、`prompt`、`mode?`、`worktree?`、`model?`、`params?`、`wait?` | `wait` 秒内结束就带回答；否则 `working`，结束后作为新消息送达。结果带实际用的 `model` |
 | `agent_wait` | `call`、`wait?` | 同上，取走后不再另外送达 |
 | `agent_stop` | `call` | 停止进行中的那一轮；那一轮已经结束时返回它的回答 |
 
@@ -88,11 +88,11 @@
 
 | 方式 | 目录 | 权限 |
 |---|---|---|
-| `consult` | 调用方的项目 | 后端声明的 `consultPermission`：Codex 是 `read-only`（只读沙箱，命令照常运行，越出沙箱前要批准），Claude 是 `dontAsk`（读文件和只读命令照常，需要授权的一律拒绝而不是询问：咨询没人盯着，询问会让它停住）。没有声明的后端不能 `consult`，只能 `work` |
-| `work` | 从调用方项目 `HEAD` 切出的新 worktree（与分叉的「隔离」相同） | 读者为新会话保存的默认权限 |
+| `consult` | 调用方的项目 | 后端声明了 `consultPermission` 时采用该只读权限（Codex 是 `read-only`，Claude 是 `dontAsk`）；未声明的后端（如 Cursor、Droid 等）沿用默认权限，并通过首条提示词约束只读、不改文件 |
+| `work` | 默认调用方的项目；Git 仓库下传 `worktree: true` 时从 `HEAD` 切出新 worktree（与分叉的「隔离」相同） | 读者为新会话保存的默认权限 |
 
 - 审批与提问一律交给读者：被调用会话照常推送，调用方收到 `input-required`。调用方不能替读者批准。
-- `work` 不包含调用方未提交的改动，结果里写明分支，合回用已有的 worktree 合并。
+- `work` 默认在当前项目目录运行（同时兼容非 Git 目录，也不为普通调用额外建 worktree）；传 `worktree: true` 时不含调用方未提交的改动，结果里写明分支，合回用已有的 worktree 合并。
 
 ## 6. 界面
 
