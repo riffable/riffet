@@ -145,9 +145,10 @@ struct ChipButtonStyle: ButtonStyle {
     var active = false
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        ChipBody(configuration: configuration, active: active, palette: palette, enabled: enabled)
+        ChipBody(configuration: configuration, active: active, palette: palette, enabled: enabled, reduceMotion: reduceMotion)
     }
 
     private struct ChipBody: View {
@@ -155,6 +156,7 @@ struct ChipButtonStyle: ButtonStyle {
         let active: Bool
         let palette: Palette
         let enabled: Bool
+        let reduceMotion: Bool
         @State private var hovering = false
 
         var body: some View {
@@ -167,25 +169,38 @@ struct ChipButtonStyle: ButtonStyle {
                 .background(
                     shape.fill(configuration.isPressed ? palette.bgActive : (hovering || active) ? palette.bgHover : .clear)
                 )
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : 1))
                 .contentShape(shape)
                 .onHover { hovering = $0 && enabled }
-                .animation(Motion.fast, value: hovering)
+                .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+                .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
         }
     }
 }
 
 /// A square icon button that shows its target only on hover.
 struct IconButtonStyle: ButtonStyle {
-    var size: CGFloat = 26
+    var size: CGFloat = 28
     /// The place this button leads to is the one on screen.
     var active = false
     /// A round wash, for a label that is itself round (an avatar).
     var round = false
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appearsActive) private var appearsActive
 
     func makeBody(configuration: Configuration) -> some View {
-        IconBody(configuration: configuration, size: size, active: active, round: round, palette: palette, enabled: enabled)
+        IconBody(
+            configuration: configuration,
+            size: size,
+            active: active,
+            round: round,
+            palette: palette,
+            enabled: enabled,
+            reduceMotion: reduceMotion,
+            appearsActive: appearsActive
+        )
     }
 
     private struct IconBody: View {
@@ -195,19 +210,40 @@ struct IconButtonStyle: ButtonStyle {
         let round: Bool
         let palette: Palette
         let enabled: Bool
+        let reduceMotion: Bool
+        let appearsActive: Bool
         @State private var hovering = false
+
+        private var foreground: Color {
+            guard enabled else { return palette.fg4 }
+            if !appearsActive {
+                return (hovering || active) ? palette.fg3 : palette.fg4
+            }
+            return (hovering || active) ? palette.fg : palette.fg3
+        }
+
+        private var background: Color {
+            if configuration.isPressed || active {
+                return appearsActive ? palette.bgActive : palette.bgHover
+            }
+            return hovering ? palette.bgHover : .clear
+        }
 
         var body: some View {
             configuration.label
                 .font(.riffet(size: S(13), weight: .regular))
-                .foregroundStyle(enabled ? (hovering || active ? palette.fg : palette.fg3) : palette.fg4)
+                .foregroundStyle(foreground)
                 .frame(width: size, height: size)
                 .background(
                     RoundedRectangle(cornerRadius: round ? size / 2 : Radius.control, style: .continuous)
-                        .fill(configuration.isPressed || active ? palette.bgActive : hovering ? palette.bgHover : .clear)
+                        .fill(background)
                 )
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : 1))
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 && enabled }
+                .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+                .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
+                .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
         }
     }
 }
@@ -217,15 +253,17 @@ struct HoverRowStyle: ButtonStyle {
     /// The style's control radius unless the row asks for its own.
     var radius: CGFloat?
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        HoverRowBody(configuration: configuration, radius: radius ?? Radius.control, palette: palette)
+        HoverRowBody(configuration: configuration, radius: radius ?? Radius.control, palette: palette, reduceMotion: reduceMotion)
     }
 
     private struct HoverRowBody: View {
         let configuration: Configuration
         let radius: CGFloat
         let palette: Palette
+        let reduceMotion: Bool
         @State private var hovering = false
 
         var body: some View {
@@ -236,6 +274,7 @@ struct HoverRowStyle: ButtonStyle {
                 )
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
+                .animation(reduceMotion ? nil : Motion.fast, value: hovering)
         }
     }
 }
@@ -260,7 +299,7 @@ struct ChipLabel: View {
                     .fixedSize(horizontal: !compact, vertical: false)
             }
             if chevron {
-                Image(icon: "chevron.down").font(.riffet(size: S(8), weight: .bold)).foregroundStyle(palette.fg4)
+                Image(icon: "chevron.down").font(.riffet(size: S(8), weight: .medium)).foregroundStyle(palette.fg4)
             }
         }
         .help(text)
@@ -402,16 +441,26 @@ struct WindowBackdrop: NSViewRepresentable {
 }
 
 /// A labelled button for dialogs and cards: primary is solid ink, secondary is a 7% ink wash
-/// without a border, danger is a soft red wash, and quiet is transparent until hovered.
+/// with a hairline border, danger is a soft red wash, and quiet is transparent until hovered.
 struct SolidButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, danger, quiet }
     var kind: Kind = .secondary
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var enabled
     @Environment(\.controlSize) private var controlSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appearsActive) private var appearsActive
 
     func makeBody(configuration: Configuration) -> some View {
-        SolidBody(configuration: configuration, kind: kind, palette: palette, enabled: enabled, controlSize: controlSize)
+        SolidBody(
+            configuration: configuration,
+            kind: kind,
+            palette: palette,
+            enabled: enabled,
+            controlSize: controlSize,
+            reduceMotion: reduceMotion,
+            appearsActive: appearsActive
+        )
     }
 
     private struct SolidBody: View {
@@ -420,6 +469,8 @@ struct SolidButtonStyle: ButtonStyle {
         let palette: Palette
         let enabled: Bool
         let controlSize: ControlSize
+        let reduceMotion: Bool
+        let appearsActive: Bool
         @State private var hovering = false
 
         private var compact: Bool { controlSize == .small || controlSize == .mini }
@@ -433,15 +484,19 @@ struct SolidButtonStyle: ButtonStyle {
                 .padding(.vertical, compact ? Space.xxs : Space.xs)
                 .frame(minHeight: compact ? 24 : 28)
                 .background(shape.fill(background))
+                .overlay(shape.strokeBorder(kind == .secondary ? palette.line : .clear, lineWidth: 0.5))
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : 1))
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
                 .contentShape(shape)
                 .onHover { hovering = $0 && enabled }
-                .animation(Motion.fast, value: hovering)
+                .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+                .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
+                .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
         }
 
         private var foreground: Color {
             switch kind {
-            case .primary: palette.primaryFg
+            case .primary: appearsActive ? palette.primaryFg : palette.fg2
             case .secondary: palette.fg
             case .danger: palette.danger
             case .quiet: hovering ? palette.fg : palette.fg2
@@ -450,7 +505,7 @@ struct SolidButtonStyle: ButtonStyle {
 
         private var background: Color {
             switch kind {
-            case .primary: hovering ? palette.primaryHover : palette.primary
+            case .primary: appearsActive ? (hovering ? palette.primaryHover : palette.primary) : palette.fg.opacity(hovering ? 0.14 : 0.10)
             case .secondary: palette.fg.opacity(hovering ? 0.11 : 0.07)
             case .danger: palette.danger.opacity(hovering ? 0.18 : 0.12)
             case .quiet: configuration.isPressed ? palette.bgActive : hovering ? palette.bgHover : .clear
@@ -497,6 +552,7 @@ struct DisclosureChevron: View {
     var symbol = "chevron.right"
     @Environment(\.palette) private var palette
     @Environment(\.disclosureHovered) private var hovering
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Image(icon: symbol)
@@ -504,6 +560,8 @@ struct DisclosureChevron: View {
             .foregroundStyle(palette.fg4)
             .rotationEffect(.degrees(open && symbol == "chevron.right" ? 90 : 0))
             .opacity(hovering || open ? 1 : 0)
+            .animation(reduceMotion ? nil : Motion.fast, value: open)
+            .animation(reduceMotion ? nil : Motion.fast, value: hovering)
     }
 }
 

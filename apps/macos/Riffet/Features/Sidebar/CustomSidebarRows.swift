@@ -3,9 +3,10 @@ import SwiftUI
 import RiffetKit
 
 /// The fill of a row of the drawn sidebar: a block when picked, a lighter one under the pointer.
+/// An inactive window softens the picked wash to the hover tone, as AppKit's source lists do.
 @MainActor
-private func rowFill(_ palette: Palette, selected: Bool, hovering: Bool) -> Color {
-    if selected { return palette.bgActive }
+private func rowFill(_ palette: Palette, selected: Bool, hovering: Bool, appearsActive: Bool) -> Color {
+    if selected { return appearsActive ? palette.bgActive : palette.bgHover }
     return hovering ? palette.bgHover : .clear
 }
 
@@ -26,18 +27,21 @@ struct CustomNavRow: View {
     let style: StyleSpec
     let action: () -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
+        let activeSelection = selected && appearsActive
         Button(action: action) {
             HStack(spacing: Space.sm) {
                 // A symbol's box is 1.26× its font: 12pt draws the web's 15px nav glyph.
                 Image(icon: symbol)
-                    .font(.riffet(size: S(style.text.body - 1), weight: .regular))
+                    .font(.riffet(size: S(style.text.body - 1), weight: activeSelection ? .medium : .regular))
                     .frame(width: iconColumn)
                 // Unselected, the actions recede a step as the conversations do (web `sidebarNavRow`).
                 Text(title)
-                    .font(.riffet(size: S(style.text.sidebar)))
+                    .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let trailing {
@@ -45,13 +49,15 @@ struct CustomNavRow: View {
                 }
                 if let mark { mark }
             }
-            .foregroundStyle(selected || hovering ? palette.fg : palette.fg2)
+            .foregroundStyle(activeSelection || hovering ? palette.fg : palette.fg2)
             .padding(.horizontal, rowInset)
             .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(rowFill(palette, selected: selected, hovering: hovering))
+                    .fill(rowFill(palette, selected: selected, hovering: hovering, appearsActive: appearsActive))
             )
+            .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+            .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -67,9 +73,12 @@ struct CustomLinkRow: View {
     let style: StyleSpec
     let action: () -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var hovering = false
 
     var body: some View {
+        let isHovered = hovering && hoverGate?.blocked != true
         Button(action: action) {
             HStack(spacing: Space.sm) {
                 if let symbol {
@@ -80,12 +89,13 @@ struct CustomLinkRow: View {
                 }
                 Text(title)
                     .font(.riffet(size: S(style.text.secondary)))
-                    .foregroundStyle(hovering ? palette.fg2 : palette.fg3)
+                    .foregroundStyle(isHovered ? palette.fg2 : palette.fg3)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, rowInset)
             .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
+            .animation(reduceMotion ? nil : Motion.fast, value: isHovered)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -102,21 +112,25 @@ struct CustomSectionTitle<Trailing: View>: View {
     var buttonsOnHover = true
     @ViewBuilder let trailing: Trailing
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var hovering = false
 
     var body: some View {
+        let isHovered = hovering && hoverGate?.blocked != true
         HStack(spacing: Space.sm) {
             Text(title)
                 .font(.riffet(size: S(style.text.label), weight: .medium))
+                .tracking(0.25)
                 .foregroundStyle(palette.fg4)
             Spacer(minLength: 0)
             trailing
-                .opacity(!buttonsOnHover || hovering ? 1 : 0)
-                .animation(Motion.fast, value: hovering)
+                .opacity(!buttonsOnHover || isHovered ? 1 : 0)
+                .animation(reduceMotion ? nil : Motion.fast, value: isHovered)
         }
         .padding(.leading, rowInset)
         .padding(.trailing, Space.xs)
-        .padding(.top, Space.sm)
+        .padding(.top, Space.md)
         .frame(height: style.layout.sidebarRow)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -139,6 +153,9 @@ struct CustomSessionRow: View, Equatable {
     let hover: (Bool) -> Void
     let open: () -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var anchorBox = HoverAnchorBox()
     @State private var hovering = false
 
@@ -148,15 +165,17 @@ struct CustomSessionRow: View, Equatable {
     }
 
     var body: some View {
+        let activeSelection = selected && appearsActive
+        let isHovered = hovering && hoverGate?.blocked != true
         Button(action: open) {
             HStack(spacing: Space.sm) {
                 SessionLeadingMark(session: session, unread: !selected && UnreadStore.shared.isUnread(session), taskStatus: taskStatus)
                     .frame(width: iconColumn)
                 // The title takes every point the time leaves; a spacer beside it would add its own gap.
                 Text(session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
-                    .font(.riffet(size: S(style.text.sidebar)))
+                    .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
                     .lineLimit(1)
-                    .foregroundStyle(session.archivedAt != nil ? palette.fg3 : selected || hovering ? palette.fg : palette.fg2)
+                    .foregroundStyle(session.archivedAt != nil ? palette.fg3 : activeSelection || isHovered ? palette.fg : palette.fg2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 trailing
             }
@@ -164,14 +183,16 @@ struct CustomSessionRow: View, Equatable {
             .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(rowFill(palette, selected: selected, hovering: hovering))
+                    .fill(rowFill(palette, selected: selected, hovering: isHovered, appearsActive: appearsActive))
             )
+            .animation(reduceMotion ? nil : Motion.fast, value: isHovered)
+            .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .sessionRowHover(box: anchorBox, info: info) { entered in
             hovering = entered
-            hover(entered)
+            hover(entered && hoverGate?.blocked != true)
         }
         .contextMenu { SessionRowMenuItems(session: session, menu: menu) }
     }
@@ -181,12 +202,13 @@ struct CustomSessionRow: View, Equatable {
         if session.state == .waiting {
             Text("待确认")
                 .font(.riffet(size: S(style.text.label)))
-                .foregroundStyle(palette.warning)
+                .foregroundStyle(appearsActive ? palette.warning : palette.fg3)
                 .lineLimit(1)
                 .fixedSize()
         } else if let activity {
             Text(activity)
                 .font(.riffet(size: S(style.text.label)))
+                .monospacedDigit()
                 .foregroundStyle(palette.fg4)
                 .lineLimit(1)
                 .fixedSize()
@@ -204,19 +226,23 @@ struct CustomProjectRow: View {
     let style: StyleSpec
     let toggle: () -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var hovering = false
 
     var body: some View {
+        let isHovered = hovering && hoverGate?.blocked != true
         HStack(spacing: 0) {
             Button(action: toggle) {
                 HStack(spacing: Space.sm) {
-                    Image(icon: hovering ? (expanded ? "chevron.down" : "chevron.right") : "folder")
-                        .font(.riffet(size: S(style.text.body - 3), weight: hovering ? .semibold : .regular))
-                        .foregroundStyle(palette.fg2)
+                    Image(icon: isHovered ? (expanded ? "chevron.down" : "chevron.right") : "folder")
+                        .font(.riffet(size: S(style.text.body - 3), weight: isHovered ? .semibold : .regular))
+                        .foregroundStyle(appearsActive ? palette.fg2 : palette.fg3)
                         .frame(width: iconColumn)
                     Text(project.name)
                         .font(.riffet(size: S(style.text.sidebar)))
-                        .foregroundStyle(palette.fg)
+                        .foregroundStyle(appearsActive ? palette.fg : palette.fg2)
                         .lineLimit(1)
                     if let worktree = project.worktree {
                         Text(worktree.branch).font(.riffet(size: S(style.text.label), design: .monospaced)).foregroundStyle(palette.fg4).lineLimit(1)
@@ -235,7 +261,7 @@ struct CustomProjectRow: View {
                 else { workbench.showHome(projectId: project.id) }
             } label: { Image(icon: "plus").font(.riffet(size: S(style.text.label), weight: .semibold)) }
                 .buttonStyle(IconButtonStyle(size: 24))
-                .opacity(hovering ? 1 : 0)
+                .opacity(isHovered ? 1 : 0)
                 .help("在 \(project.name) 中新建会话")
                 .accessibilityLabel("在 \(project.name) 中新建会话")
         }
@@ -243,6 +269,8 @@ struct CustomProjectRow: View {
         .padding(.trailing, Space.xs)
         .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
         .opacity(project.archivedAt == nil ? 1 : 0.6)
+        .animation(reduceMotion ? nil : Motion.fast, value: isHovered)
+        .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .projectActions(workbench: workbench, project: project, favorites: favorites)

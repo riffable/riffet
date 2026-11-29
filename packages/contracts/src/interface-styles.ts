@@ -28,11 +28,11 @@ export interface DesktopStyle {
 
 export const DESKTOP_STYLE: DesktopStyle = {
   radii: { control: '--radius-md', container: '--radius-lg', card: '--radius-xl', floating: '--radius-2xl', menu: '--radius-xl' },
-  layout: { sidebarWidth: 236, sidebarRow: 30, sidebarGap: 8, header: 44, rightPanel: 320 },
-  // Three sizes for the chrome (docs/design/riffet-style.md §2): rows and controls, then
-  // secondary text and section labels a step below; prose (14pt) on a tighter line than 1.8.
-  text: { body: '--text-sm', secondary: '--text-xs', label: '--text-xs', sidebar: '--text-sm', readingLine: 23 },
-  // The web's desktop typefaces and icons.
-  icons: 'web',
-  fonts: { ui: 'Inter', mono: 'JetBrains Mono' },
+  layout: { sidebarWidth: 244, sidebarRow: 30, sidebarGap: 8, header: 44, rightPanel: 320 },
+  // Three sizes for the chrome (docs/design/macos-craft-spec.md): rows and controls, then
+  // secondary text and section labels a step below; prose (14pt) on an editorial 24pt line.
+  text: { body: '--text-sm', secondary: '--text-xs', label: '--text-xs', sidebar: '--text-sm', readingLine: 24 },
+  // Native macOS optical typefaces (SF Pro / SF Mono + PingFang SC) and SF Symbols by default.
+  icons: 'sf-symbols',
+  fonts: { ui: 'system', mono: 'system' },
 };

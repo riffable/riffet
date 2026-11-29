@@ -414,7 +414,7 @@ final class DisplayPreferences {
         codeTheme = storedCodeTheme.flatMap { id in
             RiffetCodeThemeCatalog.all.contains(where: { $0.id == id }) || ThemeLibraryRules.isValidID(id) ? id : nil
         } ?? "auto"
-        sidebarTransparency = defaults.object(forKey: PreferenceKey.sidebarTransparency) as? Double ?? 60
+        sidebarTransparency = defaults.object(forKey: PreferenceKey.sidebarTransparency) as? Double ?? 25
         contentTransparency = defaults.object(forKey: PreferenceKey.contentTransparency) as? Double ?? 0
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main

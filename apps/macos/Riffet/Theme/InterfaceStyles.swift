@@ -18,10 +18,10 @@ struct StyleSpec: Sendable, Equatable {
 
     static let riffet = StyleSpec(
         radii: Radii(control: 8, container: 10, card: 12, floating: 16, menu: 12),
-        layout: Layout(sidebarWidth: 236, sidebarRow: 30, sidebarGap: 8, header: 44, rightPanel: 320),
-        text: Text(body: 13, secondary: 12, label: 12, sidebar: 13, readingLine: 23),
-        icons: "web",
-        fonts: Fonts(ui: "Inter", mono: "JetBrains Mono")
+        layout: Layout(sidebarWidth: 244, sidebarRow: 30, sidebarGap: 8, header: 44, rightPanel: 320),
+        text: Text(body: 13, secondary: 12, label: 12, sidebar: 13, readingLine: 24),
+        icons: "sf-symbols",
+        fonts: Fonts(ui: "system", mono: "system")
     )
 }
 

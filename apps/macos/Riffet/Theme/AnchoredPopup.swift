@@ -80,7 +80,21 @@ private struct FloatingSurface: ViewModifier {
         content
             .background(palette.bgPopover, in: shape)
             .clipShape(shape)
-            .overlay(shape.strokeBorder(palette.line, lineWidth: 1))
+            .overlay(shape.strokeBorder(palette.lineStrong, lineWidth: 0.5))
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.10), location: 0),
+                            .init(color: .clear, location: 0.25),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.5
+                )
+                .opacity(scheme == .dark ? 1 : 0)
+            )
             .modifier(ElevationShadow(tier: .pop, dark: scheme == .dark))
     }
 }
@@ -160,17 +174,21 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
         coordinator.presented = $isPresented
         coordinator.edge = edge
         coordinator.inset = inset
+        if !isPresented {
+            coordinator.pendingDismissBinding = false
+        }
         guard isPresented, context.environment.isEnabled else {
             coordinator.close(updateBinding: isPresented, restoreFocus: false)
             return
         }
+        guard !coordinator.pendingDismissBinding else { return }
         coordinator.show(AnyView(content
             .environment(\.palette, context.environment.palette)
             .environment(\.colorScheme, context.environment.colorScheme)))
     }
 
     static func dismantleNSView(_ view: AnchorView, coordinator: Coordinator) {
-        coordinator.close(updateBinding: false, restoreFocus: false)
+        coordinator.close(updateBinding: false, restoreFocus: false, animated: false)
         view.changed = nil
     }
 
@@ -196,19 +214,42 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
         private weak var previousResponder: NSResponder?
         private var trackingMenus = 0
         private var availableSize = CGSize.zero
+        private var isClosing = false
+        var pendingDismissBinding = false
+        private var transitionID = 0
+        private var resolvedEdge = PopupEdge.above
+        private var anchorPivotX: CGFloat?
 
         func show(_ content: AnyView) {
             self.content = content
             guard let window = anchor?.window else { return }
             availableSize = availableSpace(in: window)
             let fitted = AnyView(content.environment(\.popupAvailableSize, availableSize))
-            if let host, panel?.isVisible == true {
+            if let host, let panel, panel.isVisible, !isClosing {
                 host.rootView = fitted
                 position()
                 return
             }
+            if let host, let panel, isClosing {
+                isClosing = false
+                transitionID += 1
+                panel.ignoresMouseEvents = false
+                host.rootView = fitted
+                if panel.parent !== window {
+                    panel.parent?.removeChildWindow(panel)
+                    window.addChildWindow(panel, ordered: .above)
+                }
+                previousResponder = window.firstResponder
+                position()
+                panel.layoutIfNeeded()
+                animateOpen(view: host.view, fromCurrent: true)
+                panel.makeKeyAndOrderFront(nil)
+                monitor(window)
+                return
+            }
             let host = NSHostingController(rootView: fitted)
             host.sizingOptions = []
+            host.view.wantsLayer = true
             let panel = MenuPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false
             panel.backgroundColor = .clear
@@ -220,15 +261,19 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             panel.appearance = window.effectiveAppearance
             self.host = host
             self.panel = panel
+            isClosing = false
+            transitionID += 1
             previousResponder = window.firstResponder
             window.addChildWindow(panel, ordered: .above)
             position()
+            panel.layoutIfNeeded()
+            animateOpen(view: host.view, fromCurrent: false)
             panel.makeKeyAndOrderFront(nil)
             monitor(window)
         }
 
         func position() {
-            guard let anchor, let window = anchor.window else { return }
+            guard !isClosing, let anchor, let window = anchor.window else { return }
             if panel == nil, let content, presented?.wrappedValue == true { show(content); return }
             guard let panel, let host, let screen = window.screen ?? NSScreen.main else { return }
             let bounds = screen.visibleFrame.insetBy(dx: 8, dy: 8)
@@ -242,7 +287,10 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             guard size.width > 0, size.height > 0 else { return }
             let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
             let inner = CGSize(width: max(1, size.width - 2 * inset), height: max(1, size.height - 2 * inset))
-            let frame = PopupPlacement.frame(anchor: rect, size: inner, bounds: bounds, edge: edge).insetBy(dx: -inset, dy: -inset)
+            let placed = PopupPlacement.frame(anchor: rect, size: inner, bounds: bounds, edge: edge)
+            let frame = placed.insetBy(dx: -inset, dy: -inset)
+            resolvedEdge = placed.midY >= rect.midY ? .above : .below
+            anchorPivotX = rect.midX - frame.minX
             if panel.frame != frame { panel.setFrame(frame, display: true) }
         }
 
@@ -251,12 +299,162 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             return CGSize(width: min(420, bounds.width), height: bounds.height)
         }
 
-        func close(updateBinding: Bool = true, restoreFocus: Bool = false) {
-            let parent = panel?.parent
-            if let panel { parent?.removeChildWindow(panel); panel.orderOut(nil) }
-            panel = nil
-            host = nil
-            content = nil
+        private func dismissBinding() {
+            guard let presented, presented.wrappedValue else { return }
+            pendingDismissBinding = true
+            DispatchQueue.main.async { presented.wrappedValue = false }
+        }
+
+        func close(updateBinding: Bool = true, restoreFocus: Bool = false, animated: Bool = true) {
+            if !animated {
+                transitionID += 1
+                teardownMonitors()
+                let parent = panel?.parent
+                host?.view.layer?.removeAnimation(forKey: "popupTransition")
+                finishClose(restoreFocus: restoreFocus, parent: parent)
+                if updateBinding { dismissBinding() } else { pendingDismissBinding = false }
+                return
+            }
+            if isClosing {
+                if updateBinding { dismissBinding() }
+                return
+            }
+            guard let panel else {
+                teardownMonitors()
+                content = nil
+                previousResponder = nil
+                if updateBinding { dismissBinding() } else { pendingDismissBinding = false }
+                return
+            }
+            isClosing = true
+            transitionID += 1
+            let currentID = transitionID
+            teardownMonitors()
+            panel.ignoresMouseEvents = true
+            let parent = panel.parent
+            if restoreFocus, let parent { parent.makeKeyAndOrderFront(nil); parent.makeFirstResponder(previousResponder) }
+            previousResponder = nil
+            if updateBinding { dismissBinding() }
+            guard panel.isVisible, let layer = host?.view.layer else {
+                finishClose(restoreFocus: false, parent: nil)
+                return
+            }
+
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let duration: CFTimeInterval = 0.09
+            let timing = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+            let currentOpacity = layer.presentation()?.opacity ?? layer.opacity
+            let currentTransform = layer.presentation()?.transform ?? layer.transform
+
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.transitionID == currentID else { return }
+                    self.finishClose(restoreFocus: false, parent: nil)
+                }
+            }
+            layer.removeAnimation(forKey: "popupTransition")
+            if reduceMotion {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = currentOpacity
+                fade.toValue = Float(0)
+                fade.duration = duration
+                fade.timingFunction = timing
+                layer.opacity = 0
+                layer.add(fade, forKey: "popupTransition")
+            } else {
+                let endTransform = transitionTransform(for: layer, scale: 0.97, shift: 3)
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = currentOpacity
+                fade.toValue = Float(0)
+
+                let transform = CABasicAnimation(keyPath: "transform")
+                transform.fromValue = currentTransform
+                transform.toValue = endTransform
+
+                let group = CAAnimationGroup()
+                group.animations = [fade, transform]
+                group.duration = duration
+                group.timingFunction = timing
+                layer.opacity = 0
+                layer.transform = endTransform
+                layer.add(group, forKey: "popupTransition")
+            }
+            CATransaction.commit()
+        }
+
+        private func animateOpen(view: NSView, fromCurrent: Bool) {
+            view.wantsLayer = true
+            guard let layer = view.layer else { return }
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let startOpacity: Float = fromCurrent ? (layer.presentation()?.opacity ?? layer.opacity) : 0
+            let startTransform: CATransform3D = fromCurrent
+                ? (layer.presentation()?.transform ?? layer.transform)
+                : transitionTransform(for: layer, scale: 0.96, shift: 4)
+
+            layer.removeAnimation(forKey: "popupTransition")
+            layer.opacity = 1
+            layer.transform = CATransform3DIdentity
+
+            if reduceMotion {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = startOpacity
+                fade.toValue = Float(1)
+                fade.duration = 0.09
+                fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                fade.fillMode = .backwards
+                layer.add(fade, forKey: "popupTransition")
+                return
+            }
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = startOpacity
+            fade.toValue = Float(1)
+
+            let transform = CABasicAnimation(keyPath: "transform")
+            transform.fromValue = startTransform
+            transform.toValue = CATransform3DIdentity
+
+            let group = CAAnimationGroup()
+            group.animations = [fade, transform]
+            group.duration = 0.14
+            group.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            group.fillMode = .backwards
+            layer.add(group, forKey: "popupTransition")
+        }
+
+        private func transitionTransform(for layer: CALayer, scale: CGFloat, shift: CGFloat) -> CATransform3D {
+            let w = layer.bounds.width
+            let h = layer.bounds.height
+            let ax = layer.anchorPoint.x * w
+            let ay = layer.anchorPoint.y * h
+            let flipped = layer.isGeometryFlipped
+            let minX = min(inset, w / 2)
+            let maxX = max(w - inset, w / 2)
+            let px = min(max(anchorPivotX ?? (w / 2), minX), maxX)
+            let minY = min(inset, h / 2)
+            let maxY = max(h - inset, h / 2)
+            // When placed above the anchor, emerge from the bottom edge and rise into place;
+            // when placed below, emerge from the top edge and drop into place.
+            let py: CGFloat
+            let offsetY: CGFloat
+            switch resolvedEdge {
+            case .above:
+                py = flipped ? maxY : minY
+                offsetY = flipped ? shift : -shift
+            case .below:
+                py = flipped ? minY : maxY
+                offsetY = flipped ? -shift : shift
+            }
+            let dx = px - ax
+            let dy = py - ay
+            let toOrigin = CATransform3DMakeTranslation(-dx, -dy, 0)
+            let scaled = CATransform3DMakeScale(scale, scale, 1)
+            let back = CATransform3DMakeTranslation(dx, dy + offsetY, 0)
+            return CATransform3DConcat(CATransform3DConcat(toOrigin, scaled), back)
+        }
+
+        private func teardownMonitors() {
             if let localMonitor { NSEvent.removeMonitor(localMonitor) }
             if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
             localMonitor = nil
@@ -264,14 +462,23 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             trackingMenus = 0
+        }
+
+        private func finishClose(restoreFocus: Bool, parent: NSWindow?) {
+            if let panel {
+                panel.parent?.removeChildWindow(panel)
+                panel.orderOut(nil)
+            }
+            panel = nil
+            host = nil
+            content = nil
+            isClosing = false
             if restoreFocus, let parent { parent.makeKeyAndOrderFront(nil); parent.makeFirstResponder(previousResponder) }
             previousResponder = nil
-            if updateBinding, let presented, presented.wrappedValue {
-                DispatchQueue.main.async { presented.wrappedValue = false }
-            }
         }
 
         private func monitor(_ parent: NSWindow) {
+            teardownMonitors()
             localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
                 guard let self, let panel = self.panel else { return event }
                 // AppKit menus have their own tracking windows and consume their own Escape key.
@@ -299,7 +506,7 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
                 observers.append(center.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.position() } })
             }
-            observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.close() } })
+            observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.close(animated: false) } })
             observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.close() } })
         }
     }

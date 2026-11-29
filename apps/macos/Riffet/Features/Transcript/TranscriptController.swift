@@ -281,6 +281,13 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     var railHidden = false {
         didSet { if railHidden != oldValue { layoutChrome() } }
     }
+    /// Height of the floating composer dock overlaid at the bottom of the transcript.
+    var bottomInset: CGFloat = 0 {
+        didSet {
+            guard abs(bottomInset - oldValue) > 0.5 else { return }
+            applyBottomInset()
+        }
+    }
     private let chapters = ChapterNavigationView()
     private let chapterClip = ChapterNavigationClipView()
     private var chapterRowKey: String?
@@ -363,6 +370,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
+        scrollView.automaticallyAdjustsContentInsets = false
+        if bottomInset > 0 {
+            var insets = scrollView.contentInsets
+            insets.bottom = bottomInset
+            scrollView.contentInsets = insets
+        }
         scrollView.horizontalScrollElasticity = .none
         scrollView.onWheel = { [weak self] event in
             self?.userScrolled(after: 0.35, event: event)
@@ -525,16 +538,29 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         if changed, abs(columnWidth(for: width) - column) > 0.5 { requestBuild() }
     }
 
+    private func applyBottomInset() {
+        guard isViewLoaded else { return }
+        var insets = scrollView.contentInsets
+        insets.bottom = bottomInset
+        scrollView.contentInsets = insets
+        layoutChrome()
+        if following {
+            scroll(toY: maxY)
+        }
+        scrolled()
+    }
+
     private func layoutChrome() {
         let bounds = view.bounds
         guard showsChrome, bounds.width > 0 else { return }
+        let readableHeight = max(0, bounds.height - bottomInset)
         let railHeight = rail.preferredHeight
-        rail.frame = NSRect(x: bounds.width - 6 - 26, y: (bounds.height - railHeight) / 2, width: 26, height: railHeight)
+        rail.frame = NSRect(x: bounds.width - 6 - 26, y: (readableHeight - railHeight) / 2, width: 26, height: railHeight)
         rail.setShown(rail.turns.count >= 2 && !railHidden, animated: revealed)
-        back.frame = NSRect(x: (bounds.width - 30) / 2, y: bounds.height - 12 - 30, width: 30, height: 30)
+        back.frame = NSRect(x: (bounds.width - 30) / 2, y: max(12, bounds.height - bottomInset - 12 - 30), width: 30, height: 30)
         let shown = min(style.column + style.gutter * 2, bounds.width)
         let x = min(bounds.width - 8, (bounds.width + shown) / 2 + 6)
-        handle.frame = NSRect(x: x - 7, y: (bounds.height - 120) / 2, width: 14, height: 120)
+        handle.frame = NSRect(x: x - 7, y: (readableHeight - 120) / 2, width: 14, height: 120)
         layoutChapters()
     }
 
@@ -544,8 +570,13 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             return
         }
         let clip = scrollView.contentView
-        let viewport = view.convert(clip.bounds, from: clip).intersection(view.bounds)
+        var viewport = view.convert(clip.bounds, from: clip).intersection(view.bounds)
         guard !viewport.isNull, viewport.width > 0 else {
+            chapters.dismiss()
+            return
+        }
+        viewport.size.height = max(0, viewport.height - bottomInset)
+        guard viewport.height > 0 else {
             chapters.dismiss()
             return
         }
@@ -568,7 +599,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let width: CGFloat = expanded ? min(160, room) : min(24, max(0, left - viewport.minX - gap - 4))
         let height = min(CGFloat(layout.chapters.count) * 24, max(0, body.height - 32), max(0, viewport.height - 48), viewport.height * 0.6)
         guard width >= 12, height > 0 else { chapters.dismiss(); return }
-        let top = min(max(readingTop, body.minY + 16), body.maxY - 16 - height)
+        let top = min(max(readingTop, body.minY + 16), min(body.maxY, viewport.maxY) - 16 - height)
         let frame = CGRect(x: (left - viewport.minX - width) / 2, y: top - viewport.minY, width: width, height: height)
         chapters.present(owner: key, titles: layout.chapters.map(\.title), active: chapterActive, frame: frame, compact: !expanded)
         updateChapterEmphasis()
@@ -1406,7 +1437,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// viewport, so the message and its reply stay in view; a reader back in an earlier turn stays.
     private func followSent() {
         guard revealed, !following else { return }
-        if let index = entries.lastIndex(where: startsTurn), table.rect(ofRow: index).minY > scrollView.contentView.bounds.maxY { return }
+        if let index = entries.lastIndex(where: startsTurn), table.rect(ofRow: index).minY > scrollView.contentView.bounds.maxY - scrollView.contentInsets.bottom { return }
         scrollToBottom(animated: false)
     }
 
@@ -1516,7 +1547,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         following = false
         let rect = table.rect(ofRow: index)
         let clip = scrollView.contentView
-        let y = center ? rect.midY - clip.bounds.height / 2 : rect.minY - 8
+        let y = center ? rect.midY - max(0, clip.bounds.height - scrollView.contentInsets.bottom) / 2 : rect.minY - 8
         if animated {
             var bounds = clip.bounds
             bounds.origin.y = y
@@ -1580,7 +1611,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         var active = turns.count - 1
         if !scrollState.atBottom {
             let clip = scrollView.contentView.bounds
-            let line = clip.minY + min(96, clip.height * 0.2)
+            let line = clip.minY + min(96, max(0, clip.height - scrollView.contentInsets.bottom) * 0.2)
             let row = table.row(at: NSPoint(x: clip.midX, y: line))
             if row >= 0 {
                 active = 0
@@ -1605,7 +1636,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             return
         }
         let clip = scrollView.contentView.bounds
-        let readingY = clip.minY + min(96, clip.height * 0.2)
+        let readingY = clip.minY + min(96, max(0, clip.height - scrollView.contentInsets.bottom) * 0.2)
         let index = table.row(at: NSPoint(x: clip.midX, y: readingY))
         guard entries.indices.contains(index), let layout = entries[index].layout,
               let body = layout.answerBody, layout.chapters.count >= 2 else {
@@ -1708,7 +1739,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             let rect = chapterRect ?? words.flatMap { self.quoteRect(row: index, quote: $0) } ?? item.flatMap { self.itemRect(row: index, item: $0) } ?? self.table.rect(ofRow: index)
             let clip = self.scrollView.contentView
             var bounds = clip.bounds
-            bounds.origin.y = chapter != nil || rect.height > bounds.height * 0.6 ? rect.minY - 56 : rect.midY - bounds.height / 2
+            let readable = max(0, bounds.height - self.scrollView.contentInsets.bottom)
+            bounds.origin.y = chapter != nil || rect.height > readable * 0.6 ? rect.minY - 56 : rect.midY - readable / 2
             let target = clip.constrainBoundsRect(bounds).origin.y
             if abs(target - clip.bounds.minY) > 1 { self.scroll(toY: target); still = 0 } else { still += 1 }
             let pending = chapter != nil && (self.building || self.entries[index].layout?.pending.isEmpty == false)
@@ -1792,6 +1824,17 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         guard scrollView.bounds.contains(scrollView.convert(point, from: nil)), let superview = table.superview else {
             setHoverTarget(nil)
             restFooter(on: nil, moved: true)
+            return
+        }
+        // Floating overlays above the transcript (composer island, FindBar, floating panel) own
+        // the pointer over their region: clear transcript hover/tooltip without overriding their cursor.
+        if let contentView = window.contentView,
+           let topHit = contentView.hitTest(contentView.convert(point, from: nil)),
+           !topHit.isDescendant(of: scrollView) {
+            setHoverTarget(nil)
+            restFooter(on: nil, moved: true)
+            if scrollView.toolTip != nil { scrollView.toolTip = nil }
+            cursorShown = nil
             return
         }
         restFooter(on: footerKey(at: point), moved: moved)

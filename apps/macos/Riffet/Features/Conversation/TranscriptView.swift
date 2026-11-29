@@ -11,6 +11,8 @@ struct TranscriptView: View {
     let session: Session
     /// The overview column carries the turn navigation, so the rail is not drawn.
     var railHidden = false
+    /// Height of the floating composer dock overlaid at the bottom.
+    var bottomInset: CGFloat = 0
     /// Where the overview column reads the list's turns and the one being read.
     var link: TranscriptScrollLink?
     let restoreInput: (Run) -> Void
@@ -20,7 +22,7 @@ struct TranscriptView: View {
     @Environment(\.quoteMessage) private var quote
 
     var body: some View {
-        TranscriptHost(workbench: workbench, sessionId: session.id, projectId: session.projectId, scroll: scroll, actions: actions, railHidden: railHidden)
+        TranscriptHost(workbench: workbench, sessionId: session.id, projectId: session.projectId, scroll: scroll, actions: actions, railHidden: railHidden, bottomInset: bottomInset)
             .overlay { TranscriptPlaceholder(workbench: workbench, sessionId: session.id, scroll: scroll) }
             .sessionOrchestration(orchestrator, workbench: workbench, session: session)
             .onAppear {
@@ -99,6 +101,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
     let scroll: TranscriptScrollState
     let actions: TranscriptActions
     var railHidden = false
+    var bottomInset: CGFloat = 0
 
     func makeNSViewController(context: Context) -> TranscriptController {
         let workbench = workbench, sessionId = sessionId, projectId = projectId
@@ -113,6 +116,8 @@ struct TranscriptHost: NSViewControllerRepresentable {
             memory: memory
         )
         controller.actions = actions
+        controller.railHidden = railHidden
+        controller.bottomInset = bottomInset
         controller.marksProvider = { MarksStore.shared.marks(for: sessionId) }
         workbench.readingKey = { [weak controller] in controller?.topItemKey() }
         controller.findProvider = { [weak workbench] in workbench?.find }
@@ -160,6 +165,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
         controller.actions = actions
         controller.covered = context.environment.covered
         controller.railHidden = railHidden
+        controller.bottomInset = bottomInset
     }
 
     /// The presenter's frame for the session once its history has arrived.

@@ -32,6 +32,11 @@ struct ComposerTextView: NSViewRepresentable {
     var onKey: (ComposerKey) -> Bool = { _ in false }
     /// Whether the input method holds uncommitted text, which [text] leaves out until it commits.
     var onComposing: (Bool) -> Void = { _ in }
+    /// Whether the text view currently holds keyboard focus.
+    var onFocusChange: ((Bool) -> Void)? = nil
+    /// Views that belong to the composer surface (the card and any open inline menu): clicks
+    /// elsewhere in the same window resign focus instead of leaving the highlight stuck.
+    var focusBoundary: ComposerFocusBoundary? = nil
 
     struct CaretRequest: Equatable {
         let offset: Int
@@ -43,6 +48,7 @@ struct ComposerTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let textView = SubmitTextView()
         textView.coordinator = context.coordinator
+        textView.focusBoundary = focusBoundary
         textView.delegate = context.coordinator
         textView.isRichText = false
         textView.importsGraphics = false
@@ -77,6 +83,7 @@ struct ComposerTextView: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let textView = coordinator.textView else { return }
+        textView.focusBoundary = focusBoundary
         if coordinator.fontSize != fontSize || coordinator.fontKey != fontKey {
             coordinator.applyFont(textView, size: fontSize)
             coordinator.report(animation: nil)
@@ -133,12 +140,19 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         private var composing = false
+        private var focused = false
 
         func reportComposing() {
             guard let textView, textView.hasMarkedText() != composing else { return }
             composing.toggle()
             let value = composing
             DispatchQueue.main.async { self.parent.onComposing(value) }
+        }
+
+        func reportFocus(_ value: Bool) {
+            guard focused != value else { return }
+            focused = value
+            DispatchQueue.main.async { self.parent.onFocusChange?(value) }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -202,10 +216,45 @@ struct ComposerTextView: NSViewRepresentable {
     }
 }
 
+/// Weak references to the composer card (and its open slash/mention menu) so clicks outside them
+/// in the same window dismiss keyboard focus from `SubmitTextView`.
+final class ComposerFocusBoundary {
+    weak var card: NSView?
+    weak var menu: NSView?
+
+    @MainActor
+    func contains(windowPoint: NSPoint, in window: NSWindow) -> Bool {
+        for view in [card, menu].compactMap({ $0 }) where view.window === window {
+            let local = view.convert(windowPoint, from: nil)
+            if view.bounds.contains(local) { return true }
+        }
+        return false
+    }
+}
+
+struct ComposerBoundaryProbe: NSViewRepresentable {
+    let assign: (NSView?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        assign(view)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { assign(view) }
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {}
+}
+
 final class SubmitTextView: NSTextView {
     weak var coordinator: ComposerTextView.Coordinator?
+    weak var focusBoundary: ComposerFocusBoundary?
     /// A focus request made before the view was in a window, taken as soon as it is in one.
     var wantsFocus = false
+    private var outsideClickMonitor: Any?
+
+    deinit {
+        if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
+    }
 
     func takeFocusIfWanted() {
         guard wantsFocus, let window else { return }
@@ -213,9 +262,55 @@ final class SubmitTextView: NSTextView {
         window.makeFirstResponder(self)
     }
 
+    private func installOutsideClickMonitor() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, window.firstResponder === self else { return event }
+            let inside: Bool
+            if let boundary = self.focusBoundary, boundary.card != nil {
+                inside = boundary.contains(windowPoint: event.locationInWindow, in: window)
+            } else {
+                let container = self.enclosingScrollView ?? self
+                inside = container.bounds.contains(container.convert(event.locationInWindow, from: nil))
+            }
+            if !inside { window.makeFirstResponder(nil) }
+            return event
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if wantsFocus { DispatchQueue.main.async { self.takeFocusIfWanted() } }
+        if window == nil {
+            removeOutsideClickMonitor()
+            coordinator?.reportFocus(false)
+        } else if wantsFocus {
+            DispatchQueue.main.async { self.takeFocusIfWanted() }
+        }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            installOutsideClickMonitor()
+            coordinator?.reportFocus(true)
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            removeOutsideClickMonitor()
+            coordinator?.reportFocus(false)
+        }
+        return resigned
     }
 
     // Marked text changes post no text-change notification, so the placeholder would draw under it.

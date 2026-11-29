@@ -181,6 +181,7 @@ extension TextLayoutView: HoverTarget {
 /// A rounded fill and stroke, drawn by the layer itself (no backing store).
 final class BoxView: FragmentView {
     private var spec = BoxSpec()
+    var strokeWidth: CGFloat = 1 { didSet { needsDisplay = true } }
 
     override var wantsUpdateLayer: Bool { true }
 
@@ -193,7 +194,7 @@ final class BoxView: FragmentView {
         guard let layer else { return }
         layer.backgroundColor = spec.fill?.cgColor
         layer.borderColor = spec.stroke?.cgColor
-        layer.borderWidth = spec.stroke == nil ? 0 : 1
+        layer.borderWidth = spec.stroke == nil ? 0 : strokeWidth
         layer.cornerRadius = spec.radius
         layer.cornerCurve = .continuous
     }
@@ -1104,14 +1105,29 @@ final class DiffView: FragmentView {
 final class TableBlockView: FragmentView {
     private let strip = ScrollStrip()
     private let grid = Grid()
+    private let fadeMask = CAGradientLayer()
     private let border = BoxView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         strip.documentView = grid
         strip.layer?.cornerCurve = .continuous
+        strip.contentView.postsBoundsChangedNotifications = true
+        border.strokeWidth = 0.5
+        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
         addSubview(strip)
         addSubview(border)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(contentBoundsChanged(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: strip.contentView
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1124,7 +1140,7 @@ final class TableBlockView: FragmentView {
         grid.configure(spec)
         let radius = host?.style.radii.container ?? 10
         strip.layer?.cornerRadius = radius
-        border.configure(BoxSpec(stroke: host?.style.color(\.line), radius: radius))
+        border.configure(BoxSpec(stroke: host?.style.color(\.lineStrong), radius: radius))
         needsLayout = true
     }
 
@@ -1136,6 +1152,48 @@ final class TableBlockView: FragmentView {
         strip.frame = frame
         border.frame = frame
         grid.frame = NSRect(x: 0, y: 0, width: spec.width, height: frame.height)
+        updateFades()
+    }
+
+    @objc private func contentBoundsChanged(_ notification: Notification) {
+        updateFades()
+    }
+
+    /// Pure alpha mask so horizontal overflow fades seamlessly over header fills, translucent cards
+    /// and underlay wallpapers without painting an opaque background strip.
+    private func updateFades() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let width = strip.bounds.width
+        guard let spec = grid.spec, spec.width > bounds.width + 0.5, width > 0 else {
+            strip.layer?.mask = nil
+            return
+        }
+        let visible = strip.contentView.bounds
+        let viewportWidth = visible.width > 0 ? visible.width : width
+        let scrollLeft = visible.minX
+        let maxScroll = max(0, spec.width - viewportWidth)
+        let remaining = maxScroll - scrollLeft
+        let leftStrength = scrollLeft > 0.5 ? min(1, scrollLeft / 12) : 0
+        let rightStrength = remaining > 0.5 ? min(1, remaining / 12) : 0
+        guard leftStrength > 0 || rightStrength > 0 else {
+            strip.layer?.mask = nil
+            return
+        }
+        let fadeFraction = min(0.45, min(28, width / 2) / width)
+        let opaque = NSColor.black.cgColor
+        let leftEdge = NSColor.black.withAlphaComponent(1 - leftStrength).cgColor
+        let rightEdge = NSColor.black.withAlphaComponent(1 - rightStrength).cgColor
+        fadeMask.frame = strip.bounds
+        fadeMask.colors = [leftEdge, opaque, opaque, rightEdge]
+        fadeMask.locations = [
+            NSNumber(value: 0),
+            NSNumber(value: Double(fadeFraction)),
+            NSNumber(value: Double(1 - fadeFraction)),
+            NSNumber(value: 1),
+        ]
+        if strip.layer?.mask !== fadeMask { strip.layer?.mask = fadeMask }
     }
 
     final class Grid: FragmentView {
@@ -1182,13 +1240,8 @@ final class TableBlockView: FragmentView {
             style.color(\.line).setFill()
             var y = spec.headerHeight
             for height in spec.rowHeights {
-                NSRect(x: 0, y: y, width: bounds.width, height: 1).fill()
+                NSRect(x: 0, y: y, width: bounds.width, height: 0.5).fill()
                 y += 1 + height
-            }
-            var x: CGFloat = 0
-            for width in spec.columns.dropLast() {
-                x += width
-                NSRect(x: x, y: 0, width: 1, height: bounds.height).fill()
             }
         }
     }

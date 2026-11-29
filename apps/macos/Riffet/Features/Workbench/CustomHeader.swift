@@ -12,7 +12,6 @@ struct CustomHeader<Status: View>: View {
     /// A plugin's runtime notice for the conversation, the toolbar's own view.
     @ViewBuilder let status: Status
     @Environment(\.palette) private var palette
-    @State private var titleAnchor = MenuAnchor()
 
     var body: some View {
         let style = DisplayPreferences.shared.style
@@ -63,10 +62,7 @@ struct CustomHeader<Status: View>: View {
     @ViewBuilder
     private func title(_ style: StyleSpec, conversation: Session?) -> some View {
         if let conversation {
-            SessionMenu(
-                workbench: workbench, session: conversation, inspectorTab: inspectorTab, inspectorOpen: inspectorOpen,
-                label: AnyView(titleLabel(conversation, style: style)), anchor: titleAnchor, panelsInHeader: true
-            )
+            titleLabel(conversation, style: style)
         } else if home {
             titleText(String(localized: "新会话"), style: style, color: palette.fg3)
         }
@@ -81,22 +77,20 @@ struct CustomHeader<Status: View>: View {
     }
 
     private func titleLabel(_ session: Session, style: StyleSpec) -> some View {
-        HStack(spacing: 6) {
+        let label = workbench.isAssistantMain(session) ? String(localized: "个人助理") : session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle
+        return HStack(spacing: 6) {
             if let agent = session.agent, !workbench.isAssistantMain(session) {
                 AgentIcon(id: agent, size: S(style.text.body), color: agentMarkColor(agent, palette) ?? palette.fg3)
             }
-            Text(workbench.isAssistantMain(session) ? String(localized: "个人助理") : session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
+            Text(label)
                 .font(.riffet(size: S(style.text.body), weight: .medium))
                 .foregroundStyle(palette.fg)
                 .lineLimit(1)
-            // The menu opens under the chevron.
-            Image(icon: "chevron.down")
-                .font(.riffet(size: S(style.text.label - 3), weight: .semibold))
-                .foregroundStyle(palette.fg3)
-                .background(MenuAnchorView(anchor: titleAnchor))
+                .truncationMode(.tail)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Space.xs)
         .frame(height: CustomChrome.control(style))
+        .help(label)
     }
 
     // MARK: Controls
@@ -252,7 +246,7 @@ private struct SessionTabsBar: View {
                         }
                     }) {
                         Image(icon: "chevron.down")
-                            .font(.riffet(size: S(style.text.label - 2), weight: .semibold))
+                            .font(.riffet(size: S(style.text.label - 2), weight: .medium))
                             .foregroundStyle(palette.fg3)
                             .frame(width: control, height: control)
                     }
@@ -308,6 +302,8 @@ private struct SessionTab: View, Equatable {
     let togglePin: () -> Void
     let rename: () -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     static func == (lhs: SessionTab, rhs: SessionTab) -> Bool {
@@ -316,6 +312,13 @@ private struct SessionTab: View, Equatable {
     }
 
     private var title: String { session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle }
+
+    private var fillColor: Color {
+        if active {
+            return appearsActive ? palette.bgSubtle : palette.bgHover
+        }
+        return hovering ? palette.bgHover : .clear
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
@@ -328,15 +331,15 @@ private struct SessionTab: View, Equatable {
             }
             CappedWidth(maximum: active ? 280 : 160) {
                 Text(title)
-                    .font(.riffet(size: S(style.text.body), weight: .regular))
-                    .foregroundStyle(active ? palette.fg : palette.fg3)
+                    .font(.riffet(size: S(style.text.body), weight: active ? .medium : .regular))
+                    .foregroundStyle(active ? (appearsActive ? palette.fg : palette.fg2) : palette.fg3)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             ZStack {
-                if hovering || active {
+                if appearsActive && (hovering || active) {
                     Button(action: close) {
-                        Image(icon: "xmark").font(.riffet(size: S(style.text.label - 3), weight: .semibold))
+                        Image(icon: "xmark").font(.riffet(size: S(style.text.label - 3), weight: .medium))
                     }
                     .buttonStyle(IconButtonStyle(size: 18))
                     .help("关闭")
@@ -354,10 +357,12 @@ private struct SessionTab: View, Equatable {
         .padding(.leading, 10)
         .padding(.trailing, 5)
         .frame(height: style.layout.header - 2 * Space.sm + 2)
-        .background(shape.fill(active ? palette.bgActive : hovering ? palette.bgHover : .clear))
+        .background(shape.fill(fillColor))
         .overlay {
             if preview {
-                shape.strokeBorder(active ? palette.fg4 : palette.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                shape.strokeBorder(active && appearsActive ? palette.fg4 : palette.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            } else if active && appearsActive {
+                shape.strokeBorder(palette.lineStrong, lineWidth: 0.5)
             }
         }
         .contentShape(shape)
@@ -377,6 +382,8 @@ private struct SessionTab: View, Equatable {
                 .disabled(model.rightToClose(session.id).isEmpty)
         }
         .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : Motion.fast, value: hovering) // perf-lint: allow leaf tab tint transition on hover
+        .animation(reduceMotion ? nil : Motion.fast, value: appearsActive) // perf-lint: allow leaf tab tint transition on focus change
         .help(title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)

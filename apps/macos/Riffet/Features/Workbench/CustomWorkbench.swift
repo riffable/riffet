@@ -93,6 +93,7 @@ struct CustomWorkbench<Content: View>: View {
     let sidebar: SidebarState
     @ViewBuilder let content: Content
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(CustomChrome.sidebarWidthKey) private var storedSidebarWidth: Double = 0
     /// The sidebar's width while its edge is dragged: the column follows, the content waits for the end.
@@ -103,11 +104,20 @@ struct CustomWorkbench<Content: View>: View {
 
     private var sidebarShown: Bool { sidebar.shown }
 
+    /// Inactive windows dampen behind-window translucency by raising the canvas tint, matching native chrome.
+    private var canvasOpacity: Double {
+        let base = DisplayPreferences.shared.sidebarTint
+        return appearsActive ? base : min(1, base + (1 - base) * 0.45)
+    }
+
     var body: some View {
         let style = DisplayPreferences.shared.style
         let width = CustomChrome.sidebarWidth(stored: storedSidebarWidth, style: style)
         ZStack(alignment: .leading) {
-            PaletteCanvasBackground(opacity: DisplayPreferences.shared.sidebarTint)
+            if !AppearanceStore.shared.hasUnderlayBackground {
+                PaletteCanvasBackground(opacity: canvasOpacity)
+                    .animation(reduceMotion ? nil : Motion.fast, value: appearsActive) // perf-lint: allow leaf backdrop tint transition on focus change
+            }
             // The content follows the sliding sidebar frame by frame (the toggle's animation); a
             // drag of the sidebar's edge moves only the sidebar, and the content waits for its end.
             HStack(spacing: 0) {
@@ -146,7 +156,12 @@ struct CustomWorkbench<Content: View>: View {
     @ViewBuilder
     private var sidebarBackdrop: some View {
         if !sidebarShown || peeking || draggedWidth != nil {
-            PaletteCanvasBackground(opacity: DisplayPreferences.shared.sidebarTint)
+            if AppearanceStore.shared.hasUnderlayBackground {
+                palette.bgSidebar.opacity(0.92)
+            } else {
+                PaletteCanvasBackground(opacity: canvasOpacity)
+                    .animation(reduceMotion ? nil : Motion.fast, value: appearsActive) // perf-lint: allow leaf backdrop tint transition on focus change
+            }
         } else {
             Color.clear
         }
@@ -194,25 +209,33 @@ struct CustomWorkbench<Content: View>: View {
     }
 }
 
-/// A card of the drawn window: the content's colour, rounded, with a faint shadow; the colour
-/// against the sidebar's is its edge, with no hairline. Outside a drawn window (`drawn` false: a
-/// conversation window) it is not applied at all, and the content keeps running up under the
-/// toolbar; that choice never changes for a view that exists.
+/// A card of the drawn window: the content's colour, rounded, with a crisp 0.5pt physical edge and
+/// a light contact shadow. Outside a drawn window (`drawn` false: a conversation window) it is not
+/// applied at all, and the content keeps running up under the toolbar; that choice never changes
+/// for a view that exists.
 struct CustomCard: ViewModifier {
     let drawn: Bool
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if drawn {
             let shape = RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
-            let fillOpacity = DisplayPreferences.shared.contentTint * palette.cardOpacity
+            let fillOpacity = DisplayPreferences.shared.contentTint * palette.cardOpacity * AppearanceStore.shared.underlaySurfaceOpacity
+            let visible = fillOpacity > 0.05
+            let edge = colorScheme == .dark ? Color.white.opacity(0.09) : palette.lineStrong
             content
                 .clipShape(shape)
                 .background(
                     shape.fill(palette.bg.opacity(fillOpacity))
-                        .elevation(fillOpacity > 0.05 ? .raised : nil)
+                        .elevation(visible ? .raised : nil)
                 )
+                .overlay {
+                    shape.strokeBorder(edge, lineWidth: 0.5)
+                        .opacity(visible ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
         } else {
             content
         }

@@ -65,8 +65,16 @@ data class AppearanceBackground(
     val areas: List<String> = emptyList(),
     /** 0 to 1. */
     val opacity: Double = 1.0,
-    /** `cover` or `tile`. */
+    /** `cover`, `tile` or `contain`. */
     val fit: String = "cover",
+    /** Optional dark-mode image; [asset] is used in both modes when omitted. */
+    val darkAsset: AppearanceAsset? = null,
+    /** `overlay` draws over the workbench; `underlay` sits behind surfaces. */
+    val placement: String = "overlay",
+    /** Viewport alignment (`center`, `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right`). */
+    val position: String = "center",
+    /** 0 to 1 opacity of the main content card when [placement] is `underlay`. */
+    val surfaceOpacity: Double? = null,
 )
 
 @Serializable

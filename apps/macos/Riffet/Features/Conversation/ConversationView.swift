@@ -22,6 +22,7 @@ struct ConversationView: View {
     /// Whether the conversation is wide enough for the overview column (`SessionAsideHost`).
     @State private var asideFits = false
     @State private var asideLink = TranscriptScrollLink()
+    @State private var composerDockHeight: CGFloat = 0
 
     /// Read from the workbench's cache, so a switch never shows another conversation's catalog
     /// or an empty one while the new one loads.
@@ -157,6 +158,7 @@ struct ConversationView: View {
         // Whether the column fits is decided by width alone.
         let asideAllowed = DisplayPreferences.shared.sessionOverview && !quickChat && !fullscreen && !workbench.showsCanvas
         let asideShown = asideAllowed && asideFits
+        let floatingDock = !fullscreen && !workbench.showsCanvas
         return ChatMotion(workbench: workbench, composer: composer, sessionId: session.id, layout: layout) {
             VStack(spacing: 0) {
                 if !fullscreen {
@@ -174,107 +176,63 @@ struct ConversationView: View {
                         if workbench.showsCanvas {
                             CanvasPage(workbench: workbench, session: session, composer: session.terminalHold != nil ? AnyView(TerminalHoldBar(workbench: workbench, session: session)) : AnyView(composerView(state, fullscreen: nil)), showTranscript: { workbench.showsCanvasPage = false })
                         } else {
-                        // One list per conversation: another one's rows, scroll offset and row sizes never carry over.
-                        TranscriptView(workbench: workbench, session: session, railHidden: asideShown, link: asideLink, restoreInput: { run in
-                            let composer = composer
-                            Task {
-                                if let draft = await workbench.takeBack(run) { composer.restore(draft, merging: true) }
-                            }
-                        })
-                            .id(session.id)
-                            .environment(\.openSubagent) { id, title in subagents = [SubagentTarget(id: id, title: title)] }
-                            .environment(\.quoteMessage) { text in composer.quote(text) }
-                            .overlay(alignment: .topTrailing) {
-                                if workbench.find?.open == true {
-                                    FindBar(workbench: workbench)
+                            // One list per conversation: another one's rows, scroll offset and row sizes never carry over.
+                            TranscriptView(workbench: workbench, session: session, railHidden: asideShown, bottomInset: floatingDock ? composerDockHeight : 0, link: asideLink, restoreInput: { run in
+                                let composer = composer
+                                Task {
+                                    if let draft = await workbench.takeBack(run) { composer.restore(draft, merging: true) }
+                                }
+                            })
+                                .id(session.id)
+                                .environment(\.openSubagent) { id, title in subagents = [SubagentTarget(id: id, title: title)] }
+                                .environment(\.quoteMessage) { text in composer.quote(text) }
+                                .overlay(alignment: .topTrailing) {
+                                    if workbench.find?.open == true {
+                                        FindBar(workbench: workbench)
+                                            .padding(.top, Space.xs)
+                                            .padding(.trailing, Space.md)
+                                            .transition(.opacity)
+                                    }
+                                }
+                                // The dismissible one floats: it comes and goes without moving the transcript.
+                                .overlay(alignment: .top) {
+                                    VStack(spacing: Space.xs) {
+                                        nativeNoticeBars(notices)
+                                        bookmarkNoticeBar(notices)
+                                    }
+                                        .frame(maxWidth: Column.width)
+                                        .padding(.horizontal, Column.gutter)
                                         .padding(.top, Space.xs)
-                                        .padding(.trailing, Space.md)
-                                        .transition(.opacity)
+                                        .frame(maxWidth: .infinity)
                                 }
-                            }
-                            // The dismissible one floats: it comes and goes without moving the transcript.
-                            .overlay(alignment: .top) {
-                                VStack(spacing: Space.xs) {
-                                    nativeNoticeBars(notices)
-                                    bookmarkNoticeBar(notices)
-                                }
-                                    .frame(maxWidth: Column.width)
-                                    .padding(.horizontal, Column.gutter)
-                                    .padding(.top, Space.xs)
-                                    .frame(maxWidth: .infinity)
-                            }
                         }
                     }
                     .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
                 }
-                VStack(spacing: Space.sm) {
-                    if !fullscreen {
-                        // What a conversation opens with joins its transcript's entrance.
-                        Group {
-                            bannerBar(shownBanner, state: state)
-                            FeedbackRegion(value: missingBar ? true : nil, active: feedbackActive) { _, live in
-                                NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: String(localized: "提供商已移除，无法继续发送")) {
-                                    if live {
-                                        Button("交接会话…") {
-                                            guard providerMissing else { return }
-                                            orchestrator.handoff()
-                                        }.buttonStyle(ChipButtonStyle())
-                                    }
-                                }
-                                .transition(ComposerMotion.insert)
-                            }
-                            .id("\(feedbackScope)|provider-missing")
-                            if let interaction = workbench.interaction {
-                                InteractionCardView(workbench: workbench, interaction: interaction, openTerminal: state.supportsTerminal ? { openDrawer() } : nil)
-                                    .id(interaction.id)
-                                    .transition(ComposerMotion.insert)
-                            }
-                            FeedbackRegion(value: state.unknownAttention && state.supportsTerminal ? String(localized: "\(state.label) 正在等待操作。\(String(localized: "请打开终端继续。"))") : nil, active: feedbackActive) { text, live in
-                                NoticeBar(tone: live ? .warning : .neutral, symbol: "sparkles", text: text) {
-                                    if live && state.supportsTerminal {
-                                        Button("打开终端") {
-                                            guard self.state.unknownAttention else { return }
-                                            openDrawer()
-                                        }.buttonStyle(ChipButtonStyle())
-                                    }
-                                }
-                                .transition(ComposerMotion.insert)
-                            }
-                            .id("\(feedbackScope)|attention")
-                        }
-                        .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
-                    }
-                    ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: fullscreen, planInAside: asideShown)
-                    FeedbackRegion(value: workbench.configurationError ?? workbench.recoveryError?.text, active: feedbackActive) { error, live in
-                        HStack {
-                            Text(error).font(.riffet(size: S(12))).foregroundStyle(live ? palette.danger : palette.fg3)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .transition(ComposerMotion.insert)
-                    }
-                    .id("\(feedbackScope)|configuration")
-                    .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
-                    // The canvas hosts the composer itself, over its next-question slot.
-                    if !workbench.showsCanvas {
-                        if session.terminalHold != nil {
-                            TerminalHoldBar(workbench: workbench, session: session)
-                                .onAppear { fullscreen = false }
-                        } else {
-                            composerView(state, fullscreen: $fullscreen)
-                                .frame(maxHeight: fullscreen ? .infinity : nil)
-                        }
-                        if !fullscreen { catalogStatusLine(status) }
-                    }
+                if !floatingDock {
+                    composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
+                        .frame(maxWidth: Column.width, maxHeight: fullscreen ? .infinity : nil)
+                        .padding(.horizontal, Column.gutter)
+                        .padding(.bottom, Space.lg + 2)
+                        .padding(.top, fullscreen ? Space.lg : Space.xs)
+                        .frame(maxWidth: .infinity)
+                        // Over the canvas what is left (a permission card, a notice) floats on the plane rather than taking a strip from it.
+                        .frame(height: workbench.showsCanvas ? 0 : nil, alignment: .bottom)
                 }
-                .frame(maxWidth: Column.width, maxHeight: fullscreen ? .infinity : nil)
-                .padding(.horizontal, Column.gutter)
-                .padding(.bottom, Space.lg + 2)
-                .padding(.top, fullscreen ? Space.lg : Space.xs)
-                .frame(maxWidth: .infinity)
-                // Over the canvas what is left (a permission card, a notice) floats on the plane rather than taking a strip from it.
-                .frame(height: workbench.showsCanvas ? 0 : nil, alignment: .bottom)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                if floatingDock {
+                    composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
+                        .frame(maxWidth: Column.width)
+                        .padding(.horizontal, Column.gutter)
+                        .padding(.bottom, Space.lg + 2)
+                        .padding(.top, Space.xs)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if abs(composerDockHeight - height) > 0.5 { composerDockHeight = height }
+                        }
+                }
+            }
             .modifier(SessionAsideHost(
                 workbench: workbench, session: session, link: asideLink, allowed: asideAllowed,
                 needed: Column.width + Column.gutter * 2 + SessionAside.width, fits: $asideFits
@@ -293,6 +251,68 @@ struct ConversationView: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
             composer.accept(providers: providers, upload: { try await workbench.upload($0, projectId: session.projectId) })
             return true
+        }
+    }
+
+    private func composerDock(_ state: ConversationState, shownBanner: Banner?, missingBar: Bool, status: CatalogStatus?, asideShown: Bool) -> some View {
+        VStack(spacing: Space.sm) {
+            if !fullscreen {
+                // What a conversation opens with joins its transcript's entrance.
+                Group {
+                    bannerBar(shownBanner, state: state)
+                    FeedbackRegion(value: missingBar ? true : nil, active: feedbackActive) { _, live in
+                        NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: String(localized: "提供商已移除，无法继续发送")) {
+                            if live {
+                                Button("交接会话…") {
+                                    guard providerMissing else { return }
+                                    orchestrator.handoff()
+                                }.buttonStyle(ChipButtonStyle())
+                            }
+                        }
+                        .transition(ComposerMotion.insert)
+                    }
+                    .id("\(feedbackScope)|provider-missing")
+                    if let interaction = workbench.interaction {
+                        InteractionCardView(workbench: workbench, interaction: interaction, openTerminal: state.supportsTerminal ? { openDrawer() } : nil)
+                            .id(interaction.id)
+                            .transition(ComposerMotion.insert)
+                    }
+                    FeedbackRegion(value: state.unknownAttention && state.supportsTerminal ? String(localized: "\(state.label) 正在等待操作。\(String(localized: "请打开终端继续。"))") : nil, active: feedbackActive) { text, live in
+                        NoticeBar(tone: live ? .warning : .neutral, symbol: "sparkles", text: text) {
+                            if live && state.supportsTerminal {
+                                Button("打开终端") {
+                                    guard self.state.unknownAttention else { return }
+                                    openDrawer()
+                                }.buttonStyle(ChipButtonStyle())
+                            }
+                        }
+                        .transition(ComposerMotion.insert)
+                    }
+                    .id("\(feedbackScope)|attention")
+                }
+                .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
+            }
+            ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: fullscreen, planInAside: asideShown)
+            FeedbackRegion(value: workbench.configurationError ?? workbench.recoveryError?.text, active: feedbackActive) { error, live in
+                HStack {
+                    Text(error).font(.riffet(size: S(12))).foregroundStyle(live ? palette.danger : palette.fg3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .transition(ComposerMotion.insert)
+            }
+            .id("\(feedbackScope)|configuration")
+            .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
+            // The canvas hosts the composer itself, over its next-question slot.
+            if !workbench.showsCanvas {
+                if session.terminalHold != nil {
+                    TerminalHoldBar(workbench: workbench, session: session)
+                        .onAppear { fullscreen = false }
+                } else {
+                    composerView(state, fullscreen: $fullscreen)
+                        .frame(maxHeight: fullscreen ? .infinity : nil)
+                }
+                if !fullscreen { catalogStatusLine(status) }
+            }
         }
     }
 

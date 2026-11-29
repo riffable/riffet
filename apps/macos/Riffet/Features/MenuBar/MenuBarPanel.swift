@@ -69,6 +69,7 @@ private struct RunningProgress: View {
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
     @State private var windowAnchor = NSView()
@@ -77,7 +78,8 @@ struct MenuBarPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
-            header.padding(.leading, Space.sm)
+            header
+            Rectangle().fill(palette.lineStrong).frame(height: 0.5)
             ServiceAlertBanner(compact: true)
             if let workbench = model.workbench {
                 if let session = approvalSession, let interaction = approvalInteraction {
@@ -85,7 +87,7 @@ struct MenuBarPanel: View {
                         HStack {
                             Button { approvalSession = nil; approvalInteraction = nil } label: { Image(icon: "chevron.left") }
                                 .buttonStyle(IconButtonStyle()).accessibilityLabel(Text("返回"))
-                            Text("审批").font(.riffet(size: S(13), weight: .semibold)).lineLimit(1)
+                            Text("审批").font(RiffetFont.barTitle).lineLimit(1)
                             Spacer()
                         }
                         .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
@@ -117,7 +119,11 @@ struct MenuBarPanel: View {
                     sessions(workbench)
                 }
             } else {
-                Text(phaseText).font(.riffet(size: S(12.5))).foregroundStyle(palette.fg3).padding(.horizontal, Space.sm)
+                Text(phaseText)
+                    .font(RiffetFont.label)
+                    .foregroundStyle(palette.fg2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Space.lg)
             }
             HStack(spacing: Space.sm) {
                 Button {
@@ -126,28 +132,49 @@ struct MenuBarPanel: View {
                         model.whenReady { $0.showHomeTab(quickChat: false) }
                     }
                 } label: {
-                    Label("新建任务", icon: "square.and.pencil").frame(maxWidth: .infinity)
+                    HStack(spacing: Space.xs + Space.xxs) {
+                        Image(icon: "square.and.pencil")
+                            .font(RiffetFont.label)
+                            .imageScale(.medium)
+                            .foregroundStyle(palette.fg2)
+                        Text("新建任务")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 Button { navigate { QuickPrompt.show() } } label: {
-                    Label("快速对话", icon: "questionmark.bubble").frame(maxWidth: .infinity)
+                    HStack(spacing: Space.xs + Space.xxs) {
+                        Image(icon: "questionmark.bubble")
+                            .font(RiffetFont.label)
+                            .imageScale(.medium)
+                            .foregroundStyle(palette.fg2)
+                        Text("快速对话")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .buttonStyle(SolidButtonStyle(kind: .secondary))
+            .buttonStyle(MenuBarKeycapButtonStyle())
         }
-        .padding(Space.sm)
+        .padding(Space.md)
         .frame(width: 360)
+        .background(palette.bgPopover.opacity(colorScheme == .dark ? 0.84 : 0.86))
         .background(MenuBarWindowAnchor(view: windowAnchor).frame(width: 0, height: 0))
     }
 
     /// The server's state only when it needs attention; a healthy one keeps its manager and port in the tooltip.
     private var header: some View {
         HStack(spacing: Space.sm) {
-            Text("Riffet").font(.riffet(size: S(13), weight: .semibold))
-                .help(serverDetail ?? "")
+            HStack(spacing: Space.sm) {
+                BrandMark(front: palette.fg, back: palette.accent)
+                    .frame(width: 18, height: 18)
+                Text("Riffet")
+                    .font(RiffetFont.text(RiffetTextSize.sm, weight: .semibold))
+                    .foregroundStyle(palette.fg)
+            }
+            .help(serverDetail ?? "")
             Spacer()
             if let serverText {
                 Circle().fill(serverColor).frame(width: 6, height: 6)
-                Text(serverText).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3)
+                Text(serverText).font(RiffetFont.footnote).foregroundStyle(palette.fg3)
             }
             HStack(spacing: Space.xxs) {
                 Button { navigate { openSettings(); NSApp.activate() } } label: { Image(icon: "gearshape") }
@@ -169,7 +196,11 @@ struct MenuBarPanel: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 if waiting.isEmpty && running.isEmpty {
-                    Text("没有运行中的会话").font(.riffet(size: S(12.5))).foregroundStyle(palette.fg4).padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
+                    Text("没有运行中的会话")
+                        .font(RiffetFont.label)
+                        .foregroundStyle(palette.fg2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Space.lg)
                         .transition(.opacity)
                 }
                 ForEach(waiting, id: \.id) { session in
@@ -196,15 +227,15 @@ struct MenuBarPanel: View {
             HStack(spacing: Space.sm) {
                 Spinner(size: .mini).frame(width: 14)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(session.shownTitle.ifEmpty(String(localized: "新会话"))).font(.riffet(size: S(12.5))).foregroundStyle(palette.fg).lineLimit(1)
+                    Text(session.shownTitle.ifEmpty(String(localized: "新会话"))).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
                     if let project = workbench.project(session.projectId) {
-                        Text(project.name).font(.riffet(size: S(11))).foregroundStyle(palette.fg3).lineLimit(1)
+                        Text(project.name).font(RiffetFont.footnote).foregroundStyle(palette.fg3).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let since = ServerTime.date(session.activeSince) {
                     Text(since, style: .timer)
-                        .font(.riffet(size: S(11)).monospacedDigit())
+                        .font(RiffetFont.footnote.monospacedDigit())
                         .foregroundStyle(palette.fg3)
                         .fixedSize()
                 }
@@ -263,6 +294,88 @@ struct MenuBarPanel: View {
     }
 }
 
+/// Tactile keycap button for the menu bar footer: concentric `Radius.container` corner radius,
+/// 36pt height, subtle top-lit gradient surface, 0.5pt crisp border with top inner highlight, and
+/// damped 0.975 press scale.
+private struct MenuBarKeycapButtonStyle: ButtonStyle {
+    @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        KeycapBody(
+            configuration: configuration,
+            palette: palette,
+            colorScheme: colorScheme,
+            enabled: enabled,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    private struct KeycapBody: View {
+        let configuration: Configuration
+        let palette: Palette
+        let colorScheme: ColorScheme
+        let enabled: Bool
+        let reduceMotion: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
+            let dark = colorScheme == .dark
+            configuration.label
+                .font(RiffetFont.barTitle)
+                .foregroundStyle(palette.fg)
+                .padding(.horizontal, Space.sm)
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background {
+                    shape.fill(surfaceFill(dark: dark))
+                        .elevation(configuration.isPressed ? nil : .raised)
+                }
+                .overlay {
+                    shape.inset(by: 0.5).strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(dark ? 0.11 : 0.78),
+                                Color.white.opacity(0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 0.5
+                    )
+                }
+                .overlay {
+                    shape.strokeBorder(
+                        dark ? Color.black.opacity(0.35) : palette.lineStrong,
+                        lineWidth: 0.5
+                    )
+                }
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+                .opacity(enabled ? (configuration.isPressed ? 0.92 : 1) : 0.5)
+                .contentShape(shape)
+                .onHover { hovering = $0 && enabled }
+                .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+                .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
+        }
+
+        private func surfaceFill(dark: Bool) -> AnyShapeStyle {
+            if dark {
+                let alpha = configuration.isPressed ? 0.11 : hovering ? 0.10 : 0.07
+                return AnyShapeStyle(Color.white.opacity(alpha))
+            }
+            if configuration.isPressed {
+                return AnyShapeStyle(palette.bgActive)
+            }
+            let top = hovering ? palette.bgElevated : palette.bgElevated.opacity(0.96)
+            let bottom = hovering ? palette.bgSubtle.opacity(0.75) : palette.bgSubtle
+            return AnyShapeStyle(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+        }
+    }
+}
+
 /// Captures only this menu's window, so opening a destination never hides another app window.
 private struct MenuBarWindowAnchor: NSViewRepresentable {
     let view: NSView
@@ -292,8 +405,8 @@ struct WaitingRow: View {
                     HStack(spacing: Space.sm) {
                         Circle().fill(palette.warning).frame(width: 6, height: 6).frame(width: 14)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(session.shownTitle.ifEmpty(String(localized: "新会话"))).font(.riffet(size: S(12.5))).foregroundStyle(palette.fg).lineLimit(1)
-                            Text("等待你确认").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                            Text(session.shownTitle.ifEmpty(String(localized: "新会话"))).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
+                            Text("等待你确认").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -353,7 +466,7 @@ struct ServiceAlertBanner: View {
     private func actions(_ alert: ServiceAlert, live: Bool) -> some View {
         if !live {
             if model.serviceAlert == nil, model.phase == .ready {
-                Text("已恢复").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                Text("已恢复").font(RiffetFont.caption).foregroundStyle(palette.fg3)
             }
         } else {
             HStack(spacing: Space.xs) {

@@ -28,10 +28,12 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
     @Environment(\.workbenchScope) private var scope
     @Environment(\.covered) private var covered
     @Environment(\.composerEscape) private var escape
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var focused = false
     @State private var textHeight: CGFloat = 0
     @State private var pickingLater = false
     @State private var laterDate = Date.now
@@ -52,11 +54,13 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     /// Filled by a skills-and-tools picker among the controls: the + button then opens a menu.
     @State private var toolsSlot = ComposerToolsSlot()
     @State private var attachAnchor = MenuAnchor()
+    @State private var focusBoundary = ComposerFocusBoundary()
 
     private let lineHeight: CGFloat = 21
-    private let fullscreenButtonSize: CGFloat = 26
+    private let fullscreenButtonSize: CGFloat = 28
 
     private var isFullscreen: Bool { fullscreen?.wrappedValue == true }
+    private var isFocused: Bool { focused && appearsActive }
 
     private var editorHeight: CGFloat {
         let minimum = lineHeight * minLines + 4
@@ -190,7 +194,9 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     onSubmit: { interrupt in if sendEnabled && !model.schedulingLater { onSend(interrupt) } },
                     onPasteFiles: { _ in model.paste(upload: upload) },
                     onKey: handle,
-                    onComposing: { composing = $0 }
+                    onComposing: { composing = $0 },
+                    onFocusChange: { focused = $0 },
+                    focusBoundary: focusBoundary
                 )
                 .frame(height: isFullscreen ? nil : editorHeight)
                 .frame(maxHeight: isFullscreen ? .infinity : nil)
@@ -227,11 +233,25 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         .frame(maxHeight: isFullscreen ? .infinity : nil)
         // The user bubble's radius: what is typed and what was sent share one shape.
         .background(
+            ComposerBoundaryProbe { focusBoundary.card = $0 }
+                .allowsHitTesting(false)
+        )
+        .background(
             RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
                 .fill(palette.bgElevated)
-                .elevation(.float)
+                .elevation(isFocused ? .floatFocus : .float)
         )
-        .overlay(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
+                .stroke(palette.accent.opacity(isFocused ? 0.12 : 0), lineWidth: 3)
+                .allowsHitTesting(false)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
+                .strokeBorder(isFocused ? palette.accent.opacity(0.45) : palette.lineStrong, lineWidth: isFocused ? 1 : 0.5)
+                .allowsHitTesting(false)
+        )
+        .animation(reduceMotion ? nil : Motion.fast, value: isFocused)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
         .overlay(alignment: .topLeading) {
             if menuOpen, let trigger {
@@ -241,6 +261,11 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     files: files, filesLoading: filesLoading, supportsFiles: features.searchFiles != nil, sessions: sessionCandidates, projects: features.sessionProjects, highlight: highlight,
                     choose: choose, hover: { highlight = $0 }
                 )
+                .background(
+                    ComposerBoundaryProbe { focusBoundary.menu = $0 }
+                        .allowsHitTesting(false)
+                )
+                .onDisappear { focusBoundary.menu = nil }
                 .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuHeight = $0 }
@@ -265,7 +290,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             }) {
                 Image(icon: "clock")
             }
-            .buttonStyle(IconButtonStyle(size: 26))
+            .buttonStyle(IconButtonStyle(size: 28))
             .disabled(!sendEnabled || !model.canSend || model.schedulingLater)
             .help("稍后发送")
             .accessibilityLabel("稍后发送")
@@ -298,7 +323,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         } label: {
             Image(icon: "plus")
         }
-        .buttonStyle(IconButtonStyle(size: 26))
+        .buttonStyle(IconButtonStyle(size: 28))
         .background(MenuAnchorView(anchor: attachAnchor))
         .help("添加附件（也可以拖入或粘贴）")
     }
@@ -508,16 +533,19 @@ struct ComposerView<Controls: View, Trailing: View>: View {
 private struct ComposerActionButtonStyle: ButtonStyle {
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.riffet(size: S(13), weight: .bold))
-            .foregroundStyle(enabled ? palette.primaryFg : palette.fg4)
+            .font(.riffet(size: S(13), weight: .semibold))
+            .foregroundStyle(enabled ? (appearsActive ? palette.primaryFg : palette.fg3) : palette.fg4)
             .frame(width: 30, height: 30)
-            .background(Circle().fill(enabled ? palette.primary : palette.bgMuted))
+            .background(Circle().fill(enabled && appearsActive ? palette.primary : palette.bgMuted))
             .opacity(configuration.isPressed ? 0.8 : 1)
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(Motion.fast, value: configuration.isPressed)
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.965 : 1))
+            .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
             .contentShape(Circle())
     }
 }

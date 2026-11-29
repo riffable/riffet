@@ -50,7 +50,7 @@ private enum MenuMetric {
     static let separatorHeight: CGFloat = 9
     static let inset: CGFloat = 10
     static let gap: CGFloat = 10
-    static let icon: CGFloat = 14
+    static let icon: CGFloat = 13
     static let largeImage: CGFloat = 36
     static let largeImageRowHeight: CGFloat = 60
     static let anchorGap: CGFloat = 6
@@ -88,7 +88,7 @@ private struct MenuLook {
         fg3 = palette.nsColor(\.fg3)
         fg4 = palette.nsColor(\.fg4)
         line = palette.nsColor(\.line)
-        border = palette.nsColor(\.line)
+        border = palette.nsColor(\.lineStrong)
         radius = style.radii.menu
         // A row's corner nests inside the card's, which is padded by `MenuMetric.pad`.
         rowRadius = min(style.radii.container, max(4, style.radii.menu - MenuMetric.pad))
@@ -189,7 +189,7 @@ private final class MenuCardView: NSView {
         guard let layer else { return }
         layer.cornerRadius = look.radius
         layer.cornerCurve = .continuous
-        layer.borderWidth = 1
+        layer.borderWidth = 0.5
         layer.masksToBounds = false
         layer.shadowPath = CGPath(roundedRect: NSRect(origin: .zero, size: size), cornerWidth: look.radius, cornerHeight: look.radius, transform: nil)
         refreshColors()
@@ -367,12 +367,22 @@ private final class MenuRowsView: NSView {
     }
 }
 
+private enum MenuOpenOrigin {
+    case top(pivotX: CGFloat?)
+    case bottom(pivotX: CGFloat?)
+    case leading
+    case trailing
+}
+
 /// One open menu: its panel, card and rows.
 @MainActor
 private final class MenuLevel {
     let menu: NSMenu
     let panel: DrawnMenuPanel
     let list: MenuRowsView
+    private let card: MenuCardView
+    private var openOrigin: MenuOpenOrigin = .top(pivotX: nil)
+    private var closed = false
     /// The row whose submenu is open as the next level.
     var openRow: Int?
 
@@ -458,18 +468,135 @@ private final class MenuLevel {
         container.addSubview(card)
         panel.contentView = container
         self.panel = panel
+        self.card = card
         self.list = list
     }
 
     var size: CGSize { list.bounds.size }
 
-    func place(cardTopLeft: NSPoint) {
+    func place(cardTopLeft: NSPoint, origin: MenuOpenOrigin) {
+        openOrigin = origin
         let margin = MenuMetric.shadowMargin
         panel.setFrameOrigin(NSPoint(x: cardTopLeft.x - margin, y: cardTopLeft.y - size.height - margin))
+        animateOpen(from: origin)
         panel.orderFrontRegardless()
     }
 
-    func close() { panel.orderOut(nil) }
+    func close(animated: Bool = true) {
+        guard !closed else { return }
+        closed = true
+        guard animated, panel.isVisible, let layer = card.layer else {
+            panel.orderOut(nil)
+            return
+        }
+        panel.ignoresMouseEvents = true
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let duration: CFTimeInterval = reduceMotion ? 0.07 : 0.085
+        let timing = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+        let panel = self.panel
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            MainActor.assumeIsolated {
+                panel.orderOut(nil)
+            }
+        }
+        let currentOpacity = layer.presentation()?.opacity ?? layer.opacity
+        let currentTransform = layer.presentation()?.transform ?? layer.transform
+        layer.removeAnimation(forKey: "menuTransition")
+        if reduceMotion {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = currentOpacity
+            fade.toValue = Float(0)
+            fade.duration = duration
+            fade.timingFunction = timing
+            layer.opacity = 0
+            layer.add(fade, forKey: "menuTransition")
+        } else {
+            let endTransform = Self.transitionTransform(for: layer, origin: openOrigin, scale: 0.975, shift: 3)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = currentOpacity
+            fade.toValue = Float(0)
+
+            let transform = CABasicAnimation(keyPath: "transform")
+            transform.fromValue = currentTransform
+            transform.toValue = endTransform
+
+            let group = CAAnimationGroup()
+            group.animations = [fade, transform]
+            group.duration = duration
+            group.timingFunction = timing
+            layer.opacity = 0
+            layer.transform = endTransform
+            layer.add(group, forKey: "menuTransition")
+        }
+        CATransaction.commit()
+    }
+
+    private func animateOpen(from origin: MenuOpenOrigin) {
+        guard let layer = card.layer else { return }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        layer.removeAnimation(forKey: "menuTransition")
+        layer.opacity = 1
+        layer.transform = CATransform3DIdentity
+        if reduceMotion {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = Float(0)
+            fade.toValue = Float(1)
+            fade.duration = 0.09
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            fade.fillMode = .backwards
+            layer.add(fade, forKey: "menuTransition")
+            return
+        }
+        let startTransform = Self.transitionTransform(for: layer, origin: origin, scale: 0.965, shift: 4)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = Float(0)
+        fade.toValue = Float(1)
+
+        let transform = CABasicAnimation(keyPath: "transform")
+        transform.fromValue = startTransform
+        transform.toValue = CATransform3DIdentity
+
+        let group = CAAnimationGroup()
+        group.animations = [fade, transform]
+        group.duration = 0.135
+        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+        group.fillMode = .backwards
+        layer.add(group, forKey: "menuTransition")
+    }
+
+    private static func transitionTransform(for layer: CALayer, origin: MenuOpenOrigin, scale: CGFloat, shift: CGFloat) -> CATransform3D {
+        let w = layer.bounds.width
+        let h = layer.bounds.height
+        let ax = layer.anchorPoint.x * w
+        let ay = layer.anchorPoint.y * h
+        let flipped = layer.isGeometryFlipped
+        let pivot: CGPoint
+        let offset: CGPoint
+        switch origin {
+        case .top(let pivotX):
+            let px = min(max(pivotX ?? (w / 2), 0), w)
+            pivot = CGPoint(x: px, y: flipped ? 0 : h)
+            offset = CGPoint(x: 0, y: flipped ? -shift : shift)
+        case .bottom(let pivotX):
+            let px = min(max(pivotX ?? (w / 2), 0), w)
+            pivot = CGPoint(x: px, y: flipped ? h : 0)
+            offset = CGPoint(x: 0, y: flipped ? shift : -shift)
+        case .leading:
+            pivot = CGPoint(x: 0, y: flipped ? 0 : h)
+            offset = CGPoint(x: -shift, y: 0)
+        case .trailing:
+            pivot = CGPoint(x: w, y: flipped ? 0 : h)
+            offset = CGPoint(x: shift, y: 0)
+        }
+        let dx = pivot.x - ax
+        let dy = pivot.y - ay
+        let toOrigin = CATransform3DMakeTranslation(-dx, -dy, 0)
+        let scaled = CATransform3DMakeScale(scale, scale, 1)
+        let back = CATransform3DMakeTranslation(dx + offset.x, dy + offset.y, 0)
+        return CATransform3DConcat(CATransform3DConcat(toOrigin, scaled), back)
+    }
 
     /// The row under a screen point: `nil` outside the card, `.some(nil)` on its padding.
     func hit(_ point: NSPoint) -> Int?? {
@@ -544,6 +671,7 @@ private final class MenuSession {
     private var levels: [MenuLevel] = []
     private var chosen: (menu: NSMenu, index: Int)?
     private var done = false
+    private var animateClose = true
     private var pressed = false
     private var pending: (level: MenuLevel, row: Int, due: Date)?
     private var observers: [NSObjectProtocol] = []
@@ -565,13 +693,20 @@ private final class MenuSession {
         let anchorRect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         let size = level.size
         var top = aboveAnchor ? min(anchorRect.maxY + MenuMetric.anchorGap + size.height, visible.maxY) : origin.y
+        var openedAbove = aboveAnchor
         if top - size.height < visible.minY {
             // No room below: above the anchor, or pinned to the screen's bottom if that does not fit either.
             let above = anchorRect.maxY + 4 + size.height
-            top = above <= visible.maxY ? above : visible.minY + size.height
+            if above <= visible.maxY {
+                top = above
+                openedAbove = true
+            } else {
+                top = visible.minY + size.height
+            }
         }
         let x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-        level.place(cardTopLeft: NSPoint(x: x, y: top))
+        let pivotX = anchorRect.midX - x
+        level.place(cardTopLeft: NSPoint(x: x, y: top), origin: openedAbove ? .bottom(pivotX: pivotX) : .top(pivotX: pivotX))
         levels = [level]
         wire(level)
         if NSWorkspace.shared.isVoiceOverEnabled { NSAccessibility.post(element: level.list, notification: .created) }
@@ -595,8 +730,9 @@ private final class MenuSession {
 
     // MARK: Ending
 
-    private func finish(_ choice: (menu: NSMenu, index: Int)? = nil) {
+    private func finish(_ choice: (menu: NSMenu, index: Int)? = nil, animated: Bool = true) {
         chosen = choice
+        animateClose = animated
         done = true
         // A nextEvent blocked without a deadline needs something to wake it.
         if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
@@ -613,7 +749,7 @@ private final class MenuSession {
             MainActor.assumeIsolated { self?.finish() }
         })
         observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finish() }
+            MainActor.assumeIsolated { self?.finish(animated: false) }
         })
     }
 
@@ -622,7 +758,8 @@ private final class MenuSession {
         globalMonitor = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        levels.forEach { $0.close() }
+        let animated = animateClose
+        levels.forEach { $0.close(animated: animated) }
         levels = []
         pending = nil
     }
@@ -750,10 +887,14 @@ private final class MenuSession {
         let card = parent.cardFrame
         let rowTop = card.maxY - parent.list.rect(row).minY
         var x = card.maxX - 4
-        if x + level.size.width > visible.maxX { x = card.minX - level.size.width + 4 }
+        var openOrigin: MenuOpenOrigin = .leading
+        if x + level.size.width > visible.maxX {
+            x = card.minX - level.size.width + 4
+            openOrigin = .trailing
+        }
         var top = min(rowTop + MenuMetric.pad, visible.maxY)
         if top - level.size.height < visible.minY { top = visible.minY + level.size.height }
-        level.place(cardTopLeft: NSPoint(x: max(x, visible.minX), y: top))
+        level.place(cardTopLeft: NSPoint(x: max(x, visible.minX), y: top), origin: openOrigin)
         parent.openRow = row
         parent.highlight(row)
         levels.append(level)

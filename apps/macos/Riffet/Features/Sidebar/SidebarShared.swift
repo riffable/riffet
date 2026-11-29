@@ -68,18 +68,38 @@ extension Workbench {
     }
 }
 
+/// Suppresses sidebar row hover highlights and hover cards while the pointer rests over the
+/// floating footer capsule above the scroll view. Because rows short-circuit `hovering && !blocked`,
+/// only the single currently-hovered row observes `blocked`.
+@MainActor
+@Observable
+final class SidebarHoverGate {
+    var blocked = false
+
+    func setBlocked(_ value: Bool) {
+        guard blocked != value else { return }
+        blocked = value
+        if value { SessionHoverCardController.shared.hideNow() }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var sidebarHoverGate: SidebarHoverGate?
+}
+
 private struct SessionRowHover: ViewModifier {
     let box: HoverAnchorBox
     let info: () -> SessionHoverInfo
     let hover: (Bool) -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.sidebarHoverGate) private var hoverGate
 
     func body(content: Content) -> some View {
         content
             .background(HoverAnchor(box: box))
             .onHover { hovering in
                 hover(hovering)
-                if hovering, let anchor = box.view {
+                if hovering, hoverGate?.blocked != true, let anchor = box.view {
                     SessionHoverCardController.shared.schedule(info: info(), palette: palette, anchor: anchor)
                 } else {
                     SessionHoverCardController.shared.hide(anchor: box.view)

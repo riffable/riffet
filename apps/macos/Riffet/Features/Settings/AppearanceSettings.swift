@@ -246,7 +246,7 @@ struct WindowSettings: View {
 
                 if !prefs.reduceTransparency, prefs.windowMaterial != .solid {
                     SettingsRow("侧栏透明度") {
-                        SettingsNumberSlider(value: $prefs.sidebarTransparency, range: 0...100, step: 5, suffix: "%", defaultValue: 60)
+                        SettingsNumberSlider(value: $prefs.sidebarTransparency, range: 0...100, step: 5, suffix: "%", defaultValue: 25)
                     }
                     SettingsRow("主区透明度") {
                         SettingsNumberSlider(value: $prefs.contentTransparency, range: 0...100, step: 5, suffix: "%", defaultValue: 0)

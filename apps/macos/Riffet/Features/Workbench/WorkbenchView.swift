@@ -111,7 +111,16 @@ struct WorkbenchView: View {
         .environment(\.workbenchScope, workbench)
         .pluginCommandPresenter(workbench)
         .sessionDeletionDialog(workbench)
-        .background { WindowBackdrop(material: DisplayPreferences.shared.material).ignoresSafeArea() }
+        .background {
+            ZStack {
+                WindowBackdrop(material: DisplayPreferences.shared.material)
+                if AppearanceStore.shared.hasUnderlayBackground {
+                    PaletteCanvasBackground(opacity: DisplayPreferences.shared.sidebarTint)
+                }
+                AppearanceBackdrop(placement: .underlay)
+            }
+            .ignoresSafeArea()
+        }
         .background(WorkbenchWindowBinder(workbench: workbench))
         .background(WindowTitleBarBinder(
             lightsDrop: drawn ? CustomChrome.trafficLightsDrop(DisplayPreferences.shared.style) : 0
@@ -119,7 +128,7 @@ struct WorkbenchView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // A running benchmark labels its own pages.
         .onChange(of: perfPage, initial: true) { _, page in if !isWindow, !PerfBenchmark.shared.running { PerfMonitor.shared.page = page } }
-        .overlay { AppearanceBackdrop() }
+        .overlay { AppearanceBackdrop(placement: .overlay) }
         .overlay { ImageViewerOverlay() }
         .onChange(of: panelPlacement) { old, new in
             guard old.shown != new.shown else { return }
@@ -320,16 +329,19 @@ struct WorkbenchView: View {
     }
 
     /// The content's colour over the window material; pages in the detail column paint none of their own.
-    private var canvas: Color { palette.bg.opacity(DisplayPreferences.shared.contentTint) }
+    private var canvas: Color { palette.bg.opacity(DisplayPreferences.shared.contentTint * AppearanceStore.shared.underlaySurfaceOpacity) }
 
     /// Content column backdrop when not framed by `CustomCard` (a conversation window): blends the
-    /// canvas gradient through `palette.bg`.
+    /// canvas gradient through `palette.bg`, or lets an underlay wallpaper show through.
     @ViewBuilder
     private var canvasBackdrop: some View {
+        let surfaceOpacity = AppearanceStore.shared.underlaySurfaceOpacity
         if palette.gradient != nil, palette.cardOpacity < 1 {
             ZStack {
-                PaletteCanvasBackground(opacity: DisplayPreferences.shared.sidebarTint)
-                palette.bg.opacity(DisplayPreferences.shared.contentTint * palette.cardOpacity)
+                if !AppearanceStore.shared.hasUnderlayBackground {
+                    PaletteCanvasBackground(opacity: DisplayPreferences.shared.sidebarTint)
+                }
+                palette.bg.opacity(DisplayPreferences.shared.contentTint * palette.cardOpacity * surfaceOpacity)
             }
         } else {
             canvas

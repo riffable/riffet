@@ -186,6 +186,7 @@ struct SessionLeadingMark: View {
     /// The status of the task the conversation belongs to (`WorkItemSummary.status`).
     let taskStatus: String?
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         let running = SessionStatePill.running(session.state)
@@ -202,7 +203,7 @@ struct SessionLeadingMark: View {
             } else if running {
                 Spinner(size: .mini).help("运行中").accessibilityLabel("运行中")
             } else if session.state == .waiting {
-                dot(palette.warning)
+                dot(palette.warning, halo: true)
             } else if unread {
                 dot(session.state == .failed ? palette.danger : palette.accent).accessibilityLabel("未读")
             } else if let taskStatus {
@@ -212,8 +213,14 @@ struct SessionLeadingMark: View {
         .frame(width: 16, height: 16)
     }
 
-    private func dot(_ color: Color) -> some View {
-        Circle().fill(color).frame(width: 7, height: 7)
+    private func dot(_ color: Color, halo: Bool = false) -> some View {
+        ZStack {
+            if halo, appearsActive {
+                Circle().fill(color.opacity(0.22)).frame(width: 11, height: 11)
+            }
+            Circle().fill(color).frame(width: 7, height: 7)
+        }
+        .opacity(appearsActive ? 1 : 0.55)
     }
 }
 
@@ -224,26 +231,30 @@ struct WorkItemStatusIcon: View {
     let status: String
     var running = false
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        let tone = tone
+        let baseTone = tone
+        let activeTone = baseTone.opacity(appearsActive ? 0.80 : 0.50)
         ZStack {
             if running {
-                TurningArc(color: NSColor(tone))
+                TurningArc(color: NSColor(activeTone))
             } else if status != "done" {
-                Circle().inset(by: 1.5)
-                    .stroke(tone, style: StrokeStyle(lineWidth: 1.25, dash: status == "todo" ? [1.4, 2] : []))
+                Circle().inset(by: 1.8)
+                    .stroke(activeTone, style: StrokeStyle(lineWidth: 1.15, dash: status == "todo" ? [1.4, 2] : []))
             }
             switch status {
-            case "doing": sector(to: 90).fill(tone)
-            case "review": sector(to: 180).fill(tone)
-            case "watching": Circle().fill(tone).frame(width: 4, height: 4)
+            case "doing": sector(to: 90).fill(activeTone)
+            case "review": sector(to: 180).fill(activeTone)
+            case "watching": Circle().fill(activeTone).frame(width: 4, height: 4)
             case "done":
-                if !running { Circle().fill(tone).frame(width: 12.2, height: 12.2) }
-                check.stroke(running ? tone : palette.bg, style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                check.stroke(
+                    running ? activeTone : baseTone.opacity(appearsActive ? 0.62 : 0.4),
+                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                )
             case "cancelled":
                 Path { $0.move(to: CGPoint(x: 4.6, y: 9.4)); $0.addLine(to: CGPoint(x: 9.4, y: 4.6)) }
-                    .stroke(tone, style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+                    .stroke(activeTone, style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
             default: EmptyView()
             }
         }
@@ -258,7 +269,7 @@ struct WorkItemStatusIcon: View {
         Path { path in
             let center = CGPoint(x: 7, y: 7)
             path.move(to: center)
-            path.addArc(center: center, radius: 3.4, startAngle: .degrees(-90), endAngle: .degrees(degrees), clockwise: false)
+            path.addArc(center: center, radius: 3.1, startAngle: .degrees(-90), endAngle: .degrees(degrees), clockwise: false)
             path.closeSubpath()
         }
     }
@@ -313,9 +324,9 @@ private struct TurningArc: NSViewRepresentable {
         view.wantsLayer = true
         let arc = CAShapeLayer()
         arc.frame = view.bounds
-        arc.path = CGPath(ellipseIn: view.bounds.insetBy(dx: 1.5, dy: 1.5), transform: nil)
+        arc.path = CGPath(ellipseIn: view.bounds.insetBy(dx: 1.8, dy: 1.8), transform: nil)
         arc.fillColor = nil
-        arc.lineWidth = 1.25
+        arc.lineWidth = 1.15
         arc.lineCap = .round
         arc.strokeEnd = 0.7
         arc.contentsScale = NSScreen.main?.backingScaleFactor ?? 2

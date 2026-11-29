@@ -75,12 +75,22 @@ struct AppearanceFonts: Sendable, Equatable {
     }
 }
 
+/// Where a plugin background sits relative to the workbench surfaces.
+enum BackgroundPlacement: String, Equatable, Sendable {
+    case overlay
+    case underlay
+}
+
 /// The background image in effect, ready to draw.
 struct BackgroundLayer {
     let id: String
     let image: NSImage
+    let darkImage: NSImage?
     let opacity: Double
-    let tile: Bool
+    let fit: String
+    let placement: BackgroundPlacement
+    let position: String
+    let surfaceOpacity: Double
 }
 
 /// Everything the store does with files, off the main thread: reading and hashing the cache,
@@ -133,7 +143,8 @@ private final class AppearanceDisk: @unchecked Sendable {
 
         if let item = effective.background, let layer = backgroundLayer(for: item, serverKey: serverKey) {
             result.background = layer
-            imageMemo = imageMemo.filter { $0.key == item.asset.sha256 }
+            let kept = Set([item.asset.sha256, item.darkAsset?.sha256].compactMap { $0 })
+            imageMemo = imageMemo.filter { kept.contains($0.key) }
         } else {
             imageMemo = [:]
         }
@@ -194,20 +205,33 @@ private final class AppearanceDisk: @unchecked Sendable {
         FontMemo.shared.removeAll()
     }
 
+    private func loadImage(for asset: PackAsset, serverKey: String) -> NSImage? {
+        guard let file = AppearanceCache.file(for: asset, serverKey: serverKey) else { return nil }
+        if let hit = imageMemo[asset.sha256] { return hit }
+        guard let loaded = NSImage(contentsOf: file) else { return nil }
+        // Decoded here rather than on the first draw.
+        _ = loaded.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        imageMemo[asset.sha256] = loaded
+        return loaded
+    }
+
     private func backgroundLayer(for item: PackBackground, serverKey: String) -> BackgroundLayer? {
-        guard let file = AppearanceCache.file(for: item.asset, serverKey: serverKey) else { return nil }
-        let image: NSImage
-        if let hit = imageMemo[item.asset.sha256] {
-            image = hit
-        } else if let loaded = NSImage(contentsOf: file) {
-            // Decoded here rather than on the first draw.
-            _ = loaded.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            imageMemo[item.asset.sha256] = loaded
-            image = loaded
-        } else {
-            return nil
-        }
-        return BackgroundLayer(id: "\(item.id)|\(item.asset.sha256)|\(item.opacity)|\(item.fit)", image: image, opacity: min(max(item.opacity, 0), 1), tile: item.fit == "tile")
+        guard let image = loadImage(for: item.asset, serverKey: serverKey) else { return nil }
+        let darkImage = item.darkAsset.flatMap { loadImage(for: $0, serverKey: serverKey) }
+        let placement = BackgroundPlacement(rawValue: item.placement ?? "") ?? .overlay
+        let position = item.position ?? "center"
+        let surfaceOpacity = placement == .underlay ? min(max(item.surfaceOpacity ?? 0.86, 0), 1) : 1
+        let darkTag = darkImage != nil ? (item.darkAsset?.sha256 ?? "-") : "-"
+        return BackgroundLayer(
+            id: "\(item.id)|\(item.asset.sha256)|\(darkTag)|\(item.opacity)|\(item.fit)|\(placement.rawValue)|\(position)|\(surfaceOpacity)",
+            image: image,
+            darkImage: darkImage,
+            opacity: min(max(item.opacity, 0), 1),
+            fit: item.fit,
+            placement: placement,
+            position: position,
+            surfaceOpacity: surfaceOpacity
+        )
     }
 }
 
@@ -258,6 +282,13 @@ final class AppearanceStore {
     private(set) var fonts = AppearanceFonts.none
     private(set) var backgroundLayer: BackgroundLayer?
     private(set) var syncState: SyncState = .idle
+
+    var hasUnderlayBackground: Bool { backgroundLayer?.placement == .underlay }
+
+    var underlaySurfaceOpacity: Double {
+        guard let layer = backgroundLayer, layer.placement == .underlay else { return 1 }
+        return layer.surfaceOpacity
+    }
 
     /// The plugin palette in effect, ready to paint. `ThemeStore` consults it before the stored theme.
     var paletteEntry: ThemeEntry? { effective.palette.flatMap { paletteEntries[$0.id] } }
@@ -478,7 +509,7 @@ final class AppearanceStore {
     private func neededAssets() -> [PackAsset] {
         catalog.palettes.map(\.asset)
             + (effective.uiFont?.files.map(\.asset) ?? []) + (effective.monoFont?.files.map(\.asset) ?? [])
-            + (effective.background.map { [$0.asset] } ?? [])
+            + (effective.background.map { [$0.asset] + ($0.darkAsset.map { [$0] } ?? []) } ?? [])
     }
 
     /// Keeps going while the same server stays attached: a refresh is not a reason to drop a download.

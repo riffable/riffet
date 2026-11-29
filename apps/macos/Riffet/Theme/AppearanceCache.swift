@@ -107,6 +107,7 @@ enum AppearanceCache {
         var assets: [PackAsset] = catalog.palettes.map { $0.asset }
         for font in catalog.fonts { assets += font.files.map { $0.asset } }
         assets += catalog.backgrounds.map { $0.asset }
+        assets += catalog.backgrounds.compactMap(\.darkAsset)
         let keep = Set(assets.map { fileName($0) })
         let directory = folder(serverKey: serverKey)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }

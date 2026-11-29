@@ -44,10 +44,17 @@ struct PackBackground: Codable, Equatable, Sendable, Identifiable {
     var plugin: String
     var title: [String: String]
     var asset: PackAsset
+    var darkAsset: PackAsset?
     var areas: [String]
     var opacity: Double
-    /// `cover` or `tile`.
+    /// `cover`, `tile` or `contain`.
     var fit: String
+    /// `overlay` or `underlay`; nil in older cached catalogs means `overlay`.
+    var placement: String?
+    /// Viewport alignment; nil means `center`.
+    var position: String?
+    /// 0 to 1 opacity of the main content card when `placement` is `underlay`.
+    var surfaceOpacity: Double?
 }
 
 struct PackPreset: Codable, Equatable, Sendable, Identifiable {
@@ -93,7 +100,19 @@ struct PackCatalog: Codable, Equatable, Sendable {
             )
         }
         backgrounds = catalog.backgrounds.map {
-            PackBackground(id: $0.id, plugin: $0.plugin, title: $0.title, asset: asset($0.asset), areas: $0.areas, opacity: $0.opacity, fit: $0.fit)
+            PackBackground(
+                id: $0.id,
+                plugin: $0.plugin,
+                title: $0.title,
+                asset: asset($0.asset),
+                darkAsset: $0.darkAsset.map(asset),
+                areas: $0.areas,
+                opacity: $0.opacity,
+                fit: $0.fit,
+                placement: $0.placement,
+                position: $0.position,
+                surfaceOpacity: $0.surfaceOpacity?.doubleValue
+            )
         }
         presets = catalog.presets.map {
             PackPreset(id: $0.id, plugin: $0.plugin, title: $0.title, palette: $0.palette, uiFont: $0.fonts?.ui, monoFont: $0.fonts?.mono, background: $0.background)

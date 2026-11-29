@@ -16,6 +16,7 @@ struct CustomSidebar: View {
     @State private var addError: String?
     @State private var favorites = FolderFavoritesModel()
     @State private var moreAnchor = MenuAnchor()
+    @State private var hoverGate = SidebarHoverGate()
     @Environment(\.openSettings) private var openSettings
 
     init(workbench: Workbench) { self.workbench = workbench }
@@ -27,9 +28,28 @@ struct CustomSidebar: View {
             treeHeader(style)
             treeActions(style)
             list(style, tree: tree)
-            CustomSidebarFooter(workbench: workbench)
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black.opacity(0.35), location: 0.52),
+                                .init(color: .clear, location: 0.8),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: Space.xxl + Space.lg)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    CustomSidebarFooter(workbench: workbench)
+                }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.sidebarHoverGate, hoverGate)
         // Opening a project at a favorite stamps it on the server; the list moves with the projects.
         .task(id: workbench.projects.map(\.id)) { await favorites.load(workbench.host.api) }
         .sidebarDialogs(
@@ -126,7 +146,7 @@ struct CustomSidebar: View {
                     if tree { projectRows(style) } else { bucketRows(style) }
                 }
                 .padding(.horizontal, Space.sm)
-                .padding(.bottom, Space.md)
+                .padding(.bottom, Space.xxl + Space.xl)
             }
             .scrollIndicators(.automatic)
             // Focus by keyboard only: a click on a row or a header leaves the composer its focus.
