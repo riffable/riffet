@@ -558,16 +558,10 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       agentsOver: [...new Set([...(old.agentsOver ?? []).filter(id => !ids.has(activityId('claude', id))), ...(recovered.agentsOver ?? []).filter(id => ids.has(activityId('claude', id)))])],
     };
     const next: Cursor = { ...cursor, s: { ...cursor.s, m: { ...cursor.s.m, x: merged } } };
-    // Activities enter through the writer's ledger, in their original issuing turn. Naming an
-    // existing turn changes no journal row; restore the cursor's current turn before continuing.
+    // Activities enter through the writer's ledger; `writeActivity` resolves each activity's issuing
+    // turn from its `toolCallId` without touching turn lifecycle markers.
     w.transaction(() => {
-      for (const activity of items) {
-        const result = targets.find(({ meta }) => activityId('claude', meta.agentId) === activity.id)!.result;
-        if (result.nativeTurnId) w.turnStarted(result.nativeTurnId, result.createdAt);
-        w.activities.apply(activity);
-      }
-      const current = cursorTurn(cursor.s);
-      if (current) w.turnStarted(current.k, NO_TIME);
+      for (const activity of items) w.activities.apply(activity);
       w.commit({ events: [], cursor: JSON.stringify(next) });
     });
     return true;

@@ -80,9 +80,13 @@ export function checkLane(journal: Journal, key: string, options: LaneCheckOptio
       continue;
     }
     if (isHiddenKind(row.kind)) continue;
-    assert.ok(row.turnId, `G3: ${where} has no turn id`);
     const activity = activityOfEvent(payload);
-    if (activity) { assert.equal(row.nativeId, activity.id, `G10: ${where} carries activity ${activity.id} under another id`); facts(row.turnId).first ??= row.seq; continue; }
+    if (activity) {
+      assert.equal(row.nativeId, activity.id, `G10: ${where} carries activity ${activity.id} under another id`);
+      if (row.turnId) facts(row.turnId).first ??= row.seq;
+      continue;
+    }
+    assert.ok(row.turnId, `G3: ${where} has no turn id`);
     const turn = facts(row.turnId);
     const toolCallId = (payload as { data?: { toolCallId?: unknown } } | null)?.data?.toolCallId;
     if (row.kind === 'tool_call' && typeof toolCallId === 'string') (turn.toolCalls ??= new Set()).add(toolCallId);

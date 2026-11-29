@@ -174,7 +174,6 @@
       "kind": "session/update",
       "nativeId": "claude:compaction:delivery-9",
       "rev": 1,
-      "turnId": "<id-5>",
       "payload": {
         "type": "session/update",
         "data": {
@@ -191,15 +190,13 @@
           }
         },
         "createdAt": "<time>",
-        "nativeId": "claude:compaction:delivery-9",
-        "nativeTurnId": "<id-5>"
+        "nativeId": "claude:compaction:delivery-9"
       }
     },
     {
       "kind": "session/update",
       "nativeId": "claude:compaction:delivery-9",
       "rev": 2,
-      "turnId": "<id-5>",
       "payload": {
         "type": "session/update",
         "data": {
@@ -220,8 +217,7 @@
           }
         },
         "createdAt": "<time>",
-        "nativeId": "claude:compaction:delivery-9",
-        "nativeTurnId": "<id-5>"
+        "nativeId": "claude:compaction:delivery-9"
       }
     },
     {

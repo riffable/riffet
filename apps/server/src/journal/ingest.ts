@@ -180,7 +180,7 @@ interface SessionLanes { readonly journal: Journal; readonly sessionId: string; 
 export class JournalLaneWriter implements LaneWriter {
   private ledger: ActivityLedger | undefined;
   private scratchWriter: JournalLaneWriter | undefined;
-  /** The turn of the newest write, read from the log on first use; an activity first seen outside a commit belongs to it. */
+  /** The open turn of the newest write, read from the log on first use; `null` when no turn is open. */
   private turn: string | null | undefined;
   /** The main lane started over and has not been read up to the present since (T10). */
   private rebuilt = false;
@@ -289,7 +289,7 @@ export class JournalLaneWriter implements LaneWriter {
       this.journal.append(this.key, inputs, { cursor: batch.cursor });
     });
     const last = [...batch.events, ...(batch.drafts ?? []).map(draft => draft.event)].findLast(event => event.nativeTurnId)?.nativeTurnId;
-    if (last && !batch.reproject && !batch.ended) this.turn = last;
+    if (last && !batch.reproject && !batch.ended && !hasTurnEnded(this.journal, this.key, last)) this.turn = last;
   }
 
   canReproject(event: NativeWorkbenchEvent): boolean {
@@ -311,7 +311,7 @@ export class JournalLaneWriter implements LaneWriter {
       // A continuation recorded first keeps naming the turn it continues.
       this.journal.append(this.key, [typeof known?.continues === 'string' ? { ...start, payload: { ...start.payload as object, continues: known.continues } } : start]);
     });
-    this.turn = turnId;
+    if (!hasTurnEnded(this.journal, this.key, turnId)) this.turn = turnId;
   }
 
   /**
@@ -335,7 +335,7 @@ export class JournalLaneWriter implements LaneWriter {
       inputs.push({ kind: TURN_ENDED, nativeId: turnMetaId(turnId, 'ended'), turnId, at, payload: { turnId, status, ...(error ? { error: error.slice(0, 1000) } : {}) } });
       this.journal.append(this.key, inputs);
     });
-    this.turn = turnId;
+    if (this.turn === turnId) this.turn = null;
   }
 
   turnEndStatus(turnId: string): TurnEndStatus | undefined {
@@ -385,7 +385,7 @@ export class JournalLaneWriter implements LaneWriter {
       // The same key order `turnStarted` writes, so the one start is not written again as another version.
       this.journal.append(this.key, [{ ...start, payload: { ...start.payload as object, continues: from } }]);
     });
-    this.turn = turnId;
+    if (!hasTurnEnded(this.journal, this.key, turnId)) this.turn = turnId;
   }
 
   turnReopened(turnId: string, at: string, cursor?: string): void {
@@ -415,7 +415,7 @@ export class JournalLaneWriter implements LaneWriter {
       };
       const turnId = this.journal.locate(this.key, nativeId)?.turnId
         ?? this.journal.toolEntities(this.key, toolCallId).find(row => row.kind === 'tool_call')?.turnId
-        ?? this.currentTurn();
+        ?? this.openTurn() ?? this.journal.lastTurn(this.key);
       this.journal.append(this.key, [{
         kind: SUBAGENT, nativeId, ...(turnId ? { turnId } : {}),
         payload: { toolCallId, agentId, lane, ...field('title'), ...field('subagentType'), ...field('model') },
@@ -504,14 +504,20 @@ export class JournalLaneWriter implements LaneWriter {
     this.lanes.children.clear();
   }
 
-  private currentTurn(): string | undefined {
-    if (this.turn === undefined) this.turn = this.journal.lastTurn(this.key) ?? null;
+  private openTurn(): string | undefined {
+    if (this.turn === undefined) {
+      const last = this.journal.lastStartedTurn(this.key);
+      this.turn = last && !hasTurnEnded(this.journal, this.key, last) ? last : null;
+    }
     return this.turn ?? undefined;
   }
 
   private writeActivity(activity: NativeActivity): void {
-    // Every state of an activity stays in the turn of its first.
-    const turnId = this.journal.locate(this.key, activity.id)?.turnId ?? this.currentTurn();
+    // Existing activities stay in their original turn; a tool-spawned activity joins its issuing
+    // tool call's turn; otherwise a new activity joins only an open turn (never an already-ended one).
+    const turnId = this.journal.locate(this.key, activity.id)?.turnId
+      ?? (activity.toolCallId ? this.journal.toolEntities(this.key, activity.toolCallId).find(row => row.kind === 'tool_call')?.turnId : undefined)
+      ?? this.openTurn();
     this.journal.append(this.key, [eventInput(activityEvent(this.sessionId, activity, turnId ? { nativeTurnId: turnId } : {}))]);
   }
 }

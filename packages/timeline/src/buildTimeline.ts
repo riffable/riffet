@@ -454,17 +454,18 @@ function reconcileInputReceipts(items: TimelineItem[]): TimelineItem[] {
 
 /**
  * Claude 2.1.322 writes a `/compact` after the compaction it ran (boundary, summary, then the command), stamped with when it
- * was typed. Typed before the compaction began, it goes before it, where earlier versions wrote it.
+ * was typed. Sent or typed before the compaction began, it goes before it, where earlier versions wrote it.
  */
-function commandsBeforeCompaction(items: TimelineItem[]): void {
+function commandsBeforeCompaction(items: TimelineItem[], log?: TimelineLog): void {
   for (let index = 1; index < items.length; index += 1) {
     const command = items[index]!;
     const compaction = items[index - 1]!;
     if (command.kind !== 'user' || compaction.kind !== 'activity' || compaction.activity.kind !== 'compaction' || compaction.activity.compaction?.trigger !== 'manual') continue;
     if (!/^\/compact(?:\s|$)/.test(command.text.trim())) continue;
+    const entry = log && command.run?.native?.inputEntry?.generation === log.generation ? command.run.native.inputEntry.seq : undefined;
     const typed = Date.parse(command.event.createdAt);
     const began = Date.parse(compaction.activity.startedAt ?? '');
-    if (!(typed <= began)) continue;
+    if (!(entry !== undefined ? entry < compaction.event.sequence : typed <= began)) continue;
     items[index - 1] = command;
     items[index] = compaction;
   }
@@ -486,7 +487,7 @@ function manualCompactionSince(items: readonly TimelineItem[], since: number): T
  */
 function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: TimelineContext, pass: TimelinePass, previous: PreviousRow, placed?: Map<string, TimelineItem>, log?: TimelineLog): TimelineItem[] {
   items = reconcileInputReceipts(items);
-  commandsBeforeCompaction(items);
+  commandsBeforeCompaction(items, log);
   const locate = receiptLocator(items, context.runs, context.nativeChatId);
   const compacted = compactedTurn(events, context, pass, previous, locate);
   if (compacted) {
@@ -725,6 +726,9 @@ function logPlace(item: TimelineItem, recordedAt: Map<TimelineItem, number>, tur
     const delivery = item.kind === 'user' ? item.run?.native?.delivery : undefined;
     return delivery === 'queued' || delivery === 'preparing' ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
   }
+  // A manual compaction is its own command, never late output of an earlier turn (even in older logs
+  // recorded before activities stopped inheriting an already-ended turn).
+  if (item.kind === 'activity' && item.activity.kind === 'compaction' && item.activity.compaction?.trigger === 'manual') return item.event.sequence;
   const turn = (item.event as Partial<NativeWorkbenchEvent>).nativeTurnId;
   return (turn !== undefined ? turnStarts?.get(turn) : undefined) ?? item.event.sequence;
 }

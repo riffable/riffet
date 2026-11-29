@@ -771,6 +771,45 @@ describe('timeline service', () => {
     env.close();
   });
 
+  // Manual /compact sent via Riffet: PreCompact arrives after meta.input while /compact is still unechoed.
+  // Compaction must stay below /compact both while running and after completion (whether or not the CLI echoes /compact).
+  it('keeps a manual /compact above its compaction while running and after completion without unfreezing prior turns', async () => {
+    const env = open();
+    turn(env, 1);
+    turn(env, 2);
+    await env.ready();
+    const compact = nativeRun('compact', 'running', '/compact', { delivery: 'input_sent', nativeSessionId: 'chat-1' });
+    const entry = env.writer.inputSent('compact', compact.commandId, compact.createdAt);
+    env.setRun({ ...compact, native: { ...compact.native!, inputEntry: entry } });
+    const startedAt = stamp(++tick);
+    env.writer.activities.apply({ id: 'claude:compaction:c1', kind: 'compaction', status: 'running', title: '上下文压缩', startedAt, compaction: { trigger: 'manual' } });
+    await env.ready();
+
+    // While running: /compact is above the running compaction and does not carry the prior turn's nativeTurnId.
+    const during = env.all();
+    const compactRow = during.find(row => row.key === 'user:cmd-compact')!;
+    const activityRow = during.find(row => row.key === 'activity:claude:compaction:c1')!;
+    expect(during.indexOf(compactRow)).toBeLessThan(during.indexOf(activityRow));
+    expect(activityRow.event.nativeTurnId).toBeUndefined();
+    expect(activityRow.turn).toBe(compactRow.turn);
+
+    // After completion (even if the echoed /compact has a slightly later clock than startedAt): order stays stable via inputEntry.
+    env.writer.activities.apply({ id: 'claude:compaction:c1', kind: 'compaction', status: 'completed', title: '上下文压缩', startedAt, endedAt: stamp(++tick), compaction: { trigger: 'manual', preTokens: 500, postTokens: 100 } });
+    env.writer.turnStarted('t3', stamp(++tick));
+    commit(env, { ...user('u3', 't3', '/compact'), data: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '/compact' }, commandId: compact.commandId }, createdAt: stamp(++tick) });
+    env.writer.turnEnded('t3', 'completed', stamp(++tick));
+    env.setRun({ ...compact, state: 'completed', native: { ...compact.native!, inputEntry: entry, delivery: 'observed', nativeMessageId: 'u3', nativeTurnId: 't3' } });
+    await env.ready();
+
+    const after = env.all();
+    expect(after.slice(-2).map(row => [row.key, row.kind, row.turn])).toEqual([
+      ['user:cmd-compact', 'user', 'run:compact'],
+      ['activity:claude:compaction:c1', 'activity', 'run:compact'],
+    ]);
+    expect(withoutSeq(after)).toEqual(foldedFromScratch(env));
+    env.close();
+  });
+
   it('keeps a row within budget: long text as a preview with the whole row in a blob, tool output cut, images as blob URLs; the model output whole', async () => {
     const env = open();
     const long = 'x'.repeat(40 * 1024);

@@ -437,15 +437,16 @@ export class LaneRead {
   /** Puts a row's events into the turn they belong to (G3), and lists the activity states it changed (G10). */
   private place(visible: ReadonlyArray<Omit<NativeWorkbenchEvent, 'sequence'>>, activities: readonly string[], uuid: string, at: string): void {
     // Anything shown after its turn ended (a late result, work after an answer) opens a turn of its own (G6).
-    if ((visible.length && !this.turn?.open) || (activities.length && !this.turn)) {
+    if (visible.length && !this.turn?.open) {
       const promptId = this.mapper.nativeTurnId ?? this.mapper.turnPromptId;
       this.open(`claude-turn:${uuid}`, uuid, at, { a: 1, ...(promptId ? { p: promptId } : {}) });
     }
     const turn = this.turn;
-    if (!turn) return;
-    for (const event of visible) this.events.push({ ...event, ...(turn.a && event.runId === this.mapper.turnId ? { runId: turn.k } : {}), sequence: 0, nativeTurnId: turn.k });
+    if (turn) {
+      for (const event of visible) this.events.push({ ...event, ...(turn.a && event.runId === this.mapper.turnId ? { runId: turn.k } : {}), sequence: 0, nativeTurnId: turn.k });
+    }
     if (!activities.length) return;
-    this.ops.push(['start', turn.k, at]);
+    if (turn?.open) this.ops.push(['start', turn.k, at]);
     for (const id of activities) this.ops.push(['act', id, at]);
   }
 

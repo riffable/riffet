@@ -353,4 +353,46 @@ describe('lane writer', () => {
       db.close();
     }
   });
+
+  it('does not attach inter-turn activities to an ended turn, while preserving tool-linked and existing activity turns', () => {
+    const store = new Store(':memory:');
+    const writer = JournalLaneWriter.open(store.journal, 's');
+    writer.turnStarted('t1', stamp(0));
+    writer.commit({
+      events: [{
+        sequence: 0, sessionId: 's', type: 'tool_call', nativeId: 'call-row', nativeTurnId: 't1', createdAt: stamp(1),
+        data: { sessionUpdate: 'tool_call', toolCallId: 'tool-1', title: 'Bash', status: 'in_progress' },
+      }],
+      cursor: '1',
+    });
+    const inTurn = { id: activityId('claude', 'bg-1'), kind: 'background_task' as const, status: 'running' as const, title: 'bg', startedAt: stamp(2) };
+    writer.activities.apply(inTurn);
+    expect(store.journal.entity('s', inTurn.id)?.turnId).toBe('t1');
+
+    writer.turnEnded('t1', 'completed', stamp(3));
+    // Updating an activity started in t1 keeps t1.
+    writer.activities.apply({ ...inTurn, status: 'completed', endedAt: stamp(4) });
+    expect(store.journal.entity('s', inTurn.id)?.turnId).toBe('t1');
+
+    // A tool-spawned activity recovered after t1 ended still resolves to its tool_call's turn.
+    const toolLinked = { id: activityId('claude', 'agent-1'), kind: 'background_task' as const, status: 'completed' as const, title: 'agent', toolCallId: 'tool-1', startedAt: stamp(2), endedAt: stamp(5) };
+    writer.activities.apply(toolLinked);
+    expect(store.journal.entity('s', toolLinked.id)?.turnId).toBe('t1');
+
+    // A brand-new activity after t1 ended (e.g. PreCompact for manual /compact) must not inherit t1,
+    // including across a writer restart where `openTurn()` reads back from the journal.
+    const restarted = JournalLaneWriter.open(store.journal, 's');
+    const interTurn = { id: activityId('claude', 'compaction:c1'), kind: 'compaction' as const, status: 'running' as const, title: '上下文压缩', startedAt: stamp(6), compaction: { trigger: 'manual' as const } };
+    restarted.activities.apply(interTurn);
+    expect(store.journal.entity('s', interTurn.id)?.turnId).toBeUndefined();
+
+    // A late update of an ended turn's activity must not shadow a newer open turn after restart.
+    restarted.turnStarted('t2', stamp(7));
+    restarted.activities.apply({ ...toolLinked, detail: 'late detail' });
+    const afterUpdate = JournalLaneWriter.open(store.journal, 's');
+    const inT2 = { id: activityId('claude', 'bg-2'), kind: 'background_task' as const, status: 'running' as const, title: 'bg2', startedAt: stamp(8) };
+    afterUpdate.activities.apply(inT2);
+    expect(store.journal.entity('s', inT2.id)?.turnId).toBe('t2');
+    store.close();
+  });
 });
