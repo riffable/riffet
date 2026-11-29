@@ -44,6 +44,7 @@ export class TranscriptIngest {
   private readonly writers = new Map<string, JournalLaneWriter>();
   private readonly followed = new Map<string, Followed>();
   private readonly errorListeners = new Set<(sessionId: string, error: unknown) => void>();
+  private readonly rebuiltListeners = new Set<(sessionId: string) => void>();
   private closed = false;
 
   constructor(private readonly deps: TranscriptIngestDeps) {}
@@ -157,6 +158,12 @@ export class TranscriptIngest {
   }
 
   /** Hears a session's failed reads; the session stays followed and is read again later. */
+  /** The session's main log started over and has been read up to the present again. */
+  onRebuilt(listener: (sessionId: string) => void): () => void {
+    this.rebuiltListeners.add(listener);
+    return () => { this.rebuiltListeners.delete(listener); };
+  }
+
   onError(listener: (sessionId: string, error: unknown) => void): () => void {
     this.errorListeners.add(listener);
     return () => { this.errorListeners.delete(listener); };
@@ -185,6 +192,7 @@ export class TranscriptIngest {
     this.closed = true;
     for (const [sessionId, entry] of [...this.followed]) this.stop(sessionId, entry);
     this.errorListeners.clear();
+    this.rebuiltListeners.clear();
   }
 
   // ---- internals ---------------------------------------------------------------------------
@@ -212,6 +220,9 @@ export class TranscriptIngest {
       const writer = this.writer(sessionId);
       // A pull reads a bounded step; one that has not caught up goes on, a turn of the event loop later.
       while (!entry.abort.signal.aborted && !(await pullLane(entry.source, writer, entry.abort.signal)).caughtUp) await new Promise(resolve => setImmediate(resolve));
+      if (!entry.abort.signal.aborted && writer.takeRebuilt()) {
+        for (const listener of [...this.rebuiltListeners]) { try { listener(sessionId); } catch (error) { this.report(sessionId, error); } }
+      }
       entry.failures = 0;
       entry.failure = undefined;
     }, error => {

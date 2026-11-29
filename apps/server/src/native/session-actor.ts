@@ -8,6 +8,7 @@ import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, steerTu
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import { ExecutionAdapter, type TurnDeliveryResult } from './execution-adapter.js';
 import { Mailbox } from './mailbox.js';
+import { wallClock, type AwakeClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 import { DispatchTrace, phaseOf, type DispatchTraceEntry, type SessionPhase, type TraceSource } from './trace.js';
 import {
   applyObservation, IDLE_RECONCILE_MS, isSlashCommand, isTurnOutcome,
@@ -37,6 +38,8 @@ export interface SessionDispatchOptions {
   beforeTurn?: (session: Session, run: Run, since: number) => Promise<unknown>;
   busyLimitMs?: number;
   idleReconcileMs?: number;
+  /** Measures the confirmation, idle and busy windows without the time the process was suspended (T9). Absent: wall time. */
+  clock?: AwakeClock;
   /** Where phase and delivery changes are reported (`trace.ts`). Absent: nothing is traced. */
   log?: (entry: DispatchTraceEntry) => void;
 }
@@ -100,6 +103,7 @@ export class SessionActor {
   readonly pendingTurnOutcomes = new Map<string, NativeWorkbenchEvent>();
   readonly turnOutcomeRevisions = new Map<string, number>();
   readonly heardEnds = new Set<string>();
+  readonly continuedTurns = new Map<string, string>();
   readonly idleSince = new Map<string, number>();
   readonly drainHeldSteers = new Set<string>();
   timer: NodeJS.Timeout | undefined;
@@ -139,6 +143,7 @@ export class SessionActor {
       pendingTurnOutcomes: this.pendingTurnOutcomes,
       turnOutcomeRevisions: this.turnOutcomeRevisions,
       heardEnds: this.heardEnds,
+      continuedTurns: this.continuedTurns,
       isClosed: () => this.host.closed,
       isInterrupting: () => this.interrupting,
       traits: backendId => this.traits(backendId),
@@ -182,6 +187,7 @@ export class SessionActor {
   private get native() { return this.host.native; }
   private get runtime() { return this.host.runtime; }
   private get options() { return this.host.options; }
+  private get clock(): AwakeClock { return this.host.options.clock ?? wallClock; }
 
   isIdle(runs = this.store.listUnfinishedNativeRuns(this.sessionId)): boolean {
     return !runs.some(runNeedsDispatchWatch) && this.worker === undefined && !this.interrupting && this.interruptionTask === undefined
@@ -204,6 +210,16 @@ export class SessionActor {
 
   kick(): void {
     this.lastReleaseProbe = undefined;
+    this.step();
+  }
+  /**
+   * The process was suspended (T9): what it saw of an idle CLI before is no evidence about now, so idle waits
+   * start over and the conversation is looked at again with a fresh status.
+   */
+  resumed(): void {
+    this.idleSince.clear();
+    const status = this.readStatus(this.sessionId);
+    if (status) this.observe(this.sessionId, { type: 'status', status });
     this.step();
   }
   step(): void { this.mailbox.post({ type: 'wake' }); }
@@ -271,6 +287,7 @@ export class SessionActor {
     this.pendingTurnOutcomes.clear();
     this.turnOutcomeRevisions.clear();
     this.heardEnds.clear();
+    this.continuedTurns.clear();
     this.idleSince.clear();
     this.nextAttempt.clear();
     this.drainHeldSteers.clear();
@@ -410,6 +427,7 @@ export class SessionActor {
     if (this.host.closed || !this.attached()) { this.clearTimer(); return; }
     const idleWindow = () => this.options.idleReconcileMs ?? IDLE_RECONCILE_MS;
     const at = nextLook({ runs, now: checkedAt ?? now(), intervalMs: this.options.intervalMs ?? 500, confirmationMs: this.options.confirmationMs ?? 30_000,
+      elapsedSince: (since, at) => this.clock.elapsedSince(since, at),
       retryAt: id => this.nextAttempt.get(id) ?? 0, idleSince: id => this.idleSince.get(id), idleWindow, held: () => this.providerHold(runs) });
     if (at === undefined) { this.clearTimer(); return; }
     if (this.timer && this.timerAt !== undefined && this.timerAt <= at) return;
@@ -553,7 +571,7 @@ export class SessionActor {
         const { blockedAt: since, ...timings } = run.native?.timings ?? {};
         const blockedAt = code === 'CLI_BUSY' && !this.runningTurn(run.sessionId) ? since ?? now() : undefined;
         const limit = this.options.busyLimitMs ?? CLI_BUSY_LIMIT_MS;
-        if (blockedAt !== undefined && now() - blockedAt >= limit) {
+        if (blockedAt !== undefined && this.clock.elapsedSince(blockedAt) >= limit) {
           this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare', timings }, {
             state: 'failed',
             error: '终端未就绪，请检查后重试。',

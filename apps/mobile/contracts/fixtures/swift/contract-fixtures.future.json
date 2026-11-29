@@ -4518,6 +4518,9 @@
       },
       "intent": "steer",
       "nativeTurnId": "text",
+      "previousTurnIds": [
+        "text"
+      ],
       "ownerRunId": "text",
       "sourceRunId": "text",
       "expectsTurnOutcome": true,
@@ -4651,6 +4654,9 @@
       },
       "intent": "steer",
       "nativeTurnId": "text",
+      "previousTurnIds": [
+        "text"
+      ],
       "ownerRunId": "text",
       "sourceRunId": "text",
       "expectsTurnOutcome": true,
@@ -4784,6 +4790,9 @@
       },
       "intent": "steer",
       "nativeTurnId": "text",
+      "previousTurnIds": [
+        "text"
+      ],
       "ownerRunId": "text",
       "sourceRunId": "text",
       "expectsTurnOutcome": true,
@@ -4917,6 +4926,9 @@
       },
       "intent": "steer",
       "nativeTurnId": "text",
+      "previousTurnIds": [
+        "text"
+      ],
       "ownerRunId": "text",
       "sourceRunId": "text",
       "expectsTurnOutcome": true,
@@ -5050,6 +5062,9 @@
       },
       "intent": "steer",
       "nativeTurnId": "text",
+      "previousTurnIds": [
+        "text"
+      ],
       "ownerRunId": "text",
       "sourceRunId": "text",
       "expectsTurnOutcome": true,
@@ -5183,6 +5198,9 @@
       },
       "intent": "steer",
       "nativeTurnId": "text",
+      "previousTurnIds": [
+        "text"
+      ],
       "ownerRunId": "text",
       "sourceRunId": "text",
       "expectsTurnOutcome": true,
@@ -5323,6 +5341,9 @@
         },
         "intent": "steer",
         "nativeTurnId": "text",
+        "previousTurnIds": [
+          "text"
+        ],
         "ownerRunId": "text",
         "sourceRunId": "text",
         "expectsTurnOutcome": true,
@@ -5792,6 +5813,9 @@
           },
           "intent": "steer",
           "nativeTurnId": "text",
+          "previousTurnIds": [
+            "text"
+          ],
           "ownerRunId": "text",
           "sourceRunId": "text",
           "expectsTurnOutcome": true,
@@ -6635,6 +6659,9 @@
           },
           "intent": "steer",
           "nativeTurnId": "text",
+          "previousTurnIds": [
+            "text"
+          ],
           "ownerRunId": "text",
           "sourceRunId": "text",
           "expectsTurnOutcome": true,
@@ -6773,6 +6800,9 @@
         },
         "intent": "steer",
         "nativeTurnId": "text",
+        "previousTurnIds": [
+          "text"
+        ],
         "ownerRunId": "text",
         "sourceRunId": "text",
         "expectsTurnOutcome": true,
@@ -9445,6 +9475,9 @@
       },
       "intent": "steer",
       "nativeTurnId": "text",
+      "previousTurnIds": [
+        "text"
+      ],
       "ownerRunId": "text",
       "sourceRunId": "text",
       "expectsTurnOutcome": true,
@@ -9565,6 +9598,9 @@
         },
         "intent": "steer",
         "nativeTurnId": "text",
+        "previousTurnIds": [
+          "text"
+        ],
         "ownerRunId": "text",
         "sourceRunId": "text",
         "expectsTurnOutcome": true,
@@ -9975,6 +10011,9 @@
           },
           "intent": "steer",
           "nativeTurnId": "text",
+          "previousTurnIds": [
+            "text"
+          ],
           "ownerRunId": "text",
           "sourceRunId": "text",
           "expectsTurnOutcome": true,

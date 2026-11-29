@@ -2254,6 +2254,12 @@
               "nativeTurnId": {
                 "type": "string"
               },
+              "previousTurnIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "ownerRunId": {
                 "type": "string"
               },
@@ -2349,6 +2355,21 @@
                 "additionalProperties": {
                   "type": "number"
                 }
+              },
+              "inputEntry": {
+                "type": "object",
+                "properties": {
+                  "generation": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "generation",
+                  "seq"
+                ]
               },
               "baselineSequence": {
                 "type": "number"
@@ -2773,6 +2794,12 @@
                   "nativeTurnId": {
                     "type": "string"
                   },
+                  "previousTurnIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "ownerRunId": {
                     "type": "string"
                   },
@@ -2868,6 +2895,21 @@
                     "additionalProperties": {
                       "type": "number"
                     }
+                  },
+                  "inputEntry": {
+                    "type": "object",
+                    "properties": {
+                      "generation": {
+                        "type": "string"
+                      },
+                      "seq": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "generation",
+                      "seq"
+                    ]
                   },
                   "baselineSequence": {
                     "type": "number"
@@ -4515,6 +4557,12 @@
                         "nativeTurnId": {
                           "type": "string"
                         },
+                        "previousTurnIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "ownerRunId": {
                           "type": "string"
                         },
@@ -4610,6 +4658,21 @@
                           "additionalProperties": {
                             "type": "number"
                           }
+                        },
+                        "inputEntry": {
+                          "type": "object",
+                          "properties": {
+                            "generation": {
+                              "type": "string"
+                            },
+                            "seq": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "generation",
+                            "seq"
+                          ]
                         },
                         "baselineSequence": {
                           "type": "number"
@@ -4999,6 +5062,71 @@
                 "required": [
                   "turnCount",
                   "turns"
+                ]
+              },
+              "outputs": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "added": {
+                          "type": "number"
+                        },
+                        "removed": {
+                          "type": "number"
+                        },
+                        "created": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "created",
+                            "modified",
+                            "deleted"
+                          ]
+                        },
+                        "binary": {
+                          "type": "boolean"
+                        },
+                        "outsideProject": {
+                          "type": "boolean"
+                        },
+                        "accuracy": {
+                          "type": "string",
+                          "enum": [
+                            "exact",
+                            "estimated"
+                          ]
+                        },
+                        "hasSnapshotDiff": {
+                          "type": "boolean"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "added",
+                        "removed",
+                        "created"
+                      ]
+                    }
+                  },
+                  "total": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "items",
+                  "total"
                 ]
               },
               "catchingUp": {
@@ -6797,6 +6925,33 @@
                                   },
                                   "created": {
                                     "type": "boolean"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "created",
+                                      "modified",
+                                      "deleted"
+                                    ]
+                                  },
+                                  "binary": {
+                                    "type": "boolean"
+                                  },
+                                  "outsideProject": {
+                                    "type": "boolean"
+                                  },
+                                  "accuracy": {
+                                    "type": "string",
+                                    "enum": [
+                                      "exact",
+                                      "estimated"
+                                    ]
+                                  },
+                                  "hasSnapshotDiff": {
+                                    "type": "boolean"
+                                  },
+                                  "updatedAt": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -8414,6 +8569,33 @@
                                   },
                                   "created": {
                                     "type": "boolean"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "created",
+                                      "modified",
+                                      "deleted"
+                                    ]
+                                  },
+                                  "binary": {
+                                    "type": "boolean"
+                                  },
+                                  "outsideProject": {
+                                    "type": "boolean"
+                                  },
+                                  "accuracy": {
+                                    "type": "string",
+                                    "enum": [
+                                      "exact",
+                                      "estimated"
+                                    ]
+                                  },
+                                  "hasSnapshotDiff": {
+                                    "type": "boolean"
+                                  },
+                                  "updatedAt": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -10153,6 +10335,12 @@
                         "nativeTurnId": {
                           "type": "string"
                         },
+                        "previousTurnIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "ownerRunId": {
                           "type": "string"
                         },
@@ -10248,6 +10436,21 @@
                           "additionalProperties": {
                             "type": "number"
                           }
+                        },
+                        "inputEntry": {
+                          "type": "object",
+                          "properties": {
+                            "generation": {
+                              "type": "string"
+                            },
+                            "seq": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "generation",
+                            "seq"
+                          ]
                         },
                         "baselineSequence": {
                           "type": "number"
@@ -10664,6 +10867,12 @@
                       "nativeTurnId": {
                         "type": "string"
                       },
+                      "previousTurnIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "ownerRunId": {
                         "type": "string"
                       },
@@ -10759,6 +10968,21 @@
                         "additionalProperties": {
                           "type": "number"
                         }
+                      },
+                      "inputEntry": {
+                        "type": "object",
+                        "properties": {
+                          "generation": {
+                            "type": "string"
+                          },
+                          "seq": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "generation",
+                          "seq"
+                        ]
                       },
                       "baselineSequence": {
                         "type": "number"
@@ -11123,6 +11347,84 @@
               "type",
               "turnCount",
               "turns"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "outputs"
+              },
+              "outputs": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "added": {
+                          "type": "number"
+                        },
+                        "removed": {
+                          "type": "number"
+                        },
+                        "created": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "created",
+                            "modified",
+                            "deleted"
+                          ]
+                        },
+                        "binary": {
+                          "type": "boolean"
+                        },
+                        "outsideProject": {
+                          "type": "boolean"
+                        },
+                        "accuracy": {
+                          "type": "string",
+                          "enum": [
+                            "exact",
+                            "estimated"
+                          ]
+                        },
+                        "hasSnapshotDiff": {
+                          "type": "boolean"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "added",
+                        "removed",
+                        "created"
+                      ]
+                    }
+                  },
+                  "total": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "items",
+                  "total"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "outputs"
             ]
           },
           {
@@ -13546,6 +13848,33 @@
                         },
                         "created": {
                           "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "created",
+                            "modified",
+                            "deleted"
+                          ]
+                        },
+                        "binary": {
+                          "type": "boolean"
+                        },
+                        "outsideProject": {
+                          "type": "boolean"
+                        },
+                        "accuracy": {
+                          "type": "string",
+                          "enum": [
+                            "exact",
+                            "estimated"
+                          ]
+                        },
+                        "hasSnapshotDiff": {
+                          "type": "boolean"
+                        },
+                        "updatedAt": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -15142,6 +15471,33 @@
                               },
                               "created": {
                                 "type": "boolean"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "created",
+                                  "modified",
+                                  "deleted"
+                                ]
+                              },
+                              "binary": {
+                                "type": "boolean"
+                              },
+                              "outsideProject": {
+                                "type": "boolean"
+                              },
+                              "accuracy": {
+                                "type": "string",
+                                "enum": [
+                                  "exact",
+                                  "estimated"
+                                ]
+                              },
+                              "hasSnapshotDiff": {
+                                "type": "boolean"
+                              },
+                              "updatedAt": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -16770,6 +17126,33 @@
                               },
                               "created": {
                                 "type": "boolean"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "created",
+                                  "modified",
+                                  "deleted"
+                                ]
+                              },
+                              "binary": {
+                                "type": "boolean"
+                              },
+                              "outsideProject": {
+                                "type": "boolean"
+                              },
+                              "accuracy": {
+                                "type": "string",
+                                "enum": [
+                                  "exact",
+                                  "estimated"
+                                ]
+                              },
+                              "hasSnapshotDiff": {
+                                "type": "boolean"
+                              },
+                              "updatedAt": {
+                                "type": "string"
                               }
                             },
                             "required": [

@@ -156,6 +156,12 @@ export function findRunsByNativeTurn(port: StorePort, sessionId: string, nativeS
     .all(sessionId, nativeSessionId, turnId) as { json: string }[]).map(row => port.run(row.json));
 }
 
+/** Runs that went on from this turn id under another one (`previousTurnIds`, docs/TURN-LIFECYCLE.md T7). */
+export function findRunsContinuingTurn(port: StorePort, sessionId: string, nativeSessionId: string, turnId: string): IdentifiedRun[] {
+  return (port.sql("SELECT json FROM runs WHERE session_id=? AND json_extract(json,'$.native.nativeSessionId')=? AND EXISTS (SELECT 1 FROM json_each(json,'$.native.previousTurnIds') WHERE value=?) ORDER BY rowid")
+    .all(sessionId, nativeSessionId, turnId) as { json: string }[]).map(row => port.run(row.json));
+}
+
 export function isSteerTargetTurnEnded(port: StorePort, run: Run): boolean {
   const native = run.native;
   if (native?.intent !== 'steer') return false;

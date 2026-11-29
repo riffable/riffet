@@ -1,6 +1,6 @@
 # 用户输入与回合生命周期：单一事实来源
 
-日期：2026-11-27。状态：P0–P4 已实施；P4 的验收（§4.6 对照重跑）要等升级后新启动的 Cursor CLI 跑满一段时间。
+日期：2026-11-27。状态：P0–P4 已实施；P4 的验收（§4.6 对照重跑）要等升级后新启动的 Cursor CLI 跑满一段时间。2026-11-28 增补 §10（回合链、推断结局、挂起与运行状态，T7–T10），P5–P8 已实施。
 
 本文补齐 [SESSION-JOURNAL.md](SESSION-JOURNAL.md) 不变量 4、5 和 [DISPATCH-ARCHITECTURE.md](DISPATCH-ARCHITECTURE.md) A1 在实现上留下的缺口：经 Riffet 发出的用户输入不在日志里，回合终态可以绕过日志直接写进 Run。两份文档的其余约定不变，[DELIVERY.md](DELIVERY.md) 的 S1–S3、L1–L4 不变。
 
@@ -95,7 +95,7 @@ dispatch 日志只记 `cause: observation`，不记是哪条观测、来自哪�
 
 - 删除了 `applyObservation` 的通用空闲完成规则：所有后端都按回合结束事件完成。`completesOnTurnEvent`、`reportsTurnOutcome`、`expectsTurnOutcome`、`hookedTurns` 不再参与判断；两个特性在插件 API、`expectsTurnOutcome` 在 Run 契约里保留为已废弃字段，旧插件和旧数据照常加载，取值被忽略。
 - 空闲收敛（`reconcileIdleRun`）合并为一档 `IDLE_RECONCILE_MS`（60 s）：Run 等到画面空闲满 60 s 仍没有结束事件，记为结果未确认。期间界面显示进行中（DELIVERY §6 规则 1 的方向不变）。
-- 结果未确认不写进日志。设计时打算写 `meta.turn_ended(outcome_unknown)`，实现时发现两处问题：各后端的转写读取在写结束前都查 `hasTurnEnded`，日志里先有一条「未知」，迟到的真实结束就不会再写，今天能自我更正的情形会变成永久未确认；`LaneFold` 在 `meta.turn_ended` 处丢弃草稿，一个仍在运行、只是画面不显示忙的回合会被截断。日志只记 CLI 做了什么，「未知」是缺少这条记录，所以留在 Run 上；大纲的 `outcome_unknown` 从 Run 的阶段得出（`timeline/fold.ts`），迟到的结局照常更正 Run（`canApplyTurnOutcome`）。
+- 结果未确认不写进日志。设计时打算写 `meta.turn_ended(outcome_unknown)`，实现时发现两处问题：各后端的转写读取在写结束前都查 `hasTurnEnded`，日志里先有一条「未知」，迟到的真实结束就不会再写，今天能自我更正的情形会变成永久未确认；`LaneFold` 在 `meta.turn_ended` 处丢弃草稿，一个仍在运行、只是画面不显示忙的回合会被截断。日志只记 CLI 做了什么，「未知」是缺少这条记录，所以留在 Run 上；大纲的 `outcome_unknown` 从 Run 的阶段得出（`timeline/fold.ts`），迟到的结局照常更正 Run（`canApplyTurnOutcome`）。结果未确认的 Run 怎样重新打开见 §10.3。
 - 「被后续回合取代」只对状态点名过本回合的 Run 生效（Run 上的 `timings.turnNamedAt`，随 Run 持久化，服务重启后仍有效）：这证明后端状态里的回合 ID 与回显带来的回合 ID 是同一套编号。重启时把结果未确认的 Run 重新打开，也只对这类 Run 做（`store/maintenance.ts`）。
 - 后端驱动的契约：每个回合都要报出指明回合或 Run 的结束。来源可以是实时信号（hook、协议事件），也可以是对账（服务重启后读到 store 里该回合已答完）。只能看画面判断结束的后端，在驱动内部完成判断并指明回合，核心不接受无身份的结束。
 
@@ -222,3 +222,76 @@ dispatch 日志的 `event=run` 带 `turn`（Run 绑定的回合）和 `source`�
 2. Cursor 在四层信号都缺失时（store 解码失败、CLI 格式变化且没有 tap），等空闲收敛记为结果未确认，不再按画面空闲记为完成。
 3. CLI 未记录的输入显示为「已中断」，不断言模型是否收到。
 4. 字段 14 经网关可靠，见 §4.6 实测；P4 不需要另做前置验证。
+
+## 10. 极端场景：回合链、推断结局、挂起与运行状态（2026-11-28）
+
+### 10.1 样本故障（Cursor 会话，合盖睡眠）
+
+| 时间（UTC） | 事件 | 来源 |
+|---|---|---|
+| 11:42:43 | 消息写入终端，回执把 Run 绑到 request `c4f7…` | dispatch 日志 |
+| 11:42:45–11:48:20 | Mac 合盖睡眠；服务日志 `event loop blocked { blockedMs: 334348 }` | `pmset -g log`、服务日志 |
+| 11:48 | CLI 的请求在睡眠中断开，CLI 以新 request `f497…` 重发同一条提示，请求头 `x-original-request-id` 是 `c4f7…`；store 只记下 `f497…` 的提示 | chat store、live 文件 |
+| 11:48:41 | live tap 把重发记为回合 `c4f7…`、步骤 `f497…:n`；转写读取器的草稿找不到同名步骤，`endLivePrompt` 以 `interrupted` 结束 `c4f7…`，Run 记为 `provider_cancelled`（「已停止」） | dispatch 日志、`backend/transcript-source.ts` |
+| 11:48:56 起 | `retiredBarrier` 让 store 的后续写入被当成冲突，日志三次 `identity-changed` 重建，每次把同一 live 文件重新起草成回合，提示显示两遍 | journal 日志 |
+| 之后 | CLI 在 `f497…` 下照常工作（提问、回答、写文件）；没有 Run 认领它，会话状态一直 `running` | 终端画面 |
+
+同类问题的排查（2026-11-28，全部后端）：
+
+| 后端 | 同类问题 | 其他风险 |
+|---|---|---|
+| Cursor | 有：断线重发（不必睡眠，网络重置即可）、停止后重试 | 同文本两次无法绑定；`Date.now()` 窗口在唤醒后一起到期 |
+| Antigravity | 有：执行器以 CHAINED、EARLY_CONTINUE 结束时 Run 记为完成，新 execution 没有 Run（`transcript.ts` 的终止原因映射） | 停止不能指定回合 |
+| Claude | 无 | 被下一条提示顶掉的回合报为完成（`runtime.ts#onTurnEnded` 的 `superseded`）；唤醒后几秒内 hook 因心跳过期被丢 |
+| Codex、TraeX | 无 | `turn/start` 期间开始的任何回合都绑到在发的消息（`turns.ts#bindDispatchedTurn`）；重启后读到的临时 `interrupted` 会结算仍在运行的回合 |
+| pi、chat、Droid、DSH | 无 | 计时窗口的低风险问题 |
+
+回合 ID 由 Riffet 生成或来自 CLI 持久记录的后端天然安全；CLI 临时生成回合 ID 的（Cursor request、Antigravity execution）会把同一个用户请求拆成多个 ID。
+
+### 10.2 结构原因
+
+1. Run 一次只绑一个原生回合 ID，且只写一次（`actor-observations.ts` 的回执绑定）；插件契约没有「新回合接续旧回合」的说法。
+2. 驱动把缺席、被顶掉、临时状态推断成终态（`endLivePrompt`、Claude 的 `superseded`、Antigravity 的 CHAINED），绕过了 T3、T4。
+3. 结果未确认的两个写入点（空闲收敛、被后续回合取代）都写 `delivery: 'cancelled'`，而重新打开的分支要求 `uncertain`，§4.3 说的「迟到的状态重新打开」实际不会发生；`provider_cancelled` 只能被同一回合 ID 的更正撤回。
+4. 「是否在跑」有三个来源：会话状态（`deriveSessionState`，看 CLI）、调度阶段（看 Run）、大纲（看日志标记再看 Run），没有对账。没有 Run 也没有开始标记的回合，大纲默认「已处理」。
+5. 计时都用墙钟差值。睡眠或事件循环卡住之后所有窗口同时到期，判定用的还是之前的证据；`loop-health` 测到停顿只写日志。
+6. 日志重建（`identity-changed`）丢掉服务端写的 `meta.input` 和 `turn_started.runId`，Run 的位置退回旧的按时间放置。
+
+### 10.3 不变量
+
+- **T7 回合链。** 一条消息对应一条回合链：CLI 把同一个请求换 ID 继续（断线重发、链式执行、提前续接）时，驱动报「`to` 接续 `from`」（`LaneWriter.turnContinued`，日志里是带 `continues` 的 `meta.turn_started`）。核心把 Run 的 `nativeTurnId` 换成新 ID，旧 ID 记进 `previousTurnIds`；之后的证据、结束、回显都按新 ID 归属，旧 ID 迟到的结束不再结算这条 Run。仍点名旧 ID 的状态算滞后，不据此判定被后续回合取代：按 Run 的 `previousTurnIds`，以及会话记住的近期接续（接续早于 Run 绑定回合时只有后者）。点名旧 ID 的停止和停止回执仍对这条 Run 生效（`actor-observations.ts#turnChain`）。接续只来自 CLI 或协议给出的关联（请求头、执行器字段），不按文本或时间猜。接续回合的提示行带上原回合提示的别名（Cursor 是 `request:<原 ID>`），时间线把两次回显合成一行。
+- **T8 推断不产生终态，推断的结论可以撤回。** 驱动只报指明回合、由 CLI 或协议给出的结束。暂时缺席（草稿找不到对应步骤，但 CLI 仍在这个回合上）、只凭 hook 看到被顶掉、重启后读到的临时状态不报结束，交给核心的空闲收敛记为结果未确认。CLI 自己的记录里出现下一条提示（Claude 的转写、Cursor 的 store）算 CLI 记下的结束，照常结算；CLI 退出或转去别的请求而没有记下这个回合、也没有接续它，算 CLI 丢弃了它，以 `interrupted` 结束，之后的接续仍可重新打开。重新打开的条件：
+  - 同一回合链收到接续（T7）：结果未确认、`provider_cancelled`、`provider_failed`、`runtime_exit` 都重新打开为运行中。
+  - 状态点名该回合正在运行（忙或等待确认），且该回合的结束没有被听到：只重新打开结果未确认。驱动报过的结局由驱动撤回（`turnReopened`）或由接续推翻。
+  - 不重新打开：用户停下的回合（停止回执或停止结算的 `interrupted`）；停止进行中（证据记为结果未确认，停止结束后按当时的状态再判断）；之后已有消息写入或正在写入（迟到的证据只把 Run 换到新 ID，结局记为结果未确认）。比较的是写入栅栏的时间，不是创建顺序。
+- **T9 计时按清醒时间。** 核心和驱动的判定窗口（回执确认、空闲收敛、静默结算、CLI 忙的退避）都用 `awakeClock.elapsedSince(at)`：从墙钟差值里扣掉进程挂起的时长。挂起由心跳检测：心跳比预定晚到超过 `SUSPEND_GAP_MS` 记为一次挂起（墙钟被向前校准也会被当成挂起，只会让窗口多等），不论原因是睡眠还是事件循环卡住，挂起期间没有处理过任何证据。检测到挂起后发出恢复通知，调度器对每个会话清空空闲起点、重读一次状态再推进；转写照常由各自的读取循环跟上。持久化的时间戳仍是墙钟，扣除只在进程内计算；重启不保留挂起记录。
+- **T10 运行状态有单一结论，无主回合可见。** CLI 正在跑、但没有 Run 认领的回合，大纲显示为进行中而不是「已处理」：日志有开始标记且没有结束标记的回合是进行中（转写源按 G3 给每个回合写开始标记，大纲的规则已经如此，不另改）。日志重建后读回当前时，为尚未结束的 Run 在新日志里重写 `meta.input`，位置在重读的历史之后。
+- **G3 的修订。** 日志约束 G3 要求非末尾回合都有结束标记；被另一回合接续的回合（有指向它的 `continues`）不再需要自己的结束（`journal/ingest-contract.ts`、Cursor 插件的 `testing/ingest-checks.ts`）。
+
+### 10.4 各后端的改动
+
+| 后端 | 改动 |
+|---|---|
+| Cursor | live tap 在请求头带 `x-original-request-id` 且与本次请求不同时写 `request`（`assets/live-tap.cjs`）；转写读取器记下 `[原始, 重发]`（`LaneState.chains`），store 以重发的请求记下提示时报接续，并给提示行加上原始请求的别名（`backend/transcript-source.ts#step`）；live 步骤暂时不可起草、但 live 文件仍点名该回合时保留提示草稿；store 越过它的位置或 CLI 退出时，没有被接续的回合以 `interrupted` 结束（`endLivePrompt`）；第 1 层判定、`turnState`、`requestStarted` 按回合链比较（`native/live.ts#cursorLiveTurnIs`）；静默结算按清醒时间 |
+| Antigravity | CHAINED、EARLY_CONTINUE 不结束回合；下一个 execution 按 agy 自己的顺序（下一条执行器记录与步骤里出现的下一个 execution 一致）报为接续（`transcript.ts#mapAgySnapshot`）；下一个 execution 出现但对不上时按完成结束；下一个还没出现时回合保持开着；agy 此时退出，Run 由空闲收敛记为结果未确认，日志里的回合没有结束（已知缺口） |
+| Claude | 只凭 hook 看到被顶掉（`superseded`）时不报 Run 终态（`runtime.ts#onTurnEnded`）；转写里的下一条提示行照常结束上一回合 |
+| Codex、TraeX | 发送期间开始的回合只在用户项带本条消息标记、或 `turn/start` 应答给出该回合时认领（`turns.ts#bindDispatchedTurn`）；审批请求不再认领 |
+| 核心 | 接续与重新打开（`actor-observations.ts#continueTurn`、`reopenNamedTurn`）；停止结束后重读状态（`actor-interrupt.ts`）；清醒时钟（`packages/plugin-api/src/kit/awake-clock.ts`）接入回执确认、空闲收敛、CLI 忙的退避和调度时刻（`lane.ts#nextLook`），恢复通知让每个会话清空空闲起点并重读状态（`session-actor.ts#resumed`）；重建后重写 `meta.input`（`sync/sent-input.ts#rejournal`） |
+
+### 10.5 迁移
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| P5（已实施） | 契约：`AgentTurnEdge` 的 `continued`、`LaneWriter.turnContinued`、Run 的 `previousTurnIds`；核心处理接续与重新打开；修好结果未确认的重新打开 | `dispatch.property.test.ts` 的模拟 CLI 加「换 ID 重发」：检查 Run 跟到新 ID、最终按新 ID 的结局结算、提示不重复 |
+| P6（已实施） | Cursor、Antigravity 报接续；各驱动去掉推断的终态（Cursor 缺席、Claude 被顶掉）；Codex 去掉按到达顺序认领 | Cursor 的 `live-tap.test.ts`、转写读取的接续用例；各后端已有测试 |
+| P7（已实施） | 清醒时钟接入核心与 Cursor 驱动；恢复通知触发重读 | 模拟 CLI 加「挂起」：挂起前开始的窗口在恢复后不立刻到期 |
+| P8（已实施） | 重建后重写 `meta.input`；大纲的无主回合由 G3 保证，不另改 | 已有时间线与同步测试 |
+
+每个阶段删除对应的旧规则，不与新规则并存。
+
+验收（2026-11-28）：`dispatch.property.test.ts` 加了 `resend`、`resendAfterEnd`、`lagResent`、`suspend` 四种步骤，检查「CLI 换 ID 继续的请求不显示为已停止」「仍点名旧 ID 的状态不把它记为结果未确认」「挂起期间不让窗口到期」。去掉接续处理、旧 ID 的归属或清醒时钟，对应的检查都会失败。默认种子和多个 1500 次的种子都通过。转写读取的接续用例在 `plugins/riffet/cursor/backend/transcript-source.test.ts`，Antigravity 的在 `plugins/riffet/antigravity/transcript.test.ts`。
+
+未验证：Cursor 重发时 `x-original-request-id` 的取值来自代码和样本会话的 live 文件，没有抓到真实请求头；macOS 睡眠期间 Node 的计时器是否暂停没有实测，清醒时钟靠心跳检测，不依赖这一点。
+
+已知缺口：Cursor 重发期间排队等待的引导消息被拒绝（「Cursor started another generation」），不转到重发后的请求，`DeferredSteerInputs` 还不能改投目标回合；改动前它们同样被拒绝或一直等到回合结束。
+

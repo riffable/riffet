@@ -166,6 +166,7 @@ function writeBatch(w: LaneWriter, sessionId: string, batch: AgentTranscriptBatc
     }
     for (const turn of batch.turns ?? []) {
       if (turn.edge === 'started') w.turnStarted(turn.turnId, turn.at, turn.runId);
+      else if (turn.edge === 'continued') w.turnContinued(turn.turnId, turn.from, turn.at);
       else w.turnEnded(turn.turnId, turn.status, turn.at, turn.error);
     }
   });

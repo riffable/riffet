@@ -105,6 +105,10 @@ interface MappedTurn {
   status?: AgentTurnStatus;
   error?: string;
   text?: string;
+  /** The execution agy handed its request on to this one (CHAINED / EARLY_CONTINUE). */
+  continuedFrom?: string;
+  /** Its executor ended with CHAINED / EARLY_CONTINUE: the turn stays open and is never reopened or ended by this. */
+  handedOn?: boolean;
 }
 export interface MappedAgyTranscript {
   events: NativeWorkbenchEvent[];
@@ -402,20 +406,38 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = ''): MappedAgy
       }
     }
   });
-  for (const executor of snapshot.executors) {
+  const turnOrder = [...turns.keys()];
+  snapshot.executors.forEach((executor, executorIndex) => {
     const id = text(executor.executionId),
       turn = id ? turns.get(id) : undefined;
-    if (!turn) continue;
+    if (!id || !turn) return;
     const reason = text(executor.terminationReason) ?? '';
     // An executor carries a reason only once it has ended; every reason other than UNSPECIFIED ends its turn.
-    // CHAINED and EARLY_CONTINUE hand on to a new execution, which maps as its own turn. A reason this
-    // mapping does not know still ends the turn, as interrupted, rather than leaving a run that never settles.
-    if (!reason || reason.endsWith('_UNSPECIFIED')) continue;
+    if (!reason || reason.endsWith('_UNSPECIFIED')) return;
+    // CHAINED and EARLY_CONTINUE do not end the turn: agy goes on with the same request as a new execution.
+    // That execution is the next one in agy's own order (the next executor record when it exists, and the
+    // next execution to appear in the step list); both must agree. Until it appears nothing is written and
+    // the run stays open. Nothing is matched by text. A next execution that does not agree ends the turn as
+    // completed, as before chains were followed, so the turn is not left open with nothing to continue it.
+    const handsOn = /_(?:CHAINED|EARLY_CONTINUE)$/.test(reason);
+    if (handsOn) {
+      const next = turnOrder[turnOrder.indexOf(id) + 1],
+        nextExecutor = text(snapshot.executors[executorIndex + 1]?.executionId);
+      const target = next ? turns.get(next) : undefined;
+      if (!target) { turn.handedOn = true; return; }
+      if ((nextExecutor === undefined || nextExecutor === next) && !target.continuedFrom) {
+        turn.handedOn = true;
+        target.continuedFrom = id;
+        return;
+      }
+    }
+    // A reason this mapping does not know still ends the turn, as interrupted: T8 (docs/TURN-LIFECYCLE.md)
+    // lets a guess close a run only as a non-final outcome, and leaving the run open would never settle it.
     const state: AgentTurnStatus = reason.endsWith('_ERROR')
       ? 'failed'
       : reason.endsWith('_USER_CANCELED')
       ? 'cancelled'
-      : /_(?:NO_TOOL_CALL|TERMINAL_STEP_TYPE|TERMINAL_CUSTOM_HOOK|INJECTED_RESPONSE|CHAINED|EARLY_CONTINUE)$/.test(reason)
+      : handsOn || /_(?:NO_TOOL_CALL|TERMINAL_STEP_TYPE|TERMINAL_CUSTOM_HOOK|INJECTED_RESPONSE)$/.test(reason)
       ? 'completed'
       : 'interrupted';
     const last = number(executor.lastStepIdx) ?? 0,
@@ -426,7 +448,7 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = ''): MappedAgy
     turn.status = state;
     turn.endedAt = own ? at(md.completedAt ?? md.finishedGeneratingAt ?? md.createdAt, turn.at) : turn.at;
     if (text(executor.executionError)) turn.error = executor.executionError;
-  }
+  });
   out.turns = [...turns.values()];
   return out;
 }
@@ -634,8 +656,14 @@ function apply(w: AgentLaneWriter, snapshot: AgySnapshot, mapped: MappedAgyTrans
       startedTurns.add(t.id);
       if (oldTurns.get(t.id) === turnDigests.get(t.id)) return;
       flushPending();
-      if (!t.status && w.turnEndStatus(t.id)) w.turnReopened(t.id, t.at);
+      // A handed-on turn that an older plugin version ended as completed is left as recorded, not retracted.
+      if (!t.status && !t.handedOn && w.turnEndStatus(t.id)) w.turnReopened(t.id, t.at);
       w.turnStarted(t.id, t.at);
+      if (t.continuedFrom) {
+        const from = turnById.get(t.continuedFrom);
+        if (from) openTurn(from);
+        w.turnContinued?.(t.id, t.continuedFrom, t.at);
+      }
     };
     mapped.order.forEach((id, index) => {
       const ev = changedEvents.get(id),

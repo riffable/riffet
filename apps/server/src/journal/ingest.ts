@@ -71,6 +71,11 @@ export interface LaneWriter {
   /** Retracts an end when authoritative transcript state resumes or corrects it; optionally checkpoints the reread. */
   turnReopened(turnId: string, at: string, cursor?: string): void;
   /**
+   * T7 (docs/TURN-LIFECYCLE.md): the CLI went on with `from`'s request as `turnId`. Starts `turnId` naming the
+   * turn it continues and the run `from` started for, so its end settles that run. Writing it again writes nothing.
+   */
+  turnContinued(turnId: string, from: string, at: string): void;
+  /**
    * G10: the only way an activity state reaches the log; each new state is a new version of the activity's row.
    * It starts out holding what the log has still running, so an activity outlives a restart of the service.
    */
@@ -177,6 +182,8 @@ export class JournalLaneWriter implements LaneWriter {
   private scratchWriter: JournalLaneWriter | undefined;
   /** The turn of the newest write, read from the log on first use; an activity first seen outside a commit belongs to it. */
   private turn: string | null | undefined;
+  /** The main lane started over and has not been read up to the present since (T10). */
+  private rebuilt = false;
 
   static open(journal: Journal, sessionId: string): JournalLaneWriter {
     return new JournalLaneWriter({ journal, sessionId, children: new Map() }, 'main', laneKey(sessionId, 'main'));
@@ -299,9 +306,10 @@ export class JournalLaneWriter implements LaneWriter {
 
   turnStarted(turnId: string, at: string, runId?: string): void {
     this.journal.tx(() => {
-      const known = runId ? undefined : this.journal.entity(this.key, turnMetaId(turnId, 'started'));
-      const kept = (known?.payload as { runId?: unknown } | undefined)?.runId;
-      this.journal.append(this.key, [turnStartInput(turnId, at, runId ?? (typeof kept === 'string' ? kept : undefined))]);
+      const known = this.journal.entity(this.key, turnMetaId(turnId, 'started'))?.payload as { runId?: unknown; continues?: unknown } | undefined;
+      const start = turnStartInput(turnId, at, runId ?? (typeof known?.runId === 'string' ? known.runId : undefined));
+      // A continuation recorded first keeps naming the turn it continues.
+      this.journal.append(this.key, [typeof known?.continues === 'string' ? { ...start, payload: { ...start.payload as object, continues: known.continues } } : start]);
     });
     this.turn = turnId;
   }
@@ -364,6 +372,20 @@ export class JournalLaneWriter implements LaneWriter {
       });
       task();
     });
+  }
+
+  turnContinued(turnId: string, from: string, at: string): void {
+    if (turnId === from) return;
+    this.journal.tx(() => {
+      const origin = this.journal.entity(this.key, turnMetaId(from, 'started'))?.payload as { runId?: unknown } | undefined;
+      const known = this.journal.entity(this.key, turnMetaId(turnId, 'started'))?.payload as { runId?: unknown; continues?: unknown } | undefined;
+      const runId = typeof origin?.runId === 'string' ? origin.runId : typeof known?.runId === 'string' ? known.runId : undefined;
+      if (known?.continues === from && known.runId === runId) return;
+      const start = turnStartInput(turnId, at, runId);
+      // The same key order `turnStarted` writes, so the one start is not written again as another version.
+      this.journal.append(this.key, [{ ...start, payload: { ...start.payload as object, continues: from } }]);
+    });
+    this.turn = turnId;
   }
 
   turnReopened(turnId: string, at: string, cursor?: string): void {
@@ -437,6 +459,7 @@ export class JournalLaneWriter implements LaneWriter {
       nextGeneration = this.journal.rebuild(this.key).generation;
     });
     console.warn('[journal]', JSON.stringify({ event: 'rebuild', sessionId: this.sessionId, lane: this.lane, reason, ...(previousGeneration ? { previousGeneration } : {}), nextGeneration, droppedLanes }));
+    if (this.lane === 'main') this.rebuilt = true;
     this.forget();
   }
 
@@ -452,6 +475,16 @@ export class JournalLaneWriter implements LaneWriter {
       if (known !== undefined) this.rebuild('identity-changed');
       this.journal.setIdentity(this.key, identity);
     });
+  }
+
+  /**
+   * Whether the main lane started over since the last call and has now been read up to the present: what the
+   * service wrote into the old log (`meta.input`) is to be written into this one, after the history it follows.
+   */
+  takeRebuilt(): boolean {
+    const rebuilt = this.rebuilt;
+    this.rebuilt = false;
+    return rebuilt;
   }
 
   /** The source has read everything there is: every scratch window of the session gives way (G4). */

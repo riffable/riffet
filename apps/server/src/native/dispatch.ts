@@ -91,6 +91,7 @@ export class NativeDispatcher {
   /** Workspaces a warm CLI is being set up in, by how many calls (`holdWorkspaceForPrewarm`). */
   private readonly prewarmHolds = new Map<string, number>();
   private readonly offCorrections?: () => void;
+  private readonly offResume?: () => void;
   private closed = false;
   /** A full-library discovery is already walking sessions; a nested one would admit the same run twice. */
   private scanning = false;
@@ -113,6 +114,11 @@ export class NativeDispatcher {
     this.offCorrections = native.subscribeCorrections?.((sessionId, message) => {
       if (this.closed) return;
       this.actor(sessionId).observe(sessionId, message);
+    });
+    // After a suspension every conversation is read again before any window can close on old evidence (T9).
+    this.offResume = options.clock?.onResume(() => {
+      if (this.closed) return;
+      for (const actor of this.actors.values()) actor.resumed();
     });
     // Recovered work is dispatched once routes are registered, not on a standing poll.
     queueMicrotask(() => { if (!this.closed) this.kick(); });
@@ -362,6 +368,7 @@ export class NativeDispatcher {
     const actors = [...this.actors.values()];
     this.actors.clear();
     this.offCorrections?.();
+    this.offResume?.();
     await Promise.all(actors.map(actor => actor.shutdown()));
   }
 

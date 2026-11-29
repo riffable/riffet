@@ -238,7 +238,12 @@ export type AgentTurnStatus = 'completed' | 'failed' | 'cancelled' | 'interrupte
 /** A turn's edges, applied after the batch's events. A turn's start is implied by its first event. */
 export type AgentTurnEdge =
   | { edge: 'started'; turnId: string; at: string; runId?: string }
-  | { edge: 'ended'; turnId: string; at: string; status: AgentTurnStatus; error?: string };
+  | { edge: 'ended'; turnId: string; at: string; status: AgentTurnStatus; error?: string }
+  /**
+   * The CLI went on with `from`'s request as `turnId` (a re-sent request, a chained execution): one run, one turn chain.
+   * A core that predates it reads this edge as an end; write it only when the lane writer has `turnContinued`.
+   */
+  | { edge: 'continued'; turnId: string; from: string; at: string };
 
 /** One step of reading a conversation into the session journal. */
 export interface AgentTranscriptBatch {
@@ -331,6 +336,12 @@ export interface AgentLaneWriter {
   transaction?(task: () => void): void;
   /** Retracts an end when the transcript resumes or corrects the turn; `cursor` checkpoints the reread. */
   turnReopened(turnId: string, at: string, cursor?: string): void;
+  /**
+   * The CLI went on with `from`'s request under `turnId`, by its own or its protocol's word (a re-sent request,
+   * a chained execution), never by matching text: the run `from` belongs to follows it, and `from`'s late end no
+   * longer settles that run (docs/TURN-LIFECYCLE.md T7). Absent on cores that predate it.
+   */
+  turnContinued?(turnId: string, from: string, at: string): void;
   readonly activities: AgentActivityLedger;
   /** The writer of lane `sub:<toolCallId>`; naming it again with more known writes a new version of its record. */
   child(toolCallId: string, agentId: string, info?: AgentSubagentInfo): AgentLaneWriter;

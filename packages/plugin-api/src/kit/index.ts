@@ -4,6 +4,7 @@
 // No file here may import the core: structural types stand in for its hosts and requests.
 export * from './activity.js';
 export * from './attachments.js';
+export * from './awake-clock.js';
 export * from './cli-check.js';
 export * from './cli-resolve.js';
 export * from './cli-version.js';

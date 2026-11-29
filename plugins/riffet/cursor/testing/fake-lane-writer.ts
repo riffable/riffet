@@ -220,6 +220,17 @@ export class FakeLaneWriter implements AgentLaneWriter {
     this.turn = turnId;
   }
 
+  turnContinued(turnId: string, from: string, at: string): void {
+    if (turnId === from) return;
+    const origin = this.entity(turnMetaId(from, 'started'))?.payload as { runId?: unknown } | undefined;
+    const known = this.entity(turnMetaId(turnId, 'started'))?.payload as { runId?: unknown; continues?: unknown } | undefined;
+    const runId = typeof origin?.runId === 'string' ? origin.runId : typeof known?.runId === 'string' ? known.runId : undefined;
+    if (known?.continues === from && known.runId === runId) return;
+    const start = turnStartInput(turnId, at, runId);
+    this.lanes.append(this.key, [{ ...start, payload: { ...start.payload as object, continues: from } }]);
+    this.turn = turnId;
+  }
+
   turnEnded(turnId: string, status: AgentTurnStatus, at: string, error?: string): void {
     this.lanes.append(this.key, [
       ...(this.entity(turnMetaId(turnId, 'started')) ? [] : [turnStartInput(turnId, at)]),

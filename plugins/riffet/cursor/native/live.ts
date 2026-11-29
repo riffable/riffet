@@ -10,8 +10,13 @@ export type { CursorUsageCapture } from './usage-observation.js';
  * CLI's agent stream in the meantime.
  */
 export interface CursorLiveStep {
-  /** The request id the store files the turn's prompt under. */
+  /** The request id the store files the turn's prompt under: the turn's first request. */
   turn: string;
+  /**
+   * This stream's own request id. It differs from `turn` when the CLI sent the turn's request again; a prompt the
+   * store had not recorded by then is filed under it. Absent from taps that predate it (docs/TURN-LIFECYCLE.md T7).
+   */
+  request?: string;
   /** When the run began: the prompt's time until the store records its own. */
   at: string;
   /** The prompt that began the run; the store records it at the first checkpoint too. */
@@ -36,6 +41,14 @@ export interface CursorLiveStep {
   /** Epoch ms the stream closed without that end: a stop, a network error, a retry. */
   broken?: number;
 }
+
+/** Whether the store turn `turnId` is the one this step streams: its first request, or the request that re-sent it. */
+export const cursorLiveTurnIs = (step: CursorLiveStep | undefined, turnId: string | undefined): boolean =>
+  Boolean(step && turnId && (step.turn === turnId || step.request === turnId));
+
+/** The CLI re-sent the turn's request: `[origin, request]`, the ids of one turn chain (T7). */
+export const cursorLiveChain = (step: CursorLiveStep | undefined): [string, string] | undefined =>
+  step?.request && step.request !== step.turn ? [step.turn, step.request] : undefined;
 
 /** The run (request) a step belongs to: `step` is `<request id>:<step number>`. */
 export const cursorLiveRun = (step: string): string => step.slice(0, step.lastIndexOf(':'));
@@ -67,6 +80,7 @@ function parse(value: unknown): (CursorLiveStep & { pid: number }) | undefined {
     || typeof value.at !== 'string' || typeof value.step !== 'string' || typeof value.sealed !== 'boolean' || !Array.isArray(value.parts)
     || (value.prompt !== undefined && typeof value.prompt !== 'string')
     || (value.run !== undefined && typeof value.run !== 'string')
+    || (value.request !== undefined && typeof value.request !== 'string')
     || (value.requestedModel !== undefined && typeof value.requestedModel !== 'string')) return undefined;
   const parts = value.parts.filter((part): part is CursorLiveStep['parts'][number] =>
     isRecord(part) && (part.type === 'reasoning' || part.type === 'text') && typeof part.text === 'string' && part.text.length > 0);
@@ -79,6 +93,7 @@ function parse(value: unknown): (CursorLiveStep & { pid: number }) | undefined {
     pid: value.pid as number, turn: value.turn, at: value.at, step: value.step, sealed: value.sealed, parts,
     ...(typeof value.prompt === 'string' && value.prompt ? { prompt: value.prompt } : {}),
     ...(typeof value.run === 'string' && value.run ? { run: value.run } : {}),
+    ...(typeof value.request === 'string' && value.request ? { request: value.request } : {}),
     ...(typeof value.requestedModel === 'string' && value.requestedModel ? { requestedModel: value.requestedModel } : {}),
     ...(firstDeltaAt !== undefined ? { firstDeltaAt } : {}),
     ...(lastDeltaAt !== undefined ? { lastDeltaAt } : {}),

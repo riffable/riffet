@@ -173,7 +173,7 @@ export class CodexNotifications {
       ctx.turns.dropProvisionalInterrupt(id);
       ctx.turns.markActive(id);
       ctx.log.noteTurnStart({ id, startedAt: typeof turn?.startedAt === 'number' ? turn.startedAt : undefined });
-      if (!command) ctx.turns.bindDispatchedTurn(id);
+      if (!command) ctx.turns.bindDispatchedTurn(id, asArray<RpcItem>(turn?.items));
       const meter = ctx.metering.meterFor(id);
       if (typeof turn?.startedAt === 'number') meter.requestStartAt = turn.startedAt * 1000;
       else meter.requestStartAt ??= Date.now();

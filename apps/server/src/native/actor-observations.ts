@@ -9,6 +9,7 @@ import { steerTurnEnded } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter } from './execution-adapter.js';
 import type { StopReceipt } from './stop-receipt.js';
+import { wallClock, type AwakeClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 
 /**
  * How long an observed run waits on an idle CLI for its turn's end before it closes as unconfirmed. Long enough
@@ -16,6 +17,8 @@ import type { StopReceipt } from './stop-receipt.js';
  */
 export const IDLE_RECONCILE_MS = 60_000;
 export const OUTCOME_MEMORY = 256;
+/** Earlier ids of a run's turn kept on the run (T7): enough for a few re-sends, bounded against a looping CLI. */
+const TURN_CHAIN_MEMORY = 8;
 
 const now = () => Date.now();
 const turnOf = (event: NativeWorkbenchEvent) => event.type === 'native_input_receipt' && typeof event.data.targetTurnId === 'string' ? event.data.targetTurnId : event.nativeTurnId;
@@ -45,6 +48,7 @@ export interface ActorObservationDeps {
   readonly options: {
     confirmationMs?: number;
     idleReconcileMs?: number;
+    clock?: AwakeClock;
   };
   readonly idleSince: Map<string, number>;
   readonly pendingSteerOutcomes: Map<string, NativeWorkbenchEvent>;
@@ -52,6 +56,11 @@ export interface ActorObservationDeps {
   readonly turnOutcomeRevisions: Map<string, number>;
   /** Turns whose end this conversation has heard (bounded): a status still naming one as running lags behind it. */
   readonly heardEnds: Set<string>;
+  /**
+   * Continuations heard (bounded), the old turn's key to the new id: what a status still naming the old id is about,
+   * also when no run was bound to it yet (T7).
+   */
+  readonly continuedTurns: Map<string, string>;
   isClosed(): boolean;
   isInterrupting(): boolean;
   traits(backendId: string | undefined): NativeBackendTraits;
@@ -128,8 +137,17 @@ const writtenAt = (run: Run): number => run.native?.timings?.dispatchAt ?? run.n
  * A status naming this turn as running lags behind it: one of our earlier messages started it, or its end was heard.
  * The second covers a stopped message the CLI recorded after its run was settled, so no run is bound to its turn.
  */
-function earlierTurn(deps: Pick<ActorObservationDeps, 'store' | 'heardEnds'>, run: Run, target: NonNullable<NativeStatus['activeTurn']>): boolean {
+function earlierTurn(deps: Pick<ActorObservationDeps, 'store' | 'heardEnds' | 'continuedTurns'>, run: Run, target: NonNullable<NativeStatus['activeTurn']>): boolean {
   if (deps.heardEnds.has(turnKey(target.nativeSessionId, target.turnId))) return true;
+  // An id this run's request had before the CLI went on with it (T7): a status naming it lags behind the new one.
+  if (run.native?.nativeSessionId === target.nativeSessionId && run.native.previousTurnIds?.includes(target.turnId)) return true;
+  if (run.native?.nativeTurnId) {
+    let id: string | undefined = target.turnId;
+    for (let hop = 0; id && hop < TURN_CHAIN_MEMORY; hop++) {
+      id = deps.continuedTurns.get(turnKey(target.nativeSessionId, id));
+      if (id === run.native.nativeTurnId) return true;
+    }
+  }
   const store = deps.store;
   let owners: Run[];
   if (target.ownerRunId) {
@@ -155,7 +173,7 @@ export function watchDeliveries(deps: ActorObservationDeps, runs: readonly Run[]
     if (run.native?.delivery === 'observed' && typeof deps.native.status === 'function') {
       applyObservation(deps, run.sessionId, { type: 'status', status: deps.native.status(run.sessionId) });
     }
-    if (run.native?.delivery === 'input_sent' && at - (run.native.timings?.inputSentAt ?? at) > (deps.options.confirmationMs ?? 30_000)) {
+    if (run.native?.delivery === 'input_sent' && (deps.options.clock ?? wallClock).elapsedSince(run.native.timings?.inputSentAt ?? at, at) > (deps.options.confirmationMs ?? 30_000)) {
       const terminal = matchingTerminal(deps.store, run);
       const session = deps.store.getSession(run.sessionId);
       const linkedProtocol = deps.adapter.hasDriverSend() && run.native.nativeSessionId
@@ -221,9 +239,7 @@ function reconcileTurnCorrections(deps: ActorObservationDeps, sessionId: string,
         && (run.state === 'failed' && native.delivery === 'failed' && native.stage === 'provider_failed'
           || run.state === 'completed' && native.delivery === 'observed' && native.stage === 'completed');
       if ((!cancellation && !retracted) || native.queueReleasedAt) continue;
-      const stopped = Object.values(deps.store.getSetting<Record<string, StopReceipt>>(`native-stops:${sessionId}`, {}))
-        .some(receipt => receipt.request.nativeSessionId === correction.nativeSessionId && receipt.request.turnId === correction.turnId);
-      if (stopped) continue;
+      if (stoppedTurn(deps, sessionId, correction.nativeSessionId, [correction.turnId, ...turnChain(run)])) continue;
       deps.idleSince.delete(run.id);
       const { completedAt: _completed, interruptedAt: _interrupted, ...timings } = native.timings ?? {};
       deps.store.transitionNativeRun(run.id, [native.delivery], {
@@ -247,7 +263,7 @@ function reconcileIdleRun(deps: ActorObservationDeps, sessionId: string, runId: 
   }
   const since = deps.idleSince.get(runId) ?? now();
   deps.idleSince.set(runId, since);
-  if (now() - since < (deps.options.idleReconcileMs ?? IDLE_RECONCILE_MS)) return;
+  if ((deps.options.clock ?? wallClock).elapsedSince(since) < (deps.options.idleReconcileMs ?? IDLE_RECONCILE_MS)) return;
   deps.idleSince.delete(runId);
   const closed = deps.store.transitionNativeRun(runId, ['observed'], {
     delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...current.native.timings, interruptedAt: now() },
@@ -267,6 +283,105 @@ function noteHeardEnd(deps: ActorObservationDeps, sessionId: string, event: Nati
   if (deps.heardEnds.size > OUTCOME_MEMORY) deps.heardEnds.delete(deps.heardEnds.values().next().value!);
 }
 
+/** A run's turn ids, the current one first: a stop or an end naming an earlier one is about the same request (T7). */
+export const turnChain = (run: Run): string[] =>
+  [...(run.native?.nativeTurnId ? [run.native.nativeTurnId] : []), ...(run.native?.previousTurnIds ?? [])];
+
+/** The user stopped one of these turns: its end is the user's, and no later evidence reopens it. */
+function stoppedTurn(deps: ActorObservationDeps, sessionId: string, nativeSessionId: string, turnIds: readonly string[]): boolean {
+  return Object.values(deps.store.getSetting<Record<string, StopReceipt>>(`native-stops:${sessionId}`, {}))
+    .some(receipt => receipt.request.nativeSessionId === nativeSessionId && receipt.request.turnId !== undefined && turnIds.includes(receipt.request.turnId));
+}
+
+/**
+ * T8: an outcome that is a guess, or a driver's word about a request the CLI went on with, gives way to evidence
+ * that the turn runs on. A user's stop, a released queue fence and every outcome the CLI itself recorded do not.
+ */
+function reopenable(run: Run, stages: readonly string[]): boolean {
+  const native = run.native;
+  if (!native || native.intent || native.queueReleasedAt || !native.nativeSessionId || !native.nativeTurnId) return false;
+  return run.state === 'interrupted' && ['cancelled', 'uncertain'].includes(native.delivery) && stages.includes(native.stage ?? '')
+    || run.state === 'failed' && native.delivery === 'failed' && stages.includes(native.stage ?? '');
+}
+
+/**
+ * A stop is in progress, or a later message is on its way or was written: the CLI was free for it, so evidence that this run's request went on
+ * is older than that. One turn runs at a time; the late evidence rebinds the run but does not run it again.
+ */
+function overtaken(deps: ActorObservationDeps, run: Run): boolean {
+  // A stop in progress ends whatever runs; it settles the runs it found, not one reopened under it.
+  if (deps.isInterrupting()) return true;
+  const recent = deps.store.listRecentNativeRuns(run.sessionId, 50);
+  // A run this far back has been followed by plenty.
+  if (!recent.some(other => other.id === run.id)) return true;
+  // Written after it, not created after it: Send now and a restarted steer write later-created runs first.
+  return recent.some(other => other.id !== run.id && other.native && !other.native.intent
+    && (other.native.delivery === 'preparing'
+      || (other.native.timings?.dispatchAt !== undefined || other.native.timings?.inputSentAt !== undefined) && writtenAt(other) > writtenAt(run)));
+}
+
+function reopen(deps: ActorObservationDeps, run: Run, patch: Partial<NonNullable<Run['native']>> = {}): void {
+  const native = run.native!;
+  const { completedAt: _completed, interruptedAt: _interrupted, ...timings } = native.timings ?? {};
+  deps.idleSince.delete(run.id);
+  // Without its receipt yet, it waits for one again, as a correction reopens it.
+  deps.store.transitionNativeRun(run.id, [native.delivery], {
+    ...patch, delivery: native.nativeMessageId ? 'observed' : 'input_sent', stage: native.nativeMessageId ? 'executing' : 'confirmation', diagnostic: undefined, timings,
+  }, { state: 'running', error: undefined });
+}
+
+/**
+ * T7: the CLI went on with a turn's request under a new id. Every run bound to the old id follows it; a run the old
+ * id's end settled by a guess or a driver's verdict runs again, since the request evidently did not stop.
+ */
+function continueTurn(deps: ActorObservationDeps, sessionId: string, event: NativeWorkbenchEvent): void {
+  const previous = typeof event.data.previousTurnId === 'string' ? event.data.previousTurnId : undefined;
+  const turnId = event.nativeTurnId;
+  if (event.sessionId !== sessionId || !previous || !turnId || previous === turnId) return;
+  const session = deps.store.getSession(sessionId);
+  const chat = typeof event.data.nativeSessionId === 'string' ? event.data.nativeSessionId : session.nativeSessionId;
+  if (!chat || chat !== session.nativeSessionId) return;
+  deps.heardEnds.delete(turnKey(chat, turnId));
+  const key = turnKey(chat, previous);
+  deps.continuedTurns.delete(key);
+  deps.continuedTurns.set(key, turnId);
+  if (deps.continuedTurns.size > OUTCOME_MEMORY) deps.continuedTurns.delete(deps.continuedTurns.keys().next().value!);
+  for (const run of deps.store.findRunsByNativeTurn(sessionId, chat, previous)) {
+    const native = run.native!;
+    const stopped = stoppedTurn(deps, sessionId, chat, [turnId, ...turnChain(run)]);
+    const previousTurnIds = [...(native.previousTurnIds ?? []).filter(id => id !== previous && id !== turnId), previous].slice(-TURN_CHAIN_MEMORY);
+    const patch = { nativeTurnId: turnId, previousTurnIds };
+    if (stopped || !reopenable(run, ['provider_cancelled', 'provider_failed', 'turn_outcome_unknown', 'runtime_exit'])) {
+      deps.store.transitionNativeRun(run.id, [native.delivery], patch);
+    } else if (!overtaken(deps, run)) reopen(deps, run, patch);
+    else {
+      // What was said of the old id no longer holds, and the new one cannot be watched now: the outcome is unknown,
+      // which the new id's end, or a status naming it, still corrects.
+      deps.idleSince.delete(run.id);
+      deps.store.transitionNativeRun(run.id, [native.delivery], {
+        ...patch, delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...native.timings, interruptedAt: native.timings?.interruptedAt ?? now() },
+      }, { state: 'interrupted', error: '消息已送达，CLI 换了请求继续处理，但未收到完成确认，结果未确认；不会重发。' });
+    }
+    replayTurnOutcome(deps, deps.store.getRun(run.id));
+  }
+}
+
+/**
+ * T8: a status naming a turn as running is the evidence a guessed end lacked. Only the core's own guesses reopen
+ * this way; an end a driver reported is retracted by the driver (`turnReopened`) or by a continuation.
+ */
+function reopenNamedTurn(deps: ActorObservationDeps, sessionId: string, status: NativeStatus): void {
+  const target = status.activeTurn;
+  if (!target || (status.phase !== 'busy' && status.phase !== 'attention')) return;
+  if (deps.heardEnds.has(turnKey(target.nativeSessionId, target.turnId))) return;
+  if (deps.store.getSession(sessionId).nativeSessionId !== target.nativeSessionId) return;
+  for (const run of deps.store.findRunsByNativeTurn(sessionId, target.nativeSessionId, target.turnId)) {
+    if (target.ownerRunId && target.ownerRunId !== run.id) continue;
+    if (stoppedTurn(deps, sessionId, target.nativeSessionId, turnChain(run))) continue;
+    if (reopenable(run, ['turn_outcome_unknown']) && !overtaken(deps, run)) reopen(deps, run);
+  }
+}
+
 /** Applies one observation to the conversation's runs. Handlers call it directly for what they read themselves. */
 export function applyObservation(deps: ActorObservationDeps, sessionId: string, message: DispatchObservation): void {
   if (deps.isClosed()) return;
@@ -276,6 +391,7 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       const event = source;
       // In order: output the batch carries before the end is still that turn's own.
       noteHeardEnd(deps, sessionId, event);
+      if (event.type === 'native_turn_continued') { continueTurn(deps, sessionId, event); continue; }
       if (event.type === 'native_input_rejected' && event.data.receiptKind === 'native_command') {
         const commandId = typeof event.data.commandId === 'string' ? event.data.commandId : undefined;
         const run = commandId ? deps.store.findRunByCommand(sessionId, commandId) : undefined;
@@ -405,7 +521,10 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       if (event.type === 'user_message_chunk' || event.type === 'native_input_receipt') replayTurnOutcome(deps, deps.store.getRun(current.id));
     }
   }
-  if (message.type === 'status') noteActiveTurn(deps, sessionId, message.status);
+  if (message.type === 'status') {
+    reopenNamedTurn(deps, sessionId, message.status);
+    noteActiveTurn(deps, sessionId, message.status);
+  }
   const runs = deps.store.listUnfinishedNativeRuns(sessionId);
   for (const run of runs) {
     const delivery = run.native!;
@@ -450,15 +569,6 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         || current.native?.terminalId && !terminal) {
         deps.idleSince.delete(run.id);
         continue;
-      }
-      if (current.native?.delivery === 'uncertain' && current.native.stage === 'turn_outcome_unknown'
-        && current.native.nativeMessageId && current.native.nativeSessionId && current.native.nativeTurnId && turnFollowed(current.native)
-        && ['busy', 'attention', 'idle'].includes(message.status.phase)
-        && (!target || target.nativeSessionId === current.native.nativeSessionId)
-        && current.native.nativeSessionId === linkedSession.nativeSessionId) {
-        current = deps.store.transitionNativeRun(run.id, ['uncertain'], {
-          delivery: 'observed', stage: 'executing',
-        }, { state: 'running', error: undefined }) ?? current;
       }
       // Another named turn running says this one is over; only for runs whose turn ids a status has used.
       if (current.native?.delivery === 'observed' && current.native.nativeMessageId && current.native.nativeTurnId && current.native.nativeSessionId

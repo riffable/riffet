@@ -951,7 +951,7 @@ frame-summary.json                     捕获帧的分片与错误复放
 - 单次 RPC 快照不再直接覆盖流的状态：需要替换时中止并以新基线重开流（`resync`）；只读用途使用局部快照。流失败后 5 秒内不重开。回环 RPC 的帧与响应上限为 256 MB，分块帧只在完整后拼接一次。
 - 流的 reducer 遇到没有基线的 trajectory 切换时报错，而不是丢掉现有快照；流因此按失败处理，退避期间用单次快照。已知 trajectory 上的空 `…Update: {}` 视为未变化（proto3 对“未变”和“清空”编码相同；目前观察到的回退都以新 trajectory 带完整基线到达）。
 - bridge 状态为 idle 而流未报告 idle 时，每条 bridge 状态记录只触发一次 resync，不在每个 750 ms tick 重复。流没有 keepalive：运行中 30 秒没有帧时重读一次。流的帧按 100 ms 合并后才唤醒 transcript；同一快照在 poll、receipt 中只映射一次。每次 pull 仍对整个会话做一次映射和摘要，长会话的成本随长度线性增长。
-- 回合结束以 executor 的 `terminationReason` 为准：除 UNSPECIFIED 外的任何原因都结束回合。CHAINED、EARLY_CONTINUE 交给新的 execution（单独成一个回合），按完成处理；未知原因按 interrupted 处理，避免 Run 永不结束。executor 先于其最后一步到达时，回合照样结束，结束时间取回合开始时间。CLEARED、INVALID 步骤视为已定稿。步骤状态 10 与终止原因 5 在 1.5.7 的描述符里是 reserved（原 HALTED），不会出现。
+- 回合结束以 executor 的 `terminationReason` 为准：除 UNSPECIFIED 外的任何原因都结束回合。CHAINED、EARLY_CONTINUE 不结束回合：agy 把同一请求交给新的 execution，插件按 agy 自己的顺序（下一条 executor 记录与步骤里下一个出现的 execution，二者一致）把它写成接续边 `continued`（新 execution 接自旧 execution），Run 随之改绑到新回合，由新回合的终态结算；新 execution 尚未出现时不写任何结束。旧版本已记为 completed 的回合不追溯撤回。未知原因按 interrupted 处理（T8：猜测只能给非终局结果，又不能让 Run 永不结束）。executor 先于其最后一步到达时，回合照样结束，结束时间取回合开始时间。CLEARED、INVALID 步骤视为已定稿。步骤状态 10 与终止原因 5 在 1.5.7 的描述符里是 reserved（原 HALTED），不会出现。
 - 原生交互的 requestId 包含该步骤已有的 `completedInteractions` 数量：同一步骤再次请求时是新请求，只认基线之后的回执。读取当前交互不要求 runtime 就绪：取流的快照，没有时回落到终端对话框（`dialogs`）；回答前 `respond` 自己做一次新读取。
 - 重新拉起的 agy 在写出第一条状态之前没有 conversation id，这段时间按“未就绪”（`CLI_BUSY`，由发送的有界等待承接），不当作换了会话；只有状态里是另一个 id 时才是冲突。
 - 配置重启以“空闲且本次启动带着已保存的 revision”为完成：之后以 agy 实际报告的模型/模式为准（模型不在 agent 目录时 agy 会回退），不等精确匹配，否则 `configPending` 会一直挡住发送。发送只在 revision 仍不同时被挡。重启前依次检查：空闲、终端草稿（无锁读屏）、没有已输入但未见 USER_INPUT 的 Run，最后才做一次完整读取再确认空闲。

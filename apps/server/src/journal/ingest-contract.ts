@@ -48,7 +48,7 @@ export interface LaneCheckOptions {
   openLastTurn?: boolean;
 }
 
-interface TurnFacts { started?: number; ended?: number; endStatus?: string; first?: number; lastNew?: number; toolCalls?: Set<string> }
+interface TurnFacts { started?: number; continued?: number; ended?: number; endStatus?: string; first?: number; lastNew?: number; toolCalls?: Set<string> }
 
 /** G1, G3, G5, G6 and G10 for one log; returns its rows. */
 export function checkLane(journal: Journal, key: string, options: LaneCheckOptions = {}): JournalRow[] {
@@ -61,7 +61,13 @@ export function checkLane(journal: Journal, key: string, options: LaneCheckOptio
     const payload = row.payload as Record<string, unknown> | null;
     assert.ok(!payload || typeof payload !== 'object' || !('raw' in payload), `G5: ${where} stores the provider's raw record`);
     if (!row.blobRef) assert.ok(Buffer.byteLength(JSON.stringify(row.payload)) <= JOURNAL_PAYLOAD_LIMIT, `G5: ${where} keeps an oversized payload inline`);
-    if (row.kind === 'meta.turn_started' && row.turnId) { facts(row.turnId).started ??= row.seq; continue; }
+    if (row.kind === 'meta.turn_started' && row.turnId) {
+      facts(row.turnId).started ??= row.seq;
+      // T7: a turn another one continues is over without an end of its own; the continuation's end is the chain's.
+      const continues = (row.payload as { continues?: unknown } | null)?.continues;
+      if (typeof continues === 'string') facts(continues).continued = row.seq;
+      continue;
+    }
     if (row.kind === 'meta.turn_ended' && row.turnId) {
       // A corrected end supersedes the earlier outcome; a tombstoned end proves nothing about
       // completion. G6 still checks that the effective settled read follows the recovered items.
@@ -92,7 +98,7 @@ export function checkLane(journal: Journal, key: string, options: LaneCheckOptio
   const ordered = [...turns].sort(([, left], [, right]) => (left.started ?? left.first ?? 0) - (right.started ?? right.first ?? 0));
   ordered.forEach(([turnId, turn], index) => {
     if (turn.first !== undefined) assert.ok(turn.started !== undefined && turn.started < turn.first, `G3: turn ${turnId} in ${key} has no turn_started before its first event`);
-    if (!(options.openLastTurn && index === ordered.length - 1)) assert.ok(turn.ended !== undefined, `G3: turn ${turnId} in ${key} has no turn_ended`);
+    if (!(options.openLastTurn && index === ordered.length - 1)) assert.ok(turn.ended !== undefined || turn.continued !== undefined, `G3: turn ${turnId} in ${key} has no turn_ended`);
     if (turn.ended !== undefined && turn.lastNew !== undefined) assert.ok(turn.lastNew < turn.ended, `G6: turn ${turnId} in ${key} gained an event after it ended; drain before turn_ended`);
   });
   return rows;

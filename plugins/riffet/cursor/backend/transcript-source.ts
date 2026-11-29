@@ -6,7 +6,7 @@ import type { NativeActivity, NativeWorkbenchEvent } from '@contracts';
 import { activityId, clipDetail, isLiveActivity } from '@riffet/plugin-api/kit';
 import { type AgentLaneWriter, type AgentSubagentInfo, type AgentTranscriptSource, type AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
 import { ChatReader, TranscriptMapper, type ChatCompaction, type ChatMessage, type ChatMeta, type ChatSnapshot, type TranscriptEvent, type TranscriptMapperState } from '../native/chat-store.js';
-import { cursorPromptAlias, type CursorLive, type CursorLiveStep } from '../native/live.js';
+import { cursorLiveChain, cursorLiveTurnIs, cursorPromptAlias, type CursorLive, type CursorLiveStep } from '../native/live.js';
 import { historyStartSteps, sameStep } from '../native/transcript.js';
 
 /**
@@ -157,8 +157,13 @@ interface LaneState {
   draft?: { at: number; count: number; live?: true; prompt?: string };
   /** See {@link KeptDraft}. */
   kept?: KeptDraft;
-  /** Turns a live step opened that were ended without the store recording them, so a late record reopens them. */
+  /** Turns a live step opened that the store moved past without recording, so a late record reopens them. */
   liveEnded?: string[];
+  /**
+   * Re-sent requests the live tap reported, `[origin, request]` (T7): the store files a prompt it had not recorded
+   * under the request that re-sent it, which then continues the origin's turn.
+   */
+  chains?: Array<[string, string]>;
   /** Subagents (tool call id, agent id) still being read. */
   children: Array<[string, string]>;
   /** What the `Task` calls of the subagents not done yet asked for (`AgentSubagentInfo`), by tool call id: the store of a subagent does not say. */
@@ -277,7 +282,8 @@ class Slice {
   get stopped(): boolean { return Boolean(this.signal?.aborted); }
 }
 
-type Step = { op: 'event'; event: NativeWorkbenchEvent } | { op: 'end'; turn: TurnState } | { op: 'child'; toolCallId: string; agentId: string };
+type Step = { op: 'event'; event: NativeWorkbenchEvent } | { op: 'end'; turn: TurnState } | { op: 'continue'; from: string; to: string; at: string }
+  | { op: 'child'; toolCallId: string; agentId: string };
 
 interface MappedPart {
   event: TranscriptEvent;
@@ -487,6 +493,9 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
     }
     return now - base.sealedAt <= SEALED_LIVE_MS ? step : undefined;
   }
+
+  /** What the live tap last wrote for `chatId`, with no drafting decision attached. */
+  liveRead(chatId: string): CursorLiveStep | undefined { return this.options.live?.read(chatId); }
 
   /** The live step of `chatId` is not to be drafted again: its turn was ended. */
   dismissLive(chatId: string): void {
@@ -851,12 +860,12 @@ class LaneRead {
       if (this.state.root !== expectedRoot || this.state.n !== this.state.len || this.view.reader.meta()?.latestRootBlobId !== expectedRoot) return false;
       // A new step can start during the drain without changing the store root yet.
       const live = this.source.liveStep(this.view.chatId, expectedRoot);
-      if (live && !live.sealed && !this.state.recent.includes(live.turn)) return false;
-      if (status === 'completed' && (this.state.draft || (live && !live.sealed && live.turn === this.mapper.turnId))) return false;
+      if (live && !live.sealed && ![live.turn, live.request].some(id => id && this.state.recent.includes(id))) return false;
+      if (status === 'completed' && (this.state.draft || (live && !live.sealed && cursorLiveTurnIs(live, this.mapper.turnId)))) return false;
     }
     // The turn a live step opened is the open one while the store has not recorded it.
     const prompt = this.state.draft?.prompt;
-    if (prompt && (turnId ? turnId === prompt : !turn || turn.ended)) {
+    if (prompt && (turnId ? turnId === prompt || this.chainOrigin(turnId) === prompt : !turn || turn.ended)) {
       this.source.dismissLive(this.view.chatId);
       this.dropDraft(end);
       this.flush();
@@ -1248,7 +1257,10 @@ class LaneRead {
     for (const step of this.step(position, blob, message)) {
       if (step.op === 'event') { this.events.push(step.event); count += 1; }
       else if (step.op === 'child') this.follow(step.toolCallId, step.agentId);
-      else {
+      else if (step.op === 'continue') {
+        this.flush(this.encode(before));
+        this.w.turnContinued?.(step.to, step.from, step.at);
+      } else {
         // A turn mark comes after what precedes it, committed first; a replay from here maps this message again.
         this.flush(this.encode(before));
         this.writeEnd(step.turn);
@@ -1265,10 +1277,18 @@ class LaneRead {
     mapped.forEach(({ event, aliasPart, extraAlias }, part) => {
       let turn = this.state.turn;
       const opens = event.type === 'user_message_chunk' || event.type === 'task_notification';
+      let origin: string | undefined;
       if (opens && event.runId !== turn?.run) {
-        if (turn && !turn.ended) { steps.push({ op: 'end', turn: { ...turn } }); turn.ended = true; }
         const requestId = event.nativeTurnId;
+        // A prompt filed under a request that re-sent an earlier one goes on with that turn rather than ending it (T7).
+        origin = requestId && !this.state.recent.includes(requestId) ? this.chainOrigin(requestId) : undefined;
+        if (turn && !turn.ended && turn.id !== origin) { steps.push({ op: 'end', turn: { ...turn } }); turn.ended = true; }
+        if (turn && turn.id === origin) turn.ended = true;
         turn = this.openTurn(requestId && !this.state.recent.includes(requestId) ? requestId : event.runId ?? `turn:${position}:${blob}`, event.runId);
+        if (origin && origin !== turn.id) {
+          steps.push({ op: 'continue', from: origin, to: turn.id, at: event.createdAt || new Date().toISOString() });
+          if (this.state.liveEnded?.includes(origin)) this.state.liveEnded = this.state.liveEnded.filter(id => id !== origin);
+        } else origin = undefined;
         if (this.state.liveEnded?.includes(turn.id)) {
           // Ended as never recorded; the CLI recorded it after all.
           this.state.liveEnded = this.state.liveEnded.filter(id => id !== turn!.id);
@@ -1281,7 +1301,10 @@ class LaneRead {
       if (event.createdAt) turn.at = event.createdAt;
       this.noteTask(event);
       const claims = event.type === 'user_message_chunk' && Boolean(event.nativeTurnId) && turn.id === event.nativeTurnId;
-      steps.push({ op: 'event', event: this.eventOf(event, position, blob, part, turn.id, claims, aliasPart, extraAlias) });
+      const mappedEvent = this.eventOf(event, position, blob, part, turn.id, claims, aliasPart, extraAlias);
+      // The prompt is also the origin's: the run its receipt bound under the origin's id keeps its one row.
+      if (origin && claims) mappedEvent.nativeAliases = [...(mappedEvent.nativeAliases ?? []), cursorPromptAlias(origin)];
+      steps.push({ op: 'event', event: mappedEvent });
       const result = event.type === 'tool_call_update' && isRecord(event.data.subagentResult) ? event.data.subagentResult : undefined;
       const toolCallId = typeof event.data.toolCallId === 'string' ? event.data.toolCallId : undefined;
       if (toolCallId && typeof result?.agentId === 'string' && AGENT_ID.test(result.agentId)) steps.push({ op: 'child', toolCallId, agentId: result.agentId });
@@ -1294,6 +1317,19 @@ class LaneRead {
       else delete turn.owes;
     }
     return steps;
+  }
+
+  /** The turn `request` re-sent, as the live tap reported it (now, or earlier in this lane). */
+  private chainOrigin(request: string): string | undefined {
+    const live = cursorLiveChain(this.source.liveRead(this.view.chatId));
+    if (live?.[1] === request) this.noteChain(live);
+    return this.state.chains?.find(([, resent]) => resent === request)?.[0];
+  }
+
+  private noteChain(chain: [string, string]): void {
+    const known = this.state.chains ?? [];
+    if (known.some(([origin, request]) => origin === chain[0] && request === chain[1])) return;
+    this.state.chains = [...known, chain].slice(-RECENT_TURNS);
   }
 
   private openTurn(id: string, run: string | undefined): TurnState {
@@ -1349,10 +1385,13 @@ class LaneRead {
     const openTurn = turn && !turn.ended ? turn : undefined;
     let at = length, turnId = openTurn?.id, message = openTurn ? pending : undefined, prompt: NativeWorkbenchEvent | undefined, live = false;
     const step = pending || !this.state.live ? undefined : this.source.liveStep(this.view.chatId, this.state.root);
-    if (step && openTurn && (openTurn.id === step.turn || this.mapper.turnId === step.turn)) {
+    const chain = cursorLiveChain(step);
+    if (chain) this.noteChain(chain);
+    const known = (id: string | undefined) => Boolean(id && (this.state.recent.includes(id) || this.state.liveEnded?.includes(id)));
+    if (step && openTurn && (cursorLiveTurnIs(step, openTurn.id) || cursorLiveTurnIs(step, this.mapper.turnId))) {
       message = liveMessage(step);
       live = true;
-    } else if (step?.prompt && this.state.kept?.at === undefined && !this.state.recent.includes(step.turn) && !this.state.liveEnded?.includes(step.turn)) {
+    } else if (step?.prompt && this.state.kept?.at === undefined && !known(step.turn) && !known(step.request)) {
       const promptAt = length || FIRST_PROMPT_AT;
       // The turn's time is the run's, so the same step read again is the same draft.
       const [event] = mapper.map({ id: `${promptAt}:draft`, message: livePrompt(step), seenAt: step.at });
@@ -1364,6 +1403,11 @@ class LaneRead {
         live = true;
       }
     }
+    // A live prompt the store has not recorded stays while the CLI's live file still names its turn: the CLI may be
+    // sending the request again (T7). It goes once the store moves past its place, or the CLI is on to another or gone.
+    const held = this.state.draft;
+    if (!message && held?.prompt && held.live && held.at - 1 === (length || FIRST_PROMPT_AT)
+      && cursorLiveTurnIs(this.source.liveRead(this.view.chatId), held.prompt)) return true;
     // A draft left at another place is not going to be written there: the store moved past it, or the live step went.
     if (this.state.draft && this.state.draft.at !== at) this.dropDraft();
     const previous = this.state.draft?.count ?? 0;
@@ -1394,15 +1438,20 @@ class LaneRead {
     delete this.state.draft;
   }
 
-  /** A turn only a live step's prompt opened ends with its drafts: the store never recorded it. */
+  /**
+   * The drafts of a turn only a live step's prompt opened go: the store never recorded it there. With no end known (a
+   * stop, a reported failure) the CLI dropped it, and it ends interrupted; unless the store recorded the request that
+   * re-sent it, which continues the turn (T7). A late record of the turn reopens it.
+   */
   private endLivePrompt(result?: CursorTurnResult): void {
     const turnId = this.state.draft?.prompt;
     if (!turnId) return;
+    const continued = this.state.chains?.some(([origin, request]) => origin === turnId && this.state.recent.includes(request));
     this.retireId(`${this.state.draft!.at - 1}:0`);
     delete this.state.draft!.prompt;
     this.state.liveEnded = [...(this.state.liveEnded ?? []).filter(id => id !== turnId), turnId].slice(-RECENT_TURNS);
     this.retiredBarrier = true;
-    this.w.turnEnded(turnId, result?.status ?? 'interrupted', result?.at ?? new Date().toISOString(), result?.error);
+    if (result || !continued) this.w.turnEnded(turnId, result?.status ?? 'interrupted', result?.at || new Date().toISOString(), result?.error);
   }
 
   // ---- activities and subagents --------------------------------------------------------------
@@ -1473,14 +1522,14 @@ class LaneRead {
   // ---- commits -------------------------------------------------------------------------------
 
   private encode(before?: Before): string {
-    const { v, mapping, reproject, from, root, n, len, live, placed, draft, kept, liveEnded, earlierDone } = this.state;
+    const { v, mapping, reproject, from, root, n, len, live, placed, draft, kept, liveEnded, chains, earlierDone } = this.state;
     const turn = before ? before.turn : this.state.turn;
     const taken = new Set(Object.values(placed));
     const compacting = this.w.activities.list().filter(activity => isOpenCompaction(activity) && !taken.has(activity.id)).slice(-4);
     const state: LaneState = {
       v, ...(mapping ? { mapping } : {}), ...(reproject ? { reproject } : {}), from, ...(root ? { root } : {}), n, len, digest: this.hash ? this.hash.copy().digest('hex') : this.state.digest, ...(live ? { live } : {}),
       mapper: before?.mapper ?? this.mapper.state(), ...(turn ? { turn } : {}), recent: before?.recent ?? this.state.recent, placed,
-      ...(draft ? { draft } : {}), ...(kept ? { kept } : {}), ...(liveEnded?.length ? { liveEnded } : {}), children: [...this.children], ...(this.tasks.size ? { tasks: [...this.tasks] } : {}),
+      ...(draft ? { draft } : {}), ...(kept ? { kept } : {}), ...(liveEnded?.length ? { liveEnded } : {}), ...(chains?.length ? { chains } : {}), children: [...this.children], ...(this.tasks.size ? { tasks: [...this.tasks] } : {}),
       ...(this.stopped.size ? { stopped: [...this.stopped] } : {}),
       ...(compacting.length ? { compacting } : {}), ...(this.stale.size ? { stale: [...this.stale] } : {}),
       ...(this.retired.size ? { retired: [...this.retired.entries()].sort((a, b) => a[0] - b[0]) } : {}),

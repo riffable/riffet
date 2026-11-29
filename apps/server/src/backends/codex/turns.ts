@@ -207,11 +207,17 @@ export class CodexTurns {
     this.commandRuns.set(commandId, { commandId, runId: this.host.runIdOfCommand(commandId), createdAt: startedAt ?? new Date().toISOString() });
   }
 
-  /** The turn a message being dispatched started or asked about belongs to that message's run. */
-  bindDispatchedTurn(turnId: string): void {
+  /**
+   * A turn that started while a message is being dispatched belongs to that message's run only on evidence: its user
+   * item carries the message's tag. Arrival order proves nothing, since another client of the app-server or a goal
+   * continuation can start a turn in the same window. Without items the binding waits for the `turn/start` answer or
+   * the tagged user item (`rememberCommand`).
+   */
+  bindDispatchedTurn(turnId: string, items: readonly RpcItem[]): void {
     const commandId = this.dispatching;
     const submitted = commandId ? this.commandRuns.get(commandId) : undefined;
-    if (submitted) this.runs.set(turnId, { ...submitted, commandId });
+    if (!commandId || !submitted) return;
+    if (items.some(item => item.type === 'userMessage' && this.host.commandIdOf(item, turnId) === commandId)) this.runs.set(turnId, { ...submitted, commandId });
   }
 
   rememberCommand(turnId: string, commandId: string, confirmed: boolean): void {

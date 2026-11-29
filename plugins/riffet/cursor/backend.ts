@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { samePromptText, type NativeInteractionResponse, type NativeSlashItem, type NativeTurnTarget } from '@contracts';
-import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens } from '@riffet/plugin-api/kit';
+import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
   type AgentControlMessage, type AgentDelivery, type AgentDiscussionRequest, type AgentHistoryOptions, type AgentHost, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
@@ -89,6 +89,8 @@ export interface CursorBackendOptions {
   stateDir: string;
   /** The Cursor profiles as configured now, `config` included (`PluginHost.agentProfiles`): how code that cannot await finds a conversation's profile. */
   profiles?(): AgentProfile[];
+  /** Settle windows measured without the time the process was suspended (docs/TURN-LIFECYCLE.md T9). Absent: wall time. */
+  clock?: AwakeClock;
 }
 
 /** Metadata-only output-token estimate for one in-flight Cursor step. */
@@ -385,6 +387,7 @@ export class CursorBackend implements AgentBackend {
       cliPath: launch.executable,
       profile: launch,
       live,
+      ...(this.options.clock ? { clock: this.options.clock } : {}),
       configDirFor,
       profileFor: launchOf,
       restartLaunch: async (session, project) => {

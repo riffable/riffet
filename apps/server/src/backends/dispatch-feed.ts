@@ -76,13 +76,14 @@ export class DispatchFeed {
     const deliver = (batch: FeedBatch) => {
       if (closed) return;
       const events = this.events(batch, new Map());
-      if (events.some(event => ['run_completed', 'run_failed', 'run_cancelled', 'native_turn_reopened'].includes(event.type)
+      if (events.some(event => ['run_completed', 'run_failed', 'run_cancelled', 'native_turn_reopened', 'native_turn_continued'].includes(event.type)
         || taggedReceipt(event))) listener(batch.sessionId, { type: 'events', events });
     };
     const off = feed.subscribe((_id, lane) => lane === 'main', batch => {
       const turns = new Set<string>();
       if (batch.items.some(item => {
-        if ('mark' in item) return item.mark.edge !== 'started';
+        // A continuation can follow an end that already released the run's own watch (T7).
+        if ('mark' in item) return item.mark.edge !== 'started' || item.mark.continues !== undefined;
         if (releasedReceipt(item.event)) return true;
         const turnId = item.event.nativeTurnId;
         if (!turnId || turns.has(turnId)) return false;
@@ -214,7 +215,9 @@ export class DispatchFeed {
       }
       const mark = item.mark;
       if (mark.edge === 'started') {
-        if (mark.runId) { runs.delete(mark.turnId); runs.set(mark.turnId, mark.runId); if (runs.size > TURN_RUNS) runs.delete(runs.keys().next().value!); }
+        const runId = mark.runId ?? (mark.continues ? runs.get(mark.continues) ?? this.startedRun(batch.sessionId, mark.continues) : undefined);
+        if (runId) { runs.delete(mark.turnId); runs.set(mark.turnId, runId); if (runs.size > TURN_RUNS) runs.delete(runs.keys().next().value!); }
+        if (mark.continues) out.push(this.continuation(batch.sessionId, mark, mark.continues, runId, chat));
         continue;
       }
       out.push(...this.outcome(batch.sessionId, mark, runs.get(mark.turnId) ?? this.startedRun(batch.sessionId, mark.turnId), chat));
@@ -232,6 +235,16 @@ export class DispatchFeed {
     if (commandId) events.push({ ...base, runId: runId!, data: { commandId, ...data } });
     if (chat) events.push({ ...base, data });
     return events;
+  }
+
+  /** T7: the run of `from` follows its request to `mark.turnId`. */
+  private continuation(sessionId: string, mark: TurnMark, from: string, runId: string | undefined, chat: string | undefined): NativeWorkbenchEvent {
+    const commandId = runId ? this.commandOf(runId) : undefined;
+    return {
+      sequence: mark.seq, sessionId, type: 'native_turn_continued', nativeId: turnMetaId(mark.turnId, 'started'), nativeTurnId: mark.turnId, createdAt: mark.at,
+      ...(commandId ? { runId: runId! } : {}),
+      data: { previousTurnId: from, ...(chat ? { nativeSessionId: chat } : {}), ...(commandId ? { commandId } : {}) },
+    };
   }
 
   /** The run a turn's start names, for a turn whose start came before this subscriber did. */

@@ -25,6 +25,8 @@ verify:
 - 证据按回合归属（docs/TURN-LIFECYCLE.md T5）：`busyAt`、`firstOutputAt` 只认写入之后、属于本回合的状态和输出（`actor-observations.ts#ownTurn`）；状态点名我们更早一条消息的回合时，它落后于那一回合的结束，不触发「被后续回合取代」（`actor-observations.ts#earlierTurn`）。「直接发送」紧跟在停止之后，前一回合的尾部输出和滞后的状态都会出现。
 - 空闲收敛只有一档 `actor-observations.ts#IDLE_RECONCILE_MS`（60 s），把丢了结束事件的回合记为「结果未确认」，迟到的真实结局仍可更正。它要盖过 Stop hook 链和转写的批量落盘，缩短会先显示「结果未确认」再自我更正。
 - 「状态点名了另一个回合」只对状态点名过本回合的 Run 生效（Run 的 `timings.turnNamedAt`，要持久化：只放内存的话，重启后这条规则对所有 Run 失效），否则回合 ID 不属于同一套编号的后端会在一开始就被判为结果未确认。
+- 一条消息对应一条回合链（docs/TURN-LIFECYCLE.md T7）：`native_turn_continued` 把 Run 的 `nativeTurnId` 换成新 ID、旧 ID 进 `previousTurnIds`（`actor-observations.ts#continueTurn`）。旧 ID 迟到的结束不再结算它；推断或驱动给的结局（结果未确认、`provider_cancelled`、`provider_failed`、`runtime_exit`）随接续重新打开，但用户的停止、停止进行中、之后已有消息写入（按写入栅栏时间比较，`overtaken`）都不重新打开。
+- 判定窗口（回执确认、空闲收敛、CLI 忙的退避、`lane.ts#nextLook` 的调度时刻）一律用 `options.clock.elapsedSince`，不直接用 `Date.now()` 差值：睡眠或事件循环卡住之后墙钟差值会让所有窗口同时到期（T9）。测试不传 `clock` 时退回墙钟。
 - 回合的 checkpoint 与消息同时发出，不等待它；checkpoint 只保留能证明早于回合认领时间的内容，宁可拒绝恢复也不还原回合自己的改动（`dispatch.ts#NativeDispatcher` 内的 `beforeTurn`）。
 - `SessionActor` 的处理函数不嵌套：处理一条消息期间到达的消息排在它后面。处理函数内部要应用自己读到的观测时调 `apply`，不调 `observe`，否则会被排到当前消息之后。
 - 会话所处阶段（`trace.ts#SessionPhase`）由未完结的 run 与在途操作推导，不单独存储：`runs` 表是跨重启的唯一依据。
@@ -44,6 +46,7 @@ verify:
 
 ## 排障
 
+- 合盖睡眠或网络中断后，消息显示「已停止」或「结果未确认」，CLI 却还在干活：先看服务日志有没有 `event loop blocked`（挂起），再看 dispatch 日志里那条 run 的 `turn` 与 CLI 正在跑的回合 ID 是否不同。不同就是 CLI 换 ID 重发了请求（T7），查驱动有没有写带 `continues` 的 `meta.turn_started`（Cursor 看 live 文件里有没有 `request` 字段）。
 - 一条消息或一个会话经历了什么：`riffet logs --scope dispatch`。`event=run` 是某条消息的投递状态或阶段变了（`from`、`to`、`attempt`、`code`；`turn` 是它绑定的回合，`source` 是当时在处理什么：`status`、`echo`、`turn_end`、`events`、`wake`、`settle`），`event=phase` 是会话阶段变了，`ms` 是在上一个阶段停了多久（`trace.ts#DispatchTrace`）。两条消息之间由在途操作造成的多步变化合并成一行。
 - 消息停在 `queued` 且队列有 `held`：看 `lane.ts#admission` 的返回，再看该会话 `runs` 表里 json 的 `native.delivery` 与 `native.stage`。
 - 消息一直是 `running` 而 CLI 早已空闲：回合在回执到达前就结束、期间没有收到过 busy 状态时出现过，原因是只对见过输出或 busy 的消息读状态。现在有回执就读（`session-actor.ts#SessionActor` 的 `watchDeliveries`），空闲满 `session-actor.ts#IDLE_RECONCILE_MS` 后按「结果未确认」关闭。

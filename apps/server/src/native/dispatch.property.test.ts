@@ -6,6 +6,7 @@ import { SessionLock } from '../agent-host/session-lock.js';
 import { CODEX_TRAITS } from '../backends/codex/index.js';
 import type { NativeBackendTraits, NativeDispatchBinding } from '../backends/types.js';
 import { AppError } from '../errors.js';
+import { createAwakeClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 import { Store } from '../store.js';
 import { NativeDispatcher, type DispatchObservation } from './dispatch.js';
 
@@ -89,6 +90,30 @@ abstract class SimCli {
   }
   /** A lost end arrives after all. */
   lateEnd(): void { this.lostEnds.shift()?.(); }
+
+  /**
+   * The running turn's request dies and the CLI sends it again under a new id (Cursor after a sleep or a reset,
+   * docs/TURN-LIFECYCLE.md §10.1), recording the prompt under the new id only. Its driver reports the continuation;
+   * `endsOld`: it first gave its verdict on the old request too, the way a broken stream is read as an end.
+   */
+  resend(endsOld: boolean): void {
+    const turn = this.turn;
+    if (!turn) return;
+    const next = { ...turn, id: `turn-${++this.turns}` };
+    if (endsOld) this.ended('run_cancelled', turn);
+    for (const input of this.unechoed) if (input.turnId === turn.id) input.turnId = next.id;
+    this.turn = next;
+    this.resentFrom = turn.id;
+    this.push([this.event('native_turn_continued', { previousTurnId: turn.id, nativeSessionId: this.chatId }, next.id)]);
+  }
+  /** The re-sent request's first id, which a status that lags may still name (Cursor's hook state trails its store). */
+  private resentFrom: string | undefined;
+  /** A status that lags behind a re-send: the running request, under the id it had before. */
+  lagResent(): void {
+    if (!this.turn || !this.resentFrom) return;
+    this.shownBusy.add(this.turn.ownerCommandId);
+    this.emit({ type: 'status', status: { phase: 'busy', activeTurn: { nativeSessionId: this.chatId, turnId: this.resentFrom } } });
+  }
   protected spinning(): void { if (++this.reads > 20_000) throw new Error('The dispatcher keeps reading the status without coming to rest'); }
   async snapshot() { return { events: [...this.events], status: this.status(), nativeSessionId: this.chatId }; }
   /** Like the journal feed: the log so far and the status, once the subscriber is in place. */
@@ -114,6 +139,7 @@ abstract class SimCli {
     if (this.turn) this.endedTurns.add(this.turn.ownerCommandId);
     this.lastEnded = this.turn ?? this.lastEnded;
     this.turn = undefined;
+    this.resentFrom = undefined;
     this.hidesTurn = false;
   }
 
@@ -264,7 +290,7 @@ class ProtocolCli extends SimCli {
 }
 
 type Command =
-  | { kind: 'send' | 'steer' | 'echo' | 'finish' | 'publish' | 'stop' | 'restart' | 'loseWrite' | 'hide' | 'straggle' | 'loseEnd' | 'lateEnd' }
+  | { kind: 'send' | 'steer' | 'echo' | 'finish' | 'publish' | 'stop' | 'restart' | 'loseWrite' | 'hide' | 'straggle' | 'loseEnd' | 'lateEnd' | 'resend' | 'resendAfterEnd' | 'lagResent' | 'suspend' }
   | { kind: 'open' | 'break' | 'cancel' | 'sendNow' | 'recover'; pick: number }
   | { kind: 'advance'; ms: number };
 
@@ -288,6 +314,10 @@ const commandsWith = (...extra: Array<{ weight: number; arbitrary: fc.Arbitrary<
   { weight: 2, arbitrary: fc.constant<Command>({ kind: 'straggle' }) },
   { weight: 1, arbitrary: fc.constant<Command>({ kind: 'loseEnd' }) },
   { weight: 1, arbitrary: fc.constant<Command>({ kind: 'lateEnd' }) },
+  { weight: 1, arbitrary: fc.constant<Command>({ kind: 'resend' }) },
+  { weight: 1, arbitrary: fc.constant<Command>({ kind: 'resendAfterEnd' }) },
+  { weight: 1, arbitrary: fc.constant<Command>({ kind: 'lagResent' }) },
+  { weight: 1, arbitrary: fc.constant<Command>({ kind: 'suspend' }) },
   ...extra,
 );
 const command = commandsWith();
@@ -304,6 +334,10 @@ class World {
   readonly session: Session;
   readonly cli: TerminalCli | ProtocolCli;
   readonly problems: string[] = [];
+  /** Stops (and sends-now, which stop first) the dispatcher has not finished. */
+  private stopping = 0;
+  /** Created under the fake timers, so a jump of the system time with no timer run looks like a suspension. */
+  readonly clock = createAwakeClock();
   private dispatcher: NativeDispatcher;
   private sent = 0;
 
@@ -321,7 +355,7 @@ class World {
     const lock = new SessionLock();
     const runtime = { withSession: <T>(id: string, operation: () => Promise<T>) => lock.withSession(id, operation), ensure: async () => undefined };
     const workspace = { readAttachment: async () => { throw new Error('No attachments here'); } };
-    return new NativeDispatcher(this.store, this.cli as never, runtime as never, workspace as never);
+    return new NativeDispatcher(this.store, this.cli as never, runtime as never, workspace as never, { clock: this.clock });
   }
 
   /** Deliberately one character apart: a receipt must still be bound to its own message (`samePromptText`). */
@@ -353,19 +387,42 @@ class World {
     else if (step.kind === 'loseEnd') this.cli.losesEnd = true;
     else if (step.kind === 'lateEnd') this.cli.lateEnd();
     else if (step.kind === 'straggle') this.cli.straggle();
+    else if (step.kind === 'resend') this.cli.resend(false);
+    else if (step.kind === 'resendAfterEnd') this.cli.resend(true);
+    else if (step.kind === 'lagResent') this.cli.lagResent();
+    else if (step.kind === 'suspend') {
+      // T9: the process is suspended for minutes; no timer runs and no evidence arrives meanwhile. What the status
+      // says on waking is said first, so only the jump of the clock is compared.
+      this.cli.publish();
+      this.dispatcher.kick(id);
+      await settle();
+      const before = new Map(this.runs().map(run => [run.id, `${run.state} ${run.native!.stage ?? ''}`]));
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      // On waking, the provider says where it stands at once and the conversation is looked at.
+      this.cli.publish();
+      this.dispatcher.kick(id);
+      await settle();
+      for (const run of this.runs()) {
+        const was = before.get(run.id), stage = run.native!.stage;
+        if (was !== undefined && was !== `${run.state} ${stage ?? ''}` && (stage === 'turn_outcome_unknown' || stage === 'confirmation' || run.state === 'failed')) {
+          this.problems.push(`${run.commandId} became ${run.state}/${stage} on waking from a suspension`);
+        }
+      }
+    }
     else if (step.kind === 'advance') await vi.advanceTimersByTimeAsync(step.ms);
     else if (step.kind === 'stop') {
       // A3: a stop that reports success has settled everything that was running.
+      this.stopping++;
       void this.dispatcher.interrupt(id).then(() => {
         const running = this.unfinished().filter(run => run.state === 'running');
         if (running.length) this.problems.push(`stop resolved with ${running.map(run => run.commandId).join(', ')} still running`);
-      }, ignore);
+      }, ignore).finally(() => { this.stopping--; });
     } else if (step.kind === 'cancel') {
       const run = this.queued()[step.pick];
       if (run) { try { this.dispatcher.cancel(id, run.id); } catch { /* already on its way */ } }
     } else if (step.kind === 'sendNow') {
       const run = this.queued()[step.pick];
-      if (run) void this.dispatcher.sendQueuedNow(id, run.id).catch(ignore);
+      if (run) { this.stopping++; void this.dispatcher.sendQueuedNow(id, run.id).catch(ignore).finally(() => { this.stopping--; }); }
     } else if (step.kind === 'recover') this.recover(step.pick);
     else if (step.kind === 'restart') {
       void this.dispatcher.close();
@@ -398,7 +455,11 @@ class World {
       if (!run.native!.intent && timings.busyAt !== undefined && !this.cli.shownBusy.has(run.commandId)) found.push(`${run.commandId} took a busy status from another turn`);
       // A status that lags behind a stop names a turn that is over: it does not close the next one as superseded.
       // Only a turn the screen hid may look idle long enough to be reconciled while it runs.
-      if (run.native!.stage === 'turn_outcome_unknown' && this.cli.running() === run.commandId && !this.cli.hidden.has(run.commandId)) found.push(`${run.commandId} closed as unconfirmed while its turn was still running`);
+      // A stop on its way settles it either way; while it runs, a re-sent request is only known to have gone on.
+      if (run.native!.stage === 'turn_outcome_unknown' && this.cli.running() === run.commandId && !this.cli.hidden.has(run.commandId) && !this.stopping) found.push(`${run.commandId} closed as unconfirmed while its turn was still running`);
+      // T7/T8: a request the CLI went on with under a new id is not stopped, whatever was said of the old id.
+      // A stop already on its way ends the re-sent turn as well: that one is the user's.
+      if (run.native!.stage === 'provider_cancelled' && this.cli.running() === run.commandId && !this.stopping) found.push(`${run.commandId} shown stopped while the CLI went on with its request`);
     }
     if (found.length) throw new Error(`after ${JSON.stringify(after)}: ${found.join('; ')}`);
   }
@@ -438,6 +499,7 @@ class World {
   }
 
   async close(): Promise<void> {
+    this.clock.stop();
     void this.dispatcher.close();
     this.cli.detach();
     await settle();
@@ -467,6 +529,7 @@ describe('NativeDispatcher delivery under arbitrary interleavings', () => {
         }
         // An unknown delivery the user has not released is the only thing that may remain open.
         expect(outcome.filter(line => line.includes(' uncertain') && !line.includes(' released') && !line.includes(' written')), outcome.join('\n')).toEqual([]);
+        world.clock.stop();
         expect(vi.getTimerCount(), outcome.join('\n')).toBe(0);
       } finally {
         await world.close();

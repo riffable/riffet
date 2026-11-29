@@ -1,7 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ApprovalMode, NativeInteractionResponse, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Session } from '@contracts';
-import { AppError, KeyedTurnTrackers, firstMessageTitlePatch, nativeTitlePatch, type StatsSink } from '@riffet/plugin-api/kit';
+import { AppError, KeyedTurnTrackers, firstMessageTitlePatch, nativeTitlePatch, wallClock, type AwakeClock, type StatsSink } from '@riffet/plugin-api/kit';
 import { type AgentProjectView, type AgentSessionView, type AgentTerminalControl, type AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
 import { cursorAgentAdapter, CURSOR_AGENT_READY_PATTERN, cursorComposerHoldsPrompt, cursorPromptBar, cursorPromptBarEmpty } from '../cli-adapter.js';
 import { approvalArgs, cursorApiUpstream, cursorLaunchSpec, runCursor, type CursorLaunchProfile } from '../cli-driver.js';
@@ -15,7 +15,7 @@ import type { CursorParameterizedModel } from './model-parameters.js';
 import { withAvailableModelsTap } from './model-tap.js';
 import { MODEL_ID, parseModelList, describeModelListFailure } from './model-list.js';
 import { Transcript, visible } from './transcript.js';
-import { cursorLiveOpen, cursorLiveRun, type CursorLive, type CursorLiveStep } from './live.js';
+import { cursorLiveChain, cursorLiveOpen, cursorLiveRun, cursorLiveTurnIs, type CursorLive, type CursorLiveStep } from './live.js';
 import {
   Watch, SCAN_INTERVAL_MS, LEFT_WATCH_MS, PASSIVE_POLL_MS, IDLE_WATCH_POLL_MS, IDLE_WATCH_AFTER_MS, SUBAGENT_POLL_MS, SUBAGENT_IDLE_MS, OPEN_STORES_GRACE_MS, subagentWorking,
   STATE_SWEEP_MS, transcriptWorking, subviewPhase, stateForPhase, JOB_LOG_MS, jobPayload, latestTranscriptActivity, type Listener, type SubagentWatch,
@@ -39,6 +39,8 @@ export interface NativeServiceOptions {
   stats?: StatsSink;
   /** Where the CLIs it restarts write the step they stream (`live.ts`). */
   live?: CursorLive;
+  /** Measures settle windows without the time the process was suspended (T9). Absent: wall time. */
+  clock?: AwakeClock;
   /** Resolves the chat-store config directory for a project/session (standing conversations use an isolated dir). */
   configDirFor?(project: AgentProjectView, session?: AgentSessionView): string;
   /** The launch profile of the Riffet profile a conversation runs on; `profile` when it names none of its own. */
@@ -207,7 +209,7 @@ export class NativeService {
       // A run's end (or broken stream) is news for the turn even though its step is sealed.
       if (!step.sealed || step.ended !== undefined || step.broken !== undefined) this.scheduleWatchTick(watch);
       if (!step.sealed && step.turn && this.stoppedLiveSteps.get(watch.sessionId) !== step.step) {
-        this.turnObserver?.requestStarted?.(watch.sessionId, chatId, step.turn, false);
+        this.turnObserver?.requestStarted?.(watch.sessionId, chatId, liveStoreTurn(step, watch.chat), false);
       }
     }
   }
@@ -221,7 +223,12 @@ export class NativeService {
   /** Where the chat store being followed for this conversation leaves a turn (`Transcript.turnState`); `undefined` while no store of that chat is read. */
   turnState(sessionId: string, target: NativeTurnTarget): 'open' | 'answered' | 'superseded' | undefined {
     const chat = this.watches.get(sessionId)?.chat;
-    return chat && chat.chatId === target.nativeSessionId && chat.status === 'ok' ? chat.turnState(target.turnId) : undefined;
+    if (!chat || chat.chatId !== target.nativeSessionId || chat.status !== 'ok') return undefined;
+    // The CLI re-sent this turn's request and the store filed the prompt under the new request (T7): the turn goes on
+    // under that id, and this one is over without an end of its own.
+    const chain = cursorLiveChain(this.options.live?.read(target.nativeSessionId));
+    if (chain && chain[0] === target.turnId && chat.turnId() === chain[1]) return 'superseded';
+    return chat.turnState(target.turnId);
   }
 
   /** Whether an unsealed live stream (not already abandoned by a stop) is running for `sessionId`. */
@@ -253,8 +260,10 @@ export class NativeService {
     if (!chatId) return;
     const live = this.options.live?.read(chatId);
     if (live && !live.sealed && live.turn && this.stoppedLiveSteps.get(session.id) !== live.step) {
-      this.turnObserver?.requestStarted?.(session.id, chatId, live.turn, false);
-      if (expectedStop && expectedStop.nativeSessionId === chatId && expectedStop.turnId && live.turn !== expectedStop.turnId) {
+      const watched = this.watches.get(session.id)?.chat;
+      this.turnObserver?.requestStarted?.(session.id, chatId, liveStoreTurn(live, watched?.chatId === chatId ? watched : undefined), false);
+      // A re-sent request is the same turn (T7): a stop aimed at either id still stops it.
+      if (expectedStop && expectedStop.nativeSessionId === chatId && expectedStop.turnId && !cursorLiveTurnIs(live, expectedStop.turnId)) {
         throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The running Cursor turn already changed', 409);
       }
     }
@@ -1255,7 +1264,7 @@ export class NativeService {
           // The protocol stream is the first word on a turn (docs/TURN-LIFECYCLE.md §4.6): open means working, whatever
           // the pane shows or which turn the store has reached. Only without it does the store's growth stand in.
           const protocolOpen = this.openUnstopped(session.id, liveStep);
-          const protocolKnowsTurn = Boolean(liveStep?.turnEnds && liveStep.turn === turnId);
+          const protocolKnowsTurn = Boolean(liveStep?.turnEnds && cursorLiveTurnIs(liveStep, turnId));
           const storeWorking = !protocolKnowsTurn && watch.chat !== undefined
             && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt });
           const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
@@ -1345,7 +1354,7 @@ export class NativeService {
     const turnId = chat?.turnId();
     // Layer 1 (docs/TURN-LIFECYCLE.md §4.6): the stream of the turn the store names says whether it is over.
     const live = session.nativeSessionId ? this.options.live?.read(session.nativeSessionId) : undefined;
-    const protocol = live?.turnEnds && turnId && live.turn === turnId ? live : undefined;
+    const protocol = live?.turnEnds && cursorLiveTurnIs(live, turnId) ? live : undefined;
     if (protocol?.ended !== undefined) {
       watch.idleTurn = undefined;
       this.settleEndedTurn(watch, session, protocol.ended, activeTurnId);
@@ -1375,7 +1384,7 @@ export class NativeService {
       watch.idleTurn = { nativeSessionId, terminalId, rootId, activeTurnId, error, since: Date.now() };
       return;
     }
-    if (Date.now() - Math.max(idle.since, watch.paneBusyAt, chat.lastActivityAt) < ANSWERED_SETTLE_MS) return;
+    if ((this.options.clock ?? wallClock).elapsedSince(Math.max(idle.since, watch.paneBusyAt, chat.lastActivityAt)) < ANSWERED_SETTLE_MS) return;
     const { paneBusyAt } = watch;
     const { lastActivityAt } = chat;
     answered(session, { nativeSessionId, rootId, turnId, error }, () => {
@@ -1999,4 +2008,10 @@ export class NativeService {
     }
     return [...chats];
   }
+}
+
+/** The id the store files a live step's turn under: the re-sent request once the store holds the prompt under it (T7). */
+function liveStoreTurn(step: CursorLiveStep, chat: { turnId(): string | undefined } | undefined): string {
+  const chain = cursorLiveChain(step);
+  return chain && chat?.turnId() === chain[1] ? chain[1] : step.turn;
 }

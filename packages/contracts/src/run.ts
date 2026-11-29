@@ -45,6 +45,11 @@ export interface NativeRunDetails {
   /** A message for this exact active turn, never a new queued task. */
   intent?: 'steer';
   nativeTurnId?: string;
+  /**
+   * Earlier ids of this run's turn: the CLI went on with the same request under `nativeTurnId` (a re-sent
+   * request, a chained execution). Their late ends no longer settle the run (docs/TURN-LIFECYCLE.md T7).
+   */
+  previousTurnIds?: string[];
   /** Stable execution owner when this submission is an additional input to a turn. */
   ownerRunId?: string;
   /** A queued submission atomically replaced by this steering input. */

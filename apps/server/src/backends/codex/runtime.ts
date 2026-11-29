@@ -675,8 +675,6 @@ export class CodexSessionRuntime implements CodexThreadReader {
     }
     const requestId = this.scopedRequestId(threadId, String(request.id));
     const main = threadId === this.nativeSessionId;
-    const requestedTurnId = str(request.params.turnId);
-    if (main && requestedTurnId && !this.dispatch.nativeCommand) this.turns.bindDispatchedTurn(requestedTurnId);
     return await this.interactions.raise(request, requestId, threadId, main);
   }
 

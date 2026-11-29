@@ -3,6 +3,7 @@
 
 import { basename, dirname } from 'node:path';
 import { PLUGIN_API_VERSION, type DoctorCheck, type Plugin, type PluginHost } from '@riffet/plugin-api';
+import { awakeClock } from '@riffet/plugin-api/kit';
 import { CursorBackend } from './backend.js';
 import { cursorDoctorChecks } from './backend/doctor.js';
 import { cursorLaunchProfileOf } from './cli-driver.js';
@@ -43,7 +44,7 @@ export const cursor: Plugin = {
     },
   },
   async activate(host) {
-    const backend = new CursorBackend({ stateDir: legacyStateRoot(await host.stateDir()), profiles: () => host.agentProfiles?.('cursor') ?? [] });
+    const backend = new CursorBackend({ stateDir: legacyStateRoot(await host.stateDir()), profiles: () => host.agentProfiles?.('cursor') ?? [], clock: awakeClock() });
     return {
       agentBackends: [backend],
       services: { usage: backend.usageService },

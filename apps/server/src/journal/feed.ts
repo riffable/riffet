@@ -11,7 +11,8 @@ import { isHiddenKind, laneOfKey, TOMBSTONE_KIND, type Journal, type JournalAppe
  * committed, in bounded steps, so a long import never reads its rows back in one go.
  */
 
-export interface TurnMark { edge: 'started' | 'ended' | 'reopened'; turnId: string; at: string; seq: number; revision: number; runId?: string; status?: TurnEndStatus; error?: string }
+/** `continues`: a start that goes on with that turn's request (T7). */
+export interface TurnMark { edge: 'started' | 'ended' | 'reopened'; turnId: string; at: string; seq: number; revision: number; runId?: string; continues?: string; status?: TurnEndStatus; error?: string }
 
 /** What one log gained, in log order: every new version of an entity (numbered by its first row, as v2 did) and the turn marks. */
 export interface FeedBatch {
@@ -143,12 +144,12 @@ export function latestEvents(items: FeedBatch['items']): NativeWorkbenchEvent[] 
 }
 
 function markOf(row: JournalRow): TurnMark | undefined {
-  const payload = row.payload as { turnId?: unknown; runId?: unknown; status?: unknown; error?: unknown } | undefined;
+  const payload = row.payload as { turnId?: unknown; runId?: unknown; continues?: unknown; status?: unknown; error?: unknown } | undefined;
   const turnId = str(payload?.turnId) ?? row.turnId;
   if (!turnId) return undefined;
   const base = { turnId, at: row.at, seq: row.seq, revision: row.rev };
   if (row.kind === TOMBSTONE_KIND) return row.turnId === turnId && row.nativeId === turnMetaId(turnId, 'ended') ? { ...base, edge: 'reopened' } : undefined;
-  if (row.kind === TURN_STARTED) return { ...base, edge: 'started', ...(str(payload?.runId) ? { runId: str(payload?.runId) } : {}) };
+  if (row.kind === TURN_STARTED) return { ...base, edge: 'started', ...(str(payload?.runId) ? { runId: str(payload?.runId) } : {}), ...(str(payload?.continues) ? { continues: str(payload?.continues) } : {}) };
   if (row.kind !== TURN_ENDED) return undefined;
   const status = payload?.status;
   if (status !== 'completed' && status !== 'failed' && status !== 'cancelled' && status !== 'interrupted') return undefined;

@@ -8,7 +8,7 @@ import { redactSensitiveText } from '../settings/config-documents.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter, TurnDeliveryResult } from './execution-adapter.js';
 import { assertStopBinding, readStopReceipt, saveStopReceipt, stopFingerprint, type StopReceipt } from './stop-receipt.js';
-import { isSlashCommand, outcomeRevision, turnKey, turnOutcomeScope } from './actor-observations.js';
+import { isSlashCommand, outcomeRevision, turnChain, turnKey, turnOutcomeScope } from './actor-observations.js';
 
 const now = () => Date.now();
 
@@ -194,13 +194,17 @@ function stopTargets(store: Store, sessionId: string, stop?: NativeStopRequest):
     if (native.nativeSessionId !== stop.nativeSessionId) return false;
     if (stop.terminalId !== undefined && native.terminalId !== undefined && native.terminalId !== stop.terminalId) return false;
     if (stop.turnId === undefined) return true;
-    if (native.nativeTurnId === stop.turnId) return true;
+    if (turnChain(run).includes(stop.turnId)) return true;
     if (!native.nativeTurnId && (native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain')) {
       return !(native.delivery === 'uncertain' && isSlashCommand(native));
     }
     return false;
   }).map(run => [run.id, run.native!.delivery]));
 }
+
+/** Runs of a stopped turn id: bound to it, or gone on from it under another id. */
+const stopRuns = (store: Store, sessionId: string, nativeSessionId: string, turnId: string): Run[] =>
+  [...store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId), ...store.findRunsContinuingTurn(sessionId, nativeSessionId, turnId)];
 
 function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopReceipt, events: NativeWorkbenchEvent[]): boolean {
   const stop = receipt.request;
@@ -209,15 +213,16 @@ function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopRecei
     if (terminal.epoch === receipt.terminalEpoch && terminal.state === 'exited') return true;
   }
   if (!stop.turnId) return false;
-  const turnId = stop.turnId;
-  const outcome = (event: NativeWorkbenchEvent) => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type)
-    && turnOutcomeScope(deps.store, sessionId, event)?.nativeSessionId === stop.nativeSessionId && event.nativeTurnId === turnId
-    && outcomeRevision(event) >= (deps.turnOutcomeRevisions.get(turnKey(stop.nativeSessionId, turnId)) ?? 1);
-  if (events.some(outcome)) return true;
-  const key = turnKey(stop.nativeSessionId, turnId);
-  const pending = deps.pendingTurnOutcomes.get(key);
-  if (pending && outcome(pending)) return true;
-  return deps.store.findRunsByNativeTurn(sessionId, stop.nativeSessionId, turnId).some(run =>
+  // The stopped request may have gone on under another id (T7); that id's end is the stop's.
+  const runs = stopRuns(deps.store, sessionId, stop.nativeSessionId, stop.turnId);
+  return [...new Set([stop.turnId, ...runs.flatMap(run => run.native?.nativeTurnId ?? [])])].some(turnId => {
+    const outcome = (event: NativeWorkbenchEvent) => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type)
+      && turnOutcomeScope(deps.store, sessionId, event)?.nativeSessionId === stop.nativeSessionId && event.nativeTurnId === turnId
+      && outcomeRevision(event) >= (deps.turnOutcomeRevisions.get(turnKey(stop.nativeSessionId, turnId)) ?? 1);
+    if (events.some(outcome)) return true;
+    const pending = deps.pendingTurnOutcomes.get(turnKey(stop.nativeSessionId, turnId));
+    return pending !== undefined && outcome(pending);
+  }) || runs.some(run =>
     run.native?.stage === 'provider_cancelled' && run.native.delivery === 'cancelled' && run.state === 'interrupted'
     || run.native?.stage === 'provider_failed' && run.state === 'failed'
     || run.native?.stage === 'completed' && run.state === 'completed');
@@ -238,8 +243,9 @@ async function recoverStop(deps: ActorControlDeps, sessionId: string, receipt: S
   const targets = stopTargets(deps.store, sessionId, receipt.request);
   const original = (receipt.targets ?? []).map(([id]) => deps.store.getRun(id))
     .find(run => !run.native?.queueReleasedAt && run.native?.nativeSessionId === receipt.request.nativeSessionId
-      && run.native?.nativeTurnId === receipt.request.turnId)
-    ?? deps.store.findRunsByNativeTurn(sessionId, receipt.request.nativeSessionId, receipt.request.turnId ?? '').find(run => !run.native?.intent && !run.native?.queueReleasedAt);
+      && receipt.request.turnId !== undefined && turnChain(run).includes(receipt.request.turnId))
+    ?? (receipt.request.turnId === undefined ? undefined
+      : stopRuns(deps.store, sessionId, receipt.request.nativeSessionId, receipt.request.turnId).find(run => !run.native?.intent && !run.native?.queueReleasedAt));
   if (submit || deps.traits(session.backendId).stopKeepsPendingInput) {
     const status = deps.native.status(sessionId);
     if (status.phase !== 'idle' || status.activeTurn || status.activity?.background || status.activity?.compacting
@@ -335,6 +341,8 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, comman
     if (receipt) deps.setRecoveryActive(false);
     if (deps.getInterruptionTask()?.task === task) deps.setInterruptionTask(undefined);
     deps.step();
+    // Evidence held back while the stop ran (a request the CLI went on with, T7) is read against where the CLI stands now.
+    try { deps.observe(sessionId, { type: 'status', status: deps.native.status(sessionId) }); } catch { /* no status to read */ }
   });
   deps.setInterruptionTask({ ...(operationKey ? { commandId: operationKey } : {}), ...(fingerprint ? { fingerprint } : {}), task });
   return task;

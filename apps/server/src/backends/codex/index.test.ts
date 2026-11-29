@@ -26,6 +26,7 @@ import { CodexSubagents } from './subagents.js';
 import type { RpcTurn } from './types.js';
 import * as codexConfig from './config.js';
 import { codexFlavor, traexFlavor, type CodexFlavor } from './flavors.js';
+import type { CodexTurns } from './turns.js';
 
 // The injected app-server does not expose a real TUI, but speaks the verified steer protocol.
 
@@ -2569,6 +2570,36 @@ describe('Codex reconnects', () => {
       await h.send('after-newer-end');
       expect(h.transport!.requestParams.filter(request => request.method === 'turn/start')).toHaveLength(5);
       expect(h.transport!.lastParams('turn/steer')).toBeUndefined();
+    } finally { await h.adapter.close(h.host); }
+  });
+
+  it('binds a turn started during a pending send to the run only on its tag or the turn/start answer', async () => {
+    const h = makeHarness();
+    try {
+      await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      const runtime = await (h.adapter as unknown as { ensureRuntime(...args: unknown[]): Promise<CodexSessionRuntime> }).ensureRuntime(h.host, h.session, h.project, h.profile);
+      const turns = (runtime as unknown as { turns: CodexTurns }).turns;
+      // Another client's turn that starts while our turn/start is pending is not ours, whatever its arrival order.
+      let gate = h.deferEndpointRequest(h.transport!.remoteAddress, 'turn/start');
+      let sending = h.send('cmd-ours-1');
+      await gate.entered;
+      h.transport!.emitNativeNotification('turn/started', { threadId: 'native-thread', turn: { id: 'foreign-turn', items: [{ type: 'userMessage', id: 'typed-in-tui', content: [] }] } });
+      expect(turns.turnRun('foreign-turn')).toBeUndefined();
+      gate.release();
+      await sending;
+      expect(turns.turnRun('foreign-turn')).toBeUndefined();
+      // Ours is bound by the answer to turn/start.
+      expect(turns.turnRun('turn-1')?.runId).toBe('run-cmd-ours-1');
+      h.transport!.finishTurn('turn-1', 'completed');
+      h.transport!.finishTurn('foreign-turn', 'completed');
+      // A turn whose user item carries our tag is bound as soon as it starts.
+      gate = h.deferEndpointRequest(h.transport!.remoteAddress, 'turn/start');
+      sending = h.send('cmd-ours-2');
+      await gate.entered;
+      h.transport!.emitNativeNotification('turn/started', { threadId: 'native-thread', turn: { id: 'tagged-turn', items: [{ type: 'userMessage', id: 'user-item', clientId: 'cmd-ours-2', content: [] }] } });
+      expect(turns.turnRun('tagged-turn')?.runId).toBe('run-cmd-ours-2');
+      gate.release();
+      await sending;
     } finally { await h.adapter.close(h.host); }
   });
 

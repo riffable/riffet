@@ -616,12 +616,14 @@ export class ClaudeSessionRuntime {
     const error = ended.reason === 'stop_failure' ? ended.error ?? CLAUDE_TURN_FAILED : undefined;
     if (target) this.steering.finish(target, { type: outcome, ...(reason ? { reason } : {}), ...(error ? { error } : {}) });
     const web = this.sends.takeWebTurn();
-    if (web && ended.reason !== 'exit') {
+    // A turn a later prompt displaced never had its Stop seen: that is an inference, not an end (T8). The Run is left to
+    // the core's idle reconcile, and a real end the transcript records later still corrects it.
+    if (web && ended.reason !== 'exit' && ended.reason !== 'superseded') {
       // An end the transcript records (an answer's duration row, the API error a failure writes, the next prompt) settles
       // the Run through the journal's turn mark. A transcript we cannot read records nothing: the hook's end goes to the
       // Run by its command id, since an idle screen no longer completes it (docs/TURN-LIFECYCLE.md T4).
       const marked = this.transcript.state === 'ok' && !this.stops.interrupting
-        && (ended.reason === 'stop' || ended.reason === 'duration' || ended.reason === 'superseded' || ended.reason === 'stop_failure');
+        && (ended.reason === 'stop' || ended.reason === 'duration' || ended.reason === 'stop_failure');
       this.sends.emitRunTerminal(outcome, web, error, reason, marked);
     }
   }

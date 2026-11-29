@@ -34,6 +34,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 - 回合读到定稿副本才算结束。历史读取暂时返回 `interrupted` 时，`transcript-source.ts#turnReopened` 撤销结束标记，但只恢复最后一个已结算的回合，更早的不回填。
 - 运行时必须在宿主提供 `host.transcript` 之后创建。否则 `event-log.ts#CodexEventLog` 的 `journalRead` 为 false，草稿流把片段写进转写源写的同一个实体。
 - 预热的 App Server 只交给预热键完全一致的新会话（`launch.ts#warmKey`）；不一致时静默冷启动，不报错。会话一侧的键由 `launch.ts#sessionWarmKey` 从 `apps/server/src/backends/shared/launch-input.ts#SessionLaunchInput` 派生，新增启动字段时类型检查会要求在这里处理。
+- 发送期间（`turn/start` 还没应答）开始的回合，只在有证据是自己的时候才绑给这次发送的 Run：回合里的用户项带这条命令的标记（`turns.ts#bindDispatchedTurn`、`noteUserMessage`），或 `turn/start` 的应答给出这个回合 ID。不按到达顺序认领：同一 App Server 的另一个客户端或目标续跑的回合会在同一窗口开始，认领后它的结束会结算我们的 Run。`turn/started` 不带 items 时等应答或标记项；这之前到达的事件按回合 ID 写入，归属由日志按回合与命令的对应补上。审批请求（`onServerRequest`）也不再据此认领。
 - 能力按 `config.ts#probeAppServer` 的结果和 `initialize` 返回的 userAgent 判断（如 `config.ts#supportsSteerVersion`），不按命令路径缓存。
 
 ## 外部行为

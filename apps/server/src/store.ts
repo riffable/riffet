@@ -692,6 +692,7 @@ export class Store {
   previousRunId(sessionId: string, runId: string): string | undefined { return runsApi.previousRunId(this.port, sessionId, runId); }
   findRunByCommand(sessionId: string, commandId: string): IdentifiedRun | undefined { return runsApi.findRunByCommand(this.port, sessionId, commandId); }
   findRunsByNativeTurn(sessionId: string, nativeSessionId: string, turnId: string): IdentifiedRun[] { return runsApi.findRunsByNativeTurn(this.port, sessionId, nativeSessionId, turnId); }
+  findRunsContinuingTurn(sessionId: string, nativeSessionId: string, turnId: string): IdentifiedRun[] { return runsApi.findRunsContinuingTurn(this.port, sessionId, nativeSessionId, turnId); }
   isSteerTargetTurnEnded(run: Run): boolean { return runsApi.isSteerTargetTurnEnded(this.port, run); }
   findRunByNativeMessage(sessionId: string, nativeMessageId: string): IdentifiedRun | undefined { return runsApi.findRunByNativeMessage(this.port, sessionId, nativeMessageId); }
   saveRunMetrics(id: string, metrics: RunMetrics): void { runsApi.saveRunMetrics(this.port, id, metrics); }

@@ -100,6 +100,7 @@ export const NativeRunDetailsSchema = z.object({
   config: NativeRunConfigSchema,
   intent: z.literal('steer').optional(),
   nativeTurnId: z.string().optional(),
+  previousTurnIds: z.array(z.string()).optional(),
   ownerRunId: z.string().optional(),
   sourceRunId: z.string().optional(),
   expectsTurnOutcome: z.boolean().optional(),

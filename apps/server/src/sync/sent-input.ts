@@ -11,7 +11,8 @@ import type { TranscriptIngest } from './ingest.js';
  * only loses the place: the timeline then files the message the way it files runs from before.
  */
 export function journalSentInputs(store: Store, ingest: TranscriptIngest): () => void {
-  return store.onRunChanged(run => {
+  const offRebuilt = ingest.onRebuilt(sessionId => rejournal(store, ingest, sessionId));
+  const offRuns = store.onRunChanged(run => {
     const native = run.native;
     if (!native || native.delivery !== 'dispatching' || native.inputEntry) return;
     let entry: NonNullable<NonNullable<Run['native']>['inputEntry']>;
@@ -31,6 +32,27 @@ export function journalSentInputs(store: Store, ingest: TranscriptIngest): () =>
       } catch { /* the run is gone */ }
     });
   });
+  return () => { offRebuilt(); offRuns(); };
+}
+
+/**
+ * T10: the session's log started over (`identity-changed`) and has been read up to the present again. A message
+ * still in flight lost its place with the old log, so it is recorded again: after the history the reread wrote,
+ * which is where a message the CLI has not echoed yet belongs. A finished one keeps the older placement.
+ */
+function rejournal(store: Store, ingest: TranscriptIngest, sessionId: string): void {
+  let generation: string;
+  try { generation = ingest.writer(sessionId).generation; } catch { return; }
+  for (const run of store.listUnfinishedNativeRuns(sessionId)) {
+    const native = run.native!;
+    if (!native.inputEntry || native.inputEntry.generation === generation) continue;
+    try {
+      const entry = ingest.writer(sessionId).inputSent(run.id, run.commandId, fencedAt(run));
+      store.transitionNativeRun(run.id, [native.delivery], { inputEntry: entry });
+    } catch (error) {
+      console.warn(`[riffet] recording the sent input of ${sessionId}/${run.id} again failed`, error);
+    }
+  }
 }
 
 const fencedAt = (run: Run): string => {

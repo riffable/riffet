@@ -2288,6 +2288,24 @@ describe('Claude sending while background work is tracked', () => {
     expect(ended.map(event => event.type)).toEqual(['run_cancelled']);
   });
 
+  // The CLI moved on to another prompt without its Stop reaching us: nothing was heard to end the first turn (T8).
+  it('does not settle the Run of a turn a later prompt displaced', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
+    const messages = h.listen();
+    const prompt = 'first request';
+    const sending = h.adapter.send(h.host, request(h, prompt)).catch(() => undefined);
+    await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt, prompt_id: 'p-first', permission_mode: 'default' });
+    await appendRows(h, humanRow('p-first', prompt));
+    await sending;
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt: 'typed in the terminal', prompt_id: 'p-next', permission_mode: 'default' });
+    const ended = messages.flatMap(message => message.type === 'append' ? message.events : []).filter(event => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type));
+    expect(ended).toEqual([]);
+  });
+
   it('preempts a pending delivery receipt without another Enter, and still claims its late prompt for the stop', async () => {
     const h = await makeHarness();
     await h.open();

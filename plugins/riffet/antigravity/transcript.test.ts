@@ -58,6 +58,9 @@ function writer() {
       ended.delete(id);
       lifecycle.push(['reopened', id]);
     },
+    turnContinued(id: string, from: string, at: string) {
+      lifecycle.push(['continued', id, from, at]);
+    },
     retireSubagent() {},
     rebuild() {
       throw new Error('unexpected generation rebuild');
@@ -175,10 +178,37 @@ it('uses executor outcomes and real call IDs without treating handled tool failu
   s.executors[0] = { executionId: 'run-a', lastStepIdx: 2, terminationReason: 'EXECUTOR_TERMINATION_REASON_UNSPECIFIED' };
   expect(mapAgySnapshot(s).turns[0].status).toBeUndefined();
   s.executors[0].terminationReason = 'EXECUTOR_TERMINATION_REASON_CHAINED';
-  expect(mapAgySnapshot(s).turns[0].status).toBe('completed');
+  expect(mapAgySnapshot(s).turns[0].status).toBeUndefined();
   s.executors[0].terminationReason = 'EXECUTOR_TERMINATION_REASON_UNKNOWN_99';
   s.executors[0].lastStepIdx = 9;
   expect(mapAgySnapshot(s).turns[0].status).toBe('interrupted');
+});
+
+it('does not end a chained execution but continues it as the next execution, which settles normally', async () => {
+  const s = snapshot();
+  s.steps[1].status = 'CORTEX_STEP_STATUS_DONE';
+  s.steps.push({
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: md('run-b', 2),
+    plannerResponse: { messageId: 'message-b', response: 'Next' },
+  });
+  s.executors = [{ executionId: 'run-a', lastStepIdx: 1, terminationReason: 'EXECUTOR_TERMINATION_REASON_CHAINED' }];
+  const f = writer(),
+    reader = source(() => s),
+    signal = new AbortController().signal;
+  await reader.pull(f.w, signal);
+  expect(f.lifecycle.filter(l => l[0] === 'ended')).toEqual([]);
+  expect(f.lifecycle.filter(l => l[0] === 'continued').map(l => l.slice(0, 3))).toEqual([['continued', 'run-b', 'run-a']]);
+  // Rereading the same snapshot writes nothing more.
+  const life = f.lifecycle.length;
+  await reader.pull(f.w, signal);
+  expect(f.lifecycle).toHaveLength(life);
+  s.executors.push({ executionId: 'run-b', lastStepIdx: 2, terminationReason: 'EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL' });
+  await reader.pull(f.w, signal);
+  expect(f.lifecycle.filter(l => l[0] === 'ended').map(l => l.slice(0, 3))).toEqual([['ended', 'run-b', 'completed']]);
+  // A changed turn may restate its continuation; the core writes nothing for a repeat.
+  expect(new Set(f.lifecycle.filter(l => l[0] === 'continued').map(l => l.slice(1, 3).join('<')))).toEqual(new Set(['run-b<run-a']));
 });
 
 it('separates executions at reused source coordinates and retains ancestor identity across branch changes', () => {

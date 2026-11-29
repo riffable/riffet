@@ -7,10 +7,13 @@
  * stream, so Riffet loads this module into the CLI (`NODE_OPTIONS=--require`, launches it makes only)
  * and it writes the step in flight to `$RIFFET_CURSOR_LIVE/<conversation id>.json`:
  *
- *     { v, pid, turn, at, prompt?, step, sealed, turnEnds, ended?, broken?, parts: [{ type: 'reasoning' | 'text', text }] }
+ *     { v, pid, turn, request?, at, prompt?, step, sealed, turnEnds, ended?, broken?, parts: [{ type: 'reasoning' | 'text', text }] }
  *
  * - `turn` is the request id the store files the turn's prompt under; `prompt` is that prompt, which
- *   the store only records at the step's checkpoint as well. A run with a prompt is written as soon as
+ *   the store only records at the step's checkpoint as well. `request` is this stream's own request id: when
+ *   the CLI sends a turn's request again (a dropped connection, a laptop waking up) it keeps `turn` as
+ *   `x-original-request-id` under a new `request`, and a prompt the store had not recorded yet is then filed
+ *   under `request` (docs/TURN-LIFECYCLE.md T7). A run with a prompt is written as soon as
  *   the request names it, before any output: that is the CLI taking the prompt.
  * - `step` names the step; `sealed` says its checkpoint arrived or the run ended, so the store has (or
  *   is about to have) all of it. The file is replaced by the conversation's next step and removed when
@@ -157,6 +160,8 @@ class Live {
     this.usageDir = usageDir;
     this.request = request;
     this.turn = turn;
+    /** Only a header the CLI sent ties this request to an earlier one; a run id or a made-up id does not. */
+    this.resent = typeof turn === 'string' && turn !== '' && turn !== request && !request.startsWith('h2:');
     this.startedAt = Date.now();
     this.at = new Date(this.startedAt).toISOString();
     this.terminals = new Map();
@@ -294,7 +299,7 @@ class Live {
     if ((owners.get(conversation)?.order ?? 0) > this.order) return;
     owners.set(conversation, this);
     const snapshot = {
-      v: 1, pid: process.pid, turn: this.turn ?? this.request, at: this.at, ...(this.info.prompt ? { prompt: this.info.prompt } : {}),
+      v: 1, pid: process.pid, turn: this.turn ?? this.request, ...(this.resent ? { request: this.request } : {}), at: this.at, ...(this.info.prompt ? { prompt: this.info.prompt } : {}),
       ...(this.info.run ? { run: this.info.run } : {}),
       ...(this.info.requestedModel ? { requestedModel: this.info.requestedModel } : {}),
       ...(this.firstDeltaAt !== undefined ? { firstDeltaAt: this.firstDeltaAt } : {}),

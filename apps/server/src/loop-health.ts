@@ -6,6 +6,9 @@ import { monitorEventLoopDelay, performance, type EventLoopUtilization } from 'n
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+/** A loop held, or a process suspended, for long enough is time no evidence arrived in: windows leave it out (T9). */
+export { awakeClock } from '../../../packages/plugin-api/src/kit/awake-clock.js';
+
 export interface LoopHealthSnapshot { p50Ms: number; p99Ms: number; maxMs: number; utilization: number; stalls: number; lastStallAt?: string; recentLagMs: number; }
 
 type Log = { warn: (obj: object, msg: string) => void };

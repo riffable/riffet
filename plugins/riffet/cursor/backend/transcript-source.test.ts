@@ -547,15 +547,43 @@ describe('Cursor transcript source', () => {
     expect(turnEnds(lanes)).toEqual([['req-0', 'completed'], ['req-1', 'completed']]);
     checkSession(lanes);
 
-    // A CLI stopped before the step's checkpoint: its drafts go and the turn it opened ends.
+    // The step is no longer drafted before the store records its turn, while the CLI's live file still names the turn:
+    // nothing says the turn ended (docs/TURN-LIFECYCLE.md T8), so its drafts stay where the store will put them.
     live = { turn: 'req-2', at, prompt: 'again', step: 'r2:1', sealed: false, parts: [{ type: 'text', text: 'Half' }] };
     await pull();
     expect(shown().slice(-2)).toEqual(['6:0', '7:0']);
+    live = { ...live, step: 'r2:2', sealed: true };
+    await pull();
+    expect(['6:0', '7:0'].map(id => latest(id)?.kind)).toEqual(['draft', 'draft']);
+    expect(turnEnds(lanes).at(-1)).toEqual(['req-1', 'completed']);
+
+    // The CLI sent the request again (a dropped connection, T7) and the store files the prompt under the new request:
+    // that turn continues req-2, whose prompt keeps the alias the run's receipt bound, and only it ends.
+    live = { turn: 'req-2', request: 'req-2b', at, prompt: 'again', step: 'req-2b:1', sealed: false, parts: [{ type: 'text', text: 'Whole' }] };
+    await pull();
+    expect(['6:0', '7:0'].map(id => latest(id)?.kind)).toEqual(['draft', 'draft']);
+    expect((latest('7:0')?.payload as { data: { content: { text: string } } }).data.content.text).toBe('Whole');
+    live = { ...live, sealed: true, parts: [{ type: 'text', text: 'Whole.' }] };
+    await pull();
+    const whole: ChatMessage = { role: 'assistant', content: [{ type: 'text', text: 'Whole.' }] };
+    writeChat(dir, 'chat-1', { messages: [...before, ask('explain', 'req-1'), step, ask('again', 'req-2b'), whole] });
+    await pull();
+    expect(latest('6:0')?.kind).toBe('user_message_chunk');
+    expect(aliasesOf('6:0')).toEqual(expect.arrayContaining(['request:req-2b', 'request:req-2']));
+    expect((latest('meta:turn:req-2b:started')?.payload as { continues?: string }).continues).toBe('req-2');
+    expect(turnEnds(lanes).map(([turnId]) => turnId)).not.toContain('req-2');
+    expect(turnEnds(lanes).at(-1)).toEqual(['req-2b', 'completed']);
+    checkSession(lanes);
+
+    // The CLI exits before the store records a turn: it dropped the request, and the turn ends interrupted.
+    live = { turn: 'req-3', at, prompt: 'third', step: 'req-3:1', sealed: false, parts: [{ type: 'text', text: 'Part' }] };
+    await pull();
+    expect(shown().slice(-2)).toEqual(['8:0', '9:0']);
     live = undefined;
     await pull();
-    expect(['6:0', '7:0'].map(id => latest(id)?.kind)).toEqual(['tombstone', 'tombstone']);
-    expect(turnEnds(lanes).at(-1)).toEqual(['req-2', 'interrupted']);
+    expect(turnEnds(lanes).at(-1)).toEqual(['req-3', 'interrupted']);
     checkSession(lanes);
+    function aliasesOf(id: string) { return (latest(id)?.payload as { nativeAliases?: string[] }).nativeAliases; }
   });
 
   it('rebuilds when a rewind expands parts at an earlier slot or reuses slots after a retired turn barrier', async () => {

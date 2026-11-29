@@ -120,6 +120,8 @@ export interface LookFacts {
   /** How often something that has no deadline of its own is looked at again. */
   intervalMs: number;
   confirmationMs: number;
+  /** How much of `since..at` the process was awake for (T9); wall time when absent. */
+  elapsedSince?(since: number, at: number): number;
   retryAt(runId: string): number;
   /** Since when an observed run's provider has been idle with no turn, if it has. */
   idleSince(runId: string): number | undefined;
@@ -138,6 +140,7 @@ export function nextLook(facts: LookFacts): number | undefined {
   let next: number | undefined;
   let queued = false;
   const consider = (when: number) => { if (next === undefined || when < next) next = when; };
+  const elapsed = (since: number) => facts.elapsedSince?.(since, at) ?? at - since;
   for (const run of facts.runs) {
     const native = run.native;
     if (!native || native.queueReleasedAt) continue;
@@ -146,14 +149,15 @@ export function nextLook(facts: LookFacts): number | undefined {
       const retry = facts.retryAt(run.id);
       if (retry > at) consider(retry);
     } else if (native.delivery === 'input_sent') {
-      const due = (native.timings?.inputSentAt ?? at) + facts.confirmationMs + 1;
+      const due = at + facts.confirmationMs + 1 - elapsed(native.timings?.inputSentAt ?? at);
       const unacceptedSteer = native.intent === 'steer' && !native.timings?.providerAcceptedAt;
       // Past the window but still input_sent: an unaccepted steer times out immediately, while an
       // ordinary send whose provider is busy is polled again on this conversation only.
       consider(due > at ? due : unacceptedSteer ? at : at + facts.intervalMs);
     } else if (native.delivery === 'observed') {
       const since = facts.idleSince(run.id);
-      if (since !== undefined) consider(since + facts.idleWindow(run) > at ? since + facts.idleWindow(run) : at + facts.intervalMs);
+      const left = since === undefined ? undefined : facts.idleWindow(run) - elapsed(since);
+      if (left !== undefined) consider(left > 0 ? at + left : at + facts.intervalMs);
       else consider(at + facts.intervalMs);
     }
   }
