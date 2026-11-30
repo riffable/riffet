@@ -5,7 +5,6 @@ import { sessionActivityAt } from '@/lib/session-order';
 import { loadCachedLists } from '@/lib/list-cache';
 import { onSessionsDeleted } from '@/lib/session-deletion';
 import { writeStored } from '@/lib/utils';
-import { replacePageUrl } from '@/lib/overlay-navigation';
 import { createCatalogStore, type CatalogState } from './catalogStore';
 import { createServerLists, type ServerListsState } from './serverLists';
 import { createMarksStore, type MarksState } from './marksStore';
@@ -13,7 +12,6 @@ import { createApprovalsStore, type ApprovalsState } from './approvalsStore';
 import { createCouncilStore, type CouncilState } from './councilStore';
 import { createWorkItemsStore, type WorkItemsState, type WorkItemsStore } from './workItemsStore';
 import { createNavStore, STORAGE_KEYS, type NavState } from './navStore';
-import { pageAddressUrl } from './page-url';
 import { createSettingsStore } from './settingsStore';
 import { createUiStore, paintPaneWidth, PANEL_DEFAULT, SIDEBAR_DEFAULT, type UiState } from './uiStore';
 import { createWorkspaceStore } from '../workspace/workspaceStore';
@@ -29,7 +27,7 @@ export interface WorkbenchHandlers {
   reload: () => void;
   sessionAction: (session: Session, action: SessionAction) => void;
   /** Locates a 收藏 and opens its conversation at the message. */
-  openMark: (id: string) => void;
+  openMark: (id: string, history?: 'replace' | 'push') => void;
   openAssistant: () => boolean;
   openMemberConfig: (memberId: string) => void;
   openPluginView: (id: string) => boolean;
@@ -60,6 +58,14 @@ export function createWorkbenchStores() {
       absorb: (summaries, revision, requestedTicket) => workItemsRef?.absorbBootstrap(summaries, revision, requestedTicket),
       summaries: () => workItemsRef?.get().summaries,
     },
+  });
+  nav.setSelectionSource(lists.get);
+  let selectionLists = lists.get();
+  lists.subscribe(() => {
+    const next = lists.get();
+    if (next.sessions === selectionLists.sessions && next.projects === selectionLists.projects && next.teamMembers === selectionLists.teamMembers) return;
+    selectionLists = next;
+    nav.reconcileSelection();
   });
   const marks = createMarksStore(lists);
   const workItems = createWorkItemsStore(lists, cached?.workItemSummaries, () => lists.refreshCache());
@@ -99,18 +105,21 @@ export const useCatalog = <S,>(selector: (state: CatalogState) => S, isEqual?: (
 export const useSettings = <S,>(selector: (settings: AppSettings) => S): S => useStore(useStores().settings, (state) => selector(state.settings));
 
 /**
- * Mirrors the destination into the URL without adding history entries, and persists the
- * selection and layout. Renders nothing; it exists so these effects subscribe on their own and
+ * Connects the workbench to browser history and persists the selection and layout.
+ * Renders nothing; these effects subscribe on their own so
  * the workbench does not re-render for them.
  */
 export function WorkbenchEffects() {
   const { lists, nav, ui, tabs } = useStores();
   const loaded = useStore(lists, (state) => state.loaded);
+  useLayoutEffect(() => nav.attachHistory(), [nav]);
   // A conversation the server deleted (here or on another device) leaves the tabs, the selection and the lists.
   useEffect(() => {
     return onSessionsDeleted((ids) => { tabs.retire(ids); lists.removeSessions(ids); });
   }, [tabs, lists]);
-  const { projectId, taskProjectId, sessionId, statsOpen, inboxOpen, extensionsOpen, marksOpen, designOpen, designPlatform, designChapter, settingsOpen, settingsSection, tasksOpen, automationsOpen, councilOpen, pluginsOpen, pluginId, mainViewId, statsState } = useStore(nav, (state) => state, (a, b) => a.designOpen === b.designOpen && a.designPlatform === b.designPlatform && a.designChapter === b.designChapter && a.settingsOpen === b.settingsOpen && a.settingsSection === b.settingsSection && a.projectId === b.projectId && a.taskProjectId === b.taskProjectId && a.sessionId === b.sessionId && a.statsOpen === b.statsOpen && a.inboxOpen === b.inboxOpen && a.extensionsOpen === b.extensionsOpen && a.marksOpen === b.marksOpen && a.tasksOpen === b.tasksOpen && a.automationsOpen === b.automationsOpen && a.councilOpen === b.councilOpen && a.statsState === b.statsState && a.pluginsOpen === b.pluginsOpen && a.pluginId === b.pluginId && a.mainViewId === b.mainViewId);
+  const projectId = useStore(nav, (state) => state.projectId);
+  const taskProjectId = useStore(nav, (state) => state.taskProjectId);
+  const sessionId = useStore(nav, (state) => state.sessionId);
   const sidebarCollapsed = useStore(ui, (state) => state.sidebarCollapsed);
   const dockHeight = useStore(ui, (state) => state.dockHeight);
   const sidebarWidth = useStore(ui, (state) => state.sidebarWidth);
@@ -163,16 +172,6 @@ export function WorkbenchEffects() {
   useLayoutEffect(() => { paintPaneWidth('panel', panelWidth); }, [panelWidth]);
   useEffect(() => { writeStored(STORAGE_KEYS.sidebarWidth, sidebarWidth === SIDEBAR_DEFAULT ? undefined : String(sidebarWidth)); }, [sidebarWidth]);
   useEffect(() => { writeStored(STORAGE_KEYS.panelWidth, panelWidth === PANEL_DEFAULT ? undefined : String(panelWidth)); }, [panelWidth]);
-
-  /**
-   * Mirror page destinations; transient dialogs and menus do not participate in the URL. The nav
-   * store started from the link, so there is nothing left in the URL to wait for.
-   */
-  useEffect(() => {
-    if (!loaded) return;
-    const page = settingsOpen ? 'settings' : mainViewId ? 'view' : pluginsOpen ? 'plugins' : extensionsOpen ? 'extensions' : statsOpen ? 'stats' : marksOpen ? 'marks' : designOpen ? 'design' : inboxOpen ? 'inbox' : tasksOpen ? 'tasks' : automationsOpen ? 'automations' : councilOpen ? 'council' : undefined;
-    replacePageUrl(pageAddressUrl({ page, sessionId, projectId, pluginId, ...(mainViewId ? { mainViewId } : {}), stats: statsState, designPlatform, designChapter, settingsSection }));
-  }, [loaded, projectId, sessionId, statsOpen, inboxOpen, extensionsOpen, marksOpen, designOpen, designPlatform, designChapter, settingsOpen, settingsSection, tasksOpen, automationsOpen, councilOpen, pluginsOpen, pluginId, mainViewId, statsState]);
 
   return null;
 }

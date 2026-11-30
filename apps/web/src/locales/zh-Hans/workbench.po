@@ -338,6 +338,7 @@ msgstr "会话"
 msgid "会话 ID"
 msgstr "会话 ID"
 
+#: src/app/Workbench.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "会话不可用"
 msgstr "会话不可用"
@@ -1537,6 +1538,10 @@ msgctxt "plugin-providers-section"
 msgid "提供商"
 msgstr "提供商"
 
+#: src/app/plugins/PluginModelSourceProviders.tsx
+msgid "提供商不可用"
+msgstr "提供商不可用"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "提供商没填地址和 Key 时使用"
 msgstr "提供商没填地址和 Key 时使用"
@@ -1555,6 +1560,10 @@ msgstr "插件"
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件 ID"
 msgstr "插件 ID"
+
+#: src/app/plugins/PluginsPage.tsx
+msgid "插件不可用"
+msgstr "插件不可用"
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件已不可用，当前内容会保留到关闭"
@@ -2119,6 +2128,7 @@ msgstr "无法调整收藏顺序"
 
 #: src/app/App.tsx
 #: src/app/use-workbench-bootstrap.ts
+#: src/app/Workbench.tsx
 msgid "无法连接 Riffet 服务器"
 msgstr "无法连接 Riffet 服务器"
 
@@ -2366,6 +2376,10 @@ msgstr "来自 {0}"
 #: src/app/use-session-actions.ts
 msgid "查看"
 msgstr "查看"
+
+#: src/app/SessionInfo.tsx
+msgid "查看调用方"
+msgstr "查看调用方"
 
 #: src/app/SessionInfo.tsx
 msgctxt "session-info-tags"
@@ -3034,6 +3048,7 @@ msgid "诊断"
 msgstr "诊断"
 
 #: src/app/use-session-actions.ts
+#: src/app/Workbench.tsx
 msgid "该会话已不存在"
 msgstr "该会话已不存在"
 
@@ -3193,6 +3208,7 @@ msgstr "近 7 天"
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
+#: src/app/plugins/PluginsPage.tsx
 msgid "返回"
 msgstr "返回"
 
@@ -3426,6 +3442,7 @@ msgstr "页面会自动重连"
 msgid "项目"
 msgstr "项目"
 
+#: src/app/Workbench.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "项目不可用"
 msgstr "项目不可用"

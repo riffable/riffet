@@ -91,6 +91,10 @@ msgstr ""
 msgid "任务 #{0} 状态变化"
 msgstr ""
 
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "任务不可用"
+msgstr ""
+
 #: src/app/work-items/WorkItemOverview.tsx
 msgid "任务总数"
 msgstr ""
@@ -149,10 +153,6 @@ msgstr ""
 
 #: src/app/work-items/WorkItemOverview.tsx
 msgid "关联会话"
-msgstr ""
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "关闭"
 msgstr ""
 
 #: src/app/work-items/InboxAlertDock.tsx
@@ -885,6 +885,11 @@ msgstr ""
 
 #: src/app/work-items/WorkItemOverview.tsx
 msgid "近 {dayCount} 天"
+msgstr ""
+
+#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "返回"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx

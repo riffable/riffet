@@ -2,7 +2,25 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 
 const HISTORY_MARKER = 'riffet.navigation';
-interface NavigationEntry { version: 1; id: string; role: 'base' | 'guard' }
+
+export interface PageHistoryEntry {
+  id: string;
+  index: number;
+  payload?: unknown;
+}
+
+interface PageHistoryCallbacks {
+  onTraverse: (entry: PageHistoryEntry, url: string) => void;
+  onBeforeTraverse?: () => void;
+  blockTraverse?: (entry: PageHistoryEntry) => boolean;
+  confirmTraverse?: (entry: PageHistoryEntry) => Promise<boolean>;
+}
+
+type NavigationEntry = { version: 2; chain: string } & (
+  | { role: 'base'; id: string; index: -1 }
+  | ({ role: 'page' } & PageHistoryEntry)
+);
+type PageEntry = Extract<NavigationEntry, { role: 'page' }>;
 type NavigationEvent = 'popstate' | 'pageshow' | 'pagehide' | 'pointerdown' | 'keydown';
 type BrowserHistoryEntry = Pick<NavigationHistoryEntry, 'key' | 'index' | 'sameDocument'>;
 interface BrowserNavigation extends Pick<EventTarget, 'addEventListener' | 'removeEventListener'> {
@@ -15,7 +33,7 @@ interface BrowserNavigateEvent extends Event {
 }
 
 export interface OverlayNavigationHost {
-  history: Pick<History, 'state' | 'replaceState' | 'pushState' | 'back' | 'forward'>;
+  history: Pick<History, 'state' | 'replaceState' | 'pushState' | 'back' | 'forward' | 'go'>;
   location: Pick<Location, 'href'>;
   navigation?: BrowserNavigation;
   addEventListener(type: NavigationEvent, listener: (event: Event) => void): void;
@@ -26,21 +44,41 @@ interface OverlayLayer {
   id: symbol;
   ancestors: readonly symbol[];
   dismiss: () => void;
+  escapeOnly: boolean;
 }
 
-/** One browser Back dismisses one active operation, including portalled child menus. */
+type Interception = { kind: 'overlay'; layer: OverlayLayer } | { kind: 'confirm'; target: PageEntry };
+interface Traversal {
+  source: PageEntry;
+  target: NavigationEntry;
+  phase: 'restoring' | 'confirming' | 'replaying';
+  action: Interception;
+  lastIndex: number;
+}
+
+function makeId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function boundary(chain: string): NavigationEntry {
+  return { version: 2, chain, role: 'base', id: chain, index: -1 };
+}
+
+/** Browser history orders workbench visits. Overlay scopes handle temporary Back and Escape. */
 export class OverlayBackNavigation {
   private readonly layers = new Map<symbol, OverlayLayer>();
+  private readonly nativeEntries = new Map<string, NavigationEntry>();
   private started = false;
-  private phase: 'unguarded' | 'guarded' | 'restoring' | 'leaving' = 'unguarded';
-  private pairId?: string;
-  private pendingBack?: OverlayLayer;
-  private pageUrl?: string;
-  private browserPair?: { base: string; guard: string };
+  private callbacks?: PageHistoryCallbacks;
+  private current?: PageEntry;
+  private currentUrl?: string;
+  private pending?: Traversal;
+  private leaving = false;
+  private cached = false;
 
   constructor(private readonly host: OverlayNavigationHost) {}
 
-  /** Called once after login credentials have been removed from the URL, before opening UI. */
+  /** App starts history after removing login credentials and before mounting the workbench. */
   start(): void {
     if (this.started) return;
     this.started = true;
@@ -50,139 +88,251 @@ export class OverlayBackNavigation {
     this.host.addEventListener('pointerdown', this.onInteraction);
     this.host.addEventListener('keydown', this.onKeyDown);
     this.host.navigation?.addEventListener('navigate', this.onNavigate);
-    this.installGuard();
+    const entry = this.readEntry();
+    if (entry?.role === 'page') this.adopt(entry);
+    else if (entry?.role === 'base') this.host.history.forward();
+    else this.installGuard();
   }
 
-  private entry(): NavigationEntry | undefined {
+  install(callbacks: PageHistoryCallbacks): () => void {
+    this.start();
+    this.callbacks = callbacks;
+    return () => {
+      if (this.callbacks === callbacks) {
+        this.callbacks = undefined;
+        this.pending = undefined;
+      }
+    };
+  }
+
+  private readEntry(): NavigationEntry | undefined {
     const state: unknown = this.host.history.state;
     const value = state && typeof state === 'object' ? (state as Record<string, unknown>)[HISTORY_MARKER] : undefined;
     if (!value || typeof value !== 'object') return;
-    const entry = value as Partial<NavigationEntry>;
-    if (entry.version === 1 && typeof entry.id === 'string' && (entry.role === 'base' || entry.role === 'guard')) return entry as NavigationEntry;
-  }
-
-  private state(role: NavigationEntry['role']): Record<string, unknown> {
-    const previous: unknown = this.host.history.state;
-    return { ...(previous && typeof previous === 'object' ? previous : {}), [HISTORY_MARKER]: { version: 1, id: this.pairId, role } };
-  }
-
-  private installGuard(): void {
-    const entry = this.entry();
-    this.pairId = entry?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    this.pageUrl ??= this.host.location.href;
-    // A reload on the existing guard adopts it rather than growing the tab's history.
-    if (entry?.role !== 'guard') {
-      this.host.history.replaceState(this.state('base'), '', this.pageUrl);
-      this.host.history.pushState(this.state('guard'), '', this.pageUrl);
+    const entry = value as { version?: number; id?: string; chain?: string; role?: string; index?: number };
+    if (typeof entry.id !== 'string') return;
+    if (entry.version === 1) {
+      if (entry.role === 'base') return boundary(entry.id);
+      if (entry.role === 'guard') return { version: 2, chain: entry.id, role: 'page', id: `${entry.id}/first`, index: 0 };
     }
-    this.phase = 'guarded';
-    const current = this.host.navigation?.currentEntry;
-    // Our guard is always pushed immediately after its base. Recover their native keys on reload
-    // too, including guards created before Navigation API handling was introduced. Keys survive
-    // replaceState; URLs and NavigationHistoryEntry.getState() cannot identify classic history.
-    const base = current && this.host.navigation?.entries().find(entry => entry.index === current.index - 1 && entry.sameDocument);
-    this.browserPair = current && base ? { base: base.key, guard: current.key } : undefined;
-    this.applyUrl();
+    if (entry.version !== 2 || typeof entry.chain !== 'string') return;
+    if (entry.role === 'base' && entry.index === -1) return entry as NavigationEntry;
+    if (entry.role === 'page' && typeof entry.index === 'number' && Number.isInteger(entry.index) && entry.index >= 0) return entry as PageEntry;
   }
 
-  /** Route changes during a pending Back belong on the guard, never on its older base URL. */
-  replaceUrl(url: string): void {
-    this.pageUrl = new URL(url, this.host.location.href).href;
-    if (this.phase === 'restoring' || this.phase === 'leaving') return;
-    this.applyUrl();
+  private writeEntry(entry: NavigationEntry, url: string, mode: 'push' | 'replace'): void {
+    const previous: unknown = this.host.history.state;
+    const state = { ...(previous && typeof previous === 'object' ? previous : {}), [HISTORY_MARKER]: entry };
+    if (mode === 'push') this.host.history.pushState(state, '', url);
+    else this.host.history.replaceState(state, '', url);
   }
 
-  private applyUrl(): void {
-    if (this.pageUrl && this.pageUrl !== this.host.location.href) this.host.history.replaceState(this.host.history.state, '', this.pageUrl);
+  private adopt(entry: PageEntry): void {
+    this.current = entry;
+    this.currentUrl = this.host.location.href;
+    this.leaving = false;
+    const api = this.host.navigation;
+    const current = api?.currentEntry;
+    if (!api || !current) return;
+    this.nativeEntries.set(current.key, entry);
+    const entries = api.entries();
+    const keys = new Set(entries.map((native) => native.key));
+    for (const key of this.nativeEntries.keys()) {
+      if (!keys.has(key)) this.nativeEntries.delete(key);
+    }
+    // Reloads recover the boundary's native key as well as the active visit.
+    const base = entries.find((native) => native.index === current.index - entry.index - 1 && native.sameDocument);
+    if (base) this.nativeEntries.set(base.key, boundary(entry.chain));
+  }
+
+  private installGuard(chain = makeId()): void {
+    const url = this.currentUrl ?? this.host.location.href;
+    this.writeEntry(boundary(chain), url, 'replace');
+    const entry = { version: 2, chain, role: 'page', id: makeId(), index: 0 } as const;
+    this.writeEntry(entry, url, 'push');
+    this.adopt(entry);
+  }
+
+  currentEntry(): PageHistoryEntry | undefined {
+    return this.current;
+  }
+
+  isRestoring(): boolean {
+    return this.pending?.phase === 'restoring';
+  }
+
+  commit(mode: 'push' | 'replace', url: string, payload?: unknown, options?: { preserveEntry?: boolean }): PageHistoryEntry {
+    this.start();
+    const browserEntry = this.readEntry();
+    if (browserEntry?.role !== 'page') this.installGuard(browserEntry?.chain);
+    const current = browserEntry?.role === 'page' ? browserEntry : this.current!;
+    this.pending = undefined;
+    const entry: PageEntry = {
+      version: 2,
+      chain: current.chain,
+      role: 'page',
+      id: mode === 'replace' && options?.preserveEntry ? current.id : makeId(),
+      index: mode === 'push' ? current.index + 1 : current.index,
+      payload,
+    };
+    this.writeEntry(entry, url, mode);
+    this.adopt(entry);
+    return entry;
+  }
+
+  backToPreviousPage(): boolean {
+    if (this.isRestoring()) return true;
+    if (!this.current || this.current.index === 0) return false;
+    this.host.history.back();
+    return true;
+  }
+
+  private interception(source: PageEntry, target: NavigationEntry): Interception | undefined {
+    const top = target.index < source.index ? this.topLayer() : undefined;
+    if (top) return { kind: 'overlay', layer: top };
+    if (target.role === 'page' && this.callbacks?.blockTraverse?.(target))
+      return { kind: 'confirm', target };
   }
 
   private onNavigate = (event: Event): void => {
     const navigation = event as BrowserNavigateEvent;
-    if (this.phase !== 'guarded' || event.defaultPrevented || !event.cancelable || navigation.navigationType !== 'traverse'
-      || !navigation.destination.sameDocument || !this.browserPair
-      || navigation.destination.key !== this.browserPair.base || this.host.navigation?.currentEntry?.key !== this.browserPair.guard) return;
-    const entry = this.entry();
-    const top = this.topLayer();
-    if (entry?.role !== 'guard' || entry.id !== this.pairId || !top) return;
-    // Cancel before the URL/history commit, avoiding the Back/Forward round trip and its loads.
-    // Browser UI cancellation consumes activation; a subsequent non-cancelable Back still uses
-    // onPopState's fallback, as do browsers without this API. Never intercept leaving the page.
+    const source = this.current;
+    const current = this.host.navigation?.currentEntry;
+    if (!source || this.pending || event.defaultPrevented || !event.cancelable || navigation.navigationType !== 'traverse'
+      || !navigation.destination.sameDocument || !current || this.readEntry()?.id !== source.id) return;
+    const target = this.nativeEntries.get(navigation.destination.key);
+    if (!target || target.chain !== source.chain) return;
+    const action = this.interception(source, target);
+    if (!action) return;
     event.preventDefault();
-    if (event.defaultPrevented) top.dismiss();
+    this.callbacks?.onBeforeTraverse?.();
+    this.intercept(source, target, action);
   };
 
+  private traverse(delta: number): void {
+    if (delta === -1) this.host.history.back();
+    else if (delta === 1) this.host.history.forward();
+    else if (delta) this.host.history.go(delta);
+  }
+
+  private intercept(source: PageEntry, target: NavigationEntry, action: Interception): void {
+    if (action.kind === 'overlay') {
+      if (this.topLayer() === action.layer) action.layer.dismiss();
+      return;
+    }
+    const pending: Traversal = { source, target, phase: 'confirming', action, lastIndex: source.index };
+    this.pending = pending;
+    const confirmation = this.callbacks?.confirmTraverse?.(action.target);
+    void Promise.resolve(confirmation).then((allowed) => {
+      if (this.pending !== pending) return;
+      if (!allowed || this.readEntry()?.id !== source.id) {
+        this.pending = undefined;
+        return;
+      }
+      pending.phase = 'replaying';
+      this.traverse(target.index - source.index);
+    }, () => { if (this.pending === pending) this.pending = undefined; });
+  }
+
   private onPopState = (): void => {
-    const entry = this.entry();
-    if (!entry || entry.id !== this.pairId) {
-      this.phase = 'unguarded';
-      this.pendingBack = undefined;
+    const target = this.readEntry();
+    const source = this.current;
+    if (!target || (source && target.chain !== source.chain)) {
+      this.pending = undefined;
       return;
     }
-    if (entry.role === 'guard') {
-      const pending = this.phase === 'restoring' ? this.pendingBack : undefined;
-      this.pendingBack = undefined;
-      this.phase = 'guarded';
-      this.applyUrl();
-      // The user may have explicitly closed it or opened another layer while forward was pending.
-      if (pending && this.topLayer() === pending) this.dismissTop();
+    if (!source) {
+      if (target.role === 'page') this.publish(target);
       return;
     }
-    if (this.phase !== 'guarded') {
-      if (this.phase === 'unguarded') this.applyUrl();
+    const pending = this.pending;
+    if (pending?.phase === 'restoring' && target.id === pending.source.id) {
+      this.pending = undefined;
+      this.intercept(pending.source, pending.target, pending.action);
       return;
     }
-    const top = this.topLayer();
-    if (top) {
-      this.pendingBack = top;
-      this.phase = 'restoring';
-      // Reuse the activated entry. Pushing after Back can make Chromium skip same-document entries
-      // on the next Back, and would reintroduce navigation on each subsequent popup open.
-      this.host.history.forward();
-    } else {
-      this.phase = 'leaving';
-      // The base is our extra same-document entry. With no operation to cancel, let Back leave.
+    if (pending?.phase === 'replaying' && target.id === pending.target.id && target.role === 'page') {
+      this.pending = undefined;
+      this.publish(target);
+      return;
+    }
+    if (pending?.phase === 'restoring') {
+      // A second toolbar Back can arrive before the corrective traversal. Recompute its remaining
+      // distance once the browser begins moving back toward the published entry.
+      const remaining = source.index - target.index;
+      if (Math.abs(remaining) < Math.abs(source.index - pending.lastIndex)) this.traverse(remaining);
+      pending.lastIndex = target.index;
+      return;
+    }
+    if (target.id === source.id) {
+      this.leaving = false;
+      return;
+    }
+    this.callbacks?.onBeforeTraverse?.();
+    const action = this.interception(source, target);
+    if (action) {
+      this.pending = { source, target, phase: 'restoring', action, lastIndex: target.index };
+      this.traverse(source.index - target.index);
+      return;
+    }
+    this.pending = undefined;
+    if (target.role === 'page') this.publish(target);
+    else {
+      // The first visit still supplies the address if this tab has nowhere else to go back.
+      if (source.index === 0 && this.currentUrl !== this.host.location.href)
+        this.host.history.replaceState(this.host.history.state, '', this.currentUrl);
+      this.leaving = true;
       this.host.history.back();
     }
   };
 
+  private publish(target: PageEntry): void {
+    this.adopt(target);
+    flushSync(() => this.callbacks?.onTraverse(target, this.host.location.href));
+  }
+
   private onPageHide = (): void => {
-    this.phase = 'unguarded';
-    this.pendingBack = undefined;
+    this.cached = true;
+    this.pending = undefined;
   };
 
   private onPageShow = (): void => {
-    if (this.phase !== 'unguarded') return;
-    this.pendingBack = undefined;
-    const entry = this.entry();
-    this.phase = entry && entry.id === this.pairId && entry.role === 'guard' ? 'guarded' : 'unguarded';
-    // Back/Forward cache restores do not establish a new guard or force a navigation. If the
-    // reader interacts again, establish protection then; never pull them back while leaving.
-    if (entry && entry.id === this.pairId) this.applyUrl();
+    if (!this.cached) return;
+    this.cached = false;
+    const entry = this.readEntry();
+    if (entry?.role === 'page') this.publish(entry);
+    // Forward after leaving the workbench lands on its boundary. Continue to the first visit.
+    else if (entry?.role === 'base') this.host.history.forward();
   };
 
   private onInteraction = (): void => {
-    // Also handles a new tab whose first Back had no previous page to visit.
-    if (this.phase === 'unguarded' || this.phase === 'leaving') this.installGuard();
+    const entry = this.readEntry();
+    if (this.leaving && entry?.role === 'base') {
+      this.leaving = false;
+      this.host.history.forward();
+    }
   };
 
   private onKeyDown = (event: Event): void => {
     const key = event as KeyboardEvent;
-    // Radix's document listener gets Escape first. Only handle it here for layers that do not
-    // use a Radix dismissable layer, such as full-page views; never dismiss their parent twice.
+    // Radix's document listener gets Escape first, so only a still-unhandled Escape goes here.
     if (key.defaultPrevented || key.isComposing) return;
     if (key.key === 'Escape') {
-      if (this.phase !== 'restoring' && this.topLayer()) { key.preventDefault(); this.dismissTop(); }
+      const layer = this.topLayer(true);
+      if (this.pending?.phase !== 'restoring' && layer) {
+        key.preventDefault();
+        layer.dismiss();
+      }
       return;
     }
     this.onInteraction();
   };
 
-  register(id: symbol, ancestors: readonly symbol[], dismiss: () => void): () => void {
-    const layer = { id, ancestors, dismiss };
+  register(id: symbol, ancestors: readonly symbol[], dismiss: () => void, escapeOnly = false): () => void {
+    const layer = { id, ancestors, dismiss, escapeOnly };
     this.layers.set(id, layer);
     return () => {
-      if (this.layers.get(id) !== layer) return;
-      this.layers.delete(id);
+      if (this.layers.get(id) === layer) this.layers.delete(id);
     };
   }
 
@@ -195,20 +345,14 @@ export class OverlayBackNavigation {
     this.host.removeEventListener('keydown', this.onKeyDown);
     this.host.navigation?.removeEventListener('navigate', this.onNavigate);
     this.started = false;
-    this.phase = 'unguarded';
-    this.pendingBack = undefined;
-    this.browserPair = undefined;
+    this.pending = undefined;
+    this.nativeEntries.clear();
   }
 
-  private topLayer(): OverlayLayer | undefined {
-    const layers = [...this.layers.values()];
-    // React mounts child effects before parent effects; registration order alone would close the
-    // outer dialog first when a child menu is initially open. Among leaf layers, the latest wins.
+  private topLayer(includeEscapeOnly = false): OverlayLayer | undefined {
+    const layers = [...this.layers.values()].filter((layer) => includeEscapeOnly || !layer.escapeOnly);
+    // React mounts child effects before parent effects. Ignore ancestors of any visible layer.
     return layers.filter((layer) => !layers.some((other) => other.ancestors.includes(layer.id))).at(-1);
-  }
-
-  private dismissTop(): void {
-    this.topLayer()?.dismiss();
   }
 }
 
@@ -239,8 +383,24 @@ export function startOverlayNavigation(): void {
   browserNavigation().start();
 }
 
-export function replacePageUrl(url: string): void {
-  browserNavigation().replaceUrl(url);
+export function installHistory(callbacks: PageHistoryCallbacks): () => void {
+  return browserNavigation().install(callbacks);
+}
+
+export function currentPageEntry(): PageHistoryEntry | undefined {
+  return navigation?.currentEntry();
+}
+
+export function isPageHistoryRestoring(): boolean {
+  return navigation?.isRestoring() ?? false;
+}
+
+export function commitPageUrl(mode: 'push' | 'replace', url: string, payload?: unknown, options?: { preserveEntry?: boolean }): PageHistoryEntry {
+  return browserNavigation().commit(mode, url, payload, options);
+}
+
+export function backToPreviousPage(): boolean {
+  return navigation?.backToPreviousPage() ?? false;
 }
 
 interface OverlayOpenProps {
@@ -249,10 +409,12 @@ interface OverlayOpenProps {
   onOpenChange?: (open: boolean) => void;
   /** A browser Back may pop an internal page while an explicit Close still dismisses the root. */
   onBack?: () => void;
+  /** Routed pages already handle browser Back through History. */
+  escapeOnly?: boolean;
 }
 
 /** Preserve Radix's controlled/uncontrolled contract while registering only actually open roots. */
-export function useOverlayState({ open: controlledOpen, defaultOpen = false, onOpenChange, onBack }: OverlayOpenProps) {
+export function useOverlayState({ open: controlledOpen, defaultOpen = false, onOpenChange, onBack, escapeOnly }: OverlayOpenProps) {
   const [localOpen, setLocalOpen] = useState(defaultOpen);
   const controlled = useRef(controlledOpen !== undefined);
   const callback = useRef(onOpenChange);
@@ -274,8 +436,8 @@ export function useOverlayState({ open: controlledOpen, defaultOpen = false, onO
     return browserNavigation().register(id.current, ancestors, () => {
       // Browser callbacks run outside React. Commit the close before another Back chooses a layer.
       flushSync(() => backCallback.current ? backCallback.current() : changeOpen(false));
-    });
-  }, [open, ancestors, changeOpen]);
+    }, escapeOnly);
+  }, [open, ancestors, changeOpen, escapeOnly]);
 
   return { open, onOpenChange: changeOpen, scope };
 }

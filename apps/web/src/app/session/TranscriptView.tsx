@@ -1,5 +1,5 @@
 import { createPortal, flushSync } from 'react-dom';
-import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowDown, IconRefreshCw } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
@@ -19,7 +19,8 @@ import { CONTENT_COLUMN_PADDING, useLingering, WAIT_GRACE_MS } from './sessionLa
 import { SWITCH_HOLD_MS, useSwitchedIn } from './sessionFrame';
 import { scopeTopicTurns, TurnOutline, TurnRail, type RowIndex, type Turn } from './TurnRail';
 import type { MessageFocus } from './focus-message';
-import { findRow, type ReadingAnchor } from './readingAnchor';
+import { useOptionalStores } from '../state/stores';
+import { captureReadingAnchor, findRow, type ReadingAnchor } from './readingAnchor';
 import { useTranscriptScroll, type TranscriptScrollHandle } from './useTranscriptScroll';
 import { heldFooterRow, transcriptTurns, type TranscriptRow, type TranscriptTurn } from './transcriptRows';
 import { useEarlierHistory, type EarlierLoad } from './useEarlierHistory';
@@ -35,6 +36,8 @@ import { useViewPrefs } from './viewPrefs';
 import { createRowObserver, isSettledNewTopic, outlinePromptText, PageProbe, SETTLE_MS, FRESH_MS, TranscriptRowView, type Fresh, type RowContext } from './TranscriptRowView';
 import { TranscriptFindBar, useTranscriptFind } from './transcriptFind';
 import { useTranscriptFocus } from './useTranscriptFocus';
+
+const noSubscription = () => () => {};
 
 interface Props {
   /** A small embedded chat uses its own width and omits main-conversation navigation. */
@@ -203,6 +206,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     const row = scroller ? findRow(scroller, key) : undefined;
     return scroller && row ? scroller.scrollTop + row.getBoundingClientRect().top - scroller.getBoundingClientRect().top : locate(key);
   }, [locate]);
+  const hasRow = useCallback((key: string) => rowTop(key) !== undefined, [rowTop]);
   /** The reading position as the list's index sees it, for when no row is mounted where the reader is. */
   const modelAnchor = useCallback((): ReadingAnchor | undefined => {
     const scroller = scrollRef.current;
@@ -223,6 +227,28 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     resources: Boolean(resources), hasMoreLater: Boolean(hasMoreLater), running,
     locate, modelAnchor, onPositionChange,
   });
+  const nav = useOptionalStores()?.nav;
+  const visitId = useSyncExternalStore(nav?.subscribe ?? noSubscription, () => nav?.getVisit().id);
+  const restoredFocus = useMemo<MessageFocus | undefined>(() => {
+    const saved = nav?.getVisit().state.transcript;
+    if (!embedded && saved?.sessionId === sessionId && !saved.following && saved.messageId) {
+      return { itemKey: saved.messageId, messageId: saved.messageId, offset: saved.offset };
+    }
+    return undefined;
+  }, [visitId, nav, sessionId, embedded]);
+  const clickedCall = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => nav?.captureVisit(() => {
+    const element = scrollRef.current;
+    const route = nav.getVisit().route;
+    if (embedded || route.kind !== 'session' || route.sessionId !== sessionId || !element?.clientHeight) return;
+    const clicked = clickedCall.current;
+    clickedCall.current = null;
+    const row = clicked?.isConnected ? clicked : undefined;
+    const following = !row && scroll.following.current;
+    const anchor = row ? { key: row.dataset.agentCall!, top: row.getBoundingClientRect().top - element.getBoundingClientRect().top }
+      : following ? undefined : captureReadingAnchor(element, modelAnchor).rows[0];
+    return { transcript: { sessionId, following, messageId: anchor?.key, offset: anchor?.top } };
+  }), [nav, scroll, sessionId, embedded, modelAnchor]);
   const atBottom = scroll.atBottom;
   rowLayoutChange.current = scroll.reconcile;
   /**
@@ -710,7 +736,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     scrollScope,
     loaded,
     historyReady: loaded && historyLoad.state === 'ready' && !historyStale,
-    focus: ownFocus ?? focus,
+    focus: ownFocus ?? restoredFocus ?? focus,
     timeline,
     displayTimeline,
     timelineVersion,
@@ -718,11 +744,12 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     scrollRef,
     scroll,
     locate,
+    hasRow,
     ensureWindow,
     windowTick,
     earlierTopicsCollapsed,
     latestTopicKey,
-    onExpandEarlierTopics: (key) => setExpandedTopicKey(key),
+    onExpandEarlierTopics: setExpandedTopicKey,
     hasMoreHistory,
     loadingEarlier,
     onLoadEarlier,
@@ -863,6 +890,10 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
       <div
         ref={scrollRef}
         data-transcript-scroll
+        onClickCapture={(event) => {
+          const call = event.target instanceof Element && event.target.closest('[data-agent-call]');
+          clickedCall.current = call instanceof HTMLElement ? call : null;
+        }}
         // Never scrolls sideways: a column sliding after a session step (`useSessionLayout`) would
         // otherwise overflow it for the slide's length and flash a horizontal scrollbar.
         // `overflow-anchor: none` gives `useTranscriptScroll` sole, deterministic ownership across

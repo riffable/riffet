@@ -26,7 +26,13 @@ export function WorkbenchOverlays({ addProject, paletteActions, startSessionInDi
   onImported: (session: Session) => Promise<void>;
   onError: (message: string) => void;
 }) {
-  const { ui } = useStores();
+  const { ui, nav } = useStores();
+  const visitId = useNav(state => state.visit.id);
+  useEffect(() => {
+    const saved = nav.getVisit().state.search;
+    if (saved) ui.openSearch(saved);
+    else ui.set({ searchOpen: false, searchInitial: undefined });
+  }, [nav, ui, visitId]);
   const addProjectOpen = useUi((state) => state.addProjectOpen);
   const paletteOpen = useUi((state) => state.paletteOpen);
   const searchOpen = useUi((state) => state.searchOpen);
@@ -57,7 +63,10 @@ export function WorkbenchOverlays({ addProject, paletteActions, startSessionInDi
       <CommandPalette
         open={paletteOpen || searchOpen}
         scope={scope}
-        onOpenChange={(open) => { if (!open) ui.set({ paletteOpen: false, searchOpen: false, searchInitial: undefined }); }}
+        onOpenChange={(open) => { if (!open) {
+          if (nav.getVisit().state.search) nav.updateVisit({ search: undefined });
+          ui.set({ paletteOpen: false, searchOpen: false, searchInitial: undefined });
+        } }}
         onScopeChange={(next, query) => {
           if (next === 'commands') { setPaletteQuery(query); ui.openPalette(); } else ui.openSearch();
         }}
@@ -68,6 +77,10 @@ export function WorkbenchOverlays({ addProject, paletteActions, startSessionInDi
           ...(searchInitial?.query !== undefined ? { initialQuery: searchInitial.query } : {}),
           ...(searchInitial?.mode !== undefined ? { initialMode: searchInitial.mode } : {}),
           ...(searchInitial?.token !== undefined ? { initialToken: searchInitial.token } : {}),
+          initialScope: searchInitial?.scope,
+          initialServerFilter: searchInitial?.serverFilter,
+          initialSelectedKey: searchInitial?.selectedKey,
+          onChooseResult: (search) => nav.updateVisit({ search }),
           onSelectSession,
           onOpenMessage,
         }}

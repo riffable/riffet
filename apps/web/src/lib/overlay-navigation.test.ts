@@ -46,6 +46,7 @@ function browser(previousPage = true, navigationApi = false) {
     }),
     back: vi.fn(() => { enqueueTraversal(-1); }),
     forward: vi.fn(() => { enqueueTraversal(1); }),
+    go: vi.fn((delta: number) => { enqueueTraversal(delta); }),
   };
   const CloseWatcher = vi.fn();
   const host: OverlayNavigationHost & { CloseWatcher: typeof CloseWatcher } = {
@@ -72,6 +73,7 @@ function browser(previousPage = true, navigationApi = false) {
     // Browser Back/Forward are distinct from script calls to history.back/forward.
     back: () => enqueueTraversal(-1, true),
     forward: () => enqueueTraversal(1, true),
+    jump: (delta: number) => enqueueTraversal(delta, true),
     step,
     async flush() {
       for (let turns = 0; queue.length; turns += 1) {
@@ -96,10 +98,8 @@ function browser(previousPage = true, navigationApi = false) {
 describe('overlay browser navigation', () => {
   it('cancels an activated same-document Back before commit, including guards from an older page load', async () => {
     const b = browser(true, true);
-    const { navigation: _api, ...legacyHost } = b.host;
-    const legacy = new OverlayBackNavigation(legacyHost);
-    legacy.start();
-    legacy.dispose();
+    b.history.replaceState({ 'riffet.navigation': { version: 1, id: 'legacy', role: 'base' } }, '', appUrl);
+    b.history.pushState({ 'riffet.navigation': { version: 1, id: 'legacy', role: 'guard' } }, '', appUrl);
     const navigation = new OverlayBackNavigation(b.host);
     navigation.start();
     const root = Symbol('editor');
@@ -107,7 +107,7 @@ describe('overlay browser navigation', () => {
     const removeRoot = navigation.register(root, [], dismiss);
     const childDismiss = vi.fn(() => removeChild());
     const removeChild = navigation.register(Symbol('confirmation'), [root], childDismiss);
-    navigation.replaceUrl('/?view=stats#s=two');
+    navigation.commit('replace', '/?view=stats#s=two');
     b.back();
     await b.flush();
     expect(childDismiss).toHaveBeenCalledTimes(1);
@@ -298,28 +298,6 @@ describe('overlay browser navigation', () => {
     navigation.dispose();
   });
 
-  it('caches URL changes during restoration and applies them only to the restored guard', async () => {
-    const b = browser();
-    const navigation = new OverlayBackNavigation(b.host);
-    navigation.start();
-    navigation.replaceUrl('/?view=stats#s=two');
-    const dismiss = vi.fn(() => removeRoot());
-    const removeRoot = navigation.register(Symbol('details'), [], dismiss);
-    b.back();
-    await b.step();
-    const replaces = b.history.replaceState.mock.calls.length;
-    navigation.replaceUrl('/?view=marks#s=three');
-    expect(b.host.location.href).toBe(appUrl);
-    expect(b.history.replaceState).toHaveBeenCalledTimes(replaces);
-    await b.flush();
-    expect(b.host.location.href).toBe('https://riffet.test/?view=marks#s=three');
-    expect(b.entries[1]!.url).toBe(appUrl);
-    expect(b.history.state).toMatchObject({ route: 'session' });
-    expect(dismiss).toHaveBeenCalledTimes(1);
-    expect(b.history.pushState).toHaveBeenCalledTimes(1);
-    navigation.dispose();
-  });
-
   it('lets Back leave for the previous document when no layer is open, without bouncing back', async () => {
     const b = browser();
     const navigation = new OverlayBackNavigation(b.host);
@@ -337,9 +315,10 @@ describe('overlay browser navigation', () => {
     const b = browser(false);
     const navigation = new OverlayBackNavigation(b.host);
     navigation.start();
+    navigation.commit('replace', '/c/a');
     b.back();
     await b.flush();
-    expect(b.host.location.href).toBe(appUrl);
+    expect(b.host.location.href).toBe('https://riffet.test/c/a');
     expect(b.history.back).toHaveBeenCalledTimes(1);
     b.emit('pointerdown');
     const dismiss = vi.fn(() => removeRoot());
@@ -347,7 +326,8 @@ describe('overlay browser navigation', () => {
     b.back();
     await b.flush();
     expect(dismiss).toHaveBeenCalledTimes(1);
-    expect(b.history.forward).toHaveBeenCalledTimes(1);
+    expect(b.history.forward).toHaveBeenCalledTimes(2);
+    expect(b.history.pushState).toHaveBeenCalledOnce();
     expect(b.entries).toHaveLength(2);
     navigation.dispose();
   });
@@ -366,28 +346,34 @@ describe('overlay browser navigation', () => {
     reloaded.dispose();
   });
 
-  it('restores the current URL after a cached page returns, without forcing navigation or dismissal', async () => {
+  it('skips the boundary when entering from a previous document and preserves forward visits', async () => {
     const b = browser();
     const navigation = new OverlayBackNavigation(b.host);
-    navigation.start();
-    navigation.replaceUrl('/#s=two');
+    const traversed = vi.fn();
+    navigation.install({ onTraverse: traversed });
+    const first = navigation.commit('replace', '/c/one');
+    const second = navigation.commit('push', '/c/two');
+    b.back();
+    await b.flush();
     b.back();
     await b.flush();
     expect(b.host.location.href).toBe(previousUrl);
     b.forward();
     await b.flush();
-    expect(b.host.location.href).toBe(appUrl);
+    expect(b.host.location.href).toBe('https://riffet.test/c/one');
     b.emit('pageshow');
-    expect(b.host.location.href).toBe('https://riffet.test/#s=two');
-    expect(b.history.pushState).toHaveBeenCalledTimes(1);
-    expect(b.history.forward).not.toHaveBeenCalled();
-    // A real interaction on the restored page establishes protection without following an
-    // unknown forward entry. Further explicit open/close remains local.
+    await b.flush();
+    expect(navigation.currentEntry()?.id).toBe(first.id);
+    expect(b.host.location.href).toBe('https://riffet.test/c/one');
     b.emit('pointerdown');
+    b.forward();
+    await b.flush();
+    expect(navigation.currentEntry()?.id).toBe(second.id);
     const removeRestored = navigation.register(Symbol('restored'), [], () => removeRestored());
     b.back();
     await b.flush();
-    expect(b.host.location.href).toBe('https://riffet.test/#s=two');
+    expect(b.host.location.href).toBe('https://riffet.test/c/two');
+    expect(b.history.pushState).toHaveBeenCalledTimes(2);
     const dismiss = vi.fn();
     navigation.register(Symbol('details'), [], dismiss);
     const replaces = b.history.replaceState.mock.calls.length;
@@ -402,7 +388,130 @@ describe('overlay browser navigation', () => {
     expect(b.history.pushState).toHaveBeenCalledTimes(3);
     expect(b.history.replaceState).toHaveBeenCalledTimes(replaces);
     expect(b.history.back).toHaveBeenCalledTimes(1);
-    expect(b.history.forward).toHaveBeenCalledTimes(1);
+    expect(b.history.forward).toHaveBeenCalledTimes(2);
     navigation.dispose();
+  });
+});
+
+describe('workbench visit history', () => {
+  it('replays A → B → C in both directions and preserves each visit key across reload', async () => {
+    const b = browser(true, true);
+    const navigation = new OverlayBackNavigation(b.host);
+    navigation.start();
+    const first = navigation.commit('replace', '/c/a', { sessionId: 'a' });
+    const second = navigation.commit('push', '/c/b', { sessionId: 'b' });
+    const third = navigation.commit('push', '/c/c', { sessionId: 'c' });
+    navigation.dispose();
+
+    const reloaded = new OverlayBackNavigation(b.host);
+    const traversed = vi.fn();
+    reloaded.install({ onTraverse: traversed });
+    expect(reloaded.currentEntry()).toEqual(third);
+    expect(reloaded.backToPreviousPage()).toBe(true);
+    await b.flush();
+    b.back();
+    await b.flush();
+    expect(reloaded.backToPreviousPage()).toBe(false);
+    b.forward();
+    await b.flush();
+    expect(traversed.mock.calls).toEqual([
+      [second, 'https://riffet.test/c/b'],
+      [first, 'https://riffet.test/c/a'],
+      [second, 'https://riffet.test/c/b'],
+    ]);
+    expect(b.history.pushState).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives repeated destinations separate visits and replaces a flat switch in its current slot', async () => {
+    const b = browser();
+    const navigation = new OverlayBackNavigation(b.host);
+    const traversed = vi.fn();
+    navigation.install({ onTraverse: traversed });
+    const first = navigation.commit('replace', '/c/a', { pane: 'one' });
+    const sameUrl = navigation.commit('push', '/c/a', { pane: 'two' });
+    const next = navigation.commit('replace', '/c/b');
+    const sameVisit = navigation.commit('replace', '/c/b', { pane: 'two' }, { preserveEntry: true });
+    expect(new Set([first.id, sameUrl.id, next.id]).size).toBe(3);
+    expect(sameVisit.id).toBe(next.id);
+    expect(sameVisit.index).toBe(sameUrl.index);
+    b.back();
+    await b.flush();
+    b.forward();
+    await b.flush();
+    expect(traversed.mock.calls).toEqual([
+      [first, 'https://riffet.test/c/a'],
+      [sameVisit, 'https://riffet.test/c/b'],
+    ]);
+    expect(b.history.pushState).toHaveBeenCalledTimes(2);
+  });
+
+  it('dismisses a menu before traversing and leaves a routed surface to browser history', async () => {
+    const b = browser(true, true);
+    const navigation = new OverlayBackNavigation(b.host);
+    const traversed = vi.fn();
+    navigation.install({ onTraverse: traversed });
+    navigation.commit('replace', '/tasks');
+    navigation.commit('push', '/settings/appearance');
+    const page = Symbol('settings');
+    const closePage = vi.fn();
+    navigation.register(page, [], closePage, true);
+    const closeMenu = vi.fn(() => removeMenu());
+    const removeMenu = navigation.register(Symbol('menu'), [page], closeMenu);
+    b.back();
+    await b.flush();
+    expect(closeMenu).toHaveBeenCalledOnce();
+    expect(traversed).not.toHaveBeenCalled();
+    b.back();
+    await b.flush();
+    expect(closePage).not.toHaveBeenCalled();
+    expect(traversed).toHaveBeenCalledOnce();
+    expect(b.host.location.href).toBe('https://riffet.test/tasks');
+  });
+
+  it('restores the published visit before confirming and replays only the captured destination', async () => {
+    const b = browser();
+    const navigation = new OverlayBackNavigation(b.host);
+    const traversed = vi.fn();
+    let decide: (confirmed: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>((resolve) => { decide = resolve; }));
+    navigation.install({ onTraverse: traversed, blockTraverse: () => true, confirmTraverse: confirm });
+    const first = navigation.commit('replace', '/tasks');
+    navigation.commit('push', '/c/b');
+    const origin = navigation.commit('push', '/settings/appearance');
+    b.jump(-2);
+    await b.step();
+    expect(confirm).not.toHaveBeenCalled();
+    await b.flush();
+    expect(confirm).toHaveBeenLastCalledWith(first);
+    expect(b.host.location.href).toBe('https://riffet.test/settings/appearance');
+    decide!(false);
+    await b.flush();
+    expect(navigation.currentEntry()).toEqual(origin);
+    expect(traversed).not.toHaveBeenCalled();
+    b.jump(-2);
+    await b.flush();
+    decide!(true);
+    await Promise.resolve();
+    await b.flush();
+    expect(navigation.currentEntry()).toEqual(first);
+    expect(traversed).toHaveBeenCalledExactlyOnceWith(first, 'https://riffet.test/tasks');
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces two Back requests before the corrective traversal into one confirmation', async () => {
+    const b = browser();
+    const navigation = new OverlayBackNavigation(b.host);
+    const traversed = vi.fn();
+    const confirm = vi.fn(async () => false);
+    navigation.install({ onTraverse: traversed, blockTraverse: () => true, confirmTraverse: confirm });
+    navigation.commit('replace', '/c/a');
+    const second = navigation.commit('push', '/c/b');
+    navigation.commit('push', '/settings/appearance');
+    b.back();
+    b.back();
+    await b.flush();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(second);
+    expect(b.host.location.href).toBe('https://riffet.test/settings/appearance');
+    expect(traversed).not.toHaveBeenCalled();
   });
 });

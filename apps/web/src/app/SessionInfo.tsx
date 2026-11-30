@@ -95,23 +95,23 @@ function PlaceRow({ icon, label, hint, active, onClick }: { icon: ReactNode; lab
  */
 function TaskPlaceRow({ workItemId, onNavigate }: { workItemId: string; onNavigate: () => void }) {
   const { t } = useLingui();
-  const { workItems, nav } = useStores();
+  const { nav } = useStores();
   const statusLabel = useStatusLabel();
   const item = useWorkItems((state) => state.summaries?.find((entry) => entry.id === workItemId));
   if (!item) return null;
   // Through `navigate`, as the sidebar's entry goes: a draft's discard guard still asks first.
-  const open = () => { onNavigate(); void nav.navigate(() => { workItems.reveal(item.id); nav.openPage('tasks'); }); };
+  const open = () => { onNavigate(); void nav.navigate(() => nav.openTaskDetail(item.id), { history: 'push' }); };
   return <PlaceRow icon={<IconSquareKanban />} label={t`任务 #${item.number}`} hint={statusLabel(item.status)} onClick={open} />;
 }
 
 /** The phone sheet's fact row for the same 任务: its number and status, opening it on the board. */
 function TaskFact({ workItemId, onNavigate }: { workItemId: string; onNavigate: () => void }) {
   const { t } = useLingui();
-  const { workItems, nav } = useStores();
+  const { nav } = useStores();
   const statusLabel = useStatusLabel();
   const item = useWorkItems((state) => state.summaries?.find((entry) => entry.id === workItemId));
   if (!item) return null;
-  const open = () => { onNavigate(); void nav.navigate(() => { workItems.reveal(item.id); nav.openPage('tasks'); }); };
+  const open = () => { onNavigate(); void nav.navigate(() => nav.openTaskDetail(item.id), { history: 'push' }); };
   return <>
     <dt className="min-w-0 text-xs leading-5 text-fg-3">{t({ message: '任务', context: 'session-info-task' })}</dt>
     <dd className="flex min-h-5 min-w-0 items-center text-sm leading-5 text-fg">
@@ -362,18 +362,19 @@ export function SessionMemberRuns({ runs, onOpen, onInspect }: { runs: readonly 
 }
 
 /** The conversations this one's Agent called (docs/AGENT-CALLS.md §6): the sidebar leaves them out while this one is listed. */
-export function SessionCalls({ calls, onOpen }: { calls: readonly Session[]; onOpen: (id: string) => void }) {
+export function SessionCalls({ calls, callerId, onOpen }: { calls: readonly Session[]; callerId?: string; onOpen: (id: string) => void }) {
   const { t } = useLingui();
   const statusLabel = useCallStatusLabel();
   const teamMembers = useLists((state) => state.teamMembers);
   const [expanded, setExpanded] = useState(false);
-  if (calls.length === 0) return null;
+  if (!callerId && calls.length === 0) return null;
   const active = calls.filter(isActiveSession).length;
   const sorted = sortCalledSessions(calls);
   const shown = expanded ? sorted : sorted.slice(0, Math.max(active, 3));
   return (
-    <InfoSection title={t({ message: '调用', context: 'session-origin' })} summary={active > 0 ? t`${active} 进行中` : calls.length}>
+    <InfoSection title={t({ message: '调用', context: 'session-origin' })} summary={active > 0 ? t`${active} 进行中` : calls.length || undefined}>
       <ul>
+        {callerId && <li><ListRow data-closes-overlay onClick={() => onOpen(callerId)}>{t`查看调用方`}</ListRow></li>}
         {shown.map((call) => {
           const member = call.agentMemberId ? teamMembers.find((item) => item.id === call.agentMemberId) : undefined;
           const actorName = member?.name ?? backendLabel(sessionBackend(call));

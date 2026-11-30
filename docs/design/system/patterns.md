@@ -258,9 +258,9 @@
 
 ### 4.2 页面与地址
 
-- 页面盖在会话上，地址不含会话 ID；刷新后下层的会话由上次的选择恢复。会话是 `/c/<sessionId>`（`?mark=<markId>` 定位到一条收藏），项目主页是 `/p/<projectId>`。地址由 `state/page-url.ts` 的 `readPageAddress` / `pageAddressUrl` 读写，用 `replaceState` 同步，不为每次切换增加历史记录。
+- 打开调用、关联会话、任务详情或设置子页会留下一次访问。浏览器返回恢复来源页和阅读位置，前进可重新打开目标。点侧栏会话或已有标签替换当前访问。会话地址是 `/c/<sessionId>`，项目主页是 `/p/<projectId>`。直接打开链接按链接本身定位。[工作台导航与返回](../../WEB.md#web-工作台导航与返回)
 - 插件 ID 含点，服务端把带扩展名的路径当文件，所以 ID 放在查询参数里（`/plugins?id=…`）。
-- 页面经 `PageScaffold` 登记为一层，Back 与 Escape 都到 `onClose`（`lib/overlay-navigation.ts`）。
+- 菜单、确认框和抽屉优先处理 Back 与 Escape，一次关闭最上层。页面级返回由工作台导航处理；`PageScaffold` 只登记页面的 Escape 动作。
 
 ### 4.3 视图层级
 

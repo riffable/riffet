@@ -11,8 +11,10 @@ export interface MessageFocus {
   runId?: string;
   /** A highlight's words: the transcript scrolls to them rather than to the whole answer. */
   quote?: MarkQuote;
-  /** A row the transcript itself points at (a notice's launching call), by its timeline key rather than a message id. */
+  /** The key of a displayed row or timeline item, such as a reading anchor or the tool that launched a notice. */
   itemKey?: string;
+  /** Restored reading position relative to the top of the transcript viewport. */
+  offset?: number;
 }
 
 function hasNativeId(event: WorkbenchEvent, messageIds: readonly string[]): boolean {
@@ -26,8 +28,8 @@ function hasNativeId(event: WorkbenchEvent, messageIds: readonly string[]): bool
  * not contain it — it may be in an older page the reader has not loaded, which the transcript then
  * pages back through.
  */
-export function rowKeyForMessage(timeline: readonly TimelineItem[], focus: MessageFocus): string | undefined {
-  if (focus.itemKey) return timeline.some((item) => item.key === focus.itemKey) ? focus.itemKey : undefined;
+export function rowKeyForMessage(timeline: readonly TimelineItem[], focus: MessageFocus, hasRow: (key: string) => boolean): string | undefined {
+  if (focus.itemKey) return hasRow(focus.itemKey) || timeline.some((item) => item.key === focus.itemKey) ? focus.itemKey : undefined;
   if (focus.runId) {
     const key = `user:${focus.runId}`;
     if (timeline.some((item) => item.key === key)) return key;

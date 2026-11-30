@@ -1219,7 +1219,7 @@ export const api = {
   deleteMarks: (ids: string[], { keepalive = false }: { keepalive?: boolean } = {}) => ids.length === 1
     ? request<void>(`${API.marks}/${encodeURIComponent(ids[0]!)}`, { method: 'DELETE', keepalive })
     : request<void>(`${API.marks}/delete`, { ...json('POST', { ids }), keepalive }),
-  locateMark: (id: string) => request<MarkLocation>(`${API.marks}/${encodeURIComponent(id)}/locate`),
+  locateMark: (id: string, signal?: AbortSignal) => request<MarkLocation>(`${API.marks}/${encodeURIComponent(id)}/locate`, { signal }),
   markPrompt: (id: string) => request<MarkPrompt>(`${API.marks}/${encodeURIComponent(id)}/prompt`),
   statsDashboard: (query: string, signal?: AbortSignal) => request<StatsDashboard>(`${API.stats}/dashboard?${query}`, { signal }),
   statsSeries: (query: string, metric: StatsSeriesMetric, granularity: StatsGranularity, split: StatsSplit, signal?: AbortSignal) => {

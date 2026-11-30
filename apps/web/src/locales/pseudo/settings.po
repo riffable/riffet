@@ -5297,6 +5297,10 @@ msgid "提供商"
 msgstr ""
 
 #: src/app/settings/BackendProfilesSection.tsx
+msgid "提供商不可用"
+msgstr ""
+
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "提供此类型的插件不可用"
 msgstr ""
 
@@ -5913,10 +5917,6 @@ msgstr ""
 msgid "无法保存默认提供商"
 msgstr ""
 
-#: src/app/settings/SettingsPage.tsx
-msgid "无法切换设置分区"
-msgstr ""
-
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法删除"
 msgstr ""
@@ -6091,10 +6091,6 @@ msgstr ""
 
 #: src/app/settings/ProfileSection.tsx
 msgid "无法读取这张图片"
-msgstr ""
-
-#: src/app/settings/SettingsPage.tsx
-msgid "无法返回设置分区"
 msgstr ""
 
 #: src/app/design/components/FeedbackChapter.tsx
@@ -6551,6 +6547,10 @@ msgstr ""
 #: src/app/settings/settingsSections.ts
 #: src/app/settings/TitleRulesSection.tsx
 msgid "机器人"
+msgstr ""
+
+#: src/app/settings/ChannelsSection.tsx
+msgid "机器人不可用"
 msgstr ""
 
 #: src/app/design/android/PlatformChapter.tsx
@@ -9470,6 +9470,8 @@ msgstr ""
 
 #: src/app/design/android/PagesChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/ChannelsSection.tsx
 #: src/app/settings/SettingsPage.tsx
 #: src/app/settings/SettingsSidebar.tsx
 msgid "返回"

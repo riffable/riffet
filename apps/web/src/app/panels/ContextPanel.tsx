@@ -68,7 +68,7 @@ export function ContextPanel({ project, sessionId, previewTarget, tab, onTabChan
       </div>
       {views.length === 0 && (
         <EmptyState className="flex-1" icon={<IconPanelRight />} title={t`没有显示的视图`}>
-          <Button size="sm" variant="secondary" onClick={() => { void nav.navigate(() => { nav.openSettings('views'); ui.setMobileSidebar(false); }, { keepUnderlying: true }); }}><Trans>视图设置</Trans></Button>
+          <Button size="sm" variant="secondary" onClick={() => { void nav.navigate(() => { nav.openSettings('views'); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); }}><Trans>视图设置</Trans></Button>
         </EmptyState>
       )}
       {views.map((view) => {

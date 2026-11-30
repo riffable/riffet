@@ -22,6 +22,7 @@ import { compareText, formatNumber } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
 import { formatTokens } from '@/lib/stats-format';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
+import { usePageVisit } from '../PageScaffold';
 import { SettingsGroup, SettingsLinkRow } from '../settings/SettingsLayout';
 import {
   QuotaDetails,
@@ -31,7 +32,8 @@ import {
   summarizeUsage,
   useProviderUsage,
 } from '../settings/ProviderUsage';
-import { useCatalog, useNav, useSettings } from '../state/stores';
+import type { PluginSubpage } from '../state/navStore';
+import { useCatalog, useNav, useSettings, useStores } from '../state/stores';
 
 export interface NormalizedPluginModelSource {
   id: string;
@@ -81,18 +83,6 @@ export function hasFallbackConnectionSettings(plugin: PluginDescriptor | undefin
   if (!sources.length) return false;
   return sources.some((source) => source.role === 'adapter' || Boolean(source.overridable?.length));
 }
-
-export type ModelSourceSubpage =
-  | { kind: 'all-providers' }
-  | {
-    kind: 'models';
-    backendId: NativeBackendId;
-    profileId: string;
-    providerName: string;
-    enabledModels: string[] | null;
-    hasUsage: boolean;
-    from?: 'all-providers';
-  };
 
 interface LinkedProvider {
   backendId: NativeBackendId;
@@ -250,24 +240,26 @@ function ProviderQuotaRow({ item, plugin, expanded, disabled, onToggle, onOpenMo
   );
 }
 
-function ProviderModelsSubpage({ subpage, pluginEnabled, onBack }: {
-  subpage: Extract<ModelSourceSubpage, { kind: 'models' }>;
+function ProviderModelsSubpage({ provider, pluginEnabled, onBack }: {
+  provider: LinkedProvider;
   pluginEnabled: boolean;
   onBack: () => void;
 }) {
   const { t } = useLingui();
+  const { nav } = useStores();
+  const { backendId, profile, source } = provider;
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
+  const query = usePageVisit('plugins').state.pluginModelQuery ?? '';
   const [tick, setTick] = useState(0);
-  const { usage } = useProviderUsage(subpage.backendId, subpage.profileId, { enabled: pluginEnabled && subpage.hasUsage });
+  const { usage } = useProviderUsage(backendId, profile.id, { enabled: pluginEnabled && source.usage });
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    void api.backendCatalog(subpage.backendId, subpage.profileId, undefined, controller.signal, true)
+    void api.backendCatalog(backendId, profile.id, undefined, controller.signal, true)
       .then((entry) => {
         if (controller.signal.aborted) return;
         setModels(entry.available ? entry.models : []);
@@ -280,11 +272,11 @@ function ProviderModelsSubpage({ subpage, pluginEnabled, onBack }: {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [subpage.backendId, subpage.profileId, tick]);
+  }, [backendId, profile.id, tick]);
 
   const enabledSet = useMemo(
-    () => subpage.enabledModels ? new Set(subpage.enabledModels) : undefined,
-    [subpage.enabledModels],
+    () => profile.enabledModels ? new Set(profile.enabledModels) : undefined,
+    [profile.enabledModels],
   );
   const needle = query.trim().toLocaleLowerCase();
   const visible = useMemo(
@@ -299,7 +291,7 @@ function ProviderModelsSubpage({ subpage, pluginEnabled, onBack }: {
           <IconArrowLeft />
         </Button>
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <h3 className="truncate text-sm font-medium text-fg">{subpage.providerName}</h3>
+          <h3 className="truncate text-sm font-medium text-fg">{profile.name}</h3>
           {!loading && models.length > 0 && <span className="shrink-0 text-xs tabular-nums text-fg-3"><Trans>{formatNumber(models.length)} 个模型</Trans></span>}
         </div>
         <Tip label={t`重新读取`}>
@@ -310,7 +302,7 @@ function ProviderModelsSubpage({ subpage, pluginEnabled, onBack }: {
       </div>
 
       {models.length > PLUGIN_PAGE_BUDGET.filterThreshold && (
-        <SearchField value={query} onChange={setQuery} placeholder={t`筛选模型`} aria-label={t`筛选模型`} />
+        <SearchField value={query} onChange={(pluginModelQuery) => nav.updateVisit({ pluginModelQuery })} placeholder={t`筛选模型`} aria-label={t`筛选模型`} />
       )}
 
       {error && (
@@ -374,15 +366,17 @@ function ProviderModelsSubpage({ subpage, pluginEnabled, onBack }: {
  * lists every provider on this server using the plugin's model sources, with expandable quota meters,
  * a Models subpage, and direct jumps to edit or add a provider in Settings.
  */
-export function PluginModelSourceProviders({ plugin, subpage, disabled, onSubpageChange, onEditProvider, onAddProvider }: {
+export function PluginModelSourceProviders({ plugin, subpage, disabled, onOpenSubpage, onBack, onEditProvider, onAddProvider }: {
   plugin: PluginDescriptor;
-  subpage?: ModelSourceSubpage;
+  subpage?: PluginSubpage;
   disabled?: boolean;
-  onSubpageChange: (next: ModelSourceSubpage | undefined) => void;
+  onOpenSubpage: (next: PluginSubpage) => void;
+  onBack: () => void;
   onEditProvider: (backendId: NativeBackendId, profileId: string) => void;
   onAddProvider: (modelSource: string, backendId?: NativeBackendId) => void;
 }) {
   const { t, i18n } = useLingui();
+  const { nav } = useStores();
   const backends = useCatalog((state) => state.backends);
   const nativeDefaults = useSettings((state) => state.nativeBackendDefaults);
   const settingsOpen = useNav((state) => state.settingsOpen);
@@ -397,7 +391,7 @@ export function PluginModelSourceProviders({ plugin, subpage, disabled, onSubpag
   const [loadError, setLoadError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const [filterQuery, setFilterQuery] = useState('');
+  const filterQuery = usePageVisit('plugins').state.pluginProviderQuery ?? '';
   const autoExpandedFor = useRef('');
   const wasSettingsOpen = useRef(settingsOpen);
 
@@ -483,27 +477,21 @@ export function PluginModelSourceProviders({ plugin, subpage, disabled, onSubpag
   const pluginName = localizedText(plugin.title, [i18n.locale]) ?? plugin.name;
 
   const openModels = useCallback((item: LinkedProvider, from?: 'all-providers') => {
-    onSubpageChange({
+    onOpenSubpage({
       kind: 'models',
       backendId: item.backendId,
       profileId: item.profile.id,
-      providerName: item.profile.name,
-      enabledModels: item.profile.enabledModels ?? null,
-      hasUsage: item.source.usage,
       ...(from ? { from } : {}),
     });
-  }, [onSubpageChange]);
+  }, [onOpenSubpage]);
 
   if (!sources.length) return null;
 
   if (subpage?.kind === 'models') {
-    return (
-      <ProviderModelsSubpage
-        subpage={subpage}
-        pluginEnabled={plugin.enabled}
-        onBack={() => onSubpageChange(subpage.from === 'all-providers' ? { kind: 'all-providers' } : undefined)}
-      />
-    );
+    const provider = providers.find((item) => item.backendId === subpage.backendId && item.profile.id === subpage.profileId);
+    if (provider) return <ProviderModelsSubpage key={rowKey(provider)} provider={provider} pluginEnabled={plugin.enabled} onBack={onBack} />;
+    if (loading) return <SettingsGroup loading><div /></SettingsGroup>;
+    return <EmptyState title={loadError || t`提供商不可用`}><Button size="sm" variant="secondary" onClick={onBack}><Trans>返回</Trans></Button></EmptyState>;
   }
 
   if (subpage?.kind === 'all-providers') {
@@ -516,7 +504,7 @@ export function PluginModelSourceProviders({ plugin, subpage, disabled, onSubpag
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex items-center gap-2">
-          <Button type="button" size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={() => { setFilterQuery(''); onSubpageChange(undefined); }}>
+          <Button type="button" size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={onBack}>
             <IconArrowLeft />
           </Button>
           <h3 className="text-sm font-medium text-fg"><Trans context="plugin-providers-section">提供商</Trans></h3>
@@ -525,7 +513,7 @@ export function PluginModelSourceProviders({ plugin, subpage, disabled, onSubpag
           )}
         </div>
         {providers.length > PLUGIN_PAGE_BUDGET.filterThreshold && (
-          <SearchField value={filterQuery} onChange={setFilterQuery} placeholder={t`筛选提供商`} aria-label={t`筛选提供商`} />
+          <SearchField value={filterQuery} onChange={(pluginProviderQuery) => nav.updateVisit({ pluginProviderQuery })} placeholder={t`筛选提供商`} aria-label={t`筛选提供商`} />
         )}
         {loadError ? (
           <SettingsGroup>
@@ -611,7 +599,7 @@ export function PluginModelSourceProviders({ plugin, subpage, disabled, onSubpag
           {overflow && (
             <SettingsLinkRow
               title={t`全部 ${formatNumber(providers.length)} 个`}
-              onClick={() => onSubpageChange({ kind: 'all-providers' })}
+              onClick={() => onOpenSubpage({ kind: 'all-providers' })}
             />
           )}
         </>

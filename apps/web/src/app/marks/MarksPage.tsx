@@ -27,7 +27,7 @@ import { confirmDialog } from '@/lib/dialogs';
 import { copyWithToast } from '@/lib/files';
 import { dismissToast, toast, useToasts, type ToastAction } from '@/lib/toast';
 import { cn, errorMessage, formatDateTime, newId, readSession, timeAgo, writeSession } from '@/lib/utils';
-import { PageScaffold } from '../PageScaffold';
+import { PageScaffold, usePageVisit } from '../PageScaffold';
 import { markSwatch } from '../session/marks';
 import { WAIT_GRACE_MS, useLingering } from '../session/sessionLayout';
 import { useMarks, useStores } from '../state/stores';
@@ -41,6 +41,7 @@ import {
   markPreviewText,
   type MarkTab,
   type MarkViewMode,
+  type MarksViewState,
 } from './marksHelpers';
 
 const PAGE = 30;
@@ -54,17 +55,8 @@ const VIEW_KEY = 'riffet.marks.view';
 const TABS: readonly MarkTab[] = ['all', 'message', 'span', 'image', 'file', 'orphaned'];
 const VIEW_MODES: readonly MarkViewMode[] = ['grid', 'list'];
 
-interface View {
-  text: string;
-  projectId: string;
-  backendId: NativeBackendId | '';
-  tab: MarkTab;
-  viewMode: MarkViewMode;
-  scrollTop: number;
-}
-
-function readView(): View {
-  const value = readSession(VIEW_KEY) as Partial<View> | null | undefined;
+function readView(): MarksViewState {
+  const value = readSession(VIEW_KEY) as Partial<MarksViewState> | null | undefined;
   return {
     text: typeof value?.text === 'string' ? value.text : '',
     projectId: typeof value?.projectId === 'string' ? value.projectId : '',
@@ -386,9 +378,10 @@ export function MarksPage({
 }) {
   const { t } = useLingui();
   const labelOf = useBackendLabel();
-  const { marks: store } = useStores();
+  const { marks: store, nav } = useStores();
+  const visit = usePageVisit('marks');
   const revision = useMarks((state) => state.revision);
-  const [saved] = useState(readView);
+  const [saved] = useState(() => visit.state.marks ?? readView());
   const [text, setText] = useState(saved.text);
   const [q, setQ] = useState(() => saved.text.trim());
   const [projectId, setProjectId] = useState(() =>
@@ -404,7 +397,7 @@ export function MarksPage({
   const [loadingMore, setLoadingMore] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
-  const [activeId, setActiveId] = useState<string>();
+  const [activeId, setActiveId] = useState(saved.activeId);
   const [shareMark, setShareMark] = useState<Mark>();
   const [locating, setLocating] = useState(false);
   const [facets, setFacets] = useState<MarkFacets>();
@@ -417,6 +410,9 @@ export function MarksPage({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const view = useRef(saved);
   const restore = useRef(saved.scrollTop);
+  useLayoutEffect(() => nav.captureVisit(() => {
+    if (nav.getVisit().id === visit.id) return { marks: { ...view.current, activeId, loadedCount: loadedRef.current?.marks.length } };
+  }), [nav, visit.id, activeId]);
 
   useEffect(() => {
     view.current = { ...view.current, text, projectId, backendId, tab, viewMode };
@@ -448,7 +444,8 @@ export function MarksPage({
   useEffect(() => {
     const controller = new AbortController();
     const same = held.current?.key === key;
-    const limit = same ? Math.min(MAX_PAGE, Math.max(PAGE, loadedRef.current?.marks.length ?? 0)) : PAGE;
+    const priorCount = same ? loadedRef.current?.marks.length : restore.current ? saved.loadedCount : 0;
+    const limit = Math.min(MAX_PAGE, Math.max(PAGE, priorCount ?? 0));
     const etag = same && held.current?.limit === limit ? held.current.etag : undefined;
     void api.marks({ ...query, limit }, etag, controller.signal).then((result) => {
       if (controller.signal.aborted || result.unchanged) return;
@@ -662,9 +659,10 @@ export function MarksPage({
   }, [shareMark, projectName, t]);
 
   useLayoutEffect(() => {
-    if (!current || !restore.current) return;
-    scrollRef.current?.scrollTo({ top: restore.current });
-    restore.current = 0;
+    const scroller = scrollRef.current;
+    if (!current || !restore.current || !scroller) return;
+    scroller.scrollTo({ top: restore.current });
+    if (!current.nextCursor || scroller.scrollTop >= restore.current - 1) restore.current = 0;
   }, [current]);
 
   const liveProjects = useMemo(
@@ -763,7 +761,7 @@ export function MarksPage({
       aside={<MarksAside {...navProps} />}
       scrollRef={scrollRef}
       onScroll={(event) => { view.current = { ...view.current, scrollTop: event.currentTarget.scrollTop }; }}
-      scrollerProps={{ 'aria-busy': stale && !error }}
+      scrollerProps={{ 'aria-busy': stale && !error, onWheel: () => { restore.current = 0; }, onTouchStart: () => { restore.current = 0; } }}
       sidebarCollapsed={sidebarCollapsed}
       onClose={onClose}
       onOpenSidebar={onOpenSidebar}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { WORK_ITEM_LIMITS, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type NativeBackendCatalogEntry, type WorkItem, type WorkItemCommand, type WorkItemEvent, type WorkItemQuestion, type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
@@ -12,12 +12,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { Notice } from '@/components/ui/notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
-import { IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconEllipsis, IconEye, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
+import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconEllipsis, IconEye, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
 import { api } from '@/lib/api';
 import { agentMarkStyle, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
-import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { useStores } from '../state/stores';
@@ -32,7 +31,7 @@ import { AssigneeMark, currentVerification, LiveMark, SectionHeading, StatusIcon
  * One item, in a panel floating over the board (surfaces §3.1, 悬浮): inset 16, `shadow-peek`, so the
  * board underneath keeps its layout. Full screen on a phone. Escape closes it before the page.
  */
-export function WorkItemPanel({ view, views, projects, backends, starting, onStart, onOpenSession, onOpenItem, onNewChild, onClose }: {
+export function WorkItemPanel({ view, views, projects, backends, starting, onStart, onOpenSession, onOpenItem, onNewChild, onClose, scrollRef }: {
   view: WorkItemView;
   views: WorkItemView[];
   projects: ProjectRecord[];
@@ -43,13 +42,13 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
   onOpenItem: (id: string) => void;
   onNewChild?: (parent: WorkItem) => void;
   onClose: () => void;
+  scrollRef: Ref<HTMLDivElement>;
 }) {
   const { t } = useLingui();
   const { workItems } = useStores();
   const statusLabel = useStatusLabel();
   const liveLabel = useLiveLabel();
   const assigneeLabel = useAssigneeLabel();
-  const overlay = useOverlayState({ open: true, onOpenChange: (next) => { if (!next) onClose(); } });
   const { item, sessions, title, live, latestFailed, watchDue } = view;
   const update = (patch: Parameters<typeof workItems.update>[1]) => void workItems.update(item.id, patch);
   const children = views.filter((entry) => entry.item.parentId === item.id);
@@ -93,7 +92,6 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
   const closed = item.status === 'done' || item.status === 'cancelled';
 
   return (
-    <OverlayScopeContext.Provider value={overlay.scope}>
       <aside
         ref={panel}
         tabIndex={-1}
@@ -114,11 +112,11 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
                 <DropdownMenuItem variant="danger" onSelect={() => void remove()}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Tip label={t`关闭`} kbd="Esc"><Button size="icon-xs" variant="quiet" aria-label={t`关闭`} onClick={onClose}><IconX /></Button></Tip>
+            <Tip label={t`返回`} kbd="Esc"><Button size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={onClose}><IconArrowLeft /></Button></Tip>
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-4">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-4">
           <EditableTitle key={`title:${item.id}:${title}`} value={title} onSave={(next) => update({ title: next })} />
 
           <dl className="mb-4 grid grid-cols-[64px_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 text-sm">
@@ -256,7 +254,6 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
           <Activity item={item} views={views} />
         </div>
       </aside>
-    </OverlayScopeContext.Provider>
   );
 }
 

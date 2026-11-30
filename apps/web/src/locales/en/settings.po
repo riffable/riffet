@@ -5297,6 +5297,10 @@ msgid "提供商"
 msgstr "Provider"
 
 #: src/app/settings/BackendProfilesSection.tsx
+msgid "提供商不可用"
+msgstr "Provider unavailable"
+
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "提供此类型的插件不可用"
 msgstr "The plugin for this type is unavailable"
 
@@ -5913,10 +5917,6 @@ msgstr "Couldn't save the notification setting"
 msgid "无法保存默认提供商"
 msgstr "Couldn't save the default provider"
 
-#: src/app/settings/SettingsPage.tsx
-msgid "无法切换设置分区"
-msgstr "Couldn't switch settings sections"
-
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法删除"
 msgstr "Couldn't delete"
@@ -6092,10 +6092,6 @@ msgstr "Could not load auxiliary model details"
 #: src/app/settings/ProfileSection.tsx
 msgid "无法读取这张图片"
 msgstr "Couldn't read this image"
-
-#: src/app/settings/SettingsPage.tsx
-msgid "无法返回设置分区"
-msgstr "Couldn't return to settings sections"
 
 #: src/app/design/components/FeedbackChapter.tsx
 msgid "无法连接到服务器"
@@ -6552,6 +6548,10 @@ msgstr "Terminology"
 #: src/app/settings/TitleRulesSection.tsx
 msgid "机器人"
 msgstr "Bots"
+
+#: src/app/settings/ChannelsSection.tsx
+msgid "机器人不可用"
+msgstr "Bot unavailable"
 
 #: src/app/design/android/PlatformChapter.tsx
 msgid "权限、文件选择与分享"
@@ -9470,6 +9470,8 @@ msgstr "{1} runs in {0} days · {2} tokens"
 
 #: src/app/design/android/PagesChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/ChannelsSection.tsx
 #: src/app/settings/SettingsPage.tsx
 #: src/app/settings/SettingsSidebar.tsx
 msgid "返回"

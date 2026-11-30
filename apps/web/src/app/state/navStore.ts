@@ -1,14 +1,17 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import type { Session } from '@contracts';
+import { WEB_NAVIGATION_BUDGET, type AgentMember, type NativeBackendId, type Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
+import { backToPreviousPage, commitPageUrl, currentPageEntry, installHistory, isPageHistoryRestoring, type PageHistoryEntry } from '@/lib/overlay-navigation';
 import { toast } from '@/lib/toast';
-import { errorMessage, isRecord, readStored, writeStored } from '@/lib/utils';
+import { errorMessage, isRecord, newId, readStored, writeStored } from '@/lib/utils';
 import type { StatsUiState } from '@/lib/stats-query';
 import type { MessageFocus } from '../session/focus-message';
 import { createStore } from '@/lib/store';
 import { DEFAULT_SETTINGS_SECTION, resolveSettingsSection, type SettingsSection } from '../settings/settingsSections';
-import { readPageAddress, type DesignPlatform, type PageAddress } from './page-url';
+import { pageAddressUrl, readPageAddress, type DesignPlatform, type PageAddress, type PluginSubpage, type SettingsDetail } from './page-url';
+
+export type { PluginSubpage, SettingsDetail } from './page-url';
 
 export const STORAGE_KEYS = {
   project: 'riffet.selectedProjectId',
@@ -28,7 +31,50 @@ export const STORAGE_KEYS = {
 /** 介绍, the plugin's own page (its settings), and 管理 with 诊断. */
 export type PluginDetailTab = 'overview' | 'page' | 'management';
 
+type ConversationRoute =
+  | { kind: 'home' }
+  | { kind: 'project'; projectId: string }
+  | { kind: 'member'; memberId: string }
+  | { kind: 'session'; sessionId: string; markId?: string };
+
+type PageRoute =
+  | { kind: 'inbox' | 'automations' | 'extensions' | 'marks' }
+  | { kind: 'council'; discussionId: string | null }
+  | { kind: 'tasks'; taskId?: string }
+  | { kind: 'stats'; filters: StatsUiState }
+  | { kind: 'design'; platform: DesignPlatform; chapter: string }
+  | { kind: 'view'; viewId: string }
+  | { kind: 'plugins'; pluginId: string; viewId: string; tab?: PluginDetailTab; subpage?: PluginSubpage }
+  | { kind: 'attempts'; groupId: string };
+
+export type WorkbenchRoute = ConversationRoute | PageRoute
+  | { kind: 'settings'; section: SettingsSection; mobileDetail: boolean; detail?: SettingsDetail; background?: { id: string; route: ConversationRoute | PageRoute } };
+
+export interface VisitState {
+  marks?: import('../marks/marksHelpers').MarksViewState;
+  workspace?: { paneId: string; tabId?: string };
+  transcript?: { sessionId: string; messageId?: string; offset?: number; following: boolean };
+  search?: { query: string; mode: 'title' | 'content'; scope?: string; serverFilter?: string; selectedKey?: string };
+  inbox?: { query: string; filter: 'unread' | 'all'; scrollTop?: number };
+  taskBoard?: { query: string; projectId: string; filters: string[]; view: 'board' | 'list'; scrollTop: number; panelScrollTop?: number; doneExpanded: boolean };
+  settingsQuery?: string;
+  settingsProviderBackend?: NativeBackendId;
+  pluginsQuery?: string;
+  pluginsScope?: string;
+  pluginProviderQuery?: string;
+  pluginModelQuery?: string;
+  sessionView?: { sessionId: string; view: SessionView };
+  focusMessage?: { sessionId: string; focus: Omit<MessageFocus, 'quote'> };
+}
+
+export interface NavigationVisit {
+  id: string;
+  route: WorkbenchRoute;
+  state: VisitState;
+}
+
 export interface NavState {
+  visit: NavigationVisit;
   projectId: string;
   /** Standing team member currently open (`''` when viewing regular projects/sessions). */
   memberId: string;
@@ -42,6 +88,7 @@ export interface NavState {
   inboxOpen: boolean;
   /** 任务 (docs/TASK-BOARD.md). */
   tasksOpen: boolean;
+  taskId?: string;
   /** 自动化. */
   automationsOpen: boolean;
   /** 多模型讨论. */
@@ -64,6 +111,7 @@ export interface NavState {
   settingsSection: SettingsSection;
   /** On phones, whether the section detail is open instead of the root category list. */
   settingsMobileDetail: boolean;
+  settingsDetail?: SettingsDetail;
   /** Incremented on fresh entries or discarded drafts to remount stateful forms cleanly. */
   settingsVisit: number;
   pluginsOpen: boolean;
@@ -72,6 +120,7 @@ export interface NavState {
   /** The `main` plugin view showing as a top-level page; empty when none is. */
   mainViewId: string;
   pluginDetailTab?: PluginDetailTab;
+  pluginSubpage?: PluginSubpage;
   /** Each explicit opening re-applies its destination, even when the same deep link is repeated. */
   pluginOpenRevision?: number;
   /** The parallel-attempt group whose comparison page is showing; empty when none is. */
@@ -94,7 +143,34 @@ export type SessionView = string;
 /** The conversation or project an address names (`page-url.ts`), and a 收藏 to locate in it. */
 type DeepLink = { sessionId?: string; projectId?: string; markId?: string };
 type Selection = { projectId: string; sessionId: string };
+type SelectionLists = { projects: ProjectRecord[]; sessions: Session[]; teamMembers?: AgentMember[] };
 type CouncilReadingPosition = { top: number; following: boolean };
+type NavUpdate = Partial<NavState> | ((current: NavState) => Partial<NavState>);
+type BeforeLeave = { confirm: () => Promise<boolean>; shouldBlock: () => boolean };
+
+const VISITS_KEY = 'riffet.navigation-visits.v1';
+let visitsReset = 0;
+
+export function clearNavigationVisits(): void {
+  visitsReset += 1;
+  try { sessionStorage.removeItem(VISITS_KEY); } catch { /* Storage can be disabled. */ }
+}
+
+function readNavigationVisits(): { scope: string; visits: Map<string, VisitState> } {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(VISITS_KEY) ?? '{}');
+    if (typeof saved.scope === 'string') return { scope: saved.scope, visits: new Map(Object.entries(saved.visits ?? {})) };
+  } catch { /* Start with an empty cache. */ }
+  return { scope: newId(), visits: new Map() };
+}
+
+function selectionOfSession(session: Session, lists: SelectionLists | undefined): Selection & { memberId: string } {
+  const project = lists?.projects.find((item) => item.id === session.projectId);
+  const memberId = session.agentMemberId ?? project?.agentMemberId
+    ?? lists?.teamMembers?.find((item) => !item.archivedAt && item.scope.kind !== 'project' && item.projectId === session.projectId)?.id
+    ?? '';
+  return { projectId: session.projectId, sessionId: session.id, memberId };
+}
 
 function readProjectVisits(): Record<string, number> {
   try {
@@ -103,131 +179,457 @@ function readProjectVisits(): Record<string, number> {
   } catch { return {}; }
 }
 
-/**
- * A link as the page opened at it: the link, the selection the last visit stored (its fallback when
- * the link names nothing live), and where the page opened, so the first bootstrap can tell whether
- * the reader has since moved.
- */
-export interface StartingLink { link: DeepLink; stored: Selection; opened: Selection }
+/** The startup link and the selection before bootstrap. */
+export interface StartingLink { link: DeepLink; stored: Selection }
 
 function deepLink({ sessionId, projectId, markId }: PageAddress): DeepLink | undefined {
   return sessionId || projectId ? { ...(sessionId ? { sessionId } : {}), ...(projectId ? { projectId } : {}), ...(markId ? { markId } : {}) } : undefined;
 }
 
-/**
- * Where the page opens: a link's conversation (it carries its own project)
- * or project, judged against [lists] when there are any; else the selection the last visit stored.
- * A link the lists do not hold is kept as given, for the bootstrap to check against the server's lists.
- */
-function startingSelection(link: DeepLink | undefined, lists: { projects: ProjectRecord[]; sessions: Session[] } | undefined, stored: Selection): Selection {
-  if (!link?.sessionId && !link?.projectId) return stored;
-  const session = link.sessionId ? lists?.sessions.find((item) => item.id === link.sessionId && !item.archivedAt) : undefined;
-  const project = lists?.projects.find((item) => item.id === (session?.projectId ?? link.projectId) && !item.archivedAt);
-  if (project) return { projectId: project.id, sessionId: session?.id ?? '' };
-  return { projectId: link.projectId ?? stored.projectId, sessionId: link.sessionId ?? '' };
+/** Closes every page that covers the conversation, for a destination that is a conversation or project. */
+export const NO_PAGE = {
+  statsOpen: false, inboxOpen: false, tasksOpen: false, automationsOpen: false, councilOpen: false,
+  marksOpen: false, designOpen: false, extensionsOpen: false, settingsOpen: false, pluginsOpen: false,
+  mainViewId: '', attemptsGroupId: '', taskId: undefined, settingsDetail: undefined, pluginSubpage: undefined,
+} as const satisfies Partial<NavState>;
+
+interface WorkbenchLocation {
+  route: WorkbenchRoute;
+  /** Conversation underneath a workbench page. The shareable URL names the foreground page. */
+  conversation: ConversationRoute;
+  /** Keeps a session's project available while its server is offline or still loading. */
+  projectId: string;
 }
 
-/** Closes every page that covers the conversation, for a destination that is a conversation or project. */
-export const NO_PAGE = { statsOpen: false, inboxOpen: false, tasksOpen: false, automationsOpen: false, councilOpen: false, marksOpen: false, designOpen: false, settingsOpen: false, pluginsOpen: false, mainViewId: '', attemptsGroupId: '' } as const satisfies Partial<NavState>;
+function conversationOf(state: NavState, previous = state.visit.route): ConversationRoute {
+  if (state.sessionId) {
+    if (previous.kind === 'session' && previous.sessionId === state.sessionId) return previous;
+    return { kind: 'session', sessionId: state.sessionId };
+  }
+  if (state.memberId) return { kind: 'member', memberId: state.memberId };
+  return state.projectId ? { kind: 'project', projectId: state.projectId } : { kind: 'home' };
+}
+
+function pageOf(state: NavState): PageRoute | undefined {
+  if (state.mainViewId) return { kind: 'view', viewId: state.mainViewId };
+  if (state.pluginsOpen) return { kind: 'plugins', pluginId: state.pluginId, viewId: state.pluginViewId, tab: state.pluginDetailTab, subpage: state.pluginSubpage };
+  if (state.extensionsOpen) return { kind: 'extensions' };
+  if (state.statsOpen) return { kind: 'stats', filters: state.statsState };
+  if (state.marksOpen) return { kind: 'marks' };
+  if (state.designOpen) return { kind: 'design', platform: state.designPlatform, chapter: state.designChapter };
+  if (state.attemptsGroupId) return { kind: 'attempts', groupId: state.attemptsGroupId };
+  if (state.inboxOpen) return { kind: 'inbox' };
+  if (state.tasksOpen) return { kind: 'tasks', taskId: state.taskId };
+  if (state.automationsOpen) return { kind: 'automations' };
+  if (state.councilOpen) return { kind: 'council', discussionId: state.councilDiscussionId };
+}
+
+function routeFlags(route: WorkbenchRoute): Partial<NavState> {
+  switch (route.kind) {
+    case 'tasks': return { tasksOpen: true, taskId: route.taskId };
+    case 'stats': return { statsOpen: true, statsState: route.filters };
+    case 'design': return { designOpen: true, designPlatform: route.platform, designChapter: route.chapter };
+    case 'settings': return {
+      ...(route.background ? routeFlags(route.background.route) : {}),
+      settingsOpen: true, settingsSection: route.section, settingsMobileDetail: route.mobileDetail, settingsDetail: route.detail,
+    };
+    case 'plugins': return { pluginsOpen: true, pluginId: route.pluginId, pluginViewId: route.viewId, pluginDetailTab: route.tab, pluginSubpage: route.subpage };
+    case 'view': return { mainViewId: route.viewId };
+    case 'attempts': return { attemptsGroupId: route.groupId };
+    case 'council': return { councilOpen: true, councilDiscussionId: route.discussionId };
+    case 'extensions': return { extensionsOpen: true, extensionsMounted: true };
+    case 'inbox': return { inboxOpen: true };
+    case 'automations': return { automationsOpen: true };
+    case 'marks': return { marksOpen: true };
+    default: return {};
+  }
+}
+
+function locationOf(state: NavState, current: WorkbenchLocation): WorkbenchLocation {
+  const conversation = conversationOf(state, current.conversation);
+  const page = pageOf(state);
+  const underlying = page ?? conversation;
+  const previous = state.visit;
+  const backgroundId = previous.route.kind === 'settings' ? previous.route.background?.id : previous.id;
+  const route: WorkbenchRoute = state.settingsOpen ? {
+    kind: 'settings',
+    section: state.settingsSection,
+    detail: state.settingsDetail,
+    mobileDetail: state.settingsMobileDetail,
+    ...(backgroundId ? { background: { id: backgroundId, route: underlying } } : {}),
+  } : underlying;
+  return { route, conversation, projectId: state.projectId };
+}
+
+function addressOf(route: WorkbenchRoute, stats: StatsUiState): PageAddress {
+  switch (route.kind) {
+    case 'home': return { stats };
+    case 'project': return { projectId: route.projectId, stats };
+    case 'member': return { memberId: route.memberId, stats };
+    case 'session': return { sessionId: route.sessionId, markId: route.markId, stats };
+    case 'view': return { page: 'view', mainViewId: route.viewId, stats };
+    case 'attempts': return { page: 'attempts', attemptsGroupId: route.groupId, stats };
+    case 'tasks': return { page: 'tasks', taskId: route.taskId, stats };
+    case 'plugins': return { page: 'plugins', pluginId: route.pluginId, pluginSubpage: route.subpage, stats };
+    case 'settings': return { page: 'settings', settingsSection: route.section, settingsDetail: route.detail, stats };
+    case 'design': return { page: 'design', designPlatform: route.platform, designChapter: route.chapter, stats };
+    case 'stats': return { page: 'stats', stats: route.filters };
+    default: return { page: route.kind, stats };
+  }
+}
+
+function locationFromHistory(entry: PageHistoryEntry | undefined, scope: string): WorkbenchLocation | undefined {
+  const payload = entry?.payload;
+  if (!isRecord(payload) || payload.scope !== scope || !isRecord(payload.route) || !isRecord(payload.conversation)) return undefined;
+  return payload as unknown as WorkbenchLocation;
+}
+
+function locationFromAddress(address: PageAddress, state: NavState, resumeSelection = false): WorkbenchLocation {
+  const selected = conversationOf(state);
+  const conversation: ConversationRoute = address.sessionId
+    ? { kind: 'session', sessionId: address.sessionId, markId: address.markId }
+    : address.memberId ? { kind: 'member', memberId: address.memberId }
+      : address.projectId ? { kind: 'project', projectId: address.projectId }
+        : address.page || resumeSelection ? selected : { kind: 'home' };
+  const projectId = address.projectId ?? (
+    address.memberId || (address.sessionId && address.sessionId !== state.sessionId) ? '' : state.projectId
+  );
+  let route: WorkbenchRoute = conversation;
+  switch (address.page) {
+    case 'inbox':
+    case 'automations':
+    case 'marks':
+    case 'extensions':
+      route = { kind: address.page };
+      break;
+    case 'tasks': route = { kind: 'tasks', taskId: address.taskId }; break;
+    case 'attempts': if (address.attemptsGroupId) route = { kind: 'attempts', groupId: address.attemptsGroupId }; break;
+    case 'council': route = { kind: 'council', discussionId: state.councilDiscussionId }; break;
+    case 'stats': route = { kind: 'stats', filters: address.stats }; break;
+    case 'view': if (address.mainViewId) route = { kind: 'view', viewId: address.mainViewId }; break;
+    case 'design': route = { kind: 'design', platform: address.designPlatform ?? 'web', chapter: address.designChapter ?? '' }; break;
+    case 'plugins':
+      route = { kind: 'plugins', pluginId: address.pluginId ?? '', viewId: '', subpage: address.pluginSubpage };
+      break;
+    case 'settings': {
+      if (address.settingsSection === 'design') {
+        route = { kind: 'design', platform: 'web', chapter: '' };
+        break;
+      }
+      const section = resolveSettingsSection(address.settingsSection);
+      route = { kind: 'settings', section: section ?? state.settingsSection, mobileDetail: Boolean(section), detail: address.settingsDetail };
+      break;
+    }
+  }
+  return { route, conversation, projectId: conversation.kind === 'home' ? '' : projectId };
+}
+
+export interface NavigationOptions {
+  history?: 'push' | 'replace';
+  keepUnderlying?: boolean;
+  state?: Partial<VisitState>;
+  transition?: (commit: () => void) => Promise<void>;
+}
+
+type CommitOptions = NavigationOptions & { inheritVisit?: boolean };
 
 /**
  * What is selected and which page is showing, and the gate every change of destination goes through.
  * The page opens where the URL points, resolved against [cachedLists] (the local copy) when there is
  * one, so a reload paints the linked conversation before anything is fetched.
  */
-export function createNavStore(cachedLists?: { projects: ProjectRecord[]; sessions: Session[] }) {
+export function createNavStore(cachedLists?: SelectionLists) {
   const address = readPageAddress(window.location);
-  const view = address.page;
-  const extensionsOpen = view === 'extensions';
-  const designOpen = view === 'design' || (view === 'settings' && address.settingsSection === 'design');
-  const settingsOpen = view === 'settings' && !designOpen;
-  const initialSettingsSection = resolveSettingsSection(address.settingsSection);
   const storedSettingsSection = resolveSettingsSection(readStored(STORAGE_KEYS.settingsSection));
   const link = deepLink(address);
   const stored = { projectId: readStored(STORAGE_KEYS.project), sessionId: readStored(STORAGE_KEYS.session) };
-  const opened = startingSelection(link, cachedLists, stored);
-  const store = createStore<NavState>({
-    ...opened,
+  const { scope, visits } = readNavigationVisits();
+  const resetAtOpen = visitsReset;
+  const currentEntry = window.history ? currentPageEntry() : undefined;
+  let selectionLists = () => cachedLists;
+  const initial: NavState = {
+    ...NO_PAGE,
+    ...stored,
     memberId: '',
+    visit: { id: currentEntry?.id ?? newId(), route: { kind: 'home' }, state: {} },
     taskProjectId: (() => {
       try { const value: unknown = JSON.parse(readStored(STORAGE_KEYS.taskProject)); return value === null || typeof value === 'string' ? value : undefined; }
       catch { return undefined; }
     })(),
     projectVisits: readProjectVisits(),
-    statsOpen: view === 'stats',
-    inboxOpen: view === 'inbox',
-    tasksOpen: view === 'tasks',
-    automationsOpen: view === 'automations',
-    councilOpen: view === 'council',
     councilDiscussionId: readStored(STORAGE_KEYS.councilDiscussion) || null,
     councilAsideOpen: readStored(STORAGE_KEYS.councilAside) !== 'closed',
     councilExpandedSpeeches: new Set(),
-    extensionsOpen,
-    extensionsMounted: extensionsOpen,
-    marksOpen: view === 'marks',
-    designOpen,
-    designPlatform: address.designPlatform ?? 'web',
-    designChapter: address.designChapter ?? '',
-    settingsOpen,
-    settingsSection: initialSettingsSection ?? storedSettingsSection ?? DEFAULT_SETTINGS_SECTION,
-    settingsMobileDetail: Boolean(initialSettingsSection),
+    extensionsMounted: false,
+    designPlatform: 'web',
+    designChapter: '',
+    settingsSection: storedSettingsSection ?? DEFAULT_SETTINGS_SECTION,
+    settingsMobileDetail: false,
     settingsVisit: 0,
-    pluginsOpen: view === 'plugins',
-    pluginId: address.pluginId ?? '',
+    pluginId: '',
     pluginViewId: '',
-    mainViewId: view === 'view' ? (address.mainViewId ?? '') : '',
-    attemptsGroupId: '',
     statsState: address.stats,
-  });
+  };
+
+  function projectLocation(location: WorkbenchLocation, current: NavState, id: string): NavState {
+    const { route, conversation } = location;
+    const lists = selectionLists();
+    const session = conversation.kind === 'session' ? lists?.sessions.find((item) => item.id === conversation.sessionId) : undefined;
+    const member = conversation.kind === 'member' ? lists?.teamMembers?.find((item) => item.id === conversation.memberId) : undefined;
+    const projectId = member?.projectId ?? (conversation.kind === 'project' ? conversation.projectId : location.projectId);
+    const state = visits.get(id) ?? {};
+    return {
+      ...current,
+      ...NO_PAGE,
+      ...routeFlags(route),
+      ...(session ? selectionOfSession(session, lists) : {
+        projectId,
+        sessionId: conversation.kind === 'session' ? conversation.sessionId : '',
+        memberId: conversation.kind === 'member' ? conversation.memberId : '',
+      }),
+      visit: { id, route, state },
+      focusMessage: state.transcript ? undefined : state.focusMessage,
+      sessionView: state.sessionView,
+      settingsVisit: route.kind === 'settings' ? current.settingsVisit + 1 : current.settingsVisit,
+      ...(route.kind === 'plugins' ? { pluginOpenRevision: (current.pluginOpenRevision ?? 0) + 1 } : {}),
+    };
+  }
+
+  const restored = locationFromHistory(currentEntry, scope);
+  let location = restored ?? locationFromAddress(address, initial, true);
+  const opened = projectLocation(location, initial, initial.visit.id);
+  const store = createStore<NavState>(opened);
   /**
    * The link is judged once, by the first bootstrap that gets the lists (an offline start keeps it
    * until then), and only if the reader is still where the page opened: a later reload, or one after
    * the reader moved on, must not yank them back to it.
    */
-  let startingLink: StartingLink | undefined = link && { link, stored, opened };
-  let beforeLeave: (() => Promise<boolean>) | undefined;
-  let beforePluginLeave: (() => Promise<boolean>) | undefined;
-  let beforeSettingsLeave: (() => Promise<boolean>) | undefined;
+  const savedFocus = restored && (opened.visit.state.transcript || opened.visit.state.focusMessage);
+  let startingLink: StartingLink | undefined = link && !savedFocus ? { link, stored } : undefined;
+  let startingVisitId = opened.visit.id;
+  let beforeLeave: BeforeLeave | undefined;
+  let beforePluginLeave: BeforeLeave | undefined;
+  let beforeSettingsLeave: BeforeLeave | undefined;
   let pending = false;
   let navigationRevision = 0;
+  let navigationController: AbortController | undefined;
+  let explicitSelection = Boolean(link || address.memberId || restored);
   let councilReadingPosition: CouncilReadingPosition | undefined;
-  let previousDestination = store.get();
-  // Direct page closes and bootstrap reconciliation use set(), while guarded navigation records
-  // intent before it awaits an editor. Both invalidate an older automatic navigation receipt.
-  store.subscribe(() => {
+  let attached = false;
+  let staged: NavState | undefined;
+  const readers = new Set<() => Partial<VisitState> | undefined>();
+
+  const get = () => staged ?? store.get();
+  function beginNavigationIntent() {
+    navigationController?.abort();
+    navigationController = undefined;
+    return ++navigationRevision;
+  }
+
+  function retainVisit(id: string, state: VisitState) {
+    visits.delete(id);
+    if (Object.keys(state).length) visits.set(id, state);
+    while (visits.size > WEB_NAVIGATION_BUDGET.maxVisitSnapshots) {
+      const first = visits.keys().next().value;
+      if (first !== undefined) visits.delete(first);
+    }
+  }
+
+  function readCurrentVisit() {
+    const { visit, sessionView, focusMessage } = store.get();
+    const state = { ...visit.state };
+    if (sessionView) state.sessionView = sessionView;
+    else delete state.sessionView;
+    if (focusMessage) {
+      const { quote: _quote, ...focus } = focusMessage.focus;
+      state.focusMessage = { sessionId: focusMessage.sessionId, focus };
+    } else delete state.focusMessage;
+    for (const read of readers) Object.assign(state, read());
+    return state;
+  }
+
+  function captureCurrent(state = readCurrentVisit()) {
+    retainVisit(store.get().visit.id, state);
+    saveVisitCache();
+    return state;
+  }
+
+  function saveVisitCache() {
+    if (resetAtOpen !== visitsReset) return;
+    try { sessionStorage.setItem(VISITS_KEY, JSON.stringify({ scope, visits: Object.fromEntries(visits) })); }
+    catch { /* Keep the in-memory copy. */ }
+  }
+
+  function writeLocation(next: WorkbenchLocation, state: NavState, mode: 'push' | 'replace', preserveEntry: boolean): string | undefined {
+    if (!attached) return undefined;
+    return commitPageUrl(mode, pageAddressUrl(addressOf(next.route, state.statsState)), { ...next, scope }, { preserveEntry }).id;
+  }
+
+  function publish(next: NavState, options: CommitOptions = {}, sourceVisit?: VisitState) {
     const current = store.get();
-    if (current.projectId !== previousDestination.projectId || current.memberId !== previousDestination.memberId || current.sessionId !== previousDestination.sessionId
-      || current.statsOpen !== previousDestination.statsOpen || current.inboxOpen !== previousDestination.inboxOpen || current.tasksOpen !== previousDestination.tasksOpen || current.automationsOpen !== previousDestination.automationsOpen || current.councilOpen !== previousDestination.councilOpen
-      || current.councilDiscussionId !== previousDestination.councilDiscussionId
-      || current.extensionsOpen !== previousDestination.extensionsOpen || current.marksOpen !== previousDestination.marksOpen || current.designOpen !== previousDestination.designOpen
-      || current.settingsOpen !== previousDestination.settingsOpen || current.settingsSection !== previousDestination.settingsSection
-      || current.pluginsOpen !== previousDestination.pluginsOpen || current.pluginId !== previousDestination.pluginId
-      || current.pluginViewId !== previousDestination.pluginViewId || current.pluginDetailTab !== previousDestination.pluginDetailTab
-      || current.pluginOpenRevision !== previousDestination.pluginOpenRevision
-      || current.mainViewId !== previousDestination.mainViewId
-      || current.attemptsGroupId !== previousDestination.attemptsGroupId) navigationRevision += 1;
-    previousDestination = current;
-  });
+    const target = locationOf(next, location);
+    const routeChanged = JSON.stringify(location.route) !== JSON.stringify(target.route);
+    const selectionChanged = JSON.stringify(location.conversation) !== JSON.stringify(target.conversation);
+    const locationChanged = routeChanged || selectionChanged || location.projectId !== target.projectId;
+    const focusedJump = options.history === 'push' && Boolean((next.focusMessage && current.focusMessage !== next.focusMessage) || current.visit.state.search);
+    if ((locationChanged || focusedJump) && attached && isPageHistoryRestoring()) return;
+    const sameStatsPage = location.route.kind === 'stats' && target.route.kind === 'stats';
+    const newVisit = (routeChanged && !sameStatsPage) || focusedJump;
+    const source = newVisit ? captureCurrent(sourceVisit) : current.visit.state;
+    const id = locationChanged || focusedJump
+      ? writeLocation(target, next, newVisit ? options.history ?? 'replace' : 'replace', !newVisit)
+        ?? (newVisit ? newId() : current.visit.id)
+      : current.visit.id;
+    if (locationChanged || focusedJump || next.pluginOpenRevision !== current.pluginOpenRevision || next.councilDiscussionId !== current.councilDiscussionId) beginNavigationIntent();
+    if (options.history && selectionChanged) explicitSelection = true;
+    if (newVisit && (options.inheritVisit || options.state)) retainVisit(id, { ...(options.inheritVisit ? source : {}), ...options.state });
+    const visit = routeChanged || newVisit
+      ? { id, route: target.route, state: newVisit ? visits.get(id) ?? {} : current.visit.state }
+      : current.visit;
+    location = target;
+    store.set({ ...next, ...NO_PAGE, ...routeFlags(target.route), visit });
+  }
+
+  function set(update: NavUpdate) {
+    const current = get();
+    const patch = typeof update === 'function' ? update(current) : update;
+    const next = { ...current, ...patch };
+    if ('sessionId' in patch || 'projectId' in patch || 'memberId' in patch) {
+      const lists = selectionLists();
+      const session = next.sessionId ? lists?.sessions.find((item) => item.id === next.sessionId) : undefined;
+      if (session) Object.assign(next, selectionOfSession(session, lists));
+      else if (next.sessionId !== current.sessionId && patch.memberId === undefined) next.memberId = '';
+      else if (next.projectId !== current.projectId && patch.memberId === undefined && !next.sessionId) next.memberId = '';
+    }
+    if (staged) staged = next;
+    else publish(next);
+  }
+
+  function guards(keepUnderlying?: boolean): BeforeLeave[] {
+    const current = store.get();
+    const active = current.settingsOpen && beforeSettingsLeave ? [beforeSettingsLeave] : [];
+    if (!keepUnderlying) {
+      if (current.pluginsOpen && beforePluginLeave) active.push(beforePluginLeave);
+      if (current.extensionsOpen && beforeLeave) active.push(beforeLeave);
+    }
+    return active.filter((guard) => guard.shouldBlock());
+  }
+
+  async function confirm(active: BeforeLeave[]): Promise<boolean> {
+    try {
+      for (const guard of active) if (!(await guard.confirm())) return false;
+      return true;
+    } catch (error) {
+      toast.error(errorMessage(error, i18n._(msg`无法离开当前页面`)));
+      return false;
+    }
+  }
+
+  function traversalGuards(entry: PageHistoryEntry): BeforeLeave[] {
+    const current = store.get().visit.route;
+    const target = locationFromHistory(entry, scope)?.route;
+    const backgroundId = current.kind === 'settings' ? current.background?.id : undefined;
+    const keepBackground = Boolean(backgroundId && (backgroundId === entry.id || (target?.kind === 'settings' && backgroundId === target.background?.id)));
+    return guards(keepBackground);
+  }
+
+  function reconcileSelection() {
+    const { conversation } = location;
+    const lists = selectionLists();
+    const current = store.get();
+    if (conversation.kind === 'session') {
+      const session = lists?.sessions.find((item) => item.id === conversation.sessionId);
+      if (!session) return;
+      const selection = selectionOfSession(session, lists);
+      location = { ...location, projectId: selection.projectId };
+      store.set(selection);
+    } else if (conversation.kind === 'member') {
+      const projectId = lists?.teamMembers?.find((item) => item.id === conversation.memberId)?.projectId;
+      if (projectId && projectId !== current.projectId) {
+        location = { ...location, projectId };
+        store.set({ projectId });
+      }
+    }
+  }
 
   const actions = {
+    beginNavigationIntent,
     getNavigationRevision: () => navigationRevision,
+    navigationSignal: () => (navigationController ??= new AbortController()).signal,
+    hasExplicitLocation: () => explicitSelection,
+    resolveSelection: (session: Session) => selectionOfSession(session, selectionLists()),
+    setSelectionSource(read: () => SelectionLists) {
+      selectionLists = read;
+      reconcileSelection();
+    },
+    reconcileSelection,
+    getVisit: () => get().visit,
+    readVisitState: (id: string) => visits.get(id),
+    updateVisit(patch: Partial<VisitState>) {
+      const { visit } = store.get();
+      if (Object.entries(patch).every(([key, value]) => Object.is(visit.state[key as keyof VisitState], value))) return;
+      const state = { ...visit.state, ...patch };
+      retainVisit(visit.id, state);
+      store.set({ visit: { ...visit, state } });
+    },
+    captureVisit(read: () => Partial<VisitState> | undefined) {
+      readers.add(read);
+      return () => { readers.delete(read); };
+    },
+    attachHistory() {
+      attached = true;
+      saveVisitCache();
+      const dispose = installHistory({
+        onBeforeTraverse() {
+          beginNavigationIntent();
+          captureCurrent();
+        },
+        blockTraverse: (entry) => traversalGuards(entry).length > 0,
+        confirmTraverse: (entry) => confirm(traversalGuards(entry)),
+        onTraverse(entry, url) {
+          const target = locationFromHistory(entry, scope) ?? locationFromAddress(readPageAddress(new URL(url, window.location.href)), store.get());
+          location = target;
+          explicitSelection = true;
+          store.set(projectLocation(target, store.get(), entry.id));
+        },
+      });
+      const current = store.get();
+      const id = writeLocation(location, current, 'replace', true);
+      if (id && id !== current.visit.id) {
+        if (startingVisitId === current.visit.id) startingVisitId = id;
+        store.set({ visit: { ...current.visit, id } });
+      }
+      const save = () => captureCurrent();
+      window.addEventListener('pagehide', save);
+      return () => {
+        attached = false;
+        beginNavigationIntent();
+        dispose();
+        window.removeEventListener('pagehide', save);
+      };
+    },
+    back(fallback?: () => void) {
+      beginNavigationIntent();
+      if (attached && backToPreviousPage()) return;
+      if (fallback) void actions.navigate(fallback, { keepUnderlying: store.get().settingsOpen, inheritVisit: true });
+    },
     selectCouncilDiscussion(id: string | null) {
       if (store.get().councilDiscussionId === id) return;
       councilReadingPosition = undefined;
       writeStored(STORAGE_KEYS.councilDiscussion, id ?? undefined);
-      store.set({ councilDiscussionId: id, councilExpandedSpeeches: new Set() });
+      set({ councilDiscussionId: id, councilExpandedSpeeches: new Set() });
     },
     setCouncilAsideOpen(open: boolean) {
       writeStored(STORAGE_KEYS.councilAside, open ? undefined : 'closed');
-      store.set({ councilAsideOpen: open });
+      set({ councilAsideOpen: open });
     },
     setCouncilSpeechExpanded(discussionId: string, speechId: string, expanded: boolean) {
-      const { councilDiscussionId, councilExpandedSpeeches } = store.get();
+      const { councilDiscussionId, councilExpandedSpeeches } = get();
       if (councilDiscussionId !== discussionId || councilExpandedSpeeches.has(speechId) === expanded) return;
       const next = new Set(councilExpandedSpeeches);
       if (expanded) next.add(speechId);
       else next.delete(speechId);
-      store.set({ councilExpandedSpeeches: next });
+      set({ councilExpandedSpeeches: next });
     },
     /** Reading geometry only belongs to this workbench and the selected discussion. */
     getCouncilReadingPosition: () => councilReadingPosition,
@@ -236,85 +638,111 @@ export function createNavStore(cachedLists?: { projects: ProjectRecord[]; sessio
     },
     rememberTaskProject(projectId: string | null) {
       writeStored(STORAGE_KEYS.taskProject, JSON.stringify(projectId));
-      store.set({ taskProjectId: projectId });
+      set({ taskProjectId: projectId });
     },
     rememberProjectVisit(projectId: string) {
-      const projectVisits = Object.fromEntries(Object.entries({ ...store.get().projectVisits, [projectId]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 100));
-      store.set({ projectVisits });
+      const projectVisits = Object.fromEntries(Object.entries({ ...get().projectVisits, [projectId]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 100));
+      set({ projectVisits });
       writeStored(STORAGE_KEYS.projectVisits, JSON.stringify(projectVisits));
     },
     /** Hands the link over once, or nothing when the reader has left where the page opened at it. */
     takeStartingLink(): StartingLink | undefined {
       const start = startingLink;
       startingLink = undefined;
-      const { projectId, sessionId } = store.get();
-      return start && start.opened.projectId === projectId && start.opened.sessionId === sessionId ? start : undefined;
+      return store.get().visit.id === startingVisitId ? start : undefined;
     },
-    registerPluginBeforeLeave(guard: (() => Promise<boolean>) | undefined) { beforePluginLeave = guard; },
-    registerSettingsBeforeLeave(guard: (() => Promise<boolean>) | undefined) {
+    registerPluginBeforeLeave(confirm: (() => Promise<boolean>) | undefined, shouldBlock = () => true) {
+      beforePluginLeave = confirm ? { confirm, shouldBlock } : undefined;
+    },
+    registerSettingsBeforeLeave(confirm: (() => Promise<boolean>) | undefined, shouldBlock = () => true) {
+      const guard = confirm ? { confirm, shouldBlock } : undefined;
       beforeSettingsLeave = guard;
       return () => { if (beforeSettingsLeave === guard) beforeSettingsLeave = undefined; };
     },
-    registerBeforeLeave(guard: (() => Promise<boolean>) | undefined) { beforeLeave = guard; },
+    registerBeforeLeave(confirm: (() => Promise<boolean>) | undefined, shouldBlock = () => true) {
+      beforeLeave = confirm ? { confirm, shouldBlock } : undefined;
+    },
     /**
      * Every destination that changes the active editor context goes through this one gate. It asks
      * the open editor whether it may be left, so notification and long-lived async callbacks are
      * covered too. Pass `keepUnderlying: true` when opening settings on top of plugins/extensions.
      */
-    async navigate(change: () => void, options?: { keepUnderlying?: boolean }): Promise<boolean> {
-      navigationRevision += 1;
-      if (pending) return false;
+    async navigate(change: () => void, options: CommitOptions = {}): Promise<boolean> {
+      if (pending || (attached && isPageHistoryRestoring())) return false;
+      const revision = beginNavigationIntent();
       pending = true;
       try {
-        if (store.get().settingsOpen && beforeSettingsLeave && !(await beforeSettingsLeave())) return false;
-        if (!options?.keepUnderlying) {
-          if (store.get().pluginsOpen && beforePluginLeave && !(await beforePluginLeave())) return false;
-          if (store.get().extensionsOpen && beforeLeave && !(await beforeLeave())) return false;
-          store.set({ extensionsOpen: false });
-        }
-        change();
-        return true;
+        const active = guards(options.keepUnderlying);
+        if (active.length && !(await confirm(active))) return false;
+        let moved = false;
+        const commit = () => {
+          if (revision !== navigationRevision || (attached && isPageHistoryRestoring())) return;
+          const current = store.get();
+          const sourceVisit = readCurrentVisit();
+          staged = options.keepUnderlying ? current : { ...current, extensionsOpen: false };
+          try {
+            change();
+            const next = staged;
+            staged = undefined;
+            publish(next, { history: 'replace', ...options }, sourceVisit);
+            moved = true;
+          } finally { staged = undefined; }
+        };
+        if (options.transition) await options.transition(commit);
+        else commit();
+        return moved;
       } catch (error) { toast.error(errorMessage(error, i18n._(msg`无法离开当前页面`))); return false; }
       finally { pending = false; }
     },
     /** The page header and browser-back handler already checked the guard. */
-    closeExtensions() { store.set({ extensionsOpen: false }); },
+    closeExtensions() { set({ extensionsOpen: false }); },
     /** Opens settings over whatever is currently shown, keeping the underlying page or session intact. */
     openSettings(section?: SettingsSection) {
       const resolved = resolveSettingsSection(section);
-      const current = store.get();
+      const current = get();
       const target = resolved ?? resolveSettingsSection(current.settingsSection) ?? DEFAULT_SETTINGS_SECTION;
       if (resolved) writeStored(STORAGE_KEYS.settingsSection, resolved);
-      store.set({
+      set({
         settingsOpen: true,
         settingsSection: target,
         settingsMobileDetail: Boolean(resolved),
+        settingsDetail: undefined,
         settingsVisit: current.settingsOpen ? current.settingsVisit : current.settingsVisit + 1,
       });
     },
     setSettingsSection(section: SettingsSection, options?: { mobileDetail?: boolean; bumpVisit?: boolean }) {
-      const current = store.get();
+      const current = get();
       if (resolveSettingsSection(section)) writeStored(STORAGE_KEYS.settingsSection, section);
-      store.set({
+      set({
         settingsSection: section,
+        ...(current.settingsSection !== section || options?.mobileDetail === false ? { settingsDetail: undefined } : {}),
         ...(options?.mobileDetail !== undefined ? { settingsMobileDetail: options.mobileDetail } : {}),
         ...(options?.bumpVisit ? { settingsVisit: current.settingsVisit + 1 } : {}),
       });
     },
     /** Closes settings without disturbing the page or conversation underneath. */
-    closeSettings() { store.set({ settingsOpen: false }); },
+    closeSettings() { set({ settingsOpen: false }); },
+    setSettingsDetail(settingsDetail?: SettingsDetail) { set({ settingsDetail }); },
     openPage(page: NavPage) {
-      store.set({ settingsOpen: false, pluginsOpen: page === 'plugins', statsOpen: page === 'stats', inboxOpen: page === 'inbox', tasksOpen: page === 'tasks', automationsOpen: page === 'automations', councilOpen: page === 'council', marksOpen: page === 'marks', designOpen: page === 'design', mainViewId: '', attemptsGroupId: '', ...(page === 'extensions' ? { extensionsMounted: true, extensionsOpen: true } : {}) });
+      set({
+        ...NO_PAGE,
+        ...(page === 'extensions' ? { extensionsMounted: true, extensionsOpen: true } : { [`${page}Open`]: true }),
+        ...(page === 'plugins' ? { pluginId: '', pluginViewId: '' } : {}),
+      });
     },
+    openTaskDetail(taskId?: string) { set({ ...NO_PAGE, tasksOpen: true, taskId }); },
     openMainView(viewId: string) {
-      store.set({ ...NO_PAGE, extensionsOpen: false, mainViewId: viewId });
+      set({ ...NO_PAGE, mainViewId: viewId });
     },
-    openPlugins(pluginId = '', pluginViewId = '', pluginDetailTab: PluginDetailTab = 'overview') { store.set({ ...NO_PAGE, extensionsOpen: false, pluginsOpen: true, pluginId, pluginViewId, pluginDetailTab, pluginOpenRevision: (store.get().pluginOpenRevision ?? 0) + 1 }); },
+    openPlugins(pluginId = '', pluginViewId = '', pluginDetailTab: PluginDetailTab = pluginViewId ? 'page' : 'overview') {
+      set({ ...NO_PAGE, pluginsOpen: true, pluginId, pluginViewId, pluginDetailTab, pluginOpenRevision: (get().pluginOpenRevision ?? 0) + 1 });
+    },
+    setPluginSubpage(pluginSubpage?: PluginSubpage) { set({ pluginSubpage }); },
     openAttemptsGroup(groupId: string) {
-      store.set({ ...NO_PAGE, attemptsGroupId: groupId });
+      set({ ...NO_PAGE, attemptsGroupId: groupId });
     },
   };
-  return { ...store, ...actions };
+  return { ...store, get, set, ...actions };
 }
 
 export type NavStore = ReturnType<typeof createNavStore>;

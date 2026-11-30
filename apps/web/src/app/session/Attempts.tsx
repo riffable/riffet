@@ -357,7 +357,7 @@ export function AttemptGroupPage({ groupId, findSession, onOpenSession, onAdopte
 }) {
   const { t } = useLingui();
   const labelOf = useAttemptLabel();
-  const overlay = useOverlayState({ open: Boolean(onClose), onOpenChange: (next) => { if (!next) onClose?.(); } });
+  const overlay = useOverlayState({ open: Boolean(onClose), escapeOnly: true, onOpenChange: (next) => { if (!next) onClose?.(); } });
   const [data, setData] = useState<{ group: AttemptGroup; attempts: AttemptComparison[] }>();
   const [adopting, setAdopting] = useState<Adoption>();
   const [adoptingOpen, setAdoptingOpen] = useState(false);

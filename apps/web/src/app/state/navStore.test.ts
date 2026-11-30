@@ -1,7 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createNavStore, NO_PAGE, STORAGE_KEYS } from './navStore';
+import { clearNavigationVisits, createNavStore, NO_PAGE, STORAGE_KEYS } from './navStore';
+import type { PageHistoryEntry } from '@/lib/overlay-navigation';
+import type { Session } from '@contracts';
+
+const history = vi.hoisted(() => ({
+  installHistory: vi.fn(),
+  commitPageUrl: vi.fn(),
+  currentPageEntry: vi.fn(),
+  backToPreviousPage: vi.fn(),
+  isPageHistoryRestoring: () => false,
+}));
+
+vi.mock('@/lib/overlay-navigation', () => history);
 
 beforeEach(() => {
+  vi.resetAllMocks();
   vi.stubGlobal('window', { location: { pathname: '/', search: '', hash: '' } });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -144,5 +157,148 @@ describe('automatic navigation receipt', () => {
     const reloaded = createNavStore();
     reloaded.openSettings();
     expect(reloaded.get()).toMatchObject({ settingsOpen: true, settingsSection: 'service', settingsMobileDetail: false });
+  });
+});
+
+function browserHistory() {
+  const browser = new URL('https://riffet.test/');
+  const values = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  });
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: browser, history: {} }));
+  const records: { entry: PageHistoryEntry; url: string }[] = [{ entry: { id: 'initial', index: 0 }, url: '/' }];
+  let index = 0;
+  let sequence = 0;
+  let callbacks: Parameters<typeof import('@/lib/overlay-navigation').installHistory>[0];
+  history.installHistory.mockImplementation((listener) => { callbacks = listener; return () => {}; });
+  history.currentPageEntry.mockImplementation(() => records[index]!.entry);
+  history.commitPageUrl.mockImplementation((mode, url: string, payload: unknown, options) => {
+    const previous = records[index]!.entry;
+    if (mode === 'push') records.splice(++index);
+    const entry = { id: options?.preserveEntry ? previous.id : `visit-${++sequence}`, index, payload };
+    records[index] = { entry, url };
+    browser.pathname = new URL(url, browser).pathname;
+    browser.search = new URL(url, browser).search;
+    return entry;
+  });
+  const go = (offset: number) => {
+    const target = records[index + offset];
+    if (!target) return false;
+    callbacks.onBeforeTraverse?.();
+    index += offset;
+    browser.pathname = new URL(target.url, browser).pathname;
+    browser.search = new URL(target.url, browser).search;
+    callbacks.onTraverse(target.entry, browser.href);
+    return true;
+  };
+  history.backToPreviousPage.mockImplementation(() => go(-1));
+  return { go, browser, blocks: (offset: number) => callbacks.blockTraverse?.(records[index + offset]!.entry) };
+}
+
+describe('workbench visits', () => {
+  it('restores an Agent conversation’s actual source, workspace, and reading position', async () => {
+    const { go, browser } = browserHistory();
+    const session = (id: string, agentMemberId: string) => ({ id, projectId: 'project', agentMemberId }) as Session;
+    const caller = session('caller-topic', 'caller');
+    const agent = session('agent-conversation', 'agent');
+    const nav = createNavStore({ projects: [], sessions: [caller, agent] });
+    nav.attachHistory();
+    const open = (target: Session, mode: 'push' | 'replace') => nav.navigate(() => nav.set({ ...NO_PAGE, ...nav.resolveSelection(target) }), { history: mode });
+    await open(caller, 'replace');
+    const origin = nav.getVisit().id;
+    const source = { transcript: { sessionId: caller.id, messageId: 'call-row', following: false }, workspace: { paneId: 'second' } };
+    let visiblePosition = source;
+    const stop = nav.captureVisit(() => visiblePosition);
+    await nav.navigate(() => {
+      visiblePosition = { ...source, workspace: { paneId: 'overlay' } };
+      nav.set({ ...NO_PAGE, ...nav.resolveSelection(agent) });
+    }, { history: 'push' });
+    stop();
+    expect(browser.pathname).toBe('/c/agent-conversation');
+    expect(nav.get().memberId).toBe('agent');
+    nav.back();
+    expect(nav.get().memberId).toBe('caller');
+    expect(nav.getVisit()).toMatchObject({ id: origin, route: { kind: 'session', sessionId: caller.id }, state: source });
+    expect(go(1)).toBe(true);
+    expect(nav.get().sessionId).toBe(agent.id);
+
+    await nav.navigate(() => nav.openPage('inbox'), { history: 'push' });
+    await open(agent, 'push');
+    nav.back();
+    expect(nav.get().inboxOpen).toBe(true);
+    expect(browser.pathname).toBe('/inbox');
+  });
+
+  it('checks the underlying editor when jumping between settings visits with different backgrounds', async () => {
+    const { blocks } = browserHistory();
+    const nav = createNavStore();
+    nav.attachHistory();
+    const settings = (section: 'files' | 'profile') => nav.navigate(() => nav.openSettings(section), { history: 'push', keepUnderlying: true });
+    await settings('profile');
+    await nav.navigate(() => nav.openPlugins('example'), { history: 'push' });
+    nav.registerPluginBeforeLeave(async () => false, () => true);
+    await settings('files');
+    await settings('profile');
+    expect(blocks(-1)).toBe(false);
+    expect(blocks(-2)).toBe(false);
+    expect(blocks(-3)).toBe(true);
+  });
+
+  it('keeps separate state for search results at the same URL and restores a guarded page background after reload', async () => {
+    const { go } = browserHistory();
+    const nav = createNavStore();
+    const detach = nav.attachHistory();
+    await nav.navigate(() => nav.set({ sessionId: 'conversation' }));
+    const search = { mode: 'title', query: 'open conversation' } as const;
+    nav.updateVisit({ search });
+    const source = nav.getVisit().id;
+    await nav.navigate(() => nav.set({ sessionId: 'conversation' }), { history: 'push' });
+    const result = nav.getVisit().id;
+    expect(result).not.toBe(source);
+    expect(nav.getVisit().state.search).toBeUndefined();
+    nav.back();
+    expect(nav.getVisit()).toMatchObject({ id: source, state: { search } });
+    go(1);
+    expect(nav.getVisit().id).toBe(result);
+
+    await nav.navigate(() => nav.openTaskDetail('task-42'), { history: 'push' });
+    nav.updateVisit({ taskBoard: { query: 'internal search', projectId: '', filters: [], view: 'board', scrollTop: 30, doneExpanded: false } });
+    await nav.navigate(() => nav.openSettings('channels'), { keepUnderlying: true, history: 'push' });
+    detach();
+    const reloaded = createNavStore();
+    const stop = reloaded.attachHistory();
+    expect(reloaded.get()).toMatchObject({ settingsOpen: true, tasksOpen: true, taskId: 'task-42' });
+    reloaded.back();
+    expect(reloaded.get()).toMatchObject({ settingsOpen: false, tasksOpen: true, taskId: 'task-42' });
+    stop();
+    go(1);
+    clearNavigationVisits();
+    const signedInAgain = createNavStore();
+    expect(signedInAgain.get()).toMatchObject({ settingsOpen: true, settingsSection: 'channels', tasksOpen: false });
+    signedInAgain.attachHistory();
+    signedInAgain.back();
+    expect(signedInAgain.get()).toMatchObject({ settingsOpen: false, tasksOpen: true, taskId: 'task-42' });
+    expect(signedInAgain.getVisit().state.taskBoard).toBeUndefined();
+  });
+
+  it('resolves the project and member after a linked session arrives without recording a visit', () => {
+    const { browser } = browserHistory();
+    browser.pathname = '/c/linked-session';
+    const nav = createNavStore();
+    nav.attachHistory();
+    const visitId = nav.getVisit().id;
+    let sessions: Session[] = [];
+    nav.setSelectionSource(() => ({ projects: [], sessions }));
+    expect(nav.get()).toMatchObject({ projectId: '', sessionId: 'linked-session', memberId: '' });
+    const writes = history.commitPageUrl.mock.calls.length;
+
+    sessions = [{ id: 'linked-session', projectId: 'linked-project', agentMemberId: 'member' } as Session];
+    nav.reconcileSelection();
+    expect(nav.get()).toMatchObject({ projectId: 'linked-project', sessionId: 'linked-session', memberId: 'member' });
+    expect(nav.getVisit().id).toBe(visitId);
+    expect(history.commitPageUrl).toHaveBeenCalledTimes(writes);
   });
 });

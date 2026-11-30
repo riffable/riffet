@@ -38,7 +38,8 @@ function dependencies(sessions = [session('one')], selected = sessions[0]?.id ??
       listsBase.set((current) => ({ sessions: current.sessions.map((item) => item.id === next.id ? next : item) }));
     },
   } as unknown as ListsStore;
-  const nav = createStore({
+  const navState = createStore({
+    visit: { id: 'initial', state: {} },
     projectId: selected ? sessions.find((item) => item.id === selected)?.projectId ?? 'project' : 'project',
     sessionId: selected,
     pluginsOpen: false,
@@ -52,7 +53,13 @@ function dependencies(sessions = [session('one')], selected = sessions[0]?.id ??
     extensionsOpen: false,
     mainViewId: '',
     attemptsGroupId: '',
-  }) as unknown as NavStore;
+  });
+  const nav = {
+    ...navState,
+    captureVisit: vi.fn(),
+    navigate: (change: () => void) => { change(); return Promise.resolve(true); },
+    resolveSelection: (value: Session) => ({ projectId: value.projectId, sessionId: value.id, memberId: '' }),
+  } as unknown as NavStore;
   const uiBase = createStore<Pick<UiState, 'nativeRunSeed'>>({});
   const ui = { ...uiBase, clearReferencesFor: vi.fn() } as unknown as UiStore;
   const handlers = {
@@ -339,6 +346,22 @@ describe('workspace invariants', () => {
 
     const paths = workspace.get().panes[0]!.tabs.flatMap((tab) => tab.kind === 'file' ? [tab.path] : []);
     expect(paths).toEqual(['src/dirty.ts', 'src/next.ts']);
+  });
+
+  it('restores a file tab in its original pane without submitting another navigation', () => {
+    const deps = dependencies();
+    const workspace = createWorkspaceStore(deps);
+    workspace.openFile({ projectId: 'project', path: 'src/main.ts', side: true, keep: true });
+    const filePane = workspace.get().activePaneId;
+    const tabId = fileTabId('project', 'src/main.ts');
+    workspace.focusPane('pane-1');
+    const navigate = vi.spyOn(deps.nav, 'navigate');
+
+    deps.nav.set({ visit: { id: 'restored', route: { kind: 'session', sessionId: 'one' }, state: { workspace: { paneId: filePane, tabId } } } });
+
+    expect(workspace.get().activePaneId).toBe(filePane);
+    expect(workspace.get().panes.find(pane => pane.id === filePane)?.activeTabId).toBe(tabId);
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('falls back to the pane anchor when a file is active', () => {

@@ -38,16 +38,14 @@ export function useWorkbenchBootstrap({ loaded, project, session, backends, home
     catalog.initHome(next.settings);
     // A reconnect: whatever the first reads could not fetch while the server was away.
     catalog.refreshMissing();
-    // Checks the selection against the lists of every server shown (`serverLists.ts`). A linked conversation carries its own project,
-    // so the conversation alone is enough; a link that names nothing live (gone, archived) is ignored and the
-    // stored selection gets its usual chance. A selection the reader made is kept while it is live.
+    // Explicit links keep their target while linked lists arrive. The stored selection supplies the default home.
     nav.set((now) => {
       const live = (id: string | undefined) => next.projects.some((item) => item.id === id && !item.archivedAt);
-      if (start) {
-        const linked = start.link.sessionId ? next.sessions.find((item) => item.id === start.link.sessionId && !item.archivedAt) : undefined;
-        const project = next.projects.find((item) => item.id === (linked?.projectId ?? start.link.projectId) && !item.archivedAt);
-        if (project) return { projectId: project.id, sessionId: linked?.projectId === project.id ? linked.id : '', ...(!linked && !project.system ? { taskProjectId: project.id } : {}) };
+      if ((start || nav.hasExplicitLocation()) && now.sessionId) {
+        const selected = next.sessions.find((item) => item.id === now.sessionId && !item.archivedAt);
+        return selected ? nav.resolveSelection(selected) : {};
       }
+      if ((start || nav.hasExplicitLocation()) && (now.projectId || now.visit.route.kind === 'member')) return {};
       const current = start ? start.stored : now;
       const selected = next.sessions.find((item) => item.id === current.sessionId);
       const supported = next.protocol?.features.includes('projectless-tasks') ?? false;
@@ -58,7 +56,7 @@ export function useWorkbenchBootstrap({ loaded, project, session, backends, home
       return { ...(supported ? { taskProjectId } : {}), projectId, sessionId: selected?.projectId === projectId ? selected.id : '' };
     });
     // Bound by the time the lists have loaded; the link's conversation is open underneath meanwhile.
-    if (start?.link.markId) handlers.openMark(start.link.markId);
+    if (start?.link.markId) handlers.openMark(start.link.markId, 'replace');
     return next;
   }, [lists, catalog, nav, handlers]);
   const bootstrapFailed = useCallback((error: unknown) => {

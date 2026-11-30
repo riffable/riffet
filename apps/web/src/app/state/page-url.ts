@@ -8,11 +8,18 @@ export type DesignPlatform = (typeof DESIGN_PLATFORMS)[number];
  * The pages with an address of their own. A page covers the conversation, so its address does not
  * name one: a reload restores the conversation underneath from the stored selection.
  */
-const PAGES = ['inbox', 'tasks', 'automations', 'council', 'marks', 'stats', 'extensions', 'plugins', 'design', 'settings', 'view'] as const;
+const PAGES = ['inbox', 'tasks', 'automations', 'council', 'marks', 'stats', 'extensions', 'plugins', 'design', 'settings', 'view', 'attempts'] as const;
 export type AddressPage = (typeof PAGES)[number];
 
+export type SettingsDetail =
+  | { kind: 'channel'; accountId: string; card?: boolean }
+  | { kind: 'provider'; backendId: string; profileId: string };
+export type PluginSubpage =
+  | { kind: 'all-providers' }
+  | { kind: 'models'; backendId: string; profileId: string; from?: 'all-providers' };
+
 /**
- * What the address bar says, read once at startup and mirrored with `replaceState`:
+ * The shareable part of a workbench location:
  *
  * - `/c/<sessionId>`: a conversation; its project comes with it. `?mark=<markId>` locates a 收藏.
  * - `/p/<projectId>`: a project's new-conversation page.
@@ -27,8 +34,12 @@ export interface PageAddress {
   page?: AddressPage;
   sessionId?: string;
   projectId?: string;
+  memberId?: string;
   markId?: string;
+  taskId?: string;
+  attemptsGroupId?: string;
   pluginId?: string;
+  pluginSubpage?: PluginSubpage;
   /** The `main` plugin view id (`/view?id=<pluginId>/<name>`). */
   mainViewId?: string;
   /** Which platform the design page shows; absent is the web. */
@@ -37,6 +48,7 @@ export interface PageAddress {
   designChapter?: string;
   /** The settings section after `/settings/`; absent when `/settings` has no section segment. */
   settingsSection?: string;
+  settingsDetail?: SettingsDetail;
   stats: StatsUiState;
 }
 
@@ -49,11 +61,25 @@ export function readPageAddress(location: Pick<Location, 'pathname' | 'search'>)
     const markId = search.get('mark');
     if (markId) address.markId = markId;
   } else if (head === 'p' && id) address.projectId = id;
+  else if (head === 'member') address.memberId = search.get('id') ?? undefined;
   else if ((PAGES as readonly string[]).includes(head ?? '')) {
     address.page = head as AddressPage;
-    if (head === 'settings' && id) address.settingsSection = id;
+    if (head === 'tasks' && id) address.taskId = id;
+    if (head === 'attempts' && id) address.attemptsGroupId = id;
+    const backendId = search.get('backend');
+    const profileId = search.get('profile');
+    if (head === 'settings' && id) {
+      address.settingsSection = id;
+      const accountId = search.get('account');
+      if (id === 'channels' && accountId) address.settingsDetail = { kind: 'channel', accountId, ...(search.has('card') ? { card: true } : {}) };
+      if (id === 'providers' && backendId && profileId) address.settingsDetail = { kind: 'provider', backendId, profileId };
+    }
     const pluginId = head === 'plugins' ? search.get('id') : undefined;
-    if (pluginId) address.pluginId = pluginId;
+    if (pluginId) {
+      address.pluginId = pluginId;
+      if (backendId && profileId) address.pluginSubpage = { kind: 'models', backendId, profileId, ...(search.has('all') ? { from: 'all-providers' } : {}) };
+      else if (search.has('all')) address.pluginSubpage = { kind: 'all-providers' };
+    }
     const mainViewId = head === 'view' ? search.get('id') : undefined;
     if (mainViewId) address.mainViewId = mainViewId;
     const platform = head === 'design' ? search.get('platform') : undefined;
@@ -64,18 +90,35 @@ export function readPageAddress(location: Pick<Location, 'pathname' | 'search'>)
   return address;
 }
 
-export function pageAddressUrl(address: Required<Pick<PageAddress, 'sessionId' | 'projectId' | 'pluginId' | 'stats'>> & Pick<PageAddress, 'page' | 'mainViewId' | 'designPlatform' | 'designChapter' | 'settingsSection'>): string {
-  const { page, sessionId, projectId, pluginId, mainViewId, stats, designPlatform, designChapter, settingsSection } = address;
+export function pageAddressUrl(address: PageAddress): string {
+  const { page, sessionId, projectId, memberId, markId, taskId, attemptsGroupId, pluginId, pluginSubpage, mainViewId, stats, designPlatform, designChapter, settingsSection, settingsDetail } = address;
   if (page === 'view') return mainViewId ? `/view?${new URLSearchParams({ id: mainViewId })}` : '/';
-  if (page === 'plugins') return pluginId ? `/plugins?${new URLSearchParams({ id: pluginId })}` : '/plugins';
+  if (page === 'plugins') {
+    if (!pluginId) return '/plugins';
+    const query = new URLSearchParams({ id: pluginId });
+    if (pluginSubpage?.kind === 'models') {
+      query.set('backend', pluginSubpage.backendId);
+      query.set('profile', pluginSubpage.profileId);
+      if (pluginSubpage.from) query.set('all', '1');
+    } else if (pluginSubpage) query.set('all', '1');
+    return `/plugins?${query}`;
+  }
   if (page === 'design') {
     const path = designChapter ? `/design/${designChapter.split('/').map(encodeURIComponent).join('/')}` : '/design';
     return designPlatform && designPlatform !== 'web' ? `${path}?${new URLSearchParams({ platform: designPlatform })}` : path;
   }
-  if (page === 'settings') return settingsSection ? `/settings/${encodeURIComponent(settingsSection)}` : '/settings';
+  if (page === 'settings') {
+    const path = settingsSection ? `/settings/${encodeURIComponent(settingsSection)}` : '/settings';
+    if (settingsDetail?.kind === 'channel') return `${path}?${new URLSearchParams({ account: settingsDetail.accountId, ...(settingsDetail.card ? { card: '1' } : {}) })}`;
+    if (settingsDetail?.kind === 'provider') return `${path}?${new URLSearchParams({ backend: settingsDetail.backendId, profile: settingsDetail.profileId })}`;
+    return path;
+  }
   if (page === 'stats') return `/stats${writeStatsSearch(stats)}`;
+  if (page === 'tasks' && taskId) return `/tasks/${encodeURIComponent(taskId)}`;
+  if (page === 'attempts' && attemptsGroupId) return `/attempts/${encodeURIComponent(attemptsGroupId)}`;
   if (page) return `/${page}`;
-  if (sessionId) return `/c/${encodeURIComponent(sessionId)}`;
+  if (sessionId) return `/c/${encodeURIComponent(sessionId)}${markId ? `?${new URLSearchParams({ mark: markId })}` : ''}`;
+  if (memberId) return `/member?${new URLSearchParams({ id: memberId })}`;
   if (projectId) return `/p/${encodeURIComponent(projectId)}`;
   return '/';
 }

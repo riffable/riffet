@@ -7,7 +7,7 @@ import { Badge, EmptyState, Spinner, StatusDot } from '@/components/ui/controls'
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { api } from '@/lib/api';
 import { errorMessage, timeAgo } from '@/lib/utils';
-import { useStores } from '../state/stores';
+import { useNav, useStores } from '../state/stores';
 import { SettingsGroup } from './SettingsLayout';
 import { AddBotDialog, type AddBotMode } from './channels/AddBotDialog';
 import { BotDetail } from './channels/BotDetail';
@@ -21,11 +21,11 @@ export function ChannelsSection() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [detailId, setDetailId] = useState<string>();
-  const [cardOpen, setCardOpen] = useState(false);
   const [dialog, setDialog] = useState<{ mode: AddBotMode; key: number; open: boolean }>();
   const [healths, setHealths] = useState<Record<string, ChannelHealth>>({});
-  const { lists } = useStores();
+  const { lists, nav } = useStores();
+  const routeDetail = useNav((value) => value.settingsDetail);
+  const channel = routeDetail?.kind === 'channel' ? routeDetail : undefined;
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => lists.onChannels(reload), [lists, reload]);
   useEffect(() => {
@@ -64,11 +64,20 @@ export function ChannelsSection() {
     </EmptyState>
     : <div className="flex justify-center p-5"><Spinner /></div>;
 
-  const detail = detailId ? state.accounts.find((account) => account.id === detailId) : undefined;
+  const detail = channel ? state.accounts.find((account) => account.id === channel.accountId) : undefined;
   const detailProvider = providerOf(state, detail?.kind);
   const canAdd = state.providers.length > 0;
   const onlyProvider = state.providers.length === 1 ? providerName(state.providers[0], i18n.locale, state.providers[0]!.id) : undefined;
   const multiPlatform = state.providers.length > 1 || new Set(state.accounts.map((account) => account.kind)).size > 1;
+  const openChannel = (accountId: string, card?: boolean) => {
+    void nav.navigate(() => nav.setSettingsDetail({ kind: 'channel', accountId, card }), {
+      history: 'push', keepUnderlying: true, state: { settingsQuery: nav.getVisit().state.settingsQuery },
+    });
+  };
+  const back = () => nav.back(() => {
+    const parent = channel?.card ? { kind: 'channel' as const, accountId: channel.accountId } : undefined;
+    nav.setSettingsDetail(parent);
+  });
 
   const status = (account: ChannelAccountInfo) => {
     const { state: connection, lastEventAt } = account.status;
@@ -86,10 +95,12 @@ export function ChannelsSection() {
   return <div className="flex flex-col gap-6">
     <FeedbackNotice scope="channels" message={error} tone="danger" />
     {detail
-      ? cardOpen
-        ? <CardSettings account={detail} capabilities={detailProvider?.card} busy={busy} run={run} onBack={() => setCardOpen(false)} />
-        : <BotDetail account={detail} state={state} busy={busy} run={run} onBack={() => setDetailId(undefined)} onOpenCard={() => setCardOpen(true)} onDialog={openDialog} />
-      : state.accounts.length === 0
+      ? channel?.card
+        ? <CardSettings account={detail} capabilities={detailProvider?.card} busy={busy} run={run} onBack={back} />
+        : <BotDetail account={detail} state={state} busy={busy} run={run} onBack={back} onOpenCard={() => openChannel(detail.id, true)} onDialog={openDialog} />
+      : channel
+        ? <EmptyState icon={<IconBot />} title={t`机器人不可用`}><Button size="sm" variant="secondary" onClick={back}><Trans>返回</Trans></Button></EmptyState>
+        : state.accounts.length === 0
         ? canAdd
           ? <EmptyState icon={<IconBot />} title={t`还没有机器人`}><Button variant="primary" onClick={() => openDialog({ kind: 'add' })}><IconPlus />{onlyProvider ? <Trans>添加 {onlyProvider} 机器人</Trans> : <Trans>添加机器人</Trans>}</Button></EmptyState>
           : <EmptyState icon={<IconBot />} title={t`还没有机器人`} description={t`在插件中启用机器人通道后可添加`} />
@@ -99,7 +110,7 @@ export function ChannelsSection() {
             const platform = providerName(providerOf(state, account.kind), i18n.locale, account.kind);
             const displayName = botName(account, platform);
             const tag = account.badge || (multiPlatform && displayName !== platform ? platform : undefined);
-            return <button key={account.id} type="button" onClick={() => setDetailId(account.id)} className="-mx-4 flex min-h-14 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3">
+            return <button key={account.id} type="button" onClick={() => openChannel(account.id)} className="-mx-4 flex min-h-14 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3">
               <BotAvatar account={account} size="sm" />
               <span className="flex min-w-0 flex-1 items-center gap-2">
                 <span className="truncate text-sm font-medium text-fg">{displayName}</span>

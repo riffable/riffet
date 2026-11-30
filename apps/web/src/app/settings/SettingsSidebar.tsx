@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowLeft, IconPanelLeft } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -7,6 +7,7 @@ import { SearchField } from '@/components/ui/search-field';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { shortcutHint } from '../shortcuts';
+import { useNav, useStores } from '../state/stores';
 import { filterSettingsNavigation, settingsGroupTitle, settingsSections, type SettingsSection, type SettingsSectionGroup } from './settingsSections';
 
 interface Props {
@@ -25,7 +26,8 @@ interface Props {
  */
 export function SettingsSidebar({ section, onSelect, onClose, onCollapse, onPin, variant = 'sidebar' }: Props) {
   const { t } = useLingui();
-  const [query, setQuery] = useState('');
+  const { nav } = useStores();
+  const query = useNav((state) => state.visit.state.settingsQuery) ?? '';
   const sidebarHint = shortcutHint('toggleSidebar');
   const current = settingsSections.find((item) => item.id === section);
   const selected = (id: SettingsSection) => section === id || current?.parent === id;
@@ -76,7 +78,7 @@ export function SettingsSidebar({ section, onSelect, onClose, onCollapse, onPin,
       <div className="px-2 pb-2">
         <SearchField
           value={query}
-          onChange={setQuery}
+          onChange={(settingsQuery) => nav.updateVisit({ settingsQuery })}
           placeholder={t`搜索设置`}
           aria-label={t`搜索设置`}
           inputClassName="text-xs"

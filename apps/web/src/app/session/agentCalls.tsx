@@ -134,7 +134,7 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
   const name = [actorName, runsOn].filter(Boolean).join(' · ');
   const latest = running && call?.latest ? call.latest : undefined;
   return (
-    <div className="flex min-w-0 flex-col">
+    <div data-agent-call={call && item.key} className="flex min-w-0 flex-col">
       <Disclosure
         touchCompact
         opensPage={Boolean(call && source)}

@@ -17,6 +17,7 @@ import { isAssistantProject } from '@/lib/project-family';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { NO_PAGE } from './state/navStore';
 import { useStores } from './state/stores';
+import type { MessageFocus } from './session/focus-message';
 import type { UiState, UiStore } from './state/uiStore';
 
 function nativeCreatePayloadKey(input: NativeSessionCreateInput): string {
@@ -148,13 +149,13 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   // lists the run or it settles, the seed is ignored.
 
   /** Resolves false when the navigation was refused (a page with unsaved changes stayed open). */
-  const selectProject = useCallback((next: ProjectRecord) => {
+  const selectProject = useCallback((next: ProjectRecord, history: 'push' | 'replace' = 'replace') => {
     return nav.navigate(() => {
       if (next.id !== nav.get().projectId) clearContext(ui);
       if (!next.system) nav.rememberTaskProject(next.id);
       nav.set({ projectId: next.id, memberId: '', sessionId: '', ...NO_PAGE });
       ui.setMobileSidebar(false);
-    });
+    }, { history });
   }, [nav, ui]);
   const selectNoProject = useCallback(() => {
     void nav.navigate(() => {
@@ -164,18 +165,17 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
       ui.setMobileSidebar(false);
     });
   }, [nav, ui]);
-  const selectSession = useCallback((next: Session) => {
-    void nav.navigate(() => {
-      if (next.id !== nav.get().sessionId) { clearContext(ui); nav.set({ focusMessage: undefined, sessionView: undefined }); }
-      const { projects: allProjects, teamMembers: allMembers } = lists.get();
-      const ownerMemberId = next.agentMemberId
-        ?? allProjects.find((item) => item.id === next.projectId)?.agentMemberId
-        ?? allMembers.find((item) => !item.archivedAt && item.scope.kind !== 'project' && item.projectId === next.projectId)?.id
-        ?? '';
-      nav.set({ projectId: next.projectId, memberId: ownerMemberId, sessionId: next.id, ...NO_PAGE });
+  const selectSession = useCallback((next: Session, history: 'push' | 'replace' = 'replace', focus?: MessageFocus) => {
+    return nav.navigate(() => {
+      if (next.id !== nav.get().sessionId) clearContext(ui);
+      nav.set({
+        ...nav.resolveSelection(next), ...NO_PAGE,
+        focusMessage: focus ? { sessionId: next.id, focus } : undefined,
+        ...(next.id !== nav.get().sessionId ? { sessionView: undefined } : {}),
+      });
       ui.setMobileSidebar(false);
-    });
-  }, [lists, nav, ui]);
+    }, { history });
+  }, [nav, ui]);
 
   /**
    * Opens a conversation search result. The conversation is selected first, and the transcript is
@@ -186,11 +186,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   const openMessageHit = (hit: MessageSearchHit) => {
     const target = lists.get().sessions.find((item) => item.id === hit.sessionId);
     if (!target) return;
-    void nav.navigate(() => {
-      if (target.id !== nav.get().sessionId) clearContext(ui);
-      nav.set({ projectId: target.projectId, sessionId: target.id, ...NO_PAGE, focusMessage: { sessionId: hit.sessionId, focus: { messageId: hit.messageId, ...(hit.runId ? { runId: hit.runId } : {}) } } });
-      ui.setMobileSidebar(false);
-    });
+    void selectSession(target, 'push', { messageId: hit.messageId, runId: hit.runId });
   };
 
   /**
@@ -198,20 +194,19 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
    * the transcript is focused on it the way a search result is. A mark whose message is gone still
    * opens its conversation, since the conversation is the closest thing left to it.
    */
-  const openMark = async (id: string) => {
+  const openMark = async (id: string, history: 'push' | 'replace' = 'push') => {
+    const intent = nav.beginNavigationIntent();
     let location: MarkLocation;
-    try { location = await api.locateMark(id); }
-    catch (error) { toast.error(errorMessage(error, t`无法定位这条收藏`)); return; }
+    try { location = await api.locateMark(id, nav.navigationSignal()); }
+    catch (error) { if (intent === nav.getNavigationRevision()) toast.error(errorMessage(error, t`无法定位这条收藏`)); return false; }
+    if (intent !== nav.getNavigationRevision()) return false;
     const { mark } = location;
     const target = lists.get().sessions.find((item) => item.id === mark.sessionId);
-    if (!target) { toast.info(t`原会话已不存在，只能查看收藏里保存的内容`); return; }
+    if (!target) { toast.info(t`原会话已不存在，只能查看收藏里保存的内容`); return false; }
     const focus = location.found ? { messageId: location.messageId, aliases: [mark.anchor.messageId, ...(mark.anchor.aliases ?? [])], ...(mark.quote ? { quote: mark.quote } : {}) } : undefined;
-    const moved = await nav.navigate(() => {
-      if (target.id !== nav.get().sessionId) clearContext(ui);
-      nav.set({ projectId: target.projectId, sessionId: target.id, ...NO_PAGE, focusMessage: focus ? { sessionId: target.id, focus } : undefined });
-      ui.setMobileSidebar(false);
-    });
+    const moved = await selectSession(target, history, focus);
     if (moved && !location.found) toast.info(t`原文已找不到，已打开所在会话`);
+    return moved;
   };
 
   /** Opens a conversation the workbench launched on the reader's behalf (fork, handoff, attempt, template). */
@@ -223,24 +218,32 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
       const origin = result.session.origin;
       if (origin?.kind === 'handoff' && origin.sessionId) lists.markHandedOff(origin.sessionId, result.session.id);
       if (result.run) ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
-      handlers.selectSession(result.session);
+      void selectSession(result.session, 'push');
     };
     // Isolated templates create a new worktree project along with the session. Opening that
     // session before its project is loaded would render the no-project screen instead.
     if (result.project || lists.get().projects.some((item) => item.id === result.session.projectId)) show();
-    else void loadBootstrap().then(show).catch((error) => toast.error(errorMessage(error, t`无法刷新项目列表`)));
-  }, [upsertSession, lists, ui, handlers, loadBootstrap, t]);
+    else {
+      const intent = nav.beginNavigationIntent();
+      void loadBootstrap().then(() => { if (intent === nav.getNavigationRevision()) show(); })
+        .catch((error) => toast.error(errorMessage(error, t`无法刷新项目列表`)));
+    }
+  }, [upsertSession, lists, ui, selectSession, nav, loadBootstrap, t]);
 
   const findSession = useCallback((id: string) => sessions.find((item) => item.id === id), [sessions]);
   const openSessionById = useCallback((id: string) => {
     const target = lists.get().sessions.find((item) => item.id === id);
-    if (target) handlers.selectSession(target);
-    else void loadBootstrap().then((next) => {
-      const launched = next.sessions.find((item) => item.id === id);
-      if (launched) handlers.selectSession(launched);
+    if (target) { void selectSession(target, 'push'); return; }
+    const intent = nav.beginNavigationIntent();
+    void loadBootstrap().then(() => {
+      if (intent !== nav.getNavigationRevision()) return;
+      const found = lists.get().sessions.find((item) => item.id === id);
+      if (found) void selectSession(found, 'push');
       else toast.info(t`该会话已不存在`);
-    }).catch((error) => toast.error(errorMessage(error, t`无法刷新会话列表`)));
-  }, [lists, handlers, loadBootstrap, t]);
+    }).catch((error) => {
+      if (intent === nav.getNavigationRevision()) toast.error(errorMessage(error, t`无法刷新会话列表`));
+    });
+  }, [lists, nav, selectSession, loadBootstrap, t]);
 
   /** An imported conversation may have created its project, so the lists reload before it opens. */
   const openImported = useCallback(async (imported: Session) => {
@@ -251,7 +254,8 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
 
   /** Each attempt lives in a new worktree project, so the lists reload before the group page opens. */
   const onAttemptsStarted = useCallback((group: AttemptGroup) => {
-    void loadBootstrap().then(() => nav.openAttemptsGroup(group.id)).catch((error) => toast.error(errorMessage(error, t`无法刷新项目列表`)));
+    const intent = nav.beginNavigationIntent();
+    void loadBootstrap().then(() => { if (intent === nav.getNavigationRevision()) void nav.navigate(() => nav.openAttemptsGroup(group.id), { history: 'push' }); }).catch((error) => toast.error(errorMessage(error, t`无法刷新项目列表`)));
   }, [loadBootstrap, nav, t]);
 
   const assistantCreationConnection = (body: NativeSessionCreateInput) => {
@@ -328,7 +332,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         // The reader may have moved on while the request was in flight; only follow it if not.
         const current = nav.get();
         if (follow && nav.getNavigationRevision() === navigationRevision && current.projectId === origin.projectId && current.sessionId === origin.sessionId) {
-          handlers.selectSession(result.session);
+          void selectSession(result.session, 'push');
         }
       } catch (error) {
         if (creationWasRejected(error, body)) {
@@ -438,8 +442,9 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         const result = await api.setSessionWorkItem(target.id, { workItemId: 'new' });
         upsertSession(result.session);
         if (result.workItem) {
-          workItems.accept(result.workItem);
-          toast.success(t`已转为任务 #${result.workItem.number}`, { action: { label: t`查看`, onClick: () => { void nav.navigate(() => nav.openPage('tasks')); } } });
+          const task = result.workItem;
+          workItems.accept(task);
+          toast.success(t`已转为任务 #${result.workItem.number}`, { action: { label: t`查看`, onClick: () => { void nav.navigate(() => nav.openTaskDetail(task.id), { history: 'push' }); } } });
         }
       } else {
         const archiving = !target.archivedAt;

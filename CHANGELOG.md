@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On the Web, Back and Forward restore the conversation, task, or search you came from, including your place in the conversation. Opening an Agent call from a team member’s topic now returns to that topic.
 - An orphaned terminal record pointing to a deleted project no longer makes `/api/bootstrap` or `/api/terminals` return 404, and Web now surfaces server 4xx/5xx bootstrap errors in the sidebar instead of labeling an online server as offline (Web).
 - Continuous team members can now start independent topic conversations from the member conversation sidebar (shown in a separate Topics section alongside Main conversation and Calls & messages without replacing the main conversation), and non-main member conversations can be renamed from the header. The collapsed member conversation list toggle now uses a list icon instead of speech bubbles, and its indicator dot only appears when another conversation of that member is waiting, running, or unread (Web).
 - The right session overview now includes a Calls section listing every Agent called from the conversation, sorting waiting and running calls first with live status indicators and direct click-through; the session info popover now mirrors these live states and updates immediately as calls start or finish (Web).

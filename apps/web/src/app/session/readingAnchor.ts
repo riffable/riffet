@@ -74,6 +74,8 @@ export interface BlockAnchor {
 export interface ReadingAnchor {
   rows: { key: string; slot?: string; top: number; height?: number; processOpen?: boolean; blocks?: BlockAnchor[] }[];
   scrollTop: number;
+  /** A historical position can name an item inside the visible rows. Keep it through layout changes. */
+  targetTop?: () => number | undefined;
 }
 
 /** Blocks a reading anchor does not look inside: text runs, media and fences. */
@@ -351,6 +353,8 @@ export function captureReadingAnchor(scroller: HTMLElement, fallback?: () => Rea
  * Undefined when none of the anchor's rows is left anywhere: what the reader was reading is gone.
  */
 export function readingAnchorTop(scroller: HTMLElement, anchor: ReadingAnchor, locate?: (key: string) => number | undefined): number | undefined {
+  const targetTop = anchor.targetTop?.();
+  if (targetTop !== undefined) return targetTop;
   const bounds = scroller.getBoundingClientRect();
   const targetOf = (saved: ReadingAnchor['rows'][number], row: HTMLElement) => {
     // Hot path: keep the exact DOM block while still connected; cold path re-locates by text quote

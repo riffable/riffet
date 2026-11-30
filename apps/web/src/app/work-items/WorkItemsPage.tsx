@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { NativeBackendCatalogEntry, Session, WorkItem, WorkItemAssignee, WorkItemStatus } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
@@ -15,10 +15,10 @@ import { formatDateTime, relativeTime } from '@/lib/i18n/format';
 import { toast } from '@/lib/toast';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { cn, readStored, writeStored } from '@/lib/utils';
-import { PageScaffold } from '../PageScaffold';
+import { PageScaffold, usePageVisit } from '../PageScaffold';
 import { ServerAction } from '../ServerAvailability';
 import { useServerAvailability } from '../state/serverAvailability';
-import { useStores, useWorkItems } from '../state/stores';
+import { useNav, useStores, useWorkItems } from '../state/stores';
 import { BOARD_STATUSES, WORK_ITEM_DRAG_TYPE, byAttention, byInbox, bySettled, DONE_SHOWN_MS, LIST_STATUSES, summarizeWorkItems, viewWorkItems, type WorkItemView } from './model';
 import { activateWorkItem, AssigneeMark, LiveMark, SectionHeading, StatusIcon, useAssigneeLabel, useStatusLabel, useSubmissionClue, WorkItemNumber } from './parts';
 import { NewWorkItemDialog, type NewWorkItemDraft } from './NewWorkItemDialog';
@@ -61,27 +61,34 @@ export interface WorkItemsPageProps {
 /** 任务看板 (docs/TASK-BOARD.md §9): the inbox and watching strip over a board or a list, and one item's panel beside them. */
 export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, onClose, onOpenSidebar, onExpandSidebar, onOpenSession, onStart }: WorkItemsPageProps) {
   const { t } = useLingui();
-  const { workItems } = useStores();
+  const { nav, workItems } = useStores();
   const server = useServerAvailability();
   const items = useWorkItems((state) => state.items);
   useEffect(() => { workItems.ensureLoaded(); }, [workItems]);
   const statusLabel = useStatusLabel();
   const assigneeLabel = useAssigneeLabel();
-  const [chosenView, setView] = useState<View>(() => readStored(VIEW_KEY) === 'list' ? 'list' : 'board');
+  const visit = usePageVisit('tasks');
+  const visitId = visit.id;
+  const selectedId = useNav((state) => state.taskId);
+  const savedBoard = visit.state.taskBoard;
+  const [defaultBoard] = useState(() => ({
+    view: (readStored(VIEW_KEY) === 'list' ? 'list' : 'board') as View,
+    projectId: readStored(PROJECT_KEY) ?? ALL,
+    filters: [...readFilters()],
+    query: '',
+    doneExpanded: false,
+    scrollTop: 0,
+  }));
+  const board = savedBoard ?? defaultBoard;
+  const { view: chosenView, projectId, query, doneExpanded } = board;
+  const filters = useMemo(() => new Set(board.filters), [board.filters]);
+  const boardScroll = useRef<HTMLDivElement>(null);
+  const detailScroll = useRef<HTMLDivElement>(null);
   // A phone has no room for columns side by side: it always lists (docs/TASK-BOARD.md §9).
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const view: View = mobile ? 'list' : chosenView;
-  const [projectId, setProjectId] = useState(() => readStored(PROJECT_KEY) ?? ALL);
-  /** `agent:<backendId>`, `owner`, or `label:<name>`; every one must match. */
-  const [filters, setFilters] = useState<ReadonlySet<string>>(readFilters);
-  const [query, setQuery] = useState('');
   const [inboxOpen, setInboxOpen] = useState(() => readStored(INBOX_OPEN_KEY) !== '0');
   const [watchingOpen, setWatchingOpen] = useState(() => readStored(WATCHING_OPEN_KEY) !== '0');
-  const [doneExpanded, setDoneExpanded] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | undefined>(() => workItems.takeReveal());
-  // A conversation's task mark asked for an item while the board was already showing.
-  const revealId = useWorkItems((state) => state.revealId);
-  useEffect(() => { if (revealId) setSelectedId(workItems.takeReveal()); }, [revealId, workItems]);
   const [draft, setDraft] = useState<NewWorkItemDraft>();
   const [dropTarget, setDropTarget] = useState<DropZone>();
   const [draggingId, setDraggingId] = useState<string>();
@@ -116,20 +123,43 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
   const overview = useMemo(() => summarizeWorkItems(shown, today), [shown, today]);
   const selected = views.find((entry) => entry.item.id === selectedId);
   const family = useMemo(() => familyOf(views), [views]);
+  const boardReady = items !== undefined;
+  const detailReady = Boolean(selected);
 
-  const changeView = (next: View) => { setView(next); writeStored(VIEW_KEY, next === 'board' ? undefined : next); };
-  const changeProject = (next: string) => { setProjectId(next); writeStored(PROJECT_KEY, next || undefined); };
-  const toggleFilter = (key: string) => setFilters((current) => {
-    const next = new Set(current);
+  useLayoutEffect(() => {
+    if (!boardReady) return;
+    const saved = nav.readVisitState(visitId)?.taskBoard;
+    if (boardScroll.current) boardScroll.current.scrollTop = saved?.scrollTop ?? 0;
+  }, [nav, visitId, boardReady]);
+  useLayoutEffect(() => {
+    if (detailReady && detailScroll.current) detailScroll.current.scrollTop = nav.readVisitState(visitId)?.taskBoard?.panelScrollTop ?? 0;
+  }, [nav, visitId, detailReady]);
+
+  useLayoutEffect(() => nav.captureVisit(() => nav.getVisit().id === visitId ? ({
+    taskBoard: { ...board, scrollTop: boardScroll.current?.scrollTop ?? board.scrollTop, panelScrollTop: detailScroll.current?.scrollTop },
+  }) : undefined), [nav, board, visitId]);
+
+  const updateBoard = (change: Partial<typeof board>) => nav.updateVisit({ taskBoard: { ...board, ...change } });
+  const changeView = (next: View) => { updateBoard({ view: next }); writeStored(VIEW_KEY, next === 'board' ? undefined : next); };
+  const changeProject = (next: string) => { updateBoard({ projectId: next }); writeStored(PROJECT_KEY, next || undefined); };
+  const toggleFilter = (key: string) => {
+    const next = new Set(filters);
     if (next.has(key)) next.delete(key); else next.add(key);
+    updateBoard({ filters: [...next] });
     writeStored(FILTERS_KEY, next.size ? JSON.stringify([...next]) : undefined);
-    return next;
-  });
-  const clearFilters = () => { setFilters(new Set()); writeStored(FILTERS_KEY, undefined); };
+  };
+  const clearFilters = () => { updateBoard({ filters: [] }); writeStored(FILTERS_KEY, undefined); };
   const toggleInbox = () => setInboxOpen((open) => { const next = !open; writeStored(INBOX_OPEN_KEY, next ? undefined : '0'); return next; });
   const toggleWatching = () => setWatchingOpen((open) => { const next = !open; writeStored(WATCHING_OPEN_KEY, next ? undefined : '0'); return next; });
 
-  const open = (id: string) => setSelectedId((current) => current === id ? undefined : id);
+  const closeDetail = () => nav.back(() => nav.openTaskDetail(selected?.item.parentId));
+  const open = (id: string) => {
+    if (selectedId === id) { closeDetail(); return; }
+    void nav.navigate(() => nav.openTaskDetail(id), {
+      history: 'push',
+      state: { taskBoard: { ...board, scrollTop: boardScroll.current?.scrollTop ?? board.scrollTop, panelScrollTop: 0 } },
+    });
+  };
   const start = async (item: WorkItem) => {
     if (server.offline) { toast.error(server.actionDisabledReason); return false; }
     setStarting(item.id);
@@ -158,9 +188,10 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
       title={t`任务看板`}
       column="board"
       sidebarCollapsed={sidebarCollapsed}
-      onClose={onClose}
+      onClose={selectedId ? closeDetail : onClose}
       onOpenSidebar={onOpenSidebar}
       onExpandSidebar={onExpandSidebar}
+      scrollRef={boardScroll}
       // A phone's top bar takes icons only (mobile.md §10.2), as 自动化's 新建 does.
       actions={(
         <ServerAction>
@@ -179,13 +210,18 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
           starting={starting === selected.item.id}
           onStart={start}
           onOpenSession={onOpenSession}
-          onOpenItem={setSelectedId}
+          onOpenItem={open}
           onNewChild={(parent) => setDraft(newDraft({ parentId: parent.id, projectId: parent.projectId }))}
-          onClose={() => setSelectedId(undefined)}
+          onClose={closeDetail}
+          scrollRef={detailScroll}
         />
       )}
     >
-      {empty ? (
+      {selectedId && boardReady && !selected ? (
+        <EmptyState className="mt-16" title={t`任务不可用`}>
+          <Button size="sm" variant="secondary" onClick={closeDetail}><Trans>返回</Trans></Button>
+        </EmptyState>
+      ) : empty ? (
         <EmptyState
           className="mt-16"
           icon={<IconSquareKanban />}
@@ -226,7 +262,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
           )}
           <SearchField
             value={query}
-            onChange={setQuery}
+            onChange={(query) => updateBoard({ query })}
             placeholder={t`搜索任务、#编号…`}
             aria-label={t`搜索任务`}
             className="w-56 max-md:order-last max-md:w-full"
@@ -401,7 +437,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                           size="xs"
                           variant="quiet"
                           className="self-start text-fg-3"
-                          onClick={() => setDoneExpanded((expanded) => !expanded)}
+                          onClick={() => updateBoard({ doneExpanded: !doneExpanded })}
                         >
                           {doneExpanded ? t`收起` : t`显示其余 ${hiddenDone} 项`}
                         </Button>
@@ -444,7 +480,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
       backends={backends}
       parents={views.filter(({ item }) => !item.parentId && item.status !== 'done' && item.status !== 'cancelled')}
       onClose={() => setDraft(undefined)}
-      onCreated={(item, startNow) => { setSelectedId(item.id); if (startNow) void start(item); }}
+      onCreated={(item, startNow) => { open(item.id); if (startNow) void start(item); }}
     />
   </>;
 }

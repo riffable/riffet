@@ -28,8 +28,8 @@ function isTextField(element: HTMLElement): boolean {
 export const ModalDialogContext = React.createContext(false);
 const DialogModalPropContext = React.createContext(true);
 
-export function Dialog({ open, defaultOpen, onOpenChange, onBack, modal = true, ...props }: React.ComponentProps<typeof Primitive.Root> & { onBack?: () => void }) {
-  const { scope, ...state } = useOverlayState({ open, defaultOpen, onOpenChange, onBack });
+export function Dialog({ open, defaultOpen, onOpenChange, onBack, modal = true, routeManaged, ...props }: React.ComponentProps<typeof Primitive.Root> & { onBack?: () => void; routeManaged?: boolean }) {
+  const { scope, ...state } = useOverlayState({ open, defaultOpen, onOpenChange, onBack, escapeOnly: routeManaged });
   return (
     <OverlayScopeContext.Provider value={scope}>
       <OverlayOpenContext.Provider value={state.open}>

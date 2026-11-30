@@ -453,7 +453,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
   const closedStack: ClosedTab[] = [];
   let pendingKeep = '';
   let launched: { sessionId: string; at: number } | undefined;
-  let mirroringNav = false;
+  let restoringVisit = false;
 
   const sessionMap = () => new Map(lists.get().sessions.map((session) => [session.id, session]));
   const sessionOf = (id: string) => lists.get().sessions.find((session) => session.id === id);
@@ -503,21 +503,17 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     store.set((state) => normalizeState({ ...state, ...change(state) }));
   };
   const syncFocusedSession = () => {
-    if (isPageOpen(nav.get())) return;
+    if (restoringVisit || isPageOpen(nav.get())) return;
     const nextSessionId = activeSessionIdOf(store.get());
     const current = nav.get();
     if (nextSessionId) {
       const session = sessionOf(nextSessionId);
       if (!session || session.archivedAt || (current.projectId === session.projectId && current.sessionId === session.id)) return;
-      mirroringNav = true;
-      nav.set({ projectId: session.projectId, sessionId: session.id });
-      mirroringNav = false;
+      void nav.navigate(() => nav.set({ ...nav.resolveSelection(session), ...NO_PAGE }));
       return;
     }
     if (current.sessionId === '') return;
-    mirroringNav = true;
-    nav.set({ sessionId: '', ...NO_PAGE });
-    mirroringNav = false;
+    void nav.navigate(() => nav.set({ sessionId: '', memberId: '', ...NO_PAGE }));
   };
   const withDiscardGuard = (closingTabs: readonly WorkspaceTab[], commit: () => void) => {
     const dirty = dirtyFilesOf(closingTabs);
@@ -1187,12 +1183,22 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     persisted = { workspace, tabStyle: state.tabStyle, openMode: state.openMode, newMode: state.newMode, splitOrientation: state.splitOrientation };
   });
 
-  let lastNavSession = nav.get().sessionId;
-  nav.subscribe(() => {
-    const { sessionId, projectId } = nav.get();
-    if (sessionId === lastNavSession) return;
-    lastNavSession = sessionId;
-    if (mirroringNav) return;
+  nav.captureVisit(() => {
+    const current = store.get();
+    if (isPageOpen(nav.get()) || activeSessionIdOf(current) !== nav.get().sessionId) return;
+    const pane = paneOf(current.activePaneId);
+    return pane && { workspace: { paneId: pane.id, tabId: pane.activeTabId } };
+  });
+
+  const revealVisit = () => {
+    const { projectId, sessionId, visit } = nav.get();
+    if (isPageOpen(nav.get()) || (sessionId && isMain(sessionId))) return;
+    const saved = visit.state.workspace;
+    const pane = saved && paneOf(saved.paneId);
+    if (pane && saved.tabId && pane.tabs.some(tab => tab.id === saved.tabId)) {
+      focus(pane.id, saved.tabId);
+      return;
+    }
     if (!sessionId) {
       if (isPageOpen(nav.get())) return;
       update((state) => {
@@ -1213,7 +1219,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     if (activeSessionIdOf(store.get()) === sessionId) return;
     const keep = takeLaunched(sessionId) || pendingKeep === sessionId;
     pendingKeep = '';
-    actions.openSession(sessionId, { keep });
+    actions.openSession(sessionId, { keep, ...(pane && !sessionLocation(sessionId) ? { paneId: pane.id } : {}) });
     // Creating a new conversation from a home tab replaces that temporary home tab.
     update((state) => ({
       panes: state.panes.map((pane) => {
@@ -1222,6 +1228,16 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
         return tabs.length ? { ...pane, tabs } : pane;
       }),
     }));
+  };
+  let lastVisit = nav.get().visit;
+  let lastSession = nav.get().sessionId;
+  nav.subscribe(() => {
+    const { visit, sessionId } = nav.get();
+    if (visit.id === lastVisit.id && sessionId === lastSession) return;
+    lastVisit = visit;
+    lastSession = sessionId;
+    restoringVisit = true;
+    try { revealVisit(); } finally { restoringVisit = false; }
   });
 
   let lastSeed = ui.get().nativeRunSeed;

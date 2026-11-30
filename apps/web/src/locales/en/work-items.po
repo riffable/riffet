@@ -91,6 +91,10 @@ msgstr "Delivery"
 msgid "任务 #{0} 状态变化"
 msgstr "Task #{0} status changes"
 
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "任务不可用"
+msgstr "Task unavailable"
+
 #: src/app/work-items/WorkItemOverview.tsx
 msgid "任务总数"
 msgstr "Total tasks"
@@ -150,10 +154,6 @@ msgstr "What to watch for"
 #: src/app/work-items/WorkItemOverview.tsx
 msgid "关联会话"
 msgstr "Linked conversations"
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "关闭"
-msgstr "Close"
 
 #: src/app/work-items/InboxAlertDock.tsx
 msgid "关闭通知"
@@ -886,6 +886,11 @@ msgstr "Commands run"
 #: src/app/work-items/WorkItemOverview.tsx
 msgid "近 {dayCount} 天"
 msgstr "Last {dayCount} days"
+
+#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "返回"
+msgstr "Back"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "返工"

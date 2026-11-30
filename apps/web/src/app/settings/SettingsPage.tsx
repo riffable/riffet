@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AppSettings } from '@contracts';
 import { IconArrowLeft, IconChevronRight, IconMaximize, IconMinimize } from '@/components/icons';
@@ -11,8 +11,7 @@ import type { ProjectRecord } from '@/lib/api';
 import type { SettingsPresentation } from '@/lib/display-settings';
 import { useDiscardGuard } from '@/lib/dialogs';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
-import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
-import { cn, errorMessage } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { cancelSettingsTransition, runSettingsTransition, SETTINGS_LIST_LEVEL, viewTransitionsSupported } from '@/lib/view-transition';
 import { PageScaffold } from '../PageScaffold';
 import { shortcutsSuspended } from '../shortcuts';
@@ -104,8 +103,8 @@ function useSettingsSession(active: boolean) {
       if (!(await confirmLeave())) return false;
       clearDirty();
       return true;
-    });
-  }, [active, nav, confirmLeave, clearDirty]);
+    }, () => backendsDirty || filesDirty || sectionBusy);
+  }, [active, nav, confirmLeave, clearDirty, backendsDirty, filesDirty, sectionBusy]);
 
   const known = settingsSections.some((item) => item.id === section);
   const current = settingsSections.find((item) => item.id === (known ? section : DEFAULT_SETTINGS_SECTION))!;
@@ -117,12 +116,12 @@ function useSettingsSession(active: boolean) {
   const groupTitle = settingsGroupTitle(current.group);
 
   const openPluginPage = useCallback(async (id: string) => {
-    await nav.navigate(() => nav.openPlugins(id.split('/')[0], id));
+    await nav.navigate(() => nav.openPlugins(id.split('/')[0], id), { history: 'push' });
   }, [nav]);
 
   /** A plugin's own page, where a recognizer's models are installed. */
   const openPluginDetails = useCallback(async (id: string) => {
-    await nav.navigate(() => nav.openPlugins(id, '', 'page'));
+    await nav.navigate(() => nav.openPlugins(id, '', 'page'), { history: 'push' });
   }, [nav]);
 
   const sectionEnter = viewTransitionsSupported() ? '' : 'animate-in fade-in-0 duration-[var(--duration-base)] ease-[var(--ease-decelerate)]';
@@ -134,8 +133,6 @@ function useSettingsSession(active: boolean) {
     current,
     parent,
     groupTitle,
-    confirmLeave,
-    clearDirty,
     sectionEnter,
     openPluginPage,
     openPluginDetails,
@@ -243,6 +240,7 @@ export function SettingsDialog({
 }: DialogProps) {
   const { t } = useLingui();
   const {
+    nav,
     section,
     sectionVisit,
     current,
@@ -261,7 +259,7 @@ export function SettingsDialog({
   }, [open]);
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }} onBack={onClose}>
+    <Dialog open={open} routeManaged onOpenChange={(next) => { if (!next) onClose(); }}>
       {/* During a section's View Transition the pseudo-element tree covers the page and a click
           resolves to <html>, which Radix reads as outside the dialog. A real outside click lands on
           the overlay, never on <html>, so only that target is ignored. */}
@@ -284,7 +282,7 @@ export function SettingsDialog({
         >
           <header className="flex h-13 shrink-0 items-center gap-2 px-6 pr-12 edge-b">
             {parent && (
-              <Button size="icon-xs" variant="quiet" aria-label={t`返回${parent.label}`} onClick={() => void onSelectSection(parent.id)}>
+              <Button size="icon-xs" variant="quiet" aria-label={t`返回${parent.label}`} onClick={() => nav.back(() => nav.setSettingsSection(parent.id, { mobileDetail: true }))}>
                 <IconArrowLeft />
               </Button>
             )}
@@ -356,8 +354,6 @@ export function SettingsPage({
     current,
     parent,
     groupTitle,
-    confirmLeave,
-    clearDirty,
     sectionEnter,
     openPluginPage,
     openPluginDetails,
@@ -366,63 +362,36 @@ export function SettingsPage({
     setSectionBusy,
   } = useSettingsSession(true);
   const mobileDetail = useNav((state) => state.settingsMobileDetail);
-  const [mobileQuery, setMobileQuery] = useState('');
-  const navigationPending = useRef(false);
-  const navigationGeneration = useRef(0);
+  const detail = useNav((state) => state.settingsDetail);
+  const mobileQuery = useNav((state) => state.visit.state.settingsQuery) ?? '';
 
-  useLayoutEffect(() => {
-    navigationPending.current = false;
-    return () => {
-      navigationGeneration.current += 1;
-      cancelSettingsTransition();
-    };
-  }, []);
+  useLayoutEffect(() => () => cancelSettingsTransition(), []);
 
   const selectMobileSection = async (next: SettingsSection) => {
     if (next === 'design') {
-      await nav.navigate(() => nav.openPage('design'));
+      await nav.navigate(() => nav.openPage('design'), { history: 'push' });
       return;
     }
-    if (navigationPending.current) return;
-    navigationPending.current = true;
-    const generation = navigationGeneration.current;
-    try {
-      if (next !== section && !(await confirmLeave())) return;
-      if (generation !== navigationGeneration.current) return;
-      await runSettingsTransition({ from: mobileDetail ? section : SETTINGS_LIST_LEVEL, to: next, mobile: true }, () => {
-        if (generation !== navigationGeneration.current) return;
-        if (next !== section) clearDirty();
-        nav.setSettingsSection(next, { mobileDetail: true });
-      });
-    } catch (error) { onError(errorMessage(error, t`无法切换设置分区`)); }
-    finally { if (generation === navigationGeneration.current) navigationPending.current = false; }
+    await nav.navigate(() => nav.setSettingsSection(next, { mobileDetail: true }), {
+      history: 'push',
+      keepUnderlying: true,
+      transition: (commit) => runSettingsTransition({ from: mobileDetail ? section : SETTINGS_LIST_LEVEL, to: next, mobile: true }, commit),
+    });
   };
 
-  const returnToMobileList = useCallback(async () => {
-    if (current.parent) { await selectMobileSection(current.parent); return; }
-    if (navigationPending.current) return;
-    navigationPending.current = true;
-    const generation = navigationGeneration.current;
-    try {
-      if (!(await confirmLeave())) return;
-      if (generation !== navigationGeneration.current) return;
-      clearDirty();
-      await runSettingsTransition({ from: section, to: SETTINGS_LIST_LEVEL, mobile: true }, () => {
-        if (generation !== navigationGeneration.current) return;
-        nav.setSettingsSection(section, { mobileDetail: false, bumpVisit: true });
-      });
-    } catch (error) { onError(errorMessage(error, t`无法返回设置分区`)); }
-    finally { if (generation === navigationGeneration.current) navigationPending.current = false; }
-  }, [current.parent, section, confirmLeave, clearDirty, nav, onError, t]);
+  const backFromMobileDetail = () => nav.back(() => {
+    if (detail) nav.setSettingsDetail(detail.kind === 'channel' && detail.card ? { kind: 'channel', accountId: detail.accountId } : undefined);
+    else nav.setSettingsSection(parent?.id ?? section, { mobileDetail: Boolean(parent), bumpVisit: true });
+  });
 
-  const handleClose = useCallback(() => {
+  const handleClose = () => {
     if (shortcutsSuspended()) return;
-    if (!desktop && mobileDetail && window.matchMedia(MOBILE_LAYOUT_QUERY).matches) {
-      void returnToMobileList();
+    if (!desktop && mobileDetail) {
+      backFromMobileDetail();
       return;
     }
     onClose();
-  }, [desktop, mobileDetail, returnToMobileList, onClose]);
+  };
 
   const mobileGrouped = useMemo(() => {
     const matched = filterSettingsNavigation(mobileQuery);
@@ -441,7 +410,7 @@ export function SettingsPage({
       sectionEnter={sectionEnter}
       project={project}
       settings={settings}
-      onSelectSection={onSelectSection}
+      onSelectSection={desktop ? onSelectSection : selectMobileSection}
       onRefreshBackends={onRefreshBackends}
       onSettingsChanged={onSettingsChanged}
       onLogout={onLogout}
@@ -457,7 +426,7 @@ export function SettingsPage({
   );
 
   // Mobile: two-level full-screen drill-down (category list -> section detail) matching mobile.md §10.
-  const mobileOverlay = useOverlayState({ open: !desktop, onOpenChange: (next) => { if (!next) handleClose(); } });
+  const mobileOverlay = useOverlayState({ open: !desktop, escapeOnly: true, onOpenChange: (next) => { if (!next) handleClose(); } });
   if (!desktop) {
     return (
       <OverlayScopeContext.Provider value={mobileOverlay.scope}>
@@ -471,7 +440,7 @@ export function SettingsPage({
               <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-12 pt-4" aria-label={t`设置分区`}>
                 <SearchField
                   value={mobileQuery}
-                  onChange={setMobileQuery}
+                  onChange={(settingsQuery) => nav.updateVisit({ settingsQuery })}
                   placeholder={t`搜索设置`}
                   aria-label={t`搜索设置`}
                 />
@@ -503,7 +472,7 @@ export function SettingsPage({
           ) : (
             <div style={{ viewTransitionName: 'settings-panel' }} className="flex min-h-0 flex-1 flex-col">
               <header className="flex h-12 shrink-0 items-center gap-2 px-1.5 edge-b">
-                <Button size="icon-sm" variant="quiet" className="-mr-2 size-11" aria-label={parent ? t`返回${parent.label}` : t`返回设置分区`} onClick={() => void returnToMobileList()}><IconArrowLeft /></Button>
+                <Button size="icon-sm" variant="quiet" className="-mr-2 size-11" aria-label={detail ? t`返回` : parent ? t`返回${parent.label}` : t`返回设置分区`} onClick={backFromMobileDetail}><IconArrowLeft /></Button>
                 <h1 className="min-w-0 truncate text-sm font-medium text-fg">{current.label}</h1>
               </header>
               <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-16 pt-6">
@@ -523,7 +492,7 @@ export function SettingsPage({
       title={
         parent ? (
           <span className="inline-flex items-center gap-1.5">
-            <Button size="icon-xs" variant="quiet" aria-label={t`返回${parent.label}`} onClick={() => void onSelectSection(parent.id)}><IconArrowLeft /></Button>
+            <Button size="icon-xs" variant="quiet" aria-label={t`返回${parent.label}`} onClick={() => nav.back(() => nav.setSettingsSection(parent.id, { mobileDetail: true }))}><IconArrowLeft /></Button>
             <span>{current.label}</span>
           </span>
         ) : current.label

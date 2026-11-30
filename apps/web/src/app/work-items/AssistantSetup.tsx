@@ -98,13 +98,13 @@ export function useAssistantSetup({ projectId, backendId, profileId, memberId, m
   };
   const openSettings = () => {
     if (onOpenConfig) { onOpenConfig(); return; }
-    void nav.navigate(() => { nav.openSettings('assistant'); ui.setMobileSidebar(false); }, { keepUnderlying: true });
+    void nav.navigate(() => { nav.openSettings('assistant'); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' });
   };
   const openAbilities = () => {
     void nav.navigate(() => {
       ui.set({ extensionsFocus: { projectId, backendId, kind: 'skill', at: Date.now() } });
       nav.openPage('extensions');
-    });
+    }, { history: 'push' });
   };
   return {
     projectId,

@@ -19,7 +19,7 @@ import { compareText, formatClock } from '@/lib/i18n/format';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { cn, errorMessage } from '@/lib/utils';
 import { invalidateSlashCatalogs } from '../session/useSlashCatalog';
-import { useStores } from '../state/stores';
+import { useNav, useStores } from '../state/stores';
 import { ExtensionCatalog } from './ExtensionCatalog';
 import { ExtensionInspector } from './ExtensionInspector';
 import { extensionActions, extensionContextKey, extensionEntryKey, extensionStatus, isRiffetSource, RIFFET_SOURCE_ID, riffetActivationBadge, type ExtensionCreation, type ExtensionEntry, type ExtensionSourceContext } from './model';
@@ -39,7 +39,7 @@ interface Props {
   onOpenSidebar(): void;
   onExpandSidebar(): void;
   onError(message: string): void;
-  onBeforeLeaveChange(guard: (() => Promise<boolean>) | undefined): void;
+  onBeforeLeaveChange(guard: (() => Promise<boolean>) | undefined, shouldBlock?: () => boolean): void;
 }
 
 const pageSize = 20;
@@ -75,6 +75,8 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
   const { t } = useLingui();
   const agentLabel = useBackendLabel();
   const { nav, ui } = useStores();
+  const settingsOpen = useNav(state => state.settingsOpen);
+  const foreground = active && !settingsOpen;
   const actionLabels: Record<ExtensionAction, string> = { enable: t`启用`, disable: t`停用`, install: t`安装插件`, uninstall: t`卸载`, update: t`更新`, reload: t`重载 MCP`, login: t`认证` };
   const [projectId, setProjectId] = useState('');
   // Extensions belong to the Agent's native configuration, not the conversation's LLM provider.
@@ -197,13 +199,20 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
   const failed = visibleSources.filter(source => source.error);
 
   const discardSelection = useCallback(() => { selectedSnapshot.current = undefined; setSelectedKey(undefined); setCreation(undefined); setDirty(false); }, []);
+  useLayoutEffect(() => {
+    if (active) return;
+    discardSelection();
+    setPicker(undefined);
+    setFiltersOpen(false);
+    setShowDiagnostics(false);
+  }, [active, discardSelection]);
   const { confirm: confirmDiscard } = useDiscardGuard(active && dirty, active && busy);
   const guard = useCallback(async () => {
     if (!await confirmDiscard()) return false;
     discardSelection(); setPicker(undefined); setFiltersOpen(false);
     return true;
   }, [confirmDiscard, discardSelection]);
-  useEffect(() => { onBeforeLeaveChange(guard); return () => onBeforeLeaveChange(undefined); }, [guard, onBeforeLeaveChange]);
+  useEffect(() => { onBeforeLeaveChange(guard, () => dirty || busy); return () => onBeforeLeaveChange(undefined); }, [guard, dirty, busy, onBeforeLeaveChange]);
   // Keep a removed Agent/profile from leaving an unusable directory, while preserving drafts.
   useEffect(() => {
     if (dirty || busy || backend === RIFFET_SOURCE_ID) return;
@@ -241,7 +250,7 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
     return () => { stopped = true; };
   }, [active, missingCapabilities, ensureCapabilities, sources]);
   useEffect(() => {
-    if (!active) return;
+    if (!foreground) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || picker || creation) return;
       if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
@@ -250,10 +259,10 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, picker, creation]);
+  }, [foreground, picker, creation]);
 
-  const closePage = useCallback(() => { void guard().then(ok => { if (ok) onClose(); }); }, [guard, onClose]);
-  const overlay = useOverlayState({ open: active, onOpenChange: next => { if (!next) closePage(); } });
+  const closePage = onClose;
+  const overlay = useOverlayState({ open: foreground, escapeOnly: true, onOpenChange: next => { if (!next) closePage(); } });
   const resetFilters = useCallback(() => { setQuery(''); setScope('all'); setOrigin('all'); setStatus('all'); setSort('default'); }, []);
   const openEntry = useCallback((key: string, trigger?: HTMLElement) => {
     if (key === selectedKey) return;
@@ -452,7 +461,7 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
         <div className="extensions-browse-bar">
           <div className="extensions-kind-tabs"><UnderlineTabs value={kind} onChange={next => { if (next !== kind) void switchContext({ kind: next }); }} ariaLabel={t`扩展类型`} options={visibleKinds.map(value => ({ value, label: <>{extensionKinds[value]}<span className="extensions-kind-count">{counts[value]}</span></>, disabled: busy }))} /></div>
           <div className="extensions-toolbar">
-            <Popover open={filtersOpen} onOpenChange={setFiltersOpen}><PopoverTrigger asChild><Button size="icon-sm" title={t({ message: '筛选', context: 'extensions-filters-label' })} variant={activeFilters.length ? 'secondary' : 'quiet'} aria-label={activeFilters.length ? t`筛选，${activeFilters.length} 项已启用` : t({ message: '筛选', context: 'extensions-filters-label' })}><IconSettings2 />{activeFilters.length > 0 && <span className="text-2xs tabular-nums">{activeFilters.length}</span>}</Button></PopoverTrigger><PopoverContent mobileSheet align="end" className="w-[340px] max-w-[calc(100vw-24px)] p-4">
+            <Popover open={foreground && filtersOpen} onOpenChange={setFiltersOpen}><PopoverTrigger asChild><Button size="icon-sm" title={t({ message: '筛选', context: 'extensions-filters-label' })} variant={activeFilters.length ? 'secondary' : 'quiet'} aria-label={activeFilters.length ? t`筛选，${activeFilters.length} 项已启用` : t({ message: '筛选', context: 'extensions-filters-label' })}><IconSettings2 />{activeFilters.length > 0 && <span className="text-2xs tabular-nums">{activeFilters.length}</span>}</Button></PopoverTrigger><PopoverContent mobileSheet align="end" className="w-[340px] max-w-[calc(100vw-24px)] p-4">
               <div className="mb-4 flex items-center justify-between"><h2 className="text-sm font-medium"><Trans context="extensions-filters-label">筛选</Trans></h2><Button size="xs" variant="quiet" onClick={resetFilters}><Trans>重置</Trans></Button></div>
               <div className="grid grid-cols-2 gap-3">
                 {!isRiffet && <Field label={t`作用域`}><Select label={t`作用域筛选`} value={scope} onChange={setScope} options={[{ value: 'all', label: t`全部作用域` }, ...Object.entries(extensionScopes).filter(([value]) => value !== 'riffet' || ownScope).map(([value, label]) => ({ value, label }))]} /></Field>}
@@ -469,7 +478,7 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
         <FeedbackNotice scope={JSON.stringify(['extensions-directory', projectId, backend, profileId])} message={failed.length > 0 && t`扩展目录读取失败`} className="mb-3" tone="warning"
           action={() => <Button size="xs" variant="quiet" onClick={() => setShowDiagnostics(true)}><Trans>查看详情</Trans></Button>} />
         {activeFilters.length > 0 && <div className="extensions-active-filters">{activeFilters.map((filter, index) => <button key={`${index}:${filter.label}`} type="button" className="extensions-filter-chip" onClick={filter.clear} aria-label={t`取消筛选：${filter.label}`}><span className="truncate">{filter.label}</span><IconX className="size-3 shrink-0" /></button>)}<Button size="xs" variant="quiet" onClick={resetFilters}><Trans>清除</Trans></Button></div>}
-        {!sources.length && !loading ? <EmptyState title={t`暂无 Agent 配置`}><Button variant="secondary" onClick={() => { void nav.navigate(() => { nav.openSettings('backends'); ui.setMobileSidebar(false); }, { keepUnderlying: true }); }}><IconSettings2 /><Trans>打开设置</Trans></Button></EmptyState> : currentSource?.inventory && !currentSource.loading && counts[kind] === 0 && !query && activeFilters.length === 0 ? <EmptyState title={t`暂无 ${emptyKindLabel}`}>{kind === 'plugin' ? <Button variant="secondary" disabled={busy} onClick={() => void openPicker('install')}><IconDownload /><Trans>安装插件</Trans></Button> : createTargets.length > 0 && <Button variant="secondary" disabled={busy} onClick={event => void openCreation(event.currentTarget)}><IconPlus /><Trans>新建</Trans></Button>}</EmptyState> : <ExtensionCatalog entries={pageEntries} selectedKey={selectedKey} checked={checked} batchMode={batchMode} hasFilters={Boolean(query || activeFilters.length)} runtime={runtime} loading={Boolean(currentSource?.loading)} disabled={busy} resetKey={`${filterKey}|${page}`} onOpen={openEntry} onSelect={selectEntry} onSelectAll={value => setChecked(value ? new Set(pageEntries.map(entry => entry.key)) : new Set())} onReset={resetFilters} enableCount={dirty ? 0 : enableEntries.length} disableCount={dirty ? 0 : disableEntries.length} batchLoading={checkedEntries.some(entry => entry.item.actions === undefined && entry.item.kind !== 'skill' && !entry.capabilities && !entry.capabilityError)} onBatch={enable => void batch(enable)} onClearSelection={() => setChecked(new Set())} />}
+        {!sources.length && !loading ? <EmptyState title={t`暂无 Agent 配置`}><Button variant="secondary" onClick={() => { void nav.navigate(() => { nav.openSettings('backends'); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); }}><IconSettings2 /><Trans>打开设置</Trans></Button></EmptyState> : currentSource?.inventory && !currentSource.loading && counts[kind] === 0 && !query && activeFilters.length === 0 ? <EmptyState title={t`暂无 ${emptyKindLabel}`}>{kind === 'plugin' ? <Button variant="secondary" disabled={busy} onClick={() => void openPicker('install')}><IconDownload /><Trans>安装插件</Trans></Button> : createTargets.length > 0 && <Button variant="secondary" disabled={busy} onClick={event => void openCreation(event.currentTarget)}><IconPlus /><Trans>新建</Trans></Button>}</EmptyState> : <ExtensionCatalog entries={pageEntries} selectedKey={selectedKey} checked={checked} batchMode={batchMode} hasFilters={Boolean(query || activeFilters.length)} runtime={runtime} loading={Boolean(currentSource?.loading)} disabled={busy} resetKey={`${filterKey}|${page}`} onOpen={openEntry} onSelect={selectEntry} onSelectAll={value => setChecked(value ? new Set(pageEntries.map(entry => entry.key)) : new Set())} onReset={resetFilters} enableCount={dirty ? 0 : enableEntries.length} disableCount={dirty ? 0 : disableEntries.length} batchLoading={checkedEntries.some(entry => entry.item.actions === undefined && entry.item.kind !== 'skill' && !entry.capabilities && !entry.capabilityError)} onBatch={enable => void batch(enable)} onClearSelection={() => setChecked(new Set())} />}
         {pageCount > 1 && <nav className="extensions-pagination" aria-label={t`扩展分页`}>
           <Button size="sm" variant="quiet" disabled={busy || page <= 1} onClick={() => setPagination({ key: filterKey, page: page - 1 })}><Trans context="extensions-pagination-previous">上一页</Trans></Button>
           <span className="text-xs tabular-nums text-fg-3" aria-live="polite">{page} / {pageCount}</span>
@@ -477,7 +486,7 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
         </nav>}
       </section>
     </div>
-    <Dialog open={active && showDiagnostics} onOpenChange={setShowDiagnostics}>
+    <Dialog open={foreground && showDiagnostics} onOpenChange={setShowDiagnostics}>
       <DialogContent size="content" aria-describedby={undefined}>
         <DialogHeader><DialogTitle><Trans>诊断</Trans></DialogTitle><DialogDescription>{sourceLabelFor(backend)} · {isRiffet ? t`本机服务器` : projectId ? projects.find(value => value.id === projectId)?.name ?? t`项目配置` : t`用户配置`}</DialogDescription></DialogHeader>
         <DialogBody className="max-h-[55dvh] space-y-4">
@@ -493,11 +502,11 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <Dialog open={detailOpen} onOpenChange={value => { if (!value) void guard(); }}><DialogContent className="extensions-detail-dialog data-[state=open]:slide-in-from-right data-[state=closed]:slide-out-to-right" hideClose aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); const target = detailTrigger.current?.isConnected ? detailTrigger.current : catalogRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'); target?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">{shownDetail.entry?.item.name ?? t`新建扩展`}</DialogTitle>
+    <Dialog open={foreground && detailOpen} onOpenChange={value => { if (!value) void guard(); }}><DialogContent className="extensions-detail-dialog data-[state=open]:slide-in-from-right data-[state=closed]:slide-out-to-right" hideClose aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); const target = detailTrigger.current?.isConnected ? detailTrigger.current : catalogRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'); target?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">{shownDetail.entry?.item.name ?? t`新建扩展`}</DialogTitle>
       {!picker && operationFeedback}
       {(shownDetail.entry || shownDetail.creation) && <ExtensionInspector key={detailVisit} active={active && detailOpen} entry={shownDetail.entry} creation={shownDetail.creation} runtime={selectedReport ?? (shownDetail.entry ? runtime[extensionContextKey(shownDetail.entry.context)] : undefined)} disabled={operationBusy} onClose={() => { void guard(); }} onOpen={openEntry} onDirtyChange={setDirty} onBusyChange={setEditorBusy} onChanged={changed} onAction={onAction} onCheckRuntime={checkRuntime} />}
     </DialogContent></Dialog>
-    <Dialog open={Boolean(picker)} onOpenChange={value => { if (!value && !busy) setPicker(undefined); }}><DialogContent><DialogHeader><DialogTitle>{shownPicker === 'install' ? t`安装插件` : t`运行状态与 MCP`}</DialogTitle><DialogDescription className="sr-only"><Trans>选择操作的 Agent 配置</Trans></DialogDescription></DialogHeader><DialogBody className="flex flex-col gap-4">
+    <Dialog open={foreground && Boolean(picker)} onOpenChange={value => { if (!value && !busy) setPicker(undefined); }}><DialogContent><DialogHeader><DialogTitle>{shownPicker === 'install' ? t`安装插件` : t`运行状态与 MCP`}</DialogTitle><DialogDescription className="sr-only"><Trans>选择操作的 Agent 配置</Trans></DialogDescription></DialogHeader><DialogBody className="flex flex-col gap-4">
       <p className="text-xs text-fg-3">{selectedSource ? sourceLabelFor(selectedSource.context.backendId) : ''}</p>
       {shownPicker === 'install' && <>
         {!selectedSource?.capabilities && !selectedSource?.capabilityError ? <Spinner /> : !selectedSource?.capabilities?.actions.includes('install') ? <p className="text-xs text-fg-3">{selectedSource?.capabilityError || selectedSource?.capabilities?.reason || t`此配置不支持原生插件安装。`}</p> : <><Field label={t`插件名称`} hint={t`使用原生插件标识，例如 name@marketplace`}><Input aria-label={t`插件名称`} value={target} disabled={busy} onChange={event => setTarget(event.target.value)} /></Field><Field label={t`安装作用域`}><Select<'user' | 'project'> label={t`安装作用域`} value={installScope} disabled={busy} onChange={setInstallScope} options={[{ value: 'user', label: t({ message: '用户级', context: 'extensions-scope-user' }) }, ...(selectedSource.context.projectId && selectedSource.capabilities.installScopes?.includes('project') ? [{ value: 'project' as const, label: t`当前项目` }] : [])]} /></Field></>}

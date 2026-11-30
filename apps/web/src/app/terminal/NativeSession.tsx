@@ -674,6 +674,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   timelineRef.current = visibleTimeline;
   const stores = useStores();
   const projectName = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.name);
+  const callerId = session.origin?.kind === 'call' ? session.origin.sessionId : undefined;
   const calledSessions = useLists((state) => state.sessions.filter((item) => item.origin?.kind === 'call' && item.origin.sessionId === session.id && !item.archivedAt), sameIds);
   const hasActiveCalls = useMemo(() => calledSessions.some(isActiveSession), [calledSessions]);
   const shareSession = useMemo<ShareSession>(() => ({
@@ -694,7 +695,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       return { ...(prompt ? { prompt } : {}), ...(name ? { model: name } : {}) };
     },
   }), [session.title, session.model, backendId, projectName, catalog, t]);
-  const messageCommands = useMemo(() => ({ sessionId: session.id, ...(projectSystem ? { projectSystem } : {}), openModelSettings: (section: 'auxiliary' | 'quickchat') => { void stores.nav.navigate(() => { stores.nav.openSettings(section); stores.ui.setMobileSidebar(false); }, { keepUnderlying: true }); } }), [session.id, projectSystem, stores.nav, stores.ui]);
+  const messageCommands = useMemo(() => ({ sessionId: session.id, ...(projectSystem ? { projectSystem } : {}), openModelSettings: (section: 'auxiliary' | 'quickchat') => { void stores.nav.navigate(() => { stores.nav.openSettings(section); stores.ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); } }), [session.id, projectSystem, stores.nav, stores.ui]);
   const liveActivities = useMemo(() => native.activities ?? liveBackgroundActivities(visibleTimeline), [native.activities, visibleTimeline, native.timelineVersion]);
   const liveOutputCache = useRef(new WeakMap<object, EditCacheEntry>());
   const liveOutputItems = useMemo<readonly SessionOutput[]>(() => (
@@ -1107,7 +1108,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       }
       stores.nav.openSettings('providers');
       stores.ui.setMobileSidebar(false);
-    }, { keepUnderlying: true });
+    }, { keepUnderlying: true, history: 'push' });
   }, [stores.nav, stores.ui, backendId, session.backendProfileId]);
   const compactContext = useCallback(async () => {
     const { native, compactCommand, assistantMain } = latest.current;
@@ -1342,7 +1343,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           <NativeJobStoreContext.Provider value={native.jobs}>
             <ActivityContext.Provider value={activityControls}>
               {discussionAllowed && <SessionDiscussions parentId={session.id} onOpen={openDiscussion} />}
-              {onOpenSession && <SessionCalls calls={calledSessions} onOpen={onOpenSession} />}
+              {onOpenSession && <SessionCalls calls={calledSessions} callerId={callerId} onOpen={onOpenSession} />}
               {memberRuns.length > 0 && <SessionMemberRuns runs={memberRuns} onOpen={onOpenSession} onInspect={setInspectedMemberRun} />}
               <SessionWorkActions subagentStore={native.subagents} jobStore={native.jobs} tasks={backgroundActivities} reportedBackground={native.status.activity?.background ?? 0} subagentBriefs={subagentBriefs} onOpenPath={onOpenPath} />
               <SessionMarksSection sessionId={session.id} />
@@ -1387,7 +1388,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, hasActiveCalls, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
   const dialogs = (
     <>
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}

@@ -338,6 +338,7 @@ msgstr ""
 msgid "会话 ID"
 msgstr ""
 
+#: src/app/Workbench.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "会话不可用"
 msgstr ""
@@ -1537,6 +1538,10 @@ msgctxt "plugin-providers-section"
 msgid "提供商"
 msgstr ""
 
+#: src/app/plugins/PluginModelSourceProviders.tsx
+msgid "提供商不可用"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "提供商没填地址和 Key 时使用"
 msgstr ""
@@ -1554,6 +1559,10 @@ msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件 ID"
+msgstr ""
+
+#: src/app/plugins/PluginsPage.tsx
+msgid "插件不可用"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -2119,6 +2128,7 @@ msgstr ""
 
 #: src/app/App.tsx
 #: src/app/use-workbench-bootstrap.ts
+#: src/app/Workbench.tsx
 msgid "无法连接 Riffet 服务器"
 msgstr ""
 
@@ -2365,6 +2375,10 @@ msgstr ""
 #: src/app/use-security-alerts.ts
 #: src/app/use-session-actions.ts
 msgid "查看"
+msgstr ""
+
+#: src/app/SessionInfo.tsx
+msgid "查看调用方"
 msgstr ""
 
 #: src/app/SessionInfo.tsx
@@ -3034,6 +3048,7 @@ msgid "诊断"
 msgstr ""
 
 #: src/app/use-session-actions.ts
+#: src/app/Workbench.tsx
 msgid "该会话已不存在"
 msgstr ""
 
@@ -3193,6 +3208,7 @@ msgstr ""
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
+#: src/app/plugins/PluginsPage.tsx
 msgid "返回"
 msgstr ""
 
@@ -3426,6 +3442,7 @@ msgstr ""
 msgid "项目"
 msgstr ""
 
+#: src/app/Workbench.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "项目不可用"
 msgstr ""

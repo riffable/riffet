@@ -117,7 +117,7 @@ export interface UiState {
   paletteOpen: boolean;
   searchOpen: boolean;
   /** Initial query/mode when opening ⌘K search from another surface (e.g. sidebar filter). */
-  searchInitial?: { query?: string; mode?: 'title' | 'content'; token: number };
+  searchInitial?: { query?: string; mode?: 'title' | 'content'; scope?: string; serverFilter?: string; selectedKey?: string; token: number };
   addProjectOpen: boolean;
   /** The picker for conversations started in a terminal; `projectId` narrows it to one project's directory. */
   importSession?: { projectId?: string };
@@ -294,15 +294,8 @@ export function createUiStore() {
     setReferences(next: PromptContextReference[] | ((value: PromptContextReference[]) => PromptContextReference[])) {
       actions.setReferencesFor('', next);
     },
-    openSearch(initial?: { query?: string; mode?: 'title' | 'content' }) {
-      const hasQuery = typeof initial?.query === 'string';
-      const hasMode = initial?.mode === 'title' || initial?.mode === 'content';
-      searchToken += 1;
-      const seed = {
-        ...(hasQuery ? { query: initial.query } : {}),
-        ...(hasMode ? { mode: initial.mode } : {}),
-        token: searchToken,
-      };
+    openSearch(initial?: Omit<NonNullable<UiState['searchInitial']>, 'token'>) {
+      const seed = { ...initial, token: ++searchToken };
       store.set({ searchOpen: true, paletteOpen: false, mobileSidebar: false, searchInitial: seed });
     },
     openImportSession(projectId?: string) { store.set({ importSession: projectId ? { projectId } : {}, paletteOpen: false, searchOpen: false, searchInitial: undefined, mobileSidebar: false }); },

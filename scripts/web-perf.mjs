@@ -356,12 +356,20 @@ const SCENARIOS = {
   async switching(page, opts) {
     await page.goto('/');
     await page.sleep(1500);
-    const ids = await page.evaluate(`fetch('/api/sessions').then(r => r.json()).then(list => (list.sessions ?? list).slice(0, 8).map(s => s.id))`);
-    await measure(page, 'switch 8 sessions (sidebar)', async () => {
-      for (const id of ids) {
-        const found = await page.locate(`[href$="/c/${id}"], [data-session-id="${id}"]`);
-        if (found) await page.click(`[href$="/c/${id}"], [data-session-id="${id}"]`);
-        else await page.evaluate(`history.pushState(null, '', '/c/${id}'); dispatchEvent(new PopStateEvent('popstate'))`);
+    const sessions = await page.evaluate(`fetch('/api/sessions').then(r => r.json()).then(list => (list.sessions ?? list).slice(0, 8).map(({ id, title }) => ({ id, title })))`);
+    await measure(page, 'switch 8 sessions', async () => {
+      for (const { id, title } of sessions) {
+        if (page.mobile) await page.click('[aria-label="打开侧边栏"], [aria-label="打开导航"]');
+        const row = `[data-sidebar-index] > [role="button"][title$=${JSON.stringify(' · ' + title)}]`;
+        if (await page.locate(row)) await page.click(row);
+        else {
+          await page.click('搜索内容');
+          await page.waitFor(`document.activeElement?.getAttribute('aria-label') === '搜索会话标题、项目或标签'`);
+          await page.type(title, 0);
+          await page.waitFor(`[...document.querySelectorAll('[role=option]')].some(row => row.textContent.includes(${JSON.stringify(title)}))`);
+          await page.key('Enter');
+        }
+        await page.waitFor(`location.pathname === ${JSON.stringify('/c/' + id)}`);
         await page.sleep(350);
       }
     }, opts);

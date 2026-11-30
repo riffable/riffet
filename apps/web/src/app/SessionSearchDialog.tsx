@@ -26,6 +26,10 @@ export interface SessionSearchProps {
   initialQuery?: string;
   initialMode?: SearchMode;
   initialToken?: number;
+  initialScope?: string;
+  initialServerFilter?: string;
+  initialSelectedKey?: string;
+  onChooseResult?: (search: { query: string; mode: SearchMode; scope: string; serverFilter: string; selectedKey: string }) => void;
   onSelectSession: (session: Session) => void;
   onOpenMessage: (hit: MessageSearchHit) => void;
 }
@@ -86,7 +90,7 @@ export function RecentSearchChip({ entry, selected, onSelect, onRemove, ...props
  * Conversations by title, or by what was said in them. A separate search surface: opening or
  * filtering it never rearranges the sidebar.
  */
-export function SessionSearchResults({ open, sessions, projects, currentSessionId, initialQuery, initialMode, initialToken, onSelectSession, onOpenMessage, onCommandMode, inputRef, searchDraft, onNavigate }: SessionSearchProps & {
+export function SessionSearchResults({ open, sessions, projects, currentSessionId, initialQuery, initialMode, initialToken, initialScope, initialServerFilter, initialSelectedKey, onChooseResult, onSelectSession, onOpenMessage, onCommandMode, inputRef, searchDraft, onNavigate }: SessionSearchProps & {
   /** False during the exit animation, which still shows the last results. */
   open: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -98,13 +102,14 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
   const [query, setQuery] = useState(initialQuery ?? '');
   const [mode, setMode] = useState<SearchMode>(initialMode ?? 'title');
   const [recent, setRecent] = useState(readRecentSearches);
-  const [scope, setScope] = useState('');
-  const [serverFilter, setServerFilter] = useState<'all' | 'local' | string>('all');
+  const [scope, setScope] = useState(initialScope ?? '');
+  const [serverFilter, setServerFilter] = useState(initialServerFilter ?? 'all');
   const [active, setActive] = useState(0);
   const { t } = useLingui();
   const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const appliedToken = useRef(initialToken);
+  const restoreKey = useRef(initialSelectedKey);
   const needle = query.trim();
   useEffect(() => {
     if (!open || initialToken === undefined || initialToken === appliedToken.current) return;
@@ -113,6 +118,9 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
     const nextMode = initialMode ?? 'title';
     setQuery(nextQuery);
     setMode(nextMode);
+    setScope(initialScope ?? '');
+    setServerFilter(initialServerFilter ?? 'all');
+    restoreKey.current = initialSelectedKey;
     searchDraft.current = nextQuery.trim() ? { query: nextQuery, mode: nextMode } : null;
     if (!nextQuery) return;
     const frame = requestAnimationFrame(() => {
@@ -122,7 +130,7 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
       input.setSelectionRange(end, end);
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, initialToken, initialQuery, initialMode, inputRef, searchDraft]);
+  }, [open, initialToken, initialQuery, initialMode, initialScope, initialServerFilter, initialSelectedKey, inputRef, searchDraft]);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === RECENT_SEARCHES_KEY || event.key === null) setRecent(readRecentSearches());
@@ -198,6 +206,13 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
     setActive(0);
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [query, mode, scope]);
+  useEffect(() => {
+    if (!restoreKey.current || query !== initialQuery || mode !== initialMode || scope !== (initialScope ?? '') || serverFilter !== (initialServerFilter ?? 'all')) return;
+    const index = content
+      ? messages.hits.findIndex(hit => hit.messageId === restoreKey.current)
+      : titles.findIndex(session => session.id === restoreKey.current);
+    if (index >= 0) { restoreKey.current = undefined; setActive(recentCount + index); }
+  }, [query, mode, scope, serverFilter, initialQuery, initialMode, initialToken, initialScope, initialServerFilter, content, messages.hits, titles, recentCount]);
   // A broad title query matches thousands of conversations: only rows near the viewport mount.
   const rowKind = useCallback(() => 'title', []);
   const rowHeight = useCallback(() => 66, []);
@@ -224,6 +239,7 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
     const session = content ? undefined : titles[index - recentCount];
     if (!hit && !session) return;
     onNavigate();
+    onChooseResult?.({ query, mode, scope, serverFilter: effectiveServerFilter, selectedKey: hit?.messageId ?? session!.id });
     if (hit) onOpenMessage(hit);
     else if (session) onSelectSession(session);
   };

@@ -869,3 +869,8 @@ export const WORKSPACE_PANE_BUDGET = {
   /** Recently closed tabs retained for reopen across panes. */
   closedTabsKept: 30,
 } as const;
+
+/** Recoverable reading and view state in one browser tab. */
+export const WEB_NAVIGATION_BUDGET = {
+  maxVisitSnapshots: 100,
+} as const;

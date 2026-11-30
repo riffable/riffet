@@ -138,7 +138,7 @@ export function useTranscriptScroll(options: Options) {
     };
     const capture = () => {
       const element = current();
-      if (element && visible(element) && !following.current && !state.current.navigation) {
+      if (element && visible(element) && !following.current && !state.current.navigation && !anchor.current?.targetTop) {
         anchor.current = captureReadingAnchor(element, latest.current.modelAnchor);
       }
     };
@@ -196,6 +196,7 @@ export function useTranscriptScroll(options: Options) {
       cancelNavigation();
       dropHold();
       state.current.owned = undefined;
+      if (anchor.current?.targetTop) anchor.current = null;
     };
     const finishReader = () => {
       const hadReader = state.current.readerUntil > 0 || state.current.pointerHeld;
@@ -328,7 +329,7 @@ export function useTranscriptScroll(options: Options) {
       anchor.current = null;
       if (following.current) reconcile(); else capture();
     };
-    const navigate = (resolve: () => number | undefined, navigationOptions?: { behavior?: ScrollBehavior }) => {
+    const navigate = (resolve: () => number | undefined, navigationOptions?: { behavior?: ScrollBehavior; keepAnchor?: boolean }) => {
       release();
       anchor.current = null;
       const operation: Navigation = { frame: 0, resolve, behavior: navigationOptions?.behavior ?? 'auto', deadline: performance.now() + 1500, still: 0 };
@@ -337,6 +338,7 @@ export function useTranscriptScroll(options: Options) {
         if (state.current.navigation !== operation) return;
         cancelNavigation();
         capture();
+        if (navigationOptions?.keepAnchor && anchor.current) anchor.current.targetTop = resolve;
         reportBottom();
       };
       const place = () => {

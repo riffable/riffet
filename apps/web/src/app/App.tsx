@@ -19,6 +19,7 @@ import { clearCaches } from '@/lib/cache-registry';
 import { clearCachedLists, loadCachedLists } from '@/lib/list-cache';
 import { clearRecentSearches } from '@/lib/recent-searches';
 import { cn, errorMessage, reconnectDelay } from '@/lib/utils';
+import { clearNavigationVisits } from './state/navStore';
 import { startOverlayNavigation } from '@/lib/overlay-navigation';
 import { connectWorkbenchAppearance, needsWorkbenchDocumentReload } from '@/lib/workbench-appearance';
 
@@ -51,6 +52,7 @@ function signInError(reason: unknown, fallback: MessageDescriptor): SignInFailur
 
 /** Everything this browser keeps of the signed-in user's conversations. */
 function forgetLocalData() {
+  clearNavigationVisits();
   void clearTranscripts();
   clearCachedLists();
   clearRecentSearches();

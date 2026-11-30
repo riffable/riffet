@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { MODEL_CHAT_DEFAULT_CONFIG, SETTING_DEFAULTS, WORKSPACE_PANE_BUDGET, type AgentMember, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatPinnedDoc, type NativeBackendId, type RiffetNotice, type Session, type StatsRunRow, type Task, type WorkItem } from '@contracts';
+import { MODEL_CHAT_DEFAULT_CONFIG, SETTING_DEFAULTS, WORKSPACE_PANE_BUDGET, type AgentMember, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatPinnedDoc, type NativeBackendId, type RiffetNotice, type Session, type StatsRunRow, type Task, type WorkItem } from '@contracts';
 import { focusTask } from '@/lib/tasks';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -145,19 +145,20 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const listsState = useLists((state) => state.status);
   const listsSavedAt = useLists((state) => state.savedAt);
   const bootError = useLists((state) => state.bootError);
+  const linkedStatus = useLists(state => state.linkedStatus);
   const bootUnreachable = useLists((state) => state.bootUnreachable);
   const firstRun = useFirstRun({ fresh: loaded && listsState === 'fresh', hasSessions: sessions.length > 0 });
   // Whole, because the new-conversation composer takes the settings object; it changes only on save.
   const settings = useSettings((value) => value);
   const selectedProjectId = useNav((state) => state.projectId);
   const selectedMemberId = useNav((state) => state.memberId);
+  const routeKind = useNav(state => state.visit.route.kind);
   const projectVisits = useNav((state) => state.projectVisits);
   const selectedSessionId = useNav((state) => state.sessionId);
   const pluginsOpen = useNav((state) => state.pluginsOpen);
   const pluginId = useNav((state) => state.pluginId);
   const pluginViewId = useNav((state) => state.pluginViewId);
   const pluginDetailTab = useNav((state) => state.pluginDetailTab);
-  const pluginOpenRevision = useNav((state) => state.pluginOpenRevision);
   const statsOpen = useNav((state) => state.statsOpen);
   const inboxOpen = useNav((state) => state.inboxOpen);
   const tasksOpen = useNav((state) => state.tasksOpen);
@@ -282,10 +283,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   // Active team member: explicit nav selection, or inferred from the open session/assistant project.
   const activeMember = useMemo(() => {
     const active = teamMembers.filter((item) => !item.archivedAt);
-    if (selectedMemberId) {
-      const explicit = active.find((item) => item.id === selectedMemberId);
-      if (explicit) return explicit;
-    }
+    if (selectedMemberId) return active.find((item) => item.id === selectedMemberId);
     if (session?.agentMemberId) {
       const owned = active.find((item) => item.id === session.agentMemberId);
       if (owned) return owned;
@@ -300,6 +298,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     }
     return undefined;
   }, [teamMembers, selectedMemberId, session?.agentMemberId, project]);
+  const missingHome = routeKind === 'member' ? !activeMember || !project || Boolean(project.archivedAt)
+    : routeKind === 'project' && (!project || Boolean(project.archivedAt));
   const [createMemberOpen, setCreateMemberOpen] = useState(false);
   const [editingMemberId, setEditingMemberId] = useState<string>();
   const [customPanelSlot, setCustomPanelSlot] = useState<HTMLDivElement | null>(null);
@@ -460,8 +460,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   // A main view's own part of the page header, after the title (`ViewProps.header`).
   const [mainViewHeader, setMainViewHeader] = useState<HTMLDivElement | null>(null);
   const MainViewHeader = useMemo(() => ({ children }: { children: ReactNode }) => (mainViewHeader ? createPortal(children, mainViewHeader) : null), [mainViewHeader]);
+  const openAttemptGroup = (group: AttemptGroup) => {
+    void nav.navigate(() => nav.openAttemptsGroup(group.id), { history: 'push' });
+  };
   const openMainView = (viewId: string) => {
-    void nav.navigate(() => { nav.openMainView(viewId); ui.setMobileSidebar(false); });
+    void nav.navigate(() => { nav.openMainView(viewId); ui.setMobileSidebar(false); }, { history: 'push' });
   };
   const pageOpen = settingsAsPage || pluginsOpen || statsOpen || inboxOpen || tasksOpen || automationsOpen || councilOpen || extensionsOpen || marksOpen || designOpen || Boolean(mainViewId);
   /** Every page that covers the conversation, the attempts comparison included. */
@@ -480,33 +483,33 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const upsertSession = lists.upsertSession;
   const upsertTerminal = lists.upsertTerminal;
 
-  const openPage = useCallback((page: NavPage) => {
+  const openPage = useCallback((page: NavPage, drill = false) => {
     if (page === 'extensions' && nav.get().extensionsOpen && !nav.get().settingsOpen || page === 'plugins' && nav.get().pluginsOpen && !nav.get().settingsOpen) { ui.setMobileSidebar(false); return; }
-    void nav.navigate(() => { nav.openPage(page); ui.setMobileSidebar(false); });
-  }, [nav, ui]);
+    void nav.navigate(() => { nav.openPage(page); ui.setMobileSidebar(false); }, { history: drill || !anyPageOpen ? 'push' : 'replace' });
+  }, [nav, ui, anyPageOpen]);
   const openSettingsAt = useCallback((section?: SettingsSection) => {
-    if (section === 'integrations') { openPage('plugins'); return; }
-    if (section === 'design') { openPage('design'); return; }
-    if (section?.includes('/')) { void nav.navigate(() => nav.openPlugins(section.split('/')[0], section)); return; }
+    if (section === 'integrations') { openPage('plugins', true); return; }
+    if (section === 'design') { openPage('design', true); return; }
+    if (section?.includes('/')) { void nav.navigate(() => nav.openPlugins(section.split('/')[0], section), { history: 'push' }); return; }
     if (nav.get().settingsOpen && section && section === nav.get().settingsSection) { ui.setMobileSidebar(false); return; }
-    void nav.navigate(() => { ui.clearProviderTarget(); nav.openSettings(section); ui.setMobileSidebar(false); }, { keepUnderlying: true });
+    void nav.navigate(() => { ui.clearProviderTarget(); nav.openSettings(section); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: nav.get().settingsOpen ? 'replace' : 'push' });
   }, [nav, ui, openPage]);
   useSecurityAlerts(openSettingsAt);
   const selectSettingsSection = useCallback(async (next: SettingsSection) => {
     if (next === 'design') {
-      openPage('design');
+      openPage('design', true);
       return;
     }
     const current = nav.get().settingsSection;
     if (next === current) return;
-    await nav.navigate(() => {
-      void runSettingsTransition({ from: current, to: next, mobile: false }, () => {
-        nav.setSettingsSection(next, { mobileDetail: true });
-      });
-    }, { keepUnderlying: true });
+    const history = settingsSections.find(item => item.id === next)?.parent === current ? 'push' : 'replace';
+    await nav.navigate(() => nav.setSettingsSection(next, { mobileDetail: true }), {
+      keepUnderlying: true, history, state: { settingsQuery: nav.getVisit().state.settingsQuery },
+      transition: commit => runSettingsTransition({ from: current, to: next, mobile: false }, commit),
+    });
   }, [nav, openPage]);
   const closeSettings = useCallback(() => {
-    void nav.navigate(() => { nav.closeSettings(); ui.clearProviderTarget(); }, { keepUnderlying: true });
+    nav.back(() => { nav.closeSettings(); ui.clearProviderTarget(); });
   }, [nav, ui]);
   const switchSettingsPresentation = useCallback((next: SettingsPresentation) => {
     void nav.navigate(() => { setDisplaySettings({ settingsPresentation: next }); }, { keepUnderlying: true });
@@ -789,7 +792,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     const target = projects.find((entry) => entry.id === task.projectId);
     if (!target) return;
     const view = viewCatalog.find((entry) => entry.location === 'sidebar' && entry.render?.kind === 'declarative' && entry.render.declaration.renderer?.provider === task.providerId);
-    void selectProject(target).then((moved) => {
+    void selectProject(target, 'push').then((moved) => {
       if (!moved) return;
       focusTask(task.id);
       if (view) { ui.set({ panelTab: view.id }); ui.setPanelOpen(true); }
@@ -807,12 +810,10 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   }, [tabs, selectSession]);
   const expandSidebar = useCallback(() => ui.setSidebarCollapsed(false), [ui]);
   const setStatsState = useCallback((next: typeof statsState) => nav.set({ statsState: next }), [nav]);
-  const closeStats = useCallback(() => nav.set({ statsOpen: false }), [nav]);
+  const closeStats = useCallback(() => nav.back(() => nav.set({ statsOpen: false })), [nav]);
   const openStatsSession = useCallback((row: StatsRunRow) => {
-    const target = lists.get().sessions.find((item) => item.id === row.sessionId);
-    if (target) handlers.selectSession(target);
-    else nav.set({ statsOpen: false });
-  }, [lists, nav, handlers]);
+    if (row.sessionId) openSessionById(row.sessionId);
+  }, [openSessionById]);
 
   const addReference = useCallback((reference: PromptContextReference) => {
     const targetSessionId = activeWorkspaceSessionId || nav.get().sessionId;
@@ -861,7 +862,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     handlers.selectSession = selectSession;
     handlers.reload = () => void loadBootstrap().catch(bootstrapFailed);
     handlers.sessionAction = (target, action) => void sessionAction(target, action);
-    handlers.openMark = (id) => void openMark(id);
+    handlers.openMark = (id, history) => void openMark(id, history);
     handlers.openAssistant = openAssistant;
     handlers.openMemberConfig = (memberId) => setEditingMemberId(memberId);
     handlers.quoteInProject = (projectId, reference) => {
@@ -1042,9 +1043,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       />
     );
   } else if (pluginsOpen) {
-    content = <PluginsPage availableViewIds={[...sidebarViews, ...sessionViews, ...mainViews].map(view => view.id)} onOpenModels={() => openSettingsAt('providers')} onOpenProviderSettings={(target) => { void nav.navigate(() => { ui.setProviderTarget(target); nav.openSettings('providers'); ui.setMobileSidebar(false); }, { keepUnderlying: true }); }} commandActions={pluginCommands.actions()} rejectedKeybindings={pluginCommands.rejectedKeybindings} onOpenAppearance={() => openSettingsAt('appearance')} onOpenSettings={openSettingsAt} onOpenTask={openPluginTask} selectedId={pluginId} selectedViewId={pluginViewId} initialTab={pluginDetailTab} openRevision={pluginOpenRevision} projectId={project?.id} sessionId={session?.id}
+    content = <PluginsPage availableViewIds={[...sidebarViews, ...sessionViews, ...mainViews].map(view => view.id)} onOpenModels={() => openSettingsAt('providers')} onOpenProviderSettings={(target) => { void nav.navigate(() => { nav.openSettings('providers');
+      if (target.kind === 'edit') nav.setSettingsDetail({ kind: 'provider', backendId: target.backendId, profileId: target.profileId });
+      else ui.setProviderTarget(target); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); }} commandActions={pluginCommands.actions()} rejectedKeybindings={pluginCommands.rejectedKeybindings} onOpenAppearance={() => openSettingsAt('appearance')} onOpenSettings={openSettingsAt} onOpenTask={openPluginTask} selectedId={pluginId} selectedViewId={pluginViewId} initialTab={pluginDetailTab} projectId={project?.id} sessionId={session?.id}
       onSelect={(id, tab = 'overview') => nav.set({ pluginId: id, pluginViewId: '', pluginDetailTab: tab })}
-      onClose={() => { void nav.navigate(() => nav.set({ pluginsOpen: false })); }}
+      onClose={() => nav.back(() => nav.set({ pluginsOpen: false }))}
       onBeforeLeaveChange={nav.registerPluginBeforeLeave}
       sidebarCollapsed={desktop && sidebarCollapsed}
       onOpenSidebar={openMobileSidebar}
@@ -1055,7 +1058,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           nav.set({ pluginsOpen: false });
           if (view.locations.includes('session-view') && session) { setViewVisible(view.id, true); nav.set({ sessionView: { sessionId: session.id, view: view.id } }); }
           else { ui.set({ panelTab: view.id }); ui.setPanelOpen(true); }
-        });
+        }, { history: 'push' });
       }} />;
   } else if (extensionsOpen) {
     content = null;
@@ -1079,10 +1082,10 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         title={activeMainView?.title ?? mainViewId}
         meta={<div ref={setMainViewHeader} className="flex min-w-0 items-center gap-1" />}
         sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.set({ mainViewId: '' })}
+        onClose={() => nav.back(() => nav.set({ mainViewId: '' }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
-        actions={activeMainView?.pluginId ? <Button size="sm" variant="quiet" onClick={() => { void nav.navigate(() => nav.openPlugins(activeMainView.pluginId!)); }}><Trans>管理插件</Trans></Button> : undefined}
+        actions={activeMainView?.pluginId ? <Button size="sm" variant="quiet" onClick={() => { void nav.navigate(() => nav.openPlugins(activeMainView.pluginId!), { history: 'push' }); }}><Trans>管理插件</Trans></Button> : undefined}
       >
         <div className="flex h-full min-h-0 flex-col">
           {activeMainView ? <PluginView entry={activeMainView} header={MainViewHeader} /> : <EmptyState title={t`这个插件视图当前不可用`} />}
@@ -1095,18 +1098,18 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         projects={projects}
         backends={backends}
         sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.set({ marksOpen: false })}
+        onClose={() => nav.back(() => nav.set({ marksOpen: false }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
         onOpenMark={(id) => void openMark(id)}
-        onOpenMarkFile={(mark) => void openMark(mark.id).then(() => { if (mark.asset?.path) ui.preview(mark.asset.path); })}
+        onOpenMarkFile={(mark) => void openMark(mark.id).then((moved) => { if (moved && mark.asset?.path) ui.preview(mark.asset.path); })}
       />
     );
   } else if (designOpen) {
     content = (
       <DesignPage
         sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.set({ designOpen: false })}
+        onClose={() => nav.back(() => nav.set({ designOpen: false }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
       />
@@ -1119,14 +1122,14 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         onOpenSession={openSessionById}
         onAdopted={onWorktreeMerged}
         onError={pushError}
-        onClose={() => nav.set({ attemptsGroupId: '' })}
+        onClose={() => nav.back(() => nav.set({ attemptsGroupId: '' }))}
       />
     );
   } else if (inboxOpen) {
     content = (
       <InboxPage
         sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.set({ inboxOpen: false })}
+        onClose={() => nav.back(() => nav.set({ inboxOpen: false }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
         onOpenSession={openSessionById}
@@ -1139,7 +1142,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         sessions={sessions}
         backends={backends}
         sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.set({ tasksOpen: false })}
+        onClose={() => nav.back(() => nav.set({ tasksOpen: false }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
         onOpenSession={openSessionById}
@@ -1155,7 +1158,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         backends={backends}
         enterBehavior={settings.composerEnterBehavior}
         sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.set({ automationsOpen: false })}
+        onClose={() => nav.back(() => nav.set({ automationsOpen: false }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
         onOpenSession={openSessionById}
@@ -1168,14 +1171,21 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         projects={recentDirectories}
         backends={backends}
         sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.set({ councilOpen: false })}
+        onClose={() => nav.back(() => nav.set({ councilOpen: false }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
         onDraftSession={draftSessionWithQuote}
-        onOpenTasks={() => openPage('tasks')}
+        onOpenTasks={() => openPage('tasks', true)}
         onOpenProviderSettings={() => openSettingsAt('providers')}
       />
     );
+  } else if (missingHome) {
+    content = <EmptyState title={routeKind === 'project' ? t`项目不可用` : t`会话不可用`} />;
+  } else if (selectedSessionId && !session) {
+    const ownerServer = serverOfObject(selectedSessionId) || serverOfObject(selectedProjectId);
+    const availability = ownerServer ? linkedStatus[ownerServer] : listsState;
+    content = availability === 'syncing' ? loadingPanel
+      : <EmptyState title={availability === 'fresh' ? t`该会话已不存在` : t`无法连接 Riffet 服务器`} />;
   } else if ((!project && !projectlessTasks && !homeServerId) || (selectedSessionId && !project)) {
     content = <NoProjects onAddProject={() => ui.set({ addProjectOpen: true })} header={homeHeader} />;
   } else if (isModelChatSession && session) {
@@ -1237,7 +1247,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           findSession={findSession}
           onOpenSession={openSessionById}
           onAttemptAdopted={onWorktreeMerged}
-          onOpenAttemptGroup={(group) => nav.openAttemptsGroup(group.id)}
+          onOpenAttemptGroup={openAttemptGroup}
           {...(sessionView?.sessionId === session.id ? { initialView: sessionView.view } : {})}
           onViewChange={(view) => nav.set({ sessionView: { sessionId: session.id, view } })}
         />
@@ -1286,7 +1296,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         isolating={creatingWorktree}
         onOpenShell={() => void openShell()}
         onAttemptsStarted={onAttemptsStarted}
-        onOpenAttemptGroup={(group) => nav.openAttemptsGroup(group.id)}
+        onOpenAttemptGroup={openAttemptGroup}
         onSelectSession={selectSession}
         onSessionAction={onSessionAction}
         header={homeHeader}
@@ -1465,7 +1475,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           findSession={findSession}
           onOpenSession={openSessionById}
           onAttemptAdopted={onWorktreeMerged}
-          onOpenAttemptGroup={(group) => nav.openAttemptsGroup(group.id)}
+          onOpenAttemptGroup={openAttemptGroup}
           {...(sessionView?.sessionId === targetSession.id ? { initialView: sessionView.view } : {})}
           onViewChange={(view) => nav.set({ sessionView: { sessionId: targetSession.id, view } })}
         />
@@ -1519,7 +1529,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         isolating={creatingWorktree}
         onOpenShell={() => void openShell()}
         onAttemptsStarted={onAttemptsStarted}
-        onOpenAttemptGroup={(group) => nav.openAttemptsGroup(group.id)}
+        onOpenAttemptGroup={openAttemptGroup}
         onSelectSession={selectSession}
         onSessionAction={onSessionAction}
         header={homeHeader}
@@ -1567,8 +1577,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     );
   };
 
-  const useWorkspaceCanvas = desktop && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
-  const showMemberShell = Boolean(activeMember && !anyPageOpen && project);
+  const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
+  const showMemberShell = Boolean(activeMember && !missingHome && !anyPageOpen && project);
   const desktopMemberSessionsOpen = showMemberShell && desktop && (memberSessionsPref ?? (activeMember!.sessionMode === 'fresh' || activeMemberSessions.length > 1));
 
   const mainContent = useWorkspaceCanvas ? (
@@ -1805,7 +1815,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
             initialBackend={catalogBackendId}
             focus={extensionsFocus}
             sidebarCollapsed={desktop && sidebarCollapsed}
-            onClose={nav.closeExtensions}
+            onClose={() => nav.back(nav.closeExtensions)}
             onOpenSidebar={openMobileSidebar}
             onExpandSidebar={expandSidebar}
             onError={pushError}
@@ -1842,7 +1852,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         addProject={addProject}
         paletteActions={paletteActions}
         startSessionInDirectory={startSessionInDirectory}
-        onSelectSession={selectSession}
+        onSelectSession={(target) => { void selectSession(target, 'push'); }}
         onSelectProject={selectProject}
         onOpenMessage={openMessageHit}
         onImported={openImported}

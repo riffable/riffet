@@ -6,6 +6,8 @@ import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { cn } from '@/lib/utils';
 import { ExpandSidebarButton } from './ExpandSidebarButton';
 import { ServerOfflinePill } from './ServerAvailability';
+import type { WorkbenchRoute } from './state/navStore';
+import { useNav, useStores } from './state/stores';
 
 /** The content column's tiers (docs/design/system/patterns.md §1.2). `none` hands the scroller to the page. */
 const COLUMNS = {
@@ -15,6 +17,15 @@ const COLUMNS = {
   board: 'max-w-300',
 } as const;
 export type PageColumn = keyof typeof COLUMNS | 'none';
+
+/** A page under desktop Settings keeps its own visit while it remains visible. */
+export function usePageVisit(kind: WorkbenchRoute['kind']) {
+  const { nav } = useStores();
+  const visit = useNav((state) => state.visit);
+  const background = visit.route.kind === 'settings' ? visit.route.background : undefined;
+  if (background?.route.kind === kind) return { ...background, state: nav.readVisitState(background.id) ?? {} };
+  return visit;
+}
 
 interface HeaderProps {
   title: ReactNode;
@@ -54,8 +65,8 @@ export function PageHeader({ title, meta, actions, divided, mobileBack, sidebarC
 }
 
 /**
- * A workbench page: a fixed header over one scroller holding a centred column. The page is a
- * Back-closable layer, so the browser's Back and Escape-to-close reach `onClose`.
+ * A workbench page: a fixed header over one scroller holding a centred column.
+ * Browser Back follows the workbench history. Escape closes the page after its overlays.
  */
 export function PageScaffold({ title, meta, actions, column = 'document', divided, mobileBack, sidebarCollapsed, onClose, onOpenSidebar, onExpandSidebar, scrollRef, onScroll, scrollerProps, columnClassName, pinned, aside, footer, children }: HeaderProps & {
   column?: PageColumn;
@@ -73,7 +84,7 @@ export function PageScaffold({ title, meta, actions, column = 'document', divide
   footer?: ReactNode;
   children: ReactNode;
 }) {
-  const overlay = useOverlayState({ open: true, onOpenChange: (next) => { if (!next) onClose(); } });
+  const overlay = useOverlayState({ open: true, escapeOnly: true, onOpenChange: (next) => { if (!next) onClose(); } });
   return (
     <OverlayScopeContext.Provider value={overlay.scope}>
       <div className="relative flex h-full min-h-0 flex-col max-md:bg-bg md:bg-transparent">

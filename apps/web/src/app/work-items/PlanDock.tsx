@@ -72,7 +72,7 @@ export function PlanDock() {
 
   const open = (id: string) => {
     dismiss(id);
-    void nav.navigate(() => { workItems.reveal(id); nav.openPage('tasks'); });
+    void nav.navigate(() => nav.openTaskDetail(id), { history: 'push' });
   };
 
   return (

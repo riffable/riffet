@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { rowKeyForMessage } from './focus-message';
 import type { TimelineItem } from './model';
 import { heldFooterRow, transcriptTurns, type TranscriptRow } from './transcriptRows';
 
@@ -29,6 +30,15 @@ function describeRow(row: TranscriptRow): string {
 }
 
 describe('transcriptTurns interaction tool boundaries', () => {
+  it('resolves saved reading positions on a displayed process row', () => {
+    const timeline = [user(1, 'Review a file'), tool(2, 'read', 'Read'), assistant(3, 'Review complete.')];
+    const process = transcriptTurns(timeline, false, undefined).flatMap(turn => turn.rows).find(row => row.type === 'process')!;
+    const focus = { messageId: process.key, itemKey: process.key, offset: 32 };
+
+    expect(rowKeyForMessage(timeline, focus, () => false)).toBeUndefined();
+    expect(rowKeyForMessage(timeline, focus, key => key === process.key)).toBe(process.key);
+  });
+
   it('keeps unphased prose and AskQuestion outside TurnProcess when skipped and followed by a closing line', () => {
     const timeline: TimelineItem[] = [
       user(1, 'Unified tool calls?'),

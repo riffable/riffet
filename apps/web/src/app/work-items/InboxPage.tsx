@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { RiffetNotice } from '@contracts';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { IconCheck, IconInbox, IconMessageSquareText, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { relativeTime } from '@/lib/i18n/format';
 import { cn } from '@/lib/utils';
-import { PageScaffold } from '../PageScaffold';
+import { PageScaffold, usePageVisit } from '../PageScaffold';
 import { Markdown } from '../session/Markdown';
 import { useApprovals, useStores } from '../state/stores';
 import { SectionHeading } from './parts';
@@ -35,12 +35,20 @@ export function InboxPage({
   sidebarCollapsed, onClose, onOpenSidebar, onExpandSidebar, onOpenSession,
 }: InboxPageProps) {
   const { t } = useLingui();
-  const { approvals: inboxStore } = useStores();
+  const { approvals: inboxStore, nav } = useStores();
   const allApprovals = useApprovals((state) => state.approvals);
   const allNotices = useApprovals((state) => state.notices);
   const loaded = useApprovals((state) => state.loaded);
-  const [filter, setFilter] = useState<FilterMode>('unread');
-  const [query, setQuery] = useState('');
+  const visit = usePageVisit('inbox');
+  const { filter = 'unread', query = '' } = visit.state.inbox ?? {};
+  const scroll = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (loaded && scroll.current) scroll.current.scrollTop = nav.readVisitState(visit.id)?.inbox?.scrollTop ?? 0;
+  }, [loaded, nav, visit.id]);
+  useLayoutEffect(() => nav.captureVisit(() => nav.getVisit().id === visit.id
+    ? { inbox: { filter, query, scrollTop: scroll.current?.scrollTop } }
+    : undefined), [filter, nav, query, visit.id]);
 
   useEffect(() => {
     void inboxStore.reload();
@@ -75,6 +83,7 @@ export function InboxPage({
       onClose={onClose}
       onOpenSidebar={onOpenSidebar}
       onExpandSidebar={onExpandSidebar}
+      scrollRef={scroll}
       actions={unreadNoticeCount > 0 ? (
         <Button size="sm" variant="quiet" onClick={() => void inboxStore.markAllNoticesRead()}>
           <IconCheck />
@@ -85,12 +94,12 @@ export function InboxPage({
       <div className="flex flex-col gap-5 pb-12">
         {(hasAny || query) && (
           <div className="flex flex-wrap items-center gap-2">
-            <SearchField value={query} onChange={setQuery} aria-label={t`筛选收件箱`} placeholder={t`筛选收件箱`} className="w-full sm:w-64" />
-            <Segmented
+            <SearchField value={query} onChange={(next) => nav.updateVisit({ inbox: { filter, query: next } })} aria-label={t`筛选收件箱`} placeholder={t`筛选收件箱`} className="w-full sm:w-64" />
+            <Segmented<FilterMode>
               className="sm:ml-auto"
               ariaLabel={t`筛选`}
               value={filter}
-              onChange={(next) => setFilter(next as FilterMode)}
+              onChange={(next) => nav.updateVisit({ inbox: { filter: next, query } })}
               options={[
                 { value: 'unread', label: unreadTotal > 0 ? t`未处理 (${unreadTotal})` : t`未处理` },
                 { value: 'all', label: t`全部` },

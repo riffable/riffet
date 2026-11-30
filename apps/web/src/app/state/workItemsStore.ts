@@ -22,8 +22,6 @@ export interface WorkItemsState {
   items: WorkItem[] | undefined;
   /** False when the server predates work items (the list answers 404); the page and its entry hide. */
   supported: boolean;
-  /** An item to open when the board next shows, asked for from elsewhere (a conversation's task mark). */
-  revealId?: string;
 }
 
 function reconcileSummaries(previous: WorkItemSummary[] | undefined, incoming: WorkItemSummary[]): WorkItemSummary[] {
@@ -197,13 +195,6 @@ export function createWorkItemsStore(
         if (summariesMoved) onSummariesChanged?.();
         return true;
       } catch (error) { toast.error(errorMessage(error, i18n._(msg`无法删除任务`))); return false; }
-    },
-    /** Asks the board to open `id`; the board takes it with `takeReveal`. */
-    reveal(id: string) { store.set({ revealId: id }); },
-    takeReveal(): string | undefined {
-      const id = store.get().revealId;
-      if (id) store.set({ revealId: undefined });
-      return id;
     },
     /** A write made elsewhere (attaching a conversation) whose answer carries the item. */
     accept(item: WorkItem) { replace(item); },

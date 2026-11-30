@@ -1,8 +1,19 @@
 import { Fragment } from 'react';
-import type { Mark, MarkColor } from '@contracts';
+import type { Mark, MarkColor, NativeBackendId } from '@contracts';
 
 export type MarkTab = 'all' | 'message' | 'span' | 'image' | 'file' | 'orphaned';
 export type MarkViewMode = 'grid' | 'list';
+
+export interface MarksViewState {
+  loadedCount?: number;
+  activeId?: string;
+  text: string;
+  projectId: string;
+  backendId: NativeBackendId | '';
+  tab: MarkTab;
+  viewMode: MarkViewMode;
+  scrollTop: number;
+}
 
 export const markBorderClass: Record<MarkColor, string> = {
   yellow: 'mark-border-yellow',

@@ -1225,3 +1225,9 @@
 - **原因**：可选插件与宿主版本耦合度低、发布频率各自独立，留在主仓会让每个插件的小改动和市场更新都绑定宿主代码库，也无法像第三方插件那样完整检验独立 SDK 归档与外部 Release 市场链路。现在主仓已具备 `build:plugin-sdk`、`released-compat.ts` 兼容检查和 `ExternalRecord` 索引机制，具备独立维护条件。
 - **否决**：继续将所有官方可选插件堆在主仓（耦合宿主仓库和 CI，无法真实演练外部 SDK 体验）；移走后放弃主仓对 `tasks`/`sharePublisher` 的参考实现覆盖（改在 `examples/plugins/` 补最小样例维持 `pnpm check:plugins` 门禁）。
 - **规则**：[PLUGIN_ARCHITECTURE.md](../PLUGIN_ARCHITECTURE.md)「官方可选插件仓库」；[PLUGINS.md](../PLUGINS.md)「参考实现」；`.github/workflows/release.yml`、`.github/workflows/plugin-registry.yml`。
+
+## 2026-11-30 · Web 从详情返回到实际来源
+
+- 从会话里的调用行、收件箱、搜索或任务进入详情时，浏览器记录一次访问。返回恢复原窗格和阅读位置，前进重新打开目标。侧栏和已有标签的平级切换替换当前访问。
+- 会话信息里的「查看调用方」根据被调用会话的来源打开具体话题。直接打开会话链接也能使用这一入口。
+- 设置的整页和弹窗共享一条路由，菜单和确认框单独处理最上层返回。细则见[工作台导航](../WEB.md#web-工作台导航与返回)。

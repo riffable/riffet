@@ -29,6 +29,7 @@ export function useTranscriptFocus({
   scrollRef,
   scroll,
   locate,
+  hasRow,
   ensureWindow,
   windowTick,
   earlierTopicsCollapsed,
@@ -52,6 +53,7 @@ export function useTranscriptFocus({
   scrollRef: RefObject<HTMLDivElement | null>;
   scroll: ReturnType<typeof useTranscriptScroll>;
   locate: (key: string) => number | undefined;
+  hasRow: (key: string) => boolean;
   ensureWindow: (sync: boolean) => void;
   windowTick: number;
   earlierTopicsCollapsed: boolean;
@@ -92,7 +94,7 @@ export function useTranscriptFocus({
    * window runs the caller again) or inside a folded block that is opening — so a caller retries on
    * the next change and honours a request once it returned true.
    */
-  const landOn = (key: string, rangeIn: (found: HTMLElement) => Range | undefined, hold = false): boolean => {
+  const landOn = (key: string, rangeIn: (found: HTMLElement) => Range | undefined, hold = false, savedOffset?: number): boolean => {
     const scroller = scrollRef.current;
     if (!scroller) return false;
     let row = findRow(scroller, key);
@@ -130,25 +132,27 @@ export function useTranscriptFocus({
       if (placed === undefined) return false;
       scroll.navigate(() => {
         const top = locate(target);
-        return top === undefined ? undefined : top - scroller.clientHeight / 2;
+        return top === undefined ? undefined : top - (savedOffset ?? scroller.clientHeight / 2);
       });
       ensureWindow(false);
       return false;
     }
     const found = item ?? row;
     const range = rangeIn(found);
+    const nested = Boolean(item);
     // Held in refs, not the caller's effect cleanup: the timeline changes many times while it settles.
     focusSettle.current?.();
     focusSettle.current = scroll.navigate(() => {
       const currentRow = findRow(scroller, target);
       if (!currentRow) return undefined;
-      const currentItem = item ? currentRow.querySelector<HTMLElement>(`[data-item-key="${CSS.escape(key)}"]`) : undefined;
+      const currentItem = nested ? currentRow.querySelector<HTMLElement>(`[data-item-key="${CSS.escape(key)}"]`) : undefined;
       const current = currentItem ?? currentRow;
       const box = (rangeIn(current) ?? current).getBoundingClientRect();
       const view = scroller.getBoundingClientRect();
-      const offset = box.height > view.height * 0.6 ? SETTLE_TOP : (view.height - box.height) / 2;
+      const offset = savedOffset ?? (box.height > view.height * 0.6 ? SETTLE_TOP : (view.height - box.height) / 2);
       return scroller.scrollTop + box.top - view.top - offset;
-    });
+    }, { keepAnchor: savedOffset !== undefined });
+    if (savedOffset !== undefined) return true;
     clearFlash();
     flashRange(range, hold);
     if (range) return true;
@@ -189,14 +193,14 @@ export function useTranscriptFocus({
     }
     if (focusHandled.current === focus) return;
     if (focusRequest.current.version !== scroll.navigationVersion.current) { focusHandled.current = focus; setReveal(undefined); return; }
-    const key = rowKeyForMessage(timeline, focus);
-    if (key && earlierTopicsCollapsed && !rowKeyForMessage(displayTimeline, focus) && latestTopicKey) {
+    const key = rowKeyForMessage(timeline, focus, hasRow);
+    if (key && earlierTopicsCollapsed && !rowKeyForMessage(displayTimeline, focus, hasRow) && latestTopicKey) {
       onExpandEarlierTopics(latestTopicKey);
       return;
     }
-    if (key && landOn(key, (found) => focus.quote ? quoteRange(found, focus.quote) : undefined)) { focusHandled.current = focus; setReveal(undefined); }
+    if (key && landOn(key, (found) => focus.quote ? quoteRange(found, focus.quote) : undefined, false, focus.offset)) { focusHandled.current = focus; setReveal(undefined); }
     focusRequest.current.version = scroll.navigationVersion.current;
-  }, [focus, loaded, scrollScope, timeline, displayTimeline, timelineVersion, earlierTopicsCollapsed, latestTopicKey, loadingEarlier, windowTick, reveal, landingTick, scroll]);
+  }, [focus, loaded, scrollScope, timeline, displayTimeline, timelineVersion, hasRow, earlierTopicsCollapsed, latestTopicKey, onExpandEarlierTopics, loadingEarlier, windowTick, reveal, landingTick, scroll]);
 
   /**
    * A focused message older than anything loaded: pages back through the history until it is
@@ -214,10 +218,15 @@ export function useTranscriptFocus({
     onReaderEnd(atEnd);
   };
   useEffect(() => { readerEnd.current = undefined; }, [scrollScope]);
-  const seek = useRef({ timeline, hasMoreHistory, onLoadEarlier, loadingEarlier, tellReaderEnd, earlierTopicsCollapsed, latestTopicKey });
-  seek.current = { timeline, hasMoreHistory, onLoadEarlier, loadingEarlier, tellReaderEnd, earlierTopicsCollapsed, latestTopicKey };
+  const seek = useRef({ timeline, hasMoreHistory, onLoadEarlier, loadingEarlier, tellReaderEnd });
+  seek.current = { timeline, hasMoreHistory, onLoadEarlier, loadingEarlier, tellReaderEnd };
   useEffect(() => {
-    if (!focus || !historyReady || focusHandled.current === focus) return;
+    if (!focus || !historyReady || focusHandled.current === focus || rowKeyForMessage(seek.current.timeline, focus, hasRow)) return;
+    if (earlierTopicsCollapsed && latestTopicKey) {
+      // A saved process row can be in a collapsed topic. Wait for that topic to mount before paging.
+      onExpandEarlierTopics(latestTopicKey);
+      return;
+    }
     let cancelled = false;
     const version = scroll.navigationVersion.current;
     const currentRequest = () => !cancelled && version === scroll.navigationVersion.current;
@@ -225,8 +234,7 @@ export function useTranscriptFocus({
       let pages = 0, failures = 0, idle = 0;
       while (currentRequest()) {
         const current = seek.current;
-        if (rowKeyForMessage(current.timeline, focus)) return;
-        if (current.earlierTopicsCollapsed && current.latestTopicKey) onExpandEarlierTopics(current.latestTopicKey);
+        if (rowKeyForMessage(current.timeline, focus, hasRow)) return;
         if (!current.hasMoreHistory || !current.onLoadEarlier || pages >= SEEK_PAGES) {
           toast.info(pages >= SEEK_PAGES ? t`向前翻了 ${SEEK_PAGES} 页仍未找到这条消息` : t`没有在会话中找到这条消息，它可能已被删除或改写`);
           return;
@@ -252,7 +260,7 @@ export function useTranscriptFocus({
       if (!cancelled) setSeeking(false);
     });
     return () => { cancelled = true; seekingUp.current = false; setSeeking(false); };
-  }, [focus, historyReady, scrollScope, scroll]);
+  }, [focus, historyReady, scrollScope, scroll, hasRow, earlierTopicsCollapsed, latestTopicKey, onExpandEarlierTopics]);
 
   return {
     reveal,

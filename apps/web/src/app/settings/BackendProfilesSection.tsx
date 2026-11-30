@@ -8,6 +8,7 @@
  * silently redirected.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -28,7 +29,7 @@ import { cleanLabel, cn, errorMessage } from '@/lib/utils';
 import { settingsPagesOf } from '@/plugins/catalog';
 import { useSettingsPages } from '@/plugins/registry';
 import { invalidateModelUsage, ModelPicker } from '../session/ModelPicker';
-import { useCatalog, useStores } from '../state/stores';
+import { useCatalog, useNav, useStores } from '../state/stores';
 import type { ProviderSettingsTarget } from '../state/uiStore';
 import { PluginFlowDialog } from '../plugins/PluginFlowDialog';
 import { ProviderModelList } from './ProviderModelList';
@@ -193,18 +194,20 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     cursor: { placeholder: 'https://gateway.example.com', hint: t`需兼容 Cursor 接口` },
   };
   // Writes to the per-backend defaults go through the settings store's queue, which builds each one from the latest defaults.
-  const { settings: settingsStore } = useStores();
+  const { nav, settings: settingsStore } = useStores();
   // Only the Agents the server offers now: one whose plugin is off is not listed.
   const offered = useCatalog((state) => state.backends);
   const ids = useMemo(() => offered.filter((entry) => entry.backendId !== 'chat').map((entry) => entry.backendId), [offered]);
   const providerPanelId = useId();
-  const [backendId, setBackendId] = useState<NativeBackendId>(() => initialTarget?.backendId && ids.includes(initialTarget.backendId) ? initialTarget.backendId : (settings.defaultBackendId ?? ids[0] ?? LEGACY_DEFAULT_BACKEND_ID));
-  useEffect(() => { if (ids.length && !ids.includes(backendId)) setBackendId(ids[0]!); }, [ids]);
+  const detail = useNav((state) => state.settingsDetail);
+  const selectedBackend = useNav((state) => state.visit.state.settingsProviderBackend);
+  const preferredBackend = detail?.kind === 'provider' ? detail.backendId : initialTarget?.backendId ?? selectedBackend ?? settings.defaultBackendId;
+  const backendId = ids.find((id) => id === preferredBackend) ?? ids[0] ?? settings.defaultBackendId ?? LEGACY_DEFAULT_BACKEND_ID;
   const handledTargetToken = useRef(0);
   const consumes = useCatalog((state) => state.backends.find((entry) => entry.backendId === backendId)?.capabilities.consumesProtocols);
   const [providers, setProviders] = useState<NativeBackendProfileSettings[]>([]);
   const [loadedBackendId, setLoadedBackendId] = useState<NativeBackendId | undefined>(undefined);
-  const [openId, setOpenId] = useState('');
+  const openId = detail?.kind === 'provider' && detail.backendId === backendId ? detail.profileId : '';
   const [draft, setDraft] = useState<Draft>({});
   const [source, setSource] = useState<SourceChoice>('login');
   const [apiKey, setApiKey] = useState('');
@@ -226,7 +229,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   const settingsPages = settingsPagesOf(plugins, useSettingsPages(), backendId, 'providers');
   const ownPages = settingsPages.length > 0;
 
-  const open = providers.find((item) => item.id === openId);
+  const open = loadedBackendId === backendId ? providers.find((item) => item.id === openId) : undefined;
   const baseline = open ? editable(open) : undefined;
   const dirty = Boolean(open && baseline && (fields.some((key) => draft[key] !== baseline[key])
     || !sameModels(draft.enabledModels, baseline.enabledModels)
@@ -253,7 +256,6 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     setLoadError('');
     setLoadedBackendId(undefined);
     setProviders([]);
-    setOpenId('');
     setAdding(undefined);
     setApiKey('');
     setClearKey(false);
@@ -273,35 +275,31 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     return () => controller.abort();
   }, [backendId, profilesRequest, ownPages]);
 
-  // Apply a deep-link target from a plugin page (edit a specific provider, or start adding with a source pre-selected).
+  useEffect(() => {
+    setDraft(editable(open));
+    setSource(open?.modelSource ?? (open?.apiEndpoint ? 'custom' : 'login'));
+    setApiKey('');
+    setClearKey(false);
+    if (open) setAdding(undefined);
+  }, [open]);
+
+  // A plugin can start the add form with a source pre-selected.
   useEffect(() => {
     if (!initialTarget || initialTarget.token === handledTargetToken.current) return;
-    if (initialTarget.backendId && ids.includes(initialTarget.backendId) && backendId !== initialTarget.backendId) {
-      setBackendId(initialTarget.backendId);
-      return;
-    }
     if (loading || ownPages || loadedBackendId !== backendId) return;
     if (initialTarget.kind === 'add' && !plugins) return;
     handledTargetToken.current = initialTarget.token;
     onTargetHandled?.(initialTarget.token);
     if (initialTarget.kind === 'edit') {
       const profile = providers.find((item) => item.id === initialTarget.profileId);
-      if (!profile) return;
-      setOpenId(profile.id);
-      setDraft(editable(profile));
-      setSource(profile.modelSource ?? (profile.apiEndpoint ? 'custom' : 'login'));
-      setApiKey('');
-      setClearKey(false);
-      setAdding(undefined);
+      if (profile) nav.setSettingsDetail({ kind: 'provider', backendId, profileId: profile.id });
     } else if (extras[backendId]?.endpoint !== false) {
       const availableSources = modelSourcesFor(plugins!, backendId, consumes);
       if (!availableSources.some((entry) => entry.source.id === initialTarget.modelSource)) return;
-      setOpenId('');
-      setApiKey('');
-      setClearKey(false);
+      nav.updateVisit({ settingsProviderBackend: backendId });
       setAdding({ name: '', source: initialTarget.modelSource, apiEndpoint: '', apiKey: '' });
     }
-  }, [initialTarget, ids, backendId, loading, ownPages, loadedBackendId, providers, plugins, consumes, onTargetHandled]);
+  }, [initialTarget, backendId, loading, ownPages, loadedBackendId, providers, plugins, consumes, onTargetHandled, nav]);
 
   // Only the open provider is checked. The catalog reflects saved settings and reloads after a
   // save, so the editor never needs a button the user has to remember to press.
@@ -324,22 +322,22 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
 
   const { confirm: leave } = useDiscardGuard(dirty);
 
-  const openProvider = async (id: string) => {
+  const returnToProviders = () => nav.back(() => nav.setSettingsDetail(undefined));
+
+  const openProvider = (profileId: string) => {
     if (busy) return;
-    if (id === openId) { if (await leave()) { setOpenId(''); setApiKey(''); setClearKey(false); } return; }
-    if (!(await leave())) return;
-    setOpenId(id);
-    const profile = providers.find((item) => item.id === id);
-    setDraft(editable(profile));
-    setSource(profile?.modelSource ?? (profile?.apiEndpoint ? 'custom' : 'login'));
-    setApiKey('');
-    setClearKey(false);
-    setAdding(undefined);
+    void nav.navigate(() => nav.setSettingsDetail({ kind: 'provider', backendId, profileId }), {
+      history: 'push', keepUnderlying: true, state: { settingsProviderBackend: backendId, settingsQuery: nav.getVisit().state.settingsQuery },
+    });
   };
 
   const changeBackend = async (next: NativeBackendId) => {
-    if (next === backendId || busy || !(await leave())) return;
-    setBackendId(next);
+    if (next === backendId || busy) return;
+    if (detail) {
+      await nav.navigate(() => nav.setSettingsDetail(undefined), {
+        history: 'replace', keepUnderlying: true, state: { settingsProviderBackend: next, settingsQuery: nav.getVisit().state.settingsQuery },
+      });
+    } else if (await leave()) nav.updateVisit({ settingsProviderBackend: next });
   };
 
   const save = async () => {
@@ -377,9 +375,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     const choice: SourceChoice = adding.source;
     if (!name || (isApi(choice) && !adding.apiEndpoint.trim())) return;
     const custom = choice === 'custom';
+    const intent = nav.beginNavigationIntent();
+    let created: NativeBackendProfileSettings | undefined;
     setSaving(true);
     try {
-      const created = await api.createBackendProfile(backendId, {
+      created = await api.createBackendProfile(backendId, {
         name,
         ...(choice !== 'login' && adding.apiEndpoint.trim() ? { apiEndpoint: adding.apiEndpoint.trim() } : {}),
         ...(choice !== 'login' && adding.apiKey ? { apiKey: adding.apiKey } : {}),
@@ -387,16 +387,28 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         ...(backendId === 'antigravity' && custom ? { apiProtocol: 'google-generative-ai' as const } : {}),
         ...(choice !== 'login' && !custom ? { modelSource: choice } : {}),
       });
-      setProviders((current) => [...current, created]);
-      setAdding(undefined);
-      setOpenId(created.id);
-      setDraft(editable(created));
-      setSource(created.modelSource ?? (created.apiEndpoint ? 'custom' : 'login'));
-      setApiKey('');
-      setClearKey(false);
       await onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法添加提供商`)); }
-    finally { setSaving(false); }
+    finally { if (!created) setSaving(false); }
+    if (!created) return;
+
+    const provider = created;
+    const finish = () => {
+      setProviders((current) => [...current, provider]);
+      setAdding(undefined);
+      setSaving(false);
+    };
+    if (intent !== nav.getNavigationRevision()) {
+      finish();
+      return;
+    }
+    // The saved form no longer owns the leave guard when the provider detail opens.
+    flushSync(() => {
+      finish();
+      onBusyChange(false);
+      onDirtyChange(false);
+    });
+    if (intent === nav.getNavigationRevision()) openProvider(provider.id);
   };
 
   const remove = async (provider: NativeBackendProfileSettings) => {
@@ -412,7 +424,10 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         return remaining;
       });
       setProfilesRequest((value) => value + 1);
-      setOpenId('');
+      if (openId === provider.id) {
+        nav.setSettingsDetail(undefined);
+        nav.updateVisit({ settingsProviderBackend: backendId });
+      }
       setApiKey('');
       setClearKey(false);
       await onRefresh();
@@ -509,16 +524,21 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         <section className="flex flex-col">
           <div className="mb-1 flex h-7 items-center justify-between">
             <h3 className="text-xs font-medium text-fg-3"><Trans>模型提供商</Trans></h3>
-            {!adding && !openId && extra.endpoint !== false && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => void leave().then((ok) => { if (ok) { setOpenId(''); setApiKey(''); setClearKey(false); setAdding({ name: '', source: 'custom', apiEndpoint: '', apiKey: '' }); } })}><IconPlus /><Trans>添加</Trans></Button>}
+            {!adding && !detail && extra.endpoint !== false && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: 'custom', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
           </div>
           <div className="flex flex-col gap-2">
             {loading && <div className="flex justify-center rounded-xl border border-line bg-elevated py-6"><Spinner /></div>}
             {!loading && loadError && <div role="alert" className="flex items-center gap-3 rounded-xl border border-line bg-elevated px-4 py-4"><p className="flex-1 text-sm text-danger">{loadError}</p><Button size="sm" variant="secondary" onClick={() => setProfilesRequest((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></div>}
-            {!loading && !loadError && providers.length === 0 && !adding && (
+            {!loading && !loadError && detail?.kind === 'provider' && !open && (
+              <SettingsGroup title={t`提供商不可用`}>
+                <Button className="my-3 self-start" size="sm" variant="secondary" onClick={returnToProviders}><Trans>返回</Trans></Button>
+              </SettingsGroup>
+            )}
+            {!loading && !loadError && !detail && providers.length === 0 && !adding && (
               <p className="rounded-xl border border-line bg-elevated px-4 py-6 text-center text-sm text-fg-3"><Trans>还没有提供商。</Trans></p>
             )}
 
-            {providers.filter((provider) => !adding && (!openId || provider.id === openId)).map((provider) => {
+            {providers.filter((provider) => !adding && (!detail || provider.id === openId)).map((provider) => {
               const isOpen = provider.id === openId;
               return (
                 <div key={provider.id} className={cn('overflow-hidden rounded-xl border bg-elevated', isOpen ? 'border-line-strong' : 'border-line')}>
@@ -532,7 +552,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                     </span>
                   </ListRow>}
                   {isOpen && <div className="flex items-center gap-2 px-4 py-3">
-                    <Button size="icon-xs" variant="quiet" aria-label={t`返回模型提供商`} disabled={busy} onClick={() => void openProvider(provider.id)}><IconArrowLeft /></Button>
+                    <Button size="icon-xs" variant="quiet" aria-label={t`返回模型提供商`} disabled={busy} onClick={returnToProviders}><IconArrowLeft /></Button>
                     <span className="truncate text-sm font-medium">{provider.name}</span>
                   </div>}
 

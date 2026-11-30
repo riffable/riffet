@@ -5297,6 +5297,10 @@ msgid "提供商"
 msgstr "提供商"
 
 #: src/app/settings/BackendProfilesSection.tsx
+msgid "提供商不可用"
+msgstr "提供商不可用"
+
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "提供此类型的插件不可用"
 msgstr "提供此类型的插件不可用"
 
@@ -5913,10 +5917,6 @@ msgstr "无法保存通知设置"
 msgid "无法保存默认提供商"
 msgstr "无法保存默认提供商"
 
-#: src/app/settings/SettingsPage.tsx
-msgid "无法切换设置分区"
-msgstr "无法切换设置分区"
-
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法删除"
 msgstr "无法删除"
@@ -6092,10 +6092,6 @@ msgstr "无法读取辅助模型详情"
 #: src/app/settings/ProfileSection.tsx
 msgid "无法读取这张图片"
 msgstr "无法读取这张图片"
-
-#: src/app/settings/SettingsPage.tsx
-msgid "无法返回设置分区"
-msgstr "无法返回设置分区"
 
 #: src/app/design/components/FeedbackChapter.tsx
 msgid "无法连接到服务器"
@@ -6552,6 +6548,10 @@ msgstr "术语"
 #: src/app/settings/TitleRulesSection.tsx
 msgid "机器人"
 msgstr "机器人"
+
+#: src/app/settings/ChannelsSection.tsx
+msgid "机器人不可用"
+msgstr "机器人不可用"
 
 #: src/app/design/android/PlatformChapter.tsx
 msgid "权限、文件选择与分享"
@@ -9470,6 +9470,8 @@ msgstr "近 {0} 天 {1} 次 · {2} tokens"
 
 #: src/app/design/android/PagesChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/ChannelsSection.tsx
 #: src/app/settings/SettingsPage.tsx
 #: src/app/settings/SettingsSidebar.tsx
 msgid "返回"

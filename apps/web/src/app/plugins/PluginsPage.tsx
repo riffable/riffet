@@ -23,8 +23,9 @@ import { satisfiesHostApi } from '@riffet/plugin-web';
 import { PLUGIN_SOURCE_BUILTIN, PLUGIN_WEB_API_VERSION } from '@contracts';
 import { useSettingsPages } from '@/plugins/registry';
 import type { ViewEntry } from '@/plugins/catalog';
-import { PageScaffold } from '../PageScaffold';
-import type { PluginDetailTab } from '../state/navStore';
+import { PageScaffold, usePageVisit } from '../PageScaffold';
+import type { PluginDetailTab, PluginSubpage } from '../state/navStore';
+import { useNav, useStores } from '../state/stores';
 import { ExecutableNote, ModelSourceNote, PluginGrantDialog, capabilityLabel } from './PluginGrantDialog';
 import { PluginVersionsDialog } from './PluginVersionsDialog';
 import { PluginFlowDialog } from './PluginFlowDialog';
@@ -38,7 +39,7 @@ import { PluginAgentBackendsBlock, hasAgentBackendsBlock } from './PluginAgentBa
 import { PluginChannelsBlock, hasChannelsBlock } from './PluginChannelsBlock';
 import { PluginSharesBlock, hasSharesBlock } from './PluginSharesBlock';
 import { PluginTasksBlock, hasTasksBlock } from './PluginTasksBlock';
-import { PluginModelSourceProviders, hasFallbackConnectionSettings, pluginModelSources, type ModelSourceSubpage } from './PluginModelSourceProviders';
+import { PluginModelSourceProviders, hasFallbackConnectionSettings, pluginModelSources } from './PluginModelSourceProviders';
 import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
 import { Markdown } from '../session/Markdown';
 
@@ -59,11 +60,10 @@ function originOf(plugin: PluginDescriptor): string | undefined {
 }
 
 /** Workbench-owned management. Reading this page never activates or probes a plugin. */
-export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevision, projectId, sessionId, onSelect, onClose, sidebarCollapsed, onOpenSidebar, onExpandSidebar, onBeforeLeaveChange, onOpenFeature, availableViewIds, commandActions, rejectedKeybindings, onOpenAppearance, onOpenModels, onOpenProviderSettings, onOpenSettings, onOpenTask }: {
+export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId, sessionId, onSelect, onClose, sidebarCollapsed, onOpenSidebar, onExpandSidebar, onBeforeLeaveChange, onOpenFeature, availableViewIds, commandActions, rejectedKeybindings, onOpenAppearance, onOpenModels, onOpenProviderSettings, onOpenSettings, onOpenTask }: {
   selectedId: string;
   selectedViewId?: string;
   initialTab?: PluginDetailTab;
-  openRevision?: number;
   projectId?: string;
   sessionId?: string;
   onSelect(id: string, tab?: PluginDetailTab): void;
@@ -71,7 +71,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
   sidebarCollapsed: boolean;
   onOpenSidebar: () => void;
   onExpandSidebar: () => void;
-  onBeforeLeaveChange(guard: (() => Promise<boolean>) | undefined): void;
+  onBeforeLeaveChange(guard: (() => Promise<boolean>) | undefined, shouldBlock?: () => boolean): void;
   availableViewIds: string[];
   commandActions: Array<{ id: string; run: () => void }> ;
   rejectedKeybindings: ReadonlySet<string>;
@@ -83,10 +83,16 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
   onOpenTask(task: Task): void;
 }) {
   const { t, i18n } = useLingui();
+  const { nav } = useStores();
+  const modelSourceSubpage = useNav((state) => state.pluginSubpage);
+  const visit = usePageVisit('plugins');
   const list = usePlugins();
   const recovery = usePluginRecovery();
-  const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<PluginScope>('installed');
+  const query = visit.state.pluginsQuery ?? '';
+  const scope = (visit.state.pluginsScope ?? 'installed') as PluginScope;
+  const listState = { pluginsQuery: query, pluginsScope: scope };
+  const setQuery = (pluginsQuery: string) => nav.updateVisit({ pluginsQuery });
+  const setScope = (pluginsScope: PluginScope) => nav.updateVisit({ pluginsScope });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reachable, setReachable] = useState(navigator.onLine);
@@ -99,17 +105,14 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
   const [draft, setDraft] = useState<Record<string, string | null>>({});
   const [baseline, setBaseline] = useState<PluginDescriptor>();
   const [diagnostics, setDiagnostics] = useState<PluginDiagnostic[]>([]);
-  const [detailTab, setDetailTab] = useState<PluginDetailTab>('overview');
+  const detailTab = modelSourceSubpage ? 'page' : initialTab ?? (selectedViewId ? 'page' : 'overview');
   const [readme, setReadme] = useState<{ key: string; text?: string }>();
-  const [customView, setCustomView] = useState('');
-  const [modelSourceSubpage, setModelSourceSubpage] = useState<ModelSourceSubpage>();
   const [customDirty, setCustomDirty] = useState(false);
   const [customBusy, setCustomBusy] = useState(false);
   const [customRevision, setCustomRevision] = useState(0);
   const working = busy || customBusy;
   const fileInput = useRef<HTMLInputElement>(null);
   const operation = useRef(false);
-  const detailNavigation = useRef(false);
   const editingPage = useRef<{ owner: string; entry: ViewEntry } | undefined>(undefined);
   const alive = useRef(true);
   const dirty = Object.keys(draft).length > 0 || customDirty;
@@ -120,7 +123,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
   const selected = sameEditor && (dirty || working || !currentSelected) ? baseline : currentSelected;
   const missing = Boolean(selected && (!currentSelected || keyOf(currentSelected) !== keyOf(selected)));
   const unavailable = missing || currentSelected?.rejected === true;
-  const { confirm, close } = useDiscardGuard(dirty, working);
+  const { confirm } = useDiscardGuard(dirty, working);
   const guard = useCallback(async () => {
     if (!await confirm()) return false;
     // A contributed form owns its draft. Remount it after discarding, including when
@@ -128,7 +131,10 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
     if (customDirty) setCustomRevision(value => value + 1);
     setDraft({}); setCustomDirty(false); return true;
   }, [confirm, customDirty]);
-  useEffect(() => { onBeforeLeaveChange(guard); return () => onBeforeLeaveChange(undefined); }, [guard, onBeforeLeaveChange]);
+  useEffect(() => {
+    onBeforeLeaveChange(guard, () => dirty || operation.current || customBusy);
+    return () => onBeforeLeaveChange(undefined);
+  }, [guard, onBeforeLeaveChange, dirty, customBusy]);
   useEffect(() => {
     alive.current = true;
     void loadPlugins().then(() => { if (alive.current) setReachable(true); }).catch(e => { if (alive.current) { setReachable(false); setError(errorMessage(e, t({ message: '无法读取插件' }))); } });
@@ -144,7 +150,6 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
     if (!selectedId) setBaseline(undefined);
     else if (!dirty && !working && currentSelected) setBaseline(currentSelected);
   }, [currentSelected, selectedId, dirty, working]);
-  useEffect(() => { setDetailTab(selectedViewId ? 'page' : initialTab ?? 'overview'); setCustomView(selectedViewId ?? ''); setModelSourceSubpage(undefined); }, [selectedId, selectedViewId, initialTab, openRevision]);
   const settingsPages = useSettingsPages();
   const pages = settingsPages.filter(p => p.id.startsWith((selected?.id ?? '\u0000') + '/'));
   const settingsViews = selected?.declared?.views?.filter(view => view.locations.includes('settings') && view.clients.includes('web')) ?? [];
@@ -156,7 +161,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
   const hasPrimaryPage = Boolean(selected && (selected.declared?.page || selected.settings.length || selectedHasModelSources || selectedHasStatus || selectedHasHostBlock));
   // The plugin's own page (and host-drawn sections) comes first; without one, its settings as a form.
   const configurationOptions = [...(selected?.declared?.page ? [{ value: '', label: pageTitle(selected) }] : hasPrimaryPage ? [{ value: '', label: t({ message: '通用', context: 'plugin-configuration' }) }] : []), ...settingsViews.map(view => ({ value: view.id, label: localizedText(view.title, [i18n.locale]) ?? view.id }))];
-  const configurationId = configurationOptions.some(option => option.value === customView) ? customView : configurationOptions[0]?.value;
+  const configurationId = configurationOptions.some(option => option.value === selectedViewId) ? selectedViewId : configurationOptions[0]?.value;
   const livePage = pages.find(p => p.id === configurationId);
   const keepPage = Boolean(dirty || working) && editingPage.current?.owner === (selected && keyOf(selected)) && editingPage.current?.entry.id === configurationId;
   const page = keepPage ? editingPage.current?.entry : livePage;
@@ -179,28 +184,39 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
     catch (e) { if (alive.current) { if (!(e instanceof HttpError)) setReachable(false); setError(errorMessage(e, t({ message: '操作失败' }))); } }
     finally { operation.current = false; if (alive.current) setBusy(false); }
   };
-  const select = async (p: PluginDescriptor, tab: PluginDetailTab = 'overview') => { if (await guard()) { if (!visible.includes(p)) { setQuery(''); setScope('installed'); } setDetailTab(tab); setCustomView(''); setModelSourceSubpage(undefined); setDiagnostics([]); setVersions(false); setBaseline(p); onSelect(keyOf(p), tab); } };
-  const navigateDetail = async (change: () => void) => {
-    if (detailNavigation.current) return;
-    detailNavigation.current = true;
-    try { if (await guard()) change(); }
-    finally { detailNavigation.current = false; }
+  const select = (p: PluginDescriptor, tab: PluginDetailTab = 'overview', state = listState) => nav.navigate(() => {
+    setDiagnostics([]);
+    setVersions(false);
+    setBaseline(p);
+    onSelect(keyOf(p), tab);
+    nav.setPluginSubpage(undefined);
+  }, { history: selectedId ? 'replace' : 'push', state });
+  const openSubpage = (page: PluginSubpage) => {
+    void nav.navigate(() => nav.setPluginSubpage(page), { history: 'push', state: listState });
   };
-  const closeSettings = () => close(() => { setDraft({}); setCustomDirty(false); setCustomView(''); setModelSourceSubpage(undefined); setVersions(false); onSelect(''); });
+  const closeDetail = () => nav.back(() => {
+    if (!modelSourceSubpage) onSelect('');
+    nav.setPluginSubpage(modelSourceSubpage?.kind === 'models' && modelSourceSubpage.from === 'all-providers'
+      ? { kind: 'all-providers' } : undefined);
+  });
   const update = (patch: PluginUpdate, target = selected) => target && list?.some(plugin => keyOf(plugin) === keyOf(target) && !plugin.rejected) && run(async () => { replacePlugin(await api.updatePlugin(target.id, patch)); });
   const install = async (source: InstallSource, capabilities?: string[], trusted = false) => {
     if (operation.current || customBusy) return;
+    const intent = nav.beginNavigationIntent();
+    let installed: PluginDescriptor | undefined;
     await run(async () => {
       try {
-        const installed = 'file' in source ? await api.installPlugin(source.file, capabilities, trusted) : await api.installMarketPlugin(source.market.source, source.market.id, source.market.version, capabilities ?? [], trusted);
+        installed = 'file' in source ? await api.installPlugin(source.file, capabilities, trusted) : await api.installMarketPlugin(source.market.source, source.market.id, source.market.version, capabilities ?? [], trusted);
         setGrant(undefined);
-        if (!('market' in source && source.update)) { setQuery(''); setScope('installed'); onSelect(keyOf(installed)); }
       } catch (e) {
         if (e instanceof HttpError && (e.code === 'PLUGIN_GRANT_REQUIRED' || e.code === 'PLUGIN_TRUST_REQUIRED') && e.details && typeof e.details === 'object' && 'capabilities' in e.details) {
           setGrant({ source, request: e.details as PluginGrantRequired });
         } else { setGrant(undefined); throw e; }
       }
     });
+    if (installed && !('market' in source && source.update) && intent === nav.getNavigationRevision()) {
+      await select(installed, 'overview', { pluginsQuery: '', pluginsScope: 'installed' });
+    }
   };
   const sources = market?.sources;
   const enabledSources = (sources ?? []).filter(source => source.enabled);
@@ -245,7 +261,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
     await run(async () => {
       const result = await api.uninstallPlugin(target.id, target.source as 'installed' | 'development', target.developmentPath);
       replacePlugins(result.integrations);
-      setVersions(false); setFlow(undefined); setCustomView(''); setDiagnostics([]); setBaseline(undefined);
+      setVersions(false); setFlow(undefined); setDiagnostics([]); setBaseline(undefined);
       onSelect('');
     });
   };
@@ -304,7 +320,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
   const settingsHasDraft = Object.keys(draft).length > 0;
   const configuration = selected && <div className="flex min-w-0 flex-col gap-6">
     {/* The plugin decides how many pages it has: a heading switcher, not a segmented row (patterns.md §3). */}
-    {!modelSourceSubpage && configurationOptions.length > 1 && <Select appearance="heading" label={t({ message: '配置', context: 'plugin-detail-tab' })} value={configurationId ?? ''} disabled={working} onChange={value => { if (value !== configurationId) void navigateDetail(() => setCustomView(value)); }} options={configurationOptions} />}
+    {!modelSourceSubpage && configurationOptions.length > 1 && <Select appearance="heading" label={t({ message: '配置', context: 'plugin-detail-tab' })} value={configurationId ?? ''} disabled={working} onChange={value => { if (value !== configurationId) void nav.navigate(() => nav.set({ pluginViewId: value }), { history: 'replace', state: listState }); }} options={configurationOptions} />}
 
     {configurationId === '' && (
       <>
@@ -335,7 +351,8 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
             plugin={selected}
             subpage={modelSourceSubpage}
             disabled={working || missing}
-            onSubpageChange={setModelSourceSubpage}
+            onOpenSubpage={openSubpage}
+            onBack={closeDetail}
             onEditProvider={(backendId, profileId) => onOpenProviderSettings({ kind: 'edit', backendId, profileId })}
             onAddProvider={(modelSource, backendId) => onOpenProviderSettings({ kind: 'add', modelSource, ...(backendId ? { backendId } : {}) })}
           />
@@ -509,10 +526,11 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
       columnClassName="flex flex-col gap-6"
       aside={<PluginsAside {...navProps} />}
       sidebarCollapsed={sidebarCollapsed}
-      onClose={onClose}
+      onClose={selectedId ? closeDetail : onClose}
       onOpenSidebar={onOpenSidebar}
       onExpandSidebar={onExpandSidebar}
     >
+      {list && selectedId && !selected && <EmptyState title={t`插件不可用`}><Button size="sm" variant="secondary" onClick={closeDetail}><Trans>返回</Trans></Button></EmptyState>}
       {recovery && <div className="flex flex-wrap items-center gap-3 text-sm"><Trans>外部插件已暂停</Trans><Button variant="secondary" size="xs" disabled={working || dirty || !reachable} onClick={() => void run(() => api.setPluginRecovery(false))}><Trans>恢复原启用策略</Trans></Button></div>}
       {!selected && errorNotice}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -539,10 +557,10 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, openRevisi
         })}
       </>}
       <p className="text-xs text-fg-3"><Trans>安装和启停影响连接这台服务器的所有客户端</Trans></p>
-      <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) closeSettings(); }}>
+      <Dialog open={Boolean(selected)} routeManaged onOpenChange={open => { if (!open) closeDetail(); }}>
         <DialogContent mobileFullscreen size="content" className="h-[min(42rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
       <DialogHeader><div className="flex min-w-0 items-center gap-3">{selected && <PluginMark plugin={selected} />}<div className="min-w-0"><DialogTitle>{selected && label(selected)}</DialogTitle>{selected && <p className="mt-1 text-xs text-fg-3">{[selected.version && 'v' + selected.version, source(selected), status(selected)].filter(Boolean).join(' · ')}</p>}</div></div></DialogHeader>
-      <UnderlineTabs className="mx-5 h-10 shrink-0 overflow-x-auto border-b border-line" value={shownTab} onChange={value => { if (value !== shownTab) void navigateDetail(() => setDetailTab(value)); }} ariaLabel={t({ message: '插件' })} options={detailTabs.map(tab => ({ ...tab, panelId: 'plugin-detail-panel', disabled: working }))} />
+      <UnderlineTabs className="mx-5 h-10 shrink-0 overflow-x-auto border-b border-line" value={shownTab} onChange={value => { if (value !== shownTab) void nav.navigate(() => { nav.set({ pluginDetailTab: value }); nav.setPluginSubpage(undefined); }, { history: 'replace', state: listState }); }} ariaLabel={t({ message: '插件' })} options={detailTabs.map(tab => ({ ...tab, panelId: 'plugin-detail-panel', disabled: working }))} />
       <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-label={detailTabs.find(tab => tab.value === shownTab)?.label}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
         </DialogContent>
         <PluginVersionsDialog plugin={versions ? selected : undefined} onClose={() => setVersions(false)} onChanged={() => { void changed(); }} />

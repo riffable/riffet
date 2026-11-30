@@ -338,6 +338,7 @@ msgstr "Session"
 msgid "会话 ID"
 msgstr "Session ID"
 
+#: src/app/Workbench.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "会话不可用"
 msgstr "Conversation unavailable"
@@ -1537,6 +1538,10 @@ msgctxt "plugin-providers-section"
 msgid "提供商"
 msgstr "Providers"
 
+#: src/app/plugins/PluginModelSourceProviders.tsx
+msgid "提供商不可用"
+msgstr "Provider unavailable"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "提供商没填地址和 Key 时使用"
 msgstr "Used when a provider leaves its own address and key blank"
@@ -1555,6 +1560,10 @@ msgstr "Plugins"
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件 ID"
 msgstr "Plugin ID"
+
+#: src/app/plugins/PluginsPage.tsx
+msgid "插件不可用"
+msgstr "Plugin unavailable"
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件已不可用，当前内容会保留到关闭"
@@ -2119,6 +2128,7 @@ msgstr "Couldn't reorder favorites"
 
 #: src/app/App.tsx
 #: src/app/use-workbench-bootstrap.ts
+#: src/app/Workbench.tsx
 msgid "无法连接 Riffet 服务器"
 msgstr "Couldn't connect to the Riffet server"
 
@@ -2366,6 +2376,10 @@ msgstr "From {0}"
 #: src/app/use-session-actions.ts
 msgid "查看"
 msgstr "View"
+
+#: src/app/SessionInfo.tsx
+msgid "查看调用方"
+msgstr "Open calling conversation"
 
 #: src/app/SessionInfo.tsx
 msgctxt "session-info-tags"
@@ -3034,6 +3048,7 @@ msgid "诊断"
 msgstr "Diagnostics"
 
 #: src/app/use-session-actions.ts
+#: src/app/Workbench.tsx
 msgid "该会话已不存在"
 msgstr "This conversation no longer exists"
 
@@ -3193,6 +3208,7 @@ msgstr "Last 7 days"
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
+#: src/app/plugins/PluginsPage.tsx
 msgid "返回"
 msgstr "Back"
 
@@ -3426,6 +3442,7 @@ msgstr "This page reconnects by itself"
 msgid "项目"
 msgstr "Project"
 
+#: src/app/Workbench.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "项目不可用"
 msgstr "Project unavailable"
