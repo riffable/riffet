@@ -291,9 +291,12 @@ export class ClaudeHookRoutes {
     const observedId = string(payload.tool_use_id);
     // A file an edit tool changed is that tool's to report, not a command's that ran beside it.
     const editTool = editedPath(payload, this.deps.project.cwd);
-    const edited = event === 'PostToolUse' ? editTool : undefined;
     const sessionId = this.deps.session().id;
-    if (edited) this.deps.observer?.noteEdit(edited);
+    const editKey = observedId ? `${sessionId}\0${observedId}` : undefined;
+    if (editTool) {
+      if (event === 'PermissionDenied') this.deps.observer?.cancelEdit(editKey);
+      else this.deps.observer?.endEdit(editTool, editKey);
+    }
     if (observedId && event === 'PermissionDenied') {
       this.deps.observer?.discard(observedId);
       this.deps.observer?.fileSnapshots?.discardEdit(sessionId, observedId);
@@ -301,7 +304,7 @@ export class ClaudeHookRoutes {
       if (editTool) {
         await this.deps.observer.fileSnapshots?.finishEdit(sessionId, observedId, { applied: event === 'PostToolUse', rawPath: editTool });
       } else {
-        const diffs = await this.deps.observer.end(observedId, sessionId);
+        const diffs = await this.deps.observer.end(observedId, sessionId, { failed: event === 'PostToolUseFailure' });
         if (diffs?.length) this.deps.observer.record(sessionId, observedId, diffs);
       }
     }
@@ -349,7 +352,7 @@ export class ClaudeHookRoutes {
     const editing = editedPath(payload, this.deps.project.cwd);
     const sessionId = this.deps.session().id;
     if (editing) {
-      this.deps.observer?.noteEdit(editing);
+      this.deps.observer?.beginEdit(editing, toolId ? `${sessionId}\0${toolId}` : undefined);
       if (toolId) await this.deps.observer?.fileSnapshots?.beginEdit(sessionId, toolId, editing);
     }
     // A shell command reports no edits; what it changed is seen around it, a subagent's as well as the main thread's.

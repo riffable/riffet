@@ -1540,6 +1540,10 @@ msgstr "指令"
 msgid "按住 说话"
 msgstr "按住 说话"
 
+#: src/app/session/SessionAside.tsx
+msgid "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。"
+msgstr "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。"
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "换模型对比"
 msgstr "换模型对比"

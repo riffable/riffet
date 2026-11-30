@@ -96,6 +96,39 @@ describe('WorkspaceObserver', () => {
     expect(new WorkspaceObserver(state).changes('live-session', 'c1')).toEqual(diffs);
     expect(new WorkspaceObserver(state).changes('dead-session', 'c1')).toBeUndefined();
   });
+
+  it('keeps an in-flight edit tool out of a concurrent shell window even when the shell starts later and ends first', async () => {
+    const observer = new WorkspaceObserver(state);
+    const edited = join(project, 'a.txt');
+    // Session B starts editing before Session A opens its shell window.
+    observer.beginEdit(edited, 'session-b\0edit-1');
+    await observer.begin('call-shell', project, 'python3 -c "print(1)"', 'session-a');
+    // Session B writes to disk, and Session A ends before Session B calls endEdit.
+    await writeFile(edited, 'one\nEDITED-BY-B\nthree\n');
+    expect(await observer.end('call-shell', 'session-a')).toEqual([]);
+    observer.endEdit(edited, 'session-b\0edit-1');
+
+    // A denied edit cleared via cancelEdit leaves no stale timestamp blocking a subsequent shell command.
+    const other = join(project, 'b.txt');
+    observer.beginEdit(other, 'session-b\0denied');
+    observer.cancelEdit('session-b\0denied');
+    await observer.begin('call-shell-2', project, 'echo hi > b.txt', 'session-a');
+    await writeFile(other, 'hi\n');
+    expect((await observer.end('call-shell-2', 'session-a'))?.map(diff => diff.path)).toEqual([other]);
+  });
+
+  it('requires command path matching for failed shell commands so unrelated concurrent writes are not claimed', async () => {
+    const observer = new WorkspaceObserver(state);
+    // Failed command that does not name a.txt must not claim an unrelated write to a.txt.
+    await observer.begin('fail-unrelated', project, "python3 -c 'syntax error'", 'session-a');
+    await writeFile(join(project, 'a.txt'), 'one\nOTHER-SESSION\nthree\n');
+    expect(await observer.end('fail-unrelated', 'session-a', { failed: true })).toEqual([]);
+
+    // Failed command that explicitly names a.txt still attributes its change to a.txt.
+    await observer.begin('fail-named', project, "sed -i '' 's/OTHER/NAMED/' a.txt && false", 'session-a');
+    await writeFile(join(project, 'a.txt'), 'one\nNAMED-SESSION\nthree\n');
+    expect((await observer.end('fail-named', 'session-a', { failed: true }))?.map(diff => diff.path)).toEqual([join(project, 'a.txt')]);
+  });
 });
 
 describe('readsOnly', () => {

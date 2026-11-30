@@ -1,8 +1,9 @@
 import { memo, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AssistantRunSummary, NativeActivity, NativeJob, SessionGoal, SessionOutputsSummary } from '@contracts';
-import { IconCheck } from '@/components/icons';
+import { IconCheck, IconInfo } from '@/components/icons';
 import { Spinner, StatusDot } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { FileDiffDialog } from '../panels/FileDiffDialog';
 import { FileIcon } from '../panels/fileVisuals';
@@ -17,10 +18,24 @@ import { SubagentContext, type NativeJobStore, type SubagentStore } from './suba
 import { shortFileLabels } from './toolView';
 
 /** A titled group of the right aside; the model-collaboration page shares it. */
-export function Section({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
+export function Section({ title, meta, hint, children }: { title: string; meta?: ReactNode; hint?: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
-      <h2 className="mb-1.5 flex items-center px-2 text-2xs font-medium text-fg-4">{title}{meta !== undefined && <span className="ml-auto tabular-nums">{meta}</span>}</h2>
+      <h2 className="mb-1.5 flex items-center px-2 text-2xs font-medium text-fg-4">
+        <span>{title}</span>
+        {hint && (
+          <Tip label={hint} side="bottom">
+            <button
+              type="button"
+              aria-label={hint}
+              className="ml-1 inline-flex size-4 items-center justify-center rounded text-fg-4 transition-colors hover:text-fg-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              <IconInfo className="size-3" />
+            </button>
+          </Tip>
+        )}
+        {meta !== undefined && <span className="ml-auto tabular-nums">{meta}</span>}
+      </h2>
       {children}
     </section>
   );
@@ -164,7 +179,11 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
   if (!outputs.length) return null;
   const shown = expanded ? outputs : outputs.slice(0, OUTPUT_LIMIT);
   return (
-    <Section title={t`产出`} meta={totalCount > 1 ? t`${totalCount} 个文件` : undefined}>
+    <Section
+      title={t`产出`}
+      hint={t`按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。`}
+      meta={totalCount > 1 ? t`${totalCount} 个文件` : undefined}
+    >
       <ul className="flex flex-col">
         {shown.map((output, index) => {
           const name = output.path.split('/').at(-1) ?? output.path;

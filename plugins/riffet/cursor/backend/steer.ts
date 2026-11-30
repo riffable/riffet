@@ -426,15 +426,26 @@ export class CursorSteerBridge {
     const changes = this.host.workspaceChanges;
     const event = payload.hook_event_name;
     const hookId = payload.tool_use_id;
-    const input = payload.tool_input as { command?: unknown; block_until_ms?: unknown; cwd?: unknown; file_path?: unknown; path?: unknown } | undefined;
+    const input = payload.tool_input as { command?: unknown; block_until_ms?: unknown; cwd?: unknown; file_path?: unknown; path?: unknown; target_file?: unknown } | undefined;
     if (!changes || (event !== 'preToolUse' && event !== 'postToolUse' && event !== 'postToolUseFailure')) return;
     const roots = payload.workspace_roots;
     const cwd = () => [input?.cwd, payload.cwd, Array.isArray(roots) ? roots[0] : undefined].find((value): value is string => typeof value === 'string' && value !== '')
       ?? this.port.getProject(session.projectId).cwd;
     try {
       if (typeof payload.tool_name === 'string' && EDIT_TOOLS.has(payload.tool_name)) {
-        const path = [input?.file_path, input?.path].find((value): value is string => typeof value === 'string' && value !== '');
-        if (path) changes.noteEdit(session.id, isAbsolute(path) ? path : resolve(cwd(), path));
+        const path = [input?.file_path, input?.path, input?.target_file].find((value): value is string => typeof value === 'string' && value !== '');
+        if (path) {
+          const absPath = isAbsolute(path) ? path : resolve(cwd(), path);
+          const editKey = typeof hookId === 'string' && hookId ? hookId : undefined;
+          if (event === 'preToolUse') {
+            if (changes.beginEdit) changes.beginEdit(session.id, absPath, editKey);
+            else changes.noteEdit(session.id, absPath);
+          } else if (changes.endEdit) {
+            changes.endEdit(session.id, absPath, editKey);
+          } else {
+            changes.noteEdit(session.id, absPath);
+          }
+        }
         return;
       }
       if (payload.tool_name !== 'Shell' || typeof hookId !== 'string' || !hookId) return;
@@ -444,7 +455,7 @@ export class CursorSteerBridge {
         await changes.begin(session.id, hookId, cwd(), input.command);
         return;
       }
-      const diffs = await changes.end(session.id, hookId);
+      const diffs = await changes.end(session.id, hookId, { failed: event === 'postToolUseFailure' });
       if (!diffs?.length || typeof input?.command !== 'string' || typeof payload.conversation_id !== 'string') return;
       const project = this.port.getProject(session.projectId);
       const store = chatStorePath(cursorProjectConfigDir(this.profileFor(session).configDir, this.stateDir, project, session), project.cwd, payload.conversation_id);

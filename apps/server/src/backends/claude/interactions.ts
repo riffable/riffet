@@ -420,8 +420,14 @@ export class ClaudeInteractions {
       const rawPath = string(input.file_path) ?? string(input.notebook_path);
       const baseCwd = string(payload.cwd) ?? this.deps.project.cwd;
       const editPath = rawPath ? (rawPath.startsWith('/') ? rawPath : `${baseCwd.replace(/\/+$/, '')}/${rawPath}`) : undefined;
-      if (behavior === 'deny') this.deps.observer.fileSnapshots?.discardEdit(sessionId, toolId);
-      else if (behavior === 'allow' && editPath) await this.deps.observer.fileSnapshots?.beginEdit(sessionId, toolId, editPath);
+      const editKey = `${sessionId}\0${toolId}`;
+      if (behavior === 'deny') {
+        this.deps.observer.cancelEdit(editKey);
+        this.deps.observer.fileSnapshots?.discardEdit(sessionId, toolId);
+      } else if (behavior === 'allow' && editPath) {
+        this.deps.observer.beginEdit(editPath, editKey);
+        await this.deps.observer.fileSnapshots?.beginEdit(sessionId, toolId, editPath);
+      }
     }
   }
 

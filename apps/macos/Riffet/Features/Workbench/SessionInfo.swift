@@ -267,25 +267,34 @@ private struct PlaceRow<Hint: View>: View {
 struct InfoSection<Content: View>: View {
     let title: String
     let meta: String?
+    let hint: String?
     @ViewBuilder let content: Content
     @Environment(\.palette) private var palette
 
-    init(title: String, meta: String?, @ViewBuilder content: () -> Content) {
+    init(title: String, meta: String?, hint: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.meta = meta
+        self.hint = hint
         self.content = content()
     }
 
-    init(title: String, count: Int, @ViewBuilder content: () -> Content) {
-        self.init(title: title, meta: "\(count)", content: content)
+    init(title: String, count: Int, hint: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, meta: "\(count)", hint: hint, content: content)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                HStack(spacing: Space.xs) {
                     Text(title)
+                    if let hint {
+                        Image(icon: "info.circle")
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.fg4)
+                            .help(hint)
+                            .accessibilityLabel(hint)
+                    }
                     Spacer(minLength: 0)
                     if let meta { Text(meta).monospacedDigit().foregroundStyle(palette.fg4) }
                 }

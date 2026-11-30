@@ -46,7 +46,7 @@ const MATCHER = '^Bash$';
 /** Whether observation is working: `unsupported` (this CLI has no hooks), `inactive` (not in the running server), `untrusted` (awaiting confirmation), or `active`. */
 export type CodexObservationState = 'unsupported' | 'inactive' | 'untrusted' | 'active';
 
-interface Window { threadId: string; settled: boolean; done: Promise<void>; settle(): void }
+interface Window { threadId: string; settled: boolean; failed?: boolean; done: Promise<void>; settle(): void }
 interface Route { sessionId: string; threadId(): string | undefined }
 
 const supports = new Map<string, Promise<boolean>>();
@@ -70,6 +70,8 @@ export class CodexObservation {
   private readonly scriptDir: string;
   private readonly routes = new Set<Route>();
   private readonly windows = new Map<string, Window>();
+  /** In-flight `fileChange` edit keys per thread so `release()` clears abandoned edits. */
+  private readonly activeEdits = new Map<string, Set<string>>();
   private server?: NativeHookServer;
   private starting?: Promise<string | undefined>;
   private heartbeat?: NodeJS.Timeout;
@@ -146,18 +148,39 @@ export class CodexObservation {
   /** Takes what a notification says about edits, and whether it must wait for its PostToolUse record, and until when. */
   hold(method: string, params: Record<string, unknown>): Promise<void> | undefined {
     const item = asRecord(params.item);
-    // A patch's files are its own to report: noted as it starts and ends, so a command running beside it,
-    // in this conversation or another, leaves them alone.
+    const threadId = str(params.threadId) ?? str(params.thread_id) ?? str(asRecord(params.turn)?.threadId) ?? 'default';
+    // A patch's files are its own to report: tracked across start→complete so a command running beside it,
+    // in this conversation or another, leaves them alone even if the command ends before `item/completed`.
     if (item?.type === 'fileChange' && (method === 'item/started' || method === 'item/completed')) {
-      for (const change of asArray<Record<string, unknown>>(item.changes)) {
+      const itemId = str(item.id) ?? '';
+      let active = this.activeEdits.get(threadId);
+      const changes = asArray<Record<string, unknown>>(item.changes);
+      for (const change of changes) {
         const path = str(change.path);
-        if (path) this.observer.noteEdit(path);
+        if (!path) continue;
+        const editKey = itemId ? `codex:${threadId}\0${itemId}\0${resolve(path)}` : undefined;
+        if (method === 'item/started') {
+          this.observer.beginEdit(path, editKey);
+          if (editKey) {
+            if (!active) this.activeEdits.set(threadId, active = new Set());
+            active.add(editKey);
+          }
+        } else {
+          this.observer.endEdit(path, editKey);
+          if (editKey && active) {
+            active.delete(editKey);
+            if (!active.size) this.activeEdits.delete(threadId);
+          }
+        }
       }
     }
     if (method !== 'item/completed') return undefined;
     const id = item?.type === 'commandExecution' ? str(item.id) : undefined;
     const window = id ? this.windows.get(id) : undefined;
     if (!window || window.settled) return undefined;
+    if (item && (str(item.status) === 'failed' || (typeof item.exitCode === 'number' && item.exitCode !== 0))) {
+      window.failed = true;
+    }
     return Promise.race([window.done, new Promise<void>(resolveTimer => setTimeout(resolveTimer, SETTLE_MS).unref?.())]);
   }
 
@@ -168,6 +191,11 @@ export class CodexObservation {
       if (window.threadId !== threadId) continue;
       this.observer.discard(id);
       window.settle();
+    }
+    const edits = this.activeEdits.get(threadId);
+    if (edits) {
+      for (const editKey of edits) this.observer.cancelEdit(editKey);
+      this.activeEdits.delete(threadId);
     }
   }
 
@@ -244,7 +272,7 @@ export class CodexObservation {
     } else if (event === 'PostToolUse') {
       const window = this.windows.get(id);
       try {
-        const diffs = await this.observer.end(id, route.sessionId);
+        const diffs = await this.observer.end(id, route.sessionId, { failed: window?.failed === true });
         if (diffs?.length) this.observer.record(route.sessionId, id, diffs);
       } finally { window?.settle(); }
     }

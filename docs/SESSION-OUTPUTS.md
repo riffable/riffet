@@ -103,6 +103,11 @@ Web / Mac / Mobile 客户端（O(1) 渲染，不再扫时间线跑 LCS）
 - `timeline_row_outputs` 存放在 `derived.db`，随行删除、重建和冷清理同步清理；子 Agent 车道冷清理时将汇总后的产出持久化进 `timeline_heads.summary.changes`。
 - 客户端不再对全窗口时间线逐行跑 LCS，右侧栏渲染成本降为 O(1)。
 
+**多会话共享工作区防串台**：
+- `WorkspaceObserver` 通过 `beginEdit(path, key)` / `endEdit(path, key)` 追踪进行中的编辑工具区间（含完成后的 500ms 投递余量与 5 分钟超时回收），Claude、Codex、Cursor 分别在编辑开始与结束时配对调用；即使并行编辑工具早于并发 Shell 启动、晚于并发 Shell 结束，Shell 窗口也不会抢走该文件。
+- 以失败状态结束的命令（`PostToolUseFailure` / `postToolUseFailure` / 非零退出 `commandExecution`）取消「单窗口无条件全收」，仅归属命令行中明确匹配路径、文件名或父目录的变更，避免 `SyntaxError` 等失败命令吸收隔壁会话的改动。
+- Web 与 Mac 端在「产出」分组标题旁提供信息图标提示，明确说明口径包含编辑工具与命令观测，同工作区并行改动可能影响准确度，完整变更请看工作区 Git。
+
 ## 5. 多服务器
 
 按 [多服务器适配规范](guide/multi-server.md) §2 清单逐项确认：

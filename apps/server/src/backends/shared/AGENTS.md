@@ -24,7 +24,7 @@ verify:
 
 - `launch-input.ts#LaunchKeyParts` 对 `SessionLaunchInput` 的每个字段都要求写出用法或 `notKeyed(原因)`，新增字段先让各后端的预热键编译不过；预热的进程只交给键完全一致的新会话。
 - `wait-for.ts#waitFor` 在期限之后再探测一次，并按轮询迟到的时间顺延期限（上限 `maxStallAllowanceMs`）；事件循环停顿后 Node 先跑到期的定时器再读 I/O，没有这两条会输掉停顿决定的每次竞争。
-- `workspace-observer.ts#WorkspaceObserver` 的差异是整个工作树的，可能含其他进程的写入；并行命令按区间归属：只有一个窗口覆盖就归它，否则归命令行里点名该文件的窗口，只读命令不开窗口（`readsOnly`）。
+- `workspace-observer.ts#WorkspaceObserver` 的差异是整个工作树的，可能含其他进程的写入；并行命令按区间归属：只有一个窗口覆盖就归它（失败命令除外，失败命令要求命令行匹配目标路径/文件名/父目录），否则归命令行里点名该文件的窗口，只读命令不开窗口（`readsOnly`）；编辑工具通过 `beginEdit`/`endEdit` 维护进行中区间（加 500ms 完成余量），防止并发 Shell 抢走编辑工具正在写入的文件。
 - `app-server-daemons.ts` 只认本工作台自己起的 App Server（`cw-cx-*` 临时目录里的 Unix socket，或凭据目录里有 token 文件的回环监听），用户自己运行的永远不匹配。
 - 判断两个进程是否同一个，不能只比 pid：用 `process-identity.ts#sameStart` 比启动时间；`ps` 不可用时返回 `undefined`，调用方按「进程仍在」处理。
 - `cli-trust.ts#ensureClaudeWorkspaceTrust` 写的是 CLI 自己的配置，键用内核解析过的 cwd（`canonicalCwd`）；`RIFFET_CLI_TRUST=0` 关闭。hook 信任始终由 CLI 自己决定。
@@ -45,4 +45,4 @@ verify:
 - 预热命中率低，服务日志持续出现 `prewarm: a new session did not match`：比较两侧的键，看 `launch-input.ts#sessionLaunchInput` 与各后端的 `warmKey` 派生。
 - 等待在服务繁忙时偶发超时：先确认调用走的是 `wait-for.ts#waitFor` 而不是裸 `setTimeout`。
 - 残留的 App Server 进程：`app-server-daemons.ts` 列出的就是本工作台的，用它而不是 `ps | grep` 判断归属。
-- 并行命令的文件改动归错会话：`workspace-observer.ts` 的 `attribute` 与 `noteEdit`。
+- 并行命令的文件改动归错会话：`workspace-observer.ts` 的 `attribute`、`beginEdit`/`endEdit` 与失败命令的 `failed` 匹配约束（Cursor 需确认 `steer.ts` 读取了 `file_path`/`path`/`target_file`）。

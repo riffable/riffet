@@ -1927,6 +1927,16 @@
         }
       }
     },
+    "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracks net changes from this session's file edits and observed commands; concurrent edits in the same workspace may affect accuracy. Check Git for full workspace changes."
+          }
+        }
+      }
+    },
     "仅导航条": {
       "localizations": {
         "en": {

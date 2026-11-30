@@ -455,4 +455,31 @@ describe('Cursor active turn lifecycle', () => {
     expect(f.bridge.activeTurn(f.session())?.turnId).toBe('generation');
     expect(f.native.notifyTurnChanged).not.toHaveBeenCalled();
   });
+
+  it('tracks edit intervals with target_file and marks postToolUseFailure on Shell observation', async () => {
+    const f = await fixture();
+    const beginEdit = vi.fn();
+    const endEdit = vi.fn();
+    const begin = vi.fn(async () => {});
+    const end = vi.fn(async () => undefined);
+    (f.host as { workspaceChanges?: unknown }).workspaceChanges = {
+      begin,
+      end,
+      discard: vi.fn(),
+      noteEdit: vi.fn(),
+      beginEdit,
+      endEdit,
+      record: vi.fn(),
+      changes: vi.fn(),
+    };
+    await f.hook('preToolUse', { tool_name: 'StrReplace', tool_use_id: 'e1', cwd: '/tmp/project', tool_input: { target_file: 'src/a.swift' } });
+    await f.hook('postToolUse', { tool_name: 'StrReplace', tool_use_id: 'e1', cwd: '/tmp/project', tool_input: { target_file: 'src/a.swift' } });
+    expect(beginEdit).toHaveBeenCalledWith('s', '/tmp/project/src/a.swift', 'e1');
+    expect(endEdit).toHaveBeenCalledWith('s', '/tmp/project/src/a.swift', 'e1');
+
+    await f.hook('preToolUse', { tool_name: 'Shell', tool_use_id: 'sh1', cwd: '/tmp/project', tool_input: { command: 'python3 -c "bad"' } });
+    await f.hook('postToolUseFailure', { tool_name: 'Shell', tool_use_id: 'sh1', cwd: '/tmp/project', tool_input: { command: 'python3 -c "bad"' } });
+    expect(begin).toHaveBeenCalledWith('s', 'sh1', '/tmp/project', 'python3 -c "bad"');
+    expect(end).toHaveBeenCalledWith('s', 'sh1', { failed: true });
+  });
 });

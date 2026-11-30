@@ -146,7 +146,11 @@ struct SessionAside: View {
         let paths = outputs.map { stripRoot(text: $0.path, root: root) }
         let labels = shortOutputLabels(paths)
         let shown = outputsExpanded ? outputs : Array(outputs.prefix(Self.outputLimit))
-        return InfoSection(title: String(localized: "产出"), count: outputs.count) {
+        return InfoSection(
+            title: String(localized: "产出"),
+            count: outputs.count,
+            hint: String(localized: "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。")
+        ) {
             ForEach(Array(shown.enumerated()), id: \.element.path) { index, output in
                 let path = paths[index]
                 let name = (path as NSString).lastPathComponent

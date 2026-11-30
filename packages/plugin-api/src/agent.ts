@@ -1015,11 +1015,15 @@ export interface AgentHost {
      */
     begin(sessionId: string, key: string, cwd: string, command?: string): Promise<void>;
     /** Compares the working tree with the snapshot of `key` and releases it; `undefined` when the command was not observed. Always call it once after `begin`. */
-    end(sessionId: string, key: string): Promise<readonly Record<string, unknown>[] | undefined>;
+    end(sessionId: string, key: string, options?: { failed?: boolean }): Promise<readonly Record<string, unknown>[] | undefined>;
     /** Releases the snapshot of a command that never ran. */
     discard(sessionId: string, key: string): void;
     /** An edit tool is changing or changed `path` (absolute): commands running meanwhile, in any conversation, leave the file to it. Call it as the edit starts and as it ends. */
     noteEdit(sessionId: string, path: string): void;
+    /** Marks an edit tool as in progress for `path` (absolute) until `endEdit` is called, preventing concurrent shell windows from claiming the write. */
+    beginEdit?(sessionId: string, path: string, key?: string): void;
+    /** Marks an in-progress edit tool for `path` (absolute) as finished and records its completion timestamp. */
+    endEdit?(sessionId: string, path: string, key?: string): void;
     /** Keeps `diffs` as what the call `callId` of the session changed; the transcript mapping reads them back with `changes`. */
     record(sessionId: string, callId: string, diffs: readonly Record<string, unknown>[]): void;
     /** What `record` kept; synchronous, so a transcript read can replay it. */

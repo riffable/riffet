@@ -57,6 +57,10 @@ const MAX_WINDOWS = 256;
 const STALE_MS = 30 * 60_000;
 const MAX_LOGS = 64;
 const MAX_EDITS = 1024;
+/** An in-flight edit tool that never reported completion stops blocking shell attribution after this. */
+const EDIT_STALE_MS = 5 * 60_000;
+/** Absorbs hook process launch and delivery skew between an edit tool finishing and a shell snapshot opening. */
+const EDIT_CLOCK_SKEW_MS = 500;
 const ZERO_OID = /^0+$/;
 /** At most this many files per shell command read full blobs for exact snapshots; the rest keep exact `--numstat` stats. */
 const MAX_OBSERVED_SNAPSHOT_BLOBS = 32;
@@ -186,12 +190,12 @@ function names(text: string, name: string, asDir = false): boolean {
 
 /**
  * The window an interval's change to `path` (as git names it under the working tree) belongs to, among the windows open
- * across the interval. The only one, or the one whose command names the file: by its path (from the working tree, from
- * the command's directory, or absolute), else by its file name, else by a directory it is in. Two windows naming it
- * alike, or none, leave it to nobody.
+ * across the interval. The only one (unless `requireMatch` is set, e.g. for a failed command), or the one whose command
+ * names the file: by its path (from the working tree, from the command's directory, or absolute), else by its file name,
+ * else by a directory it is in. Two windows naming it alike, or none, leave it to nobody.
  */
-function attribute(path: string, windows: readonly Window[]): Window | undefined {
-  if (windows.length === 1) return windows[0];
+function attribute(path: string, windows: readonly Window[], requireMatch = false): Window | undefined {
+  if (!requireMatch && windows.length === 1) return windows[0];
   const forms = (window: Window, relativePath: string) => {
     const absolute = join(window.shown, relativePath);
     return [relativePath, absolute, relative(window.cwd, absolute)];
@@ -255,6 +259,9 @@ export class WorkspaceObserver {
   private readonly logs = new Map<string, Map<string, ObservedDiff[]>>();
   /** Files edit tools reported, with when: a command's window leaves them to the tool. */
   private readonly edits = new Map<string, number>();
+  /** In-flight edit tools keyed by call id (or synthetic seq): prevents concurrent shells from claiming the write. */
+  private readonly activeEdits = new Map<string, { path: string; startedAt: number }>();
+  private activeEditSeq = 0;
   private snapshotStore?: SessionFileSnapshots;
 
   constructor(private readonly dir: string) {}
@@ -307,7 +314,7 @@ export class WorkspaceObserver {
   }
 
   /** What changed in the working tree since `begin(key)` that is this command's; undefined when the command was not observed. */
-  async end(key: string, scope?: string): Promise<ObservedDiff[] | undefined> {
+  async end(key: string, scope?: string, options?: { failed?: boolean }): Promise<ObservedDiff[] | undefined> {
     const pending = this.windows.get(key);
     if (!pending) return undefined;
     this.windows.delete(key);
@@ -344,9 +351,10 @@ export class WorkspaceObserver {
           const base = repo.trees.get(from), head = repo.trees.get(to);
           if (!base || !head || base === head) continue;
           const since = repo.takenAt.get(from) ?? window.startedAt;
+          const requireMatch = options?.failed === true && open.length === 1 && open[0] === window;
           for (const item of await this.diff(repo, base, head) ?? []) {
-            if ([repo.root, ...open.map(candidate => candidate.shown)].some(root => (this.edits.get(join(root, item.path)) ?? 0) >= since)) continue;
-            const owner = attribute(item.path, open);
+            if (this.isEdited([repo.root, ...open.map(candidate => candidate.shown)].map(root => join(root, item.path)), since)) continue;
+            const owner = attribute(item.path, open, requireMatch);
             if (!owner) continue;
             const fullPath = join(owner.shown, item.path);
             const diffs: ObservedDiff[] = item.hunks.length
@@ -392,9 +400,51 @@ export class WorkspaceObserver {
 
   /** An edit tool changed `path` (as the tool names it): a command's window open meanwhile leaves the file to the tool. */
   noteEdit(path: string): void {
-    this.edits.delete(path);
-    this.edits.set(path, Date.now());
+    const normalized = resolve(path);
+    this.edits.delete(normalized);
+    this.edits.set(normalized, Date.now());
     while (this.edits.size > MAX_EDITS) this.edits.delete(this.edits.keys().next().value!);
+  }
+
+  /** Marks an edit tool as in progress for `path`, suppressing attribution to concurrent shell windows until `endEdit`. */
+  beginEdit(path: string, key?: string): void {
+    const normalized = resolve(path);
+    const editKey = key ?? `anon:${++this.activeEditSeq}`;
+    this.activeEdits.delete(editKey);
+    this.activeEdits.set(editKey, { path: normalized, startedAt: Date.now() });
+    while (this.activeEdits.size > MAX_EDITS) this.activeEdits.delete(this.activeEdits.keys().next().value!);
+  }
+
+  /** Marks an in-progress edit tool as finished and records its completion timestamp. */
+  endEdit(path: string, key?: string): void {
+    const normalized = resolve(path);
+    if (key) {
+      this.activeEdits.delete(key);
+    } else {
+      for (const [entryKey, entry] of this.activeEdits) {
+        if (entry.path === normalized) { this.activeEdits.delete(entryKey); break; }
+      }
+    }
+    this.noteEdit(normalized);
+  }
+
+  /** Drops an in-progress edit marker when the tool was denied or abandoned without writing. */
+  cancelEdit(key: string | undefined): void {
+    if (key) this.activeEdits.delete(key);
+  }
+
+  private isEdited(candidatePaths: readonly string[], since: number): boolean {
+    const now = Date.now();
+    const stale = now - EDIT_STALE_MS;
+    const normalized = new Set(candidatePaths.map(path => resolve(path)));
+    for (const path of normalized) {
+      if ((this.edits.get(path) ?? 0) >= since - EDIT_CLOCK_SKEW_MS) return true;
+    }
+    for (const [key, entry] of this.activeEdits) {
+      if (entry.startedAt < stale) { this.activeEdits.delete(key); continue; }
+      if (normalized.has(entry.path)) return true;
+    }
+    return false;
   }
 
   /** Keeps what command `key` of conversation `scope` changed. */
@@ -517,8 +567,11 @@ export class WorkspaceObserver {
 
   /** Windows whose command never reported back stop holding snapshots. */
   private sweep(): void {
-    const stale = Date.now() - STALE_MS;
+    const now = Date.now();
+    const stale = now - STALE_MS;
     for (const repo of this.repos.values()) for (const window of [...repo.open.values()]) if (window.startedAt < stale) this.close(window);
+    const editStale = now - EDIT_STALE_MS;
+    for (const [key, entry] of this.activeEdits) if (entry.startedAt < editStale) this.activeEdits.delete(key);
   }
 
   private queueDir<T>(repoDir: string, task: () => Promise<T>): Promise<T> {

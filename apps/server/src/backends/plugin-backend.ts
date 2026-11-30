@@ -200,9 +200,11 @@ function revocable<T extends object>(target: T, revoked: () => boolean, label: s
  */
 export interface WorkspaceObserver {
   begin(key: string, cwd: string, command?: string, scope?: string): Promise<void>;
-  end(key: string, scope?: string): Promise<readonly Record<string, unknown>[] | undefined>;
+  end(key: string, scope?: string, options?: { failed?: boolean }): Promise<readonly Record<string, unknown>[] | undefined>;
   discard(key: string): void;
   noteEdit(path: string): void;
+  beginEdit?(path: string, key?: string): void;
+  endEdit?(path: string, key?: string): void;
   record(scope: string, key: string, diffs: readonly Record<string, unknown>[]): void;
   changes(scope: string, key: string): readonly Record<string, unknown>[] | undefined;
 }
@@ -212,9 +214,11 @@ function workspaceChangesOf(observer: WorkspaceObserver, own: (sessionId: string
   const scoped = (sessionId: string, key: string) => `${sessionId}\0${key}`;
   return {
     begin: async (id, key, cwd, command) => { own(id); await observer.begin(scoped(id, key), cwd, command, id); },
-    end: async (id, key) => { own(id); return observer.end(scoped(id, key), id); },
+    end: async (id, key, options) => { own(id); return observer.end(scoped(id, key), id, options); },
     discard: (id, key) => { own(id); observer.discard(scoped(id, key)); },
     noteEdit: (id, path) => { own(id); observer.noteEdit(path); },
+    beginEdit: (id, path, key) => { own(id); if (observer.beginEdit) observer.beginEdit(path, key ? scoped(id, key) : undefined); else observer.noteEdit(path); },
+    endEdit: (id, path, key) => { own(id); if (observer.endEdit) observer.endEdit(path, key ? scoped(id, key) : undefined); else observer.noteEdit(path); },
     record: (id, callId, diffs) => { own(id); observer.record(id, callId, diffs); },
     changes: (id, callId) => { own(id); return observer.changes(id, callId); },
   };
