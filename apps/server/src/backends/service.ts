@@ -118,6 +118,7 @@ export class NativeBackendService {
       getSession: id => options.store.getSession(id),
       firstUserMessage: id => options.store.firstUserMessage(id),
       getProject: id => options.store.getProject(id),
+      listProjects: () => options.store.listProjects(),
       listSessions: () => options.store.listSessions(),
       findTerminal: id => options.store.findTerminal(id),
       listTerminals: () => options.store.listTerminals(),

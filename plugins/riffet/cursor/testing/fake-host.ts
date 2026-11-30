@@ -155,6 +155,7 @@ export class FakeHost implements AgentHost {
     session: id => this.sessions.get(id),
     sessions: () => [...this.sessions.values()],
     project: id => this.projects.get(id),
+    projects: () => [...this.projects.values()],
     terminal: id => this.terminalRecords.get(id),
     terminals: () => [...this.terminalRecords.values()],
     firstUserMessage: id => this.firstMessages.get(id),

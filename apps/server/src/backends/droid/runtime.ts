@@ -693,6 +693,23 @@ export class DroidRuntime {
     }, state.activities.list());
   }
 
+  activePids(): Set<number> {
+    const pids = new Set<number>();
+    for (const state of this.conversations.values()) {
+      const pid = state.proc && !state.proc.exited ? state.proc.child.pid : undefined;
+      if (pid !== undefined) pids.add(pid);
+    }
+    return pids;
+  }
+
+  wakeSession(sessionId: string): void {
+    const state = this.conversations.get(sessionId);
+    if (!state) return;
+    for (const waker of state.wakers) {
+      try { waker(); } catch { /* one reader must not stop the others */ }
+    }
+  }
+
   private emitStatus(state: DroidConversation): void {
     if (state.disposed) return;
     try { state.session = this.host.getSession(state.workbenchSessionId); } catch { /* deleted; keep the last record */ }

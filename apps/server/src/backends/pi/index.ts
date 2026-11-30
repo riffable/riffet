@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { rm } from 'node:fs/promises';
 import { readContextFile } from '../../context-references/read-file.js';
 import type {
@@ -11,14 +12,15 @@ import type { CliVersionRange } from '../shared/cli-version.js';
 import type {
   NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost,
   NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage,
-  NativeShareReadOptions, NativeShareTranscript,
+  NativeDriverExternal, NativeShareReadOptions, NativeShareTranscript,
   NativeDriverStored,
 } from '../types.js';
+import { PiExternalSessions, collectOwnPiPanePids } from './external.js';
 import { findPiTranscript, forkPiTranscript, piEntryUsage, parsePiTranscript, readPiTranscript, validatePiSessionId, type PiEntry } from './history.js';
 import { parseNativeModelSelection } from '../shared/model-selection.js';
 import { splitModel } from './runtime-shared.js';
 import { streamPiDiscussion } from './discussion.js';
-import { invalidatePiModels, listPiModels, listPiSlashItems, piDefaultModel, probePiCli, PI_MINIMUM_VERSION } from './models.js';
+import { invalidatePiModels, listPiModels, listPiSlashItems, piDefaultModel, piProfileAgentDir, probePiCli, PI_MINIMUM_VERSION } from './models.js';
 import { projectPiChain } from './projection.js';
 import { closePiRuntime, getPiRuntime } from './runtime.js';
 import { piCustomEndpoint, piProviderId } from './provider.js';
@@ -70,6 +72,25 @@ export class PiBackendAdapter implements NativeBackendDriver {
     context: (host, session, profile, options) => this.readContextTranscript(host, session, profile, options),
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
   };
+  private readonly externalSessions = new PiExternalSessions();
+  private readonly externalFollows = new Set<() => void>();
+  readonly external: NativeDriverExternal = {
+    list: async (host, profile, options) => this.externalSessions.list(profile, await collectOwnPiPanePids(host, getPiRuntime(host, this.stateDir).activePids()), options),
+    holder: async (host, profile, id) => this.externalSessions.holder(profile, await collectOwnPiPanePids(host, getPiRuntime(host, this.stateDir).activePids()), id),
+    terminalLaunch: (_host, session, project, profile) => this.externalSessions.terminalLaunch(session, project, profile, this.stateDir),
+    resumeCommand: (session, profile) => this.externalSessions.resumeCommand(session, profile),
+    follow: (host, session, profile) => {
+      const stop = this.externalSessions.follow(host, session, profile, () => {
+        getPiRuntime(host, this.stateDir).wakeSession(session.id);
+      });
+      const dispose = () => {
+        this.externalFollows.delete(dispose);
+        stop();
+      };
+      this.externalFollows.add(dispose);
+      return dispose;
+    },
+  };
   readonly id = BACKEND_ID;
   readonly label = 'pi';
   readonly traits = PI_TRAITS;
@@ -82,6 +103,8 @@ export class PiBackendAdapter implements NativeBackendDriver {
   }
 
   profiles(_host: NativeBackendHost): NativeBackendProfileConfig[] { return [defaultProfile()]; }
+
+  continuationKey(profile: NativeBackendProfileConfig): string { return resolve(piProfileAgentDir(profile)); }
 
   capabilities(_host: NativeBackendHost, _profile: NativeBackendProfileConfig): NativeBackendCapabilities {
     return {
@@ -316,6 +339,9 @@ export class PiBackendAdapter implements NativeBackendDriver {
   }
 
   async close(host: NativeBackendHost): Promise<void> {
+    for (const stop of [...this.externalFollows]) stop();
+    this.externalFollows.clear();
+    this.externalSessions.clear();
     await closePiRuntime(host);
   }
 }

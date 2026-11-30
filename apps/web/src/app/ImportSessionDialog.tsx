@@ -14,8 +14,8 @@ import { isComposingKey } from './session/composerKeyboard';
 import { QuickInput } from './SessionSearchDialog';
 
 type Scope = 'project' | 'directory' | 'all';
-/** The agents whose conversations the server can read from disk. */
-const AGENTS: NativeBackendId[] = ['claude', 'codex'];
+/** Fallback agent filter list for older servers that do not send `backends`. */
+const FALLBACK_AGENTS: NativeBackendId[] = ['claude', 'codex'];
 const PAGE = 30;
 const LIST_ID = 'import-session-results';
 const optionId = (index: number) => `import-session-result-${index}`;
@@ -67,6 +67,7 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
   const [browsing, setBrowsing] = useState<ExternalSessionDirectory>();
   const [sessions, setSessions] = useState<ExternalSession[]>([]);
   const [directories, setDirectories] = useState<ExternalSessionDirectory[]>([]);
+  const [agents, setAgents] = useState<NativeBackendId[]>(FALLBACK_AGENTS);
   const [failures, setFailures] = useState<Array<{ backendId: NativeBackendId; message: string }>>([]);
   const [cursor, setCursor] = useState<string>();
   const [loading, setLoading] = useState(true);
@@ -104,11 +105,11 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
     const done = (action: () => void) => { if (!controller.signal.aborted) { action(); setLoading(false); } };
     if (showDirectories) {
       api.externalSessionDirectories({ ...(backendId ? { backendId } : {}), nonInteractive }, controller.signal)
-        .then((found) => done(() => { setDirectories(found); setFailures([]); }))
+        .then((found) => done(() => { setDirectories(found.directories); if (found.backends?.length) setAgents(found.backends); setFailures([]); }))
         .catch((error) => done(() => { setDirectories([]); onError(errorMessage(error, t`无法读取终端会话`)); }));
     } else {
       request(controller.signal)
-        .then((page) => done(() => { setSessions(page.items); setCursor(page.nextCursor); setFailures(page.failures ?? []); }))
+        .then((page) => done(() => { setSessions(page.items); setCursor(page.nextCursor); if (page.backends?.length) setAgents(page.backends); setFailures(page.failures ?? []); }))
         .catch((error) => done(() => { setSessions([]); setCursor(undefined); onError(errorMessage(error, t`无法读取终端会话`)); }));
     }
     return () => controller.abort();
@@ -208,7 +209,7 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
             <DropdownMenuLabel>Agent</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={backendId} onValueChange={setBackendId}>
               <DropdownMenuRadioItem value=""><Trans>全部</Trans></DropdownMenuRadioItem>
-              {AGENTS.map((id) => (
+              {agents.map((id) => (
                 <DropdownMenuRadioItem key={id} value={id}><AgentLogo backend={id} size={14} className="size-3.5" style={agentMarkStyle(id)} />{label(id)}</DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>

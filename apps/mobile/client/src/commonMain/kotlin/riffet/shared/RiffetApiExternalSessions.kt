@@ -42,14 +42,18 @@ suspend fun RiffetApi.externalSessions(
 ).decode()
 
 @Throws(Exception::class)
-suspend fun RiffetApi.externalSessionDirectories(backendId: String? = null, nonInteractive: Boolean = false): List<ExternalSessionDirectory> =
+suspend fun RiffetApi.externalSessionDirectoriesPage(backendId: String? = null, nonInteractive: Boolean = false): ExternalSessionDirectories =
     get(
         "/api/external-sessions/directories",
         listOfNotNull(
             backendId?.let { "backendId" to it },
             if (nonInteractive) "nonInteractive" to "1" else null,
         ),
-    ).decode<ExternalSessionDirectories>().directories
+    ).decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.externalSessionDirectories(backendId: String? = null, nonInteractive: Boolean = false): List<ExternalSessionDirectory> =
+    externalSessionDirectoriesPage(backendId = backendId, nonInteractive = nonInteractive).directories
 
 /** Binds the provider conversation to a Riffet one; an already bound one comes back with `created` false. Starts no CLI. */
 @Throws(Exception::class)

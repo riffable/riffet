@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { samePromptText, type NativeInteractionResponse, type NativeSlashItem, type NativeTurnTarget } from '@contracts';
 import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
-  type AgentControlMessage, type AgentDelivery, type AgentDiscussionRequest, type AgentHistoryOptions, type AgentHost, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
+  type AgentControlMessage, type AgentDelivery, type AgentDiscussionRequest, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
   type AgentPrewarmResult, type AgentProfile, type AgentProjectConfigs, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
   type AgentTerminalBehaviour, type AgentTraits, type AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
@@ -16,6 +16,7 @@ import { cursorPort, type CursorPort } from './host-port.js';
 import { CursorActivities } from './backend/activity.js';
 import { streamCursorDiscussion } from './backend/discussion.js';
 import { CURSOR_EXTENSION_LAYOUT } from './backend/extensions.js';
+import { CursorExternalSessions } from './backend/external.js';
 import { probeCursorHookSteer } from './backend/launch-plugin.js';
 import { CursorLiveReceipts } from './backend/live-receipts.js';
 import { CursorProjectConfigs } from './backend/project-configs.js';
@@ -173,6 +174,26 @@ export class CursorBackend implements AgentBackend {
     write: (host, project, profile, id, content, expectedHash) => this.configsFor(host, profile).write(project, id, content, expectedHash),
     create: (host, project, profile, input) => this.configsFor(host, profile).create(project, input),
   };
+  private readonly externalSessions = new CursorExternalSessions();
+  private readonly externalFollows = new Set<() => void>();
+  readonly external: AgentExternal = {
+    list: (host, profile, options) => this.externalSessions.list(host, this.launchFor(profile), options),
+    holder: (host, profile, nativeSessionId) => this.externalSessions.holder(host, this.launchFor(profile), nativeSessionId),
+    terminalLaunch: (_host, context) => this.externalSessions.terminalLaunch(this.launchFor(context.profile), context.session, context.project),
+    resumeCommand: (session, profile) => this.externalSessions.resumeCommand(this.launchFor(profile), session, profile),
+    follow: (host, context) => {
+      const stop = this.externalSessions.follow(host, this.launchFor(context.profile), context.session, () => {
+        for (const listener of this.transcriptSignals.get(context.session.id) ?? []) listener.changed();
+        host.transcript.wake(context.session.id);
+      });
+      const dispose = () => {
+        this.externalFollows.delete(dispose);
+        stop();
+      };
+      this.externalFollows.add(dispose);
+      return dispose;
+    },
+  };
   /** Whether a screen that shows no dialog has the CLI back at its prompt, which completes a dialog answer at once. */
   readonly settledScreen = promptSettled;
   private built?: CursorParts;
@@ -233,6 +254,10 @@ export class CursorBackend implements AgentBackend {
   private readonly reseedStandingSessions = new Set<string>();
 
   constructor(private readonly options: CursorBackendOptions) {}
+
+  continuationKey(profile: AgentProfile): string {
+    return resolve(this.launchFor(profile).configDir);
+  }
 
   private builtin(): Record<string, unknown> | undefined {
     return this.builtinConfig ?? this.options.profiles?.().find(item => item.id === CURSOR_DEFAULT_PROFILE_ID)?.config;
@@ -982,6 +1007,9 @@ export class CursorBackend implements AgentBackend {
       this.liveUsageEmitted.clear();
       this.seededStandingChats.clear();
       this.reseedStandingSessions.clear();
+      for (const stop of [...this.externalFollows]) stop();
+      this.externalFollows.clear();
+      this.externalSessions.clear();
       this.usageHost = undefined;
       this.configs.clear();
       // Taken out first: fronts started by a build that then threw have no parts to be closed with.

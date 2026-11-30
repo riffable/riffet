@@ -40,6 +40,7 @@ final class ExternalImportModel {
 
     private(set) var sessions: [ExternalSession] = []
     private(set) var directories: [ExternalSessionDirectory] = []
+    private(set) var backends: [String] = ["claude", "codex"]
     private(set) var failures: [ExternalSessionFailure] = []
     private(set) var nextCursor: String?
     private(set) var loading = false
@@ -75,9 +76,10 @@ final class ExternalImportModel {
         defer { if mine == generation { loading = false } }
         do {
             if listsDirectories {
-                let found = try await api.externalSessionDirectories(backendId: agent, nonInteractive: nonInteractive)
+                let found = try await api.externalSessionDirectoriesPage(backendId: agent, nonInteractive: nonInteractive)
                 guard mine == generation else { return }
-                directories = found
+                directories = found.directories
+                if !found.backends.isEmpty { backends = found.backends }
                 sessions = []
                 nextCursor = nil
                 failures = []
@@ -85,6 +87,7 @@ final class ExternalImportModel {
                 let page = try await read(api, cursor: nil, refresh: refresh)
                 guard mine == generation else { return }
                 sessions = page.items
+                if !page.backends.isEmpty { backends = page.backends }
                 directories = []
                 nextCursor = page.nextCursor
                 failures = page.failures

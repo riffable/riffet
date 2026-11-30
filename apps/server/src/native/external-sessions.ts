@@ -1,12 +1,13 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { IncomingHttpHeaders } from 'node:http';
-import type { ExternalSession, ExternalSessionDirectory, ExternalSessionPage, NativeBackendId, Session } from '../../../../packages/contracts/src/index.js';
+import { compareAgentOrder, type ExternalSession, type ExternalSessionDirectory, type ExternalSessionPage, type NativeBackendId, type Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import type { SettingsService } from '../settings/index.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { ExternalSessionEntry } from '../backends/types.js';
+import { backendVisibleToClient } from './client-features.js';
 import { resolveNativeSessionInput } from './session-input.js';
 
 /** A snapshot is reused for this long, so paging and the directory view read one listing. */
@@ -52,32 +53,41 @@ export class ExternalSessions {
 
   constructor(private readonly deps: ExternalSessionDeps) {}
 
-  async list(query: ExternalSessionQuery): Promise<ExternalSessionPage> {
+  supportedBackends(headers?: IncomingHttpHeaders): NativeBackendId[] {
+    const ids = [...new Set(this.deps.nativeBackends.externalSessionSources().map(source => source.backendId))]
+      .filter(id => backendVisibleToClient(headers, id));
+    return ids.sort(compareAgentOrder);
+  }
+
+  async list(query: ExternalSessionQuery, headers?: IncomingHttpHeaders): Promise<ExternalSessionPage> {
     const snapshot = await this.snapshot(Boolean(query.nonInteractive), Boolean(query.refresh));
     const cwd = this.scopeDirectory(query);
     const terms = (query.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
     const context = this.annotation();
     // A conversation one here already continues is opened from the sidebar, not imported again.
     const unbound = (item: Found) => !context.bindings.has(bindingKey(item.backendId, item.nativeSessionId));
-    const matched = snapshot.items.filter(item => unbound(item) && (!query.backendId || item.backendId === query.backendId)
+    const matched = snapshot.items.filter(item => backendVisibleToClient(headers, item.backendId) && unbound(item) && (!query.backendId || item.backendId === query.backendId)
       && (cwd === undefined || item.cwd === cwd)
       && (!terms.length || terms.every(term => [item.title, item.preview, item.nativeSessionId, item.gitBranch, item.cwd].some(field => field?.toLowerCase().includes(term)))));
     const offset = query.cursor ? Number.parseInt(query.cursor, 10) : 0;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new AppError('INVALID_CURSOR', 'cursor is invalid');
     const limit = Math.min(Math.max(query.limit ?? 50, 1), PAGE_LIMIT);
     const page = matched.slice(offset, offset + limit);
+    const failures = snapshot.failures.filter(item => backendVisibleToClient(headers, item.backendId));
     return {
       items: page.map(item => this.annotate(item, context)),
       ...(offset + limit < matched.length ? { nextCursor: String(offset + limit) } : {}),
-      ...(snapshot.failures.length ? { failures: snapshot.failures } : {}),
+      ...(failures.length ? { failures } : {}),
+      backends: this.supportedBackends(headers),
     };
   }
 
-  async directories(query: Pick<ExternalSessionQuery, 'backendId' | 'nonInteractive' | 'refresh'>): Promise<ExternalSessionDirectory[]> {
+  async directories(query: Pick<ExternalSessionQuery, 'backendId' | 'nonInteractive' | 'refresh'>, headers?: IncomingHttpHeaders): Promise<ExternalSessionDirectory[]> {
     const snapshot = await this.snapshot(Boolean(query.nonInteractive), Boolean(query.refresh));
     const byCwd = new Map<string, { count: number; updatedAt: number }>();
     const { bindings } = this.annotation();
     for (const item of snapshot.items) {
+      if (!backendVisibleToClient(headers, item.backendId)) continue;
       if (query.backendId && item.backendId !== query.backendId) continue;
       if (bindings.has(bindingKey(item.backendId, item.nativeSessionId))) continue;
       const entry = byCwd.get(item.cwd);

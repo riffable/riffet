@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { readContextFile } from '../../context-references/read-file.js';
 import { parseNativeModelSelection } from '../shared/model-selection.js';
 import { streamDroidDiscussion } from './discussion.js';
@@ -11,10 +12,11 @@ import type { TranscriptSource } from '../../journal/ingest.js';
 import { readDroidShare } from '../shared/share-read.js';
 import type {
   NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost,
-  NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeShareReadOptions,
+  NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeDriverExternal, NativeShareReadOptions,
   NativeDriverStored,
 } from '../types.js';
-import { findDroidTranscript, parseDroidTranscript, projectDroidChain, validateDroidSessionId } from './history.js';
+import { DroidExternalSessions } from './external.js';
+import { droidSessionsRoot, findDroidTranscript, parseDroidTranscript, projectDroidChain, validateDroidSessionId } from './history.js';
 import { closeDroidRuntime, DROID_AUTONOMY_LEVELS, DROID_MODES, getDroidRuntime, listDroidModels, listDroidSlashItems, probeDroidCli } from './runtime.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
 
@@ -50,12 +52,33 @@ export class DroidBackendAdapter implements NativeBackendDriver {
     context: (host, session, profile, options) => this.readContextTranscript(host, session, profile, options),
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
   };
+  private readonly externalSessions = new DroidExternalSessions();
+  private readonly externalFollows = new Set<() => void>();
+  readonly external: NativeDriverExternal = {
+    list: (host, profile, options) => this.externalSessions.list(profile, getDroidRuntime(host).activePids(), options),
+    holder: (host, profile, id) => this.externalSessions.holder(profile, getDroidRuntime(host).activePids(), id),
+    terminalLaunch: (_host, session, project, profile) => this.externalSessions.terminalLaunch(session, project, profile),
+    resumeCommand: (session, profile) => this.externalSessions.resumeCommand(session, profile),
+    follow: (host, session) => {
+      const stop = this.externalSessions.follow(host, session, () => {
+        getDroidRuntime(host).wakeSession(session.id);
+      });
+      const dispose = () => {
+        this.externalFollows.delete(dispose);
+        stop();
+      };
+      this.externalFollows.add(dispose);
+      return dispose;
+    },
+  };
   readonly id = BACKEND_ID;
   readonly label = 'Droid';
   readonly traits = DROID_TRAITS;
   readonly cliVersions = DROID_CLI_VERSIONS;
 
   profiles(_host: NativeBackendHost): NativeBackendProfileConfig[] { return [defaultProfile()]; }
+
+  continuationKey(): string { return resolve(droidSessionsRoot()); }
 
   capabilities(_host: NativeBackendHost, _profile: NativeBackendProfileConfig): NativeBackendCapabilities {
     return {
@@ -210,6 +233,9 @@ export class DroidBackendAdapter implements NativeBackendDriver {
   }
 
   async close(host: NativeBackendHost): Promise<void> {
+    for (const stop of [...this.externalFollows]) stop();
+    this.externalFollows.clear();
+    this.externalSessions.clear();
     await closeDroidRuntime(host);
   }
 }

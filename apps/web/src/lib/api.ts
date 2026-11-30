@@ -759,7 +759,7 @@ export const api = {
   setPinOrder: async (sessionIds: string[]) => (await request<{ sessions: Session[] }>('/api/sessions/pin-order', json('PUT', { sessionIds }))).sessions,
   /** Provider conversations on the server's machine (docs/TERMINAL-SESSIONS.md). */
   externalSessions: (params: { scope: 'project' | 'directory' | 'all'; projectId?: string; cwd?: string; backendId?: string; q?: string; cursor?: string; limit?: number; nonInteractive?: boolean; refresh?: boolean }, signal?: AbortSignal) => request<ExternalSessionPage>(`/api/external-sessions${queryString(params)}`, { signal }),
-  externalSessionDirectories: async (params: { backendId?: string; nonInteractive?: boolean; refresh?: boolean } = {}, signal?: AbortSignal) => (await request<{ directories: ExternalSessionDirectory[] }>(`/api/external-sessions/directories${queryString(params)}`, { signal })).directories,
+  externalSessionDirectories: (params: { backendId?: string; nonInteractive?: boolean; refresh?: boolean } = {}, signal?: AbortSignal) => request<{ directories: ExternalSessionDirectory[]; backends?: NativeBackendId[] }>(`/api/external-sessions/directories${queryString(params)}`, { signal }),
   importExternalSession: (body: { backendId: NativeBackendId; backendProfileId?: string; nativeSessionId: string }) => request<{ session: Session; created: boolean }>('/api/external-sessions/import', json('POST', body)),
   /** Takes the conversation back from a terminal; `force` first stops the CLI still running there. */
   releaseTerminalHold: async (sessionId: string, force = false) => (await request<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}/terminal-hold${force ? '?force=1' : ''}`, json('DELETE'))).session,

@@ -30,12 +30,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import riffet.contracts.AgentIds
 import riffet.contracts.ExternalSession
 import riffet.contracts.ExternalSessionDirectory
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.shared.RiffetApi
-import riffet.shared.externalSessionDirectories
+import riffet.shared.externalSessionDirectoriesPage
 import riffet.shared.externalSessions
 import riffet.ui.design.ChipItem
 import riffet.ui.design.ChipRow
@@ -54,6 +55,7 @@ import riffet.ui.pickers.PickerSheetFrame
 import riffet.ui.pickers.SheetInset
 import riffet.ui.pickers.ToggleRow
 import riffet.ui.settings.SettingsNoticeKind
+import riffet.ui.settings.backendLabel
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
@@ -77,7 +79,10 @@ private const val SEARCH_DEBOUNCE_MILLIS = 300L
 private const val SCOPE_PROJECT = "project"
 private const val SCOPE_DIRECTORY = "directory"
 private const val SCOPE_ALL = "all"
-private val AGENTS = listOf("claude" to "Claude", "codex" to "Codex")
+private val FALLBACK_AGENTS = listOf("claude", "codex")
+
+private fun externalAgentLabel(wire: String): String =
+    AgentIds.builtin(wire)?.let(::backendLabel) ?: wire
 
 /**
  * Provider conversations found on the server's machine (docs/TERMINAL-SESSIONS.md), listed from the
@@ -107,6 +112,7 @@ internal fun ExternalSessionPickerSheet(
 
         var items by remember { mutableStateOf<List<ExternalSession>>(emptyList()) }
         var directories by remember { mutableStateOf<List<ExternalSessionDirectory>>(emptyList()) }
+        var backends by remember { mutableStateOf(FALLBACK_AGENTS) }
         var cursor by remember { mutableStateOf<String?>(null) }
         var loading by remember { mutableStateOf(true) }
         var failure by remember { mutableStateOf<String?>(null) }
@@ -122,8 +128,11 @@ internal fun ExternalSessionPickerSheet(
         suspend fun fetch(page: String?, forKey: String) {
             try {
                 if (!listing) {
-                    val read = api.externalSessionDirectories(backendId = agentId, nonInteractive = nonInteractive)
-                    if (forKey == currentKey) directories = read
+                    val read = api.externalSessionDirectoriesPage(backendId = agentId, nonInteractive = nonInteractive)
+                    if (forKey == currentKey) {
+                        directories = read.directories
+                        if (read.backends.isNotEmpty()) backends = read.backends
+                    }
                 } else {
                     val read = api.externalSessions(
                         scope = scopeName,
@@ -137,6 +146,7 @@ internal fun ExternalSessionPickerSheet(
                     )
                     if (forKey != currentKey) return
                     items = if (page == null) read.items else items + read.items
+                    if (read.backends.isNotEmpty()) backends = read.backends
                     cursor = read.nextCursor
                     failure = read.failures.firstOrNull()?.message
                 }
@@ -220,7 +230,7 @@ internal fun ExternalSessionPickerSheet(
                 modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset / 2),
             )
             ChipRow(
-                items = listOf(ChipItem("", stringResource(Res.string.external_scope_all))) + AGENTS.map { ChipItem(it.first, it.second) },
+                items = listOf(ChipItem("", stringResource(Res.string.external_scope_all))) + backends.map { ChipItem(it, externalAgentLabel(it)) },
                 selected = agent,
                 onSelect = { agent = it },
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = SheetInset, vertical = metrics.controlInset / 3),

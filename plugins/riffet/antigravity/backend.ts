@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus } from '@contracts';
 import {
   isCliMissing,
@@ -11,12 +11,13 @@ import {
   stripTerminalSequences,
 } from '@riffet/plugin-api/kit';
 import {
-  AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentExtensionLayout, type AgentHistoryOptions, type AgentHost, type AgentModelQuery,
+  AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentModelQuery,
   type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
 import { emptyComposer, sameInput } from './composer.js';
 import { agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
 import { streamAgyDiscussion } from './discussion.js';
+import { AntigravityExternalSessions } from './external.js';
 import { queueConfiguration } from './config-queue.js';
 import { interrupt, runtimeAction } from './control.js';
 import { interactionOf } from './interactions.js';
@@ -75,6 +76,23 @@ export class AntigravityBackend implements AgentBackend {
     startupError: (screen: string) => agyStartupError(screen),
   };
   private readonly discussions = new AbortController();
+  private readonly externalSessions = new AntigravityExternalSessions();
+  private readonly externalFollows = new Set<() => void>();
+  readonly external: AgentExternal = {
+    list: (host, profile, options) => this.externalSessions.list(host, profile, options),
+    holder: (host, profile, nativeSessionId) => this.externalSessions.holder(host, profile, nativeSessionId),
+    terminalLaunch: (host, context) => this.externalSessions.terminalLaunch(host, context),
+    resumeCommand: (session, profile) => this.externalSessions.resumeCommand(session, profile),
+    follow: (host, context) => {
+      const stop = this.externalSessions.follow(host, context);
+      const dispose = () => {
+        this.externalFollows.delete(dispose);
+        stop();
+      };
+      this.externalFollows.add(dispose);
+      return dispose;
+    },
+  };
   private readonly hub: Hub;
   private readonly runtimes: Hub['runtimes'];
 
@@ -116,6 +134,10 @@ export class AntigravityBackend implements AgentBackend {
 
   extensionLayout(profile: AgentProfile): AgentExtensionLayout {
     return extensionLayout(parseAgyProfile(profile.config).sourceDir);
+  }
+
+  continuationKey(profile: AgentProfile): string {
+    return resolve(parseAgyProfile(profile.config).sourceDir);
   }
 
   async available(_host: AgentHost, profile: AgentProfile) {
@@ -425,6 +447,9 @@ export class AntigravityBackend implements AgentBackend {
     this.discussions.abort();
     this.hub.closed = true;
     this.roots.clear();
+    for (const stop of [...this.externalFollows]) stop();
+    this.externalFollows.clear();
+    this.externalSessions.clear();
     for (const [id, runtime] of this.hub.runtimes) this.detach(host ?? runtime.host, id);
   }
 }

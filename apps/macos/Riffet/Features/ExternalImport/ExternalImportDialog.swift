@@ -105,7 +105,7 @@ struct ExternalImportDialog: View {
 
     private var filterOptions: [ChoiceOption] {
         var options = [ChoiceOption(title: String(localized: "全部"), selected: model.agent == nil) { model.agent = nil }]
-        for id in ["claude", "codex"] {
+        for id in model.backends {
             options.append(ChoiceOption(title: backendLabel(id), selected: model.agent == id) { model.agent = id })
         }
         options.append(ChoiceOption(title: String(localized: "含非交互"), selected: model.nonInteractive) { model.nonInteractive.toggle() })

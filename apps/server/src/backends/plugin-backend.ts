@@ -14,7 +14,7 @@ import { launchSource, modelSourceOf, modelSourceProvider, sourceCatalog, source
 import { isWarmupTerminal, warmupOf, type WarmupTerminalInfo } from '../terminal/service.js';
 import type {
   NativeBackendAvailability, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendProfileConfig, NativeBackendSendRequest,
-  NativeControlMessage, NativeDispatchBinding, NativeDriverAdmin, NativeDriverExtensions, NativeDriverStored, NativeShareReadOptions, NativeShareTranscript,
+  NativeControlMessage, NativeDispatchBinding, NativeDriverAdmin, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativeShareReadOptions, NativeShareTranscript,
 } from './types.js';
 
 /*
@@ -244,6 +244,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   readonly validateNativeSessionId: NativeBackendDriver['validateNativeSessionId'];
   readonly validateProfileConfig: NativeBackendDriver['validateProfileConfig'];
   readonly describeProfile: NativeBackendDriver['describeProfile'];
+  readonly continuationKey: NativeBackendDriver['continuationKey'];
   readonly slashItems: NativeBackendDriver['slashItems'];
   readonly dispose: NativeBackendDriver['dispose'];
   readonly close: NativeBackendDriver['close'];
@@ -263,6 +264,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   readonly endorsesScreenDialog: NativeBackendDriver['endorsesScreenDialog'];
   readonly projectConfigs: NativeBackendDriver['projectConfigs'];
   readonly extensions: NativeBackendDriver['extensions'];
+  readonly external: NativeBackendDriver['external'];
   readonly stored: NativeBackendDriver['stored'];
   readonly admin: NativeBackendDriver['admin'];
   readonly start: NativeBackendDriver['start'];
@@ -309,6 +311,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
     if (backend.validateNativeSessionId) this.validateNativeSessionId = id => backend.validateNativeSessionId!(id);
     if (backend.validateProfileConfig) this.validateProfileConfig = config => backend.validateProfileConfig!(config);
     if (backend.describeProfile) this.describeProfile = profile => backend.describeProfile!(profileView(profile));
+    if (backend.continuationKey) this.continuationKey = profile => backend.continuationKey!(profileView(profile));
     if (backend.slashItems) this.slashItems = (host, project, profile, session) => backend.slashItems!(this.hostFor(host), project && projectView(project), profileView(profile), session && sessionView(session));
     if (backend.stop) {
       this.dispose = async (host, sessionId) => {
@@ -380,6 +383,16 @@ export class PluginBackendDriver implements NativeBackendDriver {
         write: (host, project, profile, id, content, expectedHash) => configs.write(this.hostFor(host), projectView(project), profileView(profile), id, content, expectedHash),
         create: (host, project, profile, input) => configs.create(this.hostFor(host), projectView(project), profileView(profile), input),
       };
+    }
+    if (backend.external) {
+      const ext = backend.external;
+      const external: NativeDriverExternal = {};
+      if (ext.list) external.list = (host, profile, options) => ext.list!(this.hostFor(host), profileView(profile), options);
+      if (ext.holder) external.holder = (host, profile, nativeSessionId) => ext.holder!(this.hostFor(host), profileView(profile), nativeSessionId);
+      if (ext.terminalLaunch) external.terminalLaunch = (host, session, project, profile) => ext.terminalLaunch!(this.hostFor(host), { session: sessionView(session), project: projectView(project), profile: profileView(profile) });
+      if (ext.resumeCommand) external.resumeCommand = (session, profile) => ext.resumeCommand!(sessionView(session), profileView(profile));
+      if (ext.follow) external.follow = (host, session, profile) => ext.follow!(this.hostFor(host), this.context(host, session, profile));
+      if (Object.keys(external).length) this.external = external;
     }
   }
 
@@ -663,6 +676,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
         session: id => { const session = ownSession(id); return session && sessionView(session); },
         sessions: () => ownSessions().map(sessionView),
         project: id => { try { return projectView(native.getProject(id)); } catch { return undefined; } },
+        projects: () => (native.listProjects?.() ?? []).filter(project => !project.system).map(projectView),
         terminal: id => { try { return terminalView(ownTerminal(id)); } catch { return undefined; } },
         terminals: () => {
           const mine = new Set(ownSessions().map(session => session.id));

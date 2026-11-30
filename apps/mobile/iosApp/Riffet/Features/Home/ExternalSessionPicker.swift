@@ -11,6 +11,7 @@ struct ExternalSessionPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scope: ExternalScope
     @State private var filter = ExternalFilter()
+    @State private var backends: [String] = ["claude", "codex"]
     @State private var importing: String?
 
     init(workbench: Workbench, projectID: String?, open: @escaping (String) -> Void) {
@@ -24,9 +25,9 @@ struct ExternalSessionPicker: View {
         NavigationStack {
             Group {
                 if scope == .directory {
-                    ExternalDirectoryList(workbench: workbench, filter: $filter)
+                    ExternalDirectoryList(workbench: workbench, filter: $filter, backends: $backends)
                 } else {
-                    ExternalSessionList(workbench: workbench, scope: scope, projectID: projectID, cwd: nil, filter: $filter, importing: importing, pick: pick)
+                    ExternalSessionList(workbench: workbench, scope: scope, projectID: projectID, cwd: nil, filter: $filter, backends: $backends, importing: importing, pick: pick)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -36,13 +37,13 @@ struct ExternalSessionPicker: View {
                         Text("按目录").tag(ExternalScope.directory)
                         Text("全部").tag(ExternalScope.all)
                     }.pickerStyle(.segmented).padding(.horizontal, RiffetMetrics.pageInset).padding(.vertical, 8)
-                    ExternalAgentChips(filter: $filter)
+                    ExternalAgentChips(workbench: workbench, backends: backends, filter: $filter)
                 }
             }
             .navigationTitle(String(localized: "从终端导入", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { cwd in
-                ExternalSessionList(workbench: workbench, scope: .directory, projectID: nil, cwd: cwd, filter: $filter, importing: importing, pick: pick)
-                    .safeAreaInset(edge: .top, spacing: 0) { ExternalAgentChips(filter: $filter) }
+                ExternalSessionList(workbench: workbench, scope: .directory, projectID: nil, cwd: cwd, filter: $filter, backends: $backends, importing: importing, pick: pick)
+                    .safeAreaInset(edge: .top, spacing: 0) { ExternalAgentChips(workbench: workbench, backends: backends, filter: $filter) }
                     .navigationTitle(cwd.split(separator: "/").last.map(String.init) ?? cwd).navigationBarTitleDisplayMode(.inline)
             }
             .toolbar {
@@ -84,12 +85,33 @@ struct ExternalFilter: Equatable {
 
 /// 全部 and the agents whose sessions can be imported, then the switch for 含非交互, above the list.
 private struct ExternalAgentChips: View {
+    let workbench: Workbench
+    let backends: [String]
     @Binding var filter: ExternalFilter
+
+    private func label(for id: String) -> String {
+        if let entry = workbench.backends.first(where: { $0.backendId.name.caseInsensitiveCompare(id) == .orderedSame }), !entry.label.isEmpty {
+            return entry.label
+        }
+        switch id {
+        case "claude": return "Claude"
+        case "codex": return "Codex"
+        case "cursor": return "Cursor"
+        case "antigravity": return "Antigravity"
+        case "traex": return "TRAE CLI"
+        case "pi": return "pi"
+        case "droid": return "Droid"
+        default: return id
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            RiffetChipBar(items: [.init(value: nil, title: String(localized: "全部", bundle: .riffet)),
-                                  .init(value: "claude", title: "Claude"), .init(value: "codex", title: "Codex")],
-                          selection: $filter.backend)
+            RiffetChipBar(
+                items: [.init(value: nil, title: String(localized: "全部", bundle: .riffet))]
+                    + backends.map { .init(value: $0, title: label(for: $0)) },
+                selection: $filter.backend
+            )
             RiffetToggleChip(title: String(localized: "含非交互", bundle: .riffet), isOn: $filter.nonInteractive)
                 .padding(.trailing, RiffetMetrics.pageInset)
         }
@@ -102,6 +124,7 @@ private struct ExternalSessionList: View {
     let projectID: String?
     let cwd: String?
     @Binding var filter: ExternalFilter
+    @Binding var backends: [String]
     let importing: String?
     let pick: (ExternalSession) -> Void
     @State private var query = ""
@@ -148,6 +171,7 @@ private struct ExternalSessionList: View {
             let result = try await page(cursor: nil, refresh: refresh)
             try Task.checkCancellation()
             items = result.items; failures = result.failures; next = result.nextCursor
+            if !result.backends.isEmpty { backends = result.backends }
         } catch is CancellationError { return } catch { self.error = error.riffetMessage; items = []; next = nil }
         loading = false
     }
@@ -205,6 +229,7 @@ private struct ExternalSessionRow: View {
 private struct ExternalDirectoryList: View {
     let workbench: Workbench
     @Binding var filter: ExternalFilter
+    @Binding var backends: [String]
     @State private var query = ""
     @State private var directories: [ExternalSessionDirectory] = []
     @State private var loading = true
@@ -230,9 +255,10 @@ private struct ExternalDirectoryList: View {
             loading = true; error = nil
             do {
                 guard let api = workbench.api else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
-                let result = try await api.externalSessionDirectories(backendId: filter.backend, nonInteractive: filter.nonInteractive)
+                let result = try await api.externalSessionDirectoriesPage(backendId: filter.backend, nonInteractive: filter.nonInteractive)
                 try Task.checkCancellation()
-                directories = result
+                directories = result.directories
+                if !result.backends.isEmpty { backends = result.backends }
             } catch is CancellationError { return } catch { self.error = error.riffetMessage; directories = [] }
             loading = false
         }

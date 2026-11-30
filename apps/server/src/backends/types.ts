@@ -129,6 +129,8 @@ export interface NativeBackendHost {
   /** Original input from the real journal or an unassigned new thread, never a partial tail index. */
   firstUserMessage?(sessionId: string): string | undefined;
   getProject(projectId: string): Project;
+  /** Every project known to the store; absent in a bare test host. */
+  listProjects?(): Project[];
   /** Every session, for a driver that keeps a picture of its own; the plugin host narrows it to the plugin's. Absent in a bare test host. */
   listSessions?(): Session[];
   /** A terminal record as stored (reservations included), without restoring it; absent in a bare test host. */

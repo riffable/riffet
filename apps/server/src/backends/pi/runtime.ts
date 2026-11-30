@@ -901,6 +901,20 @@ export class PiRuntime {
     this.emitStatus(state);
   }
 
+  activePids(): Set<number> {
+    const pids = new Set<number>();
+    for (const state of this.conversations.values()) {
+      const pid = state.proc && !state.proc.exited ? state.proc.child.pid : undefined;
+      if (pid !== undefined) pids.add(pid);
+    }
+    return pids;
+  }
+
+  wakeSession(sessionId: string): void {
+    const state = this.conversations.get(sessionId);
+    if (state) wake(state);
+  }
+
   async listModels(session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<ModelInfo[]> {
     const state = this.conversation(session, project, profile);
     const proc = state.proc;

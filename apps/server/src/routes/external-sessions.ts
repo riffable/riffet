@@ -24,12 +24,15 @@ export function registerExternalSessionRoutes(app: FastifyInstance, deps: RouteD
       scope, projectId: query.projectId, cwd: query.cwd, backendId: query.backendId, q: query.q?.slice(0, 200), cursor: query.cursor,
       limit: query.limit ? Number.parseInt(query.limit, 10) || undefined : undefined,
       nonInteractive: flag(query.nonInteractive), refresh: flag(query.refresh),
-    });
+    }, request.headers);
   });
 
   app.get<{ Querystring: ListQuery }>('/api/external-sessions/directories', async request => {
     const query = request.query ?? {};
-    return { directories: await externalSessions.directories({ backendId: query.backendId, nonInteractive: flag(query.nonInteractive), refresh: flag(query.refresh) }) };
+    return {
+      directories: await externalSessions.directories({ backendId: query.backendId, nonInteractive: flag(query.nonInteractive), refresh: flag(query.refresh) }, request.headers),
+      backends: externalSessions.supportedBackends(request.headers),
+    };
   });
 
   app.post<{ Body: { backendId?: unknown; backendProfileId?: unknown; nativeSessionId?: unknown } }>('/api/external-sessions/import', async request => {

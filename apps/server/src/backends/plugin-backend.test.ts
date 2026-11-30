@@ -485,4 +485,59 @@ describe('an Agent backend from a plugin', () => {
     expect(compacted).toEqual(['s']);
     expect(emitted).toEqual([]);
   });
+
+  it('bridges continuationKey, view.projects, and external session hooks for plugin backends', async () => {
+    let followed = false;
+    let disposed = false;
+    const seenProjectIds: string[] = [];
+    const backend = {
+      id: 'test.agent',
+      label: 'Memory agent',
+      continuationKey: (profile: { id: string; config: Record<string, unknown> }) => `dir:${String(profile.config.configDir ?? profile.id)}`,
+      external: {
+        list: async (host: AgentHost) => {
+          seenProjectIds.push(...(host.view.projects?.() ?? []).map(item => item.id));
+          return [{ nativeSessionId: 'ext-1', cwd: '/repo', title: 'External chat', updatedAt: 1_750_000_000_000, source: 'cli' as const }];
+        },
+        holder: async (_host: AgentHost, _profile: unknown, nativeSessionId: string) => (nativeSessionId === 'ext-1' ? { pid: 4242, ours: false } : undefined),
+        resumeCommand: (session: { nativeSessionId?: string }) => ({ argv: ['mem-cli', '--resume', session.nativeSessionId ?? ''], env: {} }),
+        terminalLaunch: async (_host: AgentHost, ctx: { session: { nativeSessionId?: string }; project: { cwd: string } }) => ({
+          spec: { command: 'mem-cli', args: ['--resume', ctx.session.nativeSessionId ?? ''], cwd: ctx.project.cwd },
+        }),
+        follow: () => {
+          followed = true;
+          return () => { disposed = true; };
+        },
+      },
+    } as unknown as AgentBackend;
+
+    const driver = new PluginBackendDriver(backend, 'test.agent');
+    const profile = { id: 'default', backendId: 'test.agent', name: 'Memory', isDefault: true, config: { configDir: '/tmp/mem' } };
+    const project = { id: 'p-1', name: 'Repo', cwd: '/repo', createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+    const systemProject = { id: 'p-sys', name: 'Assistant', cwd: '/sys', system: 'assistant' as const, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+    const session = { id: 's-1', projectId: 'p-1', kind: 'native', backendId: 'test.agent', mode: 'agent', state: 'idle', nativeSessionId: 'ext-1' };
+    const host = {
+      getSession: () => session,
+      getProject: () => project,
+      listProjects: () => [project, systemProject],
+      terminal: {},
+      withSessionLock: <T>(_id: string, operation: () => Promise<T>) => operation(),
+    } as unknown as NativeBackendHost;
+
+    expect(driver.continuationKey?.(profile as never)).toBe('dir:/tmp/mem');
+    expect(driver.external).toBeDefined();
+    await expect(driver.external!.list!(host, profile as never, { includeNonInteractive: false, limit: 50, signal: new AbortController().signal })).resolves.toEqual([
+      expect.objectContaining({ nativeSessionId: 'ext-1', cwd: '/repo', title: 'External chat', source: 'cli' }),
+    ]);
+    expect(seenProjectIds).toEqual(['p-1']);
+    await expect(driver.external!.holder!(host, profile as never, 'ext-1')).resolves.toEqual({ pid: 4242, ours: false });
+    expect(driver.external!.resumeCommand!(session as never, profile as never)).toEqual({ argv: ['mem-cli', '--resume', 'ext-1'], env: {} });
+    await expect(driver.external!.terminalLaunch!(host, session as never, project as never, profile as never)).resolves.toEqual({
+      spec: { command: 'mem-cli', args: ['--resume', 'ext-1'], cwd: '/repo' },
+    });
+    const stop = driver.external!.follow!(host, session as never, profile as never);
+    expect(followed).toBe(true);
+    stop();
+    expect(disposed).toBe(true);
+  });
 });

@@ -215,6 +215,8 @@ export interface ExternalSessionPage {
   nextCursor?: string;
   /** Backends whose conversations could not be read this time; the rest are still listed. */
   failures?: Array<{ backendId: NativeBackendId; message: string }>;
+  /** Backends on this server that can discover external conversations, in canonical Agent order. */
+  backends?: NativeBackendId[];
 }
 export interface ExternalSessionDirectory {
   cwd: string;

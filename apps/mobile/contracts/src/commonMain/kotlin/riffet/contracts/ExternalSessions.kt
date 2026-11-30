@@ -38,6 +38,8 @@ data class ExternalSessionPage(
     val nextCursor: String? = null,
     /** Backends that could not be read this time; the rest are still listed. */
     val failures: List<ExternalSessionFailure> = emptyList(),
+    /** Backends this server can read external sessions from (visible to this client). */
+    val backends: List<String> = emptyList(),
 )
 
 @Serializable
@@ -50,7 +52,10 @@ data class ExternalSessionDirectory(
 )
 
 @Serializable
-data class ExternalSessionDirectories(val directories: List<ExternalSessionDirectory> = emptyList())
+data class ExternalSessionDirectories(
+    val directories: List<ExternalSessionDirectory> = emptyList(),
+    val backends: List<String> = emptyList(),
+)
 
 @Serializable
 data class ExternalSessionImport(val session: Session, val created: Boolean)

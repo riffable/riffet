@@ -22,7 +22,7 @@
 
 import type {
   Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities,
-  ExtensionRuntimeReport, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities,
+  ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities,
   NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeRunConfig,
   NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project,
   RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo,
@@ -518,6 +518,8 @@ export interface AgentBackend {
   validateProfileConfig?(config: Record<string, unknown>): void;
   /** What a profile list shows of a profile that stores nothing for these fields: the values the launch actually uses (resolved executable and directory, endpoints, auto-update). Synchronous and free of I/O. */
   describeProfile?(profile: AgentProfile): Partial<{ executable: string; configDir: string; sourceDir: string; apiEndpoint: string; agentEndpoint: string; defaultModel: string; disableAutoUpdate: boolean }>;
+  /** Where this profile keeps its conversations: two profiles with the same key share stored threads. */
+  continuationKey?(profile: AgentProfile): string;
 
   /** The core stops watching this session (disabled plugin, idle release, server shutdown). Release observation only; never end the native process. */
   detach?(host: AgentHost, sessionId: string): void | Promise<void>;
@@ -597,6 +599,48 @@ export interface AgentBackend {
   runtimeStats?(host: AgentHost): Record<string, unknown> | Promise<Record<string, unknown>>;
   /** The project files the Agent reads its rules, skills, commands, MCP and hook settings from, listed and edited by the workbench (`/api/projects/:id/configs`). */
   readonly projectConfigs?: AgentProjectConfigs;
+  /** Conversations and CLI processes started outside the workbench (docs/TERMINAL-SESSIONS.md). */
+  readonly external?: AgentExternal;
+}
+
+export interface AgentExternalScan {
+  includeNonInteractive: boolean;
+  limit: number;
+  signal: AbortSignal;
+}
+
+export interface AgentExternalHolder {
+  pid: number;
+  status?: 'idle' | 'busy';
+  /** The process runs in one of Riffet's own terminals. */
+  ours?: boolean;
+}
+
+/** One stored provider conversation, as an Agent plugin found it on disk. */
+export interface AgentExternalSession {
+  nativeSessionId: string;
+  cwd: string;
+  title: string;
+  preview?: string;
+  gitBranch?: string;
+  /** Epoch milliseconds. */
+  updatedAt: number;
+  source: ExternalSessionSource;
+  live?: AgentExternalHolder;
+}
+
+/** Discovery, external-holder checks, and terminal hand-off for conversations outside Riffet (docs/TERMINAL-SESSIONS.md). */
+export interface AgentExternal {
+  /** Reads the provider's own stored conversations for this profile, newest first. Must never launch a session, model request or hook. */
+  list?(host: AgentHost, profile: AgentProfile, options: AgentExternalScan): Promise<AgentExternalSession[]>;
+  /** A live CLI process holding this provider conversation, whoever started it; `undefined` when none is known. */
+  holder?(host: AgentHost, profile: AgentProfile, nativeSessionId: string): Promise<AgentExternalHolder | undefined>;
+  /** How a terminal continues this conversation as its only writer (`riffet resume`). */
+  terminalLaunch?(host: AgentHost, context: AgentContext): Promise<{ spec: AgentLaunchSpec; keepsRuntime?: boolean }>;
+  /** Pure command for a reader to continue this conversation in their own terminal; never carries secrets. */
+  resumeCommand?(session: AgentSessionView, profile: AgentProfile): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean };
+  /** While a terminal holds the conversation, wakes its transcript reader when the CLI writes. Returns how to stop. */
+  follow?(host: AgentHost, context: AgentContext): () => void;
 }
 
 /**
@@ -800,6 +844,8 @@ export interface AgentView {
   /** Every session of this Agent. */
   sessions(): AgentSessionView[];
   project(projectId: string): AgentProjectView | undefined;
+  /** Non-system projects known to the workbench; read-only snapshot. */
+  projects?(): AgentProjectView[];
   terminal(terminalId: string): AgentTerminalView | undefined;
   /** The terminals of this Agent's sessions; reservations are not among them. */
   terminals(): AgentTerminalView[];
