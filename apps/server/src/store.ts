@@ -1,6 +1,7 @@
 import { DatabaseSync, backup, type StatementSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   type Project, type Session, type Run, type RunMetrics, type NativeBackendId,
@@ -130,6 +131,13 @@ export class Store {
   readonly profile: ServerProfile;
 
   constructor(readonly path: string, options: { profile?: ServerProfile } = {}) {
+    if (process.env.VITEST && path !== ':memory:') {
+      const defaultDir = resolve(homedir(), '.local/share/riffet');
+      const rel = relative(defaultDir, resolve(path));
+      if (rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) {
+        throw new Error(`Store refused to open default user state path under Vitest: ${path}`);
+      }
+    }
     this.profile = options.profile ?? 'full';
     this.layout = storageLayoutForControlDb(path);
     if (path !== ':memory:') {
@@ -202,6 +210,7 @@ export class Store {
       getRun: id => this.getRun(id),
       findRunByCommand: (sessionId, commandId) => this.findRunByCommand(sessionId, commandId),
       listUnfinishedNativeRuns: sessionId => this.listUnfinishedNativeRuns(sessionId),
+      listTerminals: () => this.listTerminals(),
       getTerminal: id => this.getTerminal(id),
       getSetting: (key, fallback) => this.getSetting(key, fallback),
       setSetting: (key, value) => this.setSetting(key, value),
@@ -376,6 +385,10 @@ export class Store {
   private emitRun(run: Run) { for (const listener of this.runListeners) { try { listener(run); } catch { /* derived views must not fail a committed write */ } } }
 
   createProject(cwd: string, name: string, worktree?: Project['worktree']): Project { return workspaceRecords.createProject(this.port, cwd, name, worktree); }
+  findProject(id: string): Project | undefined {
+    const item = this.allProjects().get(id);
+    return item ? { ...item } : undefined;
+  }
   getProject(id: string): Project {
     const item = this.allProjects().get(id);
     if (!item) throw new AppError('PROJECT_NOT_FOUND', 'Project does not exist', 404);

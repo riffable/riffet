@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -703,6 +703,28 @@ describe('native backend session identity', () => {
       expect(store.getSession(cold.id).nativeSessionId).toBe('native-cold');
       expect(store.getSession(working.id).terminalId).toBe('term-working');
       expect(store.getSession(withRun.id).terminalId).toBe('term-active-run');
+    } finally { store.close(); }
+  });
+
+  it('refuses default user state paths under Vitest and cleans exited terminals on deleteProject', () => {
+    const defaultDb = join(homedir(), '.local/share/riffet/workbench.db');
+    expect(() => new Store(defaultDb)).toThrow(/Vitest/);
+
+    const store = new Store(':memory:');
+    try {
+      const project = store.createProject('/tmp/delete-project-terminals', 'Delete project');
+      const now = '2026-11-30T10:00:00.000Z';
+      store.saveTerminal({ id: 'term-live', projectId: project.id, title: 'live', kind: 'shell', state: 'running', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: now });
+      store.saveTerminal({ id: 'term-done', projectId: project.id, title: 'done', kind: 'shell', state: 'exited', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: now });
+      store.setSetting('terminal-paste:term-done:1', { ok: true });
+
+      expect(() => store.deleteProject(project.id)).toThrow(/running terminals/);
+
+      store.updateTerminal('term-live', { state: 'exited' });
+      store.deleteProject(project.id);
+      expect(store.findProject(project.id)).toBeUndefined();
+      expect(store.listTerminals()).toEqual([]);
+      expect(store.getSetting('terminal-paste:term-done:1', null)).toBeNull();
     } finally { store.close(); }
   });
 });

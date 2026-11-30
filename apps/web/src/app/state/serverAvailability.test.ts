@@ -4,7 +4,9 @@ import { requestResponse, subscribeServerReachability, type ServerReachabilityEv
 import { HttpError } from '@/lib/errors';
 import { forgetServer, locate } from '@/lib/server-routing';
 import { isUncertainRequest } from '../session/nativeOutbox';
+import { createListsStore } from './listsStore';
 import { readServerAvailability } from './serverAvailability';
+import { createSettingsStore } from './settingsStore';
 
 const SERVERS: ServerInfo[] = [
   { id: 'self', name: 'Local', alias: 'local', self: true, online: true, inbound: true, outbound: true, compatible: true },
@@ -90,5 +92,30 @@ describe('server availability', () => {
       unsubscribe();
       fetchSpy.mockRestore();
     }
+  });
+
+  it('keeps cached lists online on server 4xx/5xx bootstrap errors and only marks offline when unreachable', () => {
+    const reload = vi.fn();
+    const cached = {
+      savedAt: Date.now(),
+      bootstrap: { projects: [], sessions: [], terminals: [], settings: {}, csrfToken: '' },
+    };
+    const lists = createListsStore({
+      settings: createSettingsStore({}),
+      selectedSessionId: () => '',
+      handlers: { selectSession: () => {}, reload },
+      cache: { load: () => cached, save: () => {}, refresh: () => {}, clear: () => {}, retire: () => {} },
+    });
+    expect(lists.get().status).toBe('syncing');
+    lists.fail('Project does not exist', false);
+    expect(lists.get().status).toBe('fresh');
+    expect(lists.get().bootError).toBe('Project does not exist');
+    expect(lists.get().bootUnreachable).toBe(false);
+    lists.retryConnection();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    lists.fail('无法连接 Riffet 服务器', true);
+    expect(lists.get().status).toBe('offline');
+    expect(lists.get().bootUnreachable).toBe(true);
   });
 });

@@ -83,7 +83,7 @@ async function boot(savedSettings?: Record<string, unknown>) {
     stateDir, store, settings, nativeBackends, orchestration, effectiveSettings, clientAccess: () => ({ secure: true, capabilities: ['read', 'chat', 'exec', 'admin'] }), workItems: new WorkItemService(store),
     titles: { backfill: async () => undefined },
     auth: { authenticate: () => ({ kind: 'device' }), csrf: () => '', onRevoke: () => () => undefined },
-    terminal: { listSnapshot: () => [] },
+    terminal: { listSnapshot: () => store.listTerminals() },
     dispatch: { kick: () => undefined },
     streams: new Set(),
     sessionCommands: new SessionCommands(),
@@ -387,5 +387,15 @@ describe('projectless client compatibility', () => {
     expect((await ask('GET',`/api/attachments/${upload.json().id}`)).body).toBe('shared draft');
     expect(store.listProjects()).toEqual([]);
     expect(store.listSessions()).toEqual([]);
+  });
+
+  it('skips orphaned terminals whose project no longer exists instead of failing bootstrap', async () => {
+    const { ask, store, projectDir } = await boot();
+    const project = store.createProject(projectDir, 'live');
+    store.saveTerminal({ id: 'term-live', projectId: project.id, title: 'Shell', kind: 'shell', state: 'detached', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: '2026-11-30T10:00:00.000Z' });
+    store.saveTerminal({ id: 'term-orphan', projectId: 'missing-project-id', title: 'Shell', kind: 'shell', state: 'detached', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: '2026-11-30T10:00:00.000Z' });
+    const res = await ask('GET', '/api/bootstrap');
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { terminals: Array<{ id: string }> }).terminals.map(t => t.id)).toEqual(['term-live']);
   });
 });

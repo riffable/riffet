@@ -5,7 +5,7 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, utimes } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
@@ -194,7 +194,15 @@ export async function createApp(options: AppOptions = {}) {
   const profile:ServerProfile=options.profile??'full';
   const profileBudget=serverProfileBudget(profile);
   const lite=profile==='lite';
-  const stateDir=resolve(options.stateDir??join(homedir(),'.local/share/riffet'));
+  const defaultStateDir=resolve(join(homedir(),'.local/share/riffet'));
+  if(process.env.VITEST){
+    const raw=options.stateDir?.trim();
+    const rel=raw?relative(defaultStateDir,resolve(raw)):'';
+    if(!raw||rel===''||(rel!=='..'&&!rel.startsWith(`..${sep}`)&&!isAbsolute(rel))){
+      throw new Error('createApp requires an explicit non-default stateDir under Vitest');
+    }
+  }
+  const stateDir=resolve(options.stateDir??defaultStateDir);
   await mkdir(stateDir,{recursive:true,mode:0o700});
   migratePluginStorage(stateDir);
   setAppServerOwner(createHash('sha256').update(stateDir).digest('hex').slice(0,12));

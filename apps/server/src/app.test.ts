@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -2905,5 +2905,10 @@ describe('browser diagnostics', () => {
     expect(limited).toBeGreaterThan(0);
 
     expect((await app.inject({ method: 'POST', url: '/api/client-jank', headers: { host: '127.0.0.1:4317' }, payload: { entries: [] } })).statusCode).toBe(401);
+  });
+
+  it('refuses implicit or default user stateDir under Vitest', async () => {
+    await expect(createApp()).rejects.toThrow(/Vitest/);
+    await expect(createApp({ stateDir: join(homedir(), '.local/share/riffet') })).rejects.toThrow(/Vitest/);
   });
 });

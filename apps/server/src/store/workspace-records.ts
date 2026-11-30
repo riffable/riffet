@@ -84,9 +84,16 @@ export function deleteProject(port: StorePort, id: string): void {
   port.getProject(id);
   if (port.listSessions().some(s => s.projectId === id)) throw new AppError('PROJECT_HAS_SESSIONS', 'This project has conversations. Archive the project to retain its history.', 409);
   if (port.listProjects().some(project => project.worktree?.originProjectId === id)) throw new AppError('PROJECT_HAS_WORKTREES', 'Other projects are worktrees of this one. Archive the project to retain them.', 409);
+  const terminals = port.listTerminals().filter(terminal => terminal.projectId === id);
+  if (terminals.some(terminal => terminal.state !== 'exited')) throw new AppError('PROJECT_HAS_TERMINALS', 'This project has running terminals. Stop them or archive the project instead.', 409);
   port.transaction(() => {
+    for (const terminal of terminals) {
+      port.sql('DELETE FROM terminals WHERE id=?').run(terminal.id);
+      port.sql('DELETE FROM settings WHERE key LIKE ?').run(`terminal-paste:${terminal.id}:%`);
+    }
     port.sql('DELETE FROM folder_favorites WHERE project_id=?').run(id);
     port.sql('DELETE FROM projects WHERE id=?').run(id);
+    if (terminals.length) port.terminalsChanged();
     port.projectsChanged();
     port.favoritesChanged();
   });

@@ -94,7 +94,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
   app.get<{Querystring:{projectId?:string}}>('/api/folder-favorites',async(request)=>{
     const projectId=favoriteScope(request.query?.projectId);
     if(projectId)requireProjectVisibleToClient(request.headers,store.getProject(projectId));
-    return {favorites:await present(visibleProjectItemsForClient(request.headers,store.listFolderFavorites(projectId),id=>store.getProject(id)),projectId)};
+    return {favorites:await present(visibleProjectItemsForClient(request.headers,store.listFolderFavorites(projectId),id=>store.findProject(id)),projectId)};
   });
   app.post<{Body:{path?:unknown;label?:unknown;projectId?:unknown}}>('/api/folder-favorites',async(request)=>{
     const body=request.body??{},projectId=favoriteScope(body.projectId),raw=requireString(body.path,'path',8192);

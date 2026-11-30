@@ -139,7 +139,7 @@ export class SessionDeletion {
     const root = store.getSession(rootId);
     const discussions = root.origin?.kind === 'discussion' ? [] : store.listSessions().filter(item => item.origin?.kind === 'discussion' && item.origin.sessionId === root.id);
     const members = [root, ...discussions];
-    if (headers && members.some(item => !sessionVisibleToClient(headers, item, id => store.getProject(id)))) throw new AppError('FEATURE_REQUIRED', 'Update the client to delete this conversation', 409);
+    if (headers && members.some(item => !sessionVisibleToClient(headers, item, id => store.findProject(id)))) throw new AppError('FEATURE_REQUIRED', 'Update the client to delete this conversation', 409);
     return members.map(item => item.id);
   }
 

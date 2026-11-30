@@ -850,6 +850,22 @@ export function Sidebar(props: Props) {
   );
   // A network blip folds the banner away; it keeps its text until it has.
   const heldOfflineBanner = useHeld(offlineBanner);
+  const bootError = useLists((state) => !state.bootUnreachable ? state.bootError : '');
+  const bootErrorBanner = !offlineBanner && bootError && (
+    <Notice
+      tone="danger"
+      role="alert"
+      className="mx-2 mb-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+      action={
+        <Button size="xs" variant="quiet" className="h-5 shrink-0 px-1.5 text-danger hover:bg-danger/15 hover:text-danger" onClick={() => lists.retryConnection()}>
+          <Trans>重试</Trans>
+        </Button>
+      }
+    >
+      {bootError}
+    </Notice>
+  );
+  const heldBootErrorBanner = useHeld(bootErrorBanner);
   // Over an unencrypted connection this browser's page and cookie can be read and replaced on the way (docs/TRANSPORT-SECURITY.md §4).
   const insecure = useLists((state) => state.access?.secure === false ? (state.access.capabilities.includes('chat') ? 'chat' : 'read') : undefined);
   const insecureBanner = insecure && (
@@ -901,6 +917,7 @@ export function Sidebar(props: Props) {
       </div>
 
       <Collapse open={Boolean(offlineBanner)}>{heldOfflineBanner}</Collapse>
+      <Collapse open={Boolean(bootErrorBanner)}>{heldBootErrorBanner}</Collapse>
       {insecureBanner}
 
       <div ref={scrollRef} onKeyDown={handleScrollKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">

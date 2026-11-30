@@ -203,6 +203,8 @@ export function createListsStore(deps: ListsDeps) {
 
   const actions = {
     retryConnection() {
+      const current = store.get();
+      if (current.bootError && !current.bootUnreachable) { deps.handlers.reload(); return; }
       if (reconnectNow) reconnectNow();
       else deps.handlers.reload();
     },
@@ -342,8 +344,14 @@ export function createListsStore(deps: ListsDeps) {
       store.set((current) => ({ teamMembers: current.teamMembers.filter((item) => item.id !== id) }));
       this.refreshCache();
     },
-    /** A failed load keeps whatever lists are on screen and labels them as offline. */
-    fail(message: string, unreachable = false) { store.set({ bootError: message, bootUnreachable: unreachable, status: 'offline' }); },
+    /**
+     * A failed load keeps whatever lists are on screen. Only an unreachable server marks the
+     * workbench offline; a 4xx/5xx answer keeps it online and surfaces the error instead of
+     * masking it as offline.
+     */
+    fail(message: string, unreachable = false) {
+      store.set({ bootError: message, bootUnreachable: unreachable, status: unreachable ? 'offline' : 'fresh' });
+    },
 
     /** Updates the local list copy after an out-of-band shell change (e.g. a work-item status change). */
     refreshCache() {

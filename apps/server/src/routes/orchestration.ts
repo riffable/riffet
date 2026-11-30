@@ -118,14 +118,14 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     if (!visibleTarget(request, item)) return false;
     const project = projectOf(item.projectId);
     if (project && !projectVisibleToClient(request.headers, project)) return false;
-    if (item.followUp) { try { return sessionVisibleToClient(request.headers, store.getSession(item.followUp.sessionId), id => store.getProject(id)); } catch { return false; } }
+    if (item.followUp) { try { return sessionVisibleToClient(request.headers, store.getSession(item.followUp.sessionId), id => store.findProject(id)); } catch { return false; } }
     return true;
   };
   /** A hidden conversation id is dropped; the automation and its history stay. */
   const withoutHiddenSession = <T extends { lastSessionId?: string; sessionId?: string }>(request: Headers, item: T): T => {
     const id = item.lastSessionId ?? item.sessionId;
     if (!id) return item;
-    try { if (sessionVisibleToClient(request.headers, store.getSession(id), project => store.getProject(project))) return item; } catch { return item; }
+    try { if (sessionVisibleToClient(request.headers, store.getSession(id), project => store.findProject(project))) return item; } catch { return item; }
     const { lastSessionId: _last, sessionId: _session, ...rest } = item;
     return rest as T;
   };

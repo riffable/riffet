@@ -73,7 +73,7 @@ export function requireBackendVisibleToClient(headers: IncomingHttpHeaders | und
   if (!backendVisibleToClient(headers, backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
 }
 
-type ProjectLookup = (id: string) => Project;
+type ProjectLookup = (id: string) => Project | undefined;
 
 export function projectVisibleToClient(headers: IncomingHttpHeaders | undefined, project: Project): boolean {
   return project.system !== 'task-workspace' || clientSupportsFeature(headers, 'projectless-tasks');
@@ -89,12 +89,19 @@ export function visibleProjectsForClient(headers: IncomingHttpHeaders | undefine
 }
 
 export function visibleProjectItemsForClient<T extends { projectId?: string }>(headers: IncomingHttpHeaders | undefined, items: readonly T[], getProject: ProjectLookup): T[] {
-  return items.filter(item => !item.projectId || projectVisibleToClient(headers, getProject(item.projectId)));
+  return items.filter(item => {
+    if (!item.projectId) return true;
+    const project = getProject(item.projectId);
+    return project !== undefined && projectVisibleToClient(headers, project);
+  });
 }
 
 export function sessionVisibleToClient(headers: IncomingHttpHeaders | undefined, session: { backendId?: string; projectId?: string } | undefined, getProject?: ProjectLookup): boolean {
-  return !session || (backendVisibleToClient(headers, session.backendId)
-    && (!getProject || !session.projectId || projectVisibleToClient(headers, getProject(session.projectId))));
+  if (!session) return true;
+  if (!backendVisibleToClient(headers, session.backendId)) return false;
+  if (!getProject || !session.projectId) return true;
+  const project = getProject(session.projectId);
+  return project !== undefined && projectVisibleToClient(headers, project);
 }
 
 /** A cached id is not a capability: a client that never negotiated the backend sees no such conversation. */

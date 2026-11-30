@@ -53,7 +53,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
   };
   /** With `since`, only what changed after that revision (docs/LIST-SYNC.md). */
   app.get<{Querystring:{since?:string}}>('/api/sessions',async(request,reply)=>{
-    const listed=(items:readonly IdentifiedSession[])=>visibleSessionsForClient(request.headers,withoutQuickChats(items,request),id=>store.getProject(id));
+    const listed=(items:readonly IdentifiedSession[])=>visibleSessionsForClient(request.headers,withoutQuickChats(items,request),id=>store.findProject(id));
     if(request.query.since===undefined)return revisionedList(request,reply,store.listRevision,()=>listed(store.listSessions()));
     return revisionedList(request,reply,store.listRevision,():SessionListDelta=>{
       const changed=store.sessionsChangedSince(Number(request.query.since));
@@ -175,7 +175,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
   app.post<{Body:{all?:unknown;sessionIds?:unknown}}>('/api/sessions/seen',async(request)=>{
     const {all,sessionIds}=request.body??{};
     if(all!==true&&(!Array.isArray(sessionIds)||sessionIds.length>5000||sessionIds.some(id=>typeof id!=='string')))throw new AppError('INVALID_SEEN','Send all: true or a list of sessionIds');
-    const listed=visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request),id=>store.getProject(id));
+    const listed=visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request),id=>store.findProject(id));
     const wanted=all===true?undefined:new Set(sessionIds as string[]);
     return {sessionIds:store.transaction(()=>listed.filter(session=>(!wanted||wanted.has(session.id))&&store.markSessionSeen(session.id)).map(session=>session.id))};
   });
@@ -301,7 +301,7 @@ function subscribeLists({ store, notices, tasks, plugins, owner, devices, channe
     }),
     notices.subscribe(notice => {
       try {
-        if (!sessionVisibleToClient(request.headers, store.getSession(notice.sessionId), id => store.getProject(id))) return;
+        if (!sessionVisibleToClient(request.headers, store.getSession(notice.sessionId), id => store.findProject(id))) return;
       } catch { return; }
       emit('notice', notice);
     }),

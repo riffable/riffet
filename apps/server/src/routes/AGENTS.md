@@ -47,3 +47,4 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 - 浏览器崩溃报告：服务日志 `[riffet] browser crash report received`（`browser-diagnostics.ts`）。
 - 终端交互归因：服务日志 `[riffet] native interaction` / `[riffet] native interaction failed` 记录会话、交互 id、动作、来源与设备（`native.ts`）。
 - 列表更新滞后：`sessions.ts` 里 SSE 与 WebSocket 两条通道发同一组 revision，先确认客户端协商了哪条。
+- `/api/bootstrap` 或 `/api/terminals` 报 `404 PROJECT_NOT_FOUND`：列表按客户端能力过滤（`visibleProjectItemsForClient`、`visibleSessionsForClient`）须传非抛出查表（`projectsById.get` / `store.findProject`），缺失项目的孤立记录直接跳过，不让单条残留打挂整页加载。
