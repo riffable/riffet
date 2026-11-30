@@ -178,6 +178,7 @@ function makeStopContractDriver(options: {
     }),
     send: async () => undefined,
     interrupt: async (_host, session, _profile, interruptOptions) => {
+      interruptOptions?.beforeWrite?.();
       interruptCalls.push(interruptOptions);
       emitStatus(session.id, { phase: 'idle' });
     },
@@ -419,6 +420,24 @@ describe('backend conformance suite', () => {
     expect(caseB.snapshot.capabilities.canStop).toBe(true);
     expect(caseB.snapshot.capabilities.canSendNow).toBe(true);
     expect(caseB.snapshot.inbox.find(item => item.id === caseB.queuedRun.id)?.actions).toContain('send_now');
+
+    // The driver can see fresher state just before it writes. The standard guard accepts these
+    // changes because the structured turn id is absent or unchanged.
+    const interrupt = classB.driver.interrupt;
+    for (const legacy of [true, false]) {
+      const { session, activeRun, status } = await makeRunningCase('claude', `guard-chat-${legacy}`, `guard-turn-${legacy}`);
+      classB.setStatus(session.id, legacy ? { phase: 'busy', activeTurnId: activeRun.id } : status);
+      classB.driver.interrupt = async (...args) => {
+        classB.setStatus(session.id, legacy
+          ? { phase: 'busy', activeTurnId: 'user-turn' }
+          : { phase: 'busy', activeTurn: { ...status.activeTurn!, ownerRunId: 'user-run' } });
+        await interrupt(...args);
+      };
+      await expect(dispatcher.interruptRun(session.id, activeRun.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
+      expect(classB.interruptCalls).toHaveLength(0);
+      expect(store.getRun(activeRun.id)).toMatchObject({ state: 'running', native: { delivery: 'observed' } });
+    }
+    classB.driver.interrupt = interrupt;
 
     // Real NativeDispatcher verification for Class A (supportsTargetedStop: false):
     // 1. Plain interrupt succeeds, dispatches without expectedStop, and settles run as interrupted.

@@ -7,6 +7,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - Riffet keeps serving other connections when an incoming connection fails during protocol detection.
+- A conversation can run up to five Agent calls at once. An interrupted call releases its slot even when its last message has no delivery receipt. Stopping a running call targets its own turn and reports if the stop could not be confirmed.
 - Web background task notices group “View full text”, “Go to launch” and “Task info” in one footer. Opening a notice shows its full task description once.
 - Code Studio on Web now supports IDE-grade editing on desktop (touch devices default to read-only with a status-bar lock toggle): multi-cursor (`⌘D`, Alt column selection), auto-closing brackets and smart Enter indentation, language line/block comments (`⌘/`), line move/duplicate/delete, word wrap (`⌥Z`), per-file indentation switching, side-by-side split editor (`⌘\`), undo-preserving tab switches, shared unsaved drafts with the files panel, Save / Save All (`⌘S` / `⌘⇧S`) with optimistic-hash inline conflict merge, and tree create/rename/delete with undo. The explorer tree and files panel also adopt soft-filled duotone folder, module, package and language icons, sidebar surface contrast, active indent guides, and default-collapsed Structure with breadcrumb symbol menus.
 - Riffet recognizes Claude Code 2.1.332’s background task list, so you can stop a background shell from its conversation.

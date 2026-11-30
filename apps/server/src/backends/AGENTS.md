@@ -40,6 +40,7 @@ verify:
 
 ## 排障
 
+- 定向停止期间，驱动在每次写入停止按键前调用 `beforeWrite`（插件用 `host.checkStopTarget`）。该检查用写入时的状态核对调用轮次和当前终端租约；重试按键时也要重新核对。
 - 请求报 `NATIVE_BACKEND_UNAVAILABLE`：看原因文本，来自 `registry.ts#NativeBackendRegistry` 的 `describeUnavailable`；插件关闭或激活失败时 `riffet logs --scope riffet` 里有 `agent backend <id> of <owner> was not registered`。
 - 运行一直不结束或被判为未确认：先看该会话的 journal 里 `turn_ended` 是否已写，再看 `dispatch-feed.ts` 的 `outcomeType` 映射。
 - 插件驱动没有观察到会话：日志里 `observing <id> failed` 或 `readers were not re-attached`，对应 `plugin-backend.ts`、`plugin-backends.ts`。

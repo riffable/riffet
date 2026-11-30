@@ -22,7 +22,7 @@ import { servingKey, type TranscriptSource, type TurnEndStatus } from '../journa
 import { backendIdOf } from '../session-identity.js';
 import type { TranscriptIngest } from '../sync/ingest.js';
 import type { JournalFeed } from '../journal/feed.js';
-import type { ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig, NativeDispatchBinding, NativePtyLaunchSpec, NativeRiffetMcpHost, NativeShareReadOptions, NativeStandingHost } from './types.js';
+import type { ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativePtyLaunchSpec, NativeRiffetMcpHost, NativeShareReadOptions, NativeStandingHost } from './types.js';
 import { stopWorkbenchAppServerAt } from './shared/app-server-daemons.js';
 import { appServerCredentialDirs } from './codex/config.js';
 import { activeSubagents, WatchHub, type ControlMessage } from './watch-hub.js';
@@ -530,7 +530,7 @@ export class NativeBackendService {
     const session = this.options.store.getSession(sessionId);
     this.registry.require(this.backendId(session)).requestInterrupt?.(this.host, session);
   }
-  interrupt(sessionId: string, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest }): Promise<void> {
+  interrupt(sessionId: string, options?: NativeInterruptOptions): Promise<void> {
     return dispatchOps.interrupt(this.dispatchDeps, sessionId, options);
   }
   async endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string): Promise<void> {

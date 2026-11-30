@@ -3,18 +3,19 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
-import { AppError } from '../errors.js';
+import { AppError, sessionInTerminal } from '../errors.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter, TurnDeliveryResult } from './execution-adapter.js';
 import { assertStopBinding, readStopReceipt, saveStopReceipt, stopFingerprint, type StopReceipt } from './stop-receipt.js';
-import { isSlashCommand, outcomeRevision, turnChain, turnKey, turnOutcomeScope } from './actor-observations.js';
+import { isSlashCommand, matchingTerminal, outcomeRevision, turnChain, turnKey, turnOutcomeScope } from './actor-observations.js';
 
 const now = () => Date.now();
 
 /** 4xx rejections proven before a stop could have reached the provider: drop any pending receipt and surface the error. */
 const STOP_DEFINITE_REJECTIONS = new Set([
   'NATIVE_STOP_TARGET_CHANGED',
+  'NATIVE_STOP_UNSUPPORTED',
   'TARGETED_STOP_UNSUPPORTED',
   'CLEAR_INPUT_UNSUPPORTED',
   'NOT_NATIVE',
@@ -174,7 +175,7 @@ export async function continueRecovery(deps: ActorControlDeps, sessionId: string
   } finally { deps.setRecoveryActive(false); deps.step(); }
 }
 
-function assertStopTarget(deps: ActorControlDeps, sessionId: string, stop: NativeStopRequest): void {
+function assertStopTarget(deps: ActorControlDeps, sessionId: string, stop: NativeStopRequest, runId?: string): void {
   assertStopBinding(deps.store, sessionId, stop);
   const status = deps.native.status(sessionId);
   if (status.phase === 'offline' || status.connection && status.connection.state !== 'connected') {
@@ -184,14 +185,76 @@ function assertStopTarget(deps: ActorControlDeps, sessionId: string, stop: Nativ
     || (status.activeTurn && status.activeTurn.nativeSessionId !== stop.nativeSessionId)) {
     throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
   }
+  if (runId) assertRunStopTarget(deps.store, sessionId, runId, status);
 }
 
-function stopTargets(store: Store, sessionId: string, stop?: NativeStopRequest): Map<string, NativeDeliveryState> {
+function assertRunStopTarget(store: Store, sessionId: string, runId: string, status: NativeStatus, allowEnded = false): void {
+  const run = store.getRun(runId);
+  const native = run.native;
+  const session = store.getSession(sessionId);
+  if (run.sessionId !== sessionId || !native) throw new AppError('RUN_NOT_FOUND', 'The message does not exist', 404);
+  if (session.terminalHold) throw sessionInTerminal();
+  if (!native.nativeSessionId || native.nativeSessionId !== session.nativeSessionId) {
+    throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
+  }
+  if (status.phase === 'offline' || status.connection && status.connection.state !== 'connected') {
+    throw new AppError('NATIVE_STOP_UNCONFIRMED', 'Reconnect before stopping the original task', 409);
+  }
+  if (allowEnded && status.phase === 'idle' && !status.activeTurn && !status.activeTurnId) return;
+  if (native.queueReleasedAt || native.delivery === 'queued' || native.delivery === 'preparing' || (run.state !== 'running' && run.state !== 'queued')) {
+    throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
+  }
+  const active = status.activeTurn;
+  if (active) {
+    if (active.nativeSessionId === native.nativeSessionId
+      && (active.ownerRunId ? active.ownerRunId === run.id : turnChain(run).includes(active.turnId))) return;
+    throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
+  }
+  const terminal = matchingTerminal(store, run);
+  const terminalAvailable = terminal?.state === 'running' && !terminal.ownerId;
+  const foregroundActive = status.phase === 'busy' || status.phase === 'attention';
+  if (status.activeTurnId) {
+    if (status.activeTurnId !== runId && status.activeTurnId !== native.nativeTurnId) {
+      throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
+    }
+    if (foregroundActive && terminalAvailable) return;
+  }
+  // Some terminal drivers report phase but do not expose an active provider turn. The target must
+  // be the sole delivered foreground run, with the terminal lease unchanged since delivery.
+  const foreground = store.listUnfinishedNativeRuns(sessionId).filter(other => !other.native?.intent && !other.native?.queueReleasedAt
+    && (other.native?.delivery === 'dispatching' || other.native?.delivery === 'input_sent' || other.native?.delivery === 'observed'));
+  if (foregroundActive && terminalAvailable && terminal.epoch === native.terminalEpoch && native.delivery === 'observed' && native.nativeTurnId
+    && foreground.length === 1 && foreground[0]?.id === runId) return;
+  throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The running task could not be identified; check the original task status', 409);
+}
+
+export async function beginRunInterrupt(deps: ActorControlDeps, sessionId: string, runId: string): Promise<void> {
+  const requestId = `agent-call-stop:${runId}`;
+  const session = deps.store.getSession(sessionId);
+  const nativeSessionId = session.nativeSessionId ?? '';
+  const receipt = readStopReceipt(deps.store, sessionId, { requestId, nativeSessionId });
+  if (receipt) {
+    await beginInterrupt(deps, sessionId, { stop: receipt.request, targetRunId: runId });
+    return;
+  }
+  const status = deps.native.status(sessionId);
+  assertRunStopTarget(deps.store, sessionId, runId, status);
+  const terminal = session.terminalId ? deps.store.getTerminal(session.terminalId) : undefined;
+  const stop = {
+    requestId, nativeSessionId, ...(status.activeTurn ? { turnId: status.activeTurn.turnId } : {}),
+    ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
+  };
+  await beginInterrupt(deps, sessionId, { stop, targetRunId: runId });
+}
+
+function stopTargets(store: Store, sessionId: string, stop?: NativeStopRequest, runId?: string): Map<string, NativeDeliveryState> {
   return new Map(store.listUnfinishedNativeRuns(sessionId).filter(run => {
+    if (runId && runId !== run.id) return false;
     const native = run.native;
     if (!native || native.delivery === 'queued' || native.queueReleasedAt) return false;
     if (!stop) return true;
     if (native.nativeSessionId !== stop.nativeSessionId) return false;
+    if (runId !== undefined) return true;
     if (stop.terminalId !== undefined && native.terminalId !== undefined && native.terminalId !== stop.terminalId) return false;
     if (stop.turnId === undefined) return true;
     if (turnChain(run).includes(stop.turnId)) return true;
@@ -206,16 +269,17 @@ function stopTargets(store: Store, sessionId: string, stop?: NativeStopRequest):
 const stopRuns = (store: Store, sessionId: string, nativeSessionId: string, turnId: string): Run[] =>
   [...store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId), ...store.findRunsContinuingTurn(sessionId, nativeSessionId, turnId)];
 
-function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopReceipt, events: NativeWorkbenchEvent[]): boolean {
+function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopReceipt, events: NativeWorkbenchEvent[], runId?: string): boolean {
   const stop = receipt.request;
   if (receipt.terminalId && receipt.terminalEpoch !== undefined) {
     const terminal = deps.store.getTerminal(receipt.terminalId);
     if (terminal.epoch === receipt.terminalEpoch && terminal.state === 'exited') return true;
   }
-  if (!stop.turnId) return false;
+  const turnId = stop.turnId ?? (runId ? deps.store.getRun(runId).native?.nativeTurnId : undefined);
+  if (!turnId) return false;
   // The stopped request may have gone on under another id (T7); that id's end is the stop's.
-  const runs = stopRuns(deps.store, sessionId, stop.nativeSessionId, stop.turnId);
-  return [...new Set([stop.turnId, ...runs.flatMap(run => run.native?.nativeTurnId ?? [])])].some(turnId => {
+  const runs = stopRuns(deps.store, sessionId, stop.nativeSessionId, turnId);
+  return [...new Set([turnId, ...runs.flatMap(run => run.native?.nativeTurnId ?? [])])].some(turnId => {
     const outcome = (event: NativeWorkbenchEvent) => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type)
       && turnOutcomeScope(deps.store, sessionId, event)?.nativeSessionId === stop.nativeSessionId && event.nativeTurnId === turnId
       && outcomeRevision(event) >= (deps.turnOutcomeRevisions.get(turnKey(stop.nativeSessionId, turnId)) ?? 1);
@@ -228,22 +292,22 @@ function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopRecei
     || run.native?.stage === 'completed' && run.state === 'completed');
 }
 
-async function recoverStop(deps: ActorControlDeps, sessionId: string, receipt: StopReceipt, submit?: () => Run, promotedRunId?: string, unended?: () => Promise<Run | undefined>): Promise<Run | undefined> {
+async function recoverStop(deps: ActorControlDeps, sessionId: string, receipt: StopReceipt, submit?: () => Run, promotedRunId?: string, unended?: () => Promise<Run | undefined>, runId?: string): Promise<Run | undefined> {
   assertStopBinding(deps.store, sessionId, receipt.request, receipt);
   await deps.native.reconcile?.(sessionId);
   const snapshot = await deps.native.snapshot(sessionId);
   deps.observe(sessionId, { type: 'events', events: snapshot.events });
   deps.observe(sessionId, { type: 'status', status: snapshot.status });
   assertStopBinding(deps.store, sessionId, receipt.request, receipt);
-  if (!stopEnded(deps, sessionId, receipt, snapshot.events)) {
+  if (!stopEnded(deps, sessionId, receipt, snapshot.events, runId)) {
     if (unended) return unended();
     throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The previous stop has not been confirmed; check the original task status', 409);
   }
   const session = deps.store.getSession(sessionId);
-  const targets = stopTargets(deps.store, sessionId, receipt.request);
+  const targets = stopTargets(deps.store, sessionId, receipt.request, runId);
   const original = (receipt.targets ?? []).map(([id]) => deps.store.getRun(id))
     .find(run => !run.native?.queueReleasedAt && run.native?.nativeSessionId === receipt.request.nativeSessionId
-      && receipt.request.turnId !== undefined && turnChain(run).includes(receipt.request.turnId))
+      && (runId ? run.id === runId : receipt.request.turnId !== undefined && turnChain(run).includes(receipt.request.turnId)))
     ?? (receipt.request.turnId === undefined ? undefined
       : stopRuns(deps.store, sessionId, receipt.request.nativeSessionId, receipt.request.turnId).find(run => !run.native?.intent && !run.native?.queueReleasedAt));
   if (submit || deps.traits(session.backendId).stopKeepsPendingInput) {
@@ -270,7 +334,12 @@ async function recoverStop(deps: ActorControlDeps, sessionId: string, receipt: S
   return settled;
 }
 
-export function beginInterrupt(deps: ActorControlDeps, sessionId: string, commandId?: string, submit?: () => Run, promotedRunId?: string, stop?: NativeStopRequest, replacementFingerprint?: string): Promise<Run | undefined> {
+export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
+  commandId, submit, promotedRunId, stop, replacementFingerprint, targetRunId,
+}: {
+  commandId?: string; submit?: () => Run; promotedRunId?: string; stop?: NativeStopRequest;
+  replacementFingerprint?: string; targetRunId?: string;
+} = {}): Promise<Run | undefined> {
   if (deps.workspaceReserved(deps.store.getSession(sessionId))) return Promise.reject(deps.workspaceBusy());
   const operation = commandId ?? 'stop';
   const operationKey = stop ? `stop:${stop.requestId}` : commandId;
@@ -290,16 +359,16 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, comman
   }
   if (receipt && deps.getRecoveryActive()) return Promise.reject(new AppError('NATIVE_RECOVERY_BUSY', 'A recovery action is already running', 409));
   if (!receipt) {
-    try { if (stop) assertStopTarget(deps, sessionId, stop); }
+    try { if (stop) assertStopTarget(deps, sessionId, stop, targetRunId); }
     catch (error) { return Promise.reject(error); }
   }
   deps.setInterrupting(true);
   if (receipt) deps.setRecoveryActive(true);
-  const targets = stopTargets(deps.store, sessionId, stop);
+  const targets = stopTargets(deps.store, sessionId, stop, targetRunId);
   // Runs under the session lock.
   const attempt = async (): Promise<Run | undefined> => {
     if (stop) {
-      assertStopTarget(deps, sessionId, stop);
+      assertStopTarget(deps, sessionId, stop, targetRunId);
       const session = deps.store.getSession(sessionId);
       const terminal = session.terminalId ? deps.store.getTerminal(session.terminalId) : undefined;
       saveStopReceipt(deps.store, sessionId, { request: stop, operation, state: 'pending', createdAt: new Date().toISOString(),
@@ -307,7 +376,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, comman
         ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}) });
     }
     let run: Run | undefined;
-    try { run = await performInterrupt(deps, sessionId, submit, targets, promotedRunId, stop); }
+    try { run = await performInterrupt(deps, sessionId, submit, targets, promotedRunId, stop, targetRunId); }
     catch (error) {
       if (!stop) throw error;
       if (error instanceof AppError && STOP_DEFINITE_REJECTIONS.has(error.code)) {
@@ -332,7 +401,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, comman
   const task = Promise.resolve().then(() => {
     if (receipt) {
       return deps.runtime.withSession(sessionId, () => recoverStop(deps, sessionId, receipt, submit, promotedRunId,
-        pressAgain ? () => { deps.adapter.requestInterrupt(sessionId); return attempt(); } : undefined));
+        pressAgain ? () => { deps.adapter.requestInterrupt(sessionId); return attempt(); } : undefined, targetRunId));
     }
     deps.adapter.requestInterrupt(sessionId);
     return deps.runtime.withSession(sessionId, attempt);
@@ -348,11 +417,11 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, comman
   return task;
 }
 
-async function performInterrupt(deps: ActorControlDeps, sessionId: string, submit: (() => Run) | undefined, targets: Map<string, NativeDeliveryState>, promotedRunId?: string, stop?: NativeStopRequest): Promise<Run | undefined> {
+async function performInterrupt(deps: ActorControlDeps, sessionId: string, submit: (() => Run) | undefined, targets: Map<string, NativeDeliveryState>, promotedRunId?: string, stop?: NativeStopRequest, runId?: string): Promise<Run | undefined> {
   const session = deps.store.getSession(sessionId);
   if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Only native conversations can be interrupted', 409);
   const targetedStop = deps.native.supportsTargetedStop ? await deps.native.supportsTargetedStop(session) : true;
-  if (submit && !targetedStop) {
+  if ((submit || runId) && !targetedStop) {
     throw new AppError('TARGETED_STOP_UNSUPPORTED', 'This backend cannot atomically stop a specified execution', 409);
   }
   const activeBefore = deps.readStatus(sessionId)?.activeTurn;
@@ -398,8 +467,12 @@ async function performInterrupt(deps: ActorControlDeps, sessionId: string, submi
       deps.nextAttempt.delete(accepted.id);
     }
   }
-  if (stop) assertStopTarget(deps, sessionId, stop);
-  await deps.adapter.stopTurn(session, { clearPrompt: Boolean(submit), hasTargets: targets.size > 0, ...(stop && targetedStop ? { expectedStop: stop } : {}) });
+  if (stop) assertStopTarget(deps, sessionId, stop, runId);
+  await deps.adapter.stopTurn(session, {
+    clearPrompt: Boolean(submit), hasTargets: targets.size > 0,
+    ...(stop && targetedStop ? { expectedStop: stop } : {}),
+    ...(runId ? { checkTarget: (status, allowEnded) => assertRunStopTarget(deps.store, sessionId, runId, status, allowEnded) } : {}),
+  });
   const interrupted = settleInterrupted(deps, targets, deps.traits(session.backendId));
   await deps.adapter.endInterruptedTurns(sessionId, targets, stop, activeTurnId);
   if (submit) return accepted ? deps.store.getRun(accepted.id) : acceptFollowUp(deps.store, submit, promotedRunId);

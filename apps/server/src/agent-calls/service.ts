@@ -45,6 +45,7 @@ export interface AgentCallDeps {
   /** A worktree cut from the project's `HEAD`, as an isolated fork gets. */
   worktree(projectId: string): Promise<Project>;
   cancel(sessionId: string, runId: string): void;
+  interruptRun(sessionId: string, runId: string): Promise<void>;
   notify(input: { sessionId: string; title?: string; body: string }): void;
   /** The name an Agent is shown by. */
   label(backendId: NativeBackendId): string;
@@ -141,6 +142,7 @@ export class AgentCallService {
   private readonly told = new Set<string>();
   /** The call being opened for each caller, which the next one waits for. */
   private readonly opening = new Map<string, Promise<void>>();
+  private readonly stopping = new Map<string, Promise<TurnResult>>();
   private checking = false;
   private recheck = false;
   private closed = false;
@@ -345,13 +347,8 @@ export class AgentCallService {
     this.requireCaller(caller);
     const session = this.owned(caller, stringArg(args, 'call', 200, true)!);
     const turn = this.calls.turns(session.id).at(-1);
-    // A turn that already ended has an answer to give, not anything to stop.
-    if (turn && this.ended(turn.runId)) return await this.await(turn, 0, undefined);
-    for (const run of this.deps.store.listUnfinishedNativeRuns(session.id)) {
-      try { this.deps.cancel(session.id, run.id); } catch { /* it already ended */ }
-    }
-    if (turn) this.calls.deliver(turn.runId, new Date().toISOString());
-    return { call: session.id, agent: this.agentName(session), state: 'cancelled', note: 'Stopped. Nothing more is sent from this turn.' };
+    if (!turn) throw new AppError('CALL_NOT_FOUND', 'This call has no turn', 404);
+    return await this.stop(turn, session);
   }
 
   // ---- Calls ---------------------------------------------------------------------------------
@@ -367,6 +364,33 @@ export class AgentCallService {
 
   private ended(runId: string): boolean {
     try { return ENDED.has(this.deps.store.getRun(runId).state); } catch { return true; }
+  }
+
+  private stop(turn: CallTurnRow, session: Session): Promise<TurnResult> {
+    const inFlight = this.stopping.get(turn.runId);
+    if (inFlight) return inFlight;
+    // A background answer may settle before the provider acknowledges Stop. Let this request take
+    // the result once it finishes, or resume normal delivery if it fails.
+    const task = Promise.resolve().then(async () => {
+      if (this.ended(turn.runId)) return await this.await(turn, 0, undefined);
+      const run = this.deps.store.getRun(turn.runId);
+      const delivery = run.native?.delivery;
+      try {
+        if (delivery === 'queued' || delivery === 'preparing') this.deps.cancel(turn.callId, run.id);
+        else await this.deps.interruptRun(turn.callId, run.id);
+      } catch (error) {
+        // The named task may finish while the dispatcher waits for the session lock.
+        if (!(error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED' && this.ended(run.id))) throw error;
+      }
+      if (!this.ended(run.id)) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The call has not confirmed that it stopped', 409);
+      this.calls.deliver(run.id, new Date().toISOString());
+      return await this.result(turn, session);
+    }).finally(() => {
+      this.stopping.delete(turn.runId);
+      this.schedule();
+    });
+    this.stopping.set(turn.runId, task);
+    return task;
   }
 
   private requireCaller(caller: Session): void {
@@ -525,8 +549,7 @@ export class AgentCallService {
     ]);
     const { model, note } = this.selection(args, entry, catalog, pin);
     const limited = usage?.account?.limitReached ? `${entry.label} on ${profile.name} has reached its account's usage limit; the turn may fail. agent_list names other providers.` : undefined;
-    const running = this.calls.callIds(caller.id).filter(id => !this.byServer(id) && this.active(id)).length;
-    if (running >= AGENT_CALL_BUDGET.activePerCaller) throw new AppError('CALL_LIMIT', `At most ${AGENT_CALL_BUDGET.activePerCaller} calls of one conversation run at once; wait for one or stop it`, 429);
+    this.requireCallSlot(caller.id);
     let approval: string | undefined;
     let project = this.deps.store.getProject(caller.projectId);
     if (mode === 'consult') {
@@ -552,8 +575,7 @@ export class AgentCallService {
 
   private async openMember(caller: Session, memberId: string, mode: AgentCallMode, worktree: boolean, prompt: string, callerRunId: string | undefined): Promise<CallTurnRow & { notes?: string[] }> {
     const member = this.authorizedMember(caller, memberId);
-    const running = this.calls.callIds(caller.id).filter(id => !this.byServer(id) && this.active(id)).length;
-    if (running >= AGENT_CALL_BUDGET.activePerCaller) throw new AppError('CALL_LIMIT', `At most ${AGENT_CALL_BUDGET.activePerCaller} calls of one conversation run at once; wait for one or stop it`, 429);
+    this.requireCallSlot(caller.id);
     const resolved = this.resolveMemberTarget(member, await this.deps.agents());
     if (!resolved) throw new AppError('AGENT_UNAVAILABLE', `No supported Agent backend is available for ${member.name}`, 409);
     const { entry, profile, model } = resolved;
@@ -609,8 +631,15 @@ export class AgentCallService {
     const session = this.owned(caller, callId);
     const turns = this.calls.turns(session.id);
     if (this.takenOver(session.id, turns)) throw new AppError('CALL_TAKEN_OVER', 'The user is now talking to this Agent directly; start another call instead', 409);
-    if (this.active(session.id)) throw new AppError('CALL_BUSY', 'This call is still working; agent_wait for it or agent_stop it first', 409);
+    if (this.active(session.id)) {
+      const last = turns.at(-1);
+      if (last && this.ended(last.runId)) {
+        throw new AppError('CALL_BUSY', 'This conversation is busy or has an unconfirmed message; check its delivery status or start a new call', 409);
+      }
+      throw new AppError('CALL_BUSY', 'This call is still working; agent_wait for it or agent_stop it first', 409);
+    }
     if (turns.length >= AGENT_CALL_BUDGET.turnsPerCall) throw new AppError('CALL_TURN_LIMIT', `A call takes at most ${AGENT_CALL_BUDGET.turnsPerCall} turns; start another call`, 429);
+    this.requireCallSlot(caller.id);
     const run = this.deps.orchestration.message(session.id, prompt, `call-follow-${randomUUID()}`);
     const first = turns[0];
     this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode: first?.mode ?? 'consult', createdAt: run.createdAt });
@@ -683,10 +712,16 @@ export class AgentCallService {
     return this.deps.store.listRuns(callId).some(run => !asked.has(run.id) && !this.deps.systemCommand?.(run.commandId) && run.createdAt >= last.createdAt);
   }
 
+  private requireCallSlot(callerSessionId: string): void {
+    if (this.calls.countActiveCalls(callerSessionId, ENDED) >= AGENT_CALL_BUDGET.activePerCaller) {
+      throw new AppError('CALL_LIMIT', `At most ${AGENT_CALL_BUDGET.activePerCaller} calls of one conversation run at once; wait for one or stop it`, 429);
+    }
+  }
+
   private active(sessionId: string): boolean {
     let session: Session;
     try { session = this.deps.store.getSession(sessionId); } catch { return false; }
-    return ACTIVE.has(session.state) || this.deps.store.listUnfinishedNativeRuns(sessionId).length > 0;
+    return ACTIVE.has(session.state) || this.deps.store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt);
   }
 
   // ---- Waiting -------------------------------------------------------------------------------
@@ -699,11 +734,12 @@ export class AgentCallService {
     const model = session.model ? { model: session.model } : {};
     if (outcome === 'aborted') {
       // The caller's turn was stopped while it waited: the turn it was waiting for stops with it.
-      for (const run of this.deps.store.listUnfinishedNativeRuns(turn.callId)) {
-        if (run.id === turn.runId) { try { this.deps.cancel(turn.callId, run.id); } catch { /* ended */ } }
+      try { return await this.stop(turn, session); }
+      catch (error) {
+        this.calls.background(turn.runId);
+        this.schedule();
+        throw error;
       }
-      this.calls.deliver(turn.runId, new Date().toISOString());
-      return { call: turn.callId, agent, ...model, state: 'cancelled' };
     }
     if (outcome === 'ended') {
       const first = this.calls.deliver(turn.runId, new Date().toISOString());
@@ -760,14 +796,16 @@ export class AgentCallService {
     return {
       call: session.id, agent, ...(session.model ? { model: session.model } : {}), state,
       ...(answer ? { answer: clip(answer, AGENT_CALL_BUDGET.answerChars) } : {}),
-      ...(state === 'failed' || state === 'cancelled' ? { error: run?.error ?? `The turn ended ${run?.state ?? 'without a record'}` } : {}),
+      ...(state === 'failed' ? { error: run?.error ?? `The turn ended ${run?.state ?? 'without a record'}` }
+        : state === 'cancelled' && run?.error ? { error: run.error } : {}),
       ...(work ? { branch: work.branch, note: `The changes are on branch ${work.branch}; they are not in your working tree.` } : {}),
     };
   }
 
   private turnState(run: Run, session: Session): AgentCallState {
     if (run.state === 'completed') return 'completed';
-    if (run.state === 'cancelled') return 'cancelled';
+    if (run.state === 'cancelled' || (run.state === 'interrupted' && run.native?.delivery === 'cancelled'
+      && (run.native.stage === 'interrupted' || run.native.stage === 'provider_cancelled'))) return 'cancelled';
     if (ENDED.has(run.state)) return 'failed';
     return session.state === 'waiting' ? 'input-required' : 'working';
   }
@@ -810,6 +848,7 @@ export class AgentCallService {
     const { store } = this.deps;
     for (const turn of this.calls.pending()) {
       if (this.closed) return;
+      if (this.stopping.has(turn.runId)) continue;
       try {
         let run: Run;
         try { run = store.getRun(turn.runId); } catch { this.calls.deliver(turn.runId, new Date().toISOString()); continue; }
@@ -828,7 +867,7 @@ export class AgentCallService {
         // Sent once the caller is idle, so it cannot have taken the answer with agent_wait meanwhile; checked again after
         // reading the answer, which waits for the timeline. Marked after sending: the command id makes a resend a no-op,
         // and a failure or restart in between sends it again rather than never.
-        const idle = () => !this.closed && !this.active(caller.id) && !this.calls.get(turn.runId)?.deliveredAt;
+        const idle = () => !this.closed && !this.stopping.has(turn.runId) && !this.active(caller.id) && !this.calls.get(turn.runId)?.deliveredAt;
         if (!idle()) continue;
         const result = await this.result(turn, callee);
         if (!idle()) continue;

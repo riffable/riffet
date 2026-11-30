@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import type { NativeDeliveryState, NativeRunInput, NativeStatus, NativeStopRequest, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import type { NativeBackendTraits, NativeDispatchBinding } from '../backends/types.js';
+import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import { launchArgAccepted } from '../terminal/launch-args.js';
 import type { DispatchSnapshot, NativeDispatcherBackend } from './dispatch.js';
@@ -352,16 +352,12 @@ export class ExecutionAdapter {
    * Stop the foreground turn. A driver is interrupted by session id; a PTY backend by the session
    * record. With neither a live terminal nor a driver, a stop that still has targets cannot be confirmed.
    */
-  async stopTurn(session: Session, options: { clearPrompt: boolean; expectedStop?: NativeStopRequest; hasTargets: boolean }): Promise<void> {
+  async stopTurn(session: Session, { hasTargets, ...options }: NativeInterruptOptions & { hasTargets: boolean }): Promise<void> {
     const driver = this.hasDriverSend();
-    if (!session.terminalId && options.hasTargets && !driver) {
+    if (!session.terminalId && hasTargets && !driver) {
       throw new AppError('TERMINAL_NOT_RUNNING', 'Could not confirm whether the current turn stopped', 409);
     }
-    const interruptOptions = {
-      clearPrompt: options.clearPrompt,
-      ...(options.expectedStop ? { expectedStop: options.expectedStop } : {}),
-    };
-    await this.native.interrupt(driver ? session.id : session, interruptOptions);
+    await this.native.interrupt(driver ? session.id : session, options);
   }
 
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */

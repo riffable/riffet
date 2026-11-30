@@ -16,7 +16,7 @@ import { prepareSource } from './shared/model-source.js';
 import type { TerminalDialogObserver } from './shared/terminal-dialogs.js';
 import type {
   ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost,
-  NativeBackendProfileConfig, NativeDispatchBinding, NativePtyLaunchSpec,
+  NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativePtyLaunchSpec,
 } from './types.js';
 import type { WatchHub } from './watch-hub.js';
 
@@ -116,7 +116,7 @@ export async function releaseToTerminal(deps: DispatchDeps, session: Session): P
  * the lease is only compared when the stop captured one. The run's older dispatch-time epoch is not
  * this check — that comparison belongs nowhere in target matching.
  */
-export function stopTargetGuard(deps: DispatchDeps, sessionId: string, driver: NativeBackendDriver, profile: NativeBackendProfileConfig, expected: NativeStopRequest): (allowEnded?: boolean) => void {
+export function stopTargetGuard(deps: DispatchDeps, sessionId: string, driver: NativeBackendDriver, profile: NativeBackendProfileConfig, expected: NativeStopRequest, checkTarget?: NativeInterruptOptions['checkTarget']): (allowEnded?: boolean) => void {
   return (allowEnded = false) => {
     const current = deps.catalog.currentSession(deps.store.getSession(sessionId));
     const status = driver.status(deps.host, current, profile);
@@ -127,6 +127,7 @@ export function stopTargetGuard(deps: DispatchDeps, sessionId: string, driver: N
       || expected.terminalEpoch !== undefined && (!current.terminalId || deps.store.getTerminal(current.terminalId).epoch !== expected.terminalEpoch)) {
       throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed before stopping', 409);
     }
+    checkTarget?.(status, allowEnded);
   };
 }
 
@@ -262,14 +263,15 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
   return result;
 }
 
-export async function interrupt(deps: DispatchDeps, sessionId: string, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest }): Promise<void> {
+export async function interrupt(deps: DispatchDeps, sessionId: string, options?: NativeInterruptOptions): Promise<void> {
   const session = deps.catalog.currentSession(deps.store.getSession(sessionId));
   const { driver, profile } = await deps.resolve(session);
   await deps.runtime.withSession(session.id, () => {
-    const expected = options?.expectedStop;
-    const beforeWrite = expected ? stopTargetGuard(deps, sessionId, driver, profile, expected) : undefined;
+    const { expectedStop, checkTarget, ...params } = options ?? {};
+    const beforeWrite = expectedStop ? stopTargetGuard(deps, sessionId, driver, profile, expectedStop, checkTarget) : undefined;
     beforeWrite?.();
-    return driver.interrupt(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile, expected ? { ...options, beforeWrite } : options);
+    return driver.interrupt(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile,
+      expectedStop ? { ...params, expectedStop, beforeWrite } : options && params);
   });
   if (session.nativeSessionId || session.terminalId) deps.bindProfile(session, driver, profile);
 }

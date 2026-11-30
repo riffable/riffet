@@ -15,7 +15,7 @@ import {
   releaseEndedSteers, watchDeliveries, type ActorObservationDeps,
 } from './actor-observations.js';
 import {
-  awaitingLaterTurn, beginInterrupt, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn,
+  awaitingLaterTurn, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn,
   type ActorControlDeps,
 } from './actor-interrupt.js';
 
@@ -731,13 +731,17 @@ export class SessionActor {
   }
 
   interrupt(sessionId: string, stop?: NativeStopRequest): Promise<Run | undefined> {
-    return beginInterrupt(this.ctrlDeps, sessionId, undefined, undefined, undefined, stop);
+    return beginInterrupt(this.ctrlDeps, sessionId, { stop });
+  }
+
+  interruptRun(sessionId: string, runId: string): Promise<void> {
+    return beginRunInterrupt(this.ctrlDeps, sessionId, runId);
   }
 
   interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string): Promise<Run> {
     if (!commandId || commandId.length > 200) return Promise.reject(new AppError('INVALID_COMMAND_ID', 'commandId must be a non-empty string up to 200 characters'));
     if (stop && !replacementFingerprint) return Promise.reject(new AppError('NATIVE_STOP_CONFLICT', 'The replacement message must keep its original identity', 409));
-    return beginInterrupt(this.ctrlDeps, sessionId, commandId, submit, undefined, stop, replacementFingerprint).then(run => {
+    return beginInterrupt(this.ctrlDeps, sessionId, { commandId, submit, stop, replacementFingerprint }).then(run => {
       if (!run) throw new AppError('NATIVE_INTERRUPT_SUBMISSION_FAILED', 'The turn stopped, but the follow-up message could not be queued', 500);
       return run;
     });
@@ -763,7 +767,7 @@ export class SessionActor {
       return Promise.reject(new AppError('NATIVE_RUN_NOT_QUEUED', 'Only a message that is still queued can run now', 409));
     }
 
-    return beginInterrupt(this.ctrlDeps, sessionId, operationKey, () => {
+    const submit = () => {
       const current = this.store.getRun(runId);
       if (current.sessionId !== sessionId || !current.native) throw new AppError('RUN_NOT_FOUND', 'The message does not exist', 404);
       if (current.native.stage === 'interrupt_followup' || Number.isFinite(current.native.timings?.promotedAt)) return current;
@@ -772,7 +776,8 @@ export class SessionActor {
       }
       this.nextAttempt.delete(runId);
       return current;
-    }, runId, stop).then(promoted => {
+    };
+    return beginInterrupt(this.ctrlDeps, sessionId, { commandId: operationKey, submit, promotedRunId: runId, stop }).then(promoted => {
       if (!promoted) throw new AppError('NATIVE_INTERRUPT_SUBMISSION_FAILED', 'The turn stopped, but the queued message could not be promoted', 500);
       return promoted;
     });

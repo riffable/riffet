@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import type { NativeBackendTraits, NativeDispatchBinding } from '../backends/types.js';
+import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
 import { admission, queueOf } from './lane.js';
@@ -60,7 +60,7 @@ export interface NativeDispatcherBackend {
   deliverNow?(session: Session, text: string, beforeWrite: DeliverFence): Promise<void>;
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */
   requestInterrupt?(sessionId: string): void;
-  interrupt(session: string | Session, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest }): Promise<void>;
+  interrupt(session: string | Session, options?: NativeInterruptOptions): Promise<void>;
   /** Journal `meta.turn_ended` for a turn a confirmed stop just closed, without waiting for the CLI's own hook. */
   endTurn?(sessionId: string, turnId: string, status: 'interrupted', at: string): Promise<void>;
 }
@@ -350,6 +350,11 @@ export class NativeDispatcher {
   interrupt(sessionId: string, stop?: NativeStopRequest): Promise<Run | undefined> {
     const actor = this.actor(sessionId);
     return Promise.resolve(actor.interrupt(sessionId, stop)).finally(() => this.settleActor(sessionId, actor));
+  }
+
+  interruptRun(sessionId: string, runId: string): Promise<void> {
+    const actor = this.actor(sessionId);
+    return actor.interruptRun(sessionId, runId).finally(() => this.settleActor(sessionId, actor));
   }
 
   interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string): Promise<Run> {

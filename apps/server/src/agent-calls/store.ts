@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import type { AgentCallMode } from '../../../../packages/contracts/src/index.js';
+import type { AgentCallMode, Run } from '../../../../packages/contracts/src/index.js';
 
 /** One turn a caller asked of a called conversation (`agent_call_turns`, docs/AGENT-CALLS.md §7). */
 export interface CallTurnRow {
@@ -66,6 +66,16 @@ export class AgentCallStore {
   /** Calls and follow-ups one turn of the caller made. */
   countForCallerRun(callerRunId: string): number {
     return Number((this.sql('SELECT COUNT(*) AS n FROM agent_call_turns WHERE caller_run_id=?').get(callerRunId) as { n: number }).n);
+  }
+
+  /** Only turns requested by the caller occupy its slots, even if a user later takes over a called session. */
+  countActiveCalls(callerSessionId: string, ended: ReadonlySet<Run['state']>): number {
+    const result = this.sql(`SELECT COUNT(DISTINCT t.call_id) AS n
+      FROM agent_call_turns t JOIN runs r ON r.id=t.run_id
+      WHERE t.caller_session_id=? AND t.mode!='check'
+        AND json_extract(r.json,'$.state') NOT IN (SELECT value FROM json_each(?))`)
+      .get(callerSessionId, JSON.stringify([...ended])) as { n: number };
+    return result.n;
   }
 
   /** Turns in the background whose answer has not been handed back. */

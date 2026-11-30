@@ -2023,6 +2023,85 @@ describe('message recovery and targeted stop', () => {
     } finally { await dispatcher.close(); store.close(); }
   });
 
+  it('interrupts the provider turn for a specific run once, including a retry after that run ends', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = createSession(), backend = new FakeNative(store);
+    const target = { nativeSessionId: session.cursorSessionId!, turnId: 'call-turn' };
+    const run = accept(session.id, 'call', 'agent call');
+    seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: target.turnId });
+    backend.currentStatus = { phase: 'busy', activeTurn: target };
+    const dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
+    try {
+      await dispatcher.interruptRun(session.id, run.id);
+      expect(store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled' } });
+      expect(backend.interruptOptions).toEqual([
+        expect.objectContaining({ expectedStop: expect.objectContaining(target) }),
+      ]);
+      backend.currentStatus = { phase: 'busy', activeTurn: { ...target, turnId: 'user-turn' } };
+      await dispatcher.interruptRun(session.id, run.id);
+      expect(backend.interruptCalls).toBe(1);
+    } finally { await dispatcher.close(); store.close(); }
+  });
+
+  it.each(['stable terminal lease', 'matching legacy turn id'])('stops the observed run using a %s when the structured turn is absent', async evidence => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = createSession(), backend = new FakeNative(store);
+    const run = accept(session.id, 'call', 'agent call');
+    const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    backend.currentStatus = { phase: 'attention' };
+    const dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
+    try {
+      await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+      expect(backend.interruptCalls).toBe(0);
+
+      store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: 'call-turn' });
+      saveNativeTerminal(store, store.getSession(session.id), 'running', 9);
+      await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+      expect(backend.interruptCalls).toBe(0);
+
+      if (evidence === 'matching legacy turn id') {
+        backend.currentStatus = { phase: 'attention', activeTurnId: 'call-turn' };
+        store.updateTerminal(delivered.native!.terminalId!, { ownerId: 'user' });
+        await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+        store.updateTerminal(delivered.native!.terminalId!, { ownerId: undefined });
+      } else {
+        store.transitionNativeRun(run.id, ['observed'], { terminalEpoch: 9 });
+      }
+      await dispatcher.interruptRun(session.id, run.id);
+      expect(store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled' } });
+      expect(backend.interruptOptions).toEqual([
+        expect.objectContaining({ expectedStop: expect.objectContaining({ nativeSessionId: session.cursorSessionId, terminalId: delivered.native?.terminalId, terminalEpoch: 9 }) }),
+      ]);
+      expect(backend.interruptOptions[0]?.expectedStop).not.toHaveProperty('turnId');
+    } finally { await dispatcher.close(); store.close(); }
+  });
+
+  it('rejects a run stop when a different turn starts before the stop acquires the session lock', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = createSession(), backend = new FakeNative(store);
+    const target = { nativeSessionId: session.cursorSessionId!, turnId: 'call-turn' };
+    const run = accept(session.id, 'call', 'agent call');
+    seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: target.turnId });
+    backend.currentStatus = { phase: 'busy', activeTurn: target };
+    const runtime = makeRuntime(), entered = deferred(), gate = deferred();
+    runtime.withSession = async (_id, action) => {
+      entered.resolve();
+      await gate.promise;
+      return await action();
+    };
+    const dispatcher = new NativeDispatcher(store, backend, runtime, workspace as never);
+    try {
+      const stopped = expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
+      await Promise.race([entered.promise, stopped]);
+      backend.currentStatus = { phase: 'busy', activeTurn: { ...target, turnId: 'user-turn' } };
+      gate.resolve();
+      await stopped;
+      expect(backend.interruptCalls).toBe(0);
+    } finally { gate.resolve(); await dispatcher.close(); store.close(); }
+  });
+
   it('rejects conflicting in-flight stop identities before the durable receipt is written', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession(), backend = new FakeNative(store), gate = deferred();
@@ -2101,6 +2180,28 @@ describe('message recovery and targeted stop', () => {
       expect(backend.interruptCalls).toBe(1);
       await until(() => backend.writes.length === 1, 'the replacement to run after the old target settled');
       expect(backend.writes).toEqual([{ sessionId: session.id, text: '/clear' }]);
+    } finally { await dispatcher.close(); store.close(); }
+  });
+
+  it('recovers a named run stop from its stored target when the driver had no active turn id', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = createSession(), run = accept(session.id, 'call', 'agent call');
+    seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: 'call-turn' });
+    const backend = Object.assign(new FakeNative(store), {
+      traits: () => ({ stopKeepsPendingInput: true }),
+      canReleaseInput: async (_session: Session, original: { id: string }) => original.id === run.id,
+    });
+    backend.currentStatus = { phase: 'attention' };
+    backend.interruptOperation = async () => { throw new Error('stop receipt lost'); };
+    const dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
+    try {
+      await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+      backend.currentStatus = { phase: 'idle' };
+      backend.events = [{ ...makeEvent(session.id, 1, 'run_cancelled', ''), nativeTurnId: 'call-turn', data: { nativeSessionId: session.cursorSessionId } }];
+      await dispatcher.interruptRun(session.id, run.id);
+      expect(backend.interruptCalls).toBe(1);
+      expect(store.getRun(run.id).state).toBe('interrupted');
     } finally { await dispatcher.close(); store.close(); }
   });
 

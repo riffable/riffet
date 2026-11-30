@@ -24,6 +24,14 @@ export interface NativeBackendProfileConfig extends NativeBackendProfile {
   config: Record<string, unknown>;
 }
 
+/** Internal options for stopping through the dispatcher. */
+export interface NativeInterruptOptions {
+  clearPrompt?: boolean;
+  expectedStop?: NativeStopRequest;
+  /** Check additional evidence from the driver's live status before it writes. */
+  checkTarget?: (status: NativeStatus, allowEnded: boolean) => void;
+}
+
 /** A backend's project config files: an `id` is the driver's own token for a file, and one it does not know fails `CONFIG_NOT_FOUND` (404). */
 export interface NativeProjectConfigs {
   list(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<ConfigFile[]>;

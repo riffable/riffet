@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentMember, AgentMention, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { Store } from '../store.js';
@@ -28,6 +28,14 @@ function harness(members: AgentMember[] = []) {
   const project = store.createProject('/tmp/agent-calls', 'Example');
   const answers = new Map<string, string>();
   const messages: Array<{ sessionId: string; text: string; commandId: string }> = [];
+  const cancel = vi.fn((_sessionId: string, runId: string) => {
+    const cancelled = store.transitionNativeRun(runId, ['queued', 'preparing'], { delivery: 'cancelled' }, { state: 'cancelled' });
+    if (!cancelled) throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running');
+  });
+  const interruptRun = vi.fn(async (sessionId: string, runId: string) => {
+    store.transitionNativeRun(runId, ['observed'], { delivery: 'cancelled', stage: 'interrupted' }, { state: 'interrupted' });
+    store.updateSession(sessionId, { state: 'idle' });
+  });
   const service = new AgentCallService({
     store,
     team: () => ({ list: () => members, find: id => members.find(item => item.id === id) }),
@@ -55,7 +63,8 @@ function harness(members: AgentMember[] = []) {
     catalog: async backendId => backendId === CODEX.backendId ? ({ ...CODEX, models: MODELS, defaultModel: 'gpt-5.5' }) : DROID,
     usage: async () => undefined,
     worktree: async () => { throw new AppError('NO_WORKTREE', 'not in this test'); },
-    cancel: (_sessionId, runId) => { store.updateRun(runId, { state: 'cancelled' }); },
+    cancel,
+    interruptRun,
     notify: () => {},
     label: backendId => backendId === 'codex' ? 'Codex' : backendId === 'droid' ? 'Droid' : backendId,
   });
@@ -66,8 +75,12 @@ function harness(members: AgentMember[] = []) {
     return store.updateSession(session.id, { state: 'idle' });
   };
   const finish = (run: Pick<Run, 'id'>, answer: string) => { answers.set(run.id, answer); store.updateRun(run.id, { state: 'completed' }); };
+  const start = (run: Run) => {
+    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed', nativeTurnId: `turn-${run.id}` }, { state: 'running' });
+    store.updateSession(run.sessionId, { state: 'running' });
+  };
   const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-  return { store, project, service, caller, finish, settle, messages };
+  return { store, project, service, caller, finish, start, settle, messages, cancel, interruptRun };
 }
 
 let open: ReturnType<typeof harness> | undefined;
@@ -156,23 +169,90 @@ describe('AgentCallService', () => {
     h.store.updateRun(own.id, { state: 'running' });
     h.store.updateSession(caller.id, { state: 'running' });
     const waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'review the diff', wait: 30 });
-    await h.settle();
+    const called = await vi.waitFor(() => {
+      const id = h.service.list(caller.id)[0]?.id;
+      expect(id).toBeDefined();
+      return h.store.listRuns(id!)[0]!;
+    });
+    h.start(called);
     h.store.updateRun(own.id, { state: 'cancelled' });
     const result = await waiting;
     expect(result.state).toBe('cancelled');
-    expect(h.store.listRuns(result.call)[0]!.state).toBe('cancelled');
+    expect(h.interruptRun).toHaveBeenCalledExactlyOnceWith(result.call, called.id);
+    expect(h.store.getRun(called.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled' } });
     h.store.updateSession(caller.id, { state: 'idle' });
     await h.settle();
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(0);
   });
 
-  it('answers agent_stop on a turn that already ended instead of dropping its answer', async () => {
+  it('cancels the queued call by run id', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+
+    await expect(h.service.agentStop(caller, { call })).resolves.toMatchObject({ state: 'cancelled' });
+    expect(h.cancel).toHaveBeenCalledExactlyOnceWith(call, run.id);
+    expect(h.interruptRun).not.toHaveBeenCalled();
+    expect(h.store.getRun(run.id)).toMatchObject({ state: 'cancelled', native: { delivery: 'cancelled' } });
+  });
+
+  it('confirms repeated stops once and avoids delivering a background result while the stop is pending', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+    h.start(run);
+    let confirm!: () => void;
+    const confirmation = new Promise<void>(resolve => { confirm = resolve; });
+    h.interruptRun.mockImplementationOnce(() => confirmation);
+
+    const stops = Promise.all([h.service.agentStop(caller, { call }), h.service.agentStop(caller, { call })]);
+    try {
+      await vi.waitFor(() => expect(h.interruptRun).toHaveBeenCalledExactlyOnceWith(call, run.id));
+      h.store.transitionNativeRun(run.id, ['observed'], { delivery: 'cancelled', stage: 'provider_cancelled' }, { state: 'interrupted' });
+      h.store.updateSession(call, { state: 'idle' });
+      await h.settle();
+      expect(h.messages).toHaveLength(0);
+    } finally { confirm(); }
+    await expect(stops).resolves.toMatchObject([{ state: 'cancelled' }, { state: 'cancelled' }]);
+    expect(h.interruptRun).toHaveBeenCalledTimes(1);
+    await h.settle();
+    expect(h.messages).toHaveLength(0);
+  });
+
+  it('keeps the background answer owed if the backend refuses to stop an active call', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+    h.start(run);
+    h.interruptRun.mockRejectedValueOnce(new AppError('NATIVE_STOP_UNCONFIRMED', 'Could not confirm the stop'));
+
+    await expect(h.service.agentStop(caller, { call })).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+    expect(h.interruptRun).toHaveBeenCalledExactlyOnceWith(call, run.id);
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(h.store.getRun(run.id).state).toBe('running');
+
+    h.finish(run, 'Looks fine.');
+    h.store.updateSession(call, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages.filter(item => item.sessionId === caller.id)).toMatchObject([
+      { commandId: `call-${run.id}`, text: expect.stringContaining('Looks fine.') },
+    ]));
+  });
+
+  it('answers agent_stop for an ended call while leaving the user’s next turn running', async () => {
     const h = open = harness();
     const caller = h.caller([{ backendId: 'codex' }]);
     const result = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review the diff', wait: 0 });
     h.store.updateSession(caller.id, { state: 'running' });
     h.finish(h.store.listRuns(result.call)[0]!, 'Looks fine.');
+    const userRun = h.store.acceptNativeRun(result.call, crypto.randomUUID(), text('my follow-up'), { mode: 'default' });
+    h.start(userRun);
     await expect(h.service.agentStop(caller, { call: result.call })).resolves.toMatchObject({ state: 'completed', answer: 'Looks fine.' });
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(h.interruptRun).not.toHaveBeenCalled();
+    expect(h.store.getRun(userRun.id).state).toBe('running');
     h.store.updateSession(caller.id, { state: 'idle' });
     await h.settle();
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(0);
@@ -237,5 +317,32 @@ describe('AgentCallService', () => {
 
     await expect(h.service.agentCall(caller, { agent: DROID.backendId, prompt: 'hello', mode: 'consult', worktree: true, wait: 0 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(h.service.agentCall(caller, { agent: DROID.backendId, prompt: 'isolated edit', mode: 'work', worktree: true, wait: 0 })).rejects.toMatchObject({ code: 'NO_WORKTREE' });
+  });
+
+  it('admits five concurrent caller-owned turns across new calls and follow-ups, including after an unconfirmed send', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    h.store.updateSession(caller.id, { state: 'running' });
+    const start = () => h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    const follow = (call: string) => h.service.agentCall(caller, { call, prompt: 'follow up', wait: 0 });
+    const previous = await start();
+    h.finish(h.store.listRuns(previous.call)[0]!, 'Done.');
+    h.store.updateSession(previous.call, { state: 'idle' });
+
+    await h.service.consultFor(caller.id, { backendId: 'codex' }, 'Check', 'Verify the work');
+    const calls = await Promise.all(Array.from({ length: 5 }, start));
+    h.store.updateSession(calls[1]!.call, { state: 'waiting' });
+    await expect(follow(previous.call)).rejects.toMatchObject({ code: 'CALL_LIMIT' });
+    const interrupted = h.store.listRuns(calls[0]!.call)[0]!;
+    h.store.transitionNativeRun(interrupted.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    h.store.updateSession(calls[0]!.call, { state: 'idle' });
+    await expect(h.service.agentStop(caller, { call: calls[0]!.call })).resolves.toMatchObject({ state: 'failed' });
+    await expect(follow(calls[0]!.call)).rejects.toMatchObject({ code: 'CALL_BUSY' });
+
+    const [resumed, extra] = await Promise.allSettled([follow(previous.call), start()]);
+    expect(resumed.status).toBe('fulfilled');
+    expect(extra).toMatchObject({ status: 'rejected', reason: { code: 'CALL_LIMIT' } });
+    expect(h.store.getRun(interrupted.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'uncertain' } });
+    expect(h.store.listRuns(calls[0]!.call)).toHaveLength(1);
   });
 });

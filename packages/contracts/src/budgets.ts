@@ -508,7 +508,7 @@ export const AGENT_CALL_BUDGET = {
   waitDefaultSeconds: 60,
   waitMaxSeconds: 300,
   /** Calls of one conversation running at once. */
-  activePerCaller: 3,
+  activePerCaller: 5,
   /** Calls and follow-ups one turn of the caller may make. */
   callsPerCallerTurn: 8,
   /** Turns one call may take before the caller has to start another. */

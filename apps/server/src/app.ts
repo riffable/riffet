@@ -688,6 +688,7 @@ export async function createApp(options: AppOptions = {}) {
     usage:(backendId,profileId,projectId)=>nativeBackends.catalog.usage(backendId,store.getProject(projectId),profileId),
     worktree:projectId=>orchestration.callWorktree(projectId),
     cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
+    interruptRun:(sessionId,runId)=>dispatch.interruptRun(sessionId,runId),
     notify:input=>{notices.add({...input,source:'agent'});},
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
     systemCommand:isSystemCommand,
