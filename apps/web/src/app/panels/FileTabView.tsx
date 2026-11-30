@@ -3,6 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import type { FilePreview } from '@contracts';
 import {
   IconArrowDownToLine,
+  IconArrowLeft,
   IconBinary,
   IconDownload,
   IconEye,
@@ -37,11 +38,13 @@ import { FileDiffView } from './FileDiffDialog';
 import { useDraftsGuard } from './fileDrafts';
 import { useFileEditing } from './useFileEditing';
 import { HexView, TailView } from './ByteViews';
+import { HtmlPagePreview } from './HtmlPagePreview';
 
 const CodeView = lazy(() => import('./CodeView').then((module) => ({ default: module.CodeView })));
 const previewFallback = <div className="flex flex-1 justify-center py-10"><Spinner /></div>;
 
 const isHtmlPath = (path: string) => /\.html?$/i.test(path);
+const MAX_PAGE_HISTORY = 20;
 
 export interface FileTabViewProps {
   project: ProjectRecord;
@@ -99,6 +102,9 @@ export function FileTabView({
   const [previewMissing, setPreviewMissing] = useState(false);
   const [previewBlocked, setPreviewBlocked] = useState(false);
   const [rendered, setRendered] = useState(!line);
+  const [siteEntry, setSiteEntry] = useState<string>();
+  const [pageHistory, setPageHistory] = useState<string[]>([]);
+  const [pageReload, setPageReload] = useState(0);
   const [viewAs, setViewAs] = useState<'hex' | 'tail'>();
   const [refreshToken, setRefreshToken] = useState(0);
   const [imageLoadError, setImageLoadError] = useState(false);
@@ -138,6 +144,8 @@ export function FileTabView({
     setImageLoadError(false);
     setViewAs(undefined);
     setRendered(!line);
+    setSiteEntry(undefined);
+    setPageHistory([]);
     if (line) setJump({ path, line, column, token: request });
     else setJump(undefined);
     void (async () => {
@@ -168,8 +176,44 @@ export function FileTabView({
 
   const renderable = Boolean(preview?.render || (preview && isHtmlPath(preview.path)));
   const showingRendered = renderable && rendered && !preview?.image && !edit.editing;
+  const showingHtml = showingRendered && Boolean(preview && isHtmlPath(preview.path));
   const fileName = previewPath.split('/').at(-1) ?? previewPath;
   const reference = onReference ?? (() => {});
+
+  const followPage = async (page: string) => {
+    const current = preview?.path ?? path;
+    const site = siteEntry ?? current;
+    setSiteEntry(site);
+    setPageHistory((previous) => (
+      previous.at(-1) === page
+        ? previous.slice(0, -1)
+        : current !== page
+          ? [...previous, current].slice(-MAX_PAGE_HISTORY)
+          : previous
+    ));
+    const request = ++previewRequest.current;
+    try {
+      const result = await api.preview(project.id, page);
+      if (request === previewRequest.current) setPreview(result);
+    } catch {
+      // The frame already shows the navigated page; keep the last loaded metadata.
+    }
+  };
+
+  const goBackPage = async () => {
+    const previous = pageHistory.at(-1);
+    if (!previous) return;
+    const request = ++previewRequest.current;
+    try {
+      const result = await api.preview(project.id, previous);
+      if (request === previewRequest.current) {
+        setPageHistory((stack) => stack.slice(0, -1));
+        setPreview(result);
+      }
+    } catch (error) {
+      if (request === previewRequest.current) onError(errorMessage(error, t`无法打开文件`));
+    }
+  };
 
   const sendComment = () => {
     const text = commentText.trim();
@@ -228,9 +272,16 @@ export function FileTabView({
     );
   })() : showingRendered ? (
     isHtmlPath(preview.path) ? (
-      <EmptyState title={t`HTML 预览`} description={t`工作区标签暂不支持交互式 HTML 页面，请在文件面板或新标签页打开。`}>
-        <Button variant="primary" onClick={() => openProjectFile(project.id, preview.path)}><IconExternalLink /><Trans>在新标签页打开</Trans></Button>
-      </EmptyState>
+      <HtmlPagePreview
+        key={siteEntry ?? preview.path}
+        projectId={project.id}
+        site={siteEntry ?? preview.path}
+        path={preview.path}
+        version={preview.hash}
+        reload={pageReload}
+        title={fileName || t`HTML 预览`}
+        onNavigate={(page) => void followPage(page)}
+      />
     ) : (
       <ContentPreview
         key={`${preview.path}:${preview.hash ?? ''}`}
@@ -302,10 +353,17 @@ export function FileTabView({
             { value: 'diff', label: t`Diff` },
           ]}
         />
-        {parentDir && (
+        {view === 'code' && pageHistory.length > 0 && !edit.editing && (
+          <Tip label={t`返回`}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={() => void goBackPage()}>
+              <IconArrowLeft />
+            </Button>
+          </Tip>
+        )}
+        {(previewPath !== path || parentDir) && (
           <Tip label={previewPath}>
             <span className="hidden min-w-0 max-w-48 truncate font-mono text-2xs text-fg-4 sm:inline [direction:rtl]">
-              <bdi>{parentDir}/</bdi>
+              <bdi>{previewPath !== path ? previewPath : `${parentDir}/`}</bdi>
             </span>
           </Tip>
         )}
@@ -335,6 +393,30 @@ export function FileTabView({
                     <IconPencilLine />
                   </Button>
                 </Tip>
+              )}
+              {showingHtml && preview && (
+                <>
+                  <Tip label={t`刷新`}>
+                    <Button
+                      size="icon-xs"
+                      variant="quiet"
+                      aria-label={t`刷新`}
+                      onClick={() => setPageReload((value) => value + 1)}
+                    >
+                      <IconRefreshCw />
+                    </Button>
+                  </Tip>
+                  <Tip label={t`在新标签页打开`}>
+                    <Button
+                      size="icon-xs"
+                      variant="quiet"
+                      aria-label={t`在新标签页打开`}
+                      onClick={() => openProjectFile(project.id, preview.path)}
+                    >
+                      <IconExternalLink />
+                    </Button>
+                  </Tip>
+                </>
               )}
               {renderable && preview && !preview.image && !preview.binary && !edit.editing && (
                 <Tip label={rendered ? t`显示源码` : t({ message: '渲染预览', context: 'panels-render-preview-toggle' })}>

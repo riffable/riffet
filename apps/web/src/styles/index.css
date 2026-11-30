@@ -1657,6 +1657,9 @@ html.dark {
     user-select: none;
     -webkit-user-select: none;
   }
+  html[data-resizing] iframe {
+    pointer-events: none;
+  }
   html[data-resizing='x'] * {
     cursor: col-resize !important;
   }
