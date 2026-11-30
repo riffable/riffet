@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream';
 import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
-import { expandHomePath, projectRoot, isSecretPath, isWithin, resolveReadablePath, resolveScopedPath, toProjectRelative, type ProjectRef } from './scope.js';
+import { expandHomePath, projectRoot, isSecretPath, isWithin, memberProjectRoot, resolveReadablePath, resolveScopedPath, toProjectRelative, type ProjectRef } from './scope.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
@@ -628,7 +628,7 @@ export class WorkspaceService {
     const file = await this.rawFile(project, target, options);
     const real = await realpath(file.path);
     if (!isWithin(await realpath(root), real)) throw missing();
-    if (await isSecretPath(real, [this.stateDir], true, [], this.stateDir)) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+    if (await isSecretPath(real, [this.stateDir], true, [], this.stateDir, [], await memberProjectRoot(await projectRoot(project), [this.stateDir]))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
     return { ...file, ...siteFileType(file.name, file) };
   }
 

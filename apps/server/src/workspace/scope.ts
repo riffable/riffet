@@ -126,8 +126,30 @@ async function readableArtifactRoot(artifactStateDir: string | undefined, real: 
   return undefined;
 }
 
-/** [byName] also refuses any `.env` or key file by its name; a project's own copies are left readable. */
-export async function isSecretPath(real: string, deniedRoots: readonly string[] = [], byName = true, harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = []): Promise<boolean> {
+/**
+ * A team member's own directory when `root` is one: `<stateDir>/team/<memberId>/`, or `<stateDir>/assistant/` for the
+ * default member (`assistant/team.ts#memberDir`), where `<stateDir>` is one of [deniedRoots]. It is a personal or global
+ * member's project and holds the member's notes and outputs, not credentials, so reads inside it are judged like any
+ * project's. The directories around it keep the state-directory policy.
+ */
+export async function memberProjectRoot(root: string, deniedRoots: readonly string[]): Promise<string | undefined> {
+  const real = await realpath(root).catch(() => undefined);
+  if (!real) return undefined;
+  const member = path.basename(path.dirname(real)) === 'team' && SESSION_ARTIFACT_SEGMENT.test(path.basename(real));
+  if (!member && path.basename(real) !== 'assistant') return undefined;
+  const container = member ? path.dirname(path.dirname(real)) : path.dirname(real);
+  // Only the active state directory, named by the caller: another instance's members are not this one's projects.
+  for (const candidate of deniedRoots) {
+    if (await realpath(candidate).catch(() => path.resolve(candidate)) === container) return real;
+  }
+  return undefined;
+}
+
+/**
+ * [byName] also refuses any `.env` or key file by its name; a project's own copies are left readable.
+ * [memberRoot] (from `memberProjectRoot`) lifts the denial of the state directories around it for paths inside it.
+ */
+export async function isSecretPath(real: string, deniedRoots: readonly string[] = [], byName = true, harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = [], memberRoot?: string): Promise<boolean> {
   if (byName && SECRET_NAME.test(path.basename(real))) return true;
   const home = homedir();
   // Only real objects in configured stores qualify. Native path components avoid treating a
@@ -151,6 +173,7 @@ export async function isSecretPath(real: string, deniedRoots: readonly string[] 
   for (const candidate of [...deniedRoots, ...SECRET_HOME_DIRECTORIES.map(item => path.join(home, item))]) {
     const resolved = await realpath(candidate).catch(() => candidate);
     if (!isWithin(resolved, real)) continue;
+    if (memberRoot && isWithin(memberRoot, real) && isWithin(resolved, memberRoot) && resolved !== memberRoot) continue;
     if ((harnessImage || generatedImage) && !deniedRoots.includes(candidate) && configContainers.has(candidate)) continue;
     if (artifact?.kind === 'state' && (resolved === artifact.root || (stateContainers.has(candidate) && isWithin(resolved, artifact.root)))) continue;
     if (artifact?.kind === 'trae' && !deniedRoots.includes(candidate) && resolved === artifact.root) continue;
@@ -193,7 +216,7 @@ export async function resolveReadablePath(root: string, input: string, allowOuts
   const target = await resolveScopedPath(root, expanded);
   // A project rooted at the home directory (or above the state directory) holds the same stores.
   const real = await realpath(target).catch(() => target);
-  if (await isSecretPath(real, deniedRoots, false, harnessImageHomes, artifactStateDir, generatedImageHomes)) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+  if (await isSecretPath(real, deniedRoots, false, harnessImageHomes, artifactStateDir, generatedImageHomes, await memberProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
   // Trusted-store reads must use the canonical path whose credential policy was checked.
   if (harnessImageHomes.length || generatedImageHomes.length || (artifactStateDir && await readableArtifactRoot(artifactStateDir, real, homedir()))) return real;
   return target;

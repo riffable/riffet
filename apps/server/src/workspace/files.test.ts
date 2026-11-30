@@ -190,4 +190,41 @@ describe('Agent session artifact reads', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('reads a team member project inside stateDir like any project, without opening the state around it', async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'riffet-member-project-')));
+    testHome.value = root;
+    try {
+      const stateDir = path.join(root, '.local', 'share', 'riffet');
+      const member = path.join(stateDir, 'team', '2faa6e12-1b2a-4f5e-9bb4-396ef3f56337');
+      const other = path.join(stateDir, 'team', 'df6d76d9-e25c-47f9-b833-40e13eb62b46');
+      const token = path.join(stateDir, 'access-token');
+      await Promise.all([mkdir(path.join(member, 'files'), { recursive: true }), mkdir(other, { recursive: true })]);
+      await Promise.all([
+        writeFile(path.join(member, 'files', 'report.md'), '# Report\n'),
+        writeFile(path.join(other, 'AGENTS.md'), '# Other\n'),
+        writeFile(token, 'secret'),
+      ]);
+      await symlink(token, path.join(member, 'files', 'token.md'));
+      const workspace = new WorkspaceService({ stateDir });
+
+      await expect(workspace.preview(member, 'files/report.md')).resolves.toMatchObject({ content: '# Report\n' });
+      await expect(workspace.preview(member, path.join(member, 'files', 'report.md'))).resolves.toMatchObject({ content: '# Report\n' });
+      // A link out of the member directory, another member's directory and the state itself stay denied.
+      await expect(workspace.preview(member, 'files/token.md')).rejects.toMatchObject({ code: 'PATH_OUTSIDE_PROJECT' });
+      await expect(workspace.preview(member, path.join(other, 'AGENTS.md'), { allowOutside: true })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      await expect(workspace.preview(member, token, { allowOutside: true })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      await expect(workspace.preview(other, path.join(member, 'files', 'report.md'), { allowOutside: true })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      // The default member's directory is `<stateDir>/assistant`.
+      const assistant = path.join(stateDir, 'assistant');
+      await mkdir(path.join(assistant, 'files'), { recursive: true });
+      await writeFile(path.join(assistant, 'files', 'note.md'), '# Note\n');
+      await expect(workspace.preview(assistant, 'files/note.md')).resolves.toMatchObject({ content: '# Note\n' });
+      // A directory named like a member directory elsewhere gets nothing.
+      await expect(workspace.preview(stateDir, 'team/2faa6e12-1b2a-4f5e-9bb4-396ef3f56337/files/report.md')).rejects.toMatchObject({ code: 'PATH_DENIED' });
+    } finally {
+      testHome.value = undefined;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
