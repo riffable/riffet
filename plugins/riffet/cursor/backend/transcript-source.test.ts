@@ -834,4 +834,31 @@ describe('Cursor transcript source', () => {
       nativeAliases: expect.arrayContaining([expect.stringMatching(/^4:.*:1$/), expect.stringMatching(/^steer:4:.*:1$/)]),
     });
   });
+
+  it('settles a local ! shell command turn as completed once its tool result lands', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cursor-local-shell-'));
+    dirs.push(dir);
+    const localShell: ChatMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: 'Run the following command: open docs/design/workspace-pane-demos.html\n' }] },
+      call('sh-local', 'Shell', { command: 'open docs/design/workspace-pane-demos.html\n' }),
+      result('sh-local', 'Shell', 'Exit code: 0\n\nCommand completed.'),
+    ];
+    const messages = [...SYSTEM, ask('build demos', 'req-1'), say('Done.'), ...localShell];
+    const root = writeChat(dir, 'chat-1', { messages });
+
+    // Live CLI: ends the local shell turn via settled idle observation (turnId undefined, expectedRoot set).
+    const live = openLanes();
+    const liveSource = new CursorTranscriptSource({ chatsDir: () => dir, chatId: () => 'chat-1', sessionId: 's', tailState: () => 'live' });
+    await catchUp(liveSource, live.writer);
+    expect(turnEnds(live.lanes)).toEqual([['req-1', 'completed']]);
+    expect(await liveSource.endTurn(live.writer, { status: 'completed', at: '2026-11-30T04:49:05.000Z', expectedRoot: root })).toBe(true);
+    expect(turnEnds(live.lanes)).toEqual([['req-1', 'completed'], [expect.stringMatching(/^turn:4:/), 'completed']]);
+    checkSession(live.lanes);
+
+    // Offline history: settles the local shell turn as completed automatically without a trailing assistant reply.
+    const offline = openLanes();
+    await catchUp(new CursorTranscriptSource({ chatsDir: () => dir, chatId: () => 'chat-1', sessionId: 's' }), offline.writer);
+    expect(turnEnds(offline.lanes)).toEqual([['req-1', 'completed'], [expect.stringMatching(/^turn:4:/), 'completed']]);
+    checkSession(offline.lanes);
+  });
 });

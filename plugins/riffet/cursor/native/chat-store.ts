@@ -791,6 +791,25 @@ export function userQuery(message: ChatMessage): { text: string; at?: string } |
   return plain ? { text: plain } : undefined;
 }
 
+/**
+ * A local `!` shell command executed directly by Cursor CLI without calling the model.
+ * Cursor stores three synthetic messages with no `requestId`:
+ *   1. `role: "user"` with `"Run the following command: <cmd>\n"`
+ *   2. `role: "assistant"` with a single `Shell` `tool-call`
+ *   3. `role: "tool"` with the matching `Shell` `tool-result`
+ * No assistant reply follows, so the matching `tool-result` finishes the turn (`awaitingReply = false`).
+ */
+export function localShellCommand(message: ChatMessage): string | undefined {
+  if (message.role !== 'user' || str(message.providerOptions?.cursor?.requestId)) return undefined;
+  const parts = typeof message.content === 'string'
+    ? [{ type: 'text' as const, text: message.content }]
+    : message.content;
+  if (parts.length !== 1 || parts[0]?.type !== 'text' || typeof parts[0].text !== 'string') return undefined;
+  const match = /^Run the following command: ([\s\S]+)$/.exec(parts[0].text);
+  const command = match?.[1]?.replace(/\r?\n$/, '');
+  return command?.trim() ? command : undefined;
+}
+
 interface ToolIdentity { name: string; input: Record<string, unknown>; }
 
 /** Cursor names a plugin's MCP server `plugin-<plugin>-<server>`; Riffet's own reads as the server it is elsewhere. */
@@ -1207,6 +1226,7 @@ export interface TranscriptMapperState {
   nativeTurnId?: string;
   turnAt: string;
   awaitingReply: boolean;
+  localShell?: string;
   calls: Array<[string, PendingCall]>;
   todos: Todo[];
 }
@@ -1222,6 +1242,8 @@ export class TranscriptMapper {
   private turn: string | undefined;
   private nativeTurnId: string | undefined;
   private turnAt = '';
+  /** Tracks a local `!` shell command from its synthetic prompt (`'pending'`) through its `Shell` call id until its result settles the turn. */
+  private localShell: string | undefined;
   /** `runId` is the turn the call was issued in; its result keeps it so the pair merges into one card. */
   private readonly calls = new Map<string, PendingCall>();
   private readonly todos = new Map<string, Todo>();
@@ -1232,7 +1254,9 @@ export class TranscriptMapper {
   state(): TranscriptMapperState {
     return {
       ...(this.turn !== undefined ? { turn: this.turn } : {}), ...(this.nativeTurnId !== undefined ? { nativeTurnId: this.nativeTurnId } : {}),
-      turnAt: this.turnAt, awaitingReply: this.awaitingReply, calls: [...this.calls], todos: [...this.todos.values()].map(todo => ({ ...todo })),
+      turnAt: this.turnAt, awaitingReply: this.awaitingReply,
+      ...(this.localShell !== undefined ? { localShell: this.localShell } : {}),
+      calls: [...this.calls], todos: [...this.todos.values()].map(todo => ({ ...todo })),
     };
   }
 
@@ -1242,6 +1266,7 @@ export class TranscriptMapper {
     mapper.nativeTurnId = state.nativeTurnId;
     mapper.turnAt = state.turnAt;
     mapper.awaitingReply = state.awaitingReply;
+    mapper.localShell = state.localShell;
     for (const [id, call] of state.calls) mapper.calls.set(id, call);
     for (const todo of state.todos) mapper.todos.set(todo.id, { ...todo });
     return mapper;
@@ -1254,7 +1279,7 @@ export class TranscriptMapper {
   /**
    * Whether the last message mapped leaves the model owing another step: a prompt of any kind
    * (including the ones the CLI injects itself), a tool result, or a step that called a tool.
-   * A turn ends on an assistant message that calls nothing.
+   * A turn ends on an assistant message that calls nothing, or on the result of a local `!` shell command.
    */
   awaitingReply = false;
 
@@ -1270,6 +1295,7 @@ export class TranscriptMapper {
     copy.turn = this.turn;
     copy.nativeTurnId = this.nativeTurnId;
     copy.turnAt = this.turnAt;
+    copy.localShell = this.localShell;
     for (const [id, call] of this.calls) copy.calls.set(id, call);
     for (const [id, todo] of this.todos) copy.todos.set(id, { ...todo });
     copy.awaitingReply = this.awaitingReply;
@@ -1281,6 +1307,7 @@ export class TranscriptMapper {
     if (message.role === 'system') return [];
     if (message.role !== 'assistant') this.awaitingReply = true;
     if (message.role === 'user') {
+      this.localShell = undefined;
       const notification = taskNotification(message);
       if (notification) {
         const events: TranscriptEvent[] = [];
@@ -1315,6 +1342,14 @@ export class TranscriptMapper {
         });
         return events;
       }
+      const shell = localShellCommand(message);
+      if (shell) {
+        this.turn = `turn:${id}`;
+        this.nativeTurnId = undefined;
+        this.turnAt = record.seenAt ?? '';
+        this.localShell = 'pending';
+        return [{ type: 'user_message_chunk', runId: this.turn, createdAt: this.turnAt, data: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: `!${shell}` } } }];
+      }
       const query = userQuery(message);
       if (!query) return [];
       const requestId = str(message.providerOptions?.cursor?.requestId);
@@ -1336,7 +1371,18 @@ export class TranscriptMapper {
     // backlog and for every older-history window — which breaks the guarantee above that feeding
     // messages one at a time produces exactly what a full rebuild does.
     const narrates = parts.some(part => part.type === 'reasoning' && reasoningChannel(part.signature) === 'narration');
-    if (message.role === 'assistant') this.awaitingReply = parts.some(part => part.type === 'tool-call');
+    if (message.role === 'assistant') {
+      const single = this.localShell === 'pending' && parts.length === 1 ? parts[0] : undefined;
+      this.localShell = single?.type === 'tool-call' && typeof single.toolCallId === 'string' && typeof single.toolName === 'string'
+        && unwrap(single.toolName, single.args).name === 'Shell'
+        ? single.toolCallId
+        : undefined;
+      this.awaitingReply = parts.some(part => part.type === 'tool-call');
+    } else {
+      const single = this.localShell && this.localShell !== 'pending' && parts.length === 1 ? parts[0] : undefined;
+      if (single?.type === 'tool-result' && single.toolCallId === this.localShell) this.awaitingReply = false;
+      this.localShell = undefined;
+    }
     const events: TranscriptEvent[] = [];
     for (const part of parts) {
       if (part.type === 'text' && typeof part.text === 'string' && message.role === 'assistant') {

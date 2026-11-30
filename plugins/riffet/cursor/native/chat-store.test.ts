@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ChatReader, cursorSteerContext, decodeRoot, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage } from './chat-store.js';
+import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage } from './chat-store.js';
 import { parseScreen, turnControls } from './screen.js';
 import { readCompleteTranscript, Transcript } from './transcript.js';
 
@@ -453,6 +453,50 @@ describe('transcript mapping', () => {
     // Prompts the CLI writes for itself map to nothing visible, yet still start a step.
     mapper.map({ id: 'summary', message: { role: 'user', content: '\n\n<summary>\nEarlier work.\n</summary>' } });
     expect(mapper.awaitingReply).toBe(true);
+  });
+
+  it('completes a local ! shell command on its matching tool result and clears the previous request id', () => {
+    const prompt: ChatMessage = { role: 'user', content: [{ type: 'text', text: 'Run the following command: open docs/design/workspace-pane-demos.html\n' }] };
+    expect(localShellCommand(prompt)).toBe('open docs/design/workspace-pane-demos.html');
+    expect(localShellCommand({ role: 'user', content: [{ type: 'text', text: "Run the following command: rg '<user_query>' src\n" }] })).toBe("rg '<user_query>' src");
+    expect(localShellCommand({ role: 'user', content: '<user_query>\nRun the following command: ls\n</user_query>' })).toBeUndefined();
+    expect(localShellCommand({ role: 'user', content: [{ type: 'text', text: 'Run the following command: ls\n' }], providerOptions: { cursor: { requestId: 'req-real' } } })).toBeUndefined();
+
+    const mapper = new TranscriptMapper();
+    mapper.map({ id: '1:a', message: { role: 'user', content: '<user_query>\nhi\n</user_query>', providerOptions: { cursor: { requestId: 'req-1' } } } });
+    mapper.map({ id: '2:b', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } });
+    expect(mapper.turnId).toBe('req-1');
+    expect(mapper.awaitingReply).toBe(false);
+
+    const userEvents = mapper.map({ id: '3:c', message: prompt });
+    expect(userEvents).toMatchObject([{ type: 'user_message_chunk', runId: 'turn:3:c', data: { content: { text: '!open docs/design/workspace-pane-demos.html' } } }]);
+    expect(userEvents[0]?.nativeTurnId).toBeUndefined();
+    expect(mapper.turnId).toBeUndefined();
+    expect(mapper.awaitingReply).toBe(true);
+
+    // Restore and fork preserve localShell across incremental commits and draft previews.
+    const resumed = TranscriptMapper.restore(mapper.state());
+    resumed.map({ id: '4:d', message: { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'sh-1', toolName: 'Shell', args: { command: 'open docs/design/workspace-pane-demos.html\n' } }] } });
+    expect(resumed.awaitingReply).toBe(true);
+
+    // A mismatched tool-result id does not clear awaitingReply, while a forked copy keeps the expected id.
+    const mismatched = resumed.fork();
+    mismatched.map({ id: '5:bad', message: { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'other', toolName: 'Shell', result: 'ok' }] } });
+    expect(mismatched.awaitingReply).toBe(true);
+
+    const resumed2 = TranscriptMapper.restore(resumed.state());
+    const resultEvents = resumed2.map({ id: '5:e', message: { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'sh-1', toolName: 'Shell', result: 'Exit code: 0\n' }] } });
+    expect(resultEvents[0]?.nativeTurnId).toBeUndefined();
+    expect(resultEvents[0]?.runId).toBe('turn:3:c');
+    expect(resumed2.turnId).toBeUndefined();
+    expect(resumed2.awaitingReply).toBe(false);
+
+    // A non-Shell tool call after a synthetic prompt resets localShell and stays awaitingReply.
+    const nonShell = new TranscriptMapper();
+    nonShell.map({ id: '6:f', message: prompt });
+    nonShell.map({ id: '7:g', message: { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'r-1', toolName: 'Read', args: { path: 'a.ts' } }] } });
+    nonShell.map({ id: '8:h', message: { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'r-1', toolName: 'Read', result: 'ok' }] } });
+    expect(nonShell.awaitingReply).toBe(true);
   });
 
   it('marks Task calls as subagents and keeps the child agent id', () => {
