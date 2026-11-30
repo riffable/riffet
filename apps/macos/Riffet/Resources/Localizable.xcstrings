@@ -25126,16 +25126,6 @@
         }
       }
     },
-    "筛选列表 (/)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filter list (/)"
-          }
-        }
-      }
-    },
     "筛选列表": {
       "localizations": {
         "en": {
@@ -25169,9 +25159,21 @@
     "%lld 个会话等待处理": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld conversations waiting"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld conversation waiting"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld conversations waiting"
+                }
+              }
+            }
           }
         }
       }
@@ -25179,9 +25181,21 @@
     "%lld 个会话运行中": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld conversations running"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld conversation running"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld conversations running"
+                }
+              }
+            }
           }
         }
       }
@@ -25189,9 +25203,21 @@
     "%lld 个未读会话": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld unread conversations"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld unread conversation"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld unread conversations"
+                }
+              }
+            }
           }
         }
       }

@@ -212,6 +212,7 @@ struct WorkbenchView: View {
         .onChange(of: workbench.sidebar.searchRequested, initial: true) { _, requested in
             guard let requested else { return }
             workbench.sidebar.searchRequested = nil
+            importRequest = nil
             switch requested {
             case .titles:
                 workbench.sidebar.searchMode = .title

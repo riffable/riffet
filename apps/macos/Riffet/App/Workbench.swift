@@ -207,7 +207,13 @@ final class Workbench {
     @ObservationIgnored private var activation: NSObjectProtocol?
 
     /// The new-conversation page is showing instead of a transcript.
-    var showingHome = true
+    var showingHome = true {
+        didSet {
+            if showingHome != oldValue, sidebar.unreadOnly || sidebar.activeOnly {
+                sidebar.schedule()
+            }
+        }
+    }
     /// A one-level page (statistics, tasks, extensions) covers both the home page and a transcript.
     var page: WorkbenchPage? {
         didSet {
@@ -220,6 +226,7 @@ final class Workbench {
             }
             navigationIntent += 1
             if page != nil { exitInspectorMaximized() }
+            if sidebar.unreadOnly || sidebar.activeOnly { sidebar.schedule() }
         }
     }
     /// The statistics page, kept as a flag for the callers that only know that page.
@@ -265,7 +272,13 @@ final class Workbench {
     /// Shown above the composer while its conversation is open, until dismissed.
     var notice: SessionNotice?
     /// The attempt group comparison page, when it covers the detail column.
-    var attemptGroupSelection: AttemptGroupSelection?
+    var attemptGroupSelection: AttemptGroupSelection? {
+        didSet {
+            if attemptGroupSelection != oldValue, sidebar.unreadOnly || sidebar.activeOnly {
+                sidebar.schedule()
+            }
+        }
+    }
 
     /// Files the next message cites, shared by the home and conversation composers like the web's.
     private(set) var references: [PromptContextReference] = [] {
@@ -415,6 +428,7 @@ final class Workbench {
         }
         if switched {
             loadReferences(sessionId: session?.id, projectId: session?.projectId)
+            if sidebar.unreadOnly || sidebar.activeOnly { sidebar.schedule() }
             // The transcript and the presenter's output are separate flows that arrive behind the
             // snapshot; take what the store holds now and drop the previous conversation's lists.
             applyTimeline(store.timeline.value)
@@ -1545,9 +1559,14 @@ final class Workbench {
     }
 
     func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil) async -> String? {
+        guard let api = host.api else { return String(localized: "尚未连接服务器") }
         do {
-            _ = try await host.api?.updateProject(id: project.id, name: name, tags: tags, archived: archived.map { KotlinBoolean(bool: $0) }, pinned: pinned.map { KotlinBoolean(bool: $0) })
-            listStore.refresh()
+            if name == nil, tags == nil, archived == nil, let pinned {
+                _ = try await listStore.setProjectPinned(id: project.id, pinned: pinned)
+            } else {
+                _ = try await api.updateProject(id: project.id, name: name, tags: tags, archived: archived.map { KotlinBoolean(bool: $0) }, pinned: pinned.map { KotlinBoolean(bool: $0) })
+                listStore.refresh()
+            }
             return nil
         } catch {
             return error.riffetMessage

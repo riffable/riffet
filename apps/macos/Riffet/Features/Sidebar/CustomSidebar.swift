@@ -387,8 +387,9 @@ struct CustomSidebar: View {
         let hidden = Set(collapsed.split(separator: ",").map(String.init))
         var lines: [SidebarLine] = []
         for group in workbench.sidebar.groups {
-            let open = group.forceOpen || !hidden.contains(group.project.id)
-            lines.append(.project(group, open: open, summary: projectSummary(for: group)))
+            let open = workbench.sidebar.isExpanded(group, collapsedIds: hidden)
+            let summary = open ? ProjectRowSummary() : projectSummary(for: group)
+            lines.append(.project(group, open: open, summary: summary))
             guard open else { continue }
             let slice = workbench.sidebar.slice(for: group)
             lines += slice.sessions.map { .session($0, showProject: false) }
@@ -406,7 +407,7 @@ struct CustomSidebar: View {
                 Image(icon: "magnifyingglass")
             }
             .buttonStyle(IconButtonStyle(size: 24, active: inlineFilterVisible))
-            .help("筛选列表 (/)")
+            .help("筛选列表")
             .accessibilityLabel("筛选列表")
             filterButton
             if tree {
@@ -451,7 +452,15 @@ struct CustomSidebar: View {
         case let .project(group, open, summary):
             CustomProjectRow(
                 workbench: workbench, project: group.project, favorites: favorites, expanded: open, summary: summary, style: style,
-                toggle: { collapsed = toggleCollapsed(raw: collapsed, id: group.project.id) }
+                toggle: {
+                    if group.forceOpen {
+                        if !workbench.sidebar.filterCollapsed.insert(group.project.id).inserted {
+                            workbench.sidebar.filterCollapsed.remove(group.project.id)
+                        }
+                    } else {
+                        collapsed = toggleCollapsed(raw: collapsed, id: group.project.id)
+                    }
+                }
             )
             .padding(.top, style.layout.sidebarGap)
         case let .expand(group, hidden):
@@ -473,9 +482,19 @@ struct CustomSidebar: View {
 
     // MARK: Rows
 
+    private func originProject(for project: Project?) -> Project? {
+        var current = project
+        var visited: Set<String> = []
+        while let proj = current, let originId = proj.worktree?.originProjectId, visited.insert(proj.id).inserted {
+            guard let origin = workbench.project(originId) else { break }
+            current = origin
+        }
+        return current
+    }
+
     private func sessionRow(_ session: Session, showProject: Bool, style: StyleSpec) -> some View {
         let project = workbench.project(session.projectId)
-        let displayProject = project?.worktree.flatMap { workbench.project($0.originProjectId) } ?? project
+        let displayProject = originProject(for: project)
         let projectName: String? = showProject
             ? displayProject.map { $0.isTaskWorkspace ? String(localized: "未关联项目") : $0.name }
             : nil

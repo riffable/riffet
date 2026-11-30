@@ -115,6 +115,7 @@ import riffet.shared.AppPreferences
 import riffet.shared.PreferenceKeys
 import riffet.shared.isQuickChat
 import riffet.theme.RiffetColors
+import riffet.ui.app.LocalRiffetSnackbar
 import riffet.ui.app.LocalTabChrome
 import riffet.ui.app.PageBackHandler
 import riffet.ui.app.PageBarAction
@@ -220,6 +221,7 @@ fun SessionList(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val scheme = MaterialTheme.colorScheme
+    val snackbar = LocalRiffetSnackbar.current
 
     var query by rememberSaveable { mutableStateOf("") }
     var searchFocused by remember { mutableStateOf(false) }
@@ -430,7 +432,7 @@ fun SessionList(
                                 } catch (cancellation: CancellationException) {
                                     throw cancellation
                                 } catch (failure: Throwable) {
-                                    store.reportListError(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
+                                    snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
                                 }
                             }
                         }) else null,
@@ -980,7 +982,7 @@ private fun ProjectHeader(
     }
 }
 
-/** Collapsed project's most urgent status indicator: waiting > running > unread. */
+/** Collapsed project's most urgent status indicator: running > unread. */
 @Composable
 private fun CollapsedProjectStatus(summary: ProjectGroupSummary, modifier: Modifier = Modifier) {
     val metrics = LocalInterfaceStyle.current.metrics
@@ -988,21 +990,6 @@ private fun CollapsedProjectStatus(summary: ProjectGroupSummary, modifier: Modif
     val typography = LocalRiffetTypography.current
     val countStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
     when {
-        summary.waitingCount > 0 -> {
-            val label = stringResource(Res.string.session_band_waiting)
-            Row(
-                modifier = modifier
-                    .padding(horizontal = metrics.controlInset / 2)
-                    .semantics(mergeDescendants = true) {},
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(Modifier.size(6.dp).background(colors.warning, CircleShape).semantics { contentDescription = label })
-                if (summary.waitingCount > 1) {
-                    Text(text = summary.waitingCount.toString(), style = countStyle, color = colors.warning, maxLines = 1)
-                }
-            }
-        }
         summary.runningCount > 0 -> {
             val label = stringResource(Res.string.session_state_running)
             Row(

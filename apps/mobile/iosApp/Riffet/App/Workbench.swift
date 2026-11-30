@@ -279,6 +279,10 @@ final class Workbench {
         removal = SessionRemoval(serial: (removal?.serial ?? 0) + 1, ids: gone)
     }
     func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil) async throws {
+        if name == nil && tags == nil && archived == nil, let pinned {
+            _ = try await store.setProjectPinned(id: project.id, pinned: pinned)
+            return
+        }
         guard let api = api else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
         _ = try await api.updateProject(
             id: project.id,

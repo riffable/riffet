@@ -50,8 +50,17 @@ final class WorkbenchSidebar {
     }
     /// Inline sidebar filter bar state, kept separate from the ⌘K palette's `query`.
     var inlineFilterOpen = false
+    /// Projects the reader collapsed despite `forceOpen` during the current inline filter query.
+    var filterCollapsed: Set<String> = []
     var inlineQuery = "" {
-        didSet { if inlineQuery != oldValue { rebuild() } }
+        didSet {
+            if inlineQuery != oldValue {
+                if inlineQuery.trimmingCharacters(in: .whitespacesAndNewlines) != oldValue.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    filterCollapsed.removeAll()
+                }
+                rebuild()
+            }
+        }
     }
     var inlineNeedle: String { inlineQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
     var hasActiveFilters: Bool { activeOnly || unreadOnly || showArchived || !tag.isEmpty }
@@ -137,7 +146,7 @@ final class WorkbenchSidebar {
         let statuses = Dictionary((list.workItems ?? []).map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
         if statuses != taskStatuses { taskStatuses = statuses }
         // Quick chats have their own page and are in no sidebar list.
-        let open = workbench?.selected?.id
+        let open = workbench.flatMap { !$0.showingHome && $0.page == nil && $0.attemptGroupSelection == nil ? $0.selected?.id : nil }
         let sessions = list.sessions.filter {
             $0.backendId != .chat
                 && (tag.isEmpty || $0.tags.contains(tag))
@@ -220,23 +229,28 @@ final class WorkbenchSidebar {
 
     static let collapsedProjectsKey = "riffet.collapsed-projects"
 
+    /// Whether [group] shows its conversations: filter-forced groups track temporary folds separately
+    /// from the persisted collapsed set.
+    func isExpanded(_ group: ProjectGroup, collapsedIds: Set<String>) -> Bool {
+        group.forceOpen ? !filterCollapsed.contains(group.project.id) : !collapsedIds.contains(group.project.id)
+    }
+
     /// The conversations the sidebar shows, top to bottom: folded projects and the hidden tail of
     /// long ones left out.
     var visibleOrder: [Session] {
         if layout == "TIME" { return buckets.flatMap(\.sessions) }
-        let collapsed = (UserDefaults.standard.string(forKey: Self.collapsedProjectsKey) ?? "").split(separator: ",")
+        let collapsedSet = Set((UserDefaults.standard.string(forKey: Self.collapsedProjectsKey) ?? "").split(separator: ",").map(String.init))
         return groups.flatMap { group in
-            group.forceOpen || !collapsed.contains(Substring(group.project.id)) ? slice(for: group).sessions : []
+            isExpanded(group, collapsedIds: collapsedSet) ? slice(for: group).sessions : []
         }
     }
 
-    /// The project with the most recent activity: the first group of the sidebar's own ordering.
+    /// The project with the most recent activity: the first group of the unfiltered project ordering.
     var recentProjectId: String? {
         guard let list else { return nil }
         let projects = list.projects.filter { !$0.isBuiltInQuickChat && !$0.isAssistant }
-        return (layout == "TIME"
-            ? visibleGroups(projects: projects, sessions: list.sessions, query: "", showArchived: false)
-            : groups).first?.project.id ?? workbench?.projects.first?.id
+        return visibleGroups(projects: projects, sessions: list.sessions, query: "", showArchived: false).first?.project.id
+            ?? workbench?.projects.first?.id
     }
 
     // MARK: Message search
