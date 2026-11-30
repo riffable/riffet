@@ -18,11 +18,17 @@ export function isActiveSession(session: Pick<Session, 'state'>): boolean {
   return ACTIVE_STATES.has(session.state);
 }
 
+/** Waiting on a human reply or approval; surfaces above running turns. */
+export function isWaitingSession(session: Pick<Session, 'state'>): boolean {
+  return session.state === 'waiting';
+}
+
 /** A conversation's ordering inputs, with every timestamp parsed once rather than per comparison. */
 interface ActivityKey {
   pinnedAt: string | undefined;
   pinRank: number | undefined;
   active: boolean;
+  waiting: boolean;
   activeSince: number;
   activity: number;
   created: number;
@@ -33,6 +39,7 @@ function activityKey(session: Session): ActivityKey {
     pinnedAt: session.pinnedAt || undefined,
     pinRank: session.pinRank,
     active: isActiveSession(session),
+    waiting: isWaitingSession(session),
     // A server that predates `activeSince` falls back to creation, which is at least stable.
     activeSince: instant(session.activeSince ?? session.createdAt),
     activity: instant(sessionActivityAt(session)),
@@ -63,7 +70,10 @@ function compareKeys(a: ActivityKey, b: ActivityKey, pinned: 'time' | 'rank' = '
   // precision (`...:00Z` vs `...:00.000Z`), which the CLI's own values do.
   if (!a.pinnedAt && !b.pinnedAt) {
     if (a.active !== b.active) return a.active ? -1 : 1;
-    if (a.active) return b.activeSince - a.activeSince || b.created - a.created;
+    if (a.active) {
+      if (a.waiting !== b.waiting) return a.waiting ? -1 : 1;
+      return b.activeSince - a.activeSince || b.created - a.created;
+    }
   }
 
   return b.activity - a.activity || b.created - a.created;

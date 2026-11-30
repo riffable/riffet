@@ -242,6 +242,10 @@ msgid "仅本机"
 msgstr "This machine only"
 
 #: src/app/Sidebar.tsx
+msgid "仅进行中"
+msgstr "Active only"
+
+#: src/app/Sidebar.tsx
 msgid "今天"
 msgstr "Today"
 
@@ -754,6 +758,14 @@ msgctxt "workbench-cancel-action"
 msgid "取消"
 msgstr "Cancel"
 
+#: src/app/Sidebar.tsx
+msgid "取消仅进行中筛选"
+msgstr "Clear active-only filter"
+
+#: src/app/Sidebar.tsx
+msgid "取消只看未读筛选"
+msgstr "Clear unread-only filter"
+
 #: src/app/DirectoryPicker.tsx
 #: src/app/FolderFavorites.tsx
 msgid "取消收藏"
@@ -901,6 +913,10 @@ msgstr "New session in this folder"
 #: src/app/plugins/PluginFlowDialog.tsx
 msgid "在浏览器中打开授权页"
 msgstr "Open the authorization page in your browser"
+
+#: src/app/Sidebar.tsx
+msgid "在消息内容中搜索「{needle}」"
+msgstr "Search message content for “{needle}”"
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "在电脑上运行编程 Agent，在任何设备上查看和接手"
@@ -1351,6 +1367,10 @@ msgstr "Open Automations"
 msgid "打开设置"
 msgstr "Open settings"
 
+#: src/app/Sidebar.tsx
+msgid "打开项目主页"
+msgstr "Open project home"
+
 #: src/app/sidebarDestinations.ts
 #: src/app/Workbench.tsx
 msgid "扩展管理"
@@ -1464,8 +1484,8 @@ msgid "搜索会话内容"
 msgstr "Search session content"
 
 #: src/app/SessionSearchDialog.tsx
-msgid "搜索会话标题"
-msgstr "Search session titles"
+msgid "搜索会话标题、项目或标签"
+msgstr "Search titles, projects, or tags"
 
 #: src/app/Sidebar.tsx
 msgid "搜索内容"
@@ -2020,6 +2040,10 @@ msgstr "Color mode"
 msgid "昨天"
 msgstr "Yesterday"
 
+#: src/app/Sidebar.tsx
+msgid "显示与筛选"
+msgstr "Display and filters"
+
 #: src/app/AddProjectDialog.tsx
 msgid "显示名称"
 msgstr "Display name"
@@ -2036,10 +2060,6 @@ msgstr "Shown records / all records"
 #: src/app/Workbench.tsx
 msgid "显示终端"
 msgstr "Show terminal"
-
-#: src/app/Sidebar.tsx
-msgid "显示选项"
-msgstr "View options"
 
 #: src/app/DirectoryPicker.tsx
 msgid "显示隐藏文件"
@@ -2367,9 +2387,17 @@ msgstr "No configurable options"
 msgid "没有插件"
 msgstr "No plugins"
 
+#: src/app/Sidebar.tsx
+msgid "没有未读会话"
+msgstr "No unread conversations"
+
 #: src/plugins/LogRecords.tsx
 msgid "没有符合筛选的记录"
 msgstr "No records match the filter"
+
+#: src/app/Sidebar.tsx
+msgid "没有进行中的会话"
+msgstr "No active conversations"
 
 #: src/app/SidebarUserMenu.tsx
 msgid "浅色"
@@ -2617,6 +2645,18 @@ msgstr "Awaiting confirmation"
 msgid "筛选"
 msgstr "Filter"
 
+#: src/app/Sidebar.tsx
+msgid "筛选会话或项目"
+msgstr "Filter conversations or projects"
+
+#: src/app/Sidebar.tsx
+msgid "筛选会话或项目…"
+msgstr "Filter conversations or projects…"
+
+#: src/app/Sidebar.tsx
+msgid "筛选列表"
+msgstr "Filter list"
+
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "筛选提供商"
 msgstr "Filter providers"
@@ -2632,6 +2672,14 @@ msgstr "Filter by server"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "筛选模型"
 msgstr "Filter models"
+
+#: src/app/Sidebar.tsx
+msgid "筛选项目或会话"
+msgstr "Filter projects or conversations"
+
+#: src/app/Sidebar.tsx
+msgid "筛选项目或会话…"
+msgstr "Filter projects or conversations…"
 
 #: src/app/plugins/PluginsPage.tsx
 msgctxt "plugin-detail-tab"
@@ -2715,6 +2763,10 @@ msgstr "Pinned"
 #: src/app/tabs/TabBar.tsx
 msgid "置顶会话"
 msgstr "Pin session"
+
+#: src/app/Sidebar.tsx
+msgid "置顶项目"
+msgstr "Pin project"
 
 #: src/app/team/CreateMemberDialog.tsx
 msgid "职责、常用步骤、输出规范或边界…"
@@ -3177,6 +3229,10 @@ msgstr "Errors"
 #: src/app/use-session-actions.ts
 msgid "附件"
 msgstr "Attachment"
+
+#: src/app/Sidebar.tsx
+msgid "隐藏已归档"
+msgstr "Hide archived"
 
 #: src/app/Workbench.tsx
 msgid "隐藏终端"

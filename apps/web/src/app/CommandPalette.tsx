@@ -97,7 +97,9 @@ export function CommandPalette({ open, scope, onOpenChange, onScopeChange, searc
           navigating.current = false;
           previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
           event.preventDefault();
-          inputRef.current?.focus();
+          const input = inputRef.current;
+          input?.focus();
+          if (input?.value) input.setSelectionRange(input.value.length, input.value.length);
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();

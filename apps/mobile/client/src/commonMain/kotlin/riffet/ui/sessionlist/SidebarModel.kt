@@ -60,13 +60,12 @@ data class ProjectGroup(
  *  - a project whose sessions are all filtered out disappears entirely;
  *  - worktree conversations join their original project's group; checkout identities stay intact;
  *  - archiving a project hides its checkout descendants until archived projects are shown;
- *  - sessions are ordered by [compareSessions] — pinned first, then activity.
- *
- * The one deliberate difference from the web is the *project* order. The web keeps whatever order
- * `GET /api/bootstrap` returned, and the server's `listProjects()` does not sort at all (it is
- * insertion order). A phone screen is one glance tall, so projects are ordered by their most recent
- * conversation activity instead: the work that is actually moving is on the first screen. Ties keep
- * the server's order, because `sortedWith` is stable.
+ *  - sessions are ordered by [compareSessions] — pinned first, then waiting, running, and activity;
+ *  - projects are ordered by: pinned first (with waiting > running by `activeSince` desc, then
+ *    `pinnedAt` desc, then newest activity desc), then unpinned projects with waiting sessions,
+ *    then unpinned projects with running sessions, then other non-system projects with sessions,
+ *    then system projects with sessions, and empty projects last by `updatedAt` desc. Ties keep
+ *    the server's order, because `sortedWith` is stable.
  */
 fun visibleGroups(
     projects: List<Project>,
@@ -92,11 +91,42 @@ fun visibleGroups(
                 ProjectGroup(project, visible, forceOpen = needle.isNotEmpty() && !projectHit)
             }
         }
+    class GroupSortKey(
+        val group: ProjectGroup,
+        val tier: Int,
+        val primary: Long,
+        val secondary: Long,
+        val tertiary: Long,
+    )
     // Each group's keys are read once, not on every comparison (a group's newest activity is a scan of it).
     return groups
-        .map { group -> Triple(group, newestActivity(group), instant(group.project.updatedAt)) }
-        .sortedWith(compareByDescending<Triple<ProjectGroup, Long, Long>> { it.second }.thenByDescending { it.third })
-        .map { it.first }
+        .map { group ->
+            val pinned = group.project.pinnedAt != null
+            val pinnedAt = instant(group.project.pinnedAt)
+            val waitingSince = group.sessions.filter(::needsYou).maxOfOrNull(::activeSince)
+            val runningSince = if (waitingSince == null) group.sessions.filter(::isRunningSession).maxOfOrNull(::activeSince) else null
+            val activity = newestActivity(group)
+            val updated = instant(group.project.updatedAt)
+            val created = instant(group.project.createdAt)
+            val isSystem = group.project.system != null || group.project.id == PROJECTLESS_GROUP_ID
+            when {
+                pinned && waitingSince != null -> GroupSortKey(group, 0, waitingSince, pinnedAt, activity)
+                pinned && runningSince != null -> GroupSortKey(group, 1, runningSince, pinnedAt, activity)
+                pinned -> GroupSortKey(group, 2, pinnedAt, activity, updated)
+                waitingSince != null -> GroupSortKey(group, 3, waitingSince, activity, updated)
+                runningSince != null -> GroupSortKey(group, 4, runningSince, activity, updated)
+                group.sessions.isNotEmpty() && !isSystem -> GroupSortKey(group, 5, activity, updated, 0L)
+                group.sessions.isNotEmpty() -> GroupSortKey(group, 6, activity, updated, 0L)
+                else -> GroupSortKey(group, 7, updated, created, 0L)
+            }
+        }
+        .sortedWith(
+            compareBy<GroupSortKey> { it.tier }
+                .thenByDescending { it.primary }
+                .thenByDescending { it.secondary }
+                .thenByDescending { it.tertiary },
+        )
+        .map { it.group }
 }
 
 /** One label band of the time layout: the shape `Sidebar.tsx`'s `timeline` memo builds. */
@@ -187,9 +217,9 @@ fun timeBands(sessions: List<Session>, dayStartMillis: Long): List<TimeBucket> {
 
 /**
  * The web's `compareSessionsByActivity`: pinned conversations first (most recently pinned first),
- * then active ones by when they became active, then the rest by conversation activity, then by
- * creation. Active conversations ignore their latest output so several streaming turns keep their
- * places instead of trading the top row on every update.
+ * then waiting conversations before other active ones by when they became active, then the rest by
+ * conversation activity, then by creation. Active conversations ignore their latest output so
+ * several streaming turns keep their places instead of trading the top row on every update.
  *
  * Timestamps are compared as *instants*, not as strings. The server writes one format today, so a
  * string compare happens to work, but the web's own comment says why that is not enough: two
@@ -212,8 +242,11 @@ fun compareSessions(a: Session, b: Session): Int {
         val bActive = isActiveSession(b)
         if (aActive != bActive) return if (aActive) -1 else 1
         if (aActive) {
+            val aWaiting = needsYou(a)
+            val bWaiting = needsYou(b)
+            if (aWaiting != bWaiting) return if (aWaiting) -1 else 1
             // A server that predates `activeSince` falls back to creation, which is at least stable.
-            val byActive = instant(b.activeSince ?: b.createdAt).compareTo(instant(a.activeSince ?: a.createdAt))
+            val byActive = activeSince(b).compareTo(activeSince(a))
             if (byActive != 0) return byActive
             return instant(b.createdAt).compareTo(instant(a.createdAt))
         }
@@ -256,6 +289,8 @@ fun isDoneUnseen(session: Session): Boolean =
 /** The project's newest conversation activity; a project with no visible sessions ranks last. */
 private fun newestActivity(group: ProjectGroup): Long =
     group.sessions.maxOfOrNull { instant(activityAt(it)) } ?: Long.MIN_VALUE
+
+private fun activeSince(session: Session): Long = instant(session.activeSince ?: session.createdAt)
 
 private fun instant(value: String?): Long = instantMillis(value) ?: 0L
 

@@ -151,6 +151,8 @@ data class Project(
     val mainSessionId: String? = null,
     /** The team member owning this standing project (`system: 'assistant'`), docs/TEAM.md. */
     val agentMemberId: String? = null,
+    /** A pinned project sorts before other projects in the sidebar. */
+    val pinnedAt: String? = null,
 )
 
 @Serializable

@@ -106,6 +106,8 @@ export interface UiState {
   pendingProviderTarget?: ProviderSettingsTarget;
   paletteOpen: boolean;
   searchOpen: boolean;
+  /** Initial query/mode when opening ⌘K search from another surface (e.g. sidebar filter). */
+  searchInitial?: { query?: string; mode?: 'title' | 'content'; token: number };
   addProjectOpen: boolean;
   /** The picker for conversations started in a terminal; `projectId` narrows it to one project's directory. */
   importSession?: { projectId?: string };
@@ -149,6 +151,7 @@ export function createUiStore() {
   });
   let previewToken = 0;
   let providerTargetToken = 0;
+  let searchToken = 0;
   let floatSaved = '';
   /**
    * The side panel belongs to a conversation: the view of each one that left it open, keyed by
@@ -225,9 +228,19 @@ export function createUiStore() {
       store.set((current) => ({ references: current.references.some((item) => sameContextReference(item, reference)) ? current.references : [...current.references, reference] }));
     },
     setReferences(next: PromptContextReference[] | ((value: PromptContextReference[]) => PromptContextReference[])) { store.set({ references: resolve(next, store.get().references) }); },
-    openSearch() { store.set({ searchOpen: true, paletteOpen: false, mobileSidebar: false }); },
-    openImportSession(projectId?: string) { store.set({ importSession: projectId ? { projectId } : {}, paletteOpen: false, searchOpen: false, mobileSidebar: false }); },
-    openPalette() { store.set({ paletteOpen: true, searchOpen: false, mobileSidebar: false }); },
+    openSearch(initial?: { query?: string; mode?: 'title' | 'content' }) {
+      const hasQuery = typeof initial?.query === 'string';
+      const hasMode = initial?.mode === 'title' || initial?.mode === 'content';
+      searchToken += 1;
+      const seed = {
+        ...(hasQuery ? { query: initial.query } : {}),
+        ...(hasMode ? { mode: initial.mode } : {}),
+        token: searchToken,
+      };
+      store.set({ searchOpen: true, paletteOpen: false, mobileSidebar: false, searchInitial: seed });
+    },
+    openImportSession(projectId?: string) { store.set({ importSession: projectId ? { projectId } : {}, paletteOpen: false, searchOpen: false, searchInitial: undefined, mobileSidebar: false }); },
+    openPalette() { store.set({ paletteOpen: true, searchOpen: false, searchInitial: undefined, mobileSidebar: false }); },
     /** Records a provider target to open or pre-select when 设置 › 模型提供商 mounts. */
     setProviderTarget(target: { kind: 'edit'; backendId: NativeBackendId; profileId: string } | { kind: 'add'; backendId?: NativeBackendId; modelSource: string }) {
       providerTargetToken += 1;

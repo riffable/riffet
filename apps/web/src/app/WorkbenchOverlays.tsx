@@ -30,6 +30,7 @@ export function WorkbenchOverlays({ addProject, paletteActions, startSessionInDi
   const addProjectOpen = useUi((state) => state.addProjectOpen);
   const paletteOpen = useUi((state) => state.paletteOpen);
   const searchOpen = useUi((state) => state.searchOpen);
+  const searchInitial = useUi((state) => state.searchInitial);
   const importSession = useUi((state) => state.importSession);
   const directoryOpen = useUi((state) => state.sessionDirectoryOpen);
   const directoryServer = useUi((state) => state.sessionDirectoryServer);
@@ -56,11 +57,20 @@ export function WorkbenchOverlays({ addProject, paletteActions, startSessionInDi
       <CommandPalette
         open={paletteOpen || searchOpen}
         scope={scope}
-        onOpenChange={(open) => { if (!open) ui.set({ paletteOpen: false, searchOpen: false }); }}
+        onOpenChange={(open) => { if (!open) ui.set({ paletteOpen: false, searchOpen: false, searchInitial: undefined }); }}
         onScopeChange={(next, query) => {
           if (next === 'commands') { setPaletteQuery(query); ui.openPalette(); } else ui.openSearch();
         }}
-        search={{ sessions, projects, ...(sessionId ? { currentSessionId: sessionId } : {}), onSelectSession, onOpenMessage }}
+        search={{
+          sessions,
+          projects,
+          ...(sessionId ? { currentSessionId: sessionId } : {}),
+          ...(searchInitial?.query !== undefined ? { initialQuery: searchInitial.query } : {}),
+          ...(searchInitial?.mode !== undefined ? { initialMode: searchInitial.mode } : {}),
+          ...(searchInitial?.token !== undefined ? { initialToken: searchInitial.token } : {}),
+          onSelectSession,
+          onOpenMessage,
+        }}
         sessions={sessions}
         projects={regularProjects(projects)}
         actions={paletteActions}

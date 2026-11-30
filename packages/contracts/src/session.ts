@@ -24,6 +24,8 @@ export type SessionTitleSource = 'prompt' | 'provider' | 'agent' | 'generated' |
 export type ApprovalMode = 'allowlist' | 'auto-review' | 'unrestricted';
 export interface Project {
   id: string; name: string; cwd: string; tags?: string[]; archivedAt?: string; createdAt: string; updatedAt: string;
+  /** A pinned project sorts before other projects in the sidebar. */
+  pinnedAt?: string;
   /**
    * Set when this project is a git worktree of another one, which is how a conversation gets a
    * checkout to itself. A session takes its directory from its project, so isolating one is a

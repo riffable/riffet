@@ -5159,10 +5159,6 @@ msgstr ""
 msgid "按钮"
 msgstr ""
 
-#: src/app/design/patterns/SearchChapter.tsx
-msgid "按钮，打开搜索浮层"
-msgstr ""
-
 #: src/app/design/android/StylesChapter.tsx
 msgid "按钮、搜索框"
 msgstr ""
@@ -10406,6 +10402,10 @@ msgstr ""
 
 #: src/app/design/android/ComponentChapter.tsx
 msgid "顶栏、单一滚动区、转场后淡入的正文"
+msgstr ""
+
+#: src/app/design/patterns/SearchChapter.tsx
+msgid "顶栏打开全局搜索浮层；列表头按需展开 SearchField 原地过滤"
 msgstr ""
 
 #: src/app/design/components/NavigationChapter.tsx

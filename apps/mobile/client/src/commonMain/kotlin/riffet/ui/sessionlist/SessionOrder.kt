@@ -17,10 +17,12 @@ fun sortSessions(sessions: List<Session>): List<Session> {
         when {
             // Pinned: latest pin first, then latest activity, then latest created.
             session.pinnedAt != null -> Keyed(session, 0, -time(session.pinnedAt), -time(activityAt(session)), -created)
-            // A turn still open: by when it became active, then created.
-            isActiveSession(session) -> Keyed(session, 1, -time(session.activeSince ?: session.createdAt), -created, 0)
+            // Waiting on the reader ranks above running turns; ties stay stable by activeSince.
+            needsYou(session) -> Keyed(session, 1, -time(session.activeSince ?: session.createdAt), -created, 0)
+            // Other open turns: by when they became active, then created.
+            isActiveSession(session) -> Keyed(session, 2, -time(session.activeSince ?: session.createdAt), -created, 0)
             // The rest: latest activity, then latest created.
-            else -> Keyed(session, 2, -time(activityAt(session)), -created, 0)
+            else -> Keyed(session, 3, -time(activityAt(session)), -created, 0)
         }
     }.sortedWith(compareBy<Keyed>({ it.group }, { it.first }, { it.second }, { it.third })).map { it.session }
 }

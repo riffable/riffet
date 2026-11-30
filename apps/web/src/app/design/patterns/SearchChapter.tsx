@@ -67,7 +67,7 @@ function Migrated() {
         rows={[
           { label: 'ExtensionsPage · PluginsPage · MarksPage', cells: ['SearchField'] },
           { label: 'CommandPalette · SessionSearchDialog · ImportSessionDialog', cells: [t`QuickInput：组合框，Escape 关闭浮层`] },
-          { label: 'Sidebar', cells: [t`按钮，打开搜索浮层`] },
+          { label: 'Sidebar', cells: [t`顶栏打开全局搜索浮层；列表头按需展开 SearchField 原地过滤`] },
         ]}
       />
     </Frame>

@@ -242,6 +242,10 @@ msgid "仅本机"
 msgstr ""
 
 #: src/app/Sidebar.tsx
+msgid "仅进行中"
+msgstr ""
+
+#: src/app/Sidebar.tsx
 msgid "今天"
 msgstr ""
 
@@ -754,6 +758,14 @@ msgctxt "workbench-cancel-action"
 msgid "取消"
 msgstr ""
 
+#: src/app/Sidebar.tsx
+msgid "取消仅进行中筛选"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "取消只看未读筛选"
+msgstr ""
+
 #: src/app/DirectoryPicker.tsx
 #: src/app/FolderFavorites.tsx
 msgid "取消收藏"
@@ -900,6 +912,10 @@ msgstr ""
 
 #: src/app/plugins/PluginFlowDialog.tsx
 msgid "在浏览器中打开授权页"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "在消息内容中搜索「{needle}」"
 msgstr ""
 
 #: src/app/onboarding/Onboarding.tsx
@@ -1351,6 +1367,10 @@ msgstr ""
 msgid "打开设置"
 msgstr ""
 
+#: src/app/Sidebar.tsx
+msgid "打开项目主页"
+msgstr ""
+
 #: src/app/sidebarDestinations.ts
 #: src/app/Workbench.tsx
 msgid "扩展管理"
@@ -1464,7 +1484,7 @@ msgid "搜索会话内容"
 msgstr ""
 
 #: src/app/SessionSearchDialog.tsx
-msgid "搜索会话标题"
+msgid "搜索会话标题、项目或标签"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -2020,6 +2040,10 @@ msgstr ""
 msgid "昨天"
 msgstr ""
 
+#: src/app/Sidebar.tsx
+msgid "显示与筛选"
+msgstr ""
+
 #: src/app/AddProjectDialog.tsx
 msgid "显示名称"
 msgstr ""
@@ -2035,10 +2059,6 @@ msgstr ""
 
 #: src/app/Workbench.tsx
 msgid "显示终端"
-msgstr ""
-
-#: src/app/Sidebar.tsx
-msgid "显示选项"
 msgstr ""
 
 #: src/app/DirectoryPicker.tsx
@@ -2367,8 +2387,16 @@ msgstr ""
 msgid "没有插件"
 msgstr ""
 
+#: src/app/Sidebar.tsx
+msgid "没有未读会话"
+msgstr ""
+
 #: src/plugins/LogRecords.tsx
 msgid "没有符合筛选的记录"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "没有进行中的会话"
 msgstr ""
 
 #: src/app/SidebarUserMenu.tsx
@@ -2617,6 +2645,18 @@ msgstr ""
 msgid "筛选"
 msgstr ""
 
+#: src/app/Sidebar.tsx
+msgid "筛选会话或项目"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "筛选会话或项目…"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "筛选列表"
+msgstr ""
+
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "筛选提供商"
 msgstr ""
@@ -2631,6 +2671,14 @@ msgstr ""
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "筛选模型"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "筛选项目或会话"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "筛选项目或会话…"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -2714,6 +2762,10 @@ msgstr ""
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 msgid "置顶会话"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "置顶项目"
 msgstr ""
 
 #: src/app/team/CreateMemberDialog.tsx
@@ -3176,6 +3228,10 @@ msgstr ""
 
 #: src/app/use-session-actions.ts
 msgid "附件"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "隐藏已归档"
 msgstr ""
 
 #: src/app/Workbench.tsx

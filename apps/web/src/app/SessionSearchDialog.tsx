@@ -23,6 +23,9 @@ export interface SessionSearchProps {
   sessions: Session[];
   projects: ProjectRecord[];
   currentSessionId?: string;
+  initialQuery?: string;
+  initialMode?: SearchMode;
+  initialToken?: number;
   onSelectSession: (session: Session) => void;
   onOpenMessage: (hit: MessageSearchHit) => void;
 }
@@ -83,7 +86,7 @@ export function RecentSearchChip({ entry, selected, onSelect, onRemove, ...props
  * Conversations by title, or by what was said in them. A separate search surface: opening or
  * filtering it never rearranges the sidebar.
  */
-export function SessionSearchResults({ open, sessions, projects, currentSessionId, onSelectSession, onOpenMessage, onCommandMode, inputRef, searchDraft, onNavigate }: SessionSearchProps & {
+export function SessionSearchResults({ open, sessions, projects, currentSessionId, initialQuery, initialMode, initialToken, onSelectSession, onOpenMessage, onCommandMode, inputRef, searchDraft, onNavigate }: SessionSearchProps & {
   /** False during the exit animation, which still shows the last results. */
   open: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -92,8 +95,8 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
   /** A title query that starts with `>` belongs to the command scope, as in VS Code's quick open. */
   onCommandMode: (query: string) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [mode, setMode] = useState<SearchMode>('title');
+  const [query, setQuery] = useState(initialQuery ?? '');
+  const [mode, setMode] = useState<SearchMode>(initialMode ?? 'title');
   const [recent, setRecent] = useState(readRecentSearches);
   const [scope, setScope] = useState('');
   const [serverFilter, setServerFilter] = useState<'all' | 'local' | string>('all');
@@ -101,7 +104,25 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
   const { t } = useLingui();
   const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
+  const appliedToken = useRef(initialToken);
   const needle = query.trim();
+  useEffect(() => {
+    if (!open || initialToken === undefined || initialToken === appliedToken.current) return;
+    appliedToken.current = initialToken;
+    const nextQuery = initialQuery ?? '';
+    const nextMode = initialMode ?? 'title';
+    setQuery(nextQuery);
+    setMode(nextMode);
+    searchDraft.current = nextQuery.trim() ? { query: nextQuery, mode: nextMode } : null;
+    if (!nextQuery) return;
+    const frame = requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, initialToken, initialQuery, initialMode, inputRef, searchDraft]);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === RECENT_SEARCHES_KEY || event.key === null) setRecent(readRecentSearches());
@@ -128,10 +149,24 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
     if (!needle) return ordered.filter((session) => !session.archivedAt).slice(0, 12);
     const scoreTitle = createTitleMatcher(needle);
     return ordered.flatMap((session) => {
-      const score = scoreTitle(session.title);
-      return score === undefined ? [] : [{ session, score }];
+      let best = scoreTitle(session.title);
+      const projectName = projectMap.get(session.projectId)?.name;
+      if (projectName) {
+        const projectScore = scoreTitle(projectName);
+        if (projectScore !== undefined) best = best === undefined ? 400 + projectScore : Math.min(best, 400 + projectScore);
+      }
+      if (session.tags?.length) {
+        const tagScore = scoreTitle(session.tags.join(' '));
+        if (tagScore !== undefined) best = best === undefined ? 500 + tagScore : Math.min(best, 500 + tagScore);
+      }
+      if (best === undefined && (projectName || session.tags?.length)) {
+        const combined = [session.title, projectName ?? '', ...(session.tags ?? [])].filter(Boolean).join(' ');
+        const combinedScore = scoreTitle(combined);
+        if (combinedScore !== undefined) best = 600 + combinedScore;
+      }
+      return best === undefined ? [] : [{ session, score: best }];
     }).sort((left, right) => left.score - right.score).map(({ session }) => session);
-  }, [ordered, needle]);
+  }, [ordered, needle, projectMap]);
   const linkedStatus = useLists((state) => state.linkedStatus);
   const linked = useMemo(() => {
     const online = Object.keys(linkedStatus).filter((id) => linkedStatus[id] !== 'offline');
@@ -205,33 +240,36 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
       select(activeIndex);
     }
   };
-  const row = (index: number, id: string, title: string, projectId: string, at: string, archived: boolean, snippet?: string) => (
-    <div
-      key={id}
-      ref={snippet === undefined ? titleRows.measure(index - recentCount) : undefined}
-      id={optionId(index)}
-      role="option"
-      aria-selected={index === activeIndex}
-      data-index={index}
-      onClick={() => select(index)}
-      onPointerMove={() => { if (index !== activeIndex) setActive(index); }}
-      className={cn('flex cursor-default items-start gap-3 rounded-lg px-3 py-2.5', index === activeIndex && 'bg-active')}
-    >
-      <IconMessagesSquare aria-hidden className="mt-0.5 size-4 shrink-0 text-fg-4" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-3">
-          <span className="min-w-0 flex-1 truncate text-sm text-fg">{content ? title : highlight(title, needle)}</span>
-          <span className="shrink-0 text-2xs text-fg-4">{relativeTime(at)}</span>
-        </div>
-        {snippet && <p className="mt-1 line-clamp-2 break-words text-sm leading-6 text-fg-2">{highlight(snippet, needle)}</p>}
-        <div className="mt-1 flex items-center gap-2 text-xs text-fg-4">
-          <ServerTag objectId={projectId} className="max-w-[40%] shrink-0 truncate" />
-          <span className="truncate">{projectMap.get(projectId)?.name}</span>
-          {archived && <span className="shrink-0"><Trans>已归档</Trans></span>}
+  const row = (index: number, id: string, title: string, projectId: string, at: string, archived: boolean, snippet?: string) => {
+    const projectName = projectMap.get(projectId)?.name;
+    return (
+      <div
+        key={id}
+        ref={snippet === undefined ? titleRows.measure(index - recentCount) : undefined}
+        id={optionId(index)}
+        role="option"
+        aria-selected={index === activeIndex}
+        data-index={index}
+        onClick={() => select(index)}
+        onPointerMove={() => { if (index !== activeIndex) setActive(index); }}
+        className={cn('flex cursor-default items-start gap-3 rounded-lg px-3 py-2.5', index === activeIndex && 'bg-active')}
+      >
+        <IconMessagesSquare aria-hidden className="mt-0.5 size-4 shrink-0 text-fg-4" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 flex-1 truncate text-sm text-fg">{content ? title : highlight(title, needle)}</span>
+            <span className="shrink-0 text-2xs text-fg-4">{relativeTime(at)}</span>
+          </div>
+          {snippet && <p className="mt-1 line-clamp-2 break-words text-sm leading-6 text-fg-2">{highlight(snippet, needle)}</p>}
+          <div className="mt-1 flex items-center gap-2 text-xs text-fg-4">
+            <ServerTag objectId={projectId} className="max-w-[40%] shrink-0 truncate" />
+            <span className="truncate">{projectName ? (content ? projectName : highlight(projectName, needle)) : null}</span>
+            {archived && <span className="shrink-0"><Trans>已归档</Trans></span>}
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <>
@@ -240,8 +278,8 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
         autoComplete="off"
         aria-controls={LIST_ID}
         aria-activedescendant={count ? optionId(activeIndex) : undefined}
-        aria-label={content ? t`搜索会话内容` : t`搜索会话标题`}
-        placeholder={content ? t`搜索会话内容` : t`搜索会话标题`}
+        aria-label={content ? t`搜索会话内容` : t`搜索会话标题、项目或标签`}
+        placeholder={content ? t`搜索会话内容` : t`搜索会话标题、项目或标签`}
         value={query}
         onChange={(event) => {
           const value = event.target.value;

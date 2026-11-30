@@ -1,6 +1,153 @@
-import type { Session } from '@contracts';
+import { isDoneUnseen, type Session } from '@contracts';
 import type { ProjectRecord } from './api';
-import { sessionActivityAt } from './session-order';
+import { isActiveSession, isWaitingSession, sessionActivityAt } from './session-order';
+import { createTitleMatcher } from './title-search';
+
+export interface ProjectGroupSummary {
+  waitingCount: number;
+  runningCount: number;
+  unreadCount: number;
+  waitingSince: number;
+  activeSince: number;
+  latestActivity: number;
+}
+
+function instant(value: string | undefined): number {
+  const at = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(at) ? at : 0;
+}
+
+function compareDesc(a: number, b: number): number {
+  return a === b ? 0 : b > a ? 1 : -1;
+}
+
+/** Aggregates attention counts and ordering timestamps for one sidebar project group. */
+export function summarizeProjectGroup(sessions: readonly Session[], selectedSessionId?: string): ProjectGroupSummary {
+  let waitingCount = 0;
+  let runningCount = 0;
+  let unreadCount = 0;
+  let waitingSince = -Infinity;
+  let activeSince = -Infinity;
+  let latestActivity = -Infinity;
+  for (const session of sessions) {
+    const activeAt = instant(session.activeSince ?? session.createdAt);
+    if (isWaitingSession(session)) {
+      waitingCount += 1;
+      if (activeAt > waitingSince) waitingSince = activeAt;
+      if (activeAt > activeSince) activeSince = activeAt;
+    } else if (isActiveSession(session)) {
+      runningCount += 1;
+      if (activeAt > activeSince) activeSince = activeAt;
+    }
+    if (session.id !== selectedSessionId && isDoneUnseen(session)) unreadCount += 1;
+    const activityAt = instant(sessionActivityAt(session));
+    if (activityAt > latestActivity) latestActivity = activityAt;
+  }
+  return { waitingCount, runningCount, unreadCount, waitingSince, activeSince, latestActivity };
+}
+
+function projectGroupTier(project: ProjectRecord, sessionsCount: number, summary: ProjectGroupSummary): number {
+  const pinned = Boolean(project.pinnedAt);
+  if (pinned) {
+    if (summary.waitingCount > 0) return 0;
+    if (summary.runningCount > 0) return 1;
+    return 2;
+  }
+  if (summary.waitingCount > 0) return 3;
+  if (summary.runningCount > 0) return 4;
+  if (sessionsCount > 0) return project.system ? 6 : 5;
+  return 7;
+}
+
+/**
+ * Orders sidebar project groups with pinned projects first, then unpinned groups by attention tier
+ * (waiting → running → regular projects with sessions → system projects with sessions → empty).
+ * Callers that already computed `summary` can attach it on each group to avoid scanning twice.
+ */
+export function sortSidebarProjectGroups<T extends { project: ProjectRecord; sessions: Session[]; summary?: ProjectGroupSummary }>(
+  groups: readonly T[],
+  selectedSessionId?: string,
+): T[] {
+  return groups
+    .map((group, index) => {
+      const summary = group.summary ?? summarizeProjectGroup(group.sessions, selectedSessionId);
+      return {
+        group,
+        index,
+        tier: projectGroupTier(group.project, group.sessions.length, summary),
+        pinnedAt: instant(group.project.pinnedAt),
+        updatedAt: instant(group.project.updatedAt),
+        createdAt: instant(group.project.createdAt),
+        summary,
+      };
+    })
+    .sort((a, b) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      switch (a.tier) {
+        case 0:
+          return compareDesc(a.summary.waitingSince, b.summary.waitingSince)
+            || compareDesc(a.pinnedAt, b.pinnedAt)
+            || compareDesc(a.summary.latestActivity, b.summary.latestActivity)
+            || compareDesc(a.updatedAt, b.updatedAt)
+            || a.index - b.index;
+        case 1:
+          return compareDesc(a.summary.activeSince, b.summary.activeSince)
+            || compareDesc(a.pinnedAt, b.pinnedAt)
+            || compareDesc(a.summary.latestActivity, b.summary.latestActivity)
+            || compareDesc(a.updatedAt, b.updatedAt)
+            || a.index - b.index;
+        case 2:
+          return compareDesc(a.pinnedAt, b.pinnedAt)
+            || compareDesc(a.summary.latestActivity, b.summary.latestActivity)
+            || compareDesc(a.updatedAt, b.updatedAt)
+            || compareDesc(a.createdAt, b.createdAt)
+            || a.index - b.index;
+        case 3:
+          return compareDesc(a.summary.waitingSince, b.summary.waitingSince)
+            || compareDesc(a.summary.latestActivity, b.summary.latestActivity)
+            || compareDesc(a.updatedAt, b.updatedAt)
+            || a.index - b.index;
+        case 4:
+          return compareDesc(a.summary.activeSince, b.summary.activeSince)
+            || compareDesc(a.summary.latestActivity, b.summary.latestActivity)
+            || compareDesc(a.updatedAt, b.updatedAt)
+            || a.index - b.index;
+        case 5:
+        case 6:
+          return compareDesc(a.summary.latestActivity, b.summary.latestActivity)
+            || compareDesc(a.updatedAt, b.updatedAt)
+            || a.index - b.index;
+        default:
+          return compareDesc(a.updatedAt, b.updatedAt)
+            || compareDesc(a.createdAt, b.createdAt)
+            || a.index - b.index;
+      }
+    })
+    .map(({ group }) => group);
+}
+
+export type SidebarMatcher = (text: string) => number | undefined;
+
+/** Compile once per query so filtering large sidebar lists does not rebuild matchers per row. */
+export function createSidebarMatcher(query: string): SidebarMatcher | undefined {
+  const needle = query.trim();
+  return needle ? createTitleMatcher(needle) : undefined;
+}
+
+/** Case-insensitive multi-term filter over a project's name and directory path. */
+export function matchesSidebarProject(project: Pick<ProjectRecord, 'name' | 'cwd'>, query: string | SidebarMatcher | undefined): boolean {
+  const match = typeof query === 'function' ? query : query ? createSidebarMatcher(query) : undefined;
+  if (!match) return true;
+  return match(`${project.name} ${project.cwd}`) !== undefined;
+}
+
+/** Case-insensitive multi-term filter over a session's title, tags and optional project name. */
+export function matchesSidebarSession(session: Pick<Session, 'title' | 'tags'>, query: string | SidebarMatcher | undefined, projectName?: string): boolean {
+  const match = typeof query === 'function' ? query : query ? createSidebarMatcher(query) : undefined;
+  if (!match) return true;
+  const haystack = [session.title, ...(session.tags ?? []), projectName ?? ''].filter(Boolean).join(' ');
+  return match(haystack) !== undefined;
+}
 
 /** The workbench's own project: quick chats live here, but it is never a directory to pick or list. */
 export const isQuickChatProject = (project?: Pick<ProjectRecord, 'system'>): boolean => project?.system === 'quick-chat';

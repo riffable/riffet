@@ -1198,3 +1198,15 @@
 - **范围**：共享分类器、Codex 驱动与 Web 先落地；Mac 与移动端按 W 类后续对齐。
 - **规则**：[界面](system/surfaces.md) §1.7；[模式](system/patterns.md) §5.1；[文案](system/content.md) §4；代码 `packages/timeline/src/failures.ts`、`apps/web/src/app/session/failurePresentation.ts`、`apps/web/src/app/session/TimelineBlocks.tsx`、`apps/server/src/backends/codex/notifications.ts`。
 
+## 2026-11-30 · 侧栏列表头独立、项目按置顶与活跃排序、支持原地过滤
+
+- **决定**：
+  - 侧栏会话/项目列表区使用独立的列表头（标题固定为「项目」或「会话」），不再借用时间视图第一个分组（如「置顶」）挂右侧工具按钮；右侧工具组常显弱化，依次为原地过滤（`IconSearch`）、显示与筛选菜单（`IconListFilter`，替代原眼睛图标）、添加项目（项目视图常驻，时间视图收进显示菜单）。
+  - 列表头下方支持按需展开紧凑的 `SearchField` 原地过滤（点击搜索图标或侧栏聚焦按 `/` 展开，Esc 先清空再收起）：项目视图匹配项目名/路径（保留全组）与会话标题/标签（临时自动展开折叠项目、取消 5 条截断），时间视图匹配标题/标签/项目名；有输入时列表末尾提供一键带词切入 `⌘K` 全文搜索的入口。同步增强 `⌘K` 标题模式支持匹配项目名与标签。
+  - 侧栏开启任意非默认筛选（服务器范围、仅进行中、只看未读、显示已归档、标签）均在列表顶部呈现可清除胶囊，空状态文案对应筛选条件。
+  - 排序规则：活跃会话内待确认（`waiting`）优先于运行中（`running`），同档按 `activeSince` 稳定排序。项目分组模式下，项目支持置顶（`Project.pinnedAt`），排序依次为「置顶项目（内部同样按活跃优先）→ 含待确认的非置顶项目 → 含运行中的非置顶项目 → 其余按最新会话活动降序 → 空项目」（系统虚拟项目无活跃时排在普通项目之后，有活跃时同等上浮）。点击项目行直接折叠/展开，行尾 `+` 新建会话；折叠态行尾在空闲时展示聚合状态（待确认 > 运行中 > 未读），悬停时让位给操作按钮。
+  - 时间视图下会话行常驻弱化项目名（短截断），悬停时仅行尾时间切换为 `⋯`，避免标题随悬停跳动；Web 侧栏补齐 `↑ / ↓`、`← / →`、`Enter`、`/` 键盘导航。
+- **原因**：原列表头悬停才显示且借用「置顶」行挂工具与添加项目，眼睛图标表意不明，未读/归档筛选无外显提示；Web 项目分组按数据库插入顺序排列导致活跃新项目沉底且与 Mac/移动端分裂；折叠项目看不到内部运行/待确认状态；时间视图 hover 插入项目名与图标引起标题大幅跳动；`⌘K` 弹窗过重且标题模式不搜项目名。
+- **否决**：在侧栏顶部常驻第二个搜索框（与 `⌘K` 割裂并挤压会话列表高度）；非置顶活跃项目压过置顶项目（破坏用户显式置顶的固定锚点）；按流式输出心跳重排活跃项目（多会话并行时列表持续抖动）。
+- **范围**：Web 落地完整交互与样式，KMP/Mac 同步项目与会话排序及项目置顶模型。
+- **规则**：[模式](system/patterns.md)「侧栏导航」「搜索与筛选」；代码 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/lib/session-order.ts`、`apps/web/src/lib/project-family.ts`、`apps/web/src/app/SessionSearchDialog.tsx`、`apps/mobile/client/src/commonMain/kotlin/riffet/ui/sessionlist/SidebarModel.kt`。

@@ -5159,10 +5159,6 @@ msgstr "按视图的 when 条件"
 msgid "按钮"
 msgstr "按钮"
 
-#: src/app/design/patterns/SearchChapter.tsx
-msgid "按钮，打开搜索浮层"
-msgstr "按钮，打开搜索浮层"
-
 #: src/app/design/android/StylesChapter.tsx
 msgid "按钮、搜索框"
 msgstr "按钮、搜索框"
@@ -10407,6 +10403,10 @@ msgstr "顶栏"
 #: src/app/design/android/ComponentChapter.tsx
 msgid "顶栏、单一滚动区、转场后淡入的正文"
 msgstr "顶栏、单一滚动区、转场后淡入的正文"
+
+#: src/app/design/patterns/SearchChapter.tsx
+msgid "顶栏打开全局搜索浮层；列表头按需展开 SearchField 原地过滤"
+msgstr "顶栏打开全局搜索浮层；列表头按需展开 SearchField 原地过滤"
 
 #: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/patterns/PagesChapter.tsx

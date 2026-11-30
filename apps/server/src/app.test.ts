@@ -1131,6 +1131,30 @@ describe('app route surface after ACP removal', () => {
     expect(full.sessions.map(item => item.id).sort()).toEqual([kept.id, renamed.id].sort());
   });
 
+  it('pins and unpins ordinary projects while rejecting system projects and non-boolean values', async () => {
+    const { projectDir, call, store } = await boot();
+    const projectId = ((await call('POST', '/api/projects', { cwd: projectDir, name: 'pin-target' })).json() as { id: string }).id;
+    const pinned = await call('PATCH', `/api/projects/${projectId}`, { pinned: true });
+    expect(pinned.statusCode).toBe(200);
+    const pinnedBody = pinned.json() as { pinnedAt?: string };
+    expect(typeof pinnedBody.pinnedAt).toBe('string');
+    expect(store.getProject(projectId).pinnedAt).toBe(pinnedBody.pinnedAt);
+
+    const unpinned = await call('PATCH', `/api/projects/${projectId}`, { pinned: false });
+    expect(unpinned.statusCode).toBe(200);
+    expect('pinnedAt' in (unpinned.json() as Record<string, unknown>)).toBe(false);
+    expect(store.getProject(projectId).pinnedAt).toBeUndefined();
+
+    const invalid = await call('PATCH', `/api/projects/${projectId}`, { pinned: 'yes' });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().error.code).toBe('INVALID_INPUT');
+
+    const systemProject = store.listProjects().find(project => project.system === 'quick-chat')!;
+    const rejected = await call('PATCH', `/api/projects/${systemProject.id}`, { pinned: true });
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json().error.code).toBe('SYSTEM_PROJECT');
+  });
+
   it('no longer serves the sync v2 transcript routes', async () => {
     const { app, store, projectDir, cookie } = await boot();
     const session = store.createSession({ projectId: store.createProject(projectDir, 'v2').id, kind: 'native', backendId: 'cursor' });

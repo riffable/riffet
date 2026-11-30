@@ -1,15 +1,15 @@
-import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { Notice } from '@/components/ui/notice';
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconEllipsis, IconEye, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconLaptop, IconLink, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconEllipsis, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconLaptop, IconLink, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
 import { isDoneUnseen, WORK_ITEM_STATUSES, type AgentMember, type NativeBackendCatalogEntry, type Session, type WorkItemStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner, StatusDot } from '@/components/ui/controls';
+import { SearchField } from '@/components/ui/search-field';
 import { BrandMark } from '@/components/BrandMark';
-import { AgentLogo } from '@/components/AgentLogo';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
 import { ListRow, rowConceal, rowReveal } from '@/components/ui/list-row';
 import { SortableList } from '@/components/ui/sortable-list';
@@ -21,9 +21,10 @@ import { ServerTag, useServerBadge } from './useServerLabel';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { cn, isJustNow, readStored, relativeTime, writeStored } from '@/lib/utils';
+import { createSidebarMatcher, matchesSidebarProject, matchesSidebarSession, sortSidebarProjectGroups, summarizeProjectGroup, type ProjectGroupSummary } from '@/lib/project-family';
 import { isActiveSession, sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { inSidebarServerScope, type useSidebarSessions } from './useSidebarSessions';
-import { agentMarkStyle, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { useLocale } from '@/lib/i18n';
 import { useShortcutHint } from './shortcuts';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
@@ -46,8 +47,8 @@ import { StatusIcon, useStatusLabel } from './work-items/parts';
 import { isDefaultMember, moveTeamMemberToTop, reorderTeamMembers, sortTeamMembers } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
 
-export type EntityAction = 'rename' | 'tags' | 'archive';
-export type SessionAction = EntityAction | 'pin' | 'delete' | 'work-item';
+export type EntityAction = 'rename' | 'tags' | 'archive' | 'pin';
+export type SessionAction = EntityAction | 'delete' | 'work-item';
 
 interface Props {
   projects: ProjectRecord[];
@@ -106,7 +107,7 @@ interface Props {
   mainViews?: readonly ViewEntry[];
   activeMainViewId?: string;
   onOpenMainView?: (viewId: string) => void;
-  onOpenSearch: () => void;
+  onOpenSearch: (initial?: { query?: string; mode?: 'title' | 'content' }) => void;
   statsActive?: boolean;
   automationsActive?: boolean;
   marksActive?: boolean;
@@ -292,13 +293,8 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
           )}
         </Tip>
       )}
-      {/* Idle, a row is a title and its time: which agent ran it and which directory it belongs to
-          are only worth the width once the pointer is on the row (or the keyboard is inside it),
-          and on a touch screen there is no hover to wait for, so they simply stay. */}
-      <span role="img" aria-label={label} className="inline-flex shrink-0 items-center text-fg-4 can-hover:hidden can-hover:group-hover/row:inline-flex can-hover:group-focus-within/row:inline-flex">
-        <AgentLogo backend={backend} size={11} style={agentMarkStyle(backend)} />
-      </span>
-      {place && <span className="max-w-[40%] shrink-0 truncate text-2xs text-fg-4 can-hover:hidden can-hover:group-hover/row:block can-hover:group-focus-within/row:block">{place}</span>}
+      {/* Keep the project name steady in the time layout so hovering swaps only time ↔ ⋯ without shifting the title width. */}
+      {place && <span className="max-w-[34%] shrink-0 truncate text-2xs text-fg-4">{place}</span>}
       </>}
       actions={<>
       {/* The time and the ⋯ button share one grid cell so the trigger keeps a stable box while
@@ -335,11 +331,90 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   );
 });
 
+/** One project header row; checks its own server availability so offline write actions disable cleanly. */
+const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobile, summary, onToggle, onOpenProject, onNewSession, onProjectAction }: {
+  project: ProjectRecord;
+  open: boolean;
+  activeProject: boolean;
+  mobile: boolean;
+  summary: ProjectGroupSummary;
+  onToggle: (projectId: string) => void;
+  onOpenProject: (project: ProjectRecord) => void;
+  onNewSession: (project: ProjectRecord) => void;
+  onProjectAction: (project: ProjectRecord, action: EntityAction) => void;
+}) {
+  const { t } = useLingui();
+  const serverOffline = useServerAvailability({ objectId: project.id }).offline;
+  const collapsedStatus = !open ? (
+    summary.waitingCount > 0 ? (
+      <span className="inline-flex items-center gap-1 text-2xs tabular-nums text-warning">
+        <StatusDot tone="warning" label={t`等待处理`} />
+        {summary.waitingCount > 1 && <span>{summary.waitingCount}</span>}
+      </span>
+    ) : summary.runningCount > 0 ? (
+      <span className="inline-flex items-center gap-1 text-2xs tabular-nums text-fg-3">
+        <span role="img" aria-label={t`运行中`} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span>
+        {summary.runningCount > 1 && <span>{summary.runningCount}</span>}
+      </span>
+    ) : summary.unreadCount > 0 ? (
+      <span className="inline-flex items-center gap-1 text-2xs tabular-nums text-accent">
+        <StatusDot tone="accent" label={t`未读`} />
+        {summary.unreadCount > 1 && <span>{summary.unreadCount}</span>}
+      </span>
+    ) : null
+  ) : null;
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      onClick={() => onToggle(project.id)}
+      onKeyDown={(event) => activateOnKey(event, () => onToggle(project.id))}
+      className={cn(
+        'group/row flex h-8 cursor-default items-center gap-2 rounded-lg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11',
+        mobile ? cn('px-2.5 text-sm text-fg-2', activeProject && 'bg-active text-fg') : cn('px-2 text-xs font-medium text-fg-3 hover:text-fg-2', activeProject && 'bg-active text-fg hover:text-fg'),
+        project.archivedAt && 'opacity-60',
+      )}
+    >
+      <span aria-hidden className={cn('relative grid size-4 shrink-0 place-items-center', mobile ? 'text-fg-3' : 'text-fg-4')}>
+        <span className="transition-opacity group-hover/row:opacity-0">{open ? <IconFolderOpen className={mobile ? 'size-4' : 'size-3.5'} /> : <IconFolderClosed className={mobile ? 'size-4' : 'size-3.5'} />}</span>
+        <IconChevronRight className={cn('absolute size-3.5 opacity-0 transition-[opacity,transform] group-hover/row:opacity-100', open && 'rotate-90')} />
+      </span>
+      <span className={cn('min-w-0 flex-1 truncate', mobile && 'font-medium')}>{project.name}</span>
+      {project.pinnedAt && <IconPin aria-hidden className="size-3 shrink-0 text-fg-4" />}
+      <ServerTag objectId={project.id} className="max-w-[40%] shrink-0 truncate font-normal text-fg-4" />
+      {collapsedStatus && <span className="hidden shrink-0 items-center no-hover:inline-flex">{collapsedStatus}</span>}
+      <span className="grid shrink-0 items-center justify-items-end" onClick={(event) => event.stopPropagation()}>
+        {collapsedStatus && (
+          <span className={cn('col-start-1 row-start-1 flex items-center no-hover:hidden', rowConceal)}>
+            {collapsedStatus}
+          </span>
+        )}
+        <span className={cn('col-start-1 row-start-1 z-10 flex shrink-0 items-center gap-0.5', rowReveal)}>
+          {!project.system && (
+            <RowMenu label={t`项目操作`}>
+              <DropdownMenuItem onSelect={() => onOpenProject(project)}><IconFolderOpen /><Trans>打开项目主页</Trans></DropdownMenuItem>
+              <DropdownMenuItem disabled={serverOffline} onSelect={() => onProjectAction(project, 'pin')}>{project.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶项目</Trans></>}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={serverOffline} onSelect={() => onProjectAction(project, 'rename')}><IconPencilLine /><Trans>重命名</Trans></DropdownMenuItem>
+              <DropdownMenuItem disabled={serverOffline} onSelect={() => onProjectAction(project, 'tags')}><IconTag /><Trans>编辑标签</Trans></DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={serverOffline} onSelect={() => onProjectAction(project, 'archive')}>{project.archivedAt ? <><IconArchiveRestore /><Trans>恢复项目</Trans></> : <><IconArchive /><Trans>归档项目</Trans></>}</DropdownMenuItem>
+            </RowMenu>
+          )}
+          <Tip label={t`在此目录新建会话`}><button type="button" aria-label={t`在“${project.name}”中新建会话`} onClick={(event) => { event.stopPropagation(); onNewSession(project); }} className="grid size-6 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg"><IconPlus className="size-4" /></button></Tip>
+        </span>
+      </span>
+    </div>
+  );
+});
+
 /** One line of the sidebar's conversation section. */
 type SidebarEntry =
   | { kind: 'label'; key: string; label: string }
   | { kind: 'session'; key: string; session: Session; project?: ProjectRecord }
-  | { kind: 'project'; key: string; project: ProjectRecord; open: boolean; spaced: boolean }
+  | { kind: 'project'; key: string; project: ProjectRecord; open: boolean; forceOpen: boolean; spaced: boolean; summary: ProjectGroupSummary }
   | { kind: 'more'; key: string; projectId: string; hidden: number }
   | { kind: 'less'; key: string; projectId: string }
   | { kind: 'empty'; key: string };
@@ -354,8 +429,24 @@ export function Sidebar(props: Props) {
   // The phone drawer keeps its own established look; the desktop restyle stops at the breakpoint.
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const { rows, tags, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter,
-    showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly } = props.sessionList;
+    showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly } = props.sessionList;
   const hasLinkedServers = peerServers.length > 0;
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const needle = query.trim();
+  const searchVisible = searchOpen || query.length > 0;
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+  const toggleSearch = () => {
+    if (searchVisible) {
+      setQuery('');
+      setSearchOpen(false);
+    } else {
+      setSearchOpen(true);
+    }
+  };
   const [layout, setLayoutState] = useState<SidebarLayout>(() => readStored(LAYOUT_KEY) === 'project' ? 'project' : 'time');
   const setLayout = (value: string) => {
     const next: SidebarLayout = value === 'time' ? 'time' : 'project';
@@ -373,8 +464,11 @@ export function Sidebar(props: Props) {
   const sort: SidebarSort = tabStyle === 'off' ? 'activity' : storedSort;
   const pinnedOrder = sort === 'tabs' ? 'rank' : 'time';
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readStored(COLLAPSED_KEY).split(',').filter(Boolean)));
+  /** Ephemeral collapse overrides for projects temporarily expanded by an active inline filter. */
+  const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(() => new Set());
   const [teamCollapsed, setTeamCollapsed] = useState(() => readStored(TEAM_COLLAPSED_KEY) === '1');
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
+  useEffect(() => { setFilterCollapsed((current) => current.size ? new Set() : current); }, [needle]);
 
   const toggleTeam = () => setTeamCollapsed((current) => {
     const next = !current;
@@ -409,12 +503,17 @@ export function Sidebar(props: Props) {
     return map;
   }, [orderedTeam, sessions]);
 
-  const toggleProject = (id: string) => setCollapsed((current) => {
+  const toggleProject = useCallback((id: string) => setCollapsed((current) => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id); else next.add(id);
     writeStored(COLLAPSED_KEY, [...next].join(','));
     return next;
-  });
+  }), []);
+  const toggleFilteredProject = useCallback((id: string) => setFilterCollapsed((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  }), []);
 
   const toggleShowAll = (id: string) => setExpandedProjects((current) => {
     const next = new Set(current);
@@ -435,32 +534,49 @@ export function Sidebar(props: Props) {
       byProject.set(projectId, bucket);
     }
     for (const [projectId, bucket] of byProject) byProject.set(projectId, sortSessionsByActivity(bucket, { pinned: pinnedOrder }));
-    return [...new Set(visibleProjects.values())]
+    const rawGroups = [...new Set(visibleProjects.values())]
       .map((project) => ({ project, sessions: byProject.get(project.id) ?? [] }))
       .filter((group) => {
         // The shared selector already admitted these rows, including the open conversation.
         if (group.sessions.length) return true;
-        if (filterTag || unreadOnly || group.project.system) return false;
+        if (filterTag || unreadOnly || activeOnly || group.project.system) return false;
         if (!hasLinkedServers || serverFilter === 'all') return true;
         const ownerServer = serverOfObject(group.project.id);
         if (serverFilter === 'local') return !ownerServer;
         if (serverFilter === 'relevant') return !ownerServer || group.project.id === selectedSidebarProjectId;
         return ownerServer === serverFilter;
       });
-  }, [layout, visibleProjects, rows, filterTag, unreadOnly, pinnedOrder, hasLinkedServers, serverFilter, selectedSidebarProjectId]);
+    const matcher = createSidebarMatcher(needle);
+    const filteredGroups = matcher
+      ? rawGroups.flatMap((group) => {
+        if (matchesSidebarProject(group.project, matcher)) return [{ ...group, forceOpen: false }];
+        const matched = group.sessions.filter((session) => matchesSidebarSession(session, matcher));
+        return matched.length ? [{ project: group.project, sessions: matched, forceOpen: true }] : [];
+      })
+      : rawGroups.map((group) => ({ ...group, forceOpen: false }));
+    const summarized = filteredGroups.map((group) => ({
+      ...group,
+      summary: summarizeProjectGroup(group.sessions),
+    }));
+    return sortSidebarProjectGroups(summarized);
+  }, [layout, visibleProjects, rows, filterTag, unreadOnly, activeOnly, pinnedOrder, hasLinkedServers, serverFilter, selectedSidebarProjectId, needle]);
 
   const timeline = useMemo(() => {
     if (layout !== 'time') return [];
     const now = new Date();
+    const matcher = createSidebarMatcher(needle);
+    const filtered = matcher
+      ? rows.filter((session) => matchesSidebarSession(session, matcher, visibleProjects.get(session.projectId)?.name))
+      : rows;
     const buckets: { label: string; items: { session: Session; project: ProjectRecord }[] }[] = [];
-    for (const session of sortSessionsByActivity(rows, { pinned: pinnedOrder })) {
+    for (const session of sortSessionsByActivity(filtered, { pinned: pinnedOrder })) {
       const label = timeBucket(session, now);
       let bucket = buckets.at(-1);
       if (bucket?.label !== label) buckets.push(bucket = { label, items: [] });
       bucket.items.push({ session, project: visibleProjects.get(session.projectId)! });
     }
     return buckets;
-  }, [layout, visibleProjects, rows, locale, pinnedOrder]);
+  }, [layout, visibleProjects, rows, locale, pinnedOrder, needle]);
 
   const renderSession = (session: Session, project?: ProjectRecord) => (
     <SessionRow
@@ -479,22 +595,23 @@ export function Sidebar(props: Props) {
   const entries = useMemo<SidebarEntry[]>(() => {
     const list: SidebarEntry[] = [];
     if (layout === 'time') {
-      timeline.forEach((bucket, index) => {
-        // The first group's name is the section header above: two labels never stack.
-        if (index > 0) list.push({ kind: 'label', key: `label:${bucket.label}`, label: bucket.label });
+      timeline.forEach((bucket) => {
+        list.push({ kind: 'label', key: `label:${bucket.label}`, label: bucket.label });
         for (const { session, project } of bucket.items) list.push({ kind: 'session', key: session.id, session, project });
       });
       return list;
     }
-    groups.forEach(({ project, sessions: sessionsOfProject }, index) => {
-      const open = !collapsed.has(project.id);
-      list.push({ kind: 'project', key: `project:${project.id}`, project, open, spaced: index > 0 && !mobile });
+    groups.forEach(({ project, sessions: sessionsOfProject, forceOpen, summary }, index) => {
+      const open = forceOpen ? !filterCollapsed.has(project.id) : !collapsed.has(project.id);
+      const selectedUnread = selectedSessionId && sessionsOfProject.some((session) => session.id === selectedSessionId && isDoneUnseen(session));
+      const adjustedSummary = selectedUnread && summary.unreadCount > 0 ? { ...summary, unreadCount: summary.unreadCount - 1 } : summary;
+      list.push({ kind: 'project', key: `project:${project.id}`, project, open, forceOpen, spaced: index > 0 && !mobile, summary: adjustedSummary });
       if (!open) return;
       const activeOrPinned = sessionsOfProject.filter((session) => session.pinnedAt || isActiveSession(session)).length;
       const limit = Math.max(PROJECT_SESSION_LIMIT, activeOrPinned);
-      const expanded = expandedProjects.has(project.id);
+      const expanded = Boolean(needle) || expandedProjects.has(project.id);
       let shown = sessionsOfProject;
-      if (sessionsOfProject.length > limit && !expanded) {
+      if (!needle && sessionsOfProject.length > limit && !expanded) {
         shown = sessionsOfProject.slice(0, limit);
         const current = selectedSessionId ? sessionsOfProject.find((session) => session.id === selectedSessionId) : undefined;
         if (current && !shown.includes(current)) shown = [...shown, current];
@@ -502,19 +619,102 @@ export function Sidebar(props: Props) {
       for (const session of shown) list.push({ kind: 'session', key: session.id, session });
       const hidden = sessionsOfProject.length - shown.length;
       if (hidden > 0) list.push({ kind: 'more', key: `more:${project.id}`, projectId: project.id, hidden });
-      if (sessionsOfProject.length > limit && expanded) list.push({ kind: 'less', key: `less:${project.id}`, projectId: project.id });
+      if (!needle && sessionsOfProject.length > limit && expanded) list.push({ kind: 'less', key: `less:${project.id}`, projectId: project.id });
       if (!sessionsOfProject.length) list.push({ kind: 'empty', key: `empty:${project.id}` });
     });
     return list;
-  }, [layout, timeline, groups, collapsed, expandedProjects, selectedSessionId, mobile]);
+  }, [layout, timeline, groups, collapsed, filterCollapsed, expandedProjects, selectedSessionId, mobile, needle]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const pendingFocusKeyRef = useRef<string | null>(null);
   const kindOf = useCallback((index: number) => {
     const entry = entries[index]!;
     return entry.kind === 'project' && entry.spaced ? 'project-spaced' : entry.kind;
   }, [entries]);
   const estimate = useCallback((kind: string) => ({ session: mobile ? 45 : 33, label: 29, project: mobile ? 45 : 33, 'project-spaced': 41 } as Record<string, number>)[kind] ?? 29, [mobile]);
   const listWindow = useListWindow({ count: entries.length, kindOf, estimate, scroller: scrollRef, list: listRef });
+
+  const focusEntry = useCallback((index: number) => {
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-sidebar-index="${index}"] > [role="button"]`);
+    if (row) {
+      pendingFocusKeyRef.current = null;
+      row.focus();
+      row.scrollIntoView({ block: 'nearest' });
+      return true;
+    }
+    return false;
+  }, []);
+
+  useEffect(() => {
+    const pendingKey = pendingFocusKeyRef.current;
+    if (!pendingKey) return;
+    const index = entries.findIndex((entry) => entry.key === pendingKey);
+    if (index < 0) { pendingFocusKeyRef.current = null; return; }
+    if (focusEntry(index)) return;
+    // Once the index is mounted inside the virtual window without a focusable row, drop the request.
+    if (index >= listWindow.from && index < listWindow.to) pendingFocusKeyRef.current = null;
+  }, [listWindow.from, listWindow.to, entries, focusEntry]);
+
+  const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (mobile || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key !== '/') return;
+    const target = event.target as HTMLElement | null;
+    if (!target || !event.currentTarget.contains(target)) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"]')) return;
+    event.preventDefault();
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
+
+  const handleScrollKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (mobile || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const target = event.target as HTMLElement | null;
+    if (!target || !event.currentTarget.contains(target)) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [data-sidebar-team]')) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (target !== event.currentTarget && !listRef.current?.contains(target)) return;
+      const currentWrapper = target.closest<HTMLElement>('[data-sidebar-index]');
+      const currentIndex = currentWrapper ? Number(currentWrapper.dataset.sidebarIndex) : -1;
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      let nextIndex = -1;
+      if (currentIndex < 0) {
+        const start = delta > 0 ? 0 : entries.length - 1;
+        for (let i = start; i >= 0 && i < entries.length; i += delta) {
+          const kind = entries[i]?.kind;
+          if (kind === 'session' || kind === 'project') { nextIndex = i; break; }
+        }
+      } else {
+        for (let i = currentIndex + delta; i >= 0 && i < entries.length; i += delta) {
+          const kind = entries[i]?.kind;
+          if (kind === 'session' || kind === 'project') { nextIndex = i; break; }
+        }
+      }
+      if (nextIndex < 0) return;
+      event.preventDefault();
+      listWindow.reveal(nextIndex);
+      if (!focusEntry(nextIndex)) pendingFocusKeyRef.current = entries[nextIndex]!.key;
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const currentWrapper = target.closest<HTMLElement>('[data-sidebar-index]');
+      if (!currentWrapper || target !== currentWrapper.firstElementChild) return;
+      const currentIndex = Number(currentWrapper.dataset.sidebarIndex);
+      const entry = entries[currentIndex];
+      if (!entry || entry.kind !== 'project') return;
+      if (event.key === 'ArrowLeft' && entry.open) {
+        event.preventDefault();
+        if (entry.forceOpen) toggleFilteredProject(entry.project.id); else toggleProject(entry.project.id);
+      } else if (event.key === 'ArrowRight' && !entry.open) {
+        event.preventDefault();
+        if (entry.forceOpen) toggleFilteredProject(entry.project.id); else toggleProject(entry.project.id);
+      }
+    }
+  };
+
+  const openProjectNewSession = useCallback((project: ProjectRecord) => {
+    if (project.system === 'task-workspace') props.onSelectNoProject?.();
+    else props.onSelectProject(project);
+  }, [props.onSelectNoProject, props.onSelectProject]);
 
   const renderEntry = (entry: SidebarEntry) => {
     switch (entry.kind) {
@@ -549,38 +749,19 @@ export function Sidebar(props: Props) {
       case 'empty':
         return <div className="flex h-7 items-center pl-8 text-xs text-fg-3"><Trans>暂无会话</Trans></div>;
       case 'project': {
-        const { project, open } = entry;
-        const activeProject = project.id === selectedSidebarProjectId;
+        const { project, open, forceOpen, summary } = entry;
         return (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => { if (project.system === 'task-workspace') props.onSelectNoProject?.(); else props.onSelectProject(project); if (!open) toggleProject(project.id); }}
-            onKeyDown={(event) => activateOnKey(event, () => project.system === 'task-workspace' ? props.onSelectNoProject?.() : props.onSelectProject(project))}
-            className={cn(
-              'group/project flex h-8 cursor-default items-center gap-2 rounded-lg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus',
-              mobile ? cn('px-2.5 text-sm text-fg-2', activeProject && !selectedSessionId && 'bg-active text-fg') : cn('px-2 text-xs font-medium text-fg-3 hover:text-fg-2', activeProject && !selectedSessionId && 'bg-active text-fg hover:text-fg'),
-              project.archivedAt && 'opacity-60',
-            )}
-          >
-            {/* The phone's touch target widens the toggle to 44px; the negative margin keeps that
-                width out of the layout, so the name starts where its conversations' titles do. */}
-            <button type="button" aria-label={open ? t`折叠` : t`展开`} onClick={(event) => { event.stopPropagation(); toggleProject(project.id); }} className={cn('relative grid size-4 shrink-0 place-items-center', mobile ? '-mx-3.5 text-fg-3' : 'text-fg-4')}>
-              <span className="group-hover/project:opacity-0">{open ? <IconFolderOpen className={mobile ? 'size-4' : 'size-3.5'} /> : <IconFolderClosed className={mobile ? 'size-4' : 'size-3.5'} />}</span>
-              <IconChevronRight className={cn('absolute size-3.5 opacity-0 transition-transform group-hover/project:opacity-100', open && 'rotate-90')} />
-            </button>
-            <span className={cn('min-w-0 flex-1 truncate', mobile && 'font-medium')}>{project.name}</span>
-            <ServerTag objectId={project.id} className="max-w-[40%] shrink-0 truncate font-normal text-fg-4" />
-            <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/project:opacity-100 has-[[data-state=open]]:opacity-100 focus-within:opacity-100 no-hover:opacity-100">
-              {!project.system && <RowMenu label={t`项目操作`}>
-                <DropdownMenuItem onSelect={() => props.onProjectAction(project, 'rename')}><IconPencilLine /><Trans>重命名</Trans></DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => props.onProjectAction(project, 'tags')}><IconTag /><Trans>编辑标签</Trans></DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => props.onProjectAction(project, 'archive')}>{project.archivedAt ? <><IconArchiveRestore /><Trans>恢复项目</Trans></> : <><IconArchive /><Trans>归档项目</Trans></>}</DropdownMenuItem>
-              </RowMenu>}
-              <Tip label={t`在此目录新建会话`}><button type="button" aria-label={t`在“${project.name}”中新建会话`} onClick={(event) => { event.stopPropagation(); if (project.system === 'task-workspace') props.onSelectNoProject?.(); else props.onSelectProject(project); }} className="grid size-6 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg"><IconPlus className="size-4" /></button></Tip>
-            </span>
-          </div>
+          <ProjectRow
+            project={project}
+            open={open}
+            activeProject={project.id === selectedSidebarProjectId && !selectedSessionId}
+            mobile={mobile}
+            summary={summary}
+            onToggle={forceOpen ? toggleFilteredProject : toggleProject}
+            onOpenProject={props.onSelectProject}
+            onNewSession={openProjectNewSession}
+            onProjectAction={props.onProjectAction}
+          />
         );
       }
     }
@@ -666,8 +847,18 @@ export function Sidebar(props: Props) {
     <Notice tone="warning" className="mx-2 mb-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs">{insecure === 'read' ? t`未加密连接，只能查看` : t`未加密连接`}</Notice>
   );
 
+  const serverFiltered = hasLinkedServers && serverFilter !== 'relevant';
+  const activeFilterCount = Number(serverFiltered) + Number(activeOnly) + Number(unreadOnly) + Number(showArchived) + Number(Boolean(filterTag));
+  const emptyMessage = (needle || filterTag || serverFiltered || showArchived || (unreadOnly && activeOnly))
+    ? t`没有匹配的结果`
+    : unreadOnly
+      ? t`没有未读会话`
+      : activeOnly
+        ? t`没有进行中的会话`
+        : layout === 'time' ? t`还没有会话` : t`还没有项目`;
+
   return (
-    <nav className={cn('mobile-sidebar flex h-full min-h-0 w-full flex-col', mobile ? 'bg-canvas' : 'bg-transparent')} aria-label={t`工作区导航`}>
+    <nav onKeyDown={handleNavKeyDown} className={cn('mobile-sidebar flex h-full min-h-0 w-full flex-col', mobile ? 'bg-canvas' : 'bg-transparent')} aria-label={t`工作区导航`}>
       <div data-touch-bar className={cn('flex shrink-0 items-center gap-2', mobile ? 'h-12 px-3' : 'h-13 pl-4 pr-2')}>
         <BrandMark className="size-5 shrink-0 text-fg" />
         <span className="text-base font-semibold tracking-tight text-fg">Riffet</span>
@@ -691,7 +882,7 @@ export function Sidebar(props: Props) {
             <IconSquarePen className="size-[15px] shrink-0" /><Trans context="workbench-sidebar-new-action">新会话</Trans>
           </button>
         )}
-        <button type="button" data-touch-row onClick={props.onOpenSearch} className={sidebarNavRow(mobile)}>
+        <button type="button" data-touch-row onClick={() => props.onOpenSearch()} className={sidebarNavRow(mobile)}>
           <IconSearch className={cn('shrink-0', mobile ? 'size-4 text-fg-2' : 'size-[15px]')} />
           <span><Trans>搜索内容</Trans></span>
           <span aria-hidden="true" className="ml-auto hidden text-2xs text-fg-4 md:block">{searchHint}</span>
@@ -703,9 +894,9 @@ export function Sidebar(props: Props) {
       <Collapse open={Boolean(offlineBanner)}>{heldOfflineBanner}</Collapse>
       {insecureBanner}
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div ref={scrollRef} onKeyDown={handleScrollKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {orderedTeam.length > 0 && props.onSelectMember && (
-          <div className="mb-1">
+          <div data-sidebar-team className="mb-1">
             <div data-touch-row className={cn('group/team flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-1 h-7')}>
               <button
                 type="button"
@@ -787,11 +978,39 @@ export function Sidebar(props: Props) {
           </div>
         )}
 
-        <div data-touch-row className={cn('group/section flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-3 h-7')}>
-          <span className={cn('font-medium', mobile ? 'text-xs text-fg-3' : 'text-2xs text-fg-4')}>{layout === 'time' ? timeline[0]?.label ?? t({ message: '会话', context: 'workbench-session-noun' }) : t`项目`}</span>
-          <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover/section:opacity-100 has-[[data-state=open]]:opacity-100 focus-within:opacity-100 no-hover:opacity-100">
+        <div data-touch-row className={cn('flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-3 h-7')}>
+          <span className={cn('font-medium', mobile ? 'text-xs text-fg-3' : 'text-2xs text-fg-4')}>{layout === 'project' ? t`项目` : t({ message: '会话', context: 'workbench-session-noun' })}</span>
+          <div className="ml-auto flex items-center gap-0.5">
+            <Tip label={t`筛选列表`} kbd="/">
+              <button
+                type="button"
+                aria-label={t`筛选列表`}
+                aria-pressed={searchVisible}
+                onClick={toggleSearch}
+                className={cn(
+                  'grid size-6 place-items-center rounded-md transition-colors hover:bg-hover hover:text-fg',
+                  searchVisible ? 'bg-active text-fg' : 'text-fg-4',
+                )}
+              >
+                <IconSearch className="size-3.5" />
+              </button>
+            </Tip>
             <DropdownMenu>
-              <DropdownMenuTrigger asChild><button type="button" aria-label={t`显示选项`} className="grid size-6 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg"><IconEye className="size-3.5" /></button></DropdownMenuTrigger>
+              <Tip label={t`显示与筛选`}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t`显示与筛选`}
+                    className={cn(
+                      'relative grid size-6 place-items-center rounded-md transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg',
+                      activeFilterCount > 0 ? 'bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent' : 'text-fg-4',
+                    )}
+                  >
+                    <IconListFilter className="size-3.5" />
+                    {activeFilterCount > 0 && <span aria-hidden className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-accent" />}
+                  </button>
+                </DropdownMenuTrigger>
+              </Tip>
               <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuLabel><Trans>排列方式</Trans></DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={layout} onValueChange={setLayout}>
@@ -809,6 +1028,7 @@ export function Sidebar(props: Props) {
                 <DropdownMenuSeparator />
                 <DropdownMenuCheckboxItem checked={showArchived} onCheckedChange={(value) => setShowArchived(value === true)}><Trans>显示已归档</Trans></DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem checked={unreadOnly} onCheckedChange={(value) => setUnreadOnly(value === true)}><Trans>只看未读</Trans></DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem checked={activeOnly} onCheckedChange={(value) => setActiveOnly(value === true)}><Trans>仅进行中</Trans></DropdownMenuCheckboxItem>
                 <DropdownMenuItem onSelect={() => { void markAllSeen().catch((error) => toast.error(errorMessage(error))); }}><Trans>全部标为已读</Trans></DropdownMenuItem>
                 {hasLinkedServers && <>
                   <DropdownMenuSeparator />
@@ -828,19 +1048,62 @@ export function Sidebar(props: Props) {
                     {tags.map((tag) => <DropdownMenuRadioItem key={tag} value={tag}>{tag}</DropdownMenuRadioItem>)}
                   </DropdownMenuRadioGroup>
                 </>}
+                {layout === 'time' && <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={props.onAddProject}><IconFolderPlus /><Trans>添加项目</Trans></DropdownMenuItem>
+                </>}
               </DropdownMenuContent>
             </DropdownMenu>
-            <Tip label={t`添加项目`}><button type="button" aria-label={t`添加项目`} onClick={props.onAddProject} className="grid size-6 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg"><IconFolderPlus className="size-3.5" /></button></Tip>
+            {layout === 'project' && (
+              <Tip label={t`添加项目`}><button type="button" aria-label={t`添加项目`} onClick={props.onAddProject} className="grid size-6 place-items-center rounded-md text-fg-4 transition-colors hover:bg-hover hover:text-fg"><IconFolderPlus className="size-3.5" /></button></Tip>
+            )}
           </div>
         </div>
 
-        {(filterTag || (hasLinkedServers && serverFilter !== 'relevant')) && (
+        {searchVisible && (
+          <SearchField
+            ref={searchInputRef}
+            size="md"
+            value={query}
+            onChange={setQuery}
+            placeholder={layout === 'project' ? t`筛选项目或会话…` : t`筛选会话或项目…`}
+            aria-label={layout === 'project' ? t`筛选项目或会话` : t`筛选会话或项目`}
+            className="mx-2 mb-1.5 mt-0.5"
+            inputClassName="h-8 text-xs"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.keyCode !== 229 && !query) {
+                event.preventDefault();
+                setSearchOpen(false);
+              }
+            }}
+          />
+        )}
+
+        {activeFilterCount > 0 && (
           <div className="mb-1 flex flex-wrap items-center gap-1 px-2">
-            {hasLinkedServers && serverFilter !== 'relevant' && (
+            {serverFiltered && (
               <span className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-soft pl-2 pr-1 text-xs text-accent">
                 {serverFilter === 'all' ? <IconLink className="size-3" /> : serverFilter === 'local' ? <IconLaptop className="size-3" /> : <IconServer className="size-3" />}
                 {serverFilter === 'all' ? <Trans>全部服务器</Trans> : serverFilter === 'local' ? <Trans>仅本机</Trans> : peerServers.find((item) => item.id === serverFilter)?.name}
                 <button type="button" aria-label={t`恢复默认服务器范围`} onClick={() => setServerFilter('relevant')} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
+              </span>
+            )}
+            {activeOnly && (
+              <span className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-soft pl-2 pr-1 text-xs text-accent">
+                <Trans>仅进行中</Trans>
+                <button type="button" aria-label={t`取消仅进行中筛选`} onClick={() => setActiveOnly(false)} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
+              </span>
+            )}
+            {unreadOnly && (
+              <span className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-soft pl-2 pr-1 text-xs text-accent">
+                <Trans>只看未读</Trans>
+                <button type="button" aria-label={t`取消只看未读筛选`} onClick={() => setUnreadOnly(false)} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
+              </span>
+            )}
+            {showArchived && (
+              <span className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-soft pl-2 pr-1 text-xs text-accent">
+                <Trans>已归档</Trans>
+                <button type="button" aria-label={t`隐藏已归档`} onClick={() => setShowArchived(false)} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
               </span>
             )}
             {filterTag && (
@@ -850,18 +1113,34 @@ export function Sidebar(props: Props) {
         )}
 
         <div ref={listRef} style={{ paddingTop: listWindow.padTop, paddingBottom: listWindow.padBottom }}>
-          {entries.slice(listWindow.from, listWindow.to).map((entry, offset) => (
-            <div key={entry.key} ref={listWindow.measure(listWindow.from + offset)} className={cn('pb-px', entry.kind === 'project' && entry.spaced && 'pt-2')}>
-              {renderEntry(entry)}
-            </div>
-          ))}
+          {entries.slice(listWindow.from, listWindow.to).map((entry, offset) => {
+            const entryIndex = listWindow.from + offset;
+            return (
+              <div key={entry.key} data-sidebar-index={entryIndex} ref={listWindow.measure(entryIndex)} className={cn('pb-px', entry.kind === 'project' && entry.spaced && 'pt-2')}>
+                {renderEntry(entry)}
+              </div>
+            );
+          })}
         </div>
-        {layout === 'time' && !timeline.length && <p className="px-3 py-8 text-center text-sm text-fg-3">{filterTag || (hasLinkedServers && serverFilter !== 'relevant') ? t`没有匹配的结果` : t`还没有会话`}</p>}
+        {layout === 'time' && !timeline.length && <p className="px-3 py-8 text-center text-sm text-fg-3">{emptyMessage}</p>}
         {layout === 'project' && !groups.length && (
           <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
-            <p className="text-sm text-fg-3">{filterTag || (hasLinkedServers && serverFilter !== 'relevant') ? t`没有匹配的结果` : t`还没有项目`}</p>
-            {!filterTag && serverFilter === 'relevant' && <Button size="sm" onClick={props.onAddProject}><IconFolderPlus /><Trans>添加项目</Trans></Button>}
+            <p className="text-sm text-fg-3">{emptyMessage}</p>
+            {!needle && activeFilterCount === 0 && <Button size="sm" onClick={props.onAddProject}><IconFolderPlus /><Trans>添加项目</Trans></Button>}
           </div>
+        )}
+        {needle && (
+          <button
+            type="button"
+            onClick={() => props.onOpenSearch({ query: needle, mode: 'content' })}
+            className={cn(
+              'mt-1 flex w-full items-center gap-2 rounded-lg text-left text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg',
+              mobile ? 'min-h-11 px-2.5' : 'h-8 px-2',
+            )}
+          >
+            <IconSearch className="size-3.5 shrink-0 text-fg-4" />
+            <span className="min-w-0 flex-1 truncate"><Trans>在消息内容中搜索「{needle}」</Trans></span>
+          </button>
         )}
 
       </div>

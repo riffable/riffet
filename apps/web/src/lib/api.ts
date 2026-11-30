@@ -170,6 +170,7 @@ export interface ProjectRecord {
   createdAt: string;
   updatedAt: string;
   tags?: string[];
+  pinnedAt?: string;
   archivedAt?: string;
   /** Present when this directory is a git worktree cut from another project. */
   worktree?: { originProjectId: string; branch: string };
@@ -728,7 +729,7 @@ export const api = {
   taskWorkspaceLocation: () => request<{ path: string; source: 'custom' | 'default'; available: boolean; error?: string }>('/api/task-workspaces/location'),
   promoteProject: (id: string, name: string) => request<ProjectRecord>(`/api/projects/${encodeURIComponent(id)}/promote`, json('POST', { name })),
   createProject: (body: { cwd: string; name?: string }) => request<ProjectRecord>('/api/projects', json('POST', body)),
-  updateProject: (id: string, body: { name?: string; tags?: string[]; archived?: boolean }) => request<ProjectRecord>(`/api/projects/${encodeURIComponent(id)}`, json('PATCH', body)),
+  updateProject: (id: string, body: { name?: string; tags?: string[]; archived?: boolean; pinned?: boolean }) => request<ProjectRecord>(`/api/projects/${encodeURIComponent(id)}`, json('PATCH', body)),
   deleteProject: (id: string) => request<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   browse: (path?: string) => request<BrowseResult>('/api/browse', json('POST', path ? { path } : {})),
   /** Ask the server host to open its native folder chooser (Finder/Explorer equivalent). */

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { isDoneUnseen, type Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { isAssistantProject, sidebarProjectMap } from '@/lib/project-family';
+import { isActiveSession } from '@/lib/session-order';
 import { serverOfObject } from '@/lib/server-routing';
 import { readStored, writeStored } from '@/lib/utils';
 import { useLists } from './state/stores';
@@ -23,6 +24,7 @@ interface Filters {
   showArchived: boolean;
   filterTag: string;
   unreadOnly: boolean;
+  activeOnly?: boolean;
 }
 
 /** The timeline and project groups show these same rows. Count unread before either layout folds its rows. */
@@ -49,7 +51,9 @@ export function selectSidebarSessions(sessions: readonly Session[], visibleProje
     if ((!filters.showArchived && session.archivedAt) || (filters.filterTag && !session.tags?.includes(filters.filterTag))) continue;
     const unread = isDoneUnseen(session);
     if (inScope && unread) unreadCount++;
-    if (!filters.unreadOnly || selected || unread) rows.push(session);
+    if (filters.activeOnly && !selected && !isActiveSession(session)) continue;
+    if (filters.unreadOnly && !selected && !unread) continue;
+    rows.push(session);
   }
   return { rows, tags: [...tags].sort(), unreadCount };
 }
@@ -57,6 +61,7 @@ export function selectSidebarSessions(sessions: readonly Session[], visibleProje
 export function useSidebarSessions(projects: readonly ProjectRecord[], sessions: readonly Session[], selectedSessionId: string, projectlessName: string, modelChatName = '') {
   const [showArchived, setShowArchived] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [activeOnly, setActiveOnly] = useState(false);
   const [filterTag, setFilterTag] = useState('');
   const [storedFilter, setStoredFilter] = useState(() => readStored(SERVER_FILTER_KEY) || 'relevant');
   const servers = useLists((state) => state.servers);
@@ -70,7 +75,7 @@ export function useSidebarSessions(projects: readonly ProjectRecord[], sessions:
   };
   const visibleProjects = useMemo(() => sidebarProjectMap(projects.filter((project) => !isAssistantProject(project)), showArchived, projectlessName, modelChatName), [projects, showArchived, projectlessName, modelChatName]);
   const result = useMemo(() => selectSidebarSessions(sessions, visibleProjects, {
-    selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly,
-  }), [sessions, visibleProjects, selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly]);
-  return { ...result, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter, showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly };
+    selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly, activeOnly,
+  }), [sessions, visibleProjects, selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly, activeOnly]);
+  return { ...result, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter, showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly };
 }

@@ -64,12 +64,16 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
   });
   /** The quick-chat project belongs to the workbench: renaming, archiving or deleting it would strand every quick chat. */
   const ownProject=(id:string)=>{if(store.getProject(id).system)throw new AppError('SYSTEM_PROJECT','This project is kept by Riffet itself',409);};
-  app.patch<{Params:{id:string};Body:{name?:string;tags?:string[];archived?:boolean}}>('/api/projects/:id',async(request)=>{
+  app.patch<{Params:{id:string};Body:{name?:string;tags?:string[];archived?:boolean;pinned?:boolean}}>('/api/projects/:id',async(request)=>{
     ownProject(request.params.id);
     const body=request.body??{},patch: Record<string,unknown>={};
     if (body.name!==undefined) patch.name=requireString(body.name,'name',200);
     if (body.tags!==undefined) patch.tags=tags(body.tags);
     if (body.archived!==undefined) patch.archivedAt=body.archived?new Date().toISOString():undefined;
+    if (body.pinned!==undefined) {
+      if (typeof body.pinned!=='boolean') throw new AppError('INVALID_INPUT','pinned must be a boolean');
+      patch.pinnedAt=body.pinned?new Date().toISOString():undefined;
+    }
     return store.updateProject(request.params.id,patch);
   });
   app.delete<{Params:{id:string}}>('/api/projects/:id',async(request)=>{ownProject(request.params.id);store.deleteProject(request.params.id);return {ok:true};});

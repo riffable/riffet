@@ -22,7 +22,9 @@ export function useProjectActions({ project, loadBootstrap, selectProject }: {
 
   const projectAction = async (target: ProjectRecord, action: EntityAction) => {
     try {
-      if (action === 'rename') {
+      if (action === 'pin') {
+        lists.replaceProject(await api.updateProject(target.id, { pinned: !target.pinnedAt }));
+      } else if (action === 'rename') {
         const name = await promptDialog({ title: t`重命名项目`, initial: target.name, confirmLabel: t`保存`, multiline: true });
         if (!name?.trim() || name.trim() === target.name) return;
         lists.replaceProject(await api.updateProject(target.id, { name: name.trim() }));
