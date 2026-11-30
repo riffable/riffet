@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
@@ -37,6 +38,9 @@ import riffet.core.subagentEntries
 import riffet.shared.isAssistant
 import riffet.shared.RiffetApi
 import riffet.shared.SessionUpdate
+import riffet.shared.startSession
+import riffet.ui.app.LocalRiffetSnackbar
+import riffet.ui.state.supportsNativeTerminal
 import riffet.ui.app.PageBackHandler
 import riffet.ui.app.PaneAction
 import riffet.ui.app.PaneActionBar
@@ -103,7 +107,7 @@ internal fun SessionDetailsPane(
     onClose: () -> Unit,
     onOpenGit: (() -> Unit)?,
     onOpenFiles: (() -> Unit)?,
-    /** Opens the session's terminal; the tile is shown only when the session has one. */
+    /** Opens this session’s terminal, after an explicit start when needed. */
     onOpenTerminal: ((terminalId: String) -> Unit)?,
     onRename: () -> Unit,
     /** Opens 会话内查找 over the conversation; the host closes this drawer first. */
@@ -137,6 +141,10 @@ internal fun SessionDetailsPane(
     val state = stateLabel(current.state)
     // A quick chat has no checkout, terminal or permissions; its details are the model, tags and times.
     val quickChat = current.backendId == NativeBackendId.CHAT
+    val terminalScope = rememberCoroutineScope()
+    val snackbar = LocalRiffetSnackbar.current
+    val resumeFailed = stringResource(Res.string.session_resume_failed)
+    var openingTerminal by remember(current.id) { mutableStateOf(false) }
     var resumeOpen by remember(current.id) { mutableStateOf(false) }
     var showAll by remember(current.id) { mutableStateOf<WorkKind?>(null) }
     // Nothing left to list: fall back to the first level.
@@ -194,8 +202,29 @@ internal fun SessionDetailsPane(
                             onOpenFiles?.let { add(PaneAction(RiffetIcons.Folder, stringResource(Res.string.session_files), onClick = it)) }
                         }
                         // The agent's own terminal is the assistant's too: it is how a prompt that needs keys is answered.
-                        if (!quickChat && onOpenTerminal != null && terminalId != null) {
-                            add(PaneAction(RiffetIcons.SquareTerminal, stringResource(Res.string.session_terminal)) { onOpenTerminal(terminalId) })
+                        val canStartTerminal = api != null && writeBlocked == null && current.terminalHold == null &&
+                            supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR)
+                        if (!quickChat && onOpenTerminal != null && (terminalId != null || canStartTerminal)) {
+                            add(PaneAction(RiffetIcons.SquareTerminal, stringResource(Res.string.session_terminal), enabled = !openingTerminal) {
+                                if (terminalId != null) onOpenTerminal(terminalId)
+                                else if (api != null && !openingTerminal) {
+                                    openingTerminal = true
+                                    terminalScope.launch {
+                                        try {
+                                            val result = api.startSession(current.id)
+                                            val session = result.session?.takeIf { it.id == current.id }
+                                            if (session != null) store.applySession(session)
+                                            val id = session?.terminalId ?: result.terminal?.takeIf { it.sessionId == current.id }?.id
+                                            if (id != null && store.selected.value?.id == current.id) onOpenTerminal(id)
+                                            else if (id == null) snackbar?.show(resumeFailed)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (failure: Throwable) {
+                                            snackbar?.show(failure.message ?: resumeFailed)
+                                        } finally { openingTerminal = false }
+                                    }
+                                }
+                            })
                         }
                         // Find reads the conversation itself, so it is here for a quick chat too, and open while archived.
                         onFind?.let { add(PaneAction(RiffetIcons.Search, stringResource(Res.string.session_find), onClick = it)) }

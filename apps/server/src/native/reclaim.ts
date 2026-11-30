@@ -87,7 +87,7 @@ export function settledScreen(text: string): string {
  * among the least recently used. Use is when a turn starts or ends, when a client is subscribed, and
  * when its pane shows something new; it persists across restarts. A stopped conversation keeps its
  * provider session id, so the next message relaunches the CLI on the same thread. Only CLIs that can
- * resume are touched; Droid, Pi and DSH stop their own idle processes.
+ * resume are touched; Droid and DSH stop their own idle processes.
  *
  * Each pass also sweeps what no conversation can reach any more: app-servers an earlier service
  * instance left, tmux sessions without a live terminal record, tmux servers of temp instances that

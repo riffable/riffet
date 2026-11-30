@@ -406,7 +406,7 @@ struct ConversationView: View {
         .task { if ready { observeInteraction() } }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer(session, draft: draft) }
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $terminal) { TerminalPage(workbench: workbench, projectID: session.projectId, terminalID: session.terminalId) }
+        .navigationDestination(isPresented: $terminal) { TerminalPage(workbench: workbench, projectID: session.projectId, sessionID: session.id, terminalID: session.terminalId).id(session.id) }
         .sheet(isPresented: $information, onDismiss: { afterDetails?(); afterDetails = nil }) {
             ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus, supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
                                 find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { terminal = true }, rename: { renameTitle = session.title; renaming = true },

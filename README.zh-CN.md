@@ -242,7 +242,7 @@ riffet plugin install my-plugin.tgz
 | TRAE CLI | `traex` | ✓ | ✓（原生） | ✓ | ✓ | ✓ | MCP | ✓ | 咨询、动手 | — | — |
 | DeepSeek Harness | `dsh`（`0.2.0-rc.2+`） | ✓ | — | — | ✓ | — | — | ✓ | 动手 | — | — |
 | Factory Droid | `droid` | ✓ | — | — | ✓ | ✓ | — | ✓ | 动手 | — | — |
-| pi | `pi`（`1.4.0+`） | ✓ | — | — | — | ✓ | — | ✓ | 动手 | — | — |
+| pi | `pi`（`1.4.0+`） | ✓ | ✓ (`tmux`) | — | — | ✓ | — | ✓ | 动手 | — | — |
 
 **可被 @ 调用**：「咨询」只读；「动手」在新的 Git worktree 中运行，可修改文件。支持 Riffet MCP 的 Agent 均可发起调用。
 
@@ -254,7 +254,7 @@ riffet plugin install my-plugin.tgz
 
 | 能力 | 实现 | 参考 |
 | :--- | :--- | :--- |
-| 进程隔离 | Claude Code、Cursor 运行在 Riffet 管理的 `tmux` 中，Codex、TRAE CLI 运行在独立的 app-server 中，服务重启不会中断它们的回合；Droid、pi、DeepSeek Harness 随服务退出 | [消息投递](docs/DELIVERY.md) |
+| 进程隔离 | Claude Code、Cursor 和 pi 运行在 Riffet 管理的 `tmux` 中，Codex、TRAE CLI 运行在独立的 app-server 中，服务重启不会中断它们的回合；Droid 和 DeepSeek Harness 随服务退出 | [消息投递](docs/DELIVERY.md) |
 | 至多一次投递 | 每条会话的输入串行排队，以 Agent 的转录或 hook 回执确认送达；崩溃后不重发未确认的消息 | `apps/server/src/native/dispatch.property.test.ts` |
 | 断点续传 | 会话内容与同步进度在同一事务中写入，客户端断线后从上次的位置继续，不漏不重 | [同步](docs/SYNC-V3.md) |
 | CLI 行为回归检测 | 录制真实的 CLI 会话并在测试中回放；`pnpm record <cli> all --check` 用已安装的版本重录并对比 | `scripts/record.ts` |
@@ -330,7 +330,7 @@ cd apps/macos
 - **使用指南**：[对话、模型与会话](docs/guide/conversation.md) · [Cursor 原生会话与自定义网关](docs/guide/cursor.md) · [工作区、多格式预览与 Git](docs/guide/workspace.md) · [远程访问](docs/guide/remote-access.md) · [运行、部署与维护](docs/guide/operations.md) · [代码结构与前端约定](docs/guide/architecture.md) · [版本、发布与分发](docs/RELEASE.md)
 - **核心工作流**：[团队与成员](docs/TEAM.md) · [任务看板](docs/TASK-BOARD.md) · [审阅发布与会话编排](docs/ORCHESTRATION.md) · [调用其他 Agent](docs/AGENT-CALLS.md) · [运行中会话引导](docs/STEER.md) · [侧边聊天](docs/DISCUSSIONS.md) · [快速对话](docs/QUICK-CHAT.md) · [高亮与收藏](docs/MARKS.md) · [会话分享与 PDF 导出](docs/SHARES.md) · [用量与吞吐统计](docs/STATS.md)
 - **多端与通道**：[设计体系](docs/design/system/README.md) · [Web 设计契约](docs/WEB.md) · [macOS 客户端](docs/MACOS.md) · [Android 与移动端](docs/MOBILE.md) · [iPhone 客户端](docs/IOS.md) · [移动端终端](docs/MOBILE-TERMINAL.md) · [IM 通道](docs/design/channels.md) · [Riffet 浏览器](docs/BROWSER.md) · [Code Studio](docs/CODE-STUDIO.md) · [会话追踪](docs/TRACE.md) · [语音输入](docs/VOICE.md) · [设备操控与 Riffet MCP](docs/DEVICES.md) · [服务器链接](docs/SERVER-LINKS.md) · [主题系统](docs/THEMES.md)
-- **扩展与运维**：[扩展管理](docs/EXTENSIONS.md) · [插件开发指南](docs/PLUGINS.md) · [插件架构](docs/PLUGIN_ARCHITECTURE.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [pi RPC](docs/PI.md) · [更新机制](docs/UPDATE.md) · [消息投递](docs/DELIVERY.md) · [同步](docs/SYNC-V3.md) · [安全模型](docs/SECURITY.md) · [传输与身份安全](docs/TRANSPORT-SECURITY.md)
+- **扩展与运维**：[扩展管理](docs/EXTENSIONS.md) · [插件开发指南](docs/PLUGINS.md) · [插件架构](docs/PLUGIN_ARCHITECTURE.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [Pi 终端](docs/PI.md) · [更新机制](docs/UPDATE.md) · [消息投递](docs/DELIVERY.md) · [同步](docs/SYNC-V3.md) · [安全模型](docs/SECURITY.md) · [传输与身份安全](docs/TRANSPORT-SECURITY.md)
 
 ## 致谢与许可证
 

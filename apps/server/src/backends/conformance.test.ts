@@ -251,7 +251,7 @@ describe('backend conformance suite', () => {
     const { registry } = await createFullBackendHarness();
     const surviving = registry.list().filter(driver => driver.traits?.survivesRestart === true);
 
-    expect(surviving.map(driver => driver.id)).toEqual(expect.arrayContaining(['claude', 'codex', 'traex', 'cursor', 'antigravity']));
+    expect(surviving.map(driver => driver.id)).toEqual(expect.arrayContaining(['claude', 'codex', 'traex', 'cursor', 'antigravity', 'pi']));
     for (const driver of surviving) {
       const mode = restartObservation(driver.id);
       expect(['hook', 'daemon'], `${driver.id} declares survivesRestart=true and must register restartObservation()`).toContain(mode);

@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct TerminalPage: View {
     let workbench: Workbench
     let projectID: String
+    var sessionID: String? = nil
     var terminalID: String? = nil
     @Environment(\.scenePhase) private var phase
     @Environment(\.palette) private var palette
@@ -41,7 +42,14 @@ struct TerminalPage: View {
                     // The terminal's own background runs on under the home indicator, so no band of the page shows.
                     .background { if let background = controller.background { Color(uiColor: background).ignoresSafeArea(edges: .bottom) } }
             } else if busy { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else {
+            else if let sessionID {
+                ContentUnavailableView {
+                    Label("没有终端", systemImage: "terminal")
+                } actions: {
+                    Button("重新打开 Agent") { Task { await reopen(sessionID) } }
+                        .disabled(busy || workbench.api == nil || workbench.listedSession(sessionID)?.archivedAt != nil)
+                }
+            } else {
                 ContentUnavailableView {
                     Label("没有终端", systemImage: "terminal")
                 } description: { Text("Shell 在 Mac 上运行。离开此页面后进程继续运行。") } actions: {
@@ -53,7 +61,7 @@ struct TerminalPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu {
             // Switching is only a choice with a second terminal to switch to.
-            if terminals.count > 1 {
+            if sessionID == nil, terminals.count > 1 {
                 Picker("终端", selection: $selectedID) {
                     ForEach(terminals, id: \.id) { terminal in Text(terminal.title.isEmpty ? (terminal.kind == .shell ? "Shell" : String(localized: "Agent 终端", bundle: .riffet)) : terminal.title).tag(Optional(terminal.id)) }
                 }
@@ -70,7 +78,7 @@ struct TerminalPage: View {
                 }
                 Menu {
                     Section {
-                        Button("新建 Shell", systemImage: "plus") { Task { await create() } }.disabled(busy)
+                        if sessionID == nil { Button("新建 Shell", systemImage: "plus") { Task { await create() } }.disabled(busy) }
                         Button("刷新终端列表", systemImage: "arrow.clockwise") { Task { await load() } }
                     }
                     if selectedID != nil {
@@ -85,10 +93,13 @@ struct TerminalPage: View {
                 } label: { Label("终端操作", systemImage: "ellipsis.circle") }
             }
         }
-        .task(id: projectID) {
-            selectedID = terminalID
+        .task(id: [projectID, sessionID, terminalID]) {
+            selectedID = nil
             await load()
             if let selectedID, phase == .active { controller.start(workbench: workbench, terminalID: selectedID) }
+        }
+        .onChange(of: controller.exited) { _, exited in
+            if exited, sessionID != nil { selectedID = nil }
         }
         .onChange(of: selectedID) { _, id in
             cancelBackgroundGrace()
@@ -171,12 +182,45 @@ struct TerminalPage: View {
         UIApplication.shared.endBackgroundTask(backgroundTaskID)
         backgroundTaskID = .invalid
     }
-    private func load() async {
+    static func liveTerminals(_ list: [TerminalInfo], projectID: String, sessionID: String?, boundID: String?) -> [TerminalInfo] {
+        list.filter { pane in
+            guard pane.projectId == projectID, pane.state != .exited else { return false }
+            guard let sessionID else { return true }
+            return pane.sessionId == sessionID && pane.id == boundID
+        }
+    }
+
+    private func load(boundID: String? = nil) async {
         do {
             guard let api = workbench.api else { throw InspectorFailure.disconnected }
-            terminals = try await api.terminals().filter { $0.projectId == projectID && $0.state != .exited }
-            if selectedID == nil { selectedID = terminals.first?.id }
+            let binding = boundID ?? terminalID
+            let list: [TerminalInfo]
+            if sessionID != nil {
+                if let binding { list = [try await api.terminal(id: binding)] } else { list = [] }
+            } else {
+                list = try await api.terminals()
+            }
+            try Task.checkCancellation()
+            terminals = Self.liveTerminals(list, projectID: projectID, sessionID: sessionID, boundID: binding)
+            selectedID = sessionID == nil ? (selectedID ?? terminalID ?? terminals.first?.id) : terminals.first?.id
             error = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            if sessionID != nil { selectedID = nil }
+            self.error = error.riffetMessage
+        }
+    }
+
+    private func reopen(_ sessionID: String) async {
+        guard let api = workbench.api, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await api.startSession(id: sessionID)
+            if let session = result.session, session.id == sessionID { workbench.store.applySession(session: session) }
+            let boundID = result.session?.id == sessionID ? result.session?.terminalId : result.terminal?.id
+            guard let boundID else { throw ClientFailure(String(localized: "Agent 未返回会话，请重新读取后重试", bundle: .riffet)) }
+            await load(boundID: boundID)
         } catch { self.error = error.riffetMessage }
     }
     private func create() async {

@@ -29,7 +29,7 @@
 | `SERVER_BUDGET` | 冷会话时间线保留天数、后台任务单次读取上限、解析后转录缓存上限、事件循环阻塞阈值、空闲收缩周期与后台 worker 空闲退出时间 |
 | `SERVER_PROFILE_BUDGET` | 服务端运行档位（`full` / `lite`）各自的稳态占用软上限、V8 老生代上限、SQLite `cache_size` / `mmap_size`、时间线与行展开缓存上限及 worker 策略 |
 | `STORAGE_BUDGET` | 日志内联与包络上限、Zstd 压缩阈值与 Tier-2 外部文件分流阈值、工具全文索引上限、在线增量页回收阈值、截断行按需展开 LRU 上限、归档冷输出裁剪策略 |
-| `AGENT_PROCESS_BUDGET` | 会话 CLI 的空闲阈值与内存预算、内存压力下的缩短倍数、最短存活时间、Droid/Pi/DSH 的空闲停止时间、临时实例的空闲退出时间、扫除的宽限时间 |
+| `AGENT_PROCESS_BUDGET` | 会话 CLI 的空闲阈值与内存预算、内存压力下的缩短倍数、最短存活时间、Droid/DSH 的空闲停止时间、临时实例的空闲退出时间、扫除的宽限时间 |
 | `PLUGIN_MARKET_BUDGET` | 可添加的插件源个数、单个索引大小上限、索引（含读取失败）缓存时长、同时读取的索引数、单次读取和整次列出的时限 |
 
 各端的占用口径：Mac 用活动监视器的「内存」（`footprint` 的 phys_footprint），Web 用 JS 堆，iOS 用 phys_footprint，Android 用总 PSS，服务端用 RSS。
@@ -112,7 +112,7 @@
 
 ### 3.10 子进程有所有者、有最后使用时间、有内存预算
 
-服务为会话拉起的长期进程（会话的 CLI、tmux 服务、Codex app-server，以及 CLI 自己启动的 MCP 子进程）由 `native/reclaim.ts` 统一回收。Droid、Pi 是无终端的子进程，是否忙碌只有各自的 runtime 知道，所以由 runtime 自己在空闲后停止；DSH 的桥接进程由所有 DSH 会话共用，也自己停止。这三者的阈值同样取自 §2 的 `AGENT_PROCESS_BUDGET`。
+服务为会话拉起的长期进程（会话的 CLI、tmux 服务、Codex app-server，以及 CLI 自己启动的 MCP 子进程）由 `native/reclaim.ts` 统一回收。Pi 的交互进程在 tmux 中，遵循下述保留条件。Droid 自行停止空闲的无终端子进程。DSH 自行停止各会话共用的桥接进程。两者的阈值取自 §2 的 `AGENT_PROCESS_BUDGET`。
 
 **所有者**
 

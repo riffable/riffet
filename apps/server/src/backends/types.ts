@@ -364,6 +364,8 @@ export interface NativeBackendTraits {
   detachedSubagents?: boolean;
   /** Session state, statistics and screen dialogs are kept by the driver's own service, not the backend service. */
   ownsSessionObservation?: boolean;
+  /** False when the driver observes prompts through its own protocol, including during startup. */
+  screenDialogs?: false;
   /**
    * `listModels` answers from a provider catalog the driver keeps itself, because its launch and
    * configuration checks read the same one; the backend service does not cache it a second time.
@@ -734,6 +736,8 @@ export interface NativeBackendDriver {
    * The service is shutting down: release every session and end only what dies with the service. A CLI that
    * outlives it (`survivesRestart`) keeps running. The service never disposes sessions at shutdown.
    */
+  /** Cancel pending protocol I/O before shutdown waits for dispatch workers. Leave the native process alive. */
+  quiesce?(host: NativeBackendHost): void;
   close?(host: NativeBackendHost): void | Promise<void>;
 }
 

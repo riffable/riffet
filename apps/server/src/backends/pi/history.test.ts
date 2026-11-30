@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { findPiTranscript, forkPiTranscript, readPiTranscript } from './history.js';
+import { createPiTranscript, findPiTranscript, forkPiTranscript, readPiTranscript } from './history.js';
 
 const dirs: string[] = [];
 const originalSessionDir = process.env.PI_CODING_AGENT_SESSION_DIR;
@@ -32,6 +32,24 @@ describe('pi transcript location', () => {
 
     process.env.PI_CODING_AGENT_SESSION_DIR = sessions;
     await expect(findPiTranscript('s1', '/repo', agent)).resolves.toBe(file);
+  });
+
+  it('uses Pi project settings paths for an empty managed transcript when the environment override is empty', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-pi-session-settings-'));
+    dirs.push(dir);
+    const project = join(dir, 'repo');
+    const agent = join(dir, 'agent');
+    const projectDir = join(project, '.pi');
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(agent);
+    writeFileSync(join(projectDir, 'settings.json'), JSON.stringify({ sessionDir: '../configured-sessions' }));
+    writeFileSync(join(agent, 'settings.json'), JSON.stringify({ sessionDir: '../global-sessions' }));
+    process.env.PI_CODING_AGENT_SESSION_DIR = '';
+
+    const session = await createPiTranscript(project, agent);
+    expect(session.path.startsWith(join(dir, 'configured-sessions') + '/')).toBe(true);
+    await expect(findPiTranscript(session.nativeSessionId, project, agent)).resolves.toBe(session.path);
+    await expect(readPiTranscript(session.path, session.nativeSessionId)).resolves.toMatchObject({ entries: [], chain: [] });
   });
 
   it('forks a pi session JSONL cleanly and truncates through a target turn when requested', async () => {

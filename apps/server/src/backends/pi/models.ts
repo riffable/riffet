@@ -1,20 +1,25 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { ModelConfigOption, ModelInfo, NativeSlashItem } from '../../../../../packages/contracts/src/index.js';
+import { join, resolve } from 'node:path';
+import type { ModelConfigOption, ModelInfo, NativeRunConfig, NativeSlashItem } from '../../../../../packages/contracts/src/index.js';
 import { parseVersion, versionAtLeast } from '../shared/cli-version.js';
 import { isCliMissing, resolveCliExecutable, shellFunctionInvocation } from '../shared/cli-resolve.js';
 import { scanCommandRoots, scanSkillRoots } from '../shared/skill-files.js';
 import type { NativeBackendAvailability, NativeBackendProfileConfig } from '../types.js';
 import { piAgentDir } from './history.js';
 import { expandHome } from '../../environment.js';
+import { AppError } from '../../errors.js';
 import { nativeModelEffort, parseNativeModelSelection } from '../shared/model-selection.js';
-import { splitModel, type PiDesired } from './runtime-shared.js';
+import {
+  errorMessage, piModelValue, readReported, REQUEST_TIMEOUT_MS, sameSelection, splitModel,
+  type PiConversation, type PiDesired,
+} from './runtime-shared.js';
+import type { PiRpcTransport } from './transport.js';
 import { piCustomEndpoint, piCustomModelId, piProviderId, piProviderModels } from './provider.js';
 
 /*
  * Discovery that must never start a conversation (docs/PI.md §2): the installed CLI is checked with
- * `--version`/`--help`, and models, skills and commands are read from pi's own files. A live RPC
+ * `--version`/`--help`, and models, skills and commands are read from pi's own files. A live
  * process may answer with more current data, but nothing here waits for one.
  */
 
@@ -39,7 +44,7 @@ function finite(value: unknown): number | undefined {
 
 /** The agent directory a profile reads: its configured one, else pi's own default. */
 export function piProfileAgentDir(profile: NativeBackendProfileConfig): string {
-  return expandHome(str(profile.config.configDir) ?? piAgentDir());
+  return resolve(expandHome(str(profile.config.configDir) ?? piAgentDir()));
 }
 
 /** The launch a profile resolves to, shared by the probe and the runtime. */
@@ -91,7 +96,7 @@ export async function piDefaultModel(profile: NativeBackendProfileConfig, signal
   const settings = await readPiSettings(profile);
   const model = settings.defaultModel;
   if (!model) return undefined;
-  return model.includes('/') || !settings.defaultProvider ? model : `${settings.defaultProvider}/${model}`;
+  return !settings.defaultProvider || model.startsWith(`${settings.defaultProvider}/`) ? model : `${settings.defaultProvider}/${model}`;
 }
 
 export async function piSelection(profile: NativeBackendProfileConfig, value: string | undefined, signal?: AbortSignal): Promise<PiDesired | undefined> {
@@ -277,36 +282,32 @@ export async function listPiSlashItems(profile: NativeBackendProfileConfig, cwd:
   ];
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** The first pi whose RPC mode carries the commands this backend relies on. */
+/** Oldest release verified against the interactive extension APIs used by the bridge. */
 export const PI_MINIMUM_VERSION = '1.4.0';
 
 /**
- * Whether pi can serve this profile, without starting a session or loading MCP. `--help` must name
- * RPC mode and the version must be one this backend was written against; an older CLI is refused
- * rather than reported as merely untested.
+ * Whether Pi can serve this profile, without starting a session or loading MCP. The help output
+ * also identifies builds that accept regular TUI mode, which the adapter prefers when available.
  */
-export async function probePiCli(profile: NativeBackendProfileConfig): Promise<NativeBackendAvailability> {
+export async function probePiCli(profile: NativeBackendProfileConfig, signal?: AbortSignal): Promise<NativeBackendAvailability & { supportsRegularTui?: boolean }> {
+  signal?.throwIfAborted();
   const launch = piLaunchCommand(profile);
   const { spawn } = await import('node:child_process');
   const run = (args: string[]) => new Promise<string>((resolvePromise, reject) => {
-    const child = spawn(launch.command, [...launch.args, ...args], { env: piEnvironment(profile), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(launch.command, [...launch.args, ...args], {
+      env: { ...piEnvironment(profile), PI_OFFLINE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+      signal, killSignal: 'SIGKILL',
+    });
     let output = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('timed out')); }, 10_000);
     child.stdout.on('data', (chunk: Buffer) => { if (output.length < 256 * 1024) output += chunk.toString(); });
     child.stderr.on('data', (chunk: Buffer) => { if (output.length < 256 * 1024) output += chunk.toString(); });
     child.once('error', error => { clearTimeout(timer); reject(error); });
-    child.once('exit', () => { clearTimeout(timer); resolvePromise(output); });
+    child.once('close', () => { clearTimeout(timer); resolvePromise(output); });
   });
   try {
     const version = await run(['--version']);
     const help = await run(['--help']);
-    if (!/--mode\b/.test(help) || !/\brpc\b/.test(help)) {
-      return { available: false, reason: `“${launch.configured}” does not support \`pi --mode rpc\`; update pi.`, version: parseVersion(version)?.text };
-    }
     const found = parseVersion(version);
     if (!versionAtLeast(found, PI_MINIMUM_VERSION)) {
       return {
@@ -315,12 +316,56 @@ export async function probePiCli(profile: NativeBackendProfileConfig): Promise<N
         ...(found ? { version: found.text } : {}),
       };
     }
-    return { available: true, version: found?.text };
+    if (!/--extension\b/.test(help) || !/--session-id\b/.test(help)) {
+      return { available: false, reason: `“${launch.configured}” must support Pi's --extension and --session-id options.`, version: found?.text };
+    }
+    return { available: true, version: found?.text, supportsRegularTui: /--tui-mode\b[^\n]*\bregular\b/.test(help) };
   } catch (error) {
+    signal?.throwIfAborted();
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       const cliMissing = isCliMissing(resolveCliExecutable({ command: launch.configured }));
       return { available: false, ...(cliMissing ? { cliMissing: true } : {}), reason: `Cannot find “${launch.configured}”. Install pi or set this profile's executable to its absolute path.` };
     }
     return { available: false, reason: `Could not start pi at “${launch.command}” (${errorMessage(error)}).` };
+  }
+}
+
+/** The workbench shows custom endpoint models without Pi's internal provider alias. */
+export function piRuntimeModelValue(profile: NativeBackendProfileConfig, provider: string | undefined, modelId: string, thinkingLevel?: string): string {
+  return piModelValue(piCustomEndpoint(profile) && provider === piProviderId(profile) ? undefined : provider, modelId, thinkingLevel);
+}
+
+export async function piDesiredSelection(state: PiConversation, config: NativeRunConfig, signal?: AbortSignal): Promise<PiDesired> {
+  const value = config.model ?? state.session.model ?? str(state.profile.config.defaultModel);
+  return await piSelection(state.profile, value || await piDefaultModel(state.profile, signal), signal) ?? {};
+}
+
+export async function applyPiSelection(state: PiConversation, rpc: PiRpcTransport, desired: PiDesired): Promise<void> {
+  try {
+    const changeModel = desired.modelId && !sameSelection(state.reported, { provider: desired.provider, modelId: desired.modelId });
+    if (changeModel) {
+      if (!desired.provider) throw new AppError('INVALID_MODEL', 'A Pi model must name its provider as provider/modelId.', 400);
+      await rpc.request({ type: 'set_model', provider: desired.provider, modelId: desired.modelId }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    }
+    if (desired.thinkingLevel && (changeModel || desired.thinkingLevel !== state.reported.thinkingLevel)) {
+      const levels = await rpc.request({ type: 'get_available_thinking_levels' }, { timeoutMs: REQUEST_TIMEOUT_MS });
+      const available = Array.isArray(levels.levels) ? levels.levels : [];
+      if (available.length && !available.includes(desired.thinkingLevel)) {
+        throw new AppError('INVALID_MODEL', `This Pi model does not support thinking level ${desired.thinkingLevel}.`, 400);
+      }
+      await rpc.request({ type: 'set_thinking_level', level: desired.thinkingLevel }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    }
+    const info = await rpc.request({ type: 'get_state' }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    const recentEvent = typeof info.eventSequence === 'number' && info.eventSequence < (state.proc?.eventSequence ?? 0);
+    const current = recentEvent ? state.reported : readReported(info);
+    if (!sameSelection(current, desired)) throw new AppError('NATIVE_SETTINGS_UNCONFIRMED', 'Pi did not confirm the selected model and thinking level.', 503);
+    state.reported = current;
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    const message = errorMessage(error);
+    if (rpc.isClosed || message === 'Pi is already processing input') {
+      throw new AppError('CLI_BUSY', `Waiting for the Pi terminal (${message}).`, 409);
+    }
+    throw new AppError('INVALID_MODEL', `Pi refused this model selection (${message}).`, 400);
   }
 }

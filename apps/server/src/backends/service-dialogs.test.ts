@@ -41,7 +41,7 @@ function session(patch: Partial<Session> = {}): Session {
 
 interface Harness { service: NativeBackendService; emit: (message: NativeControlMessage) => void; driverResponds: NativeInteraction[]; terminalWrites: string[][]; attach: () => void; }
 
-function harness(options: { backendId?: 'claude' | 'cursor'; screen?: string; protocolInteraction?: NativeInteraction; deferTerminal?: boolean; endorsed?: boolean; beforeOperation?: () => void; beforeControl?: () => void; afterKey?: (keys: string[]) => void; afterEnterScreen?: string } = {}): Harness {
+function harness(options: { backendId?: 'claude' | 'cursor'; screenDialogs?: false; readScreen?(): void; screen?: string; protocolInteraction?: NativeInteraction; deferTerminal?: boolean; endorsed?: boolean; beforeOperation?: () => void; beforeControl?: () => void; afterKey?: (keys: string[]) => void; afterEnterScreen?: string } = {}): Harness {
   let current = session({ backendId: options.backendId ?? 'claude', ...(options.deferTerminal ? { terminalId: undefined } : {}) });
   const terminalWrites: string[][] = [];
   const driverResponds: NativeInteraction[] = [];
@@ -49,7 +49,7 @@ function harness(options: { backendId?: 'claude' | 'cursor'; screen?: string; pr
 
   const driver = {
     id: options.backendId ?? 'claude',
-    traits: options.backendId === 'cursor' ? CURSOR_TRAITS : CLAUDE_TRAITS,
+    traits: { ...(options.backendId === 'cursor' ? CURSOR_TRAITS : CLAUDE_TRAITS), screenDialogs: options.screenDialogs },
     label: 'Test backend',
     profiles: () => [{ id: 'local', backendId: options.backendId ?? 'claude', name: 'Local', isDefault: true, config: {} }] as ProfileConfig[],
     capabilities: () => ({ backendId: options.backendId ?? 'claude', label: 'Test backend', modes: [], permissions: [], interactionTransport: 'protocol', supportsResume: true, supportsInterrupt: true, supportsHistory: true, supportsModelSelection: true, supportsModeSelection: false, supportsPermissionSelection: false }),
@@ -80,7 +80,7 @@ function harness(options: { backendId?: 'claude' | 'cursor'; screen?: string; pr
 
   const terminal = {
     get: async () => terminalInfo,
-    screen: async () => options.screen ?? TRUST_SCREEN,
+    screen: async () => { options.readScreen?.(); return options.screen ?? TRUST_SCREEN; },
     withInteraction: async (_id: string, task: (control: unknown) => Promise<unknown>) => {
       options.beforeControl?.();
       return task({
@@ -258,6 +258,17 @@ describe('terminal dialogs in the backend service', () => {
     attach();
     await vi.advanceTimersByTimeAsync(2 * 1500);
     expect(received.some(message => message.type === 'status' && message.status.interaction?.title === 'Accessing workspace:')).toBe(true);
+  });
+
+  it('skips both one-shot and periodic captures for a driver with protocol-reported terminal prompts', async () => {
+    vi.useFakeTimers();
+    const readScreen = vi.fn();
+    const { service } = build({ screenDialogs: false, readScreen });
+    const control = service.watchControl('session-a', () => undefined);
+    expect(await service.interaction(session())).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(readScreen).not.toHaveBeenCalled();
+    control.close();
   });
 
   it('leaves Cursor sessions alone: its driver already parses its own screen', async () => {

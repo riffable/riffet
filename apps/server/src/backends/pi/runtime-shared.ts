@@ -1,29 +1,24 @@
-import type { ChildProcess } from 'node:child_process';
 import type {
+  NativeActivity,
   NativeContext,
-  NativeInteraction,
   NativeStatus,
   Project,
   Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { AGENT_PROCESS_BUDGET } from '../../../../../packages/contracts/src/index.js';
-import type { DormancyClock } from '../shared/dormancy.js';
 import { KeyedTurnTrackers } from '../shared/turn-tracker.js';
 import type { NativeBackendProfileConfig, NativeControlMessage } from '../types.js';
 import type { PiEntry } from './history.js';
 import type { PiStepMetering } from './metering.js';
+import type { PiTerminalBinding, PiTerminalConnection } from './binding.js';
 import type { PiRpcTransport } from './transport.js';
+import type { PiLiveBranch } from './transcript.js';
 
 const KIB = 1024;
 const MIB = KIB * KIB;
 
-/** A conversation with nothing running gives its process back after this long (droid's own choice). */
-export const IDLE_STOP_MS = AGENT_PROCESS_BUDGET.headlessIdleMinutes * 60_000;
-export const START_TIMEOUT_MS = 60_000;
 export const REQUEST_TIMEOUT_MS = 30_000;
-/** How long a written prompt may go unacknowledged before pi is stopped; until then a late ack still confirms it. */
+/** A written command stays fenced if its bridge response is lost. */
 export const PROMPT_ACK_GRACE_MS = 5 * 60_000;
-export const STDERR_TAIL = 4 * KIB;
 // perf-rules: allow Pi RPC inline image limit moved from runtime.ts
 export const MAX_INLINE_IMAGE_BYTES = 20 * MIB;
 export const IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
@@ -33,6 +28,7 @@ export type RecordValue = Record<string, unknown>;
 /** One streamed assistant block that has not reached pi's session file yet. */
 export interface PiDraft {
   key: string;
+  assistantStep: number;
   contentIndex: number;
   thought: boolean;
   text: string;
@@ -46,41 +42,30 @@ export interface PiDraft {
 export interface PiDelivery {
   readonly commandId: string;
   readonly runId: string;
-  readonly text: string;
-  expectedText?: string;
-  disposition?: string;
-  readonly at: string;
-  /** Entry index at the dispatch fence: ownership only looks after it. */
   readonly lastEntryId: string | null;
-  readonly leafId: string | null;
-  readonly recovered?: boolean;
+  readonly at: string;
   entryId?: string;
-}
-
-export interface PiPendingUi {
-  readonly requestId: string;
-  readonly method: string;
-  interaction: NativeInteraction;
-  resolve(response: RecordValue): Promise<void>;
-  timer?: NodeJS.Timeout;
+  receiptTimer?: NodeJS.Timeout;
+  readonly recovered?: boolean;
 }
 
 export interface PiProcess {
-  readonly child: ChildProcess;
-  readonly rpc: PiRpcTransport;
-  stderr: string;
+  readonly connection: PiTerminalConnection;
+  ready: boolean;
+  identityConfirmed: boolean;
   stopping: boolean;
   exited: boolean;
-  launchKey: string;
   exitTask?: Promise<void>;
   settling?: Promise<void>;
-  pendingSettle?: RecordValue;
-  stopTask?: Promise<void>;
-  /** A settled run was aborted by pi. */
-  settledAborted: boolean;
-  /** Final retry failure, which outranks the last assistant's stop reason. */
-  retryError?: string;
+  syncing?: { rpc: PiRpcTransport; task: Promise<void> };
+  pid?: number;
+  pendingCommandId?: string;
+  eventSequence?: number;
+  adopted?: boolean;
+  lastSettlement?: string;
   lastAssistant?: RecordValue;
+  /** Handshake events that may have arrived in the same read as the state response. */
+  snapshotEvents?: { frames: RecordValue[]; bytes: number };
 }
 
 export interface PiDesired {
@@ -99,11 +84,19 @@ export interface PiConversation {
   readonly wakers: Set<() => void>;
   context?: NativeContext;
   proc?: PiProcess;
+  terminal: PiTerminalBinding;
   starting?: Promise<PiProcess>;
+  observing?: Promise<PiProcess | undefined>;
   status: NativeStatus;
   failure?: string;
+  connectionFailure?: string;
   disposed: boolean;
   nativeActive: boolean;
+  terminalAttention?: RecordValue;
+  branch?: PiLiveBranch;
+  configuring?: boolean;
+  /** A queued turn can start before the previous turn finishes draining. */
+  readonly settlingTurns: Set<string>;
   /** The selection a send must apply before its prompt. */
   desired?: PiDesired;
   /** What pi last reported. */
@@ -114,29 +107,14 @@ export interface PiConversation {
   readonly turns: Map<string, { commandId: string; runId: string }>;
   readonly drafts: Map<string, PiDraft>;
   readonly metering: PiStepMetering;
-  /** The turn the streamed blocks belong to: a confirmed entry id, else the command id. */
-  streamTurn?: string;
   activeTurn?: string;
   activeRunId?: string;
   /** Increments for each assistant message in a turn; draft keys stay unique across tool loops. */
   assistantStep: number;
-  /** A stop was requested; the settled event is the outcome. */
-  stopRequested: boolean;
-  readonly pending: PiPendingUi[];
-  readonly knownEntries: Set<string>;
-  /** The last entry id the runtime has seen. */
-  boundary?: string;
   loaded: boolean;
   firstMessage?: string;
-  readonly dormancy: DormancyClock;
-  compaction?: string;
+  compaction?: NativeActivity;
   compactions: number;
-  idleTimer?: NodeJS.Timeout;
-  /** A non-fatal provider message, shown with its own level. */
-  notice?: string;
-  noticeLevel?: 'info' | 'warning' | 'error';
-  /** An automatic retry still running: shown over `notice` without replacing it, gone once the retry or its turn ends. */
-  retryNotice?: string;
 }
 
 export const piTurns = new KeyedTurnTrackers<object>();
@@ -153,11 +131,6 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function isEntry(value: unknown): value is PiEntry {
-  const entry = record(value);
-  return typeof entry?.id === 'string' && typeof entry.type === 'string';
-}
-
 export function messageOf(entry: PiEntry): RecordValue | undefined {
   return record(entry.message);
 }
@@ -171,11 +144,6 @@ export function promptText(entry: PiEntry): string {
     const block = record(value);
     return block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [];
   }).join('\n');
-}
-
-/** Compares what the workbench sent with what pi persisted; an extension may rewrite the text. */
-export function samePrompt(sent: string, stored: string): boolean {
-  return sent.trim() === stored.trim();
 }
 
 /** The workbench model form pi understands: `provider/modelId[effort=level]`. */
@@ -220,12 +188,5 @@ export function notify(state: PiConversation, message: NativeControlMessage): vo
 export function wake(state: PiConversation): void {
   for (const waker of state.wakers) {
     try { waker(); } catch { /* one reader must not stop the others */ }
-  }
-}
-
-export function dropPending(state: PiConversation): void {
-  for (const pending of state.pending.splice(0)) {
-    if (pending.timer) clearTimeout(pending.timer);
-    void pending.resolve({ cancelled: true }).catch(() => undefined);
   }
 }

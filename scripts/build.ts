@@ -111,6 +111,7 @@ try {
   // Native hooks and plugins run in the CLI process, so they remain standalone assets.
   await cp('apps/server/src/backends/dsh/bridge-runtime', 'dist/bridge-runtime', { recursive: true });
   await copyFile('apps/server/src/backends/dsh/NOTICE', 'dist/bridge-runtime/NOTICE');
+  await copyFile('apps/server/src/backends/pi/bridge-extension.mjs', 'dist/bridge-extension.mjs');
   // Riffet's own license and notice travel with every copy of the build.
   await copyFile('LICENSE', 'dist/LICENSE');
   await copyFile('NOTICE', 'dist/NOTICE');

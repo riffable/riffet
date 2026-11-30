@@ -99,7 +99,8 @@ export class WatchHub {
   }
 
   watchesTerminalDialogs(session: Session): boolean {
-    return !this.deps.catalog.traits(backendIdOf(session)).ownsSessionObservation && !session.archivedAt;
+    const traits = this.deps.catalog.traits(backendIdOf(session));
+    return !session.archivedAt && !traits.ownsSessionObservation && traits.screenDialogs !== false;
   }
 
   usesTerminalDialogs(session: Session): boolean {

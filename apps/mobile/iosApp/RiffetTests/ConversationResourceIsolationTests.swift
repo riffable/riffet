@@ -1,7 +1,25 @@
 import XCTest
+import RiffetKit
 @testable import Riffet
 
 final class ConversationResourceIsolationTests: XCTestCase {
+    @MainActor func testSessionTerminalRequiresBothItsBindingAndItsOwner() {
+        func pane(_ id: String, _ owner: String?, _ state: TerminalState = .running) -> TerminalInfo {
+            TerminalInfo(id: id, projectId: "project", sessionId: owner, title: "", kind: owner == nil ? .shell : .native,
+                         state: state, persistent: true, ownerId: nil, epoch: 1, cols: 80, rows: 24, createdAt: "",
+                         exitCode: nil, appearance: nil, cwd: nil, foregroundCommand: nil, paneTitle: nil)
+        }
+        let panes = [pane("shell", nil), pane("other-pane", "other"), pane("old", "mine", .exited), pane("new", "mine")]
+        func select(_ session: String?, _ binding: String?) -> String? {
+            TerminalPage.liveTerminals(panes, projectID: "project", sessionID: session, boundID: binding).first?.id
+        }
+        XCTAssertNil(select("mine", nil))
+        XCTAssertNil(select("mine", "other-pane"))
+        XCTAssertNil(select("mine", "old"))
+        XCTAssertEqual(select("mine", "new"), "new")
+        XCTAssertEqual(select(nil, nil), "shell")
+    }
+
     func testMathNavigationCannotEscapeTheCredentialFreeEndpoint() {
         let origin = URL(string: "http://mac.local:4337/math#tex=x")!
         for allowed in ["http://mac.local:4337/math#tex=y", "http://MAC.local:4337/math"] {

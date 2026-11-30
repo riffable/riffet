@@ -33,7 +33,8 @@ describe('pi RPC JSONL transport', () => {
     const { transport, output, events } = transportFor(input);
     try {
       const text = `a\u2028b\u2029c🙂`;
-      output.write(`${JSON.stringify({ type: 'message_update', text })}\r\n`);
+      const line = Buffer.from(`${JSON.stringify({ type: 'message_update', text })}\r\n`);
+      for (const byte of line) output.write(Buffer.from([byte]));
       output.write('not json\n');
       expect(events).toEqual([{ type: 'message_update', text }]);
     } finally {
@@ -48,7 +49,7 @@ describe('pi RPC JSONL transport', () => {
       const request = transport.request({ type: 'prompt' }, { id: 'x', timeoutMs: 5_000 });
       await tick();
       output.write(`${JSON.stringify({ id: 'x', type: 'response', command: 'prompt', success: false, error: 'provider refused the prompt' })}\n`);
-      await expect(request).rejects.toMatchObject({ name: 'PiRpcError', message: 'provider refused the prompt', command: 'prompt' });
+      await expect(request).rejects.toMatchObject({ name: 'PiRpcError', message: 'provider refused the prompt', command: 'prompt', refused: true });
     } finally {
       transport.close();
     }
@@ -62,7 +63,7 @@ describe('pi RPC JSONL transport', () => {
       const first = transport.request({ type: 'first' }, { id: 'first', timeoutMs: 10_000 });
       void first.catch(() => undefined);
       const second = transport.request({ type: 'second' }, { id: 'second', timeoutMs: 10 });
-      await expect(second).rejects.toMatchObject({ name: 'PiRpcError' });
+      await expect(second).rejects.toMatchObject({ name: 'PiRpcError', refused: false });
       input.release();
       await tick();
       expect(input.chunks).toHaveLength(1);
@@ -76,9 +77,9 @@ describe('pi RPC JSONL transport', () => {
   it('rejects every pending write when it closes', async () => {
     const input = new BackpressureInput();
     const { transport } = transportFor(input);
-    const writing = transport.send({ type: 'extension_ui_response', id: 'one' });
+    const writing = transport.request({ type: 'get_state' });
     await tick();
-    const queued = transport.send({ type: 'extension_ui_response', id: 'two' });
+    const queued = transport.request({ type: 'get_entries' });
     const pendingRequest = transport.request({ type: 'prompt' }, { id: 'pending', timeoutMs: 10_000 });
     transport.close(new PiRpcError('closed for the test'));
     await expect(writing).rejects.toMatchObject({ message: 'closed for the test' });

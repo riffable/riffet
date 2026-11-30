@@ -44,5 +44,6 @@ verify:
 - 请求报 `NATIVE_BACKEND_UNAVAILABLE`：看原因文本，来自 `registry.ts#NativeBackendRegistry` 的 `describeUnavailable`；插件关闭或激活失败时 `riffet logs --scope riffet` 里有 `agent backend <id> of <owner> was not registered`。
 - 运行一直不结束或被判为未确认：先看该会话的 journal 里 `turn_ended` 是否已写，再看 `dispatch-feed.ts` 的 `outcomeType` 映射。
 - 插件驱动没有观察到会话：日志里 `observing <id> failed` 或 `readers were not re-attached`，对应 `plugin-backend.ts`、`plugin-backends.ts`。
+- Pi 重启后终端仍在、运行却无法继续观察时，检查 `PI_TRAITS.survivesRestart`、`../session-identity.ts#restartObservation` 和会话保存的启动标记。终端回执只认扩展记录的 commandId 与原生 user entry。
 - 重启后 tmux 里的插件 Agent 退出、回合记为「CLI 在回复过程中退出」（`runtime_exit`）：看该会话 CLI 自己的日志在停服那一刻是否收到挂断（agy 的 `--log-file` 里是 `Terminal gone`），再查停服路径上是谁调用了插件的 `stop` 或 `host.terminals.stop`。
 - 模型列表陈旧或为空：`catalog.ts#BackendCatalog` 的缓存先返回旧值再后台刷新，失败时保留上一次读到的值；先确认探测本身能跑通。

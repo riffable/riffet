@@ -1627,7 +1627,7 @@ describe('pi compatibility for clients that did not negotiate pi-agent', () => {
     const present = await read();
     expect(present.available).toBe(false);
     expect(present.cliMissing).toBeUndefined();
-    await writeFile(executable, '#!/bin/sh\necho "1.4.0 --mode rpc"\n');
+    await writeFile(executable, '#!/bin/sh\necho "1.4.0 --extension <path> --session-id <id>"\n');
     const profile = await ask('GET', '/api/backends/pi/catalog?scope=global&profileId=other', undefined, 'pi-agent,projectless-tasks');
     expect(profile.json()).toMatchObject({ available: true, models: [] });
   });

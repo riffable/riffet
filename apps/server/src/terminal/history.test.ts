@@ -155,11 +155,63 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     finally { reopened.close(); }
   });
 
-  it('redacts the private launch credential before persisting a CLI startup failure', async () => {
-    const { store, session } = await cursor("printf 'Error: gateway rejected opaque-private-test-key\\n'\nsleep 0.2\nexit 1");
+  it('isolates the private launch credential and redacts it before persisting a CLI startup failure', async () => {
+    const { service, store, session, database } = await cursor("while [ ! -f checked ]; do sleep 0.02; done\nprintf 'Error: gateway rejected %s\\n' \"$CURSOR_API_KEY\"\nsleep 0.2\nexit 1");
+    const project = store.getProject(session.projectId);
+    const sibling = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+    const probe = join(dirname(database), 'sibling-env');
+    const other = await service.create(project, {
+      kind: 'native', sessionId: sibling.id,
+      launchSpec: {
+        command: process.execPath, cwd: project.cwd,
+        args: ['-e', "require('node:fs').writeFileSync(process.argv[1], String(process.env.CURSOR_API_KEY === undefined)); setInterval(() => {}, 1000)", probe],
+      },
+    });
+    cleanups.push(() => service.stop(other.id));
+    await vi.waitFor(() => expect(readFileSync(probe, 'utf8')).toBe('true'), { timeout: 5_000 });
+    writeFileSync(join(dirname(database), 'checked'), '');
     await vi.waitFor(() => expect(store.getSession(session.id).state).toBe('failed'), { timeout: 5_000 });
     expect(store.getSession(session.id).error).toContain('gateway rejected [REDACTED]');
     expect(store.getSession(session.id).error).not.toContain('opaque-private-test-key');
+  });
+
+  it('starts tmux without secrets and delivers concurrent launch credentials by exact environment name', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'riffet-launch-env-'));
+    const store = new Store(join(directory, 'db.sqlite'));
+    const service = new TerminalService(store, { stateDir: join(directory, 'state'), ephemeral: true });
+    const key = 'RIFFET_PANE_TOKEN';
+    const longerKey = `LONG_${key}`;
+    mkdirSync(join(directory, 'tmux'));
+    writeFileSync(join(directory, 'tmux', 'tmux.conf'), [
+      `set-option -ga update-environment ${longerKey}`,
+      `if-shell -F '#{${key}}' 'set-option -g @riffet-test-config leaked' 'set-option -g @riffet-test-config clean'`,
+    ].join('\n') + '\n');
+    vi.stubEnv('XDG_CONFIG_HOME', directory);
+    cleanups.push(async () => {
+      try { await service.closeAll(); }
+      finally { vi.unstubAllEnvs(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+    });
+    const project = store.createProject(directory, 'isolated launch environments');
+    const launch = (label: string, env: Record<string, string>) => {
+      const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+      return service.create(project, {
+        kind: 'native', sessionId: session.id,
+        launchSpec: {
+          command: process.execPath, cwd: directory, secretEnv: env,
+          args: ['-e', `require('node:fs').writeFileSync(process.argv[1], JSON.stringify([process.env.${key}, process.env.${longerKey}])); setInterval(() => {}, 1000)`, join(directory, label)],
+        },
+      });
+    };
+    await Promise.all([
+      launch('first', { [key]: 'first-test-value' }),
+      launch('second', { [key]: 'second-test-value', [longerKey]: 'long-test-value' }),
+    ]);
+    const config = execFileSync('tmux', ['-S', service.socket, 'show-options', '-gv', '@riffet-test-config'], { encoding: 'utf8' });
+    expect(config.trim()).toBe('clean');
+    await vi.waitFor(() => {
+      expect(JSON.parse(readFileSync(join(directory, 'first'), 'utf8'))).toEqual(['first-test-value', null]);
+      expect(JSON.parse(readFileSync(join(directory, 'second'), 'utf8'))).toEqual(['second-test-value', 'long-test-value']);
+    }, { timeout: 5_000 });
   });
 
   it('reads the startup error from the dead pane when the CLI failed while no stream was attached', async () => {

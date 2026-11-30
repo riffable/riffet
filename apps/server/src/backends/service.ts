@@ -563,12 +563,18 @@ export class NativeBackendService {
   async dispose(sessionId: string): Promise<void> {
     await this.ingest?.retire(sessionId);
     this.watches.disposeSession(sessionId);
-    const selected = this.sessionProfiles.get(sessionId);
-    if (selected) await selected.driver.dispose?.(this.host, sessionId);
+    let session: Session | undefined;
+    try { session = this.options.store.getSession(sessionId); } catch { /* a deleted conversation binds nothing */ }
+    const driver = this.sessionProfiles.get(sessionId)?.driver
+      ?? (session?.kind === 'native' ? this.registry.get(this.backendId(session)) : undefined);
+    await driver?.dispose?.(this.host, sessionId);
     this.sessionProfiles.delete(sessionId);
-    let address: string | undefined;
-    try { address = this.options.store.getSession(sessionId).nativeRuntime?.address; } catch { /* a deleted conversation binds nothing */ }
+    const address = session?.nativeRuntime?.address;
     if (address) await stopWorkbenchAppServerAt(address, appServerCredentialDirs()).catch(() => undefined);
+  }
+
+  quiesce(): void {
+    for (const driver of this.registry.list()) driver.quiesce?.(this.host);
   }
 
   /** Shutdown is not the end of a session: each driver's `close` releases its sessions, and no session is disposed. */

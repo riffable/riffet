@@ -212,13 +212,13 @@ function runtime(mode) {
   proc(1, 'cursor-agent', 'TUI in a tmux pane');
   proc(2, 'codex | traex  app-server', 'detached · unix socket | ws loopback');
   proc(3, 'droid exec', 'child · one per conversation');
-  proc(4, 'pi --mode rpc', 'child');
+  proc(4, 'pi -e <bridge>', 'TUI in a tmux pane');
   proc(5, 'dsh', 'child · bridge dials back with a token');
   duplex(0, ['tmux', 'paste-buffer, send-keys'], ['file', '<id>.jsonl by byte offset']);
   duplex(1, ['tmux', 'paste-buffer, send-keys'], ['file', 'store.db (ro), live tap']);
   duplex(2, ['JSON-RPC', 'turn/start, turn/steer'], ['JSON-RPC', 'notifications']);
   duplex(3, ['stdin', 'JSON-RPC lines'], ['stdout', 'session_notification']);
-  duplex(4, ['stdin', 'JSONL commands'], ['stdout', 'JSONL events']);
+  duplex(4, ['tcp', 'loopback · JSONL commands'], ['tcp', 'extension events']);
   duplex(5, ['tcp', '127.0.0.1 · JSON-RPC'], ['tcp', 'notifications']);
   p.text(GAP_R[0] + 10, row(6) + 3.5, 'in-process · no child', { size: 10, fill: c.fg3 });
   p.label(PROC.x - 8, row(6) + 3.5, 'HELPER PROCESSES');

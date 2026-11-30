@@ -1,177 +1,183 @@
-import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
+import type { Project, Run, Session } from '../../../../../packages/contracts/src/index.js';
+import type { NativeBackendHost, NativeBackendProfileConfig, NativeDispatchBinding, NativePtyLaunchSpec } from '../types.js';
+import type { PiTerminalBinding, PiTerminalConnection } from './binding.js';
 import { PiRuntime } from './runtime.js';
 import { PiBackendAdapter } from './index.js';
 import { rememberPiModels } from './models.js';
-
-vi.mock('node:child_process', async importOriginal => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-  return {
-    ...actual,
-    spawn: (...args: Parameters<typeof import('node:child_process').spawn>) =>
-      (globalThis as unknown as { __piSpawn: (...values: unknown[]) => unknown }).__piSpawn(...args),
-  };
-});
+import { PiRpcError, PiRpcTransport } from './transport.js';
 
 type RecordValue = Record<string, unknown>;
+type PiTerminalEvents = ConstructorParameters<typeof PiTerminalBinding>[3];
 
-class ProbeChild extends EventEmitter {
-  readonly pid = 9_001;
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
+const terminals = new WeakMap<NativeBackendHost, FakePiTerminal>();
 
-  constructor(output: string) {
-    super();
-    setImmediate(() => {
-      this.stdout.write(output);
-      this.stdout.end();
-      this.stderr.end();
-      this.exitCode = 0;
-      this.emit('exit', 0, null);
-      this.emit('close', 0, null);
-    });
-  }
+vi.mock('./binding.js', () => ({
+  PiTerminalBinding: class {
+    private readonly terminal: FakePiTerminal;
 
-  kill(): boolean { return true; }
-}
+    constructor(host: NativeBackendHost, _bridge: unknown, _sessionId: string, private readonly events: PiTerminalEvents) {
+      this.terminal = terminals.get(host)!;
+    }
 
-class FakePiChild extends EventEmitter {
-  readonly pid = 9_002;
-  readonly stdin = new PassThrough();
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
+    async launch(_session: Session, _project: Project, _profile: NativeBackendProfileConfig, spec: NativePtyLaunchSpec, launchKey: string) {
+      this.terminal.launchSpec = spec;
+      return this.terminal.bind(this.events, { adopted: false, launchKey });
+    }
+
+    async observe(session: Session) {
+      if (!session.terminalId || !this.terminal.live) return;
+      return this.terminal.bind(this.events, { adopted: true });
+    }
+
+    async connect(connection: PiTerminalConnection) { return connection.rpc; }
+    async stop() { await this.terminal.exit(); }
+    detach() { this.terminal.events = undefined; this.terminal.connection?.rpc?.close?.(); }
+  },
+}));
+
+class FakePiTerminal {
   readonly commands: RecordValue[] = [];
-  getEntriesRefusals = 0;
-  entries: Array<Record<string, unknown>> = [];
-  appendCount = 1;
-  failGetEntriesAfterAck = false;
-  promptDisposition = 'started';
-  holdPromptAck = false;
-  failClearQueue = false;
-  failAbort = false;
-  onAbort?: () => void;
-  onPrompt?: () => void;
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  private ackStarted = false;
-  private refusedGetEntries = false;
-  private readonly nativeSessionId: string;
+  readonly entries: RecordValue[] = [];
+  readonly receipts: RecordValue[] = [];
+  readonly prompts: string[] = [];
+  events?: PiTerminalEvents;
+  connection?: PiTerminalConnection;
+  model = { provider: 'anthropic', id: 'claude-fable-5' };
+  thinking = 'off';
+  live = false;
+  trust = false;
+  activeEntryId?: string;
+  settling?: RecordValue;
+  holdState?: Promise<void>;
+  launchSpec?: NativePtyLaunchSpec;
+  promptResult?: Promise<RecordValue>;
+  pendingCommandId?: string;
+  private active = false;
 
-  constructor(args: readonly string[]) {
-    super();
-    const index = args.indexOf('--session-id');
-    this.nativeSessionId = index >= 0 ? String(args[index + 1]) : 'native-test';
-    this.stdin.on('data', chunk => {
-      for (const line of chunk.toString('utf8').split('\n')) {
-        if (!line.trim()) continue;
-        let command: RecordValue;
-        try { command = JSON.parse(line) as RecordValue; } catch { continue; }
-        this.commands.push(command);
-        this.respond(command);
-      }
-    });
-    // pi leaves when its stdin closes; that keeps stop() fast in tests.
-    this.stdin.on('finish', () => this.exit('SIGTERM'));
+  constructor(private readonly session: RecordValue) {}
+
+  bind(events: PiTerminalEvents, options: { adopted: boolean; launchKey?: string }): PiTerminalConnection {
+    const connection = {
+      terminalId: 'terminal-1', terminalEpoch: 3,
+      ...options,
+      rpc: { isClosed: false, request: this.request.bind(this) },
+    } as unknown as PiTerminalConnection;
+    this.session.terminalId = connection.terminalId;
+    this.live = true;
+    this.events = events;
+    this.connection = connection;
+    events.onConnect(connection);
+    return connection;
   }
 
-  private respond(command: RecordValue): void {
-    const id = command.id;
-    if (typeof id !== 'string') return;
+  private async request(command: RecordValue, options?: { onWritten?: () => void }): Promise<RecordValue> {
+    this.commands.push(command);
+    options?.onWritten?.();
     switch (command.type) {
-      case 'get_state':
-        this.reply(id, 'get_state', {
-          sessionId: this.nativeSessionId,
-          model: { provider: 'anthropic', id: 'claude-fable-5' },
-          thinkingLevel: 'off',
-        });
-        return;
-      case 'get_entries':
-        if (this.ackStarted && this.failGetEntriesAfterAck && !this.refusedGetEntries) {
-          this.refusedGetEntries = true;
-          this.getEntriesRefusals += 1;
-          this.refuse(id, 'get_entries', 'the session is still being written');
-          return;
-        }
-        this.reply(id, 'get_entries', { entries: this.entries, leafId: this.entries.at(-1)?.id ?? null });
-        return;
+      case 'get_state': {
+        const pending = this.holdState;
+        this.holdState = undefined;
+        await pending;
+        return this.trust ? { ready: false, projectTrust: true } : {
+          ready: true, pid: 12345, sessionId: this.session.nativeSessionId,
+          model: this.model, thinkingLevel: this.thinking,
+          isStreaming: this.active, activeEntryId: this.activeEntryId, lastSettled: this.settling, pendingSubmission: this.pendingCommandId,
+        };
+      }
+      case 'get_entry_boundary': {
+        const leafId = this.entries.at(-1)?.id ?? null;
+        return { lastEntryId: leafId, leafId };
+      }
+      case 'get_receipts':
+        return { receipts: this.receipts.filter(receipt => (command.commandIds as string[]).includes(receipt.commandId as string)) };
       case 'prompt':
-        for (let index = 0; index < this.appendCount; index++) {
-          // Siblings model a pi rewrite: neither descends from the other, so both stay candidates.
-          this.entries.push(userEntry(`u${this.entries.length + 1}`, typeof command.message === 'string' ? command.message : '', null));
-        }
-        this.ackStarted = true;
-        this.onPrompt?.();
-        if (!this.holdPromptAck) this.reply(id, 'prompt', { disposition: this.promptDisposition });
-        return;
-      case 'clear_queue':
-        if (this.failClearQueue) this.refuse(id, 'clear_queue', 'the queue is still busy');
-        else this.reply(id, 'clear_queue', {});
-        return;
-      case 'abort':
-        this.onAbort?.();
-        if (this.failAbort) this.refuse(id, 'abort', 'abort response lost');
-        else this.reply(id, 'abort', {});
-        return;
-      case 'get_session_stats':
-        this.reply(id, 'get_session_stats', { contextUsage: { contextWindow: 1_000, tokens: 10 } });
-        return;
-      case 'get_available_models':
-        this.reply(id, 'get_available_models', { models: [] });
-        return;
+        this.prompts.push(command.message as string);
+        this.pendingCommandId = command.commandId as string;
+        return this.promptResult ?? { disposition: 'accepted' };
       case 'get_available_thinking_levels':
-        this.reply(id, 'get_available_thinking_levels', { levels: ['off', 'low', 'high'] });
-        return;
+        return { levels: ['off', 'low', 'high'] };
       case 'set_model':
-        this.reply(id, 'set_model', { provider: 'anthropic', id: 'claude-fable-5' });
-        return;
-      case 'extension_ui_response':
-        return;
+        this.model = { provider: command.provider as string, id: command.modelId as string };
+        this.frame({ type: 'model_select', model: this.model, thinkingLevel: this.thinking });
+        return { model: this.model };
+      case 'set_thinking_level':
+        this.thinking = command.level as string;
+        this.frame({ type: 'thinking_level_changed', level: this.thinking });
+        return {};
+      case 'abort':
+        if (command.expectedCommandId && this.pendingCommandId === command.expectedCommandId) {
+          this.pendingCommandId = undefined;
+          this.frame({ type: 'riffet_input_unresolved', commandId: command.expectedCommandId, cancelled: true });
+        } else {
+          if (command.expectedEntryId !== (this.activeEntryId ?? null)) throw new Error('The Pi turn to stop has changed');
+          this.settle(true);
+        }
+        return {};
       default:
-        this.reply(id, String(command.type), {});
+        return {};
     }
   }
 
-  private reply(id: string, command: string, data: RecordValue): void {
-    this.stdout.write(`${JSON.stringify({ id, type: 'response', command, success: true, data })}\n`);
+  frame(frame: RecordValue): void { this.events?.onEvent(this.connection!, frame); }
+
+  disconnect(): void {
+    const connection = this.connection!;
+    connection.rpc = undefined;
+    this.events?.onDisconnect(connection, 'disconnected');
   }
 
-  private refuse(id: string, command: string, error: string): void {
-    this.stdout.write(`${JSON.stringify({ id, type: 'response', command, success: false, error })}\n`);
+  reconnect(transport?: PiRpcTransport): void {
+    this.disconnect();
+    const connection = this.connection!;
+    connection.rpc = transport ?? { isClosed: false, request: this.request.bind(this) } as unknown as PiRpcTransport;
+    this.events?.onConnect(connection);
   }
 
-  frame(frame: RecordValue): void {
-    this.stdout.write(`${JSON.stringify(frame)}\n`);
+  start(text: string, commandId?: string): string {
+    this.active = true;
+    this.frame({ type: 'before_agent_start', messageType: 'user' });
+    this.frame({ type: 'agent_start' });
+    const entryId = `u${this.entries.length + 1}`;
+    const timestamp = new Date().toISOString();
+    this.entries.push({
+      id: entryId, type: 'message', timestamp, parentId: this.entries.at(-1)?.id ?? null,
+      message: { role: 'user', content: [{ type: 'text', text }] },
+    });
+    if (commandId) {
+      if (this.pendingCommandId === commandId) this.pendingCommandId = undefined;
+      const receipt = { commandId, entryId, timestamp };
+      this.receipts.push(receipt);
+      this.frame({ type: 'riffet_input_receipt', ...receipt });
+    }
+    this.activeEntryId = entryId;
+    this.frame({ type: 'riffet_active_entry', entryId });
+    return entryId;
   }
 
-  exit(signal: NodeJS.Signals = 'SIGTERM'): void {
-    if (this.exitCode !== null || this.signalCode !== null) return;
-    this.signalCode = signal;
-    this.exitCode = 0;
-    this.emit('exit', 0, signal);
-    this.emit('close', 0, signal);
+  acceptTrust(): void {
+    this.trust = false;
+    this.frame({ type: 'session_start', sessionId: this.session.nativeSessionId });
   }
 
-  kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
-    this.exit(signal);
-    return true;
+  settle(aborted = false): void {
+    this.active = false;
+    this.settling = { type: 'agent_settled', entryId: this.activeEntryId, aborted };
+    this.activeEntryId = undefined;
+    this.frame(this.settling);
+  }
+
+  async exit(): Promise<void> {
+    this.live = false;
+    if (this.connection) await this.events?.onExit(this.connection, 'terminal exited');
   }
 }
 
 const cleanups: Array<() => unknown | Promise<unknown>> = [];
-const children: FakePiChild[] = [];
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  children.length = 0;
-});
-
 let configDir = '';
 
 beforeEach(async () => {
@@ -179,123 +185,66 @@ beforeEach(async () => {
   cleanups.push(() => rm(configDir, { recursive: true, force: true }));
 });
 
-interface HarnessOptions {
-  holdFirstPromptAck?: boolean;
-  history?: Array<Record<string, unknown>>;
-  appended?: number;
-  failGetEntriesAfterAck?: boolean;
-}
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 
-function useSpawn(options: HarnessOptions = {}): void {
-  (globalThis as unknown as { __piSpawn: (...values: unknown[]) => unknown }).__piSpawn = (command: unknown, args: unknown) => {
-    const argv = Array.isArray(args) ? args.map(String) : [];
-    if (argv.includes('--version')) return new ProbeChild('1.4.0\n');
-    if (argv.includes('--help')) return new ProbeChild('Usage: pi [options]\n  --mode <mode>  rpc\n');
-    const child = new FakePiChild(argv);
-    child.entries = options.history ?? [];
-    child.appendCount = options.appended ?? 1;
-    child.holdPromptAck = options.holdFirstPromptAck === true && children.length === 0;
-    child.failGetEntriesAfterAck = options.failGetEntriesAfterAck ?? false;
-    children.push(child);
-    return child;
-  };
-}
-
-interface Harness {
-  runtime: PiRuntime;
-  host: NativeBackendHost;
-  session: Record<string, unknown>;
-  profile: NativeBackendProfileConfig;
-  emitted: RecordValue[];
-  order: string[];
-  receipts: Map<string, RecordValue>;
-  child(): FakePiChild;
-}
-
-function harness(options: HarnessOptions = {}): Harness {
-  useSpawn(options);
+function harness() {
   const emitted: RecordValue[] = [];
   const order: string[] = [];
-  const receipts = new Map<string, RecordValue>();
-  const session: Record<string, unknown> = {
-    id: 'session-1', projectId: 'project-1', title: 'Test', model: 'anthropic/claude-fable-5',
-    configRevision: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  const runs: Run[] = [];
+  const session = { id: 'session-1', projectId: 'project-1', title: 'Test', model: 'anthropic/claude-fable-5' } as Session;
+  const project = { id: 'project-1', cwd: configDir } as Project;
+  const profile: NativeBackendProfileConfig = {
+    id: 'local', backendId: 'pi', name: 'pi', isDefault: true, config: { executable: process.execPath, configDir },
   };
-  const project = { id: 'project-1', cwd: configDir };
   const host = {
     getSession: () => session,
     getProject: () => project,
-    updateSession: (_id: string, patch: RecordValue) => Object.assign(session, patch),
-    bumpConfig: (_id: string, patch: RecordValue) => Object.assign(session, patch),
-    setNativeSessionId: (_id: string, nativeSessionId: string | undefined) => {
-      if (nativeSessionId) session.nativeSessionId = nativeSessionId;
-      return session;
-    },
-    emit: vi.fn(),
+    getProfile: () => profile,
+    updateSession: (_id: string, patch: Partial<Session>) => Object.assign(session, patch),
+    bumpConfig: (_id: string, patch: Partial<Session>) => Object.assign(session, patch),
+    setNativeSessionId: (_id: string, nativeSessionId: string) => Object.assign(session, { nativeSessionId }),
     emitEvent: (_id: string, event: RecordValue) => { emitted.push(event); },
     saveRunMetrics: vi.fn(),
     findRunIdByNativeMessage: () => undefined,
-    listRuns: () => [],
+    listRuns: () => runs,
     stats: { recordUsage: vi.fn(), observeEvents: vi.fn() },
-    getInteractionReceipt: (_sessionId: string, id: string) => receipts.get(id),
-    saveInteractionReceipt: (_sessionId: string, id: string, receipt: RecordValue) => {
-      receipts.set(id, receipt);
-      return receipt;
-    },
-    readAttachment: async () => { throw new Error('no attachments in this test'); },
-    commitDispatchFence: () => ({ id: 'run-1' }),
-    isRunCancelled: () => false,
-    withSessionLock: async (_id: string, operation: () => unknown) => await operation(),
     transcript: {
       drain: async () => { order.push('drain'); },
       endTurn: async (_id: string, turnId: string, status: string) => { order.push(`endTurn:${turnId}:${status}`); },
-      withSource: async () => undefined,
-      wake: () => undefined,
     },
   } as unknown as NativeBackendHost;
-  const profile: NativeBackendProfileConfig = {
-    id: 'local', backendId: 'pi', name: 'pi', isDefault: true,
-    config: { executable: process.execPath, configDir },
+  const terminal = new FakePiTerminal(session as unknown as RecordValue);
+  terminals.set(host, terminal);
+  const createRuntime = () => {
+    const runtime = new PiRuntime(host, configDir);
+    cleanups.push(() => runtime.close());
+    return runtime;
   };
-  return {
-    runtime: new PiRuntime(host, undefined),
-    host,
-    session,
-    profile,
-    emitted,
-    order,
-    receipts,
-    child: () => children.at(-1)!,
-  };
+  return { runtime: createRuntime(), createRuntime, terminal, session, project, profile, emitted, order, runs };
 }
 
-async function until(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {
+type Harness = ReturnType<typeof harness>;
+
+async function until(predicate: () => boolean): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
-    if (Date.now() - started > timeoutMs) throw new Error('condition did not become true');
+    if (Date.now() - started > 2_000) throw new Error('condition did not become true');
     await new Promise(resolve => setTimeout(resolve, 5));
   }
 }
 
-function userEntry(id: string, text: string, parentId: string | null = null): Record<string, unknown> {
-  return {
-    id, parentId, type: 'message', timestamp: new Date(Date.now() + 1_000).toISOString(),
-    message: { role: 'user', content: [{ type: 'text', text }] },
-  };
-}
-
-async function send(h: Harness, text = 'hello', runId = 'run-1', commandId = 'command-1'): Promise<void> {
+async function send(h: Harness, text = 'hello', runId = 'run-1', commandId = 'command-1'): Promise<NativeDispatchBinding | undefined> {
+  let bound: NativeDispatchBinding | undefined;
   await h.runtime.send({
-    session: h.session as never,
-    project: { id: 'project-1', cwd: configDir } as never,
-    profile: h.profile,
-    commandId,
-    runId,
+    session: h.session, project: h.project, profile: h.profile, commandId, runId,
     input: { text, context: [], attachmentIds: [] } as never,
-    config: { mode: 'agent' },
-    isCancelled: () => false,
-    commitDispatchFence: () => ({ id: runId }),
+    config: { mode: 'agent' }, isCancelled: () => false,
+    commitDispatchFence: binding => { bound = binding; },
   });
+  return bound;
 }
 
 it('pins ambiguous side-chat model names to the provider that served the parent', async () => {
@@ -309,148 +258,244 @@ it('pins ambiguous side-chat model names to the provider that served the parent'
   expect(await adapter.resolveDiscussionModel(profile, 'unique')).toBe('first/unique');
 });
 
-describe('pi runtime turn settlement', () => {
-  it('does not finish on turn_end or agent_end; only agent_settled completes the confirmed turn', async () => {
+describe('Pi terminal runtime', () => {
+  it('reads history passively and returns the pane during the project trust prompt', async () => {
     const h = harness();
-    cleanups.push(() => h.runtime.close());
-    await send(h);
-    const child = h.child();
+    h.terminal.trust = true;
+    h.runtime.subscribe(h.session, h.project, h.profile, vi.fn());
+    expect(h.terminal.live).toBe(false);
 
-    child.frame({ type: 'turn_end' });
-    child.frame({ type: 'agent_end' });
-    await new Promise(resolve => setTimeout(resolve, 30));
+    const opened = await h.runtime.open(h.session, h.project, h.profile);
+    expect(opened.terminalId).toBe('terminal-1');
+    await until(() => h.runtime.status(h.session).phase === 'attention');
+    await expect(send(h)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    expect(h.terminal.prompts).toEqual([]);
+
+    h.terminal.acceptTrust();
+    await until(() => h.runtime.status(h.session).phase === 'idle');
+    await send(h);
+    expect(h.terminal.prompts).toEqual(['hello']);
+  });
+
+  it('settles only at agent_settled and drains before recording the outcome', async () => {
+    const h = harness();
+    const binding = await send(h);
+    expect(binding).toMatchObject({ terminalId: 'terminal-1', terminalEpoch: 3, nativeSessionId: h.session.nativeSessionId });
+    expect(JSON.parse(binding!.nativeInputBoundary!)).toEqual({ v: 2, lastEntryId: null, leafId: null });
+    h.terminal.start('hello', 'command-1');
+    h.terminal.frame({ type: 'turn_end' });
+    h.terminal.frame({ type: 'agent_end' });
     expect(h.order).toEqual([]);
 
-    child.frame({ type: 'agent_settled', aborted: false });
+    h.terminal.settle();
     await until(() => h.order.includes('endTurn:u1:completed'));
     expect(h.order).toEqual(['drain', 'endTurn:u1:completed']);
   });
 
-  it('leaves two identical user entries ambiguous instead of completing a guessed run', async () => {
-    const h = harness({ appended: 2 });
-    cleanups.push(() => h.runtime.close());
-    await send(h);
-    const child = h.child();
-    child.frame({ type: 'agent_settled', aborted: false });
-    await new Promise(resolve => setTimeout(resolve, 80));
-
-    expect(h.order.filter(step => step.startsWith('endTurn:'))).toEqual([]);
-    expect(h.emitted.some(event => event.type === 'run_completed')).toBe(false);
-    expect(h.emitted.some(event => event.type === 'native_input_receipt')).toBe(false);
-  });
-
-  it('does not report a stop when clear_queue is refused', async () => {
+  it('keeps terminal input distinct from a concurrent Web command with the same text', async () => {
     const h = harness();
-    cleanups.push(() => h.runtime.close());
     await send(h);
-    const child = h.child();
-    child.failClearQueue = true;
+    h.terminal.start('hello');
+    expect(h.runtime.status(h.session).activeTurn).toMatchObject({ turnId: 'u1' });
+    expect(h.runtime.status(h.session).activeTurn?.ownerRunId).toBeUndefined();
+    h.terminal.settle();
+    h.terminal.start('hello', 'command-1');
+    expect(h.runtime.status(h.session).activeTurn).toMatchObject({ turnId: 'u2', ownerRunId: 'run-1' });
+    h.terminal.settle();
 
-    await expect(h.runtime.interrupt(h.session as never)).rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
-    expect(child.commands.some(command => command.type === 'abort')).toBe(true);
+    await until(() => h.order.includes('endTurn:u2:completed'));
+    expect(h.emitted.filter(event => event.type === 'native_input_receipt')).toEqual([
+      expect.objectContaining({ nativeId: 'msg:u2', runId: 'run-1' }),
+    ]);
+    expect(h.order).toEqual(['drain', 'endTurn:u1:completed', 'drain', 'endTurn:u2:completed']);
   });
 
-  it('does not abort or kill a successor when the stop guard changes during clear_queue', async () => {
+  it('guards the exact native entry before aborting and records an Escape cancellation', async () => {
     const h = harness();
-    cleanups.push(() => h.runtime.close());
     await send(h);
-    const child = h.child();
-    let guards = 0;
-    await expect(h.runtime.interrupt(h.session as never, () => {
-      if (++guards === 2) throw new Error('stop target changed');
-    })).rejects.toThrow('stop target changed');
-    expect(child.commands.filter(command => command.type === 'clear_queue')).toHaveLength(1);
-    expect(child.commands.some(command => command.type === 'abort')).toBe(false);
-    expect(child.stdin.writableEnded).toBe(false);
-    expect(child.signalCode).toBeNull();
-    child.frame({ type: 'agent_settled', aborted: false });
-    await until(() => h.order.includes('endTurn:u1:completed'));
+    h.terminal.start('hello', 'command-1');
+    await expect(h.runtime.interrupt(h.session, () => { throw new Error('stop target changed'); })).rejects.toThrow('stop target changed');
+    expect(h.terminal.commands.some(command => command.type === 'abort')).toBe(false);
+
+    await h.runtime.interrupt(h.session);
+    expect(h.terminal.commands).toContainEqual({ type: 'abort', expectedEntryId: 'u1' });
+    await until(() => h.order.includes('endTurn:u1:cancelled'));
   });
 
-  it('keeps a guard failure outside the process-kill fallback after an abort error', async () => {
+  it('blocks dispatch during a Pi UI prompt and hot-updates the model, thinking and title', async () => {
     const h = harness();
-    cleanups.push(() => h.runtime.close());
-    await send(h);
-    const child = h.child();
-    let changed = false;
-    child.failAbort = true;
-    child.onAbort = () => { changed = true; };
-    await expect(h.runtime.interrupt(h.session as never, () => {
-      if (changed) throw new Error('stop target changed');
-    })).rejects.toThrow('stop target changed');
-    expect(child.commands.filter(command => command.type === 'abort')).toHaveLength(1);
-    expect(child.stdin.writableEnded).toBe(false);
-    expect(child.signalCode).toBeNull();
-    child.frame({ type: 'agent_settled', aborted: false });
-    await until(() => h.order.includes('endTurn:u1:completed'));
+    await h.runtime.open(h.session, h.project, h.profile);
+    await until(() => h.runtime.status(h.session).phase === 'idle');
+    h.terminal.frame({ type: 'ui_prompt_start', kind: 'confirm' });
+    expect(h.runtime.status(h.session).phase).toBe('attention');
+    await expect(send(h)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    h.terminal.frame({ type: 'ui_prompt_end', kind: 'confirm' });
+    expect(h.runtime.status(h.session).phase).toBe('idle');
+
+    await h.runtime.configure(h.session, h.project, h.profile, { model: 'anthropic/other[effort=high]' });
+    expect(h.runtime.status(h.session).model).toBe('anthropic/other[effort=high]');
+    h.terminal.frame({ type: 'model_select', model: { provider: 'anthropic', id: 'third' }, thinkingLevel: 'low' });
+    h.terminal.frame({ type: 'session_info_changed', name: 'Name from Pi' });
+    expect(h.session).toMatchObject({ title: 'Name from Pi', model: 'anthropic/third[effort=low]' });
+
+    h.session.backendProfileId = 'replacement-profile';
+    h.terminal.frame({ type: 'model_select', model: { provider: 'anthropic', id: 'previous-pane-model' }, thinkingLevel: 'low' });
+    expect(h.session.model).toBe('anthropic/third[effort=low]');
   });
 
-  it('drains the transcript before ending an interrupted turn on process exit', async () => {
+  it('drains before interrupting an active turn on pane exit', async () => {
     const h = harness();
-    cleanups.push(() => h.runtime.close());
     await send(h);
-    const child = h.child();
-    child.exit('SIGTERM');
-    await until(() => h.order.includes('endTurn:u1:interrupted'));
-    expect(h.order).toEqual(['drain', 'endTurn:u1:interrupted']);
+    const entry = h.terminal.start('hello', 'command-1');
+    await h.terminal.exit();
+    expect(h.order).toEqual(['drain', `endTurn:${entry}:interrupted`]);
   });
 
-  it('keeps a pre-ACK settled frame on its old process when a conversation starts another process', async () => {
-    const h = harness({ holdFirstPromptAck: true });
-    cleanups.push(() => h.runtime.close());
-    await send(h);
-    const old = h.child();
-    old.frame({ type: 'agent_settled', aborted: false });
-    await until(() => old.commands.filter(command => command.type === 'get_entries').length >= 3);
-    await new Promise(resolve => setTimeout(resolve, 10));
-    old.exit();
-    await until(() => h.order.includes('drain'));
-
-    await send(h, 'next process', 'run-2', 'command-2');
-    const next = h.child();
-    expect(next).not.toBe(old);
-    await until(() => h.emitted.some(event => event.type === 'native_input_receipt' && (event.data as RecordValue).commandId === 'command-2'));
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(h.order.some(step => step.endsWith(':completed'))).toBe(false);
-    expect(h.runtime.status(h.session as never).phase).toBe('busy');
-    next.frame({ type: 'agent_settled', aborted: false });
-    await until(() => h.order.includes('endTurn:u1:completed'));
-  });
-
-  it('keeps a running pi process when the background reconcile read fails once', async () => {
-    const h = harness({ failGetEntriesAfterAck: true });
-    cleanups.push(() => h.runtime.close());
-    await send(h);
-    const child = h.child();
-    await until(() => child.getEntriesRefusals === 1);
-    expect(child.exitCode).toBeNull();
-    expect(child.commands.some(command => command.type === 'abort' || command.type === 'clear_queue')).toBe(false);
-
-    await send(h, 'again', 'run-2', 'command-2');
-    expect(child.commands.filter(command => command.type === 'prompt')).toHaveLength(2);
-    expect(child.exitCode).toBeNull();
-  });
-
-  it('maps a selected pi option to its label and reuses the interaction receipt', async () => {
+  it('synchronizes the replacement socket while the previous state request is pending', async () => {
     const h = harness();
-    cleanups.push(() => h.runtime.close());
-    await send(h);
-    const child = h.child();
-    child.frame({ type: 'extension_ui_request', id: 'request-1', method: 'select', title: 'Choose', options: ['Alpha', 'Beta'] });
+    let release!: () => void;
+    h.terminal.holdState = new Promise<void>(resolve => { release = resolve; });
+    await h.runtime.open(h.session, h.project, h.profile);
+    expect(h.runtime.status(h.session).phase).toBe('starting');
+    h.terminal.reconnect();
+    await until(() => h.runtime.status(h.session).phase === 'idle');
+    expect(h.runtime.activePids()).toEqual(new Set([12345]));
+    release();
+  });
 
-    const response = {
-      interactionId: 'pi:request-1', revision: 'request-1:0', requestId: 'retry-1',
-      action: 'answer', selectedIds: ['option:1'],
+  it('replays a newer event in the same transport chunk as the initial get_state response', async () => {
+    const h = harness();
+    await h.runtime.open(h.session, h.project, h.profile);
+    await until(() => h.runtime.status(h.session).phase === 'idle');
+
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const transport = new PiRpcTransport(input, output, { onEvent: frame => h.terminal.frame(frame) });
+    cleanups.push(() => { input.destroy(); output.destroy(); });
+    input.once('data', (chunk: Buffer) => {
+      const request = JSON.parse(chunk.toString());
+      const frames = [
+        {
+          type: 'response', id: request.id, success: true,
+          data: { ready: true, sessionId: h.session.nativeSessionId, eventSequence: 5 },
+        },
+        { type: 'ui_prompt_start', id: 3, eventSequence: 6 },
+      ];
+      output.write(frames.map(frame => JSON.stringify(frame) + '\n').join(''));
+    });
+
+    h.terminal.reconnect(transport);
+    await until(() => h.runtime.status(h.session).phase === 'attention');
+    await expect(send(h)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+  });
+
+  it('keeps a written command fenced after a local timeout and keeps the late receipt after reconnect', async () => {
+    const h = harness();
+    let reject!: (error: Error) => void;
+    h.terminal.promptResult = new Promise((_resolve, failure) => { reject = failure; });
+    await send(h);
+    reject(new PiRpcError('Timed out waiting for Pi prompt', 'prompt'));
+    h.terminal.reconnect();
+    await until(() => h.runtime.activePids().size === 1);
+    await expect(send(h, 'other', 'run-2', 'command-2')).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    const entryId = h.terminal.start('hello', 'command-1');
+    expect(h.runtime.status(h.session).activeTurn).toMatchObject({ turnId: entryId, ownerRunId: 'run-1' });
+    expect(h.emitted).toContainEqual(expect.objectContaining({ nativeId: `msg:${entryId}`, runId: 'run-1' }));
+  });
+
+  it('ends a definitively refused prompt without blocking the next request', async () => {
+    const h = harness();
+    let reject!: (error: Error) => void;
+    h.terminal.promptResult = new Promise((_resolve, failure) => { reject = failure; });
+    await send(h, '/terminal-command');
+    reject(new PiRpcError('Run this Pi command in its terminal.', 'prompt', true));
+    await until(() => h.runtime.status(h.session).phase === 'idle');
+    expect(h.emitted).toContainEqual(expect.objectContaining({
+      type: 'run_failed', runId: 'run-1',
+      data: expect.objectContaining({ commandId: 'command-1', error: 'Run this Pi command in its terminal.' }),
+    }));
+    h.terminal.promptResult = undefined;
+    await send(h, 'next message', 'run-2', 'command-2');
+  });
+
+  it('uses the command fence when stopping before the Pi user entry exists', async () => {
+    const h = harness();
+    await send(h);
+    const status = h.runtime.status(h.session);
+    expect(status.activeTurnId).toBe('run-1');
+    expect(status.activeTurn).toBeUndefined();
+    const beforeWrite = vi.fn();
+    await h.runtime.interrupt(h.session, beforeWrite);
+    expect(beforeWrite).toHaveBeenCalledOnce();
+    expect(h.terminal.commands).toContainEqual({ type: 'abort', expectedCommandId: 'command-1' });
+    expect(h.emitted).toContainEqual(expect.objectContaining({
+      type: 'run_cancelled', runId: 'run-1', data: expect.objectContaining({ commandId: 'command-1' }),
+    }));
+  });
+
+  it('releases live protection and preserves a completed native result when the pane exits disconnected', async () => {
+    const h = harness();
+    await send(h);
+    const entry = h.terminal.start('hello', 'command-1');
+    h.terminal.disconnect();
+    const file = h.terminal.launchSpec!.args[h.terminal.launchSpec!.args.indexOf('--session') + 1]!;
+    const assistant = {
+      id: 'a1', parentId: entry, type: 'message', timestamp: new Date().toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop' },
     };
-    const first = await h.runtime.respond(h.session as never, response);
-    expect(first).toEqual({ status: 'completed' });
-    const sent = child.commands.filter(command => command.type === 'extension_ui_response');
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ id: 'request-1', value: 'Beta' });
-    expect(h.receipts.get('retry-1')).toMatchObject({ interactionId: 'pi:request-1', revision: 'request-1:0' });
+    await appendFile(file, [...h.terminal.entries, assistant].map(row => JSON.stringify(row) + '\n').join(''));
+    await h.terminal.exit();
+    expect(h.order).toEqual(['drain', `endTurn:${entry}:completed`]);
+  });
 
-    const second = await h.runtime.respond(h.session as never, response);
-    expect(second).toEqual({ status: 'completed' });
-    expect(child.commands.filter(command => command.type === 'extension_ui_response')).toHaveLength(1);
+  it('sets Pi startup flags and passes a custom session location and provider key through their launch environments', async () => {
+    const h = harness();
+    h.session.model = 'google/gemini-3-pro[effort=high]';
+    vi.stubEnv('PI_CODING_AGENT_SESSION_DIR', 'sessions-override');
+    vi.stubEnv('GEMINI_API_KEY', 'test-pi-key');
+    await h.runtime.open(h.session, h.project, h.profile);
+    const spec = h.terminal.launchSpec!;
+    expect(spec.env?.PI_CODING_AGENT_SESSION_DIR).toBe(join(configDir, 'sessions-override'));
+    expect(spec.env?.GEMINI_API_KEY).toBeUndefined();
+    expect(spec.secretEnv?.GEMINI_API_KEY).toBe('test-pi-key');
+    expect(spec.args.slice(-6)).toEqual(['--provider', 'google', '--model', 'gemini-3-pro', '--thinking', 'high']);
+    const file = spec.args[spec.args.indexOf('--session') + 1]!;
+    expect(file.startsWith(join(configDir, 'sessions-override') + '/')).toBe(true);
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ type: 'session', id: h.session.nativeSessionId });
+    await h.terminal.exit();
+    const restarted = h.createRuntime();
+    await expect(restarted.open(h.session, h.project, h.profile)).resolves.toMatchObject({ terminalId: 'terminal-1' });
+    expect(h.terminal.launchSpec?.args).toContain(file);
+  });
+
+  it('refuses to recreate a pre-existing native id if its file disappeared', async () => {
+    const h = harness();
+    h.session.nativeSessionId = 'imported-with-missing-file';
+    await expect(h.runtime.open(h.session, h.project, h.profile)).rejects.toMatchObject({ code: 'NATIVE_SESSION_NOT_FOUND' });
+    expect(h.terminal.live).toBe(false);
+  });
+
+  it('keeps the pane running and recovers a receipt and completed turn after restart', async () => {
+    const h = harness();
+    const binding = await send(h);
+    h.runs.push({
+      id: 'run-1', commandId: 'command-1', createdAt: new Date().toISOString(),
+      native: {
+        nativeSessionId: h.session.nativeSessionId, delivery: 'uncertain',
+        nativeInputBoundary: binding?.nativeInputBoundary,
+      },
+    } as Run);
+    await h.runtime.close();
+    expect(h.terminal.live).toBe(true);
+    h.terminal.start('hello', 'command-1');
+    h.terminal.settle();
+
+    const restored = h.createRuntime();
+    restored.subscribe(h.session, h.project, h.profile, vi.fn());
+    await until(() => h.order.includes('endTurn:u1:completed'));
+    expect(h.emitted).toContainEqual(expect.objectContaining({ nativeId: 'msg:u1', runId: 'run-1' }));
+    expect(h.terminal.prompts).toEqual(['hello']);
+    await restored.dispose(h.session.id);
+    expect(h.terminal.live).toBe(false);
   });
 });

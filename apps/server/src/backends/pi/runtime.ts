@@ -1,52 +1,62 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 import type {
-  ModelInfo, NativeInteraction, NativeInteractionResponse, NativeInteractionResult,
-  NativeRunConfig, NativeRunInput, NativeStatus, NativeWorkbenchEvent,
+  ModelInfo, NativeInteractionResult,
+  NativeRunConfig, NativeRunInput, NativeStatus,
   Project, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { PiStepMetering } from './metering.js';
-import { activityEvent, activityId, withActivity } from '../../journal/activity.js';
-import { firstMessageTitlePatch, providerTitlePatch } from '../../session-title.js';
-import { childHasExited, waitForExit } from '../shared/child-process.js';
-import { DormancyClock } from '../shared/dormancy.js';
+import { providerTitlePatch } from '../../session-title.js';
 import type {
   NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage,
   NativeDispatchBinding,
 } from '../types.js';
-import { findPiTranscript, readPiTranscript, type PiEntry, type PiTranscript } from './history.js';
+import { findPiTranscript, readPiTranscript, type PiTranscript } from './history.js';
 import {
-  piDefaultModel, piLaunchCommand, piEnvironment, listPiModels, piModelInfos, piSelection,
-  probePiCli, readPiSettings,
+  applyPiSelection, listPiModels, piDesiredSelection,
+  piModelInfos, piRuntimeModelValue, piSelection, readPiSettings,
 } from './models.js';
-import { isPiPrompt, piTurnEndId, projectPiTurnEnd, type PiTurnOutcome } from './projection.js';
-import { piCustomEndpoint, piProviderExtension, piProviderId, piRiffetMcpExtension } from './provider.js';
-import { PiTranscriptSource } from './transcript.js';
-import { PiRpcError, PiRpcTransport } from './transport.js';
-import { handlePiUpdate, reconcilePiEntries, restorePiDeliveries } from './runtime-reconcile.js';
+import { launchPiTerminal, piLaunchKey } from './runtime-launch.js';
+import { piTurnOutcome } from './projection.js';
+import type { PiTranscriptSource } from './transcript.js';
+import { PiBridge } from './bridge.js';
+import { bufferPiSnapshotEvent, handlePiEvent, isPiBusy, observePiBranch, piStatus } from './runtime-events.js';
+import { PiTerminalBinding, type PiTerminalConnection } from './binding.js';
+import { PiRpcError, type PiRpcTransport } from './transport.js';
 import {
-  IDLE_STOP_MS, PROMPT_ACK_GRACE_MS, REQUEST_TIMEOUT_MS, START_TIMEOUT_MS, STDERR_TAIL,
-  dropPending, errorMessage, isEntry, notify, piModelValue, piTurns, promptText, readReported,
+  adoptPiName, bindPiReceipt, endPiCompaction, finishPiDelivery, patchPiSession, refreshPiContext,
+  persistPiReportedModel, piRuntimeTranscript, reconcilePiSession, restorePiDeliveries, selectPiTurn, startPiCompaction,
+} from './runtime-reconcile.js';
+import {
+  PROMPT_ACK_GRACE_MS, REQUEST_TIMEOUT_MS,
+  errorMessage, notify, piModelValue, readReported,
   record, sameSelection, str, wake,
   type PiConversation, type PiDelivery, type PiDesired, type PiDraft, type PiProcess, type RecordValue,
 } from './runtime-shared.js';
-import { handlePiUiRequest, materializePiInput, piAnswerFor } from './runtime-ui.js';
+import { materializePiInput } from './runtime-ui.js';
 
 export type { PiDraft };
 export { piModelValue };
 
 const runtimes = new WeakMap<NativeBackendHost, PiRuntime>();
+const closingHosts = new WeakSet<NativeBackendHost>();
 
-/** Owns one `pi --mode rpc` child per open conversation. */
+function bridgeClosing(): AppError {
+  return new AppError('NATIVE_LAUNCH_ABORTED', 'The Pi terminal bridge is closing.', 503);
+}
+
+/** Follows the Pi extension inside each conversation's tmux pane. */
 export class PiRuntime {
   private readonly conversations = new Map<string, PiConversation>();
 
-  constructor(private readonly host: NativeBackendHost, private readonly stateDir?: string) {}
+  private readonly bridge: PiBridge;
+  private readonly shutdown = new AbortController();
+
+  constructor(private readonly host: NativeBackendHost, private readonly stateDir?: string) {
+    this.bridge = new PiBridge(stateDir);
+  }
 
   conversation(session: Session, project: Project, profile: NativeBackendProfileConfig): PiConversation {
+    this.shutdown.signal.throwIfAborted();
     const existing = this.conversations.get(session.id);
     if (existing) {
       if (existing.nativeSessionId && session.nativeSessionId && existing.nativeSessionId !== session.nativeSessionId) {
@@ -71,19 +81,35 @@ export class PiRuntime {
       deliveries: new Map(),
       turns: new Map(),
       drafts: new Map(),
-      metering: undefined as unknown as PiStepMetering,
+      metering: new PiStepMetering(this.host, msg => notify(state, msg)),
       assistantStep: 0,
-      stopRequested: false,
-      pending: [],
-      knownEntries: new Set(),
+      settlingTurns: new Set(),
+      terminal: new PiTerminalBinding(this.host, this.bridge, session.id, {
+        onConnect: connection => {
+          const proc = this.attach(state, connection);
+          const rpc = connection.rpc;
+          void this.synchronize(state, proc).catch(error => {
+            if (state.proc === proc && connection.rpc === rpc) this.reportConnectionError(state, error);
+          });
+        },
+        onDisconnect: connection => {
+          if (state.proc?.connection !== connection || state.disposed) return;
+          state.proc.ready = false;
+          state.proc.identityConfirmed = false;
+          state.proc.eventSequence = undefined;
+          state.proc.snapshotEvents = { frames: [], bytes: 0 };
+          state.connectionFailure = undefined;
+          this.emitStatus(state);
+        },
+        onEvent: (connection, frame) => this.handleEvent(state, this.attach(state, connection), frame),
+        onExit: async (connection, reason) => this.handleExit(state, this.attach(state, connection), reason),
+      }),
       loaded: false,
       disposed: false,
       nativeActive: false,
-      dormancy: new DormancyClock(),
       compactions: 0,
     };
-    (state as { metering: PiStepMetering }).metering = new PiStepMetering(this.host, msg => notify(state, msg));
-    state.status = this.statusOf(state);
+    state.status = piStatus(state);
     this.conversations.set(session.id, state);
     return state;
   }
@@ -92,17 +118,17 @@ export class PiRuntime {
     return this.conversations.get(session.id)?.status ?? { phase: 'idle' };
   }
 
-  interaction(session: Session): NativeInteraction | undefined {
-    return this.conversations.get(session.id)?.pending[0]?.interaction;
-  }
-
   subscribe(session: Session, project: Project, profile: NativeBackendProfileConfig, listener: (message: NativeControlMessage) => void): () => void {
     const state = this.conversation(session, project, profile);
     state.listeners.add(listener);
     listener({ type: 'status', status: state.status });
     if (state.context) listener({ type: 'context', context: state.context });
     void this.ensureLoaded(state);
-    return () => { state.listeners.delete(listener); };
+    void this.observe(state).catch(error => this.reportConnectionError(state, error));
+    return () => {
+      state.listeners.delete(listener);
+      this.releaseIfUnused(state);
+    };
   }
 
   /**
@@ -111,54 +137,25 @@ export class PiRuntime {
    */
   transcriptSource(session: Session, profile: NativeBackendProfileConfig): PiTranscriptSource {
     const sessionId = session.id;
-    const current = () => { try { return this.host.getSession(sessionId); } catch { return undefined; } };
-    return new PiTranscriptSource({
-      sessionId,
-      nativeSessionId: () => current()?.nativeSessionId,
-      locate: async nativeSessionId => {
-        const latest = current();
-        return latest ? await findPiTranscript(nativeSessionId, this.host.getProject(latest.projectId).cwd, str(profile.config.configDir)) : undefined;
+    return piRuntimeTranscript(this.host, sessionId, profile,
+      () => this.conversations.get(sessionId),
+      wake => {
+        const latest = this.host.getSession(sessionId);
+        const state = this.conversation(latest, this.host.getProject(latest.projectId), profile);
+        state.wakers.add(wake);
+        return () => {
+          state.wakers.delete(wake);
+          this.releaseIfUnused(state);
+        };
       },
-      live: {
-        watch: wake => {
-          const latest = this.host.getSession(sessionId);
-          const state = this.conversation(latest, this.host.getProject(latest.projectId), profile);
-          state.wakers.add(wake);
-          return () => { state.wakers.delete(wake); };
-        },
-        streaming: () => [...this.conversations.get(sessionId)?.drafts.values() ?? []],
-        active: turnId => {
-          const state = this.conversations.get(sessionId);
-          return Boolean(state?.nativeActive && !state.deliveries.size) || [...state?.deliveries.values() ?? []]
-            .some(delivery => !delivery.recovered && (!delivery.entryId || delivery.entryId === turnId));
-        },
-        command: entryId => {
-          const known = this.conversations.get(sessionId)?.turns.get(entryId);
-          if (known) return known;
-          // After a restart only the run the dispatcher bound to the echoed entry knows it.
-          const runId = this.host.findRunIdByNativeMessage(sessionId, `msg:${entryId}`);
-          const run = runId ? this.host.listRuns?.(sessionId).find(item => item.id === runId) : undefined;
-          return run ? { runId: run.id, commandId: run.commandId } : runId ? { runId } : undefined;
-        },
-        superseded: entryId => {
-          const state = this.conversations.get(sessionId);
-          if (!state) return [];
-          const retired: string[] = [];
-          for (const [key, draft] of state.drafts) {
-            if (draft.entryId !== entryId) continue;
-            retired.push(`draft:${draft.key}`);
-            state.drafts.delete(key);
-          }
-          return retired;
-        },
-      },
-    });
+    );
   }
 
-  /** Binds the conversation without starting pi: history reads from disk, the process starts with the first send. */
-  open(session: Session, project: Project, profile: NativeBackendProfileConfig): { nativeSessionId?: string; status: NativeStatus } {
+  /** Only an explicit start or a dispatch opens a pane. History subscriptions just observe. */
+  async open(session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<{ nativeSessionId?: string; terminalId: string; status: NativeStatus }> {
     const state = this.conversation(session, project, profile);
-    return { ...(state.nativeSessionId ? { nativeSessionId: state.nativeSessionId } : {}), status: state.status };
+    const proc = await this.ensureProcess(state);
+    return { ...(state.nativeSessionId ? { nativeSessionId: state.nativeSessionId } : {}), terminalId: proc.connection.terminalId, status: state.status };
   }
 
   async send(input: {
@@ -175,472 +172,467 @@ export class PiRuntime {
     const state = this.conversation(input.session, input.project, input.profile);
     const prompt = await materializePiInput(this.host, input.input);
     if (input.isCancelled()) return;
-    const desired = await this.desiredSelection(state, input.config);
+    const desired = await piDesiredSelection(state, input.config, this.shutdown.signal);
     const proc = await this.ensureProcess(state, desired);
-    if (proc.stopping || proc.exited) throw new AppError('NATIVE_SETTINGS_UNCONFIRMED', state.failure ?? 'pi stopped before this send. No prompt was sent.', 503);
-    await this.applySelection(state, proc, desired);
-    const entries = await this.getEntries(proc);
-    state.boundary = entries.entries.at(-1)?.id;
-    const boundary = JSON.stringify({ v: 1, lastEntryId: state.boundary ?? null, leafId: entries.leafId ?? null });
+    const rpc = await this.requireReady(state, proc);
+    await this.applySelection(state, rpc, desired);
+    const boundary = await rpc.request({ type: 'get_entry_boundary' }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(error => {
+      throw new AppError('CLI_BUSY', `Waiting for the Pi terminal (${errorMessage(error)}).`, 409);
+    });
+    if (input.isCancelled()) return;
+    this.assertWritable(state, proc, rpc);
+    const current = this.host.getSession(state.workbenchSessionId);
+    if (current.archivedAt || current.terminalHold || current.terminalId !== proc.connection.terminalId
+      || current.nativeSessionId !== state.nativeSessionId || !this.matchesLaunch(state, proc)) {
+      throw new AppError('NATIVE_LAUNCH_ABORTED', 'The Pi conversation changed before its input was sent.', 409);
+    }
+    const lastEntryId = str(boundary.lastEntryId) ?? null;
+    const leafId = str(boundary.leafId) ?? null;
+    const nativeInputBoundary = JSON.stringify({ v: 2, lastEntryId, leafId });
     const dispatchAt = new Date().toISOString();
-    const modelId = desired.modelId ?? state.reported.modelId;
+    const expectedModel = { ...state.reported };
+    const { provider, modelId, thinkingLevel } = expectedModel;
     const resolvedConfig: NativeRunConfig = {
       mode: 'agent',
-      ...(modelId ? { model: this.modelValue(state, desired.provider ?? state.reported.provider, modelId, desired.thinkingLevel ?? state.reported.thinkingLevel) } : {}),
+      ...(modelId ? { model: piRuntimeModelValue(state.profile, provider, modelId, thinkingLevel) } : {}),
     };
     input.commitDispatchFence({
       backendId: 'pi',
       ...(state.nativeSessionId ? { nativeSessionId: state.nativeSessionId } : {}),
+      terminalId: proc.connection.terminalId,
+      terminalEpoch: proc.connection.terminalEpoch,
       baselineSequence: 0,
       renderedText: prompt.text,
-      nativeInputBoundary: boundary,
+      nativeInputBoundary,
       resolvedConfig,
     });
     if (input.isCancelled()) return;
-    const delivery: PiDelivery = {
-      commandId: input.commandId,
-      runId: input.runId,
-      text: prompt.text,
-      at: dispatchAt,
-      lastEntryId: state.boundary ?? null,
-      leafId: entries.leafId ?? null,
+
+    const delivery: PiDelivery = { commandId: input.commandId, runId: input.runId, at: dispatchAt, lastEntryId };
+    state.deliveries.set(delivery.commandId, delivery);
+    state.failure = undefined;
+    const waitForReceipt = () => {
+      delivery.receiptTimer = setTimeout(() => {
+        if (!this.hasDelivery(state, delivery) || delivery.entryId) return;
+        if (state.terminalAttention || proc.pendingCommandId === delivery.commandId) waitForReceipt();
+        else this.unconfirm(state, delivery, 'Pi did not confirm this input.');
+      }, PROMPT_ACK_GRACE_MS);
+      delivery.receiptTimer.unref();
     };
-    state.deliveries.set(input.commandId, delivery);
-    state.streamTurn = input.commandId;
-    state.activeRunId = input.runId;
-    state.stopRequested = false;
-    state.failure = state.retryNotice = undefined;
-    // Busy before the request: pi can report the whole turn before this send returns.
+    waitForReceipt();
     this.emitStatus(state);
-    // RPC input hooks may ask for a user answer before producing the prompt ACK. Return once
-    // stdin accepted the frame, releasing the dispatch/session lock needed by that answer.
-    // The ACK is checked in the background; it is never treated as turn completion.
+
+    // Pi can ask for input from the same TUI before returning a disposition. Release the session
+    // lock as soon as the bridge frame was written. Only a provider receipt owns the next turn.
     let written!: () => void;
-    let writeFailed!: (error: Error) => void;
+    let writeFailed!: (error: unknown) => void;
     const sent = new Promise<void>((resolve, reject) => { written = resolve; writeFailed = reject; });
-    const response = proc.rpc.request({
-      type: 'prompt', message: prompt.text,
+    let wasWritten = false;
+    const response = rpc.request({
+      type: 'prompt', commandId: input.commandId, message: prompt.text, expectedModel, expectedLeafId: leafId,
       ...(prompt.images.length ? { images: prompt.images } : {}),
-    }, { id: `prompt:${input.commandId}`, timeoutMs: 0, onWritten: written });
-    const ackStart = Date.now();
-    const checkAck = () => {
-      if (state.proc !== proc || state.disposed) return;
-      if (state.pending.length) { ackTimer = setTimeout(checkAck, REQUEST_TIMEOUT_MS); ackTimer.unref(); return; }
-      // A slow pi is not a lost prompt: the frame was written and is never resent, so keep listening and let a late
-      // ack or the transcript confirm it. Only a pi silent for the whole grace window is stopped.
-      if (Date.now() - ackStart < PROMPT_ACK_GRACE_MS) {
-        // A retry notice of pi's own says more than this one; it is not covered over.
-        if (!state.retryNotice || state.retryNotice.startsWith('pi has not acknowledged')) {
-          state.retryNotice = 'pi has not acknowledged this input yet; still waiting.';
+    }, {
+      id: `prompt:${input.commandId}`,
+      timeoutMs: PROMPT_ACK_GRACE_MS,
+      onWritten: () => {
+        wasWritten = true;
+        if (this.hasDelivery(state, delivery) && !delivery.entryId) {
+          proc.pendingCommandId = delivery.commandId;
           this.emitStatus(state);
         }
-        ackTimer = setTimeout(checkAck, REQUEST_TIMEOUT_MS); ackTimer.unref();
-        return;
-      }
-      state.failure = 'pi did not acknowledge this input; it will not be sent again.';
-      void this.stop(state, proc);
-    };
-    let ackTimer = setTimeout(checkAck, REQUEST_TIMEOUT_MS);
-    ackTimer.unref();
+        written();
+      },
+    });
     void response.then(async answer => {
-      clearTimeout(ackTimer);
-      if (state.proc !== proc || state.disposed || !state.deliveries.has(delivery.commandId)) return;
-      if (state.retryNotice?.startsWith('pi has not acknowledged')) state.retryNotice = undefined;
-      const disposition = str(answer.disposition);
-      delivery.disposition = disposition;
-      if (disposition === 'handled') {
-        await this.finishDelivery(state, delivery, 'completed', new Date().toISOString());
-        this.emitStatus(state);
-      } else if (disposition === 'started' || disposition === 'queued') {
-        await this.reconcile(state, proc).catch(() => undefined);
-      } else {
-        throw new PiRpcError('pi returned an unknown prompt disposition');
-      }
-      if (proc.pendingSettle) {
-        const settled = proc.pendingSettle;
-        proc.pendingSettle = undefined;
-        await this.queueSettled(state, proc, settled);
+      if (!this.hasDelivery(state, delivery)) return;
+      if (answer.disposition !== 'started' && answer.disposition !== 'accepted') {
+        this.unconfirm(state, delivery, 'Pi did not confirm this input.');
       }
     }).catch(error => {
-      clearTimeout(ackTimer);
-      writeFailed(error instanceof Error ? error : new Error(errorMessage(error)));
-      if (state.proc !== proc || state.disposed) return;
-      state.failure = errorMessage(error);
-      void this.stop(state, proc);
+      writeFailed(error);
+      // A lost socket is reconciled from the replacement bridge, without replaying the frame.
+      if (!wasWritten) this.unconfirm(state, delivery, errorMessage(error));
+      else if (error instanceof PiRpcError && error.refused) {
+        this.finishUndelivered(state, delivery, 'failed', error.message);
+      }
     });
     await sent;
   }
 
   async interrupt(session: Session, beforeWrite?: () => void): Promise<void> {
     const state = this.conversations.get(session.id);
-    const proc = state?.proc;
-    if (!state || !proc || proc.exited) return;
+    if (!state) return;
+    const proc = state.proc ?? await this.observe(state);
+    if (!proc || proc.exited) return;
+    const rpc = await state.terminal.connect(proc.connection);
+    if (!proc.ready) await this.synchronize(state, proc);
     beforeWrite?.();
-    dropPending(state);
-    let clearError: unknown;
-    try { await proc.rpc.request({ type: 'clear_queue' }, { timeoutMs: 10_000 }); }
-    catch (error) { clearError = error; }
-    // The native queue may have advanced while the clear request was in flight.
-    beforeWrite?.();
-    const previousStopRequested = state.stopRequested;
-    state.stopRequested = true;
-    try {
-      // Always attempt the abort, even if the queue refused to clear. Closing the child on error
-      // also prevents any queued input from restarting after an unconfirmed abort.
-      await proc.rpc.request({ type: 'abort' }, { timeoutMs: 60_000 });
-      if (clearError) throw clearError;
-    } catch (error) {
-      // A failed abort may return after another turn started. Guard failures must escape this
-      // kill fallback; stopping the process would otherwise terminate that successor too.
-      try { beforeWrite?.(); }
-      catch (changed) {
-        if (state.proc === proc) state.stopRequested = previousStopRequested;
-        throw changed;
-      }
-      await this.stop(state, proc);
-      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', `pi stopped after its RPC interrupt could not be confirmed (${errorMessage(error)}).`, 503);
+    const entryId = state.activeTurn;
+    const commandId = entryId ? undefined : proc.pendingCommandId;
+    if (beforeWrite && !entryId && !commandId) {
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Pi has not confirmed which turn is running.', 409);
     }
-    this.emitStatus(state);
+    // The bridge checks the owner again before clearing Pi's native queues and aborting.
+    try {
+      await rpc.request({
+        type: 'abort',
+        ...(entryId ? { expectedEntryId: entryId } : {}),
+        ...(commandId ? { expectedCommandId: commandId } : {}),
+      }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    } catch (error) {
+      beforeWrite?.();
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', `Pi could not confirm the stop (${errorMessage(error)}).`, 503);
+    }
   }
 
-  /**
-   * Saves the next turn's selection. A running process takes it before its next prompt, never in the
-   * middle of the tool loop pi is executing.
-   */
   async configure(session: Session, project: Project, profile: NativeBackendProfileConfig, patch: { model?: string; mode?: string; approval?: string }): Promise<void> {
     if (patch.mode !== undefined && patch.mode !== 'agent') throw new AppError('NATIVE_MODE_UNSUPPORTED', 'pi runs in agent mode only.', 400);
     if (patch.approval !== undefined) throw new AppError('NATIVE_APPROVAL_UNSUPPORTED', 'pi has no approval selector.', 400);
     const state = this.conversation(session, project, profile);
-    state.desired = patch.model === undefined ? undefined : await piSelection(state.profile, patch.model);
+    if (patch.model === undefined) return;
+    state.desired = await piSelection(state.profile, patch.model);
+    const proc = state.proc ?? await this.observe(state);
+    if (proc) await this.applyPendingSelection(state, proc);
+    else this.releaseIfUnused(state);
   }
 
   async rename(session: Session): Promise<void> {
-    const proc = this.conversations.get(session.id)?.proc;
-    if (!proc || proc.exited || !session.title.trim()) return;
-    await proc.rpc.request({ type: 'set_session_name', name: session.title }, { timeoutMs: 10_000 }).catch(() => undefined);
+    const state = this.conversations.get(session.id);
+    const rpc = state?.proc?.connection.rpc;
+    if (!rpc || !state?.proc?.ready || !session.title.trim()) return;
+    await rpc.request({ type: 'set_session_name', name: session.title }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(() => undefined);
   }
 
-  async respond(session: Session, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
-    if (typeof response.requestId !== 'string' || !response.requestId || response.requestId.length > 200 || /[\0\r\n]/.test(response.requestId)) {
-      throw new AppError('INVALID_INTERACTION_REQUEST_ID', 'Interaction request id is invalid');
-    }
-    const fingerprint = createHash('sha256').update(JSON.stringify({
-      interactionId: response.interactionId,
-      revision: response.revision,
-      action: response.action,
-      selectedIds: response.selectedIds ?? [],
-      otherText: response.otherText ?? '',
-    })).digest('hex');
-    const previous = this.host.getInteractionReceipt(session.id, response.requestId);
-    if (previous) {
-      if (previous.fingerprint !== fingerprint || previous.interactionId !== response.interactionId || previous.revision !== response.revision) {
-        throw new AppError('NATIVE_INTERACTION_REQUEST_CONFLICT', 'This interaction retry id was already used for a different answer', 409);
-      }
-      return previous.result;
-    }
-    const state = this.conversations.get(session.id);
-    const pending = state?.pending[0];
-    const current = pending?.interaction;
-    if (!state || !pending || !current || current.id !== response.interactionId || current.revision !== response.revision) {
-      return { status: 'uncertain', ...(current ? { interaction: current } : {}), message: 'This pi request is no longer active.' };
-    }
-    if (current.expiresAt && Date.parse(current.expiresAt) <= Date.now()) {
-      if (pending.timer) clearTimeout(pending.timer);
-      state.pending.shift();
-      void pending.resolve({ cancelled: true }).catch(() => undefined);
-      this.emitStatus(state);
-      return { status: 'uncertain', message: 'This pi request has expired.' };
-    }
-    if (!current.actions.some(action => action.id === response.action)) {
-      return { status: 'uncertain', interaction: current, message: 'The selected action is not available for this request.' };
-    }
-    const answer = piAnswerFor(pending, response);
-    if (pending.timer) clearTimeout(pending.timer);
-    state.pending.shift();
-    try {
-      await pending.resolve(answer);
-    } catch (error) {
-      // The bytes may not have reached pi; never report this interaction as completed.
-      this.emitStatus(state);
-      return { status: 'uncertain', ...(state.pending[0] ? { interaction: state.pending[0].interaction } : {}), message: `pi did not confirm this answer (${errorMessage(error)}).` };
-    }
-    const next = state.pending[0];
-    const result: NativeInteractionResult = next ? { status: 'advanced', interaction: next.interaction } : { status: 'completed' };
-    this.host.saveInteractionReceipt(session.id, response.requestId, { fingerprint, interactionId: response.interactionId, revision: response.revision, result, createdAt: new Date().toISOString() });
-    this.emitStatus(state);
-    return result;
+  respond(): NativeInteractionResult {
+    return { status: 'uncertain', message: 'Answer this Pi request in its terminal.' };
   }
 
   async dispose(sessionId: string): Promise<void> {
-    const state = this.conversations.get(sessionId);
-    if (!state) return;
-    this.conversations.delete(sessionId);
-    state.disposed = true;
-    if (state.idleTimer) clearTimeout(state.idleTimer);
-    state.listeners.clear();
-    state.wakers.clear();
-    dropPending(state);
-    if (state.proc) await this.stop(state, state.proc);
+    let state = this.conversations.get(sessionId);
+    if (!state) {
+      // A saved terminal can outlive the service even if nobody has opened the conversation yet.
+      let session: Session;
+      try { session = this.host.getSession(sessionId); } catch { return; }
+      let profile: NativeBackendProfileConfig | undefined;
+      try { profile = this.host.getProfile?.(session); } catch { /* The profile may already have been removed. */ }
+      state = this.conversation(session, this.host.getProject(session.projectId), profile ?? {
+        id: session.backendProfileId ?? 'local', backendId: 'pi', name: 'pi', config: {},
+      });
+    }
+    if (state.proc) state.proc.stopping = true;
+    try {
+      await state.terminal.stop(state.session, state.project);
+    } finally {
+      this.detach(state);
+      this.conversations.delete(sessionId);
+    }
+  }
+
+  quiesce(): void {
+    this.shutdown.abort(bridgeClosing());
+    for (const state of this.conversations.values()) this.detach(state);
   }
 
   async close(): Promise<void> {
-    await Promise.allSettled([...this.conversations.keys()].map(id => this.dispose(id)));
+    this.quiesce();
+    this.conversations.clear();
+    await this.bridge.close();
   }
 
-  private modelValue(state: PiConversation, provider: string | undefined, modelId: string, thinkingLevel?: string): string {
-    return piModelValue(piCustomEndpoint(state.profile) && provider === piProviderId(state.profile) ? undefined : provider, modelId, thinkingLevel);
+  private detach(state: PiConversation): void {
+    state.disposed = true;
+    state.terminal.detach();
+    state.listeners.clear();
+    state.wakers.clear();
+    for (const delivery of state.deliveries.values()) clearTimeout(delivery.receiptTimer);
   }
 
-  private async desiredSelection(state: PiConversation, config: NativeRunConfig): Promise<PiDesired> {
-    const value = config.model ?? state.session.model ?? str(state.profile.config.defaultModel);
-    return await piSelection(state.profile, value || await piDefaultModel(state.profile)) ?? {};
+  private releaseIfUnused(state: PiConversation): void {
+    if (this.conversations.get(state.workbenchSessionId) !== state || state.proc || state.starting
+      || state.observing || state.listeners.size || state.wakers.size || state.deliveries.size || state.configuring) return;
+    this.detach(state);
+    this.conversations.delete(state.workbenchSessionId);
   }
 
-  private async applySelection(state: PiConversation, proc: PiProcess, desired: PiDesired): Promise<void> {
+  private hasDelivery(state: PiConversation, delivery: PiDelivery): boolean {
+    return !state.disposed && state.deliveries.get(delivery.commandId) === delivery;
+  }
+
+  private unconfirm(state: PiConversation, delivery: PiDelivery, message: string): void {
+    if (!this.hasDelivery(state, delivery) || delivery.entryId) return;
+    clearTimeout(delivery.receiptTimer);
+    state.deliveries.delete(delivery.commandId);
+    if (state.proc?.pendingCommandId === delivery.commandId) state.proc.pendingCommandId = undefined;
+    state.failure = message;
+    this.emitStatus(state);
+  }
+
+  private finishUndelivered(state: PiConversation, delivery: PiDelivery, status: 'failed' | 'cancelled', reason?: string): void {
+    if (!this.hasDelivery(state, delivery) || delivery.entryId) return;
+    void finishPiDelivery(this.host, state, delivery, status, new Date().toISOString(), reason)
+      .then(() => this.emitStatus(state)).catch(error => this.reportConnectionError(state, error));
+  }
+
+  private async applySelection(state: PiConversation, rpc: PiRpcTransport, desired: PiDesired): Promise<void> {
     if (sameSelection(state.reported, desired)) return;
+    state.configuring = true;
     try {
-      if (desired.modelId) {
-        if (!desired.provider) throw new AppError('INVALID_MODEL', 'A pi model must name its provider as provider/modelId.', 400);
-        const answer = await proc.rpc.request({ type: 'set_model', provider: desired.provider, modelId: desired.modelId }, { timeoutMs: REQUEST_TIMEOUT_MS });
-        const reported = readReported(answer);
-        if (reported.modelId && reported.modelId !== desired.modelId) {
-          throw new AppError('NATIVE_SETTINGS_UNCONFIRMED', `pi selected ${reported.modelId} instead of ${desired.modelId}. No prompt was sent.`, 503);
-        }
-        state.reported = { ...state.reported, ...reported };
-        if (reported.modelId) state.reported.provider = desired.provider;
-      }
-      if (desired.thinkingLevel) {
-        const levels = await proc.rpc.request({ type: 'get_available_thinking_levels' }, { timeoutMs: REQUEST_TIMEOUT_MS });
-        const available = Array.isArray(levels.levels) ? levels.levels.flatMap(item => str(item) ?? []) : [];
-        if (available.length && !available.includes(desired.thinkingLevel)) {
-          throw new AppError('INVALID_MODEL', `This pi model does not support thinking level ${desired.thinkingLevel}.`, 400);
-        }
-        await proc.rpc.request({ type: 'set_thinking_level', level: desired.thinkingLevel }, { timeoutMs: REQUEST_TIMEOUT_MS });
-        state.reported.thinkingLevel = desired.thinkingLevel;
-      }
-      // Confirm with the process's own state: a setter's empty response proves nothing about the run.
-      const current = readReported(await proc.rpc.request({ type: 'get_state' }, { timeoutMs: REQUEST_TIMEOUT_MS }));
-      if (desired.modelId && desired.modelId !== current.modelId) {
-        throw new AppError('NATIVE_SETTINGS_UNCONFIRMED', `pi reports model ${current.modelId ?? 'none'} instead of ${desired.modelId}. No prompt was sent.`, 503);
-      }
-      if (desired.thinkingLevel && current.thinkingLevel && desired.thinkingLevel !== current.thinkingLevel) {
-        throw new AppError('NATIVE_SETTINGS_UNCONFIRMED', `pi reports thinking level ${current.thinkingLevel} instead of ${desired.thinkingLevel}. No prompt was sent.`, 503);
-      }
-      state.reported = current;
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      state.failure = errorMessage(error);
-      throw new AppError('INVALID_MODEL', `pi refused this model selection (${errorMessage(error)})`, 400);
+      await applyPiSelection(state, rpc, desired);
+    } finally {
+      state.configuring = false;
+      this.emitStatus(state);
     }
-    this.patchSession(state, { ...(desired.modelId ? { model: this.modelValue(state, desired.provider, desired.modelId, desired.thinkingLevel) } : {}) });
   }
 
-  private launchKey(state: PiConversation): string {
-    return createHash('sha256').update(JSON.stringify([resolve(state.project.cwd), state.profile.id, state.profile.config, piLaunchCommand(state.profile), piEnvironment(state.profile).PI_CODING_AGENT_DIR ?? ''])).digest('hex');
+  private async applyPendingSelection(state: PiConversation, proc: PiProcess): Promise<void> {
+    const desired = state.desired;
+    const rpc = proc.connection.rpc;
+    if (!desired || !rpc || !proc.ready || proc.exited || state.terminalAttention || state.configuring || isPiBusy(state)) return;
+    if (!this.matchesLaunch(state, proc)) return;
+    await this.applySelection(state, rpc, desired);
+    if (state.desired === desired) state.desired = undefined;
   }
 
-  private async ensureProcess(state: PiConversation, desired?: PiDesired): Promise<PiProcess> {
-    const previous = state.proc;
+  private matchesLaunch(state: PiConversation, proc: PiProcess): boolean {
+    try {
+      const session = this.host.getSession(state.workbenchSessionId);
+      const profile = this.host.getProfile?.(session) ?? state.profile;
+      if (profile.id !== state.profile.id || (session.backendProfileId && session.backendProfileId !== profile.id)) return false;
+      const expected = piLaunchKey(state, profile);
+      return expected === piLaunchKey(state) && (!proc.connection.launchKey || proc.connection.launchKey === expected);
+    } catch {
+      return false;
+    }
+  }
+
+  private async ensureProcess(state: PiConversation, selection?: PiDesired): Promise<PiProcess> {
+    const signal = this.shutdown.signal;
+    signal.throwIfAborted();
+    const previous = state.proc ?? await this.observe(state);
     if (previous?.settling) await previous.settling;
-    if (previous && !previous.exited && previous.launchKey !== this.launchKey(state)) {
-      if (state.deliveries.size || state.nativeActive || state.pending.length) throw new AppError('NATIVE_BACKEND_BUSY', 'pi configuration changed while a turn is running.', 409);
-      await this.stop(state, previous);
+    if (previous?.exitTask) await previous.exitTask;
+    signal.throwIfAborted();
+    if (previous && !previous.exited) {
+      const launchKey = previous.connection.launchKey;
+      if (!selection || !launchKey || launchKey === piLaunchKey(state)) return previous;
+      if (state.terminalAttention) throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the Pi request in its terminal.', 409);
+      if (!previous.ready || isPiBusy(state)) {
+        throw new AppError('CLI_BUSY', 'Wait for the Pi terminal to finish its current work before applying its new settings.', 409);
+      }
+      previous.stopping = true;
+      await state.terminal.stop();
     }
-    if (previous?.stopTask) await previous.stopTask;
-    if (state.proc && !state.proc.exited) return state.proc;
-    state.starting ??= this.launch(state, desired ?? state.desired ?? {}).finally(() => { state.starting = undefined; });
+    if (state.disposed) throw new AppError('NATIVE_LAUNCH_ABORTED', 'Pi terminal attachment has closed.', 503);
+    signal.throwIfAborted();
+    state.starting ??= this.launch(state, selection).finally(() => { state.starting = undefined; });
     return await state.starting;
   }
 
-  private async launch(state: PiConversation, desired: PiDesired): Promise<PiProcess> {
-    const cwd = resolve(state.project.cwd);
-    const launch = piLaunchCommand(state.profile);
-    const availability = await probePiCli(state.profile);
-    if (!availability.available) throw new AppError('NATIVE_UNAVAILABLE', availability.reason ?? 'pi RPC is unavailable.', 503);
-    // A conversation gets its stable pi id before the process exists, so a restart before pi has
-    // written a file can still resume the same conversation instead of inventing a new one.
-    if (!state.nativeSessionId) {
-      state.nativeSessionId = randomUUID();
-      state.session = this.host.setNativeSessionId(state.workbenchSessionId, state.nativeSessionId);
-      notify(state, { type: 'session', session: state.session });
-    }
-    const sessionFile = await this.verifyResume(state, cwd);
-    const providerExtension = await piProviderExtension(state.profile, this.stateDir ?? join(tmpdir(), 'riffet-pi-runtime'));
-    const riffetMcp = this.host.riffetMcp?.server(state.workbenchSessionId);
-    const riffetExtension = riffetMcp ? await piRiffetMcpExtension(riffetMcp, this.stateDir ?? join(tmpdir(), 'riffet-pi-runtime')) : undefined;
-    const child = spawn(launch.command, [
-      ...launch.args,
-      '--mode', 'rpc',
-      ...(sessionFile ? ['--session', sessionFile] : ['--session-id', state.nativeSessionId]),
-      ...(providerExtension ? ['-e', providerExtension.path] : []),
-      ...(riffetExtension ? ['-e', riffetExtension] : []),
-    ], { cwd, env: { ...piEnvironment(state.profile), ...providerExtension?.env }, stdio: ['pipe', 'pipe', 'pipe'] });
-    const proc: PiProcess = {
-      child,
-      rpc: new PiRpcTransport(child.stdin!, child.stdout!, {
-        onEvent: frame => this.handleEvent(state, proc, frame),
-        // A transport that closed under a live child cannot be reused.
-        onClose: () => { if (!proc.exited) proc.child.kill('SIGTERM'); },
-      }),
-      stderr: '',
-      stopping: false,
-      exited: false,
-      launchKey: this.launchKey(state),
-      settledAborted: false,
-    };
-    child.stderr!.on('data', (chunk: Buffer) => { proc.stderr = `${proc.stderr}${chunk.toString()}`.slice(-STDERR_TAIL); });
-    child.once('error', error => { void this.handleExit(state, proc, error.message); });
-    child.once('close', (code, signal) => { void this.handleExit(state, proc, `exit ${code ?? signal ?? 'unknown'}`); });
-    state.proc = proc;
-    try {
-      const ready = await proc.rpc.request({ type: 'get_state' }, { timeoutMs: START_TIMEOUT_MS });
-      const nativeSessionId = str(ready.sessionId);
-      if (!nativeSessionId) throw new Error('pi did not return a session id');
-      if (state.nativeSessionId && state.nativeSessionId !== nativeSessionId) {
-        throw new AppError('NATIVE_SESSION_SCOPE_MISMATCH', 'pi resumed a different session than this conversation owns', 409);
-      }
-      state.nativeSessionId = nativeSessionId;
-      if (state.session.nativeSessionId !== nativeSessionId) {
-        state.session = this.host.setNativeSessionId(state.workbenchSessionId, nativeSessionId);
-        notify(state, { type: 'session', session: state.session });
-      }
-      state.reported = readReported(ready);
-      state.loaded = true;
-      await this.reconcile(state, proc, true).catch(() => undefined);
-      if (!sameSelection(state.reported, desired)) await this.applySelection(state, proc, desired);
-    } catch (error) {
-      await this.stop(state, proc).catch(() => undefined);
-      if (error instanceof AppError) throw error;
-      const detail = proc.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 400);
-      throw new AppError('NATIVE_START_FAILED', `pi could not start: ${errorMessage(error)}${detail ? ` (${detail})` : ''}`, 503);
-    }
-    state.failure = state.retryNotice = undefined;
+  private async launch(state: PiConversation, selection: PiDesired | undefined): Promise<PiProcess> {
+    const signal = this.shutdown.signal;
+    const desired = selection ?? await piDesiredSelection(state, { mode: 'agent' }, signal);
+    signal.throwIfAborted();
+    const connection = await launchPiTerminal(this.host, state, this.stateDir, desired, signal);
+    signal.throwIfAborted();
+    const proc = this.attach(state, connection);
     this.emitStatus(state);
     return proc;
   }
 
-  /**
-   * Resuming must find the conversation pi already wrote. A new conversation has no file yet, so
-   * only a session with recorded runs is refused when its file is missing: silently creating an
-   * empty session under that id would detach the history the workbench still shows.
-   */
-  private async verifyResume(state: PiConversation, cwd: string): Promise<string | undefined> {
-    const nativeSessionId = state.nativeSessionId;
-    if (!nativeSessionId) return;
-    const found = await findPiTranscript(nativeSessionId, cwd, str(state.profile.config.configDir));
-    const recorded = (this.host.listRuns?.(state.workbenchSessionId) ?? []).some(run =>
-      run.native?.nativeInputBoundary || run.native?.nativeMessageId);
-    if (!found && recorded) {
-      throw new AppError('NATIVE_SESSION_NOT_FOUND', 'pi has no stored session for this conversation; its history cannot be resumed.', 409);
+  private observe(state: PiConversation): Promise<PiProcess | undefined> {
+    if (state.proc || state.disposed || !state.session.terminalId) return Promise.resolve(state.proc);
+    state.observing ??= state.terminal.observe(state.session, state.project).then(connection => {
+      if (!connection || state.disposed) return;
+      const proc = this.attach(state, connection);
+      this.emitStatus(state);
+      return proc;
+    }).finally(() => { state.observing = undefined; });
+    return state.observing;
+  }
+
+  private attach(state: PiConversation, connection: PiTerminalConnection): PiProcess {
+    if (state.proc?.connection === connection) return state.proc;
+    const proc: PiProcess = {
+      connection, ready: false, identityConfirmed: false, stopping: false, exited: false,
+      snapshotEvents: { frames: [], bytes: 0 }, adopted: connection.adopted,
+    };
+    if (!state.disposed) {
+      state.proc = proc;
+      restorePiDeliveries(this.host, state);
     }
-    return found;
+    return proc;
+  }
+
+  private async requireReady(state: PiConversation, proc: PiProcess): Promise<PiRpcTransport> {
+    this.shutdown.signal.throwIfAborted();
+    let rpc: PiRpcTransport;
+    try {
+      rpc = await state.terminal.connect(proc.connection);
+      if (proc.syncing?.rpc === rpc || !proc.ready) await this.synchronize(state, proc);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError('CLI_BUSY', `Waiting for the Pi terminal (${errorMessage(error)}).`, 409);
+    }
+    this.assertWritable(state, proc, rpc);
+    return rpc;
+  }
+
+  private assertWritable(state: PiConversation, proc: PiProcess, rpc: PiRpcTransport): void {
+    if (state.disposed || state.proc !== proc || proc.stopping || proc.exited || proc.connection.rpc !== rpc || rpc.isClosed) {
+      throw new AppError('NATIVE_LAUNCH_ABORTED', 'The Pi terminal disconnected before its input was sent.', 409);
+    }
+    if (state.terminalAttention) throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the Pi request in its terminal.', 409);
+    if (!proc.ready || state.configuring || isPiBusy(state)) throw new AppError('CLI_BUSY', 'The Pi terminal is not ready for the next input.', 409);
+  }
+
+  private synchronize(state: PiConversation, proc: PiProcess): Promise<void> {
+    const rpc = proc.connection.rpc;
+    if (!rpc) return Promise.resolve();
+    if (proc.syncing?.rpc === rpc) return proc.syncing.task;
+    proc.snapshotEvents ??= { frames: [], bytes: 0 };
+    const task = this.readState(state, proc, rpc).finally(() => {
+      if (proc.syncing?.task === task) proc.syncing = undefined;
+    });
+    proc.syncing = { rpc, task };
+    return task;
+  }
+
+  private async readState(state: PiConversation, proc: PiProcess, rpc: PiRpcTransport): Promise<void> {
+    const current = () => !state.disposed && state.proc === proc && !proc.exited && proc.connection.rpc === rpc;
+    const info = await rpc.request({ type: 'get_state' }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(error => {
+      if (current() && !rpc.isClosed) rpc.close();
+      throw error;
+    });
+    if (!current()) return;
+    state.connectionFailure = undefined;
+    const frames = proc.snapshotEvents?.frames ?? [];
+    proc.snapshotEvents = undefined;
+    proc.eventSequence = typeof info.eventSequence === 'number' ? info.eventSequence : undefined;
+    const replay = () => {
+      for (const frame of frames) this.handleEvent(state, proc, frame);
+    };
+    if (info.ready === false) {
+      state.terminalAttention = info.projectTrust === true ? record(info.uiPrompt) ?? { type: 'project_trust' } : undefined;
+      replay();
+      this.emitStatus(state);
+      return;
+    }
+    this.acceptIdentity(state, info);
+    proc.identityConfirmed = true;
+    if (typeof info.pid === 'number' && Number.isSafeInteger(info.pid) && info.pid > 0) proc.pid = info.pid;
+    const compacting = record(info.compaction);
+    const activeEntryId = str(info.activeEntryId);
+    state.terminalAttention = record(info.uiPrompt);
+    state.nativeActive = info.isStreaming === true && (!compacting || Boolean(activeEntryId));
+    proc.pendingCommandId = str(info.pendingSubmission);
+    selectPiTurn(state, activeEntryId);
+    observePiBranch(state, info.leafId, info.entryCount);
+    state.reported = readReported(info);
+    if (proc.adopted && this.matchesLaunch(state, proc)) persistPiReportedModel(this.host, state);
+    if (!state.compaction && compacting) startPiCompaction(this.host, state, compacting);
+    else if (state.compaction && !compacting) endPiCompaction(this.host, state, {});
+    if (proc.adopted) adoptPiName(this.host, state, str(info.sessionName));
+    const settled = record(info.lastSettled);
+    if (settled) void this.queueSettled(state, proc, settled, true).catch(error => this.reportConnectionError(state, error));
+    replay();
+    await this.recoverReceipts(state, rpc).catch(() => undefined);
+    if (!current()) return;
+    proc.ready = true;
+    if (state.activeTurn) selectPiTurn(state, state.activeTurn);
+    // A disconnected socket may have missed multiple turns. The transcript settles earlier
+    // entries from their own messages once Pi proves it is doing different work.
+    if (state.activeTurn || !state.nativeActive) {
+      for (const delivery of state.deliveries.values()) {
+        if (delivery.entryId && delivery.entryId !== state.activeTurn
+          && !state.settlingTurns.has(delivery.entryId)) state.deliveries.delete(delivery.commandId);
+      }
+    }
+    wake(state);
+    proc.adopted = true;
+    if (!current()) return;
+    await this.applyPendingSelection(state, proc).catch(error => this.reportConnectionError(state, error));
+    this.emitStatus(state);
+  }
+
+  private async recoverReceipts(state: PiConversation, rpc: PiRpcTransport): Promise<void> {
+    const commandIds = [...state.deliveries.values()].filter(delivery => !delivery.entryId).map(delivery => delivery.commandId);
+    if (!commandIds.length) return;
+    const result = await rpc.request({ type: 'get_receipts', commandIds }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    if (state.disposed || state.proc?.connection.rpc !== rpc || !Array.isArray(result.receipts)) return;
+    for (const receipt of result.receipts) {
+      const frame = record(receipt);
+      if (frame) bindPiReceipt(this.host, state, frame);
+    }
+  }
+
+  private acceptIdentity(state: PiConversation, frame: RecordValue): void {
+    const nativeSessionId = str(frame.sessionId);
+    if (!nativeSessionId || (state.nativeSessionId && state.nativeSessionId !== nativeSessionId)) {
+      throw new AppError('NATIVE_SESSION_SCOPE_MISMATCH', 'Pi opened a different native session than this conversation owns.', 409);
+    }
+    if (!state.nativeSessionId) {
+      state.nativeSessionId = nativeSessionId;
+      state.session = this.host.setNativeSessionId(state.workbenchSessionId, nativeSessionId);
+      notify(state, { type: 'session', session: state.session });
+    }
+  }
+
+  private reportConnectionError(state: PiConversation, error: unknown): void {
+    if (state.disposed) return;
+    state.connectionFailure = errorMessage(error);
+    this.emitStatus(state);
   }
 
   private handleExit(state: PiConversation, proc: PiProcess, reason: string): Promise<void> {
     return proc.exitTask ??= (async () => {
       proc.exited = true;
-      proc.pendingSettle = undefined;
-      proc.rpc.close(new PiRpcError(`pi exited (${reason})`));
       if (state.proc !== proc || state.disposed) return;
-      const at = new Date().toISOString();
-      // File append follows message_end; close means all stdout records have been consumed.
-      const transcript = await this.transcript(state).catch(() => undefined);
-      if (transcript) reconcilePiEntries(this.host, state, transcript.entries);
-      await this.host.transcript?.drain(state.workbenchSessionId);
-      const deliveries = [...state.deliveries.values()];
-      for (const delivery of deliveries) {
-        if (delivery.entryId) await this.finishDelivery(state, delivery, 'interrupted', at, `pi exited during this turn (${reason})`);
-      }
-      state.proc = undefined;
+      await proc.settling;
+      if (state.disposed) return;
+      const activeTurn = state.activeTurn;
       state.nativeActive = false;
-      state.retryNotice = undefined;
-      dropPending(state);
+      selectPiTurn(state, undefined);
+      const transcript = await this.transcript(state).catch(() => undefined);
+      if (transcript) reconcilePiSession(this.host, state, { entries: transcript.entries });
+      await this.host.transcript?.drain(state.workbenchSessionId).catch(() => undefined);
+      const at = new Date().toISOString();
+      const error = `Pi exited during this turn (${reason}).`;
+      const ended = new Set<string>();
+      const outcomeOf = (turnId: string) => piTurnOutcome(transcript?.chain ?? [], turnId, false)
+        ?? { status: 'interrupted' as const, at, error };
+      for (const delivery of state.deliveries.values()) {
+        clearTimeout(delivery.receiptTimer);
+        if (!delivery.recovered && delivery.entryId) {
+          ended.add(delivery.entryId);
+          const outcome = outcomeOf(delivery.entryId);
+          await finishPiDelivery(this.host, state, delivery, outcome.status, outcome.at, outcome.error);
+        }
+      }
+      if (activeTurn && !ended.has(activeTurn)) {
+        const outcome = outcomeOf(activeTurn);
+        await this.host.transcript?.endTurn(state.workbenchSessionId, activeTurn, outcome.status, outcome.at, outcome.error).catch(() => undefined);
+      }
+      if (!proc.stopping && [...state.deliveries.values()].some(delivery => !delivery.recovered)) state.failure = `Pi exited (${reason}) before confirming its input.`;
+      state.proc = undefined;
+      state.connectionFailure = undefined;
+      state.terminalAttention = undefined;
       state.drafts.clear();
       state.metering.clearOpen();
-      state.activeTurn = undefined;
-      state.activeRunId = undefined;
-      state.streamTurn = undefined;
-      if (state.idleTimer) clearTimeout(state.idleTimer);
-      state.idleTimer = undefined;
-      if (state.deliveries.size || !proc.stopping) {
-        state.failure = `pi exited (${reason}); unconfirmed input will not be sent again.`;
-        // The dispatcher persists unreceipted input as uncertain, fencing later sends.
-        notify(state, { type: 'status', status: { phase: 'offline', notice: state.failure, noticeLevel: 'error' } });
-      }
       state.deliveries.clear();
+      if (state.compaction) endPiCompaction(this.host, state, { errorMessage: error });
       this.emitStatus(state);
+      if (!proc.stopping) this.releaseIfUnused(state);
     })().catch(error => {
-      state.failure = errorMessage(error);
       state.proc = undefined;
-      notify(state, { type: 'status', status: { phase: 'offline', notice: state.failure, noticeLevel: 'error' } });
+      this.reportConnectionError(state, error);
     });
-  }
-
-  private stop(state: PiConversation, proc: PiProcess): Promise<void> {
-    return proc.stopTask ??= (async () => {
-      try {
-        if (proc.exited) return;
-        proc.stopping = true;
-        dropPending(state);
-        proc.child.stdin?.end();
-        if (await waitForExit(proc.child, 2_000)) return;
-        proc.child.kill('SIGTERM');
-        if (await waitForExit(proc.child, 3_000)) return;
-        proc.child.kill('SIGKILL');
-        await waitForExit(proc.child, 3_000);
-      } finally {
-        if (childHasExited(proc.child)) await this.handleExit(state, proc, 'stopped');
-      }
-    })();
-  }
-
-  private scheduleIdleStop(state: PiConversation): void {
-    if (state.idleTimer) clearTimeout(state.idleTimer);
-    state.idleTimer = undefined;
-    const proc = state.proc;
-    if (!proc || proc.exited || proc.stopping || state.deliveries.size || state.nativeActive || state.pending.length) return;
-    state.idleTimer = setTimeout(() => {
-      state.idleTimer = undefined;
-      if (state.proc === proc && !state.deliveries.size && !state.nativeActive && !state.pending.length) {
-        void this.stop(state, proc).catch(error => { state.failure = errorMessage(error); this.emitStatus(state); });
-      }
-    }, IDLE_STOP_MS);
-    state.idleTimer.unref();
-  }
-
-  private statusOf(state: PiConversation): NativeStatus {
-    const interaction = state.pending[0]?.interaction;
-    const compacting = Boolean(state.compaction);
-    const phase = piTurns.report(state, interaction
-      ? 'attention'
-      : state.deliveries.size || state.nativeActive || compacting
-        ? 'busy'
-        : state.failure && !state.proc ? 'offline' : 'idle', 'protocol');
-    const model = state.reported.provider && state.reported.modelId
-      ? this.modelValue(state, state.reported.provider, state.reported.modelId)
-      : str(state.session.model);
-    return withActivity({
-      phase,
-      ...(model ? { model } : {}),
-      ...(interaction ? { interaction } : {}),
-      ...(state.failure ? { notice: state.failure, noticeLevel: 'error' as const }
-        : state.retryNotice ? { notice: state.retryNotice, noticeLevel: 'info' as const }
-        : state.notice ? { notice: state.notice, noticeLevel: state.noticeLevel ?? 'info' } : {}),
-    }, []);
   }
 
   private emitStatus(state: PiConversation): void {
     if (state.disposed) return;
     try { state.session = this.host.getSession(state.workbenchSessionId); } catch { /* deleted; keep the last record */ }
-    state.status = this.statusOf(state);
+    state.status = piStatus(state);
     notify(state, { type: 'status', status: state.status });
-    this.scheduleIdleStop(state);
-  }
-
-  private patchSession(state: PiConversation, patch: Partial<Session> | undefined): void {
-    if (!patch || !Object.keys(patch).length) return;
-    state.session = this.host.updateSession(state.workbenchSessionId, patch);
-    notify(state, { type: 'session', session: state.session });
   }
 
   private async ensureLoaded(state: PiConversation): Promise<void> {
@@ -659,253 +651,102 @@ export class PiRuntime {
     const transcript = await this.transcript(state);
     if (!transcript) return;
     restorePiDeliveries(this.host, state);
-    reconcilePiEntries(this.host, state, transcript.entries);
-    const first = transcript.chain.find(isPiPrompt);
-    const text = first ? promptText(first) : undefined;
-    if (text) {
-      state.firstMessage ??= text;
-      this.patchSession(state, firstMessageTitlePatch(this.host.getSession(state.workbenchSessionId), text));
-    }
-    if (transcript.title) this.patchSession(state, providerTitlePatch(this.host.getSession(state.workbenchSessionId), transcript.title));
-  }
-
-  private async getEntries(proc: PiProcess): Promise<{ entries: PiEntry[]; leafId?: string }> {
-    const data = await proc.rpc.request({ type: 'get_entries' }, { timeoutMs: REQUEST_TIMEOUT_MS });
-    const entries = Array.isArray(data.entries) ? data.entries.filter(isEntry) : [];
-    return { entries, leafId: str(data.leafId) };
-  }
-
-  private async reconcile(state: PiConversation, proc: PiProcess, initial = false): Promise<void> {
-    if (state.proc !== proc || proc.exited) return;
-    const { entries } = await this.getEntries(proc);
-    if (initial) restorePiDeliveries(this.host, state);
-    reconcilePiEntries(this.host, state, entries);
+    reconcilePiSession(this.host, state, { entries: transcript.entries });
+    if (transcript.title) patchPiSession(this.host, state, providerTitlePatch(this.host.getSession(state.workbenchSessionId), transcript.title));
   }
 
   private handleEvent(state: PiConversation, proc: PiProcess, frame: RecordValue): void {
-    if (state.proc !== proc) return;
+    if (state.disposed || state.proc !== proc || proc.exited) return;
+    if (bufferPiSnapshotEvent(proc, frame)) return;
     const type = str(frame.type);
+    if (typeof frame.eventSequence === 'number') {
+      if (proc.eventSequence !== undefined && frame.eventSequence <= proc.eventSequence) return;
+      proc.eventSequence = frame.eventSequence;
+    }
+    if (!proc.identityConfirmed && type !== 'session_start' && type !== 'project_trust' && type !== 'ui_prompt_end') return;
     switch (type) {
-      case 'agent_start':
-        state.nativeActive = true;
-        proc.lastAssistant = undefined;
-        proc.retryError = undefined;
-        proc.settledAborted = false;
+      case 'session_start':
+        try { this.acceptIdentity(state, frame); }
+        catch (error) { this.reportConnectionError(state, error); return; }
+        proc.identityConfirmed = true;
+        state.terminalAttention = undefined;
+        // A get_state in flight can still report the startup trust screen.
+        void this.synchronize(state, proc).then(() => {
+          if (!proc.ready) return this.synchronize(state, proc);
+        }).catch(error => this.reportConnectionError(state, error));
         this.emitStatus(state);
         return;
-      case 'turn_start':
-      case 'turn_end':
-      case 'agent_end':
+      case 'session_shutdown':
+        proc.ready = false;
         this.emitStatus(state);
         return;
-      case 'message_start': {
-        const message = record(frame.message);
-        if (message?.role === 'assistant') {
-          state.assistantStep++;
-          state.streamTurn = state.activeTurn ?? state.streamTurn;
-          state.metering.start(state.assistantStep, state.activeTurn ?? state.streamTurn, state.activeRunId);
-        }
-        return;
-      }
-      case 'message_update':
-        handlePiUpdate(state, frame);
-        return;
-      case 'message_end':
-        this.handleMessageEnd(state, proc, frame);
-        return;
-      case 'tool_execution_start':
-      case 'tool_execution_update':
-        this.emitStatus(state);
-        return;
-      case 'tool_execution_end':
-        wake(state);
-        this.emitStatus(state);
-        return;
-      case 'agent_settled':
-        void this.queueSettled(state, proc, frame).catch(error => {
-          state.failure = errorMessage(error);
-          void this.stop(state, proc);
-        });
-        return;
-      case 'compaction_start':
-        this.startCompaction(state, frame);
-        return;
-      case 'compaction_end':
-        this.endCompaction(state, frame);
-        return;
-      case 'auto_retry_start':
-        // A retry still in progress is not a failure; only one that gives up is.
-        state.retryNotice = str(frame.errorMessage) ? `pi is retrying: ${str(frame.errorMessage)}` : 'pi is retrying.';
-        this.emitStatus(state);
-        return;
-      case 'auto_retry_end':
-        state.retryNotice = undefined;
-        if (frame.success === false) {
-          proc.retryError = str(frame.finalError) ?? 'pi gave up after retrying.';
-          state.failure = proc.retryError;
-        } else {
-          proc.retryError = undefined;
-          state.failure = undefined;
-        }
-        this.emitStatus(state);
-        return;
-      case 'thinking_level_changed': {
-        const level = str(frame.level);
-        if (level) state.reported.thinkingLevel = level;
-        this.emitStatus(state);
-        return;
-      }
-      case 'session_info_changed': {
-        const name = str(frame.name);
-        this.patchSession(state, providerTitlePatch(this.host.getSession(state.workbenchSessionId), name));
-        return;
-      }
-      case 'entry_appended':
-        wake(state);
-        return;
-      case 'extension_ui_request':
-        handlePiUiRequest(state, frame, target => this.emitStatus(target));
-        return;
-      case 'extension_error':
-        state.failure = str(frame.error) ? `${str(frame.event) ?? 'extension'}: ${str(frame.error)}` : 'A pi extension failed.';
-        this.emitStatus(state);
-        return;
-      default:
     }
-  }
-
-  private handleMessageEnd(state: PiConversation, proc: PiProcess, frame: RecordValue): void {
-    const message = record(frame.message);
-    if (message?.role === 'assistant') {
-      proc.lastAssistant = message;
-      state.metering.finish(state.assistantStep, message, state.activeTurn ?? state.streamTurn, state.activeRunId);
-      for (const draft of state.drafts.values()) {
-        if (!draft.key.includes(`:${state.assistantStep}:`)) continue;
-        if (typeof message.timestamp === 'number') draft.messageTimestamp = message.timestamp;
-        const block = Array.isArray(message.content) ? record(message.content[draft.contentIndex]) : undefined;
-        const finalText = draft.thought ? block?.thinking : block?.text;
-        if (typeof finalText === 'string') draft.text = finalText;
-      }
-    }
-    void this.reconcile(state, proc).catch(() => undefined);
-    wake(state);
-  }
-
-  private async settle(state: PiConversation, proc: PiProcess, frame: RecordValue): Promise<void> {
-    if (state.proc !== proc || state.disposed) return;
-    proc.settledAborted = frame.aborted === true;
-    state.retryNotice = undefined;
-    const status = this.outcomeOf(state, proc);
-    const at = new Date().toISOString();
-    const error = status === 'failed' ? (proc.retryError ?? str(proc.lastAssistant?.errorMessage) ?? 'pi ended this turn without completing it.') : undefined;
-    await this.reconcile(state, proc).catch(() => undefined);
-    // A handled extension command can run independent work before its ACK. Its settled event
-    // cannot establish ownership of the Riffet submission; decide once the ACK arrives.
-    if ([...state.deliveries.values()].some(delivery => !delivery.disposition && delivery.expectedText === undefined)) {
-      proc.pendingSettle = frame;
-      return;
-    }
-    await this.host.transcript?.drain(state.workbenchSessionId).catch(() => undefined);
-    await this.refreshContext(state, proc).catch(() => undefined);
-    const deliveries = [...state.deliveries.values()];
-    state.activeTurn = undefined;
-    state.activeRunId = undefined;
-    state.streamTurn = undefined;
-    state.drafts.clear();
-    state.metering.clearOpen();
-    state.stopRequested = false;
-    state.nativeActive = false;
-    dropPending(state);
-    if (status !== 'completed') state.failure = error;
-    for (const delivery of deliveries) {
-      if (delivery.entryId) await this.finishDelivery(state, delivery, status, at, error);
-    }
-    if (state.deliveries.size) {
-      state.failure = 'pi settled without confirming the native input entry; this input will not be sent again.';
-      await this.stop(state, proc);
-    }
-    this.emitStatus(state);
-  }
-
-  private queueSettled(state: PiConversation, proc: PiProcess, frame: RecordValue): Promise<void> {
-    return proc.settling ??= this.settle(state, proc, frame).finally(() => { proc.settling = undefined; });
-  }
-
-  private outcomeOf(state: PiConversation, proc: PiProcess): 'completed' | 'failed' | 'cancelled' {
-    if (proc.settledAborted || state.stopRequested) return 'cancelled';
-    if (proc.retryError) return 'failed';
-    const reason = str(proc.lastAssistant?.stopReason);
-    if (reason === 'error') return 'failed';
-    if (reason === 'aborted') return 'cancelled';
-    return 'completed';
-  }
-
-  private async refreshContext(state: PiConversation, proc: PiProcess): Promise<void> {
-    const stats = await proc.rpc.request({ type: 'get_session_stats' }, { timeoutMs: 10_000 });
-    const usage = record(stats.contextUsage);
-    const window = typeof usage?.contextWindow === 'number' ? usage.contextWindow : undefined;
-    const tokens = typeof usage?.tokens === 'number' ? usage.tokens : undefined;
-    // NativeContext requires measured counts. pi deliberately reports null after compaction;
-    // remove the meter until a provider response supplies valid context usage again.
-    state.context = window !== undefined && tokens !== undefined
-      ? { used: tokens, size: window, breakdown: [] }
-      : undefined;
-    notify(state, { type: 'context', context: state.context });
-  }
-
-  /** Ends one delivery: on the journal when its native entry is known, else as a run-scoped row. */
-  private async finishDelivery(state: PiConversation, delivery: PiDelivery, status: 'completed' | 'failed' | 'cancelled' | 'interrupted', at: string, error?: string): Promise<void> {
-    state.deliveries.delete(delivery.commandId);
-    if (!state.deliveries.size) {
-      state.activeTurn = undefined;
-      state.activeRunId = undefined;
-      state.streamTurn = undefined;
-    }
-    if (delivery.entryId) {
-      await this.host.transcript?.endTurn(state.workbenchSessionId, delivery.entryId, status, at, error).catch(() => undefined);
-      return;
-    }
-    const outcome: PiTurnOutcome = { turnId: delivery.commandId, status, at, ...(error ? { error } : {}) };
-    const event: NativeWorkbenchEvent = projectPiTurnEnd(outcome, {
-      sessionId: state.workbenchSessionId,
-      commandId: delivery.commandId,
-      runId: delivery.runId,
+    handlePiEvent(this.host, state, proc, frame, {
+      onStatus: () => this.emitStatus(state),
+      onSettled: () => { void this.queueSettled(state, proc, frame).catch(error => this.reportConnectionError(state, error)); },
+      onUnconfirmed: (delivery, reason, outcome) => {
+        if (outcome) this.finishUndelivered(state, delivery, outcome, reason);
+        else this.unconfirm(state, delivery, reason ?? 'Pi did not confirm this input.');
+      },
+      onInteractionEnd: () => { void this.applyPendingSelection(state, proc).catch(error => this.reportConnectionError(state, error)); },
+      canPersistModel: () => this.matchesLaunch(state, proc),
     });
-    this.host.emitEvent(state.workbenchSessionId, { ...event, nativeId: piTurnEndId(delivery.commandId) });
   }
 
-  private startCompaction(state: PiConversation, frame: RecordValue): void {
-    const reason = str(frame.reason);
-    const id = activityId('pi', `compaction:${Date.now().toString(36)}-${++state.compactions}`);
-    state.compaction = id;
-    const activity = {
-      id, kind: 'compaction' as const, status: 'running' as const, title: 'Context compaction',
-      startedAt: new Date().toISOString(),
-      compaction: { trigger: reason === 'manual' ? 'manual' as const : 'auto' as const },
-    };
-    this.host.emitEvent(state.workbenchSessionId, activityEvent(state.workbenchSessionId, activity));
-    this.emitStatus(state);
-  }
+  private queueSettled(state: PiConversation, proc: PiProcess, frame: RecordValue, recovered = false): Promise<void> {
+    const turnId = str(frame.entryId) ?? (recovered ? undefined : state.activeTurn);
+    if (recovered && (!turnId || proc.lastSettlement === turnId)) return Promise.resolve();
+    if (turnId) proc.lastSettlement = turnId;
+    if (turnId) state.settlingTurns.add(turnId);
+    const draftKeys = [...state.drafts.entries()]
+      .filter(([, draft]) => !recovered || draft.turnId === turnId)
+      .map(([key]) => key);
+    const assistant = record(frame.assistant) ?? (recovered ? undefined : proc.lastAssistant);
+    const status = frame.aborted === true || assistant?.stopReason === 'aborted' ? 'cancelled'
+      : assistant?.stopReason === 'error' ? 'failed' : 'completed';
+    const error = status === 'failed' ? str(assistant?.errorMessage) ?? 'Pi ended this turn without completing it.' : undefined;
+    const at = new Date().toISOString();
+    if (!recovered) {
+      selectPiTurn(state, undefined);
+      state.nativeActive = false;
+      state.metering.clearOpen();
+    }
 
-  private endCompaction(state: PiConversation, frame: RecordValue): void {
-    const id = state.compaction;
-    if (!id) return;
-    state.compaction = undefined;
-    const failed = Boolean(str(frame.errorMessage));
-    const activity = {
-      id, kind: 'compaction' as const, status: failed ? 'failed' as const : 'completed' as const, title: 'Context compaction',
-      endedAt: new Date().toISOString(), ...(str(frame.errorMessage) ? { detail: str(frame.errorMessage) } : {}),
-    };
-    this.host.emitEvent(state.workbenchSessionId, activityEvent(state.workbenchSessionId, activity));
-    // The conversation's context was replaced: the next turn starts from the new history.
+    // Capture whose turn ended before the next agent_start reaches us. Journal drainage can
+    // overlap a terminal-initiated successor, so none of this path resets that successor's state.
+    const next = (proc.settling ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      if (state.disposed || state.proc !== proc) return;
+      const rpc = proc.connection.rpc;
+      if (rpc) await this.recoverReceipts(state, rpc).catch(() => undefined);
+      const transcript = await this.transcript(state).catch(() => undefined);
+      if (state.disposed) return;
+      if (transcript) reconcilePiSession(this.host, state, { entries: transcript.entries });
+      await this.host.transcript?.drain(state.workbenchSessionId).catch(() => undefined);
+      if (state.disposed) return;
+      if (turnId) {
+        const delivery = [...state.deliveries.values()].find(item => item.entryId === turnId);
+        if (delivery) await finishPiDelivery(this.host, state, delivery, status, at, error);
+        else await this.host.transcript?.endTurn(state.workbenchSessionId, turnId, status, at, error).catch(() => undefined);
+      }
+      for (const key of draftKeys) state.drafts.delete(key);
+    }).finally(() => {
+      if (turnId) state.settlingTurns.delete(turnId);
+      if (proc.settling !== next) return;
+      proc.settling = undefined;
+      this.emitStatus(state);
+      void refreshPiContext(state, proc).catch(() => undefined);
+      void this.applyPendingSelection(state, proc).catch(error => this.reportConnectionError(state, error));
+      wake(state);
+    });
+    proc.settling = next;
     this.emitStatus(state);
+    return next;
   }
 
   activePids(): Set<number> {
     const pids = new Set<number>();
-    for (const state of this.conversations.values()) {
-      const pid = state.proc && !state.proc.exited ? state.proc.child.pid : undefined;
-      if (pid !== undefined) pids.add(pid);
+    for (const { proc } of this.conversations.values()) {
+      if (proc?.pid && !proc.exited) pids.add(proc.pid);
     }
     return pids;
   }
@@ -915,12 +756,14 @@ export class PiRuntime {
     if (state) wake(state);
   }
 
-  async listModels(session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<ModelInfo[]> {
-    const state = this.conversation(session, project, profile);
-    const proc = state.proc;
-    if (proc && !proc.exited) {
+  async listModels(session: Session, _project: Project, profile: NativeBackendProfileConfig): Promise<ModelInfo[]> {
+    const state = this.conversations.get(session.id);
+    const proc = state?.proc;
+    const rpc = proc?.connection.rpc;
+    if (state && rpc && proc?.ready && this.matchesLaunch(state, proc)
+      && piLaunchKey(state, profile) === piLaunchKey(state)) {
       try {
-        const answer = await proc.rpc.request({ type: 'get_available_models' }, { timeoutMs: REQUEST_TIMEOUT_MS });
+        const answer = await rpc.request({ type: 'get_available_models' }, { timeoutMs: REQUEST_TIMEOUT_MS });
         const infos = piModelInfos(Array.isArray(answer.models) ? answer.models : [], (await readPiSettings(profile)).defaultThinkingLevel);
         if (infos.length) {
           await listPiModels(profile, infos);
@@ -935,10 +778,16 @@ export class PiRuntime {
 export function getPiRuntime(host: NativeBackendHost, stateDir?: string): PiRuntime {
   let runtime = runtimes.get(host);
   if (!runtime) {
+    if (closingHosts.has(host)) throw bridgeClosing();
     runtime = new PiRuntime(host, stateDir);
     runtimes.set(host, runtime);
   }
   return runtime;
+}
+
+export function quiescePiRuntime(host: NativeBackendHost): void {
+  closingHosts.add(host);
+  runtimes.get(host)?.quiesce();
 }
 
 export async function closePiRuntime(host: NativeBackendHost): Promise<void> {

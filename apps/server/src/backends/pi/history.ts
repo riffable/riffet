@@ -80,6 +80,21 @@ export function piAgentDir(): string {
   return resolve(expandHome(process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), '.pi', 'agent')));
 }
 
+export function piSessionEnvOverride(cwd: string): string | undefined {
+  const value = process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
+  return value ? resolve(cwd, expandHome(value)) : undefined;
+}
+
+async function configuredSessionDirectory(cwd: string, agentDir: string): Promise<string | undefined> {
+  for (const file of [join(cwd, '.pi', 'settings.json'), join(agentDir, 'settings.json')]) {
+    try {
+      const value: unknown = JSON.parse(await readFile(file, 'utf8')).sessionDir;
+      if (typeof value === 'string' && value.trim()) return resolve(cwd, expandHome(value.trim()));
+    } catch { /* No readable sessionDir setting. */ }
+  }
+  return undefined;
+}
+
 /** pi names a project's session directory after its real path. */
 function projectDirectory(cwd: string): string {
   const safe = `--${resolve(cwd).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
@@ -159,19 +174,16 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
   validatePiSessionId(nativeSessionId);
   const roots: string[] = [];
   const addRoot = (root: string) => { if (!roots.includes(root)) roots.push(root); };
-  // pi's own override comes first: a spawned process inherits it even when the profile names an agent directory.
-  const environmentDir = process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
-  if (environmentDir) {
-    const environment = resolve(expandHome(environmentDir));
-    addRoot(environment);
-    addRoot(join(environment, 'sessions'));
+  const agentDir = resolve(expandHome(sessionDir?.trim() || piAgentDir()));
+  const override = piSessionEnvOverride(cwd);
+  if (override) {
+    addRoot(override);
+    addRoot(join(override, 'sessions'));
   }
-  const configuredDir = sessionDir?.trim();
-  if (configuredDir) {
-    const configured = resolve(expandHome(configuredDir));
-    addRoot(configured);
-    addRoot(join(configured, 'sessions'));
-  } else addRoot(join(piAgentDir(), 'sessions'));
+  const settingsDir = await configuredSessionDirectory(cwd, agentDir);
+  if (settingsDir) addRoot(settingsDir);
+  if (sessionDir?.trim()) addRoot(agentDir);
+  addRoot(join(agentDir, 'sessions'));
 
   // A profile root is part of the cache key: the same conversation under another root is another file.
   const cacheKey = JSON.stringify([roots, resolve(cwd), nativeSessionId]);
@@ -386,13 +398,39 @@ export function parsePiTranscript(content: string, path: string, nativeSessionId
   };
 }
 
-/** Where a newly written pi session file belongs for `cwd`, matching `findPiTranscript`'s search order. */
-function piSessionsRoot(sessionDir?: string): string {
-  const environmentDir = process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
-  if (environmentDir) return resolve(expandHome(environmentDir));
-  const configuredDir = sessionDir?.trim();
-  if (configuredDir) return join(resolve(expandHome(configuredDir)), 'sessions');
-  return join(piAgentDir(), 'sessions');
+/** Pi groups its default sessions by cwd. An explicit directory stores the files directly. */
+async function piSessionDirectory(cwd: string, sessionDir?: string): Promise<string> {
+  const agentDir = resolve(expandHome(sessionDir?.trim() || piAgentDir()));
+  return piSessionEnvOverride(cwd) ?? await configuredSessionDirectory(cwd, agentDir)
+    ?? join(agentDir, 'sessions', projectDirectory(await canonical(cwd)));
+}
+
+export async function createPiTranscript(
+  cwd: string,
+  sessionDir?: string,
+  entries: readonly PiEntry[] = [],
+  parentSession?: string,
+): Promise<{ nativeSessionId: string; path: string }> {
+  const nativeSessionId = randomUUID();
+  const timestamp = new Date().toISOString();
+  const resolvedCwd = await canonical(cwd);
+  const header: PiSessionHeader = {
+    type: 'session', version: 3, id: nativeSessionId, timestamp, cwd: resolvedCwd,
+    ...(parentSession ? { parentSession } : {}),
+  };
+  const directory = await piSessionDirectory(cwd, sessionDir);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const path = join(directory, `${timestamp.replace(/[:.]/g, '-')}_${nativeSessionId}.jsonl`);
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const lines = [header, ...entries].map(entry => JSON.stringify(entry)).join('\n') + '\n';
+  try {
+    await writeFile(temporary, lines, { mode: 0o600, flag: 'wx' });
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  return { nativeSessionId, path };
 }
 
 function normalizePiEntryId(value?: string): string | undefined {
@@ -431,29 +469,5 @@ export async function forkPiTranscript(
     entries = entries.slice(0, endIndex);
   }
 
-  const newSessionId = randomUUID();
-  const timestamp = new Date().toISOString();
-  const resolvedTarget = resolve(targetCwd);
-  const header: PiSessionHeader = {
-    type: 'session',
-    version: 3,
-    id: newSessionId,
-    timestamp,
-    cwd: resolvedTarget,
-    parentSession: sourcePath,
-  };
-  const targetDir = join(piSessionsRoot(options.sessionDir), projectDirectory(resolvedTarget));
-  await mkdir(targetDir, { recursive: true, mode: 0o700 });
-  const stamp = timestamp.replace(/[:.]/g, '-');
-  const destPath = join(targetDir, `${stamp}_${newSessionId}.jsonl`);
-  const tempPath = `${destPath}.${randomUUID()}.tmp`;
-  const lines = [JSON.stringify(header), ...entries.map(entry => JSON.stringify(entry))].join('\n') + '\n';
-  try {
-    await writeFile(tempPath, lines, { mode: 0o600, flag: 'wx' });
-    await rename(tempPath, destPath);
-  } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
-  return { nativeSessionId: newSessionId, path: destPath };
+  return await createPiTranscript(targetCwd, options.sessionDir, entries, sourcePath);
 }

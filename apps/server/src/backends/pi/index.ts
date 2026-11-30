@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { readContextFile } from '../../context-references/read-file.js';
 import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
-  NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
+  NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
@@ -22,7 +22,7 @@ import { splitModel } from './runtime-shared.js';
 import { streamPiDiscussion } from './discussion.js';
 import { invalidatePiModels, listPiModels, listPiSlashItems, piDefaultModel, piProfileAgentDir, probePiCli, PI_MINIMUM_VERSION } from './models.js';
 import { projectPiChain } from './projection.js';
-import { closePiRuntime, getPiRuntime } from './runtime.js';
+import { closePiRuntime, getPiRuntime, quiescePiRuntime } from './runtime.js';
 import { piCustomEndpoint, piProviderId } from './provider.js';
 
 const BACKEND_ID: NativeBackendId = 'pi';
@@ -42,16 +42,18 @@ function defaultProfile(): NativeBackendProfileConfig {
   return { id: PROFILE_ID, backendId: BACKEND_ID, name: 'pi', isDefault: true, config };
 }
 
-/** pi answers a prompt with its own queue, but Riffet never uses it: one run at a time. */
+/** Riffet submits one managed turn at a time, while Pi can accept input from its own terminal. */
 export const PI_TRAITS: NativeBackendTraits = {
   acceptsInputWhileBusy: false,
   untaggedEcho: false,
   offlineMayBeRunning: true,
+  survivesRestart: true,
+  screenDialogs: false,
   resumesByNativeId: true,
   riffetTools: true,
 };
 
-/** The RPC commands this adapter relies on first shipped together in 1.4.0. */
+/** The Pi release range supported by this adapter. */
 export const PI_CLI_VERSIONS: CliVersionRange = { minimum: PI_MINIMUM_VERSION, testedThrough: '1.7.0' };
 
 /** The provider/model an assistant entry recorded, when it names one. */
@@ -64,7 +66,7 @@ function modelOf(entry: PiEntry): string | undefined {
   return provider && model ? `${provider}/${model}` : model;
 }
 
-/** The pi coding agent, driven through `pi --mode rpc` with one process per conversation. */
+/** The Pi coding agent, running its interactive CLI in the conversation's terminal. */
 export class PiBackendAdapter implements NativeBackendDriver {
   readonly stored: NativeDriverStored = {
     readOnly: true,
@@ -112,7 +114,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
       label: this.label,
       modes: [{ id: 'agent', label: 'Agent' }],
       permissions: [],
-      interactionTransport: 'protocol',
+      interactionTransport: 'terminal',
       supportsResume: true,
       supportsInterrupt: true,
       supportsSteer: false,
@@ -120,7 +122,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
       supportsModelSelection: true,
       supportsModeSelection: false,
       supportsPermissionSelection: false,
-      supportsTerminal: false,
+      supportsTerminal: true,
       supportsPrewarm: false,
       supportsSessionReferences: true,
       slashCommands: [],
@@ -173,8 +175,12 @@ export class PiBackendAdapter implements NativeBackendDriver {
   validateNativeSessionId(value: string): void { validatePiSessionId(value); }
 
   async openOrResume(host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<NativeBackendOpenResult> {
-    return getPiRuntime(host, this.stateDir).open(session, project, profile);
+    return await host.withSessionLock(session.id, async () =>
+      await getPiRuntime(host, this.stateDir).open(host.getSession(session.id), project, profile));
   }
+
+  /** The Bridge reports prompt boundaries directly. Pi owns the actions in its TUI. */
+  endorsesScreenDialog(): boolean { return false; }
 
   async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void> {
     await host.withSessionLock(request.session.id, async () => {
@@ -196,8 +202,8 @@ export class PiBackendAdapter implements NativeBackendDriver {
     await getPiRuntime(host, this.stateDir).interrupt(session, options?.beforeWrite);
   }
 
-  async respond(host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
-    return await getPiRuntime(host, this.stateDir).respond(session, response);
+  async respond(host: NativeBackendHost): Promise<NativeInteractionResult> {
+    return getPiRuntime(host, this.stateDir).respond();
   }
 
   async configure(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, patch: NativeBackendConfigurePatch): Promise<NativeBackendConfigureResult> {
@@ -303,9 +309,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
     return { generation, entries };
   }
 
-  interaction(host: NativeBackendHost, session: Session): NativeInteraction | undefined {
-    return getPiRuntime(host, this.stateDir).interaction(session);
-  }
+  interaction(): NativeInteraction | undefined { return undefined; }
 
   status(host: NativeBackendHost, session: Session): NativeStatus {
     return getPiRuntime(host, this.stateDir).status(session);
@@ -337,6 +341,8 @@ export class PiBackendAdapter implements NativeBackendDriver {
     });
     return forked ? { nativeSessionId: forked.nativeSessionId, cleanup: () => rm(forked.path, { force: true }).catch(() => undefined) } : undefined;
   }
+
+  quiesce(host: NativeBackendHost): void { quiescePiRuntime(host); }
 
   async close(host: NativeBackendHost): Promise<void> {
     for (const stop of [...this.externalFollows]) stop();

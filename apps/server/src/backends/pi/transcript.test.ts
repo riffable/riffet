@@ -10,7 +10,7 @@ import {
 import { DRAFT_KIND, Journal, TOMBSTONE_KIND } from '../../journal/journal.js';
 import { parsePiTranscript } from './history.js';
 import { projectPiChain } from './projection.js';
-import { PiTranscriptSource, type PiLiveFeed, type PiStreamingBlock } from './transcript.js';
+import { PiTranscriptSource, type PiLiveBranch, type PiLiveFeed, type PiStreamingBlock } from './transcript.js';
 
 /** A pi session file: an append-only tree whose entries name the entry they continue. */
 class SessionFile {
@@ -60,6 +60,7 @@ class SessionFile {
 class FakeFeed implements PiLiveFeed {
   blocks: PiStreamingBlock[] = [];
   live?: string;
+  selected?: PiLiveBranch;
   commands?: (entryId: string) => { commandId?: string; runId?: string } | undefined;
   private readonly wakes = new Set<() => void>();
 
@@ -72,6 +73,7 @@ class FakeFeed implements PiLiveFeed {
 
   streaming(): PiStreamingBlock[] { return this.blocks; }
   command(entryId: string): { commandId?: string; runId?: string } | undefined { return this.commands?.(entryId); }
+  branch(): PiLiveBranch | undefined { return this.selected; }
   active(turnId: string): boolean { return turnId === this.live; }
   running(): boolean { return true; }
   superseded(): string[] { return []; }
@@ -183,6 +185,42 @@ describe('pi transcript source', () => {
     const before = snapshot(journal, 'wb');
     await importAll(source(), journal);
     assertUnchanged(before, snapshot(journal, 'wb'), 'a replay after a rewind');
+    db.close();
+  });
+
+  it('projects a live tree selection at EOF, including the root, and respects later appends', async () => {
+    const dir = workspace();
+    const feed = new FakeFeed();
+    const main = new SessionFile(join(dir, 's1.jsonl'), 's1');
+    main.prompt('u1').assistant('a1', [{ type: 'text', text: 'one' }])
+      .prompt('u2').assistant('a2', [{ type: 'text', text: 'two' }]);
+    const source = new PiTranscriptSource({ sessionId: 'wb', nativeSessionId: () => 's1', locate: async () => main.path, live: feed });
+    const db = new DatabaseSync(':memory:');
+    const journal = new Journal(db);
+    const writer = await importAll(source, journal);
+    const signal = new AbortController().signal;
+    const messages = () => (visibleLanes(journal, 'wb').main ?? []).map(entity => entity.nativeId).filter(id => id.startsWith('msg:'));
+
+    feed.selected = { id: 'rewind', leaf: 'a1', entryCount: 4 };
+    await pullLane(source, writer, signal);
+    expect(messages()).toEqual(['msg:u1', 'msg:a1:0']);
+
+    feed.selected = { id: 'root', leaf: null, entryCount: 4 };
+    await pullLane(source, writer, signal);
+    expect(messages()).toEqual([]);
+    await pullLane(source, writer, signal);
+    expect(messages()).toEqual([]);
+
+    feed.selected = { id: 'return', leaf: 'a2', entryCount: 4 };
+    await pullLane(source, writer, signal);
+    expect(messages()).toEqual(['msg:u1', 'msg:a1:0', 'msg:u2', 'msg:a2:0']);
+
+    feed.selected = { id: 'late-rewind', leaf: 'a1', entryCount: 4 };
+    main.leaf = 'a1';
+    main.prompt('u3').assistant('a3', [{ type: 'text', text: 'three' }]);
+    await pullLane(source, writer, signal);
+    expect(messages()).toEqual(['msg:u1', 'msg:a1:0', 'msg:u3', 'msg:a3:0']);
+    checkSession(journal, 'wb');
     db.close();
   });
 

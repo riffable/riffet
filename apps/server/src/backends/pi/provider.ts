@@ -79,7 +79,7 @@ export async function piProviderModels(profile: NativeBackendProfileConfig, outp
 }
 
 /** Pi's official registerProvider API overlays one private provider in this process only. */
-export async function piProviderExtension(profile: NativeBackendProfileConfig, stateDir: string, signal?: AbortSignal): Promise<{ path: string; env: NodeJS.ProcessEnv } | undefined> {
+export async function piProviderExtension(profile: NativeBackendProfileConfig, stateDir: string, signal?: AbortSignal): Promise<{ path: string; env: Record<string, string> } | undefined> {
   const endpoint = piCustomEndpoint(profile);
   if (!endpoint) return undefined;
   const api = piApiProtocol(profile);

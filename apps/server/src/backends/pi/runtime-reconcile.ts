@@ -1,22 +1,25 @@
-import type { NativeBackendHost } from '../types.js';
-import type { PiEntry } from './history.js';
-import { isPiPrompt } from './projection.js';
+import type { NativeActivity, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
+import { activityEvent, activityId } from '../../journal/activity.js';
+import { firstMessageTitlePatch, PROVIDER_TITLE_LIMIT } from '../../session-title.js';
+import { piRuntimeModelValue } from './models.js';
+import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
+import { findPiTranscript, type PiEntry } from './history.js';
+import { PiTranscriptSource } from './transcript.js';
+import { isPiPrompt, piTurnEndId, projectPiTurnEnd, type PiTurnOutcome } from './projection.js';
 import {
-  messageOf,
-  promptText,
+  messageOf, notify, promptText, REQUEST_TIMEOUT_MS,
   record,
-  samePrompt,
   str,
   wake,
   type PiConversation,
   type PiDelivery,
+  type PiProcess,
   type RecordValue,
 } from './runtime-shared.js';
 
 /**
- * Matches the entries pi appended to the prompt the workbench sent. Only a unique user entry after
- * that prompt's fence claims the run; a rewrite or a second candidate leaves it unclaimed rather
- * than guessing, and nothing is replayed.
+ * Restore durable links and pending terminal fences. Legacy RPC fences have no command tag in pi's
+ * transcript. A TUI can type the same prompt independently, so those fences cannot claim a new row.
  */
 export function restorePiDeliveries(host: NativeBackendHost, state: PiConversation): void {
   for (const run of host.listRuns?.(state.workbenchSessionId) ?? []) {
@@ -29,66 +32,51 @@ export function restorePiDeliveries(host: NativeBackendHost, state: PiConversati
     if (!['dispatching', 'input_sent', 'uncertain'].includes(native.delivery) || !native.nativeInputBoundary || state.deliveries.has(run.commandId)) continue;
     try {
       const boundary = record(JSON.parse(native.nativeInputBoundary));
-      if (boundary?.v !== 1 || !(boundary.lastEntryId === null || typeof boundary.lastEntryId === 'string') || !(boundary.leafId === null || typeof boundary.leafId === 'string')) continue;
+      if (boundary?.v !== 2 || !(boundary.lastEntryId === null || typeof boundary.lastEntryId === 'string')) continue;
       state.deliveries.set(run.commandId, {
-        runId: run.id, commandId: run.commandId, text: native.renderedText ?? native.input.text,
+        runId: run.id, commandId: run.commandId,
         at: new Date(native.timings?.dispatchAt ?? Date.parse(run.createdAt)).toISOString(),
-        lastEntryId: boundary.lastEntryId as string | null, leafId: boundary.leafId as string | null,
+        lastEntryId: boundary.lastEntryId,
         recovered: true,
       });
     } catch { /* An invalid fence cannot establish receipt ownership. */ }
   }
 }
 
-export function reconcilePiEntries(host: NativeBackendHost, state: PiConversation, entries: PiEntry[]): void {
+/** The bridge attests that the actual user message came from the command's input scope. */
+export function bindPiReceipt(host: NativeBackendHost, state: PiConversation, frame: RecordValue): void {
+  const commandId = str(frame.commandId);
+  const entryId = str(frame.entryId);
+  const timestamp = str(frame.timestamp);
+  const delivery = commandId ? state.deliveries.get(commandId) : undefined;
+  if (!entryId || !delivery || !timestamp || !Number.isFinite(Date.parse(timestamp))
+    || Date.parse(timestamp) < Date.parse(delivery.at) || delivery.lastEntryId === entryId
+    || delivery.entryId || state.turns.has(entryId)) return;
+
+  clearTimeout(delivery.receiptTimer);
+  delivery.entryId = entryId;
+  state.turns.set(entryId, { commandId: delivery.commandId, runId: delivery.runId });
+  host.emitEvent(state.workbenchSessionId, {
+    sequence: 0, sessionId: state.workbenchSessionId, runId: delivery.runId,
+    type: 'native_input_receipt', nativeId: `msg:${entryId}`, nativeTurnId: entryId,
+    createdAt: timestamp,
+    data: { commandId: delivery.commandId, nativeSessionId: state.nativeSessionId },
+  });
+  if (delivery.recovered) state.deliveries.delete(delivery.commandId);
+}
+
+export function reconcilePiEntries(
+  host: NativeBackendHost,
+  state: PiConversation,
+  entries: PiEntry[],
+  receipts = entries.flatMap(entry => entry.type === 'custom' && entry.customType === 'riffet-native-input' ? [entry.data] : []),
+): void {
   const byId = new Map(entries.map(entry => [entry.id, entry]));
-  // A native user entry must be after the complete append boundary and descend from the leaf
-  // captured at dispatch. Count the whole candidate set before claiming either side.
-  const candidates = new Map<PiDelivery, PiEntry[]>();
-  for (const delivery of state.deliveries.values()) {
-    if (delivery.entryId) continue;
-    if (!delivery.recovered && delivery.disposition !== 'started' && delivery.expectedText === undefined) continue;
-    const index = delivery.lastEntryId === null ? -1 : entries.findIndex(entry => entry.id === delivery.lastEntryId);
-    if (delivery.lastEntryId !== null && index < 0) continue;
-    const users = entries.slice(index + 1).filter(entry => {
-      if (!isPiPrompt(entry) || !samePrompt(delivery.expectedText ?? delivery.text, promptText(entry))) return false;
-      if (!Number.isFinite(Date.parse(entry.timestamp)) || Date.parse(entry.timestamp) < Date.parse(delivery.at)) return false;
-      let parent = entry.parentId ?? null;
-      const seen = new Set<string>();
-      while (parent !== delivery.leafId) {
-        if (parent === null || seen.has(parent)) return false;
-        seen.add(parent);
-        const ancestor = byId.get(parent);
-        if (!ancestor || isPiPrompt(ancestor)) return false;
-        parent = ancestor.parentId ?? null;
-      }
-      return true;
-    });
-    candidates.set(delivery, users);
-  }
-  for (const [delivery, users] of candidates) {
-    if (users.length !== 1) continue;
-    const entry = users[0]!;
-    if ([...candidates.values()].filter(values => values.some(value => value.id === entry.id)).length !== 1) continue;
-    if ([...state.turns.keys()].includes(entry.id)) continue;
-    delivery.entryId = entry.id;
-    state.turns.set(entry.id, { commandId: delivery.commandId, runId: delivery.runId });
-    // The JSONL reader may have consumed the user entry before the get_entries response arrived.
-    // A tagged receipt publishes the now-proven association without replaying provider input.
-    host.emitEvent(state.workbenchSessionId, {
-      sequence: 0, sessionId: state.workbenchSessionId, runId: delivery.runId,
-      type: 'native_input_receipt', nativeId: `msg:${entry.id}`, nativeTurnId: entry.id,
-      createdAt: entry.timestamp,
-      data: { commandId: delivery.commandId, nativeSessionId: state.nativeSessionId },
-    });
-    if (!delivery.recovered) {
-      state.activeTurn = entry.id;
-      state.activeRunId = delivery.runId;
-      for (const draft of state.drafts.values()) if (draft.turnId === delivery.commandId) draft.turnId = entry.id;
-      state.streamTurn = entry.id;
-    } else {
-      state.deliveries.delete(delivery.commandId);
-    }
+  for (const receipt of receipts) {
+    const frame = record(receipt);
+    const entryId = str(frame?.entryId);
+    const entry = entryId ? byId.get(entryId) : undefined;
+    if (frame && entry && isPiPrompt(entry)) bindPiReceipt(host, state, { ...frame, timestamp: entry.timestamp });
   }
   for (const entry of entries) {
     const message = messageOf(entry);
@@ -101,7 +89,6 @@ export function reconcilePiEntries(host: NativeBackendHost, state: PiConversatio
     }
     state.metering.recordEntry(state.workbenchSessionId, entry, message, timestamp, byId, state.turns);
   }
-  state.boundary = entries.at(-1)?.id ?? state.boundary;
   wake(state);
 }
 
@@ -111,20 +98,21 @@ export function handlePiUpdate(state: PiConversation, frame: RecordValue): void 
   if (!update || !kind) return;
   const partial = record(frame.message);
   const messageTimestamp = typeof partial?.timestamp === 'number' ? partial.timestamp : undefined;
-  state.metering.update(state.assistantStep, kind, str(update.delta), messageTimestamp, state.activeTurn ?? state.streamTurn, state.activeRunId);
+  state.metering.update(state.assistantStep, kind, str(update.delta), messageTimestamp, state.activeTurn, state.activeRunId);
   const contentIndex = typeof update.contentIndex === 'number' && Number.isSafeInteger(update.contentIndex) && update.contentIndex >= 0 ? update.contentIndex : 0;
   const thought = kind.startsWith('thinking');
   if (!thought && !kind.startsWith('text')) return;
   if (!kind.endsWith('_start') && !kind.endsWith('_delta') && !kind.endsWith('_end')) return;
-  const turn = state.activeTurn ?? state.streamTurn ?? 'live';
+  const turn = state.activeTurn ?? 'live';
   const key = `${state.workbenchSessionId}:${state.activeRunId ?? turn}:${state.assistantStep}:${contentIndex}:${thought ? 'thinking' : 'text'}`;
   const draft = state.drafts.get(key) ?? {
     key,
+    assistantStep: state.assistantStep,
     contentIndex,
     thought,
     text: '',
     at: new Date().toISOString(),
-    ...(state.activeTurn ? { entryId: undefined, turnId: state.activeTurn } : { turnId: state.streamTurn }),
+    ...(state.activeTurn ? { turnId: state.activeTurn } : {}),
     ...(state.activeRunId ? { runId: state.activeRunId } : {}),
   };
   if (kind.endsWith('_delta')) draft.text += str(update.delta) ?? '';
@@ -135,4 +123,151 @@ export function handlePiUpdate(state: PiConversation, frame: RecordValue): void 
   if (messageTimestamp !== undefined) draft.messageTimestamp = messageTimestamp;
   state.drafts.set(key, draft);
   wake(state);
+}
+
+
+interface PiEntries {
+  entries: PiEntry[];
+}
+
+export function patchPiSession(host: NativeBackendHost, state: PiConversation, patch: Partial<Session> | undefined): void {
+  if (!patch || !Object.keys(patch).length) return;
+  state.session = host.updateSession(state.workbenchSessionId, patch);
+  notify(state, { type: 'session', session: state.session });
+}
+
+export function reconcilePiSession(host: NativeBackendHost, state: PiConversation, { entries }: PiEntries): void {
+  reconcilePiEntries(host, state, entries);
+  if (state.activeTurn) selectPiTurn(state, state.activeTurn);
+  if (state.firstMessage) return;
+  const first = entries.find(isPiPrompt);
+  const text = first ? promptText(first) : undefined;
+  if (!text) return;
+  state.firstMessage = text;
+  patchPiSession(host, state, firstMessageTitlePatch(host.getSession(state.workbenchSessionId), text));
+}
+
+export function selectPiTurn(state: PiConversation, entryId: string | undefined): void {
+  state.activeTurn = entryId;
+  state.activeRunId = entryId ? state.turns.get(entryId)?.runId : undefined;
+}
+
+export function persistPiReportedModel(host: NativeBackendHost, state: PiConversation): void {
+  const { provider, modelId, thinkingLevel } = state.reported;
+  if (state.configuring || state.desired || !provider || !modelId) return;
+  const session = host.getSession(state.workbenchSessionId);
+  const model = piRuntimeModelValue(state.profile, provider, modelId, thinkingLevel);
+  if (session.model !== model) {
+    state.session = host.bumpConfig(state.workbenchSessionId, { model });
+    notify(state, { type: 'session', session: state.session });
+  }
+}
+
+export function adoptPiName(host: NativeBackendHost, state: PiConversation, name: string | undefined): void {
+  const title = name?.trim().slice(0, PROVIDER_TITLE_LIMIT);
+  if (!title || title === host.getSession(state.workbenchSessionId).title) return;
+  patchPiSession(host, state, { title, titleSource: 'user' });
+}
+
+export function startPiCompaction(host: NativeBackendHost, state: PiConversation, frame: RecordValue): void {
+  const reason = str(frame.reason);
+  const id = activityId('pi', `compaction:${Date.now().toString(36)}-${++state.compactions}`);
+  const activity: NativeActivity = {
+    id, kind: 'compaction', status: 'running', title: 'Context compaction',
+    startedAt: new Date().toISOString(),
+    compaction: { trigger: reason === 'manual' ? 'manual' : 'auto' },
+  };
+  state.compaction = activity;
+  host.emitEvent(state.workbenchSessionId, activityEvent(state.workbenchSessionId, activity));
+}
+
+export function endPiCompaction(host: NativeBackendHost, state: PiConversation, frame: RecordValue): void {
+  const id = state.compaction?.id;
+  if (!id) return;
+  state.compaction = undefined;
+  const activity: NativeActivity = {
+    id, kind: 'compaction', status: frame.aborted === true ? 'stopped' : str(frame.errorMessage) ? 'failed' : 'completed', title: 'Context compaction',
+    endedAt: new Date().toISOString(), ...(str(frame.errorMessage) ? { detail: str(frame.errorMessage) } : {}),
+  };
+  host.emitEvent(state.workbenchSessionId, activityEvent(state.workbenchSessionId, activity));
+}
+export async function refreshPiContext(state: PiConversation, proc: PiProcess): Promise<void> {
+  const rpc = proc.connection.rpc;
+  if (!rpc || proc.exited || state.disposed) return;
+  const stats = await rpc.request({ type: 'get_session_stats' }, { timeoutMs: 10_000 });
+  if (proc.connection.rpc !== rpc || state.disposed) return;
+  const usage = record(stats.contextUsage);
+  const window = typeof usage?.contextWindow === 'number' ? usage.contextWindow : undefined;
+  const tokens = typeof usage?.tokens === 'number' ? usage.tokens : undefined;
+  state.context = window !== undefined && tokens !== undefined
+    ? { used: tokens, size: window, breakdown: [] }
+    : undefined;
+  notify(state, { type: 'context', context: state.context });
+}
+
+/** Ends one delivery: on the journal when its native entry is known, else as a run-scoped row. */
+export async function finishPiDelivery(host: NativeBackendHost, state: PiConversation, delivery: PiDelivery, status: 'completed' | 'failed' | 'cancelled' | 'interrupted', at: string, error?: string): Promise<void> {
+  clearTimeout(delivery.receiptTimer);
+  state.deliveries.delete(delivery.commandId);
+  if (state.proc?.pendingCommandId === delivery.commandId) state.proc.pendingCommandId = undefined;
+  if (delivery.entryId) {
+    await host.transcript?.endTurn(state.workbenchSessionId, delivery.entryId, status, at, error).catch(() => undefined);
+    return;
+  }
+  const outcome: PiTurnOutcome = { turnId: delivery.commandId, status, at, ...(error ? { error } : {}) };
+  const event: NativeWorkbenchEvent = projectPiTurnEnd(outcome, {
+    sessionId: state.workbenchSessionId,
+    commandId: delivery.commandId,
+    runId: delivery.runId,
+  });
+  host.emitEvent(state.workbenchSessionId, { ...event, nativeId: piTurnEndId(delivery.commandId) });
+}
+
+export function piRuntimeTranscript(
+  host: NativeBackendHost,
+  sessionId: string,
+  profile: NativeBackendProfileConfig,
+  getState: () => PiConversation | undefined,
+  watch: (wake: () => void) => () => void,
+): PiTranscriptSource {
+  const current = () => { try { return host.getSession(sessionId); } catch { return undefined; } };
+  return new PiTranscriptSource({
+    sessionId,
+    nativeSessionId: () => current()?.nativeSessionId,
+    locate: async nativeSessionId => {
+      const latest = current();
+      return latest ? await findPiTranscript(nativeSessionId, host.getProject(latest.projectId).cwd, str(profile.config.configDir)) : undefined;
+    },
+    live: {
+      watch,
+      streaming: () => [...getState()?.drafts.values() ?? []],
+      branch: () => getState()?.branch,
+      active: turnId => {
+        const state = getState();
+        return Boolean(state && (state.settlingTurns.has(turnId)
+          || (state.nativeActive && (!state.activeTurn || state.activeTurn === turnId))
+          || (state.proc && !state.proc.ready && !state.proc.exited)
+          || (state.observing && state.session.terminalId)));
+      },
+      command: entryId => {
+        const known = getState()?.turns.get(entryId);
+        if (known) return known;
+        // After a restart only the run the dispatcher bound to the echoed entry knows it.
+        const runId = host.findRunIdByNativeMessage(sessionId, `msg:${entryId}`);
+        const run = runId ? host.listRuns?.(sessionId).find(item => item.id === runId) : undefined;
+        return run ? { runId: run.id, commandId: run.commandId } : runId ? { runId } : undefined;
+      },
+      superseded: entryId => {
+        const state = getState();
+        if (!state) return [];
+        const retired: string[] = [];
+        for (const [key, draft] of state.drafts) {
+          if (draft.entryId !== entryId) continue;
+          retired.push(`draft:${draft.key}`);
+          state.drafts.delete(key);
+        }
+        return retired;
+      },
+    },
+  });
 }

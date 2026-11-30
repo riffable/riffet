@@ -55,6 +55,7 @@ export class TerminalService {
   private listeners = new Map<string, Set<Viewer>>();
   private observers = new Map<string, Set<TerminalObserver>>();
   private readonly liveCreations = new Map<string, Promise<TerminalInfo>>();
+  private paneLaunches = Promise.resolve();
   private readonly seenLaunchEnv = { managed: new Set<string>(), secrets: new Set<string>() };
   private readonly interactions = new Map<string, InteractionTransaction>();
   private readonly externalMutations = new Map<string, number>();
@@ -201,19 +202,27 @@ export class TerminalService {
     this.prepareSocketDirectory();
     const { command, args, tmuxEnv, env: commandEnv } = this.commandFor(kind, input, profile);
     const secretEnv = kind === 'shell' ? {} : input.launchSpec?.secretEnv ?? {};
-    const env = Object.keys(secretEnv).length ? { ...commandEnv, ...secretEnv } : commandEnv;
+    const secretNames = Object.keys(secretEnv);
+    for (const name of secretNames) this.seenLaunchEnv.secrets.add(name);
+    const launchEnv = this.launchEnv();
+    const env = secretNames.length ? { ...commandEnv, ...secretEnv } : commandEnv;
     const launchMarker = kind !== 'shell' && LAUNCH_MARKER.test(input.launchSpec?.launchMarker ?? '') ? input.launchSpec!.launchMarker : undefined;
     try {
       const sessionEnv = { ...terminalEnvironment(), ...(tmuxEnv ?? {}) };
-      const tmuxCommands = ['start-server', ';', ...claimTmuxServerCommands(this.stateDir), ...[...this.launchEnv().managed, ...Object.keys(secretEnv)].flatMap(name => [';', 'if-shell', '-F', `#{m:*${name}*,#{update-environment}}`, '', `set-option -ga update-environment ${name}`]), ';', 'set-option', '-s', 'escape-time', '10', ';', 'set-option', '-g', 'focus-events', 'on', ';', 'set-option', '-g', 'history-limit', String(HISTORY_LIMIT), ';', 'set-option', '-g', 'remain-on-exit', 'on', ';', 'new-session'];
-      await this.runTmux([
-        ...tmuxCommands,
+      const updateEnvironment = [...new Set([...launchEnv.managed, ...secretNames])].flatMap(name => [
+        ';', 'if-shell', '-F', `#{m/r:(^| )${name}( |$),#{update-environment}}`, '', `set-option -ga update-environment ${name}`,
+      ]);
+      const clearGlobalSecrets = launchEnv.secrets.flatMap(name => [';', 'set-environment', '-gu', name]);
+      await this.launchPane(async () => [
+        ...claimTmuxServerCommands(this.stateDir), ...clearGlobalSecrets, ...updateEnvironment,
+        ';', 'set-option', '-s', 'escape-time', '10', ';', 'set-option', '-g', 'focus-events', 'on',
+        ';', 'set-option', '-g', 'history-limit', String(HISTORY_LIMIT), ';', 'set-option', '-g', 'remain-on-exit', 'on', ';', 'new-session',
         ...Object.entries(sessionEnv).flatMap(([key, value]) => ['-e', tmuxArgument(`${key}=${value}`)]), '-d', '-P', '-F', '#{session_id}',
         '-x', String(cols), '-y', String(rows), '-s', terminalName(terminalId), '-c', tmuxArgument(launchCwd), tmuxArgument(command), ...args.map(tmuxArgument),
         ';', 'set-option', '-w', '-t', terminalName(terminalId), 'window-size', 'manual',
         ...(launchMarker ? this.launchRecordCommands(terminalId, launchMarker) : []),
         ...(await this.paneFeatures().catch(() => false) ? appearanceCommands(terminalId, appearance) : []),
-      ], 5000, env);
+      ], env);
       await this.ensureModernServerOptions();
       if (launchMarker) this.inspector.invalidateLaunchRecords();
       await this.runTmux(['set-hook', '-t', terminalName(terminalId), 'pane-died', `detach-client -s ${terminalName(terminalId)}`]);
@@ -239,6 +248,22 @@ export class TerminalService {
       if (error instanceof AppError) throw error;
       throw new AppError('TERMINAL_CREATE_FAILED', 'Could not create the persistent terminal', 503);
     }
+  }
+
+  private launchPane(commands: () => Promise<string[]>, env?: NodeJS.ProcessEnv): Promise<void> {
+    const launch = this.paneLaunches.then(async () => {
+      if (this.shuttingDown) throw new AppError('TERMINAL_SERVICE_CLOSED', 'Terminal service is shutting down', 503);
+      // Startup configuration runs before tmux applies update-environment to a session. Boot
+      // with a clean client, then use -N so the client carrying secrets cannot boot a server.
+      const exitEmpty = await this.runTmux(['start-server', ';', 'show-options', '-sv', 'exit-empty', ';', 'set-option', '-s', 'exit-empty', 'off']);
+      try {
+        await this.runTmux(['-N', ...await commands()], 5000, env);
+      } finally {
+        if (exitEmpty.trim() !== 'off') await this.runTmux(['-N', 'set-option', '-s', 'exit-empty', 'on']).catch(() => undefined);
+      }
+    });
+    this.paneLaunches = launch.catch(() => undefined);
+    return launch;
   }
 
   async list(): Promise<TerminalInfo[]> {
@@ -649,7 +674,7 @@ export class TerminalService {
 
   async closeAll(): Promise<void> {
     this.shuttingDown = true;
-    await Promise.allSettled([...this.liveCreations.values(), ...this.restorations.values(), ...this.finalizations.values()]);
+    await Promise.allSettled([this.paneLaunches, ...this.liveCreations.values(), ...this.restorations.values(), ...this.finalizations.values()]);
     const attachedIds = new Set(this.runtime.keys());
     for (const [id, attached] of this.runtime) {
       attached.snapshotGeneration += 1;

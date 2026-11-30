@@ -3,7 +3,7 @@ import type { NativeWorkbenchEvent } from '../../../../../packages/contracts/src
 import type { LaneWriter, TranscriptSource, TurnEndStatus } from '../../journal/ingest.js';
 import { AppError } from '../../errors.js';
 import {
-  isPiPrompt, piBlockEventId, piTurnEndId, projectPiEntry, projectPiTurnEnd, type PiTurnOutcome,
+  isPiPrompt, piBlockEventId, piTurnEndId, piTurnOutcome, projectPiEntry, projectPiTurnEnd, type PiTurnOutcome,
 } from './projection.js';
 import type { PiEntry } from './history.js';
 
@@ -46,11 +46,19 @@ export interface PiStreamingBlock {
   runId?: string;
 }
 
+export interface PiLiveBranch {
+  readonly id: string;
+  readonly leaf: string | null;
+  /** The append watermark when Pi selected this branch. */
+  readonly entryCount?: number;
+}
+
 /** What a running pi process knows before its session file does. */
 export interface PiLiveFeed {
   /** Calls `wake` whenever the process reports something for the conversation; returns how to stop. */
   watch(wake: () => void): () => void;
   streaming(): PiStreamingBlock[];
+  branch?(): PiLiveBranch | undefined;
   /** The workbench command that sent prompt `entryId`, when it is known. */
   command(entryId: string): { commandId?: string; runId?: string } | undefined;
   /** Whether the process that writes this conversation is still alive. A cold read may infer an abandoned turn. */
@@ -84,6 +92,7 @@ interface ReadState {
   p?: string;
   /** The last entry read; a line naming another parent starts a new branch (a rewind). */
   leaf?: string;
+  branch?: string;
   /** The turn events go to, and whether it still runs. */
   turn?: string;
   open?: true;
@@ -105,9 +114,9 @@ interface ReadState {
 }
 
 function encode(state: ReadState, offset: number): string {
-  const { p, leaf, turn, open, run, cmd, last, at, b, d, c, r } = state;
+  const { p, leaf, branch, turn, open, run, cmd, last, at, b, d, c, r } = state;
   return JSON.stringify({
-    o: offset, p, leaf, turn, open, run, cmd, last, at,
+    o: offset, p, leaf, branch, turn, open, run, cmd, last, at,
     ...(b?.length ? { b } : {}), ...(d?.length ? { d } : {}), ...(c?.length ? { c } : {}), ...(r?.length ? { r } : {}),
   });
 }
@@ -268,7 +277,7 @@ function chainOf(entries: readonly PiEntry[], leafId: string | undefined): PiEnt
 
 /** One complete read of a session file, used only when the file moved or a branch changed. */
 async function loadFile(path: string, nativeSessionId: string): Promise<{
-  entries: PiEntry[]; chain: PiEntry[]; leaf?: string; end: number; ends: Map<string, number>;
+  entries: PiEntry[]; leaf?: string; end: number; ends: Map<string, number>;
 }> {
   const { lines, end } = await readLines(path, 0, Infinity);
   let headerId: string | undefined;
@@ -291,7 +300,7 @@ async function loadFile(path: string, nativeSessionId: string): Promise<{
     throw new AppError('INVALID_NATIVE_SESSION_ID', 'The pi session file belongs to another conversation', 400);
   }
   const leaf = entries.at(-1)?.id;
-  return { entries, chain: chainOf(entries, leaf), ...(leaf ? { leaf } : {}), end, ends };
+  return { entries, ...(leaf ? { leaf } : {}), end, ends };
 }
 
 /** pi's session file of one conversation, read into the session's main lane. */
@@ -413,12 +422,19 @@ export class PiTranscriptSource implements TranscriptSource {
     const nativeSessionId = this.options.nativeSessionId();
     if (!nativeSessionId) return true;
     const loaded = await loadFile(path, nativeSessionId);
+    const branch = this.options.live?.branch?.();
+    const newerEntries = branch?.entryCount !== undefined && loaded.entries.length > branch.entryCount;
+    const selected = branch && state.branch !== branch.id && !newerEntries
+      && (branch.leaf === null || loaded.entries.some(entry => entry.id === branch.leaf));
+    const leaf = selected ? branch.leaf ?? undefined : loaded.leaf;
+    const chain = chainOf(loaded.entries, leaf);
+    if (branch && (selected || newerEntries)) state.branch = branch.id;
     const prevIndex = new Map((state.b ?? []).map((row, index) => [row.i, index]));
     const prevRetired = new Set(state.r);
     let lastExisting = -1;
     let seenNew = false;
     let needsRebuild = false;
-    for (const entry of loaded.chain) {
+    for (const entry of chain) {
       if (prevRetired.has(entry.id)) { needsRebuild = true; break; }
       const idx = prevIndex.get(entry.id);
       if (idx === undefined) {
@@ -438,7 +454,7 @@ export class PiTranscriptSource implements TranscriptSource {
       state.open = undefined;
       state.turn = undefined;
     }
-    const newIds = new Set(loaded.chain.map(entry => entry.id));
+    const newIds = new Set(chain.map(entry => entry.id));
     const retired: string[] = [...(state.d ?? []).map(draft => draft.i)];
     const retiredEntries = new Set(state.r);
     for (const row of state.b ?? []) {
@@ -450,11 +466,11 @@ export class PiTranscriptSource implements TranscriptSource {
     const at = state.at ?? new Date().toISOString();
     if (state.open === true && state.turn && !newIds.has(state.turn)) w.turnEnded(state.turn, 'interrupted', at);
     Object.assign(state, {
-      o: loaded.end, p: path, leaf: loaded.leaf, turn: undefined, open: undefined, run: undefined,
-      cmd: undefined, last: undefined, at: loaded.chain.at(-1)?.timestamp ?? at, d: undefined,
+      o: loaded.end, p: path, leaf, turn: undefined, open: undefined, run: undefined,
+      cmd: undefined, last: undefined, at: chain.at(-1)?.timestamp ?? at, d: undefined,
       r: retiredEntries.size ? [...retiredEntries] : undefined,
     });
-    const projected = loaded.chain.map(entry => ({
+    const projected = chain.map(entry => ({
       entry,
       events: projectPiEntry(entry, { sessionId: this.options.sessionId }),
       ids: this.eventIds(entry),
@@ -462,7 +478,7 @@ export class PiTranscriptSource implements TranscriptSource {
     }));
     const kept = new Set(projected.flatMap(item => item.ids));
     const retire = [...new Set(retired)].filter(id => !kept.has(id));
-    state.b = loaded.chain.map(entry => ({ i: entry.id, e: this.eventIds(entry) }));
+    state.b = chain.map(entry => ({ i: entry.id, e: this.eventIds(entry) }));
 
     let events: NativeWorkbenchEvent[] = [];
     let offset = 0;
@@ -477,7 +493,7 @@ export class PiTranscriptSource implements TranscriptSource {
       retire.length = 0;
     };
     const end = (turnId: string, offsetNow: number) => {
-      const outcome = this.outcomeOf(loaded.chain, turnId, true);
+      const outcome = piTurnOutcome(chain, turnId, true);
       if (!outcome) return;
       const existing = w.turnEndStatus(turnId);
       if (existing === outcome.status) return;
@@ -527,7 +543,7 @@ export class PiTranscriptSource implements TranscriptSource {
     if (turn) {
       Object.assign(state, { turn, open: true, ...(run ? { run } : {}), ...(cmd ? { cmd } : {}), ...(last ? { last } : {}) });
       if (this.canInfer(turn)) {
-        const outcome = this.outcomeOf(loaded.chain, turn, true);
+        const outcome = piTurnOutcome(chain, turn, true);
         if (outcome && w.turnEndStatus(turn) !== outcome.status) {
           if (w.turnEndStatus(turn)) w.turnReopened(turn, outcome.at);
           const event = projectPiTurnEnd({ ...outcome, ...(cmd ? { commandId: cmd } : {}), ...(run ? { runId: run } : {}) }, {
@@ -538,27 +554,9 @@ export class PiTranscriptSource implements TranscriptSource {
           Object.assign(state, { open: undefined, turn: undefined, run: undefined, cmd: undefined, last: undefined });
         }
       } else if (w.turnEndStatus(turn)) w.turnReopened(turn, new Date().toISOString());
-      w.commit({ events: [], cursor: encode(state, loaded.end) });
     }
-    if (signal?.aborted) return false;
-    return true;
-  }
-
-  private outcomeOf(chain: readonly PiEntry[], turnId: string, cold: boolean): PiTurnOutcome | undefined {
-    const start = chain.findIndex(entry => entry.id === turnId && isPiPrompt(entry));
-    if (start < 0) return undefined;
-    let last: LastAssistant | undefined;
-    let at = chain[start]!.timestamp;
-    for (let index = start + 1; index < chain.length; index += 1) {
-      const entry = chain[index]!;
-      if (isPiPrompt(entry)) break;
-      at = entry.timestamp;
-      last = lastAssistantOf(entry) ?? last;
-    }
-    const status = endStatus(last, cold);
-    if (!status) return undefined;
-    const error = errorOf(last, status);
-    return { turnId, status, at: last?.t ?? at, ...(error ? { error } : {}) };
+    w.commit({ events: [], cursor: encode(state, loaded.end) });
+    return !signal?.aborted;
   }
 
   /** Whether a turn's end may be inferred from its last assistant message. A live turn waits for agent_settled. */
@@ -603,7 +601,7 @@ class LaneRead {
       if (this.signal?.aborted) { this.flush(offset); return false; }
       const entry = parseLine(line.text);
       if (entry?.type !== 'session') {
-        if (entry && this.state.leaf && entry.parentId !== this.state.leaf) {
+        if (entry && (this.state.leaf || this.state.branch) && (entry.parentId ?? undefined) !== this.state.leaf) {
           this.flush(line.start);
           return await this.source.reimport(this.w, this.path, this.state, this.signal, this.isScratch);
         }
@@ -618,6 +616,14 @@ class LaneRead {
     }
     this.flush(end);
     this.state.o = end;
+    const branch = this.source.live?.branch?.();
+    if (eof && branch && this.state.branch !== branch.id) {
+      if (this.state.leaf !== (branch.leaf ?? undefined)) {
+        return await this.source.reimport(this.w, this.path, this.state, this.signal, this.isScratch);
+      }
+      this.state.branch = branch.id;
+      this.flush(end);
+    }
     // A read that reaches EOF may end the turn the file leaves open; a live one waits for agent_settled.
     if (eof && this.main) this.finishCold(end);
     if (live && eof && this.main) this.publishDrafts(end);
