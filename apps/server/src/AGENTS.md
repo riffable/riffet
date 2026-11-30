@@ -34,6 +34,7 @@ verify:
 - 一场讨论持有的会话是席位当前的会话，加上各发言的 `runId`、`recordRunId` 所在的会话（`sessionsOf`）：换模型、会话被归档后重开，旧会话里还有此前发言的过程和输入，只随讨论删除。启动时清理的是不被任何讨论持有的席位会话（`council.holds`），首次发送时会话已建好、席位还没记下它就重启的那种也在其中。
 
 - 首次启动生成服务器链接证书时报 OpenSSL `illegal padding`：检查 `links/identity.ts` 的证书序列号。DER 要求正整数采用最短编码，随机首字节清除符号位后可能为零。
+- 主端口在 HTTP 或 TLS 接手前就持有原始 TCP 连接。`access/tls.ts#acceptTlsOnSamePort` 从接入时起处理原始 socket 的错误，读失败只关闭这条连接。
 
 - 新会话没有用上预热的进程：服务日志里出现 `prewarm: a new session did not match the warm one`（`packages/plugin-api/src/kit/warm-pool.ts`），日志里带着持有的键和想要的键，对比二者即可知道哪个字段不同。
 - `riffet start` / `restart` 报启动失败或等得久：服务在监听前写 `server.log` 的 `[riffet] starting: <阶段>`，就绪时写一行 `ready in …`，括号里是各阶段耗时，启动慢先看哪段最长。CLI 跟随这些行等待（`cli/startup.ts#waitForStartup`），只在进程退出或 `SERVER_BUDGET.startupStallMs` 内没有新日志时报错；卡住的进程不结束，`riffet stop` 会结束它。持有 `server.lock` 但还没写 `<stateDir>/daemon.json` 的 `serve` 进程算作启动中（`startingServer`）：`start`、`restart`、`stop`、`status` 都等它或报告它，不再拉起第二个去撞锁。

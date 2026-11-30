@@ -2483,6 +2483,15 @@ describe('API authentication boundary', () => {
     expect(new SecurityAudit(stateDir).list().map(event => event.id)).toEqual(events.map(event => event.id));
   });
 
+  it('closes a failed incoming socket while choosing its protocol', async () => {
+    const { app } = await boot();
+    const { Socket } = await import('node:net');
+    const socket = new Socket();
+    app.server.emit('connection', socket);
+    socket.emit('error', new Error('read failed'));
+    expect(socket.destroyed).toBe(true);
+  });
+
   it('speaks TLS on its own port and binds a device paired over it to its certificate', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-tls-'));
     const { app } = await createApp({ stateDir, host: '127.0.0.1', token: 't'.repeat(32), cliPath: '/nonexistent/cursor-agent' });

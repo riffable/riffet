@@ -41,6 +41,8 @@ export function acceptTlsOnSamePort(server: Server, identity: Pick<LinkIdentity,
   const context: SecureContext = createSecureContext({ key: identity.key, cert: identity.cert, minVersion: 'TLSv1.2' });
   server.on('connection', (socket: unknown) => {
     if (!(socket instanceof Socket) || socket instanceof TLSSocket) { deliver(socket); return; }
+    // This socket belongs to us before HTTP or TLS takes over, and again during an HTTP upgrade.
+    socket.on('error', () => socket.destroy());
     const timer = setTimeout(() => socket.destroy(), TRANSPORT_BUDGET.handshakeMs);
     timer.unref();
     socket.once('close', () => clearTimeout(timer));
