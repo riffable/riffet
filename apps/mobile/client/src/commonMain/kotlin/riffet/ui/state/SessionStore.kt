@@ -218,6 +218,7 @@ class SessionStore(
         onUnreachable = { reachability.failed("list") },
     )
     val list: StateFlow<SessionListState> = lists.list
+    val listPresentation: StateFlow<SessionListPresentation> get() = lists.presentation
 
     /** What the session list shows about its connection; see [listView]. */
     val listConnection: StateFlow<ConnectionView> = Derived(reachability.state, lists.list) { reach, state ->
@@ -232,7 +233,9 @@ class SessionStore(
     val timeline: StateFlow<List<TimelineItem>> = Projection(core.state, sameRef = true) { it.timeline }
 
     /** The open session, whether it has loaded and its rows, from one snapshot: combining the separate flows can pair a loaded flag with the rows from before it. */
-    val openedTimeline: StateFlow<OpenedTimeline> = Projection(core.state) { OpenedTimeline(it.selected?.id, it.loaded, it.timeline) }
+    val openedTimeline: StateFlow<OpenedTimeline> = Projection(core.state) {
+        OpenedTimeline(it.selected?.id, it.loaded, it.timeline, it.transcriptRevision, it.hasNewerHistory)
+    }
     val status: StateFlow<NativeStatus?> = Projection(core.state) { it.status }
 
     /**
@@ -265,6 +268,7 @@ class SessionStore(
 
     private val interactions = SessionInteractions(api = api, core = core)
     val interaction: StateFlow<NativeInteraction?> = Projection(core.state) { it.interaction }
+    val interactionState: StateFlow<SessionInteractionState> = Projection(core.state) { it.toInteractionState() }
 
     private val composer = SessionComposer(
         api = api,

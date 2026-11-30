@@ -76,6 +76,8 @@ internal data class StoreState(
     val history: NativeHistoryState? = null,
     /** Newer rows exist beyond the resident window, so its tail is not the conversation's latest. */
     val hasNewerHistory: Boolean = false,
+    /** Advances when a page or a full row requested by the reader is published. */
+    val transcriptRevision: Long = 0,
     val loadingHistory: Boolean = false,
     val historyError: String? = null,
     /** Bumped whenever the history paging state is replaced, so an overtaken page cannot clear the flag. */
@@ -113,6 +115,12 @@ internal data class StoreState(
         context = context,
         subagents = subagents,
     )
+
+    fun toInteractionState(): SessionInteractionState {
+        val phase = status?.phase
+        val waiting = interaction != null || sessionIsWaiting(phase, selected?.state)
+        return SessionInteractionState(sessionId, interaction, phase, waiting)
+    }
 
     /** The live control snapshot owns the foreground. Older servers fall back to status, runs and rows. */
     fun isWorking(): Boolean {
@@ -483,8 +491,17 @@ internal class StateStore {
 }
 
 /** See [SessionStore.openedTimeline]. The rows compare by reference, as [SessionStore.timeline] does. */
-class OpenedTimeline(val sessionId: String?, val loaded: Boolean, val timeline: List<TimelineItem>) {
-    override fun equals(other: Any?): Boolean = other is OpenedTimeline && other.sessionId == sessionId && other.loaded == loaded && other.timeline === timeline
+class OpenedTimeline(
+    val sessionId: String?,
+    val loaded: Boolean,
+    val timeline: List<TimelineItem>,
+    val transcriptRevision: Long,
+    val hasNewerHistory: Boolean,
+) {
+    override fun equals(other: Any?): Boolean = other is OpenedTimeline && other.sessionId == sessionId &&
+        other.loaded == loaded && other.timeline === timeline && other.transcriptRevision == transcriptRevision &&
+        other.hasNewerHistory == hasNewerHistory
+
     override fun hashCode(): Int = (sessionId.hashCode() * 31 + loaded.hashCode()) * 31 + timeline.size
 }
 

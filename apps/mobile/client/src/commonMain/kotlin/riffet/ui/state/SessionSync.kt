@@ -94,6 +94,7 @@ data class LaneView(
     val hasBefore: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    val transcriptRevision: Long = 0,
 )
 
 /** What [SessionSync] needs of the store around it. */
@@ -511,23 +512,29 @@ internal class SessionSync(
     private suspend fun publish(token: Int, lane: MainLane) {
         lock.withLock {
             if (core.value.dial != token || main !== lane) return
-            val state = core.value
-            val runs = state.runs
-            val receiptKey = state.createdReceipts[lane.sessionId]?.let(::userRowKey)
-            val built = withContext(background) { traced("riffet.sync.build") { lane.build(runs, receiptKey) } }
-            if (_truncated.value != built.truncated) _truncated.value = built.truncated
-            _head.value = lane.rows.applied?.seq ?: 0L
-            core.reduceDial(token) { state ->
-                val next = if (state.history?.generation != built.history?.generation) state.droppingHistory(built.history) else state.copy(history = built.history)
-                next.copy(
-                    timeline = built.timeline,
-                    hasNewerHistory = built.hasAfter,
-                    // A session just created has nothing before its first prompt, which is held here: it is
-                    // whole from that prompt's row instead of waiting for the server's history.
-                    loaded = state.loaded || built.history != null || (state.createdReceipts.containsKey(state.sessionId ?: "") && built.timeline.isNotEmpty()),
-                    subagents = if (built.subagents == state.subagents) state.subagents else built.subagents,
-                )
-            }
+            publishLocked(token, lane)
+        }
+    }
+
+    /** Publishes the window while [lock] still protects any requested change to it. */
+    private suspend fun publishLocked(token: Int, lane: MainLane, requested: Boolean = false) {
+        val state = core.value
+        val runs = state.runs
+        val receiptKey = state.createdReceipts[lane.sessionId]?.let(::userRowKey)
+        val built = withContext(background) { traced("riffet.sync.build") { lane.build(runs, receiptKey) } }
+        if (_truncated.value != built.truncated) _truncated.value = built.truncated
+        _head.value = lane.rows.applied?.seq ?: 0L
+        core.reduceDial(token) { state ->
+            val next = if (state.history?.generation != built.history?.generation) state.droppingHistory(built.history) else state.copy(history = built.history)
+            next.copy(
+                timeline = built.timeline,
+                hasNewerHistory = built.hasAfter,
+                transcriptRevision = state.transcriptRevision + if (requested) 1 else 0,
+                // A session just created has nothing before its first prompt, which is held here: it is
+                // whole from that prompt's row instead of waiting for the server's history.
+                loaded = state.loaded || built.history != null || (state.createdReceipts.containsKey(state.sessionId ?: "") && built.timeline.isNotEmpty()),
+                subagents = if (built.subagents == state.subagents) state.subagents else built.subagents,
+            )
         }
     }
 
@@ -581,12 +588,11 @@ internal class SessionSync(
                     generation to pos
                 } ?: return@launch
                 val page = fetchPage(lane.sessionId, MAIN_LANE, target.first, anchor, target.second)
-                val applied = lock.withLock {
-                    if (core.value.epoch != epoch || core.value.historyRequest != request || main !== lane) return@withLock false
-                    withContext(background) { lane.rows.page(anchor, page) }
+                lock.withLock {
+                    if (core.value.epoch != epoch || core.value.historyRequest != request || main !== lane) return@launch
+                    if (!withContext(background) { lane.rows.page(anchor, page) }) return@launch
+                    publishLocked(core.value.dial, lane, requested = true)
                 }
-                if (!applied) return@launch
-                publish(core.value.dial, lane)
                 scheduleSave(lane)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -634,9 +640,11 @@ internal class SessionSync(
             return false
         }
         val full = withContext(background) { expandedRow(row, text) } ?: return false
-        if (main !== lane) return false
-        lock.withLock { lane.expanded[key] = full }
-        publish(core.value.dial, lane)
+        lock.withLock {
+            if (main !== lane) return false
+            lane.expanded[key] = full
+            publishLocked(core.value.dial, lane, requested = true)
+        }
         return true
     }
 
@@ -793,7 +801,11 @@ internal class SessionSync(
                     generation to first
                 } ?: return@launch
                 val page = fetchPage(child.sessionId, child.lane, target.first, TimelineAnchor.BEFORE, target.second)
-                if (child.lock.withLock { withContext(background) { child.rows.page(TimelineAnchor.BEFORE, page) } }) child.publish()
+                child.lock.withLock {
+                    withContext(background) {
+                        if (child.rows.page(TimelineAnchor.BEFORE, page)) child.publish(requested = true)
+                    }
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
@@ -844,18 +856,18 @@ internal class SessionSync(
                         val cursor = lock.withLock { rows.applied }
                         overflowed = api.syncStream(sessionId, lane, window, cursor).sized().collectBounded(STREAM_QUEUE_FRAMES, STREAM_QUEUE_BYTES, background, { it.bytes }) { sized ->
                             val frame = sized.frame
-                            val changed = lock.withLock {
+                            lock.withLock {
                                 withContext(background) {
-                                    when (frame) {
+                                    val changed = when (frame) {
                                         is SyncFrame.Hello -> rows.hello(frame).let { false }
                                         is SyncFrame.Snapshot -> rows.snapshot(frame)
                                         is SyncFrame.Rows -> rows.rows(frame)
                                         is SyncFrame.Reset -> rows.reset().let { false }
                                         else -> false
                                     }
+                                    if (changed) publish()
                                 }
                             }
-                            if (changed) publish()
                         }
                     } while (overflowed)
                 } catch (cancellation: CancellationException) {
@@ -872,22 +884,21 @@ internal class SessionSync(
             job = null
         }
 
-        suspend fun publish() {
-            val next = lock.withLock {
-                withContext(background) {
-                    val built = ArrayList<TimelineItem>()
-                    val cached = HashMap<String, CachedItem>()
-                    for (row in rows.window.list) {
-                        val held = items[row.key]
-                        val item = if (held != null && held.row === row) held.item else timelineItem(row, sessionId) ?: continue
-                        built += item
-                        cached[row.key] = CachedItem(row, null, item)
-                    }
-                    items = cached
-                    LaneView(toolCallId, built, loaded = true, hasBefore = rows.window.hasBefore)
-                }
+        /** Builds and publishes rows on the background context while [lock] is held. */
+        fun publish(requested: Boolean = false) {
+            val built = ArrayList<TimelineItem>()
+            val cached = HashMap<String, CachedItem>()
+            for (row in rows.window.list) {
+                val held = items[row.key]
+                val item = if (held != null && held.row === row) held.item else timelineItem(row, sessionId) ?: continue
+                built += item
+                cached[row.key] = CachedItem(row, null, item)
             }
-            view.value = next
+            items = cached
+            view.update {
+                it.copy(items = built, loaded = true, hasBefore = rows.window.hasBefore,
+                    transcriptRevision = it.transcriptRevision + if (requested) 1 else 0)
+            }
         }
     }
 

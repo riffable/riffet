@@ -2,6 +2,65 @@ import XCTest
 import RiffetKit
 @testable import Riffet
 
+@MainActor
+final class ScrollRefreshGateTests: XCTestCase {
+    func testCriticalSnapshotSupersedesPendingAndReleaseAppliesOnlyTheLatest() async {
+        let gate = ScrollRefreshGate()
+        var applied: [Int] = []
+        gate.setScrolling(true)
+        gate.submit(immediate: false) { applied.append(1) }
+        gate.submit(immediate: true) { applied.append(2) }
+        XCTAssertEqual(applied, [2])
+
+        gate.submit(immediate: false) { applied.append(3) }
+        gate.finish()
+        let released = expectation(description: "latest snapshot after release")
+        gate.submit(immediate: false) { applied.append(4); released.fulfill() }
+        XCTAssertEqual(applied, [2])
+        await fulfillment(of: [released], timeout: 2)
+        XCTAssertEqual(applied, [2, 4])
+    }
+
+    func testContinuousDragPublishesTheLatestSnapshotWithoutARelease() async {
+        let gate = ScrollRefreshGate()
+        let deadline = expectation(description: "continuous scroll deadline")
+        gate.setScrolling(true)
+        gate.submit(immediate: false) { XCTFail("superseded snapshot") }
+        gate.submit(immediate: false) { deadline.fulfill() }
+        await fulfillment(of: [deadline], timeout: 2)
+        withExtendedLifetime(gate) {}
+    }
+
+    func testRequestedPagePublishesDuringDrag() {
+        let gate = ScrollRefreshGate()
+        var applied: [String] = []
+        gate.submit(immediate: false, requestedRevision: 0) { applied.append("initial") }
+        gate.setScrolling(true)
+        gate.submit(immediate: false, requestedRevision: 0) { applied.append("streamed") }
+        XCTAssertEqual(applied, ["initial"])
+
+        gate.submit(immediate: false, requestedRevision: 1) { applied.append("older") }
+        gate.submit(immediate: false, requestedRevision: 1) { applied.append("streamed") }
+        XCTAssertEqual(applied, ["initial", "older"])
+    }
+}
+
+final class TranscriptHistoryPrefetchTests: XCTestCase {
+    func testNextRequestWaitsForNewPageToSettle() {
+        var prefetch = TranscriptHistoryPrefetch()
+        prefetch.settledFirstKey = "first"
+        XCTAssertEqual(prefetch.next(firstKey: "first", canLoad: true), "first")
+        prefetch.didRequest("first")
+
+        XCTAssertNil(prefetch.next(firstKey: "first", canLoad: false))
+        XCTAssertNil(prefetch.next(firstKey: "first", canLoad: true))
+        XCTAssertNil(prefetch.next(firstKey: "older", canLoad: true))
+
+        prefetch.settledFirstKey = "older"
+        XCTAssertEqual(prefetch.next(firstKey: "older", canLoad: true), "older")
+    }
+}
+
 final class ServerAddressTests: XCTestCase {
     func testNormalizesOnlyAPlainServerOrigin() throws {
         XCTAssertEqual(try ServerAddress.normalized("  Mac.local:4141/ \n").absoluteString, "http://Mac.local:4141")

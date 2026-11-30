@@ -13,6 +13,7 @@ import riffet.ui.home.inServerScope
 import riffet.ui.home.serverBadgeFor
 import riffet.i18n.L10n
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 
 
@@ -136,6 +137,7 @@ import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuText
 import riffet.ui.session.RenameSessionDialog
 import riffet.ui.session.backendName
+import riffet.ui.state.SessionListPresentation
 import riffet.ui.state.SessionStore
 import riffet.ui.state.ConnectionView
 import riffet.ui.theme.LocalRiffetColors
@@ -149,6 +151,7 @@ import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import riffet.ui.design.SearchReveal
+import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.design.rememberSearchRevealState
 import riffet.ui.app.SearchRevealAction
 
@@ -218,7 +221,6 @@ fun SessionList(
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
-    val list by store.list.collectAsState()
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val scheme = MaterialTheme.colorScheme
@@ -244,16 +246,12 @@ fun SessionList(
 
     // The titles filter as typed; the messages come from the device's index, read once typing
     // pauses. Every stored transcript is searched, with or without a connection.
-    var hits by remember { mutableStateOf<List<IndexHit>>(emptyList()) }
-    LaunchedEffect(query) {
-        val text = query.trim()
-        if (text.isEmpty()) {
-            hits = emptyList()
-            return@LaunchedEffect
-        }
+    var hits by remember(store, trimmedQuery) { mutableStateOf<List<IndexHit>>(emptyList()) }
+    LaunchedEffect(store, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) return@LaunchedEffect
         delay(SEARCH_DEBOUNCE_MILLIS)
         hits = try {
-            store.searchMessages(text)
+            store.searchMessages(trimmedQuery)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
@@ -267,6 +265,18 @@ fun SessionList(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var requestSearchFocus by remember { mutableStateOf(false) }
+    var serverScope by rememberSaveable { mutableStateOf(ServerScopeKind.RELEVANT) }
+    var serverScopePeerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var serverScopeSheet by remember { mutableStateOf(false) }
+    val reselected = LocalTabChrome.current?.reselected ?: 0
+    val updates = key(store) { store.listPresentation.collectAsState() }
+    val list = rememberScrollSnapshot(
+        listState = listState,
+        scopeKey = listOf(store, query, filterName, layoutName, scope, serverScope, serverScopePeerId, selectedSessionId,
+            collapsedRaw, filterCollapsed, expandedProjectsRaw, reselected, requestSearchFocus),
+        latest = { updates.value },
+        publishWhileScrolling = SessionListPresentation::mustPublish,
+    ).value.list
     val browseAnchor = remember { IntArray(2) }
     // Capture the browse position only while the search field is idle.
     val searchActive = searchFocused || query.isNotEmpty() || requestSearchFocus
@@ -284,9 +294,6 @@ fun SessionList(
     val peerServers = remember(list.servers) {
         list.servers.filter { it.self != true && it.outbound && it.compatible }
     }
-    var serverScope by rememberSaveable { mutableStateOf(ServerScopeKind.RELEVANT) }
-    var serverScopePeerId by rememberSaveable { mutableStateOf<String?>(null) }
-    var serverScopeSheet by remember { mutableStateOf(false) }
     val effectiveServerScope = if (peerServers.isEmpty()) ServerScopeKind.ALL
         else if (serverScope == ServerScopeKind.PEER && peerServers.none { it.id == serverScopePeerId }) ServerScopeKind.RELEVANT
         else serverScope
@@ -316,7 +323,6 @@ fun SessionList(
 
     // Tapping the current tab again returns to the top; a long way down, jump near it first so the
     // glide stays short.
-    val reselected = LocalTabChrome.current?.reselected ?: 0
     var seenReselected by remember { mutableIntStateOf(reselected) }
     LaunchedEffect(reselected) {
         if (reselected == seenReselected) return@LaunchedEffect

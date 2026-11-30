@@ -49,6 +49,21 @@ final class ConversationComposerHeight {
     var value: CGFloat = 0
 }
 
+struct TranscriptHistoryPrefetch {
+    /// UIKit supplies this key after applying the snapshot and restoring the reading position.
+    var settledFirstKey: String?
+    private var requestedFirstKey: String?
+
+    func next(firstKey: String?, canLoad: Bool) -> String? {
+        guard canLoad, let firstKey, firstKey == settledFirstKey, firstKey != requestedFirstKey else { return nil }
+        return firstKey
+    }
+
+    mutating func didRequest(_ firstKey: String) {
+        requestedFirstKey = firstKey
+    }
+}
+
 /// UIKit owns the scrolling geometry; each SwiftUI transcript entry is one self-sizing cell.
 struct ConversationTranscriptList: UIViewControllerRepresentable {
     struct Row: Identifiable {
@@ -81,11 +96,14 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
     var topInset: CGFloat = 0
     /// Key of the oldest loaded timeline row for `rows`; echoed back by `onPosition` once that page has settled.
     var topKey: String? = nil
-    /// near bottom, at bottom, approval visible, within about two screens of the oldest loaded row, and the settled `topKey`.
-    let onPosition: (Bool, Bool, Bool, Bool, String?) -> Void
+    /// Near bottom, at bottom, approval visible, and the settled `topKey` when near the top.
+    let onPosition: (Bool, Bool, Bool, String?) -> Void
     let onBeginDragging: () -> Void
     let onEndDragging: (Bool) -> Void
     let onReady: () -> Void
+    var onScrollInteraction: ((Bool) -> Void)? = nil
+    var criticalRefreshRevision: AnyHashable? = nil
+    var requestedRefreshRevision: Int64? = nil
     var onFeedbackVisibility: ((Bool) -> Void)? = nil
     var probe: ConversationTranscriptProbe? = nil
     /// What prose rows reach outside the list; required when any row has `prose`.
@@ -105,11 +123,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let nearBottom: Bool
             let atBottom: Bool
             let approvalVisible: Bool
-            let nearTop: Bool
             let topKey: String?
-            /// Advances on each settled membership change while near the top, so a short transcript
-            /// that remains near the top after prepending still notifies the caller to page again.
-            let topGeneration: Int
         }
         private struct Alignment { let target: String?; let anchor: Anchor }
         private struct ReadingAnchor { let id: String; let distanceFromTop: CGFloat }
@@ -130,6 +144,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var lastSettledWidth: CGFloat = 0
         private var environmentRevision = 0
         private var appliedEnvironmentRevision = 0
+        private var appliedCriticalRefreshRevision: AnyHashable?
+        private var appliedRequestedRefreshRevision: Int64?
         private var environmentRefreshScheduled = false
         private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
         private var registration: UICollectionView.CellRegistration<TranscriptCell, String>!
@@ -137,7 +153,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var collection: TranscriptCollectionView!
         private var applyingSnapshot = false
         private var needsSnapshot = false
-        private var appliedMembershipGeneration = 0
         private var appliedTopKey: String?
         private var pendingRequest: Request?
         private var lastRequestID: UUID?
@@ -157,6 +172,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var positioning = false
         private var detachedByUser = false
         private var waitingForDeceleration = false
+        private var scrollInteractionActive = false
         private var active = true
         private var lifetime = UUID()
         private var readyDelivered = false
@@ -240,6 +256,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             // Hosted content that grows later (images, math, code viewports, disclosures) resizes its own cell.
             collection.selfSizingInvalidation = .enabledIncludingConstraints
             collection.delegate = self
+            collection.panGestureRecognizer.addTarget(self, action: #selector(panStateChanged(_:)))
             collection.allowsSelection = false
             collection.accessibilityIdentifier = "conversationScroll"
             // Keep hosted text, buttons and links as accessibility children of the scroll view.
@@ -276,7 +293,15 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
 
         override func viewSafeAreaInsetsDidChange() { super.viewSafeAreaInsetsDidChange(); if isViewLoaded { collection.setNeedsLayout() } }
         override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); layoutDidSettle() }
-        override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); collection.setNeedsLayout() }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if collection.isDragging || collection.isDecelerating { setScrollInteraction(true) }
+            collection.setNeedsLayout()
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            setScrollInteraction(false)
+        }
         override func viewDidLoad() {
             super.viewDidLoad()
             registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) { (controller: Controller, _: UITraitCollection) in
@@ -752,20 +777,25 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 if environmentChanged || applied != row.revision || (!viewportChanged.isEmpty && viewportChanged.contains(row.id)) { changedExisting.append(row.id) }
             }
             let topKey = configuration.topKey
+            let criticalRevision = configuration.criticalRefreshRevision
+            let requestedRevision = configuration.requestedRefreshRevision
             if !identifiersChanged && changedExisting.isEmpty {
                 appliedRevisions = rowsByID.mapValues(\.revision)
                 appliedEnvironmentRevision = environmentRevision
+                appliedCriticalRefreshRevision = criticalRevision
+                appliedRequestedRefreshRevision = requestedRevision
                 appliedTopKey = topKey
+                deferredRows = false
                 return
             }
             if identifiersChanged {
                 // A held row is the anchor itself.
                 if heldRow == nil && !shouldFollow && pendingRequest == nil && pendingAlignment == nil,
                    let anchor = captureReadingAnchor() {
-                    // Older history is read while the reader scrolls, so the anchor is kept during a
-                    // drag too. A fling cannot be adjusted without stopping it: rows landing above the
-                    // reader then wait for the scroll to rest.
-                    if collection.isDecelerating && !collection.isTracking,
+                    // Keep the anchor during a drag too. Routine prepends wait out a fling because
+                    // restoring the anchor then can stop deceleration.
+                    if criticalRevision == appliedCriticalRefreshRevision, requestedRevision == appliedRequestedRefreshRevision,
+                       collection.isDecelerating && !collection.isTracking,
                        let before = previousIDs.firstIndex(of: anchor.id), let after = orderedIDs.firstIndex(of: anchor.id), after > before {
                         deferredRows = true
                         queuePosition()
@@ -792,6 +822,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let environment = environmentRevision
             let token = lifetime
             viewportChanged.removeAll()
+            deferredRows = false
             applyingSnapshot = true
             if identifiersChanged { queuePosition() }
             dataSource.apply(snapshot, animatingDifferences: identifiersChanged && animatesReaderChange) { [weak self] in
@@ -799,8 +830,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 self.appliedRevisions = revisions
                 self.appliedProse = prose
                 self.appliedEnvironmentRevision = environment
+                self.appliedCriticalRefreshRevision = criticalRevision
+                self.appliedRequestedRefreshRevision = requestedRevision
                 self.appliedTopKey = topKey
-                if identifiersChanged { self.appliedMembershipGeneration &+= 1 }
                 self.applyingSnapshot = false
                 if self.needsSnapshot && self.readingAnchor == nil { self.needsSnapshot = false; self.applyLatestRows() }
                 self.adoptReportedHeights()
@@ -1039,7 +1071,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             // Until then it reads as the bottom, where it starts: reporting the top first flipped the page
             // into history and back, which changed every process row's revision on open.
             let positioned = initiallyPositioned && viewport > 0
-            return Position(nearBottom: !positioned || remaining < 80, atBottom: !positioned || remaining <= 2, approvalVisible: approvalVisible, nearTop: nearTop, topKey: nearTop ? appliedTopKey : nil, topGeneration: nearTop ? appliedMembershipGeneration : 0)
+            return Position(nearBottom: !positioned || remaining < 80, atBottom: !positioned || remaining <= 2, approvalVisible: approvalVisible, topKey: nearTop ? appliedTopKey : nil)
         }
 
         private func queuePosition() {
@@ -1064,7 +1096,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     self.pendingPosition = nil
                     if position != self.deliveredPosition {
                         self.deliveredPosition = position
-                        self.configuration.onPosition(position.nearBottom, position.atBottom, position.approvalVisible, position.nearTop, position.topKey)
+                        self.configuration.onPosition(position.nearBottom, position.atBottom, position.approvalVisible, position.topKey)
                     }
                 }
                 if self.configuration.onFeedbackVisibility != nil {
@@ -1096,6 +1128,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
         func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { readingAnchor = nil; heldRow = nil; findCell = nil; return true }
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            setScrollInteraction(true)
             detachedByUser = true
             // Keep any pending `readingAnchor`: it compensates for a snapshot already in flight or
             // awaiting `layoutDidSettle()`, and clearing it drops the offset shift for prepended rows.
@@ -1110,12 +1143,29 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             if !decelerate { finishDragging() }
         }
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { waitingForDeceleration = false; finishDragging() }
+        @objc private func panStateChanged(_ pan: UIPanGestureRecognizer) {
+            guard scrollInteractionActive, pan.state == .cancelled || pan.state == .failed else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.active, self.scrollInteractionActive,
+                      !self.collection.isDragging, !self.collection.isDecelerating else { return }
+                self.waitingForDeceleration = false
+                self.finishDragging()
+            }
+        }
+        private func setScrollInteraction(_ active: Bool) {
+            scrollInteractionActive = active
+            configuration.onScrollInteraction?(active)
+        }
         private func flushDeferredRows() {
             guard deferredRows else { return }
-            deferredRows = false
-            applyLatestRows()
+            // A new configuration may already have applied the history page by the next turn.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.deferredRows else { return }
+                self.applyLatestRows()
+            }
         }
         private func finishDragging() {
+            setScrollInteraction(false)
             flushDeferredRows()
             let current = position()
             detachedByUser = !current.nearBottom
@@ -1125,8 +1175,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         func tearDown() {
+            setScrollInteraction(false)
             active = false; lifetime = UUID()
             collection?.delegate = nil
+            collection?.panGestureRecognizer.removeTarget(self, action: #selector(panStateChanged(_:)))
             collection?.didLayout = nil; collection?.didChangeContentSize = nil; collection?.willScrollForAccessibility = nil
             pendingRequest = nil; pendingAlignment = nil; readingAnchor = nil; heldRow = nil; deferredRows = false
             sizingHost = nil

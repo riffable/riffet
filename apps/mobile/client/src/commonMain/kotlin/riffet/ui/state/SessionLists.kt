@@ -5,12 +5,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
@@ -57,6 +62,7 @@ import riffet.shared.updateProject
 import riffet.shared.updateSession
 import riffet.ui.composer.newClientId
 import riffet.ui.sessionlist.activityAt
+import riffet.ui.sessionlist.isDoneUnseen
 import riffet.ui.sessionlist.isUnread
 import riffet.ui.timeline.platformNowMillis
 
@@ -116,8 +122,15 @@ internal class SessionLists(
 
     private fun openSessionId(): String? = core.value.sessionId
 
-    private val _list = MutableStateFlow(SessionListState())
+    private val initialList = SessionListState()
+    private val _list = MutableStateFlow(initialList)
     val list: StateFlow<SessionListState> = _list.asStateFlow()
+
+    /** Commands keep their synchronous list. Mobile hosts share one prepared stream for rendering. */
+    val presentation: StateFlow<SessionListPresentation> by lazy {
+        list.presentations().flowOn(background)
+            .stateIn(scope, SharingStarted.Eagerly, SessionListPresentation(initialList))
+    }
 
     private val _activity = MutableSharedFlow<SessionActivity>(extraBufferCapacity = 8)
     val activity: SharedFlow<SessionActivity> = _activity.asSharedFlow()
@@ -138,6 +151,7 @@ internal class SessionLists(
     private var entryTeamMembers: List<AgentMember>? = null
     private var selfServerId: String? = null
     private var servers: List<ServerInfo> = emptyList()
+    private var localListRevision = 0L
 
     private val peers = LinkedHashMap<String, PeerList>()
 
@@ -178,7 +192,8 @@ internal class SessionLists(
     private var listDelta = false
 
     /** Rebuilds the merged [SessionListState] from entry + all loaded linked peers and updates [api.locator]. */
-    private fun publishMerged() {
+    private fun publishMerged(localChange: Boolean = false) {
+        if (localChange) localListRevision++
         val peerProjects = ArrayList<Project>()
         val peerSessions = ArrayList<Session>()
         val linkedStatus = LinkedHashMap<String, LinkedServerStatus>()
@@ -218,6 +233,7 @@ internal class SessionLists(
             servers = servers,
             linkedStatus = linkedStatus,
             objectServers = api.locator.snapshot(),
+            localListRevision = localListRevision,
         )
     }
 
@@ -920,7 +936,7 @@ internal class SessionLists(
             entryProjects = entryProjects.filterNot { it.id == project.id } + project
             scheduleListSave()
         }
-        publishMerged()
+        publishMerged(localChange = true)
         return project
     }
 
@@ -939,7 +955,7 @@ internal class SessionLists(
             entryProjects = entryProjects.filterNot { it.id == project.id } + project
             scheduleListSave()
         }
-        publishMerged()
+        publishMerged(localChange = true)
         return project
     }
 
@@ -960,7 +976,7 @@ internal class SessionLists(
             entryProjects = if (index < 0) entryProjects + project else entryProjects.toMutableList().also { it[index] = project }
             scheduleListSave()
         }
-        publishMerged()
+        publishMerged(localChange = true)
         return project
     }
 
@@ -995,7 +1011,7 @@ internal class SessionLists(
             }
         }
         knownStates = knownStates?.minus(gone)
-        publishMerged()
+        publishMerged(localChange = true)
         scheduleListSave()
         onRemoved(ids)
     }
@@ -1026,11 +1042,11 @@ internal class SessionLists(
 
     suspend fun updateSession(id: String, body: SessionUpdate): Session {
         val updated = api.updateSession(id, body)
-        applySession(updated)
+        applySession(updated, localChange = true)
         return updated
     }
 
-    fun applySession(session: Session, serverId: String? = null) {
+    fun applySession(session: Session, serverId: String? = null, localChange: Boolean = false) {
         val owner = serverId?.takeIf { it.isNotEmpty() }
             ?: api.locator.serverOf(session.id)
             ?: api.locator.serverOf(session.projectId)
@@ -1047,7 +1063,7 @@ internal class SessionLists(
             entrySessions = if (index < 0) listOf(session) + entrySessions else entrySessions.toMutableList().also { it[index] = session }
             scheduleListSave()
         }
-        publishMerged()
+        publishMerged(localChange)
         core.value.selected?.takeIf { it.id == session.id }?.let { open ->
             if (open.state != session.state) log("selected ${open.state} -> ${session.state}@${session.updatedAt}")
             core.replaceSelected(session)
@@ -1110,7 +1126,7 @@ internal class SessionLists(
                 // One unreachable peer does not undo the entry server's mark-all-seen.
             }
         }
-        publishMerged()
+        publishMerged(localChange = true)
         scheduleListSave()
     }
 
@@ -1176,7 +1192,7 @@ internal class SessionLists(
                 scheduleListSave()
             }
         }
-        applySession(result.session, target)
+        applySession(result.session, target, localChange = true)
         core.addCreated(result.run)
     }
 
@@ -1228,13 +1244,13 @@ internal class SessionLists(
                 entryProjects = projects
             }
         }
-        applySession(result.session, target)
+        applySession(result.session, target, localChange = true)
         return result
     }
 
     suspend fun releaseTerminalHold(id: String, force: Boolean): Session {
         val session = api.releaseTerminalHold(id, force)
-        applySession(session)
+        applySession(session, localChange = true)
         return session
     }
 
@@ -1276,6 +1292,50 @@ internal class SessionLists(
         prefetchJob = null
         knownStates = null
         sessionsEtag = null
+    }
+}
+
+private data class SessionPriority(
+    val state: SessionState,
+    val error: String?,
+    val activeSince: String?,
+    val unseenFailure: Boolean,
+)
+
+/** A list with only metadata changes or reordered rows keeps the displayed priority revision. */
+internal fun Flow<SessionListState>.presentations(): Flow<SessionListPresentation> = flow {
+    var previousSessions: List<Session>? = null
+    var byId: Map<String, Session> = emptyMap()
+    var waiting: Set<String> = emptySet()
+    var priorities: Map<String, SessionPriority> = emptyMap()
+    var criticalRevision = 0L
+
+    collect { list ->
+        if (list.sessions !== previousSessions) {
+            val nextById = HashMap<String, Session>(list.sessions.size)
+            val nextWaiting = HashSet<String>()
+            val nextPriorities = HashMap<String, SessionPriority>()
+            for (session in list.sessions) {
+                nextById.getOrPut(session.id) { session }
+                val state = session.state
+                if (state == SessionState.WAITING) nextWaiting += session.id
+                if (state == SessionState.WAITING || state == SessionState.CANCELLING ||
+                    state == SessionState.FAILED || state == SessionState.INTERRUPTED || session.error != null
+                ) {
+                    nextPriorities[session.id] = SessionPriority(
+                        state, session.error, session.activeSince, state == SessionState.FAILED && isDoneUnseen(session),
+                    )
+                }
+            }
+            if (nextPriorities != priorities) {
+                priorities = nextPriorities
+                criticalRevision++
+            }
+            if (nextWaiting != waiting) waiting = nextWaiting
+            byId = nextById
+            previousSessions = list.sessions
+        }
+        emit(SessionListPresentation(list, criticalRevision, waiting, byId))
     }
 }
 

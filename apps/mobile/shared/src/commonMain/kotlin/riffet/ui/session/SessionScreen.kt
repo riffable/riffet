@@ -127,6 +127,7 @@ import riffet.ui.focus.blurOnTap
 import riffet.ui.settings.SettingsMessageBanner
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.state.SessionStore
+import riffet.ui.state.sessionIsWaiting
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.RiffetConnectionState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -165,6 +166,7 @@ import riffet.ui.timeline.platformNowMillis
 import riffet.ui.timeline.TimelineFollow
 import riffet.ui.timeline.animateScrollToItemNear
 import riffet.ui.timeline.TimelinePresenter
+import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.state.traced
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.visualWorkActive
@@ -321,9 +323,7 @@ fun SessionScreen(
     // Todos, goal, the visible rows, their grouping and the per-row speeds are computed together off
     // the main thread (`TimelinePresenter`, as on iOS and macOS); composition only lays them out.
     val transcript = presenter ?: remember(store) { TimelinePresenter(store, scope, prepare = ::prepareTranscriptMarkdown) }
-    val presentation = transcript.presentation.collectAsState().value?.takeIf { it.sessionId == current.id }
-    val loaded = presentation?.loaded == true
-    val visible = presentation?.grouping?.items.orEmpty()
+    val presentationFeed = transcript.presentation.collectAsState()
     // Rows arriving during the slide stay deferred until it ends. The presenter can still prepare
     // them off the main thread while the page animation has the UI frame budget.
     val entered = riffet.ui.app.LocalPageContentReady.current
@@ -371,6 +371,21 @@ fun SessionScreen(
     val findLanding by remember(store) {
         store.find.state.map { s -> s.target?.takeIf { s.open }?.let { FindLanding(it.key, s.needle, it.nth, it.request) } }.distinctUntilChanged()
     }.collectAsState(null)
+    var latestJump by remember(current.id) { mutableStateOf(0) }
+    // Waiting, the interaction card and errors read directly from the store. The rows and docks
+    // share a snapshot, so the turn rail and footer always describe the rows that are on screen.
+    val presentation = rememberScrollSnapshot(
+        listState = listState,
+        scopeKey = listOf(transcript, current.id, focus, findLanding?.request, latestJump, sendState.interrupting),
+        latest = { presentationFeed.value?.takeIf { it.sessionId == current.id } },
+        publishWhileScrolling = { shown, next ->
+            shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
+                shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
+                (shown?.grouping?.items.isNullOrEmpty() && !next?.grouping?.items.isNullOrEmpty())
+        },
+    ).value
+    val loaded = presentation?.loaded == true
+    val visible = presentation?.grouping?.items.orEmpty()
     // The previous frame's layout and ticks are kept so a chunk only rebuilds the rows it touched and
     // hands the list the same instances for the rest.
     val previous = remember(current.id) { PreviousTimeline() }
@@ -840,6 +855,7 @@ fun SessionScreen(
                             background = presentation?.backgroundSubagents ?: 0,
                             // What the reader just sent is what they want to watch.
                             onSubmit = {
+                                latestJump++
                                 store.jumpToLatest()
                                 follow.resume()
                             },
@@ -876,6 +892,7 @@ fun SessionScreen(
                                 visible = awayFromTail,
                                 unread = follow.unread,
                                 onClick = {
+                                    latestJump++
                                     store.jumpToLatest()
                                     follow.resume()
                                 },
@@ -1332,8 +1349,7 @@ private fun WaitingStrip(
     val startupLabel = status?.notice?.takeIf { status.phase == NativeStatusPhase.STARTING && status.noticeLevel == "info" && it.isNotBlank() }?.let(L10n::startupNotice)
     val label = requiredLabel ?: startupLabel
     // Live status wins over the session snapshot, which can still say WAITING after an answer.
-    val waiting = session.archivedAt == null && !cardShown && (label != null ||
-        (status?.let { it.phase == NativeStatusPhase.ATTENTION } ?: (session.state == SessionState.WAITING)))
+    val waiting = session.archivedAt == null && !cardShown && (label != null || sessionIsWaiting(status?.phase, session.state))
     val interaction = status?.interaction
     val terminal = LocalTerminalOpen.current
     val openTerminal = terminal.takeIf {
@@ -1352,7 +1368,7 @@ private fun WaitingStrip(
     val text = if (requiredLabel != null) {
         L10n.requiredActionDetail(requiredAction.target, action != null, status.phase == NativeStatusPhase.ATTENTION && status.queue?.next != null)
     } else interaction?.message?.takeIf { it.isNotBlank() } ?: interaction?.title?.takeIf { it.isNotBlank() }
-    val key = "waiting:${requiredAction?.reason ?: interaction?.id.orEmpty()}"
+    val key = "waiting:${requiredAction?.reason ?: interaction?.id.orEmpty()}:${text.orEmpty()}"
     val source = if (waiting) listOf(FeedbackValue(key, WaitingContent(label, text))) else emptyList()
     val entries = rememberFeedback(scope, source, visible)
     var entered by remember(scope) { mutableStateOf(false) }

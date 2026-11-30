@@ -50,7 +50,7 @@ struct RiffetRootView: View {
         })
     }
     /// The server has team members: the 助理 tab is 团队.
-    private var teamTab: Bool { workbench?.teamMembers != nil }
+    private var teamTab: Bool { workbench?.homeList.teamMembers != nil }
     /// What the pages of the 团队 stack open, bound to this stack's path on each pass.
     private var refreshedTeamNavigator: TeamNavigator {
         teamNavigator.open = { assistantPath.append(.session($0, false)) }
@@ -59,7 +59,7 @@ struct RiffetRootView: View {
     }
     /// Each tab's badge counts the waiting conversations it lists: 团队 the members', 任务 the rest.
     private var waiting: WaitingCounts? {
-        guard let list = workbench?.list else { return nil }
+        guard let list = workbench?.homeList else { return nil }
         return waitingCounts(sessions: list.sessions, projects: list.projects, team: list.teamMembers != nil)
     }
     /// A window wide and tall enough for 任务 to keep its list beside the conversation: iPad, an
@@ -72,6 +72,7 @@ struct RiffetRootView: View {
         return id
     }
     var body: some View {
+        let waiting = self.waiting
         TabView(selection: tabSelection) {
             NavigationStack(path: $newPath) {
                 Group {
@@ -93,7 +94,7 @@ struct RiffetRootView: View {
             NavigationStack(path: $assistantPath) {
                 Group {
                     if let workbench {
-                        if workbench.teamMembers != nil { TeamRootView(workbench: workbench, onOpen: { assistantPath.append(.member($0)) }) }
+                        if teamTab { TeamRootView(workbench: workbench, onOpen: { assistantPath.append(.member($0)) }) }
                         else { AssistantRootView(workbench: workbench, onOpenSession: { assistantPath.append(.session($0, false)) }) }
                     }
                     else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: teamTab)).navigationBarTitleDisplayMode(.inline).background(TabBarVisibility(hidden: false)) }
@@ -231,7 +232,7 @@ struct RiffetRootView: View {
         // destination must not hide an error from the page in front.
         if case let .session(id, _) = stackTop,
            workbench.selected?.id != id,
-           !workbench.list.sessions.contains(where: { $0.id == id }) { return false }
+           workbench.listedSession(id) == nil { return false }
         return true
     }
     private func consumeNavigation() {
@@ -303,8 +304,10 @@ struct SessionHomeView: View {
     @State private var statusShown = false
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     private static let topID = "tasks.top"
     private var preferenceKey: String { "riffet.ios.\(workbench.baseURL.absoluteString).home." }
+    private var list: SessionListState { workbench.homeList }
 
     init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction) {
         self.workbench = workbench
@@ -320,7 +323,7 @@ struct SessionHomeView: View {
         _tag = State(initialValue: defaults.string(forKey: key + "tag"))
     }
     private var peerServers: [ServerInfo] {
-        workbench.list.servers.filter { !$0.isSelf && $0.outbound && $0.compatible }
+        list.servers.filter { !$0.isSelf && $0.outbound && $0.compatible }
     }
     private var effectiveServerScope: ServerScopeKind {
         if peerServers.isEmpty { return .all }
@@ -339,20 +342,20 @@ struct SessionHomeView: View {
     private var projectServerNames: [String: String] {
         guard !peerServers.isEmpty else { return [:] }
         var map: [String: String] = [:]
-        for project in workbench.list.projects {
-            if let badge = workbench.serverBadge(for: project.id) { map[project.id] = badge.label }
+        for project in list.projects {
+            if let badge = HomeServersKt.serverBadgeFor(objectId: project.id, list: list) { map[project.id] = badge.label }
         }
         return map
     }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func listedSessions(_ sessions: [Session]) -> [Session] {
-        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: workbench.list.sessions, openSessionId: openSessionID, projects: workbench.list.projects)
+        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: openSessionID, projects: list.projects)
         let memberProjects = self.memberProjects
         return sessions.filter { !isTeamSession($0, memberProjects) && !unlisted.contains($0.id) }
     }
 
     private var sessions: [Session] {
-        let projects = workbench.list.projects
+        let projects = list.projects
         let liveProjectMap = resolvedProjectMap(projects, showArchived: false)
         let allProjectMap = resolvedProjectMap(projects, showArchived: true)
         let activeProjectMap = filter == .archived ? allProjectMap : liveProjectMap
@@ -368,10 +371,10 @@ struct SessionHomeView: View {
         let withChats = filter == .quickChat || (filter == .archived && scope == nil)
         let activeScope = effectiveServerScope
         let activePeer = effectiveServerPeerID
-        let selfServerID = workbench.list.selfServerId
-        let objectServers = workbench.list.objectServers
+        let selfServerID = list.selfServerId
+        let objectServers = list.objectServers
         let needle = trimmedQuery
-        return listedSessions(order.sorted(workbench.list)).filter {
+        return listedSessions(order.sorted(list)).filter {
             ($0.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers)) &&
             ($0.projectId == chats ? withChats : filter != .quickChat) &&
             (($0.archivedAt != nil || liveProjectMap[$0.projectId] == nil) == (filter == .archived)) &&
@@ -385,22 +388,26 @@ struct SessionHomeView: View {
     /// A team member's conversations are in 团队, as in the web sidebar: those it opened, and the older ones in its
     /// own project that carry no member yet.
     private var memberProjects: Set<String> {
-        workbench.teamMembers == nil ? [] : Set(workbench.list.projects.filter(\.isAssistant).map(\.id))
+        list.teamMembers == nil ? [] : Set(list.projects.filter(\.isAssistant).map(\.id))
     }
     private func isTeamSession(_ session: Session, _ memberProjects: Set<String>) -> Bool {
         session.agentMemberId != nil || memberProjects.contains(session.projectId)
     }
-    private var chatProject: Project? { workbench.list.projects.first { $0.isQuickChat && $0.archivedAt == nil } }
+    private var chatProject: Project? { list.projects.first { $0.isQuickChat && $0.archivedAt == nil } }
+    private var scopedProject: Project? {
+        guard let scope else { return nil }
+        return list.projects.first { $0.id == scope }
+    }
     /// 快速对话 only when the server keeps quick chats.
     private var filters: [HomeFilter] { HomeFilter.allCases.filter { $0 != .quickChat || chatProject != nil } }
     private var scopeIsUnavailable: Bool {
         guard let scope else { return false }
-        let state = workbench.list
+        let state = list
         // A missing project in the device copy or a failed read is not an authoritative removal.
         guard state.loaded, !state.loading, state.cachedAt == nil, state.error == nil else { return false }
-        return !workbench.projects.contains { $0.id == scope }
+        return !list.projects.contains { $0.id == scope && $0.archivedAt == nil && $0.isTaskTarget }
     }
-    private var availableTags: [String] { Set(listedSessions(workbench.list.sessions).flatMap(\.tags)).sorted() }
+    private var availableTags: [String] { Set(listedSessions(list.sessions).flatMap(\.tags)).sorted() }
     /// Catching up, the server not known to be gone (docs/MOBILE.md「连接状态」).
     private var statusPending: Bool { workbench.listConnection is ConnectionViewSyncing }
     private var connectionStatus: String { String(localized: "同步中", bundle: .riffet) }
@@ -410,7 +417,7 @@ struct SessionHomeView: View {
         if workbench.listConnection is ConnectionViewNoNetwork || workbench.listConnection is ConnectionViewOffline {
             return ConnectionIndicator.words(workbench.listConnection)
         }
-        guard let error = workbench.list.error, !workbench.list.unreachable else { return nil }
+        guard let error = list.error, !list.unreachable else { return nil }
         return AppModel.connectionMessage(error)
     }
 
@@ -440,7 +447,7 @@ struct SessionHomeView: View {
                 }
                 if visible.isEmpty {
                     Group {
-                        if workbench.list.loading && !workbench.list.loaded {
+                        if list.loading && !list.loaded {
                             ProgressView()
                         } else if !trimmedQuery.isEmpty {
                             ContentUnavailableView.search(text: trimmedQuery)
@@ -459,32 +466,36 @@ struct SessionHomeView: View {
                     .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }
             }
+            .onScrollPhaseChange { _, phase in
+                let scrolling = phase == .interacting || phase == .decelerating
+                workbench.setHomeListScrolling(scrolling && scenePhase == .active, owner: ObjectIdentifier(rowActions))
+            }
             .onChange(of: scrollToTop) { _, _ in withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { proxy.scrollTo(Self.topID, anchor: .top) } }
+        }
+        .onDisappear { workbench.setHomeListScrolling(false, owner: ObjectIdentifier(rowActions)) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { workbench.setHomeListScrolling(false, owner: ObjectIdentifier(rowActions)) }
         }
     }
     /// 项目 ▾ opens the project sheet; with a project picked it shows its name, highlighted.
     private var projectChip: some View {
-        let picked = workbench.project(scope)
+        let picked = scopedProject
         return RiffetChipButton(title: picked?.name ?? String(localized: "项目", bundle: .riffet), highlighted: picked != nil) { showingProjects = true }
             .frame(maxWidth: 180).fixedSize()
             .accessibilityLabel(String(localized: "项目", bundle: .riffet)).accessibilityIdentifier("sessionProjectFilter")
     }
     /// A filter's title with how many sessions need the reader or are working, when that is a count to act on.
     private func filterTitle(_ filter: HomeFilter) -> String {
+        guard filter == .waiting || filter == .running else { return filter.title }
         let memberProjects = self.memberProjects
         let activeScope = effectiveServerScope
         let activePeer = effectiveServerPeerID
-        let selfServerID = workbench.list.selfServerId
-        let objectServers = workbench.list.objectServers
-        let live = workbench.list.sessions.filter {
-            $0.archivedAt == nil && !isTeamSession($0, memberProjects) &&
-            (activeScope == .all || HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers))
-        }
-        let count: Int
-        switch filter {
-        case .waiting: count = live.count { $0.state == .waiting }
-        case .running: count = live.count { $0.state.isActive }
-        default: count = 0
+        let selfServerID = list.selfServerId
+        let objectServers = list.objectServers
+        let count = order.sorted(list).count { session in
+            let stateMatches = filter == .waiting ? session.state == .waiting : session.state.isActive
+            return stateMatches && session.archivedAt == nil && !isTeamSession(session, memberProjects) &&
+                (activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers))
         }
         return count > 0 ? "\(filter.title) \(count)" : filter.title
     }
@@ -649,7 +660,7 @@ struct SessionHomeView: View {
                     }.disabled(filterTags.isEmpty)
                     if scope != nil || tag != nil || filter != .all { Button("清除筛选") { scope = nil; tag = nil; filter = .all } }
                 }
-                if let project = workbench.project(scope) {
+                if let project = scopedProject {
                     Section(project.name) { projectLinks(project) }
                 }
                 Section {
@@ -677,8 +688,8 @@ struct SessionHomeView: View {
         group("running", String(localized: "运行中", bundle: .riffet), running)
         group("pinned", String(localized: "置顶", bundle: .riffet), pinned)
         if grouping == .project && scope == nil {
-            let projectMap = resolvedProjectMap(workbench.list.projects, showArchived: filter == .archived)
-            let projectOrder = Dictionary(workbench.list.projects.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            let projectMap = resolvedProjectMap(list.projects, showArchived: filter == .archived)
+            let projectOrder = Dictionary(list.projects.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             var grouped: [String: (project: Project, sessions: [Session])] = [:]
             var unknown: [Session] = []
             for session in recent {
@@ -950,7 +961,7 @@ private struct SessionRowMenu: View {
         Button("编辑标签", systemImage: "tag") { actions.tag(session) }
         Button(session.pinnedAt == nil ? "置顶" : "取消置顶", systemImage: "pin") { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } }
         Button(session.archivedAt == nil ? "归档" : "恢复", systemImage: "archivebox") { Task { await workbench.update(session, archived: session.archivedAt == nil) } }
-        if workbench.list.canDeleteSessions {
+        if workbench.homeList.canDeleteSessions {
             Button("删除…", systemImage: "trash", role: .destructive) { Task { await workbench.requestDeletion(session) } }.disabled(workbench.deletionLoading != nil)
         }
     }
@@ -978,7 +989,7 @@ private struct SessionRowLabel: View {
     var body: some View {
         let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
         let time = timeText(session)
-        let serverBadge = workbench.serverBadge(for: session.id)
+        let serverBadge = HomeServersKt.serverBadgeFor(objectId: session.id, list: workbench.homeList)
         HStack(spacing: 12) {
             AgentAvatar(backend: (session.backendId ?? .cursor).name, state: avatarState(session))
             VStack(alignment: .leading, spacing: 2) {
@@ -1023,10 +1034,11 @@ private struct SessionRowLabel: View {
     }
     /// Walks worktree chains up to their origin project so worktree sessions show the origin's name.
     private func displayProjectName(for projectID: String) -> String? {
-        guard var current = workbench.project(projectID) else { return nil }
+        let projects = workbench.homeList.projects
+        guard var current = projects.first(where: { $0.id == projectID }) else { return nil }
         var visited: Set<String> = [current.id]
         while let originID = current.worktree?.originProjectId,
-              let origin = workbench.project(originID),
+              let origin = projects.first(where: { $0.id == originID }),
               visited.insert(origin.id).inserted {
             current = origin
         }

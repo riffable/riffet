@@ -140,6 +140,9 @@ export const WEB_STORAGE_BUDGET = {
 /** Session-list polling, milliseconds: while the lists stream is live, while it is down, and in the background. */
 export const LIST_POLL_MS = { pushed: 30_000, fallback: 5_000, background: 30_000 } as const;
 
+/** Oldest a noncritical iOS list snapshot may wait during a continuous user scroll. */
+export const IOS_SCROLL_REFRESH_MAX_MS = 750;
+
 /**
  * Phone clients' server reachability (docs/MOBILE.md「连接状态」), milliseconds: how long after a start, a return to
  * the front, a new network or a first failure a client keeps trying before it says offline; the wait between

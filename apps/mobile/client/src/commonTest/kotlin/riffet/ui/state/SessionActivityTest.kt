@@ -2,20 +2,76 @@ package riffet.ui.state
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeInteractionAction
 import riffet.contracts.NativeInteractionKind
 import riffet.contracts.NativeInteractionOption
+import riffet.contracts.NativeStatus
+import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Session
 import riffet.contracts.SessionKind
 import riffet.contracts.SessionState
-import riffet.contracts.WorkbenchEvent
 
 class SessionActivityTest {
+
+    @Test
+    fun `prepared task list publishes waits and failures through the scroll hold`() = runTest {
+        val active = session("active", SessionState.IDLE)
+        val other = session("other", SessionState.RUNNING)
+        val starting = active.copy(state = SessionState.STARTING)
+        val running = active.copy(state = SessionState.RUNNING)
+        val waiting = active.copy(state = SessionState.WAITING)
+        val reworded = waiting.copy(title = "A new title")
+        val failed = active.copy(state = SessionState.FAILED)
+        val failureWithDetails = failed.copy(error = "Something failed")
+        val interrupted = active.copy(state = SessionState.INTERRUPTED)
+        val initial = SessionListState(sessions = listOf(active, other), loaded = true)
+        val renamed = initial.copy(sessions = listOf(active.copy(title = "Renamed"), other), localListRevision = 1L)
+        val snapshots = flowOf(
+            initial,
+            initial.copy(sessions = listOf(starting, other)),
+            initial.copy(sessions = listOf(running, other)),
+            initial.copy(sessions = listOf(waiting, other)),
+            initial.copy(sessions = listOf(other, reworded)),
+            initial.copy(sessions = listOf(running, other)),
+            initial.copy(sessions = listOf(failed, other)),
+            initial.copy(sessions = listOf(failureWithDetails, other)),
+            initial.copy(sessions = listOf(interrupted, other)),
+            initial,
+            renamed,
+        ).presentations().toList()
+
+        assertEquals(
+            listOf(false, false, true, false, true, true, true, true, true, true),
+            snapshots.zipWithNext { previous, next -> previous.mustPublish(next) },
+        )
+        assertSame(reworded, snapshots[4].sessionById(active.id))
+        assertEquals(setOf(active.id), snapshots[4].waitingSessionIds)
+        assertTrue(snapshots[5].waitingSessionIds.isEmpty())
+    }
+
+    @Test
+    fun `live wait clears after an answer even with a waiting list summary`() {
+        val waiting = session("waiting", SessionState.WAITING)
+        val snapshot = StoreState(sessionId = waiting.id, selected = waiting)
+        assertTrue(snapshot.toInteractionState().waiting)
+
+        val question = interaction(NativeInteractionKind.QUESTION)
+        val asking = snapshot.copy(interaction = question, status = NativeStatus(NativeStatusPhase.BUSY))
+        assertSame(question, asking.toInteractionState().interaction)
+        assertTrue(asking.toInteractionState().waiting)
+
+        val answered = asking.copy(interaction = null)
+        assertEquals(SessionInteractionState(waiting.id, null, NativeStatusPhase.BUSY, false), answered.toInteractionState())
+        assertFalse(answered.copy(status = NativeStatus(NativeStatusPhase.IDLE)).toInteractionState().waiting)
+        assertTrue(answered.copy(status = NativeStatus(NativeStatusPhase.ATTENTION)).toInteractionState().waiting)
+    }
 
     @Test
     fun `only a move into a state the reader acts on is reported`() {

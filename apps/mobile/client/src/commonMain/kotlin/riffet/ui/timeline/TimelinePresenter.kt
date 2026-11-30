@@ -9,26 +9,37 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.serialization.json.JsonPrimitive
 import riffet.contracts.NativeActivitySummary
+import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeJob
+import riffet.contracts.NativeJobStatus
+import riffet.contracts.NativeRunDiagnostic
 import riffet.contracts.OutputRate
+import riffet.contracts.RunState
 import riffet.contracts.RunMetrics
 import riffet.contracts.RunMetricsTokenSource
 import riffet.contracts.SessionGoal
 import riffet.contracts.SessionOutputsSummary
+import riffet.contracts.TurnOutlineV3
 import riffet.i18n.L10n
 import riffet.core.StoredSubagent
 import riffet.core.SubagentEntry
 import riffet.core.SubagentState
 import riffet.core.SessionOutput
 import riffet.core.SessionOutputsCache
+import riffet.core.StatusTone
 import riffet.core.SubagentTranscript
 import riffet.core.sessionOutputOf
 import riffet.core.sessionOutputs
 import riffet.core.TimelineItem
+import riffet.core.TaskNotificationResultStatus
+import riffet.core.TaskNotificationStatus
 import riffet.core.subagentEntries
 import riffet.core.outputRateDescription
 import riffet.core.outputTokensPerSecond
@@ -38,6 +49,7 @@ import riffet.core.nativeEventIds
 import riffet.core.speedDescription
 import riffet.core.timelineItemTime
 import riffet.core.tokensPerSecond
+import riffet.core.toolView
 import riffet.ui.composer.TodoEntry
 import riffet.ui.composer.latestTodoEntries
 import riffet.ui.composer.todoEntries
@@ -89,6 +101,10 @@ data class TimelinePresentation(
      * root is known here). Only a presenter made with `withOutputs` fills it ([sessionOutputs]).
      */
     val outputs: List<SessionOutput> = emptyList(),
+    /** Changes with prompts, delivery outcomes, turn errors and stops, including late updates to drawn rows. */
+    val criticalRefreshRevision: Long = 0,
+    /** Changes when a requested history page, jump or return to the latest rows is applied. */
+    val requestedRefreshRevision: Long = 0,
 ) {
     /** How many of [subagents] are still working. */
     val runningSubagents: Int get() = subagents.count { it.state == SubagentState.RUNNING }
@@ -141,9 +157,7 @@ class TimelinePresenter(
     private val withOutputs: Boolean = false,
 ) {
     private class Input(
-        val sessionId: String?,
-        val loaded: Boolean,
-        val timeline: List<TimelineItem>,
+        val opened: OpenedTimeline,
         val queued: Set<String>,
         val working: Boolean,
         val metrics: Map<String, RunMetrics>,
@@ -159,6 +173,7 @@ class TimelinePresenter(
     private var previous: TimelineGrouping? = null
     private var previousSession: String? = null
     private val outputsCache = SessionOutputsCache()
+    private val refresh = TranscriptRefresh(collectJobs = true)
 
     /**
      * The last grouping of each session the store still holds warm ([SessionStore.presentable]), so a
@@ -192,7 +207,7 @@ class TimelinePresenter(
 
     val presentation: StateFlow<TimelinePresentation?> = combine(transcript, store.queued, store.working, speedInputs, L10n.changes) { transcript, queued, working, live, _ ->
         val opened = transcript.opened
-        Input(opened.sessionId, opened.loaded, opened.timeline, queued.mapTo(HashSet()) { it.id }, working, live.byRun, live.outputRate, live.activeTurnId, transcript.subagents, live.activity, transcript.stopping, transcript.goal, transcript.syncOutputs)
+        Input(opened, queued.mapTo(HashSet()) { it.id }, working, live.byRun, live.outputRate, live.activeTurnId, transcript.subagents, live.activity, transcript.stopping, transcript.goal, transcript.syncOutputs)
     }
         .conflate()
         .map { ClientPerf.measure("client.present") { present(it) } }
@@ -200,24 +215,30 @@ class TimelinePresenter(
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     private fun present(input: Input): TimelinePresentation {
-        if (input.sessionId != previousSession) {
+        val opened = input.opened
+        if (opened.sessionId != previousSession) {
             // Another conversation is grouped from scratch: its rows are none of these.
             previous = null
-            previousSession = input.sessionId
+            previousSession = opened.sessionId
             outputsCache.clear()
+            refresh.clearRows()
         }
-        return presentTimeline(previous, input.sessionId, input.timeline, input.queued, input.working, input.metrics, input.outputRate, input.activeTurnId)
+        val frame = presentTimeline(previous, opened.sessionId, opened.timeline, input.queued, input.working, input.metrics, input.outputRate, input.activeTurnId)
+        refresh.update(frame.grouping.items, opened.transcriptRevision, opened.hasNewerHistory, input.stopping)
+        return frame
             .copy(
-                loaded = input.loaded,
+                loaded = opened.loaded,
                 goal = input.goal,
                 working = input.working,
-                jobs = timelineJobs(input.timeline),
-                subagents = subagentEntries(input.timeline, input.subagents),
-                dock = activityDock(input.activity, timelineActivities(input.timeline)),
+                jobs = refresh.jobs,
+                subagents = subagentEntries(opened.timeline, input.subagents),
+                dock = activityDock(input.activity, timelineActivities(opened.timeline)),
                 stoppingActivities = input.stopping,
+                criticalRefreshRevision = refresh.criticalRevision,
+                requestedRefreshRevision = refresh.requestedRevision,
                 outputs = if (withOutputs) {
                     input.syncOutputs?.items?.map(::sessionOutputOf)
-                        ?: sessionOutputs(input.timeline, null, outputsCache)
+                        ?: sessionOutputs(opened.timeline, null, outputsCache)
                 } else emptyList(),
             )
             .also { previous = it.grouping; prepare(it.grouping) }
@@ -231,11 +252,125 @@ class TimelinePresenter(
         subagentPresentation(store, toolCallId, context, parent, prepare)
 }
 
-/** The jobs the transcript's tool calls carry, once each, in transcript order. */
-private fun timelineJobs(timeline: List<TimelineItem>): List<NativeJob> {
-    val jobs = LinkedHashMap<String, NativeJob>()
-    for (item in timeline) (item as? TimelineItem.Tool)?.job?.let { job -> jobs.getOrPut(job.toolCallId) { job } }
-    return if (jobs.isEmpty()) emptyList() else jobs.values.toList()
+/** Revisions survive conflation so both hosts can recognize a priority update after ordinary frames. */
+internal class TranscriptRefresh(private val collectJobs: Boolean = false) {
+    var criticalRevision = 0L
+        private set
+    var requestedRevision = 0L
+        private set
+    var jobs = emptyList<NativeJob>()
+        private set
+    private var previousItems = emptyList<TimelineItem>()
+    private var previousCriticalRows = emptyMap<String, Any>()
+    private var previousTranscriptRevision = 0L
+    private var previouslyAwayFromLatest = false
+    private var previousStopping = emptySet<String>()
+
+    fun clearRows() {
+        previousItems = emptyList()
+        previousCriticalRows = emptyMap()
+        previousStopping = emptySet()
+        jobs = emptyList()
+    }
+
+    fun update(
+        items: List<TimelineItem>,
+        transcriptRevision: Long,
+        hasNewerHistory: Boolean = false,
+        stopping: Set<String> = emptySet(),
+        criticalStateChanged: Boolean = false,
+    ) {
+        val requested = transcriptRevision != previousTranscriptRevision || hasNewerHistory != previouslyAwayFromLatest
+        var critical = criticalStateChanged || stopping != previousStopping
+        if (items !== previousItems) {
+            // Sync rows expose their transcript position as event.sequence. A request can expose
+            // past decisions outside the previous window; changes to retained rows still count.
+            val historyStart = if (requested) previousItems.firstOrNull()?.event?.sequence ?: Long.MIN_VALUE else Long.MIN_VALUE
+            val historyEnd = if (requested && previouslyAwayFromLatest) {
+                previousItems.lastOrNull()?.event?.sequence ?: Long.MAX_VALUE
+            } else Long.MAX_VALUE
+            val criticalRows = HashMap<String, Any>()
+            val jobsByCall = if (collectJobs) LinkedHashMap<String, NativeJob>() else null
+            items.forEachIndexed { index, item ->
+                val job = (item as? TimelineItem.Tool)?.job
+                if (jobsByCall != null && job != null) jobsByCall.getOrPut(job.toolCallId) { job }
+                val old = previousCriticalRows[item.key]
+                val value = if (item === previousItems.getOrNull(index)) old else criticalRowValue(item)
+                if (value != old && (old != null || item.event.sequence in historyStart..historyEnd)) critical = true
+                if (value != null) criticalRows[item.key] = value
+            }
+            jobs = jobsByCall?.values?.toList().orEmpty()
+            previousItems = items
+            previousCriticalRows = criticalRows
+        }
+        if (critical) criticalRevision++
+        if (requested) requestedRevision++
+        previousStopping = stopping
+        previousTranscriptRevision = transcriptRevision
+        previouslyAwayFromLatest = hasNewerHistory
+    }
+}
+
+private val problemRuns = setOf(RunState.FAILED, RunState.INTERRUPTED, RunState.CANCELLED)
+private val problemDeliveries = setOf(NativeDeliveryState.FAILED, NativeDeliveryState.CANCELLED, NativeDeliveryState.UNCERTAIN)
+private val problemStatuses = setOf("failed", "error", "stopping", "stopped", "interrupted", "cancelled", "outcome_unknown")
+private val problemEvents = setOf("run_failed", "run_interrupted", "run_cancelled")
+private val decisionTools = setOf("question", "plan", "approval", "permission")
+private val problemChildTurns = setOf(
+    TurnOutlineV3.Status.FAILED, TurnOutlineV3.Status.INTERRUPTED, TurnOutlineV3.Status.CANCELLED, TurnOutlineV3.Status.OUTCOME_UNKNOWN,
+)
+
+private data class PromptRefresh(
+    val state: RunState,
+    val delivery: NativeDeliveryState?,
+    val stage: String?,
+    val error: String?,
+    val diagnostic: NativeRunDiagnostic?,
+    val failureShown: Boolean,
+)
+
+private data class StatusRefresh(val type: String, val tone: StatusTone, val text: String, val detail: String?)
+
+/** The part of a row whose arrival or change is worth updating the list during a scroll. */
+private fun criticalRowValue(item: TimelineItem): Any? = when (item) {
+    is TimelineItem.User -> {
+        val run = item.run
+        val native = run?.native
+        if (run == null) Unit else {
+            val problem = run.state in problemRuns || native?.delivery in problemDeliveries || native?.stage == "turn_outcome_unknown"
+            // A receipt can gain details after its failure has already been drawn.
+            PromptRefresh(
+                run.state, native?.delivery, native?.stage, run.error.takeIf { problem },
+                native?.diagnostic?.takeIf { problem }, item.failureShown,
+            )
+        }
+    }
+    is TimelineItem.Status -> if (item.tone == StatusTone.DANGER || item.event.type in problemEvents) {
+        StatusRefresh(item.event.type, item.tone, item.text, item.detail)
+    } else null
+    is TimelineItem.Tool -> item.takeIf { it.isCritical() }
+    is TimelineItem.Activity -> item.takeIf { activityFailed(it.activity) || it.activity.status.wire in problemStatuses }
+    is TimelineItem.TaskNotification -> item.takeIf {
+        it.status == TaskNotificationStatus.FAILED || it.status == TaskNotificationStatus.CANCELLED ||
+            it.jobResult?.status == TaskNotificationResultStatus.FAILED
+    }
+    else -> null
+}
+
+private fun TimelineItem.Tool.isCritical(): Boolean {
+    val data = event.data
+    val kind = (data["kind"] as? JsonPrimitive)?.content
+    if (kind in decisionTools || job?.status == NativeJobStatus.FAILED) return true
+    val activity = currentToolActivity(this)
+    if (activity != null && activityFailed(activity)) return true
+    // Use the same live states as toolPresentation, falling back to the wire status. A search
+    // exiting 1 has no matches and is shown as completed by toolView.
+    val status = subagent?.status?.wire?.takeIf { it.isNotEmpty() }
+        ?: subagent?.takeIf { it.running }?.let { "running" }
+        ?: activity?.status?.wire?.takeUnless { it == "unknown" }
+    if (status != null) return status in problemStatuses
+    val raw = ((data["status"] ?: data["state"]) as? JsonPrimitive)?.content
+    return raw in problemStatuses && (raw != "failed" || toolView(event.base).status == "failed")
 }
 
 /** A subagent's own page: the child transcript projected and grouped off the main thread. */
@@ -254,12 +389,14 @@ data class SubagentPresentation(
     val hasBefore: Boolean = false,
     /** Why the lane's stream failed, until it is opened again. */
     val error: String? = null,
+    val criticalRefreshRevision: Long = 0,
+    val requestedRefreshRevision: Long = 0,
 )
 
 /**
- * [toolCallId]'s page as [store] changes. The parent transcript streams far more often than a child,
- * so a parent frame only costs a lookup unless it changed what the page shows; frames that arrive
- * during a projection are conflated, and grouping keeps unchanged row instances (incremental).
+ * [toolCallId]'s page uses its own server-folded lane. The parent transcript streams far more often
+ * than a child, so a parent frame only costs a lookup unless it changed what the page shows. Frames
+ * that arrive during a projection are conflated, and grouping keeps unchanged row instances.
  */
 fun subagentPresentation(
     store: SessionStore,
@@ -268,35 +405,34 @@ fun subagentPresentation(
     parent: List<TimelineItem>? = null,
     prepare: (TimelineGrouping) -> Unit = {},
 ): Flow<SubagentPresentation> {
-    return lanePresentation(store, toolCallId, context, parent, prepare)
-}
-
-/**
- * Sync v3's subagent page: the child's own lane, already folded by the server, grouped like any
- * transcript. [SubagentPresentation.transcript] carries what the spawning row says of the child
- * (title, type, model, running) and no events.
- */
-private fun lanePresentation(
-    store: SessionStore,
-    toolCallId: String,
-    context: CoroutineContext,
-    parent: List<TimelineItem>?,
-    prepare: (TimelineGrouping) -> Unit,
-): Flow<SubagentPresentation> {
-    var previous: TimelineGrouping? = null
-    val parents = if (parent != null) kotlinx.coroutines.flow.flowOf(parent) else store.timeline
-    return combine(store.lane(toolCallId), store.subagents, parents) { lane, stored, spawning ->
+    val parents = if (parent != null) flowOf(parent) else store.timeline
+    val updates = combine(store.lane(toolCallId), store.subagents, parents) { lane, stored, spawning ->
         val transcript = stored.firstOrNull { it.toolCallId == toolCallId }?.transcript
         Triple(lane, transcript, subagentTaskInfoWithTranscript(spawning, toolCallId, transcript))
     }
         .distinctUntilChanged { old, new -> old.first === new.first && old.second == new.second && old.third == new.third }
+        .combine(store.stoppingActivities) { lane, stopping -> lane to stopping }
         .conflate()
-        .map { (lane, transcript, info) ->
+    return flow {
+        var previous: TimelineGrouping? = null
+        var previousProblem: Pair<TurnOutlineV3.Status?, String?> = null to null
+        val refresh = TranscriptRefresh()
+        updates.collect { (input, stopping) ->
+            val (lane, transcript, info) = input
             val running = transcript?.running == true
-            val grouping = updateTimelineGrouping(previous, lane.items, running, null).also { previous = it; prepare(it) }
-            SubagentPresentation(toolCallId, transcript, info, lane.items, grouping, running, lane.loaded, lane.hasBefore, lane.error)
+            val grouping = updateTimelineGrouping(previous, lane.items, running)
+            val problem = transcript?.status?.takeIf { it in problemChildTurns } to lane.error
+            refresh.update(grouping.items, lane.transcriptRevision, stopping = stopping, criticalStateChanged = problem != previousProblem)
+            previous = grouping
+            previousProblem = problem
+            prepare(grouping)
+            emit(SubagentPresentation(
+                toolCallId, transcript, info, lane.items, grouping, running, lane.loaded, lane.hasBefore, lane.error,
+                criticalRefreshRevision = refresh.criticalRevision,
+                requestedRefreshRevision = refresh.requestedRevision,
+            ))
         }
-        .flowOn(context)
+    }.flowOn(context)
 }
 
 /**

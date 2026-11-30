@@ -3,9 +3,19 @@ package riffet.ui.timeline
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import riffet.contracts.NativeActivity
+import riffet.contracts.NativeActivityStatus
+import riffet.contracts.NativeDeliveryState
+import riffet.contracts.NativeRunConfig
+import riffet.contracts.NativeRunDetails
+import riffet.contracts.NativeRunDiagnostic
+import riffet.contracts.NativeRunInput
+import riffet.contracts.Run
+import riffet.contracts.RunState
 import riffet.contracts.WorkbenchEvent
 import riffet.core.AssistantPhase
 import riffet.core.ProjectedEvent
+import riffet.core.StatusTone
 import riffet.core.TaskNotificationStatus
 import riffet.core.TimelineItem
 import kotlin.test.Test
@@ -45,6 +55,86 @@ class TimelineRowsTest {
             is TimelineRow.Single -> "${row.item.key}:${row.footer.name}"
             is TimelineRow.Trigger -> "trigger"
         }
+    }
+
+    @Test
+    fun `streaming prose is ordinary but decision and failure details interrupt the hold`() {
+        val call = tool(3, "execute", "Run")
+        val question = tool(4, "question", "AskQuestion")
+        fun failure(detail: String) = call.copy(
+            event = projected(3, "tool_call", mapOf("kind" to "execute", "status" to "failed", "error" to detail)),
+        )
+        val refresh = TranscriptRefresh()
+        val prompt = user(1, "Run it")
+        refresh.update(listOf(prompt, assistant(2, "Starting"), call), transcriptRevision = 0)
+        assertEquals(1L, refresh.criticalRevision)
+        val output = assistant(2, "More output")
+        refresh.update(listOf(prompt, output, call), transcriptRevision = 0)
+        assertEquals(1L, refresh.criticalRevision)
+        refresh.update(listOf(prompt, output, call, question), transcriptRevision = 0)
+        assertEquals(2L, refresh.criticalRevision)
+        refresh.update(listOf(prompt, output, failure("Failed to run"), question), transcriptRevision = 0)
+        assertEquals(3L, refresh.criticalRevision)
+        val updated = listOf(prompt, output, failure("Permission denied"), question)
+        refresh.update(updated, transcriptRevision = 0)
+        assertEquals(4L, refresh.criticalRevision)
+        val interrupted = TimelineItem.Status("stop:5", StatusTone.MUTED, "Stopped", projected(5, "run_interrupted"))
+        refresh.update(updated + interrupted, transcriptRevision = 0)
+        assertEquals(5L, refresh.criticalRevision)
+    }
+
+    @Test
+    fun `late delivery diagnostics and background failures are critical in a retained window`() {
+        val refresh = TranscriptRefresh()
+        val native = NativeRunDetails(
+            input = NativeRunInput("Build", emptyList(), emptyList()), config = NativeRunConfig(mode = "default"),
+            fingerprint = "build", delivery = NativeDeliveryState.FAILED, attempt = 1, configRevision = 0,
+        )
+        val run = Run(
+            id = "turn-1", sessionId = "session-1", commandId = "build", prompt = "Build",
+            state = RunState.FAILED, native = native, createdAt = at, updatedAt = at,
+        )
+        val prompt = user(1, "Build").copy(run = run)
+        refresh.update(listOf(prompt), transcriptRevision = 0)
+        val failedRun = run.copy(error = "Command failed")
+        refresh.update(listOf(prompt.copy(run = failedRun)), transcriptRevision = 0)
+        assertEquals(2L, refresh.criticalRevision)
+        val diagnostic = prompt.copy(run = failedRun.copy(native = native.copy(diagnostic = NativeRunDiagnostic("Check the command", at))))
+        refresh.update(listOf(diagnostic), transcriptRevision = 0)
+        assertEquals(3L, refresh.criticalRevision)
+
+        val failed = TimelineItem.Activity("activity:2", NativeActivity("build", status = NativeActivityStatus.FAILED), projected(2, "activity"))
+        refresh.update(listOf(diagnostic, failed), transcriptRevision = 0)
+        assertEquals(4L, refresh.criticalRevision)
+        val cancelled = TimelineItem.TaskNotification(
+            key = "notification:3", taskKind = "shell", status = TaskNotificationStatus.CANCELLED,
+            title = "Build", event = projected(3, "task_notification"),
+        )
+        val items = listOf(diagnostic, failed, cancelled)
+        refresh.update(items, transcriptRevision = 0)
+        assertEquals(5L, refresh.criticalRevision)
+        refresh.update(items, transcriptRevision = 0, stopping = setOf("other"))
+        assertEquals(6L, refresh.criticalRevision)
+    }
+
+    @Test
+    fun `requested history prepends and return to latest advance the request version`() {
+        val refresh = TranscriptRefresh()
+        val latest = listOf(user(3, "Latest prompt"), assistant(4, "Reply"))
+        refresh.update(latest, transcriptRevision = 0)
+        val critical = refresh.criticalRevision
+        val oldFailure = TimelineItem.Status("error:2", StatusTone.DANGER, "Failed", projected(2, "run_failed"))
+        val history = listOf(user(1, "Earlier prompt"), oldFailure) + latest
+        refresh.update(history, transcriptRevision = 1, hasNewerHistory = true)
+        assertEquals(1L, refresh.requestedRevision)
+        assertEquals(critical, refresh.criticalRevision)
+
+        refresh.update(history + assistant(5, "Still streaming"), transcriptRevision = 1, hasNewerHistory = true)
+        assertEquals(1L, refresh.requestedRevision)
+        assertEquals(critical, refresh.criticalRevision)
+        refresh.update(latest, transcriptRevision = 1, hasNewerHistory = false)
+        assertEquals(2L, refresh.requestedRevision)
+        assertEquals(critical, refresh.criticalRevision)
     }
 
     @Test

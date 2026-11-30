@@ -57,7 +57,7 @@ struct ConversationTool: View {
         }
         return HStack(spacing: 8) {
             if tool.opensSubagent {
-                NavigationLink { ConversationSubagentPage(workbench: workbench, projectID: projectID, toolCallID: tool.id, title: tool.title, parentItems: parentItems) } label: {
+                NavigationLink { ConversationSubagentPage(workbench: workbench, sessionID: item.event.sessionId, projectID: projectID, toolCallID: tool.id, title: tool.title, parentItems: parentItems) } label: {
                     ConversationToolHeader(tool: tool, activityStats: stats)
                 }.accessibilityIdentifier("tool.\(tool.id)")
             } else {
@@ -433,6 +433,7 @@ private struct ConversationToolDiff: View {
 /// paging, selection — over the child's events, opening on the prompt it was given.
 struct ConversationSubagentPage: View {
     let workbench: Workbench
+    let sessionID: String
     let projectID: String
     let toolCallID: String
     let title: String
@@ -440,9 +441,9 @@ struct ConversationSubagentPage: View {
     let parentItems: [any TimelineItem]?
     /// The child's projection, info and grouping, computed off the main thread by the shared presenter.
     @State private var page: SubagentPresentation?
+    @State private var refresh = ScrollRefreshGate()
     @State private var processExpansion: [String: Bool] = [:]
-    @State private var nearTop = false
-    @State private var nearTopFirstKey: String?
+    @State private var historyPrefetch = TranscriptHistoryPrefetch()
     @State private var followsTail = false
     @State private var disclosureState = ConversationDisclosureState()
     @State private var selection: ConversationSelection?
@@ -451,14 +452,19 @@ struct ConversationSubagentPage: View {
     @Environment(\.palette) private var palette
     @Environment(\.conversationReturnToMain) private var returnToMain
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     private var current: SubagentPresentation? { page?.toolCallId == toolCallID ? page : nil }
     private var transcript: SubagentTranscript? { current?.transcript ?? workbench.subagents.first { $0.toolCallId == toolCallID }?.transcript }
     private var running: Bool { transcript?.running?.boolValue == true }
     private var backend: NativeBackendId { workbench.selected?.backendId ?? .cursor }
     private var items: [any TimelineItem] { current?.items ?? [] }
-    private var wantsOlder: Bool { nearTop && nearTopFirstKey == current?.grouping.rows.first?.key && current?.hasBefore == true && workbench.loadingSubagent == nil && workbench.subagentError == nil }
+    private var olderPageKey: String? {
+        historyPrefetch.next(firstKey: current?.grouping.rows.first?.key, canLoad: current?.hasBefore == true
+            && workbench.loadingSubagent == nil && workbench.subagentError == nil)
+    }
     private var subtitle: String {
-        [current?.info?.type, current?.info?.model, running ? String(localized: "运行中", bundle: .riffet) : String(localized: "已结束", bundle: .riffet)].compactMap { $0 }.joined(separator: " · ")
+        if let error = current?.error { return AppModel.connectionMessage(error) }
+        return [current?.info?.type, current?.info?.model, running ? String(localized: "运行中", bundle: .riffet) : String(localized: "已结束", bundle: .riffet)].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -467,10 +473,15 @@ struct ConversationSubagentPage: View {
                 ConversationTranscriptList(
                     rows: rows, request: nil, followsTail: followsTail, accessibilityValue: subtitle, currentApprovalID: nil,
                     topKey: current?.grouping.rows.first?.key,
-                    onPosition: { _, _, _, top, topKey in nearTop = top; nearTopFirstKey = topKey },
+                    onPosition: { _, _, _, topKey in
+                        if historyPrefetch.settledFirstKey != topKey { historyPrefetch.settledFirstKey = topKey }
+                    },
                     onBeginDragging: { followsTail = false },
                     onEndDragging: { followsTail = $0 },
-                    onReady: {}
+                    onReady: {},
+                    onScrollInteraction: { refresh.setScrolling($0) },
+                    criticalRefreshRevision: current.map { "\($0.criticalRefreshRevision)|\($0.error ?? "")|\(workbench.subagentError ?? "")" },
+                    requestedRefreshRevision: current?.requestedRefreshRevision
                 )
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
@@ -483,7 +494,7 @@ struct ConversationSubagentPage: View {
         .background(palette.bg)
         .navigationTitle(current?.info?.title ?? title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if workbench.interaction != nil {
+            if workbench.waitingSessionID == sessionID {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("待确认", systemImage: "exclamationmark.circle", action: returnToMain ?? { dismiss() })
                         .accessibilityLabel("主会话有待处理的确认")
@@ -492,19 +503,33 @@ struct ConversationSubagentPage: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(current?.info?.title ?? title).riffetFont(.label, weight: .semibold).lineLimit(1)
-                    Text(subtitle).riffetFont(.caption).foregroundStyle(running ? palette.accent : palette.fg3).lineLimit(1)
+                    Text(subtitle).riffetFont(.caption).foregroundStyle(current?.error != nil ? palette.danger : running ? palette.accent : palette.fg3).lineLimit(1)
                 }
             }
         }
-        .onChange(of: wantsOlder) { _, wants in if wants { workbench.store.loadOlderSubagent(toolCallId: toolCallID) } }
+        .onChange(of: olderPageKey) { _, key in
+            guard let key else { return }
+            historyPrefetch.didRequest(key)
+            workbench.store.loadOlderSubagent(toolCallId: toolCallID)
+        }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { refresh.finish() } }
+        .onDisappear { refresh.cancel() }
         .sheet(item: $selection) { ConversationSelectionSheet(selection: $0) }
         .task(id: toolCallID) {
-            guard let presenter = workbench.host.presenter else { return }
+            guard workbench.selected?.id == sessionID, let presenter = workbench.host.presenter else { return }
             for await next in presenter.subagent(toolCallId: toolCallID, parent: parentItems) {
                 if Task.isCancelled { return }
-                page = next
+                publish(next)
             }
         }
+    }
+
+    private func publish(_ next: SubagentPresentation) {
+        let previous = current
+        let immediate = previous?.loaded != next.loaded || previous?.error != next.error || previous?.running != next.running
+            || previous?.criticalRefreshRevision != next.criticalRefreshRevision
+        let target = $page
+        refresh.submit(immediate: immediate, requestedRevision: next.requestedRefreshRevision) { target.wrappedValue = next }
     }
 
     private var rows: [ConversationTranscriptList.Row] {
