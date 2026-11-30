@@ -11,15 +11,13 @@ describe('riffet.avatars', () => {
   });
 
   it('draws the same SVG for the same request, whatever has been drawn in between', () => {
-    for (const id of ['riffet.avatars/notionists', 'riffet.avatars/seal']) {
-      const first = provided[id]!.generate({ ...request, name: '何' });
-      provided[id]!.generate({ ...request, seed: 'other', name: '李' });
-      expect(provided[id]!.generate({ ...request, name: '何' })).toBe(first);
-    }
+    const id = 'riffet.avatars/seal';
+    const first = provided[id]!.generate({ ...request, name: '何' });
+    provided[id]!.generate({ ...request, seed: 'other', name: '李' });
+    expect(provided[id]!.generate({ ...request, name: '何' })).toBe(first);
   });
 
-  it('paints a DiceBear style on the paper and draws the seal from the first character of the name only', () => {
-    expect(provided['riffet.avatars/lorelei']!.generate(request)).toContain('efebe3');
+  it('draws the seal from the first character of the name only and requires a name', () => {
     const seal = provided['riffet.avatars/seal']!.generate({ ...request, name: '<何&>' });
     expect(seal).toContain('&lt;');
     expect(seal).not.toContain('何');

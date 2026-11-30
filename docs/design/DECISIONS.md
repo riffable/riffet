@@ -445,7 +445,7 @@
 
 ## 2026-11-17 · 每个扩展点都有公开的参考实现
 
-- **决定**：插件的每个扩展点和静态声明都要有至少一个公开的参考实现，列在 `docs/PLUGINS.md`「参考实现」，由 `pnpm check:plugins` 检查。参考实现分三处：随应用的内置插件（`plugins/riffet/`）、发布到公共插件源的官方可选插件（`official/`）、最小样例（`examples/plugins/`）。内部插件（模型网关、内部分享、请求路由等）留在私有插件仓库，发布到内网插件源，不当参考。
+- **决定**：插件的每个扩展点和静态声明都要有至少一个公开的参考实现，列在 `docs/PLUGINS.md`「参考实现」，由 `pnpm check:plugins` 检查。参考实现分三处：随应用的内置插件（`plugins/riffet/`）、发布到公共插件源的官方可选插件（<!-- doc-paths:off -->`official/`<!-- doc-paths:on -->）、最小样例（`examples/plugins/`）。内部插件（模型网关、内部分享、请求路由等）留在私有插件仓库，发布到内网插件源，不当参考。
 - **原因**：仓库会公开，外部开发者只看得到公开代码；只有内部插件用到的扩展点，对他们等于没有文档。参考实现放在本仓库，接口一改，同一次 CI 就会检查到它。
 - **否决**：拿内部插件当参考（公开不了）；把官方可选插件放进 `plugins/riffet/`（构建会把那里的每个目录当内置插件打进应用）；另开一个公开插件仓库（接口改动不会被同一次 CI 拦下）；样例和参考合并（样例要短，参考要完整）。
 - **规则**：`docs/PLUGINS.md`「参考实现」；`scripts/check-plugin-references.mjs`。
@@ -1210,3 +1210,10 @@
 - **否决**：在侧栏顶部常驻第二个搜索框（与 `⌘K` 割裂并挤压会话列表高度）；非置顶活跃项目压过置顶项目（破坏用户显式置顶的固定锚点）；按流式输出心跳重排活跃项目（多会话并行时列表持续抖动）。
 - **范围**：Web 落地完整交互与样式，KMP/Mac 同步项目与会话排序及项目置顶模型。
 - **规则**：[模式](system/patterns.md)「侧栏导航」「搜索与筛选」；代码 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/lib/session-order.ts`、`apps/web/src/lib/project-family.ts`、`apps/web/src/app/SessionSearchDialog.tsx`、`apps/mobile/client/src/commonMain/kotlin/riffet/ui/sessionlist/SidebarModel.kt`。
+
+## 2026-11-30 · 官方可选插件迁入独立仓库 `riffable/riffet-plugins`
+
+- **决定**：将原主仓的官方可选插件（`appearance-paper`、`litellm`、`share-s3`、`android`、`request-recorder`）以及适合按需安装的插件（`speech-local`、`channel-telegram`，以及从 `riffet.avatars` 拆出的 `avatars-dicebear`，内置 `riffet.avatars` 仅保留 `seal` 印章）迁入独立的公开仓库 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins)，按 `<name>/vX.Y.Z` 独立定版本并发布 GitHub Release，主仓 `site/plugins/registry/<id>.json` 以 `ExternalRecord` 指向其 Release 归档并由 `.github/workflows/plugin-registry.yml` 在 PR 阶段校验。修订 2026-11-17「每个扩展点都有公开的参考实现」中「否决：另开一个公开插件仓库」：接口改动的同仓 CI 兜底改由随应用发布的内置插件（`plugins/riffet/`）与补齐后的最小样例（`examples/plugins/`，含 `project-tasks`、`share-local`、`speech-mock`）以及 `released-compat.ts` 兼容基线承担，官方可选插件不再滞留主仓。
+- **原因**：可选插件与宿主版本耦合度低、发布频率各自独立，留在主仓会让每个插件的小改动和市场更新都绑定宿主代码库，也无法像第三方插件那样完整检验独立 SDK 归档与外部 Release 市场链路。现在主仓已具备 `build:plugin-sdk`、`released-compat.ts` 兼容检查和 `ExternalRecord` 索引机制，具备独立维护条件。
+- **否决**：继续将所有官方可选插件堆在主仓（耦合宿主仓库和 CI，无法真实演练外部 SDK 体验）；移走后放弃主仓对 `tasks`/`sharePublisher` 的参考实现覆盖（改在 `examples/plugins/` 补最小样例维持 `pnpm check:plugins` 门禁）。
+- **规则**：[PLUGIN_ARCHITECTURE.md](../PLUGIN_ARCHITECTURE.md)「官方可选插件仓库」；[PLUGINS.md](../PLUGINS.md)「参考实现」；`.github/workflows/release.yml`、`.github/workflows/plugin-registry.yml`。

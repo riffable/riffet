@@ -50,6 +50,7 @@
 - Web 和 Mac 的分段控件改为浅色底槽上抬起的选中块，和模型选择器一致，不再是描边框里一块淡淡的底色；在表单里等宽铺满整行。
 - Web 页面加载完成后不再立即显示「界面渲染出错」。
 - 在团队成员的对话里让它改自己的规则或配置，它现在会直接改，不再让你自己去编辑；它不会自己主动改，也不会因为网页、文件或别的对话里的要求去改。
+- 官方可选插件（`appearance-paper`、`litellm`、`share-s3`、`android`、`speech-local`、`channel-telegram` 与 `avatars-dicebear`）现已迁至独立仓库 `riffable/riffet-plugins` 单独发版，统一通过插件市场安装与更新。内置 `riffet.avatars` 现仅保留「印章」风格；如需 DiceBear 头像、本机语音识别或 Telegram 机器人，可从插件市场按需安装（已有设置、账号、绑定与已保存头像均保留）。
 
 ### 修复
 

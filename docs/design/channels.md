@@ -4,14 +4,14 @@
 
 在飞书里和 Riffet 的会话对话：私聊或群里发消息，服务按聊天选定的项目新建或继续会话，把思考、工具和回答实时写回一张卡片，审批和提问也能在飞书里直接回答。飞书就是又一个客户端，和 Web、Mac、手机看到的是同一批会话、同一个交互。
 
-通道层放在服务端核心，与具体 IM 无关；具体 IM 是插件实现的 `imChannels` 扩展点，飞书和 Telegram 是首批内置实现（`riffet.channel-feishu`、`riffet.channel-telegram`），后续 Slack、Discord 等只新增插件。卡片、流式与过程消息的做法沿用已在生产环境验证过的飞书机器人实践；但不把平台调用写进会话主流程，平台细节都留在适配器里。
+通道层放在服务端核心，与具体 IM 无关；具体 IM 是插件实现的 `imChannels` 扩展点，飞书（`riffet.channel-feishu`）随应用内置，Telegram（`riffet.channel-telegram`，维护在 [riffet-plugins / channel-telegram](https://github.com/riffable/riffet-plugins/tree/main/plugins/channel-telegram)）作为官方可选插件经市场安装，后续 Slack、Discord 等同样只新增插件。卡片、流式与过程消息的做法沿用已在生产环境验证过的飞书机器人实践；但不把平台调用写进会话主流程，平台细节都留在适配器里。
 
 ## 已定决策
 
 | 问题 | 决定 |
 | --- | --- |
 | 部署 | Riffet 可能在任意服务器上；只要求服务能主动连出飞书，不要求公网入口 |
-| 代码位置 | 通道层在服务端核心 `apps/server/src/channels/`；具体 IM 是插件扩展点 `imChannels`，飞书与 Telegram 为内置插件 `riffet.channel-feishu`、`riffet.channel-telegram`（2026-11-18 修改，原为「不做插件扩展点」） |
+| 代码位置 | 通道层在服务端核心 `apps/server/src/channels/`；具体 IM 是插件扩展点 `imChannels`，飞书为内置插件 `riffet.channel-feishu`，Telegram 为官方可选插件 `riffet.channel-telegram`（2026-11-18 修改，原为「不做插件扩展点」） |
 | 聊天范围 | 私聊、群聊、话题群都支持 |
 | 谁能使用 | 只有绑定过的飞书账号；群里其他人的消息忽略。按群授权全部成员以后再做 |
 | 会话粒度 | 默认一个话题一个会话，群里新的 @ 消息开新会话；可把某个群设为整群共用一个会话 |
@@ -25,7 +25,7 @@
 ## 架构
 
 ```
-ImChannelProvider（插件 plugins/riffet/channel-feishu、plugins/riffet/channel-telegram 等）
+ImChannelProvider（内置 plugins/riffet/channel-feishu、可选 riffet.channel-telegram 等）
    │ 入站消息 · 卡片回调                 ▲ 渲染 TurnView · 交互卡 · 通知
    ▼                                     │
 ChannelService（channels/，与 IM 无关）
@@ -55,7 +55,6 @@ apps/server/src/channels/
   routes.ts       /api/channels/*（设置页用）
 
 plugins/riffet/channel-feishu/   飞书内置插件（插件化之后；之前在 apps/server/src/channels/feishu/）
-plugins/riffet/channel-telegram/ Telegram 内置插件
   index.ts        清单：contributes.imChannels
   activate.ts     返回 Contributions.imChannels
   provider.ts     ImChannelProvider 实现

@@ -1,1 +1,14 @@
-{ "path": "official/appearance-paper" }
+{
+  "id": "riffet.appearance-paper",
+  "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper",
+  "readme": "https://raw.githubusercontent.com/riffable/riffet-plugins/appearance-paper/v1.0.2/plugins/appearance-paper/README.md",
+  "license": "Apache-2.0",
+  "versions": [
+    {
+      "version": "1.0.2",
+      "date": "2026-11-30",
+      "archive": "https://github.com/riffable/riffet-plugins/releases/download/appearance-paper/v1.0.2/riffet.appearance-paper-1.0.2.tgz",
+      "integrity": "sha256-e9849356a85bd7df24e8bd277c59f0d419145eefa850983172fbb10fc16a1ec7"
+    }
+  ]
+}

@@ -73,6 +73,7 @@ TypeScript `packages/contracts/src/owner.ts`，Kotlin `apps/mobile/contracts/...
   - `POST /api/owner/avatar/generate {style, seed, ink?, paper?}` → `OwnerInfo`
 - **配色**：客户端传当前主题的墨色（正文色）和纸色（背景色），生成的图与生成时的主题一致，之后不跟着主题变。
 - **内置插件** `riffet.avatars`（头像风格）：
-  - [DiceBear](https://github.com/dicebear/dicebear)（MIT）的 CC0 风格：Notionists、Lorelei、Open Peeps、Line Face、Shadows、Cutouts、Sprouts、Critters、Planets、Landscape、Patchwork。
   - 自绘的「印章」：取昵称首字，种子决定朱文或白文、方印或圆印、轻微倾斜和磨损。字体用系统宋体或衬线字体；服务器没有中文字体时会缺字。
+- **官方可选插件** `riffet.avatars-dicebear`（见 [riffet-plugins / avatars-dicebear](https://github.com/riffable/riffet-plugins/tree/main/plugins/avatars-dicebear)，从插件市场安装）：
+  - [DiceBear](https://github.com/dicebear/dicebear)（MIT）的 CC0 风格：Notionists、Lorelei、Open Peeps、Line Face、Shadows、Cutouts、Sprouts、Critters、Planets、Landscape、Patchwork。
 - **界面**：「更换头像」旁边加一个骰子按钮，打开风格网格，每格是当前种子的预览；「换一批」重新随机种子；点一格即设为头像。

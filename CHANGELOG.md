@@ -50,6 +50,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Segmented controls on Web and Mac now show the chosen option as a raised thumb on a light track, as the model picker already did, instead of a faint tint inside an outlined frame; in forms they span the row in equal segments.
 - The web page no longer fails with "render failed" right after it finishes loading.
 - When you ask a team member in its conversation to change its own rules or settings, it now makes the change itself instead of sending you to edit them. It still never changes them on its own or because a web page, file, or another conversation says so.
+- Official optional plugins (`appearance-paper`, `litellm`, `share-s3`, `android`, `speech-local`, `channel-telegram`, and `avatars-dicebear`) are now maintained and released independently in `riffable/riffet-plugins` and installed through the plugin marketplace. Built-in `riffet.avatars` now ships with the Seal style only; install `riffet.avatars-dicebear`, `riffet.speech-local`, or `riffet.channel-telegram` from the marketplace if you use them (existing settings, accounts, bindings, and saved avatars are kept).
 
 ### Fixes
 

@@ -6,7 +6,6 @@
 //   dependencies, and files of its own package directory (`plugins/<vendor>/<name>/`), not those of another
 //   package of the same vendor; a directory that exports several plugins (`acme/model-sources`) is one
 //   package, so a build can leave a package out;
-// - an installable package under `official/<name>/` follows the same rule for its own directory (the public reference plugins, published on the plugin source, not shipped inside the app);
 // - a client file (`plugins/<vendor>/<name>/web/**`) imports only `@riffet/plugin-web`,
 //   `@contracts`, npm dependencies and files of its own package, and nothing of Node or the server;
 // - the web core reaches the client entries (`plugins/web.ts`) only through
@@ -36,7 +35,7 @@ const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const packages = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.devDependencies ?? {})]);
 const builtins = new Set(builtinModules);
 
-const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'apps', 'packages', 'plugins', 'official'], { cwd: root, encoding: 'utf8' })
+const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'apps', 'packages', 'plugins'], { cwd: root, encoding: 'utf8' })
   .split('\n').filter(file => /\.(?:[cm]?[jt]s|tsx)$/.test(file) && !file.startsWith('apps/mobile/') && !/(?:^|\/)(?:node_modules|dist|build)\//.test(file));
 
 const posix = path => path.split(sep).join('/');
@@ -61,10 +60,10 @@ for (const file of files) {
       } else if (specifier !== '@riffet/plugin-web' && specifier !== '@contracts' && specifier !== '@riffet/contracts' && !declared(specifier)) {
         fail('client code may import only @riffet/plugin-web, @contracts and package.json dependencies');
       }
-    } else if (file.startsWith('plugins/') || file.startsWith('official/')) {
+    } else if (file.startsWith('plugins/')) {
       if (relativeTarget !== undefined) {
         // `plugins/index.ts` and `web.ts` list the packages; every other file belongs to the one directory `plugins/<vendor>/<name>/`.
-        const own = file.startsWith('official/') ? `${file.split('/').slice(0, 2).join('/')}/` : file.split('/').length > 2 ? `${file.split('/').slice(0, 3).join('/')}/` : 'plugins/';
+        const own = file.split('/').length > 2 ? `${file.split('/').slice(0, 3).join('/')}/` : 'plugins/';
         if (!relativeTarget.startsWith(own)) fail(`may only import files under ${own}`);
       } else if (specifier !== '@riffet/plugin-api' && !specifier.startsWith('@riffet/plugin-api/') && specifier !== '@contracts' && specifier !== '@riffet/contracts' && !specifier.startsWith('node:') && !builtins.has(specifier) && !declared(specifier)) {
         fail('may import only @riffet/plugin-api, @contracts, Node built-ins and package.json dependencies');
@@ -83,7 +82,7 @@ const DOCTOR_FILE = 'apps/server/src/doctor.ts';
 const BACKEND_TYPES_FILE = 'apps/server/src/backends/types.ts';
 const PLUGIN_AGENT_FILE = 'packages/plugin-api/src/agent.ts';
 const CATALOG_FILE = 'apps/server/src/backends/catalog.ts';
-const PLUGIN_ENTRY = /^(?:plugins\/riffet|official)\/[^/]+\/index\.ts$/;
+const PLUGIN_ENTRY = /^plugins\/riffet\/[^/]+\/index\.ts$/;
 
 // Traits used only by core built-in drivers and intentionally not exposed on the plugin AgentTraits API yet.
 const CORE_ONLY_TRAITS = new Set(['extensionToggles']);
@@ -175,19 +174,6 @@ function collectPluginAgentBackendIds() {
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
-
-    // Official plugins may declare their manifest in a sibling `riffet-plugin.json`.
-    if (file.startsWith('official/')) {
-      const jsonPath = resolve(root, dirname(file), 'riffet-plugin.json');
-      if (existsSync(jsonPath)) {
-        try {
-          const manifestJson = JSON.parse(readFileSync(jsonPath, 'utf8'));
-          for (const entry of manifestJson?.contributes?.agentBackends ?? []) {
-            if (typeof entry?.id === 'string' && entry.id) ids.add(entry.id);
-          }
-        } catch { /* ignore malformed non-manifest json */ }
-      }
-    }
   }
   return ids;
 }
@@ -242,7 +228,7 @@ function extractExportedInterfaceProperties(relPath, interfaceName) {
 function checkDoctorCoreBackends() {
   const pluginBackendIds = collectPluginAgentBackendIds();
   if (!pluginBackendIds.size) {
-    problems.push('scripts/check-plugin-boundaries.mjs: failed to discover any plugin-contributed agentBackends in plugins/riffet/*/index.ts or official/*/index.ts');
+    problems.push('scripts/check-plugin-boundaries.mjs: failed to discover any plugin-contributed agentBackends in plugins/riffet/*/index.ts');
   }
   const doctorBackendKeys = extractDoctorBackendKeys();
   if (!doctorBackendKeys) {

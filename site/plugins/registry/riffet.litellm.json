@@ -1,1 +1,14 @@
-{ "path": "official/litellm" }
+{
+  "id": "riffet.litellm",
+  "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm",
+  "readme": "https://raw.githubusercontent.com/riffable/riffet-plugins/litellm/v1.0.1/plugins/litellm/README.md",
+  "license": "Apache-2.0",
+  "versions": [
+    {
+      "version": "1.0.1",
+      "date": "2026-11-30",
+      "archive": "https://github.com/riffable/riffet-plugins/releases/download/litellm/v1.0.1/riffet.litellm-1.0.1.tgz",
+      "integrity": "sha256-db86fbe754e17d28410e9adc72d9e73b8e4a4efdfc5d6feea840a51217824c95"
+    }
+  ]
+}

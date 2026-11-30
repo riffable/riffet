@@ -1,0 +1,14 @@
+{
+  "id": "riffet.channel-telegram",
+  "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/channel-telegram",
+  "readme": "https://raw.githubusercontent.com/riffable/riffet-plugins/channel-telegram/v1.0.1/plugins/channel-telegram/README.md",
+  "license": "Apache-2.0",
+  "versions": [
+    {
+      "version": "1.0.1",
+      "date": "2026-11-30",
+      "archive": "https://github.com/riffable/riffet-plugins/releases/download/channel-telegram/v1.0.1/riffet.channel-telegram-1.0.1.tgz",
+      "integrity": "sha256-663be3fb32b16fe3039f4f26c86d3eaf5e004aee946ba6c7f9cbabe16e5ede43"
+    }
+  ]
+}

@@ -31,13 +31,13 @@ packages/plugin-api/src/index.ts   插件可用的全部接口（@riffet/plugin-
 packages/contracts/src/plugins.ts       静态声明（视图、命令）、声明 ID 规则
 plugins/index.ts                   内置插件清单，按优先级排列
 plugins/riffet/<name>/             随应用构建的插件（cursor、antigravity、canvas、browser、avatars、translate）
-official/<name>/                   官方的可选插件，不随应用构建，发布到公共插件源（android、appearance-paper）
-examples/plugins/<name>/           最小样例，发布到公共插件源
-<外部插件仓库>/<name>/           独立分发的插件，每个目录一个 manifest
+examples/plugins/<name>/           最小样例与参考实现，部分发布到公共插件源
+riffable/riffet-plugins/plugins/   官方可选插件独立仓库，各自定版本发 Release 并上架到公共插件源
+<外部插件仓库>/<name>/           其他独立分发的插件，每个目录一个 manifest
 apps/server/src/plugins/           注册与生命周期、声明校验、本地开发包、存储与路由
 ```
 
-服务端插件只能导入 `@riffet/plugin-api`（含子路径）、`@contracts`、Node 内置模块、package.json 中的依赖，以及本包目录（`plugins/<vendor>/<name>/`、`official/<name>/`）下的文件，不含同一 `<vendor>` 下其他包的文件；外部模型源作为独立包构建。客户端入口（`plugins/<vendor>/<name>/web/**`）只能导入 `@riffet/plugin-web`、`@contracts`、package.json 中的依赖和本包内的文件。核心只有 `apps/server/src/plugins/registry.ts` 导入 `plugins/index.ts`，Web 一侧只有 `apps/web/src/plugins/registry.ts` 导入 `plugins/web.ts`，所以替换这一处即可得到不含插件的构建。`pnpm check:plugins`（CI 同样执行）检查这些边界。
+服务端插件只能导入 `@riffet/plugin-api`（含子路径）、`@contracts`、Node 内置模块、package.json 中的依赖，以及本包目录（`plugins/<vendor>/<name>/`）下的文件，不含同一 `<vendor>` 下其他包的文件；外部模型源作为独立包构建。客户端入口（`plugins/<vendor>/<name>/web/**`）只能导入 `@riffet/plugin-web`、`@contracts`、package.json 中的依赖和本包内的文件。核心只有 `apps/server/src/plugins/registry.ts` 导入 `plugins/index.ts`，Web 一侧只有 `apps/web/src/plugins/registry.ts` 导入 `plugins/web.ts`，所以替换这一处即可得到不含插件的构建。`pnpm check:plugins`（CI 同样执行）检查这些边界。
 
 ## 对外构建
 
@@ -449,9 +449,28 @@ Web 和 macOS 在工作台侧栏提供独立「插件」入口，命令面板也
 安装渠道是本地 TGZ/ZIP/TAR 上传、本机 CLI 目录安装和按 ID 从静态索引安装；索引可以有多个源（内置的公共源加用户添加的源），已装的包固定在它安装时的源，只从该源更新，换源要先卸载（见 [插件市场](PLUGINS.md#插件市场)）。更新由用户显式执行（`riffet plugin update` 或客户端的更新入口），没有后台自动更新，也不做作者签名认证；`riffet plugin index build` 可以为任意静态主机生成索引。完整性哈希用于发现内容变化，不代表作者身份认证。
 
 
+## 官方可选插件仓库
+
+公开的官方可选插件集中维护在 GitHub 仓库 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins)。每个插件单独定版本、发 Release。新增插件的作者只在插件仓提交功能 PR，用户仍从现有 Riffet 市场安装和更新。
+
+| 维护位置 | 内容 |
+| --- | --- |
+| `riffable/riffet` | 插件宿主、服务端和 Web SDK、`riffet plugin` 命令、随应用发布的内置插件、验证扩展接口的最小示例，以及现有市场页面和索引 |
+| `riffable/riffet-plugins` | 每个官方可选插件的源码、manifest、资源、说明和测试，以及共用的检查与发布工作流 |
+| 作者或组织自己的仓库 | 第三方作者可向公共市场提交发布记录。内部专用插件使用组织自己的仓库和插件源 |
+
+### 新增一个插件
+
+1. 在插件仓建 `plugins/<name>/`，从相近的插件复制最小文件集。在 `riffet-plugin.json` 声明唯一 ID、版本、宿主接口要求和能力。纯资源插件只需 manifest、资源、说明和许可。代码插件再加入口和依赖。
+2. 本地用 `riffet plugin dev plugins/<name>` 调试。PR 的 CI 按变更目录发现插件，检查 ID 冲突，执行适用的类型检查和已有测试，用 `riffet plugin pack` 打包，并在独立状态目录安装归档。共享 SDK 或构建依赖变动时，检查所有受影响的插件。
+3. 合并后，维护者为单个插件打标签，例如 `appearance-paper/v1.0.2`。共用的发布工作流从标签定位目录，核对版本与 manifest 一致，再将归档上传到该标签的 GitHub Release。重试时核对已发布版本的完整性摘要，内容有变动就升版本。
+4. 发布工作流生成主仓的市场 PR，更新 `site/plugins/registry/<id>.json`，写入版本、日期、Release 归档地址和 `pack` 输出的完整性摘要。主仓 PR 工作流（`plugin-registry.yml`）验证归档后合并，由现有 Pages 工作流更新市场。
+
+代码插件面向当前发布版 Riffet 开发和验证。主仓用 `pnpm build:plugin-sdk` 生成 SDK 归档并随宿主 Release 发布，插件仓按需引入，并在共享锁文件中固定依赖。插件需要新的宿主能力时，先在主仓补通用接口，发布对应的 SDK 和宿主版本。
+
 ## 独立分发与后续改进（2026-11-09）
 
-除 Cursor、Canvas 外的插件源码位于独立的外部插件仓库；每个插件独立声明、构建、打包和安装。默认隔离安装维持原边界，本机 `--trusted` 安装通过版本记录显式获得同进程执行权限，承接命令凭据、分享发布器、运行时钩子及构建命令。完整行为以 [插件开发指南](PLUGINS.md) 的信任级别与格式表为准；本文此前“已安装包不支持”的描述均指默认隔离安装。
+已迁出的外部插件各自声明、构建、打包和安装。当前随应用发布的插件见[内置清单](../plugins/index.ts)，官方可选插件维护在 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins)。默认隔离安装维持原边界，本机 `--trusted` 安装通过版本记录显式获得同进程执行权限，承接命令凭据、分享发布器、运行时钩子及构建命令。完整行为以 [插件开发指南](PLUGINS.md) 的信任级别与格式表为准；本文此前“已安装包不支持”的描述均指默认隔离安装。
 
 同类产品的可参考设计与 Riffet 的下一步：
 

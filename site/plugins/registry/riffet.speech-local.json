@@ -1,0 +1,14 @@
+{
+  "id": "riffet.speech-local",
+  "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local",
+  "readme": "https://raw.githubusercontent.com/riffable/riffet-plugins/speech-local/v1.0.1/plugins/speech-local/README.md",
+  "license": "Apache-2.0",
+  "versions": [
+    {
+      "version": "1.0.1",
+      "date": "2026-11-30",
+      "archive": "https://github.com/riffable/riffet-plugins/releases/download/speech-local/v1.0.1/riffet.speech-local-1.0.1.tgz",
+      "integrity": "sha256-6208c8e23bad79ec544a58e6e4404b44ee7bc4c49f4c2888e3a481196cb877ad"
+    }
+  ]
+}

@@ -79,10 +79,17 @@ jobs:
         env:
           RIFFET_PUBLIC_BUILD: '1'
       - run: pnpm pack:npm
+      - name: Build distributable plugin SDK archives
+        run: pnpm build:plugin-sdk --out build/plugin-sdk
       - uses: actions/upload-artifact@v7
         with:
           name: npm
           path: build/npm/riffet-${{ needs.meta.outputs.version }}.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-sdk
+          path: build/plugin-sdk/*.tgz
           if-no-files-found: error
 
   android:
@@ -230,7 +237,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: assets
-          pattern: '{npm,android,macos}'
+          pattern: '{npm,plugin-sdk,android,macos}'
           merge-multiple: true
       - uses: actions/download-artifact@v8
         with:

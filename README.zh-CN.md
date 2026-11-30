@@ -218,8 +218,8 @@ riffet plugin install my-plugin.tgz
 | 侧边面板 | `browser` | `riffet.android`、`example.session-stats` |
 | 页面 | `code-studio` | `example.workbench-sample` |
 | 命令 | `translate` | — |
-| 外观 | `avatars` | `riffet.appearance-paper`、`example.tux-theme`、`example.graphite-theme`、`example.mono-icons` |
-| IM 通道、分享、语音 | `channel-feishu`、`channel-telegram`、`speech-local` | `riffet.share-s3` |
+| 外观 | `avatars` | `riffet.appearance-paper`、`riffet.avatars-dicebear`、`example.tux-theme`、`example.graphite-theme`、`example.mono-icons` |
+| IM 通道、分享、语音 | `channel-feishu` | `riffet.channel-telegram`、`riffet.share-s3`、`riffet.speech-local` |
 
 <p align="center">
   <picture>

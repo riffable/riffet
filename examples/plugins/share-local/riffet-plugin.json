@@ -1,0 +1,46 @@
+{
+  "id": "example.share-local",
+  "vendor": "Example",
+  "name": "Local share",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "defaultEnabled": false,
+  "title": {
+    "zh-Hans": "本地目录分享",
+    "en": "Local directory share"
+  },
+  "description": {
+    "zh-Hans": "把会话分享包复制到本机指定目录的最小 SharePublisher 示例。",
+    "en": "Minimal SharePublisher example that copies share packages to a local directory."
+  },
+  "activation": [
+    "startup"
+  ],
+  "hostApi": {
+    "server": "^1"
+  },
+  "requiresTrustedHost": true,
+  "settings": [
+    {
+      "key": "directory",
+      "label": "Output directory",
+      "kind": "text"
+    },
+    {
+      "key": "publicBaseUrl",
+      "label": "Public base URL",
+      "kind": "text"
+    }
+  ],
+  "entries": {
+    "server": "server/index.mjs"
+  },
+  "contributes": {
+    "sharePublisher": {
+      "title": {
+        "zh-Hans": "本地目录",
+        "en": "Local directory"
+      }
+    }
+  }
+}

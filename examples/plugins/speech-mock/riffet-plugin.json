@@ -1,0 +1,34 @@
+{
+  "id": "example.speech-mock",
+  "vendor": "Example",
+  "name": "Speech mock",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "defaultEnabled": false,
+  "title": {
+    "zh-Hans": "示例语音识别",
+    "en": "Example speech recognizer"
+  },
+  "description": {
+    "zh-Hans": "演示 speechRecognizer 扩展点最小协议形状的本地模拟识别器。",
+    "en": "Minimal mock SpeechRecognizer demonstrating the speechRecognizer extension point."
+  },
+  "activation": [
+    "startup"
+  ],
+  "hostApi": {
+    "server": "^1"
+  },
+  "requiresTrustedHost": true,
+  "entries": {
+    "server": "server/index.mjs"
+  },
+  "contributes": {
+    "speechRecognizer": {
+      "title": {
+        "zh-Hans": "示例语音识别",
+        "en": "Example speech recognizer"
+      }
+    }
+  }
+}

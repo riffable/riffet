@@ -85,6 +85,7 @@ git push origin main v0.8.0-beta.1  # 推送后触发 .github/workflows/release.
 | `Riffet-<版本>.dmg` | GitHub Release、Homebrew tap `riffable/homebrew-riffet` | Sparkle 2；cask 设了 `auto_updates true`，由 Sparkle 负责更新 |
 | `Riffet-<版本>.zip` 与 `Riffet-<版本>.appcast.json` | GitHub Release | 前者是 Sparkle 实际安装的包；后者记录前者的 EdDSA 签名、大小和最低系统版本 |
 | `Riffet-<版本>.apk` | GitHub Release（只能侧载，见 [MOBILE.md](MOBILE.md)） | 手动安装；按 `versionCode` 覆盖 |
+| `riffet-contracts-<版本>.tgz`、`riffet-plugin-api-<版本>.tgz`、`riffet-plugin-web-<版本>.tgz` | GitHub Release（`pnpm build:plugin-sdk`） | 外部插件仓库在 `package.json` 与锁文件中按 Release URL 固定版本 |
 | `SHA256SUMS` | GitHub Release | — |
 
 ### macOS 更新（appcast）
@@ -118,5 +119,5 @@ App 只接收 stable 记录。用户打开「设置 → 关于 → 接收测试�
 | Android 应用内更新 | 读取 GitHub Releases 的最新版本，下载后先校验签名证书再安装 | — |
 | 构建记录的分发方式 | `build-info.json` 记录 `distribution`（source、npm、app、appstore、apk），各端按它决定检查更新的方式 | — |
 | nightly | `main` 有新提交时按日构建，滚动更新 `nightly` prerelease 与 Sparkle `nightly` 渠道，构建号由 CI 注入 `yyMMdd90`–`99` | beta 运行一段时间后再评估 |
-| 插件 SDK | `@riffet/plugin-api`、`@riffet/plugin-web` 用独立的 `sdk-v*` tag 按 semver 发布到 npm；`contracts` 只在工作区内部使用 | — |
+| 插件 SDK（npm） | 当前随宿主 GitHub Release 分发 SDK 归档；后续 `@riffet/plugin-api`、`@riffet/plugin-web` 用独立的 `sdk-v*` tag 按 semver 发布到 npm | — |
 | 供应链 | release 工作流中的 actions 固定到 commit SHA，zizmor 扫描工作流，生成 CycloneDX SBOM | — |

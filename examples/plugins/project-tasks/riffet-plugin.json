@@ -1,0 +1,41 @@
+{
+  "id": "example.project-tasks",
+  "vendor": "Example",
+  "name": "Project tasks",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "defaultEnabled": true,
+  "title": {
+    "zh-Hans": "项目任务",
+    "en": "Project tasks"
+  },
+  "description": {
+    "zh-Hans": "识别项目中的 package.json 并把 scripts 暴露为可运行任务。",
+    "en": "Detects package.json in a project and exposes its scripts as runnable tasks."
+  },
+  "activation": [
+    "task"
+  ],
+  "hostApi": {
+    "server": "^1"
+  },
+  "capabilities": [
+    "projects.read",
+    "tasks.run"
+  ],
+  "entries": {
+    "server": "server/index.mjs"
+  },
+  "contributes": {
+    "tasks": [
+      {
+        "id": "example.project-tasks/npm",
+        "title": {
+          "zh-Hans": "npm 脚本",
+          "en": "npm scripts"
+        },
+        "projectType": "node"
+      }
+    ]
+  }
+}

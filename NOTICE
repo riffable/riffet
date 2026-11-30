@@ -20,13 +20,6 @@ upstream notice next to the code.
   observation format in DeviceScreen.kt, and the accessibility service configuration and
   screenshot handling in apps/mobile/androidApp (RiffetAccessibilityService.kt,
   res/xml/accessibility_service.xml), adapted.
-- DiceBear (https://github.com/dicebear/dicebear), MIT License: @dicebear/core, which draws
-  the generated avatars of plugins/riffet/avatars. The style definitions in @dicebear/styles
-  are CC0 1.0 and credited as their authors ask: Notionists by Zoish
-  (https://heyzoish.gumroad.com/l/notionists), Lorelei by Lisa Wischofsky
-  (https://www.figma.com/community/file/1198749693280469639), Open Peeps by Pablo Stanley
-  (https://www.openpeeps.com/), and Line Face, Shadows, Cutouts, Sprouts, Critters, Planets,
-  Landscape and Patchwork by DiceBear (https://www.dicebear.com).
 
 ## Copyleft components
 

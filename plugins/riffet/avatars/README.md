@@ -1,5 +1,5 @@
-The styles the personal info offers as generated avatars: a set of DiceBear styles, and Seal, drawn from your name.
+Built-in generated avatar style for personal info: Seal, drawn from your name.
 
-An avatar is saved as a picture once made. Turning the plugin off only removes the styles; an avatar already set stays.
+For additional DiceBear styles, install `riffet.avatars-dicebear` from the plugin marketplace.
 
-Each DiceBear style's author and license are shown with it.
+An avatar is saved as a picture once made. Turning the plugin off only removes the style; an avatar already set stays.

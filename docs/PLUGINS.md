@@ -33,12 +33,12 @@ riffet plugin unlink example.echo
 
 ### 参考实现
 
-每个扩展点和静态声明都有至少一个公开的参考实现，写新插件时从它开始读。内置插件在 `plugins/riffet/`，随应用提供；官方可选插件在 `official/`，和样例一样发布到公共插件源。`pnpm check:plugins` 检查这张表：`Contributions` 与 `PluginDeclarations` 的每个键、`COMMAND_MENUS` 的每个值都要有一行，引用的目录要存在并且确实用到了这一项；暂无参考的写明原因。
+每个扩展点和静态声明都有至少一个公开的参考实现，写新插件时从它开始读。内置插件在 `plugins/riffet/`，随应用提供；最小样例在 `examples/plugins/`；官方可选插件维护在独立的 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 仓库并发布到公共插件源。`pnpm check:plugins` 检查这张表：`Contributions` 与 `PluginDeclarations` 的每个键、`COMMAND_MENUS` 的每个值都要有一行，引用的目录要存在并且确实用到了这一项；暂无参考的写明原因。
 
 | 扩展点或静态声明 | 参考 | 先读 |
 | --- | --- | --- |
 | `agentBackends` | `plugins/riffet/cursor`、`plugins/riffet/antigravity`、`examples/plugins/echo` | `echo` 是最小形状；Cursor 是完整驱动 |
-| `modelSources` | `examples/plugins/gateway-models`、`official/litellm` | 样例的 `server/index.mjs`：异步 `prepare()` 配同步 `resolve()`；LiteLLM 是网关适配器（`role: 'adapter'`）和额度（`usage`） |
+| `modelSources` | `examples/plugins/gateway-models` | 样例的 `server/index.mjs`：异步 `prepare()` 配同步 `resolve()`；完整网关适配器（`role: 'adapter'`）和额度（`usage`）见 [riffet-plugins / litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) |
 | `views` | `plugins/riffet/canvas`、`plugins/riffet/trace`、`plugins/riffet/code-studio`、`plugins/riffet/browser`、`examples/plugins/session-stats`、`examples/plugins/declarative-tools`、`examples/plugins/workbench-sample` | 会话视图、侧栏、隔离视图、声明式渲染器、顶层 `main` 视图各一个 |
 | `queries` | `examples/plugins/workbench-sample` | 视图经消息桥 `plugin.query` 读服务端结构化数据，配合 `host.views.invalidate` 增量刷新 |
 | `assistantEvents` | 暂无（核心仓库没有发事件的插件；外部的理财插件是第一个使用者） | 清单声明主题，进程内的运行时调用 `host.assistant?.emit` |
@@ -48,16 +48,16 @@ riffet plugin unlink example.echo
 | `commands.menus: message` | `plugins/riffet/translate` | `translator.ts`：读 `context.message`，返回 `text` |
 | `commands.menus: selection` | `plugins/riffet/translate` | `translator.ts`：读 `context.selection`，返回 `text` |
 | `modelUses` | `plugins/riffet/translate` | `index.ts` 的声明与 `translator.ts` 里带 `use` 的调用 |
-| `tasks`、`taskProviders` | `official/android` | `gradle.ts`：识别项目、列出操作、构造命令、解析日志 |
-| `appearance` | `examples/plugins/graphite-theme`、`examples/plugins/tux-theme`、`examples/plugins/mono-icons`、`official/appearance-paper` | 只有资源的包 |
-| `avatarStyles` | `plugins/riffet/avatars` | `seal.ts` |
+| `tasks`、`taskProviders` | `examples/plugins/project-tasks` | 样例的 `server/index.mjs` 是最小任务提供方；完整实现见 [riffet-plugins / android](https://github.com/riffable/riffet-plugins/tree/main/plugins/android) |
+| `appearance` | `examples/plugins/graphite-theme`、`examples/plugins/tux-theme`、`examples/plugins/mono-icons` | 只有资源的包；官方纸墨主题见 [riffet-plugins / appearance-paper](https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper) |
+| `avatarStyles` | `plugins/riffet/avatars` | `seal.ts`；DiceBear 风格包见 [riffet-plugins / avatars-dicebear](https://github.com/riffable/riffet-plugins/tree/main/plugins/avatars-dicebear) |
 | `agentTools`、`channels`、`page` | `plugins/riffet/browser` | `activate.ts`、`page.ts` |
 | `actions` | `plugins/riffet/browser` | `run` 类操作；`device-flow` 暂无公开参考：没有不绑定某家服务的真实场景 |
 | `status`、`doctorChecks`、`services` | `plugins/riffet/cursor` | `index.ts`；`services` 只有提供方 |
-| `imChannels` | `plugins/riffet/channel-feishu`、`plugins/riffet/channel-telegram` | `index.ts` 的声明；`provider.ts`：连接、回合渲染、交互与接入配置。门禁、绑定与会话由核心通道层负责（[通道方案](design/channels.md)「插件化」） |
-| `speechRecognizer` | `plugins/riffet/speech-local` | `recognizer.ts`：子进程的所有者与回收；`install.ts`：按需下载、校验后改名（[VOICE.md](VOICE.md) §5） |
-| `sharePublisher` | `official/share-s3` | `publisher.ts`：别名与过期记录如何对应到存储；需要显式信任 |
-| `runtimeHooks` | 暂无（`official/request-recorder` 已写好但未发布：核心目前只在 Codex 系运行时调用运行时钩子，Claude 驱动尚未接入，钩子也拿不到模型源解析后的地址） | — |
+| `imChannels` | `plugins/riffet/channel-feishu` | `index.ts` 的声明；`provider.ts`：连接、回合渲染、交互与接入配置；Telegram 插件见 [riffet-plugins / channel-telegram](https://github.com/riffable/riffet-plugins/tree/main/plugins/channel-telegram)。门禁、绑定与会话由核心通道层负责（[通道方案](design/channels.md)「插件化」） |
+| `speechRecognizer` | `examples/plugins/speech-mock` | 样例的 `server/index.mjs` 是最小识别器；本机 sherpa-onnx 完整实现见 [riffet-plugins / speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local)（[VOICE.md](VOICE.md) §5） |
+| `sharePublisher` | `examples/plugins/share-local` | 样例的 `server/index.mjs` 是最小分享发布器；完整 S3 实现见 [riffet-plugins / share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3)；需要显式信任 |
+| `runtimeHooks` | 暂无（[riffet-plugins / request-recorder](https://github.com/riffable/riffet-plugins/tree/main/plugins/request-recorder) 已写好但未上架：核心目前只在 Codex 系运行时调用运行时钩子，Claude 驱动尚未接入，钩子也拿不到模型源解析后的地址） | — |
 
 ```
 my-plugin/

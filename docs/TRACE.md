@@ -105,7 +105,7 @@ Agent 在自己的转写里记下了每次请求带了什么，服务端按需�
 
 ## 6. 明确不做
 
-- 不保存原始 HTTP 请求与响应，也不抓包。系统提示词、工具定义和注入的消息从 Agent 自己的转写读（§2.1），HTTP 头看不到。`official/request-recorder` 不属于追踪。
+- 不保存原始 HTTP 请求与响应，也不抓包。系统提示词、工具定义和注入的消息从 Agent 自己的转写读（§2.1），HTTP 头看不到。[riffet-plugins / request-recorder](https://github.com/riffable/riffet-plugins/tree/main/plugins/request-recorder) 不属于追踪。
 - 不记录派发与排队的历史事件。追踪只显示运行最终的 `timings`，过程只在服务日志 `riffet logs --scope dispatch`。
 - 不导出 OTLP。日志不是请求 / 响应式的 span 模型，转换放到确实需要对接外部平台时再做。
 

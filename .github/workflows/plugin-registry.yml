@@ -1,0 +1,38 @@
+name: Plugin Registry
+
+# Validates site/plugins/registry records on pull requests before merge: fetches external release
+# archives, verifies integrity, manifest, trust flags and immutability against the published index.
+on:
+  pull_request:
+    paths:
+      - 'site/plugins/registry/**'
+      - 'examples/plugins/**'
+      - 'scripts/build-site.ts'
+      - 'apps/server/src/plugins-host/index-builder.ts'
+      - '.github/workflows/plugin-registry.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: plugin-registry-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and verify plugin index
+        run: pnpm build:site --out dist/site

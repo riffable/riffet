@@ -71,7 +71,7 @@ for (const row of rows) {
   if (!directories.length) { problems.push(`${keys.join(', ')}: names no reference directory`); continue; }
   const texts = [];
   for (const directory of directories) {
-    if (!/^(?:plugins\/riffet|official|examples\/plugins)\/[^/]+$/.test(directory)) problems.push(`${directory}: a reference lives in plugins/riffet/, official/ or examples/plugins/`);
+    if (!/^(?:plugins\/riffet|examples\/plugins)\/[^/]+$/.test(directory)) problems.push(`${directory}: a reference lives in plugins/riffet/ or examples/plugins/`);
     else if (!existsSync(join(root, directory))) problems.push(`${directory}: does not exist`);
     else texts.push(...files(directory).map(file => readFileSync(file, 'utf8')));
   }
