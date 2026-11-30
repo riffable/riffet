@@ -91,6 +91,7 @@ const RULES: readonly Rule[] = [
   // Opens a window or a dialog on the machine the server runs on.
   { path: '/api/projects/:id/open', methods: ['POST'], access: 'exec' },
   { path: '/api/projects/:id/reveal', methods: ['POST'], access: 'exec' },
+  { path: '/api/team/members/:id/files/reveal', methods: ['POST'], access: 'exec' },
   { path: '/api/pick-directory', methods: ['POST'], access: 'exec' },
 
   // Configuration of this server and of the person's own tools.

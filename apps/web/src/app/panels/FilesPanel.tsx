@@ -11,8 +11,7 @@ import { ResizeHandle } from '@/components/ui/resize-handle';
 import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
-import { textOf } from '@/lib/errors';
-import { hostInfo, isApplePlatform, shortcutLabel } from '@/lib/platform';
+import { isApplePlatform, shortcutLabel } from '@/lib/platform';
 import { matches, useShortcutHint } from '../shortcuts';
 import { absolutePath, copyWithToast, downloadProjectFile, downloadProjectFolder, openProjectFile, projectFileUrl } from '@/lib/files';
 import { HtmlPagePreview } from './HtmlPagePreview';
@@ -27,6 +26,7 @@ import { FavoriteMenu, FavoriteStar, favoriteName, useFolderFavorites } from '..
 import type { SidebarBodyProps } from './sidebarViews';
 import type { CodeTarget, SymbolAt } from './CodeView';
 import { FileTree } from './FileTree';
+import { useRevealInFinder } from './useRevealInFinder';
 import { EditorTabs, useFileTabs, type TabOpenMode } from './FileTabs';
 import { DirectoryHint, FileIcon, Matched, splitPath } from './fileVisuals';
 import { QuickOpen, type QuickOpenMode } from './QuickOpen';
@@ -506,26 +506,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   };
 
   const quickOpenHint = useShortcutHint('quickOpen');
-  const localMac = hostInfo().local && isApplePlatform;
-  const [finder, setFinder] = useState<{ projectId: string; supported: boolean }>();
-  useEffect(() => {
-    if (!localMac) return;
-    let current = true;
-    void api.finderSupport(project.id).then(({ supported }) => {
-      if (current) setFinder({ projectId: project.id, supported });
-    }).catch(() => {
-      if (current) setFinder({ projectId: project.id, supported: false });
-    });
-    return () => { current = false; };
-  }, [project.id, localMac]);
-  const canRevealInFinder = localMac && finder?.projectId === project.id && finder.supported;
-  const revealInFinder = (filePath: string) => {
-    void api.revealInFinder(project.id, filePath).catch((error) => {
-      const translated = error instanceof HttpError && error.code
-        ? textOf({ code: error.code, ...(error.params ? { params: error.params } : {}) }, error.message) : undefined;
-      onError(translated ?? t`无法在 Finder 中显示`);
-    });
-  };
+  const revealInFinder = useRevealInFinder(project.id, onError);
 
   const copyPreviewContent = async (file: FilePreview) => {
     let text = file.content;
@@ -666,7 +647,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
           open={menuOpen} onOpenChange={(open) => setMenuPath(open ? full : undefined)}
           {...(entry.kind === 'file' ? { onReference: () => onReference({ path: full }) } : {})}
           onOpenInEditor={() => openInEditor(full)}
-          {...(canRevealInFinder ? { onRevealInFinder: () => revealInFinder(full) } : {})}
+          {...(revealInFinder ? { onRevealInFinder: () => revealInFinder(full) } : {})}
           {...(entry.kind === 'directory' ? { favorited: Boolean(favoriteAt(full)), onToggleFavorite: () => toggleFavorite(full) } : {})}
           writes={fileWrites ? { onCreate: (kind) => void operations.create(kind, full), onRename: () => void operations.rename(full), onDelete: () => void operations.remove(full) } : undefined}
         />
@@ -803,7 +784,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
             <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-48">
               <DropdownMenuItem onSelect={() => openInEditor(previewFilePath)}><IconSquareArrowOutUpRight /><Trans>在编辑器中打开</Trans></DropdownMenuItem>
-              {canRevealInFinder && <DropdownMenuItem onSelect={() => revealInFinder(previewFilePath)}><IconFolder /><Trans>在 Finder 中显示</Trans></DropdownMenuItem>}
+              {revealInFinder && <DropdownMenuItem onSelect={() => revealInFinder(previewFilePath)}><IconFolder /><Trans>在 Finder 中显示</Trans></DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => openProjectFile(project.id, previewFilePath)}><IconExternalLink /><Trans>在新标签页打开</Trans></DropdownMenuItem>
               <DropdownMenuItem onSelect={() => downloadProjectFile(project.id, previewFilePath)}><IconDownload /><Trans>下载</Trans></DropdownMenuItem>
               {preview && !preview.binary && <DropdownMenuItem onSelect={() => void copyPreviewContent(preview)}><IconCopy /><Trans>复制文件内容</Trans></DropdownMenuItem>}

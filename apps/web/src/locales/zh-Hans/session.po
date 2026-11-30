@@ -1029,6 +1029,10 @@ msgstr "图片超过 10 MB，无法收藏"
 msgid "图表无法渲染，已保留源码"
 msgstr "图表无法渲染，已保留源码"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "在 Finder 中显示"
+msgstr "在 Finder 中显示"
+
 #: src/app/session/transcriptFind.tsx
 msgid "在会话中查找"
 msgstr "在会话中查找"
@@ -1050,10 +1054,6 @@ msgstr "在哪个目录新建？"
 #: src/app/session/TerminalHoldBar.tsx
 msgid "在终端中"
 msgstr "在终端中"
-
-#: src/app/session/TimelineBlocks.tsx
-msgid "在编辑器中打开"
-msgstr "在编辑器中打开"
 
 #: src/app/session/TurnProcess.tsx
 msgid "处理中"

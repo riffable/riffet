@@ -256,6 +256,7 @@
 | `GET/PUT /api/team/members/:id/instructions` | 读写该成员 `AGENTS.md` |
 | `GET /api/team/members/:id/memory`、`DELETE .../memory/:name` | 查看与删除成员私有记忆主题文件 |
 | `GET /api/team/members/:id/files`、`GET .../file` | 列出与下载成员 `files/` 产出 |
+| `POST /api/team/members/:id/files/reveal` | 在服务器的 Finder 里选中一个产出；只接受本机直连，经互联拒绝 |
 | `GET /api/team/members/:id/runs` | 成员历次独立运行与后台运行记录 |
 | `POST /api/team/members/:id/sessions` | 为该成员发起新会话（`fresh` 模式新建；`continuous` 模式返回或初始化主对话） |
 

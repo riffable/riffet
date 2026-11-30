@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
   IconChevronRight, IconCircle, IconCircleAlert, IconCircleCheck, IconCircleDashed,
-  IconDownload, IconListTodo, IconRefreshCw, IconSquareArrowOutUpRight, IconX,
+  IconDownload, IconListTodo, IconRefreshCw, IconFolder, IconX,
 } from '@/components/icons';
 import type { OutputRate } from '@contracts';
 import { Button } from '@/components/ui/button';
@@ -167,7 +167,7 @@ const DIFF_ROW: Record<'same' | 'add' | 'del', { row: string; gutter: string; si
  */
 const DIFF_PREVIEW_LINES = 300;
 
-export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOffset, trailingLines, onOpenPath, onOpenInEditor, outside, remember = 'diff' }: { path?: string; /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; before: string; after: string; lineOffset?: number; newLineOffset?: number; trailingLines?: number; onOpenPath?: (path: string) => void; onOpenInEditor?: (path: string) => void; outside?: boolean; remember?: string }) {
+export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOffset, trailingLines, onOpenPath, onRevealPath, outside, remember = 'diff' }: { path?: string; /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; before: string; after: string; lineOffset?: number; newLineOffset?: number; trailingLines?: number; onOpenPath?: (path: string) => void; onRevealPath?: (path: string) => void; outside?: boolean; remember?: string }) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const canOpen = !resources || Boolean(path && resources.resources[path]);
@@ -195,7 +195,7 @@ export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOff
             {stats}
             <CopyButton text={path} label={t`复制路径`} className={cn(pathActionClass, 'opacity-0 group-hover/diffpath:opacity-100')} />
             <FileDownloadButton path={path} className="opacity-0 group-hover/diffpath:opacity-100" />
-            {onOpenInEditor && <PathEditButton onClick={() => onOpenInEditor(path)} className="opacity-0 group-hover/diffpath:opacity-100 focus-visible:opacity-100" />}
+            {onRevealPath && <PathRevealButton onClick={() => onRevealPath(path)} className="opacity-0 group-hover/diffpath:opacity-100 focus-visible:opacity-100" />}
           </span>
         ) : <span className="flex items-center gap-1 text-fg-3"><Trans>文件变更</Trans>{stats}</span>}
       </div>
@@ -288,17 +288,18 @@ export function FileDownloadButton({ path, className }: { path: string; classNam
   );
 }
 
-export function PathEditButton({ onClick, className }: { onClick: () => void; className?: string }) {
+/** Shows the file in Finder; offered only where `useRevealInFinder` is. */
+export function PathRevealButton({ onClick, className }: { onClick: () => void; className?: string }) {
   const { t } = useLingui();
   return (
     <button
       type="button"
-      aria-label={t`在编辑器中打开`}
-      title={t`在编辑器中打开`}
+      aria-label={t`在 Finder 中显示`}
+      title={t`在 Finder 中显示`}
       onClick={onClick}
       className={cn(pathActionClass, className)}
     >
-      <IconSquareArrowOutUpRight />
+      <IconFolder />
     </button>
   );
 }

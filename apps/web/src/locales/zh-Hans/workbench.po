@@ -1988,11 +1988,6 @@ msgstr "无法取消收藏"
 msgid "无法启动终端"
 msgstr "无法启动终端"
 
-#: src/app/use-project-actions.ts
-msgctxt "workbench-open-in-editor-failed"
-msgid "无法在编辑器中打开"
-msgstr "无法在编辑器中打开"
-
 #: src/app/use-session-actions.ts
 msgid "无法定位这条收藏"
 msgstr "无法定位这条收藏"

@@ -1203,6 +1203,7 @@ export const api = {
   forgetTeamMemberMemory: (id: string, name: string) => request<void>(`/api/team/members/${encodeURIComponent(id)}/memory/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   teamMemberFiles: (id: string) => request<{ files: AssistantFile[] }>(`/api/team/members/${encodeURIComponent(id)}/files`),
   teamMemberFileUrl: (id: string, path: string) => `/api/team/members/${encodeURIComponent(id)}/file?${new URLSearchParams({ path })}`,
+  revealTeamMemberFile: (id: string, path: string) => request<{ opened: true }>(`/api/team/members/${encodeURIComponent(id)}/files/reveal`, json('POST', { path })),
   teamMemberSessions: (id: string) => request<{ sessions: Session[] }>(`/api/team/members/${encodeURIComponent(id)}/sessions`),
   teamMemberDelegations: (id: string) => request<{ delegations: AssistantDelegation[] }>(`/api/team/members/${encodeURIComponent(id)}/delegations`),
   teamMemberRuns: (id: string, limit = 20) => request<{ runs: AssistantRunSummary[] }>(`/api/team/members/${encodeURIComponent(id)}/runs?limit=${encodeURIComponent(String(limit))}`),

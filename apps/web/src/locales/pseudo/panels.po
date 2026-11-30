@@ -1278,7 +1278,7 @@ msgstr ""
 msgid "无法加载更多"
 msgstr ""
 
-#: src/app/panels/FilesPanel.tsx
+#: src/app/panels/useRevealInFinder.ts
 msgid "无法在 Finder 中显示"
 msgstr ""
 

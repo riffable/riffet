@@ -252,6 +252,15 @@ msgstr ""
 msgid "回答：{0}"
 msgstr ""
 
+#: src/app/work-items/AssistantSetup.tsx
+msgid "在 Finder 中显示"
+msgstr ""
+
+#. placeholder {0}: file.path
+#: src/app/work-items/AssistantSetup.tsx
+msgid "在 Finder 中显示 {0}"
+msgstr ""
+
 #: src/app/work-items/parts.tsx
 #: src/app/work-items/WorkItemPanel.tsx
 #: src/app/work-items/WorkItemsPage.tsx

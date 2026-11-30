@@ -80,6 +80,7 @@ import type { ViewEntry } from '@/plugins/catalog';
 import { localizedText } from '@/lib/plugins';
 import { viewIcon } from '@/plugins/viewIcons';
 import { PluginView } from '@/plugins/PluginView';
+import { useRevealInFinder } from '../panels/useRevealInFinder';
 
 const TerminalView = lazy(() => import('./TerminalView').then((module) => ({ default: module.TerminalView })));
 
@@ -276,7 +277,6 @@ interface Props {
   onOpenFollowDiff?: (() => void) | undefined;
   /** False when another workspace pane currently holds focus; gates session-local shortcuts. */
   paneActive?: boolean;
-  onOpenInEditor?: (path: string, line?: number) => void;
   renderHeader: (slots: HeaderSlots) => ReactNode;
   /** A search result asked to see one message in this conversation. */
   focus?: MessageFocus;
@@ -386,7 +386,7 @@ function SessionComposerSlot({ autoFocus, className, onSent }: ComposerSlotProps
 /** Same conversations in the same order, as far as a list of them re-renders. */
 const sameIds = (left: readonly Session[], right: readonly Session[]) => left.length === right.length && left.every((item, index) => item === right[index]);
 
-export function NativeSession({ session, initialRun, catalog, continuations, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, paneActive = true, onOpenInEditor, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
+export function NativeSession({ session, initialRun, catalog, continuations, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, paneActive = true, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
   const { t } = useLingui();
   const mobileViewport = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const tabChrome = useContext(TabChromeContext);
@@ -799,6 +799,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     return item?.event;
   }, []);
   const imageSource = useMemo(() => projectImageSource(session.projectId), [session.projectId]);
+  const onRevealPath = useRevealInFinder(session.projectId, onError);
   // Mentions resolve against the files touched so far, read when a mention renders: the access
   // stays stable, so memoized rows do not re-render on every streamed event.
   const touchedCache = useRef(new WeakMap<object, readonly string[]>());
@@ -1619,7 +1620,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           activeTurnId={native.status?.activeTurnId}
           root={root}
           onOpenPath={onOpenPath}
-          onOpenInEditor={onOpenInEditor}
+          onRevealPath={onRevealPath}
           hasMoreHistory={Boolean(native.history?.hasMore)}
           historyContextIncomplete={native.history?.contextIncomplete}
           historyStale={native.historyStale}
@@ -1713,7 +1714,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           pendingConfirmation={Boolean(interaction)}
           root={root}
           onOpenPath={onOpenPath}
-          onOpenInEditor={onOpenInEditor}
+          onRevealPath={onRevealPath}
         />
       )}
       </NativeJobStoreContext.Provider>

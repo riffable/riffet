@@ -156,10 +156,5 @@ export function useProjectActions({ project, loadBootstrap, selectProject }: {
     ui.set({ sessionDirectoryOpen: true, sessionDirectoryServer: '' });
   }, [project?.id, ui, startSessionInDirectory, t]);
 
-  const openInEditor = useCallback((path: string, line?: number) => {
-    if (!project?.id) return;
-    void api.openInEditor(project.id, path, line).catch((error) => toast.error(errorMessage(error, t({ message: '无法在编辑器中打开', context: 'workbench-open-in-editor-failed' }))));
-  }, [project?.id, t]);
-
-  return { projectAction, addProject, startSessionInDirectory, startIsolatedDirectory, openWorktreeProject, onWorktreeMerged, chooseSessionDirectory, openInEditor };
+  return { projectAction, addProject, startSessionInDirectory, startIsolatedDirectory, openWorktreeProject, onWorktreeMerged, chooseSessionDirectory };
 }

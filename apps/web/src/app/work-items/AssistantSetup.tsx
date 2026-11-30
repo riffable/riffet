@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AgentMember, AssistantDelegation, AssistantDelegationTrigger, AssistantFile, AssistantInstructions, AssistantMemory, AssistantMemoryEntry, NativeBackendId } from '@contracts';
-import { IconBrain, IconChevronRight, IconDownload, IconFileText, IconRepeat, IconSettings2, IconShieldCheck, IconSparkles, IconTrash2 } from '@/components/icons';
+import { IconBrain, IconChevronRight, IconDownload, IconFileText, IconFolder, IconRepeat, IconSettings2, IconShieldCheck, IconSparkles, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { EmptyState, Spinner, Textarea } from '@/components/ui/controls';
@@ -16,6 +16,7 @@ import { QuickAction } from '../QuickAction';
 import { Markdown } from '../session/Markdown';
 import { useStores } from '../state/stores';
 import { useStatusLabel } from './parts';
+import { useRevealInFinder } from '../panels/useRevealInFinder';
 
 export type AssistantSetupState = ReturnType<typeof useAssistantSetup>;
 
@@ -106,6 +107,7 @@ export function useAssistantSetup({ projectId, backendId, profileId, memberId, m
     });
   };
   return {
+    projectId,
     memberId,
     memberName,
     instructions,
@@ -146,7 +148,7 @@ export function AssistantInstructions({ setup }: { setup: AssistantSetupState })
   return <>
     {setup.instructions && <InstructionsDialog open={setup.editing} memberId={setup.memberId} value={setup.instructions} onClose={() => setup.setEditing(false)} onSaved={setup.setInstructions} />}
     <MemoryDialog open={setup.memoryOpen} memberId={setup.memberId} memberName={setup.memberName} memory={setup.memory} failed={setup.memoryFailed} onClose={() => setup.setMemoryOpen(false)} onForgot={setup.forgot} />
-    <FilesDialog open={setup.filesOpen} memberId={setup.memberId} files={setup.files} onClose={() => setup.setFilesOpen(false)} />
+    <FilesDialog open={setup.filesOpen} projectId={setup.projectId} memberId={setup.memberId} files={setup.files} onClose={() => setup.setFilesOpen(false)} />
     <DelegationsDialog open={setup.delegationsOpen} delegations={setup.delegations} onClose={() => setup.setDelegationsOpen(false)} onEnded={(ended) => setup.setDelegations((current) => current?.map((item) => item.id === ended.id ? ended : item))} />
   </>;
 }
@@ -260,8 +262,10 @@ export function DelegationsDialog({ open, delegations, onClose, onEnded }: { ope
 }
 
 /** What the 助理 made for the owner, newest first; each row downloads its file (docs/ASSISTANT.md §3.2). */
-function FilesDialog({ open, memberId, files, onClose }: { open: boolean; memberId?: string; files: AssistantFile[] | undefined; onClose: () => void }) {
+function FilesDialog({ open, projectId, memberId, files, onClose }: { open: boolean; projectId: string; memberId?: string; files: AssistantFile[] | undefined; onClose: () => void }) {
   const { t } = useLingui();
+  // Without a member id the files sit in the 助理's own project, under `files/`.
+  const reveal = useRevealInFinder(projectId, toast.error, (path) => memberId ? api.revealTeamMemberFile(memberId, path) : api.revealInFinder(projectId, `files/${path}`));
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent size="content" mobileFullscreen>
@@ -274,7 +278,10 @@ function FilesDialog({ open, memberId, files, onClose }: { open: boolean; member
             : <div className="flex flex-col">
               {files.map((file) => (
                 <ListRow key={file.path} leading={<IconFileText />} meta={timeAgo(file.modifiedAt)}
-                  actions={<Button asChild variant="ghost" size="icon-sm"><a href={memberId ? api.teamMemberFileUrl(memberId, file.path) : api.assistantFileUrl(file.path)} download aria-label={t`下载 ${file.path}`}><IconDownload /></a></Button>}>
+                  actions={<>
+                    {reveal && <Button variant="ghost" size="icon-sm" aria-label={t`在 Finder 中显示 ${file.path}`} title={t`在 Finder 中显示`} onClick={() => reveal(file.path)}><IconFolder /></Button>}
+                    <Button asChild variant="ghost" size="icon-sm"><a href={memberId ? api.teamMemberFileUrl(memberId, file.path) : api.assistantFileUrl(file.path)} download aria-label={t`下载 ${file.path}`}><IconDownload /></a></Button>
+                  </>}>
                   <span className="select-text break-all">{file.path}</span>
                 </ListRow>
               ))}

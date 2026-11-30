@@ -62,7 +62,7 @@ interface Props {
   activeTurnId?: string;
   root?: string;
   onOpenPath?: ((path: string, line?: number) => void) | undefined;
-  onOpenInEditor?: (path: string, line?: number) => void;
+  onRevealPath?: (path: string) => void;
   /** Shown once loaded when there is nothing in the timeline yet. */
   empty?: ReactNode;
   /** Where the conversation came from, shown above its first message once that is loaded. */
@@ -134,7 +134,7 @@ interface Props {
   progress?: ReactNode;
 }
 
-export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onOpenInEditor, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onDiscuss, onQuote, runActionPending, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
+export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onDiscuss, onQuote, runActionPending, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const [confirmationOffscreen, setConfirmationOffscreen] = useState(false);
@@ -763,11 +763,11 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
 
   // Callers pass fresh closures on every render; the rows reach the latest one through this ref, so
   // a parent render alone never invalidates a memoized turn. Presence still decides what renders.
-  const handlers = useRef({ onOpenPath, onOpenInEditor, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onExpandRow });
-  useLayoutEffect(() => { handlers.current = { onOpenPath, onOpenInEditor, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onExpandRow }; });
+  const handlers = useRef({ onOpenPath, onRevealPath, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onExpandRow });
+  useLayoutEffect(() => { handlers.current = { onOpenPath, onRevealPath, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onExpandRow }; });
   const stable = useMemo(() => ({
     openPath: (path: string, line?: number) => handlers.current.onOpenPath?.(path, line),
-    openInEditor: (path: string, line?: number) => handlers.current.onOpenInEditor?.(path, line),
+    revealPath: (path: string) => handlers.current.onRevealPath?.(path),
     openTerminal: () => handlers.current.onOpenTerminal?.(),
     retry: (run: Run) => handlers.current.onRetryNativeRun?.(run),
     cancel: (run: Run) => handlers.current.onCancelNativeRun?.(run),
@@ -789,7 +789,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     ...(owner ? { owner } : {}),
     measure: rowObserver.measure,
     ...(onOpenPath ? { onOpenPath: stable.openPath } : {}),
-    ...(onOpenInEditor ? { onOpenInEditor: stable.openInEditor } : {}),
+    ...(onRevealPath ? { onRevealPath: stable.revealPath } : {}),
     ...(onOpenTerminal ? { onOpenTerminal: stable.openTerminal } : {}),
     ...(onRetryNativeRun ? { onRetryNativeRun: stable.retry } : {}),
     ...(onCancelNativeRun ? { onCancelNativeRun: stable.cancel } : {}),
@@ -803,7 +803,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     ...(onOpenProviderSettings ? { onOpenProviderSettings: stable.openProviderSettings } : {}),
     ...(onTurnAction ? { onTurnAction: stable.turnAction } : {}),
     ...(onExpandRow ? { onExpandRow: stable.expand } : {}),
-  }), [sessionId, onOpenSession, fresh, root, completedProcessesOpen, virtual, foldTiming, newTopicDivider, latestTopicKey, canCollapseEarlier, earlierTopicsCollapsed, toggleEarlierTopics, callSender, resolveCallSender, owner, rowObserver, stable, Boolean(onOpenPath), Boolean(onOpenInEditor), Boolean(onOpenTerminal), Boolean(onRetryNativeRun), Boolean(onCancelNativeRun), Boolean(onCheckNativeRun), Boolean(onContinueNativeRun), nativeRecoveries, Boolean(onRestoreNativeRun), retryableFailedRunId, retryFailedTurnBlockedReason, Boolean(onRetryFailedTurn), Boolean(onOpenProviderSettings), Boolean(onTurnAction), Boolean(onExpandRow)]);
+  }), [sessionId, onOpenSession, fresh, root, completedProcessesOpen, virtual, foldTiming, newTopicDivider, latestTopicKey, canCollapseEarlier, earlierTopicsCollapsed, toggleEarlierTopics, callSender, resolveCallSender, owner, rowObserver, stable, Boolean(onOpenPath), Boolean(onRevealPath), Boolean(onOpenTerminal), Boolean(onRetryNativeRun), Boolean(onCancelNativeRun), Boolean(onCheckNativeRun), Boolean(onContinueNativeRun), nativeRecoveries, Boolean(onRestoreNativeRun), retryableFailedRunId, retryFailedTurnBlockedReason, Boolean(onRetryFailedTurn), Boolean(onOpenProviderSettings), Boolean(onTurnAction), Boolean(onExpandRow)]);
 
   // The working line holds the turn's footer unless a later inline activity has taken its place.
   const heldFooter = heldFooterRow(rowsAll);

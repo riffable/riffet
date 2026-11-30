@@ -679,12 +679,16 @@ export class WorkspaceService {
 
   /** Selects a file or directory in Finder on the Mac running this server. */
   async revealInFinder(project: ProjectRef, filePath: string, options: { allowOutside?: boolean } = {}): Promise<{ opened: true }> {
-    if (process.platform !== 'darwin') throw new AppError('FINDER_OPEN_FAILED', 'Finder is only available on a macOS server', 501);
     const root = await projectRoot(project);
-    const target = await this.readablePath(root, filePath, options.allowOutside === true);
+    return this.revealFile(await this.readablePath(root, filePath, options.allowOutside === true));
+  }
+
+  /** Selects [target] in a Finder window. The caller has already checked that the path may be shown. */
+  async revealFile(target: string): Promise<{ opened: true }> {
+    if (process.platform !== 'darwin') throw new AppError('FINDER_OPEN_FAILED', 'Finder is only available on a macOS server', 501);
     try { await stat(target); } catch { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); }
     await new Promise<void>((resolve, reject) => {
-      execFile('/usr/bin/open', ['-R', target], { cwd: root, timeout: 10_000 }, (error) => {
+      execFile('/usr/bin/open', ['-R', target], { cwd: path.dirname(target), timeout: 10_000 }, (error) => {
         if (error) reject(new AppError('FINDER_OPEN_FAILED', 'Could not reveal the file in Finder', 500));
         else resolve();
       });

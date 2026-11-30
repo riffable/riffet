@@ -23,7 +23,7 @@ import { RememberedScope, useRemembered } from './rememberedState';
 import { promptFromTranscript, specificSubagentLabel, SubagentContext, useNativeJob, useSubagentRunning, useSubagentTranscript } from './subagents';
 import {
   CodeBlock, compactDuration, compactTokens, DiffView, Disclosure, FileDownloadButton,
-  pathActionClass, PathEditButton, PathLink, ToolPathText,
+  pathActionClass, PathRevealButton, PathLink, ToolPathText,
 } from './TimelineBlocks';
 import { activeToolStates, currentToolActivity, describeJobRow, isCommandTitle, stripRoot, taskLabel, toolDiffStats, toolRowPresentation, toolView, type ToolRowPresentation, type ToolView } from './toolView';
 import { useTranscriptResources } from './transcriptResources';
@@ -44,10 +44,10 @@ function isOutsideProject(path: string, root?: string): boolean {
   return Boolean(root) && (path.startsWith('/') || path === '~' || path.startsWith('~/'));
 }
 
-function LocationChip({ path, line, outside, onOpenPath, onOpenInEditor }: {
+function LocationChip({ path, line, outside, onOpenPath, onRevealPath }: {
   path: string; line?: number; outside: boolean;
   onOpenPath?: ((path: string, line?: number) => void) | undefined;
-  onOpenInEditor?: ((path: string, line?: number) => void) | undefined;
+  onRevealPath?: ((path: string) => void) | undefined;
 }) {
   const { t } = useLingui();
   const label = `${path}${line ? `:${line}` : ''}`;
@@ -60,7 +60,7 @@ function LocationChip({ path, line, outside, onOpenPath, onOpenInEditor }: {
       </PathLink>
       <CopyButton text={path} label={t`复制路径`} className={cn(pathActionClass, 'opacity-0 group-hover/loc:opacity-100')} />
       <FileDownloadButton path={path} className="opacity-0 group-hover/loc:opacity-100" />
-      {onOpenInEditor && <PathEditButton onClick={() => onOpenInEditor(path, line)} className="opacity-0 group-hover/loc:opacity-100" />}
+      {onRevealPath && <PathRevealButton onClick={() => onRevealPath(path)} className="opacity-0 group-hover/loc:opacity-100" />}
     </span>
   );
 }
@@ -92,13 +92,13 @@ function ToolImage({ content, root, maxHeight }: { content: Record<string, unkno
   );
 }
 
-export function ToolContents({ view, onOpenPath, onOpenInEditor, root }: { view: ToolView; onOpenPath?: (path: string, line?: number) => void; onOpenInEditor?: (path: string, line?: number) => void; root?: string }) {
+export function ToolContents({ view, onOpenPath, onRevealPath, root }: { view: ToolView; onOpenPath?: (path: string, line?: number) => void; onRevealPath?: (path: string) => void; root?: string }) {
   const { t } = useLingui();
-  return toolContents(view, t`、`, root, onOpenPath, onOpenInEditor);
+  return toolContents(view, t`、`, root, onOpenPath, onRevealPath);
 }
 
 /** Build the body once; a null body means there is nothing for the row to disclose. */
-function toolContents(view: ToolView, listSeparator: string, root?: string, onOpenPath?: (path: string, line?: number) => void, onOpenInEditor?: (path: string, line?: number) => void) {
+function toolContents(view: ToolView, listSeparator: string, root?: string, onOpenPath?: (path: string, line?: number) => void, onRevealPath?: (path: string) => void) {
   const soleDiff = view.contents.filter(item => item.type === 'diff').length === 1;
   const blocks = view.contents.map((item, index) => {
     if (item.type === 'question_answer' && typeof item.question === 'string' && Array.isArray(item.answers)) {
@@ -107,7 +107,7 @@ function toolContents(view: ToolView, listSeparator: string, root?: string, onOp
       return <div key={index} className="space-y-1 text-sm"><div className="text-fg-3">{item.question}</div>{options.length > 0 && <div className="text-xs text-fg-3"><Trans>选项：{options.join(listSeparator)}</Trans></div>}<div className="whitespace-pre-wrap text-fg">{answers.join(listSeparator) || <Trans>已跳过</Trans>}</div></div>;
     }
     const diffPath = str(item.path) ? stripRoot(str(item.path)!, root) : undefined;
-    if (item.type === 'diff') return <DiffView key={index} remember={`diff:${index}`} path={diffPath} nameOnly={soleDiff} outside={diffPath ? isOutsideProject(diffPath, root) : false} before={typeof item.oldText === 'string' ? item.oldText : ''} after={String(item.newText ?? '')} {...(typeof item.lineOffset === 'number' ? { lineOffset: item.lineOffset } : {})} {...(typeof item.newLineOffset === 'number' ? { newLineOffset: item.newLineOffset } : {})} {...(typeof item.trailingLines === 'number' ? { trailingLines: item.trailingLines } : {})} onOpenPath={(path) => onOpenPath?.(path)} {...(onOpenInEditor ? { onOpenInEditor: (path: string) => onOpenInEditor(path) } : {})} />;
+    if (item.type === 'diff') return <DiffView key={index} remember={`diff:${index}`} path={diffPath} nameOnly={soleDiff} outside={diffPath ? isOutsideProject(diffPath, root) : false} before={typeof item.oldText === 'string' ? item.oldText : ''} after={String(item.newText ?? '')} {...(typeof item.lineOffset === 'number' ? { lineOffset: item.lineOffset } : {})} {...(typeof item.newLineOffset === 'number' ? { newLineOffset: item.newLineOffset } : {})} {...(typeof item.trailingLines === 'number' ? { trailingLines: item.trailingLines } : {})} onOpenPath={(path) => onOpenPath?.(path)} {...(onRevealPath ? { onRevealPath: (path: string) => onRevealPath(path) } : {})} />;
     if (item.type === 'terminal') return <div key={index} className="text-xs text-fg-3"><Trans>终端输出 · {String(item.terminalId ?? '')}</Trans></div>;
     // Prose a tool wrote for the reader (a plan body, for one) is Markdown, not output to
     // read as a code block — at a few thousand characters the difference decides whether it is read.
@@ -127,7 +127,7 @@ function toolContents(view: ToolView, listSeparator: string, root?: string, onOp
       {locations.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {locations.map((location, index) => (
-            <LocationChip key={index} path={location.path} line={location.line} outside={isOutsideProject(location.path, root)} onOpenPath={onOpenPath} onOpenInEditor={onOpenInEditor} />
+            <LocationChip key={index} path={location.path} line={location.line} outside={isOutsideProject(location.path, root)} onOpenPath={onOpenPath} onRevealPath={onRevealPath} />
           ))}
         </div>
       )}
@@ -183,12 +183,12 @@ export function JobRow({ job, onOpenPath, root, more }: { job: NativeJob; onOpen
   );
 }
 
-export const ToolRow = memo(function ToolRow({ item, onOpenPath, onOpenInEditor, root, stale, more }: { item: Extract<TimelineItem, { kind: 'tool' }>; onOpenPath?: (path: string, line?: number) => void; onOpenInEditor?: (path: string, line?: number) => void; root?: string; stale?: boolean; more?: ReactNode }) {
+export const ToolRow = memo(function ToolRow({ item, onOpenPath, onRevealPath, root, stale, more }: { item: Extract<TimelineItem, { kind: 'tool' }>; onOpenPath?: (path: string, line?: number) => void; onRevealPath?: (path: string) => void; root?: string; stale?: boolean; more?: ReactNode }) {
   const toolCallId = typeof item.event.data.toolCallId === 'string' ? item.event.data.toolCallId : '';
   const liveJob = useNativeJob(toolCallId);
   const job = liveJob ?? item.job;
   if (job) return <JobRow job={job} onOpenPath={onOpenPath} root={root} more={more} />;
-  return <RegularToolRow item={item} onOpenPath={onOpenPath} onOpenInEditor={onOpenInEditor} root={root} stale={stale} more={more} />;
+  return <RegularToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={stale} more={more} />;
 });
 
 /** Fixed-width monospace verb column (`Read`, `Edit`, `Search`, `Git`, `Run`, `Think`, …). */
@@ -319,7 +319,7 @@ function useDiffStats(view: ToolView): ReturnType<typeof toolDiffStats> {
   return useViewsDiffStats(views);
 }
 
-const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onOpenInEditor, root, stale, more }: { item: Extract<TimelineItem, { kind: 'tool' }>; onOpenPath?: (path: string, line?: number) => void; onOpenInEditor?: (path: string, line?: number) => void; root?: string; stale?: boolean; more?: ReactNode }) {
+const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onRevealPath, root, stale, more }: { item: Extract<TimelineItem, { kind: 'tool' }>; onOpenPath?: (path: string, line?: number) => void; onRevealPath?: (path: string) => void; root?: string; stale?: boolean; more?: ReactNode }) {
   const { t } = useLingui();
   const view = useMemo(() => toolView(item.event, root), [item.event, root]);
   const presentation = useMemo(() => toolRowPresentation(item.event, root), [item.event, root]);
@@ -373,7 +373,7 @@ const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onOpenIn
   // Every agent call leads to its own transcript page, the way the aside's subagent rows do —
   // even when the backend sent no `subagent` record to identify it by.
   const opensPage = Boolean(subagents && agentCall);
-  const contents = toolContents(taskView, t`、`, root, onOpenPath, onOpenInEditor);
+  const contents = toolContents(taskView, t`、`, root, onOpenPath, onRevealPath);
   const expandable = Boolean(contents || backgroundTask || more);
   const rowTitle = agentCall ? title : <ToolVerbLabel verb={effectivePresentation.verb} />;
   const rowDetail = agentCall
@@ -419,11 +419,11 @@ const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onOpenIn
   );
 });
 
-function MergedToolBody({ items, views, onOpenPath, onOpenInEditor, root, moreOf }: {
+function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }: {
   items: Extract<TimelineItem, { kind: 'tool' }>[];
   views: readonly ToolView[];
   onOpenPath?: (path: string, line?: number) => void;
-  onOpenInEditor?: (path: string, line?: number) => void;
+  onRevealPath?: (path: string) => void;
   root?: string;
   moreOf?: (item: Extract<TimelineItem, { kind: 'tool' }>) => ReactNode;
 }) {
@@ -433,7 +433,7 @@ function MergedToolBody({ items, views, onOpenPath, onOpenInEditor, root, moreOf
       {items.map((subItem, idx) => {
         const subView = views[idx]!;
         const subFailed = !activeToolStates.has(subView.status) && subView.status === 'failed';
-        const body = toolContents(subView, t`、`, root, onOpenPath, onOpenInEditor);
+        const body = toolContents(subView, t`、`, root, onOpenPath, onRevealPath);
         const subMore = moreOf?.(subItem);
         return (
           <RememberedScope.Provider key={subItem.key} value={subItem.key}>
@@ -458,11 +458,11 @@ function MergedToolBody({ items, views, onOpenPath, onOpenInEditor, root, moreOf
  * Adjacent completed tool calls that targeted the same resource or polling endpoint, collapsed to
  * one scannable row with `×N`. Expanding reveals every individual call's command, diffs, and output.
  */
-export const MergedToolRow = memo(function MergedToolRow({ items, presentation, onOpenPath, onOpenInEditor, root, moreOf, reveal }: {
+export const MergedToolRow = memo(function MergedToolRow({ items, presentation, onOpenPath, onRevealPath, root, moreOf, reveal }: {
   items: Extract<TimelineItem, { kind: 'tool' }>[];
   presentation: ToolRowPresentation;
   onOpenPath?: (path: string, line?: number) => void;
-  onOpenInEditor?: (path: string, line?: number) => void;
+  onRevealPath?: (path: string) => void;
   root?: string;
   moreOf?: (item: Extract<TimelineItem, { kind: 'tool' }>) => ReactNode;
   reveal?: number;
@@ -485,7 +485,7 @@ export const MergedToolRow = memo(function MergedToolRow({ items, presentation, 
       open={open}
       onToggle={() => setOpen(!open)}
     >
-      <MergedToolBody items={items} views={views} onOpenPath={onOpenPath} onOpenInEditor={onOpenInEditor} root={root} moreOf={moreOf} />
+      <MergedToolBody items={items} views={views} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} moreOf={moreOf} />
     </Disclosure>
   );
 });

@@ -9,6 +9,7 @@ import { OwnerService } from '../owner/index.js';
 import { classifyLinkRoute, linkPolicy } from '../links/policy.js';
 import { assistantProject } from '../work-items/index.js';
 import { AgentTeamService } from './team.js';
+import { WorkspaceService } from '../workspace/index.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -56,6 +57,29 @@ async function mcpToolsOf(server: Awaited<ReturnType<typeof boot>>, sessionId: s
 }
 
 describe('team members (docs/TEAM.md)', () => {
+  it('reveals a member output in Finder only for direct local requests and only for listed files', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-reveal-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const server = await boot(stateDir);
+    await server.call('GET', '/api/bootstrap');
+    const filesDir = join(stateDir, 'assistant', 'files');
+    await mkdir(filesDir, { recursive: true });
+    await writeFile(join(filesDir, 'banner.png'), 'png');
+    const reveal = vi.spyOn(WorkspaceService.prototype, 'revealFile').mockResolvedValue({ opened: true });
+    const url = `/api/team/members/${DEFAULT_AGENT_MEMBER_ID}/files/reveal`;
+    const remote = await server.app.inject({ method: 'POST', url, remoteAddress: '192.0.2.10', headers: { host: '127.0.0.1:4317' }, payload: { path: 'banner.png' } });
+    expect(remote.statusCode).toBe(403);
+    expect(remote.json().error.code).toBe('LOCAL_ACCESS_ONLY');
+    for (const path of ['../AGENTS.md', 'missing.png', '']) {
+      expect((await server.call('POST', url, { path })).statusCode).toBe(404);
+    }
+    expect(reveal).not.toHaveBeenCalled();
+    const local = await server.call('POST', url, { path: 'banner.png' });
+    expect(local.statusCode, local.body).toBe(200);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(join(filesDir, 'banner.png'));
+    expect(classifyLinkRoute('POST', '/api/team/members/:id/files/reveal')).toBe('deny');
+  });
+
   it('migrates the legacy singleton personal assistant losslessly and preserves custom rules across restart', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-migrate-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));

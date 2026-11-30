@@ -16,6 +16,8 @@ import {
   type AssistantRunSummary,
   type Session,
 } from '../../../../packages/contracts/src/index.js';
+import { proxiedRequest } from '../auth.js';
+import { isLoopbackHost } from '../connection-addresses.js';
 import { AppError } from '../errors.js';
 import type { RouteDeps } from './deps.js';
 
@@ -109,6 +111,15 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
       .header('X-Content-Type-Options', 'nosniff')
       .header('Cache-Control', 'no-store');
     return reply.send(createReadStream(file, { fd: openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW) }));
+  });
+
+  // Opens Finder on the server's Mac, so only a browser on that Mac may ask (as `/api/projects/:id/reveal`).
+  app.post<{ Params: { id: string }; Body: { path?: string } }>('/api/team/members/:id/files/reveal', async (request) => {
+    if (!isLoopbackHost(request.ip) || proxiedRequest(request.headers)) throw new AppError('LOCAL_ACCESS_ONLY', 'Finder actions only accept direct local connections', 403);
+    const path = typeof request.body?.path === 'string' ? request.body.path : '';
+    const file = path && path.length <= 1024 ? team().filePath(request.params.id, path) : undefined;
+    if (!file) throw new AppError('FILE_NOT_FOUND', 'No such file', 404);
+    return deps.workspace.revealFile(file);
   });
 
   app.get<{ Params: { id: string }; Querystring: { includeArchived?: string; limit?: string } }>('/api/team/members/:id/sessions', async (request): Promise<{ sessions: Session[] }> => {

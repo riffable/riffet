@@ -59,7 +59,7 @@ function subagentCall(event: WorkbenchEvent | undefined, root?: string) {
  * `stack` holds subagents opened from inside one another; a nested child's spawning call lives in
  * its parent's transcript, so the target carries it when the parent's page opened it.
  */
-export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, sessionId, sessionTitle, pendingConfirmation, root, onOpenPath, onOpenInEditor }: {
+export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, sessionId, sessionTitle, pendingConfirmation, root, onOpenPath, onRevealPath }: {
   stack: readonly SubagentTarget[];
   /** One level up: the parent subagent, or the main conversation. */
   onBack: () => void;
@@ -74,7 +74,7 @@ export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, ses
   pendingConfirmation?: boolean;
   root?: string;
   onOpenPath?: ((path: string, line?: number) => void) | undefined;
-  onOpenInEditor?: (path: string, line?: number) => void;
+  onRevealPath?: (path: string) => void;
 }) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
@@ -120,7 +120,7 @@ export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, ses
   }, [opener]);
 
   const nested = useMemo<SubagentRenderer>(() => ({ open: onOpen }), [onOpen]);
-  const fallback = call && call.view.contents.length ? <ToolContents view={call.view} onOpenPath={onOpenPath} onOpenInEditor={onOpenInEditor} root={root} /> : null;
+  const fallback = call && call.view.contents.length ? <ToolContents view={call.view} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} /> : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-11 shrink-0 items-center gap-1 edge-b max-md:bg-bg md:bg-transparent px-1.5 md:px-3">
@@ -159,7 +159,7 @@ export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, ses
           activeTurnId={transcript?.activeTurnId}
           root={root}
           onOpenPath={onOpenPath}
-          onOpenInEditor={onOpenInEditor}
+          onRevealPath={onRevealPath}
           hasMoreHistory={Boolean(lanes && transcript?.history?.hasMore)}
           completedProcessesOpen
           loadingEarlier={Boolean(transcript?.loadingEarlier)}

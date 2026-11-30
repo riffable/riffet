@@ -1988,11 +1988,6 @@ msgstr "Couldn't remove from favorites"
 msgid "无法启动终端"
 msgstr "Couldn't start the terminal"
 
-#: src/app/use-project-actions.ts
-msgctxt "workbench-open-in-editor-failed"
-msgid "无法在编辑器中打开"
-msgstr "Couldn't open in the editor"
-
 #: src/app/use-session-actions.ts
 msgid "无法定位这条收藏"
 msgstr "Couldn't locate this favorite"

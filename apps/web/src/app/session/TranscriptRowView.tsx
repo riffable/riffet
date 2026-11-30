@@ -226,7 +226,7 @@ export interface RowContext {
   fresh: ReadonlyMap<string, Fresh> | undefined;
   root?: string;
   onOpenPath?: ((path: string, line?: number) => void) | undefined;
-  onOpenInEditor?: (path: string, line?: number) => void;
+  onRevealPath?: (path: string) => void;
   onOpenTerminal?: () => void;
   onRetryNativeRun?: (run: Run) => void;
   onCancelNativeRun?: (run: Run) => void;
@@ -359,7 +359,7 @@ function revealInRange(items: readonly TimelineItem[], start: number, end: numbe
   return undefined;
 }
 
-const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputIndex, rowKey, gap, running, latestTurn, followedByContent, reveal, fresh, root, onOpenPath, onOpenInEditor, onExpandRow }: {
+const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputIndex, rowKey, gap, running, latestTurn, followedByContent, reveal, fresh, root, onOpenPath, onRevealPath, onExpandRow }: {
   items: readonly TimelineItem[];
   start: number;
   end: number;
@@ -373,7 +373,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
   fresh?: ReadonlyMap<string, Fresh>;
   root?: string;
   onOpenPath?: (path: string, line?: number) => void;
-  onOpenInEditor?: (path: string, line?: number) => void;
+  onRevealPath?: (path: string) => void;
   onExpandRow?: RowContext['onExpandRow'];
 }) {
   const run = useMemo(() => items.slice(start, end), [items, start, end]);
@@ -393,7 +393,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
             <div key={entry.item.key} data-item-key={entry.item.key} className={cn('min-w-0', isFresh(fresh, entry.item.key, rowKey) && enter)}>
               <RememberedScope.Provider value={entry.item.key}><MarkSourceContext.Provider value={entry.item.event}>
                 {entry.item.kind === 'tool'
-                  ? <ToolRow item={entry.item} onOpenPath={onOpenPath} onOpenInEditor={onOpenInEditor} root={root} stale={!running} more={moreOf(entry.item)} />
+                  ? <ToolRow item={entry.item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={moreOf(entry.item)} />
                   : entry.item.kind === 'thought' ? <ThoughtRow text={entry.item.text} channel={entry.item.channel} running={running && start + entry.index === lastOutputIndex} /> : null}
               </MarkSourceContext.Provider></RememberedScope.Provider>
             </div>
@@ -404,7 +404,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
                   items={entry.items}
                   presentation={entry.presentation}
                   onOpenPath={onOpenPath}
-                  onOpenInEditor={onOpenInEditor}
+                  onRevealPath={onRevealPath}
                   root={root}
                   moreOf={moreOf}
                   reveal={reveal && entry.items.some(sub => reveal.item === sub.key) ? reveal.version : undefined}
@@ -424,7 +424,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
  * whose answer actually changed, instead of invalidating the shared context for all of them.
  */
 export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, highlighted, reveal, actionPending, progress, progressShown = false, suppressHeldFooter, latestTurn, footerPinned, context }: { row: TranscriptRow; slot: string; highlighted: boolean; reveal?: { item: string; version: number }; actionPending: boolean; progress?: ReactNode; progressShown?: boolean; suppressHeldFooter: boolean; latestTurn: boolean; footerPinned: boolean; context: RowContext }) {
-  const { fresh, root, onOpenPath, onOpenInEditor, measure } = context;
+  const { fresh, root, onOpenPath, onRevealPath, measure } = context;
   const resources = useTranscriptResources();
   const remembered = useContext(RememberedValues);
   const attach = useCallback((element: HTMLElement | null) => measure(row.key, element), [measure, row.key]);
@@ -491,14 +491,14 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
                   fresh={fresh}
                   root={root}
                   onOpenPath={onOpenPath}
-                  onOpenInEditor={onOpenInEditor}
+                  onRevealPath={onRevealPath}
                   onExpandRow={context.onExpandRow}
                 />
               );
             }
             let inner: ReactNode = null;
             switch (item.kind) {
-              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onOpenInEditor={onOpenInEditor} root={root} stale={!running} more={context.onExpandRow && truncationOf(item) ? <TruncatedMore item={item} expand={context.onExpandRow} /> : undefined} />; break;
+              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={context.onExpandRow && truncationOf(item) ? <TruncatedMore item={item} expand={context.onExpandRow} /> : undefined} />; break;
               case 'thought': inner = <ThoughtRow text={item.text} channel={item.channel} running={running && itemIndex === lastOutputIndex} />; break;
               case 'assistant': inner = <AssistantMessage text={item.text} showActions={false} streaming={running && itemIndex === lastOutputIndex} mark={markTargetOf(item, row.runId)} />; break;
               case 'plan': inner = <PlanBlock entries={item.entries} />; break;
@@ -573,7 +573,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
     content = (
       <div className="group/message flex min-w-0 flex-col gap-2.5">
         <RememberedScope.Provider value={item.key}><MarkSourceContext.Provider value={item.event}>
-          <ToolRow item={item} onOpenPath={onOpenPath} onOpenInEditor={onOpenInEditor} root={root} stale={row.footer !== 'held'} more={context.onExpandRow && truncationOf(item) ? <TruncatedMore item={item} expand={context.onExpandRow} /> : undefined} />
+          <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={row.footer !== 'held'} more={context.onExpandRow && truncationOf(item) ? <TruncatedMore item={item} expand={context.onExpandRow} /> : undefined} />
           {hasTurnFooter && <MessageFooter text={row.answerText} showActions={settled} stopped={row.stopped && settled} time={settled ? timelineItemTime(item) || undefined : undefined} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} {...footerProgress} />}
         </MarkSourceContext.Provider></RememberedScope.Provider>
       </div>

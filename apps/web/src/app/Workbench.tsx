@@ -769,7 +769,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     catch (error) { toast.error(errorMessage(error, t`无法开始这个任务`)); return false; }
     return Boolean(await createNative({ ...(target ? { projectId: target.id } : { projectless: true }), title: item.title, prompt, attachments: [], context: [], backendId: item.assignee.backendId, ...run(item.assignee), workItemId: item.id, follow: false }));
   };
-  const { projectAction, addProject, startSessionInDirectory, startIsolatedDirectory, openWorktreeProject, onWorktreeMerged, chooseSessionDirectory, openInEditor } = useProjectActions({ project, loadBootstrap, selectProject });
+  const { projectAction, addProject, startSessionInDirectory, startIsolatedDirectory, openWorktreeProject, onWorktreeMerged, chooseSessionDirectory } = useProjectActions({ project, loadBootstrap, selectProject });
   const selectHomeServer = useCallback((targetServerId: string) => {
     if (targetServerId === homeServerId) return;
     const owned = recentDirectories.filter((item) => !item.archivedAt && (serverOfObject(item.id) ?? '') === targetServerId);
@@ -1238,7 +1238,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           onReferencesChange={ui.setReferences}
           // The 个人助理's files are not read through the workspace routes, so a path in its conversation is plain text.
           {...(isAssistantProject(project) ? {} : { onOpenPath: ui.preview })}
-          onOpenInEditor={openInEditor}
           renderHeader={renderSessionHeader}
           onLaunched={openLaunched}
           backends={backends}
@@ -1467,7 +1466,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
             onOpenFollowDiff: () => workspace.openReview({ side: true, canSplit }),
           })}
           paneActive={isActivePane}
-          onOpenInEditor={openInEditor}
           renderHeader={targetHeader}
           onLaunched={openLaunched}
           backends={targetBackends}

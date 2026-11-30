@@ -1278,7 +1278,7 @@ msgstr "Couldn't delete"
 msgid "无法加载更多"
 msgstr "Couldn't load more"
 
-#: src/app/panels/FilesPanel.tsx
+#: src/app/panels/useRevealInFinder.ts
 msgid "无法在 Finder 中显示"
 msgstr "Could not show in Finder"
 
