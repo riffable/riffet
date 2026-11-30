@@ -9,6 +9,7 @@ import RiffetKit
 enum TimelineImageSource: Hashable {
     case attachment(String)
     case projectFile(projectId: String, path: String)
+    case toolSnapshot(requestPath: String, originalPath: String?)
     /// A Markdown or tool `src`: a data URL, an absolute URL, or a path inside the open project.
     case url(String)
     /// Bytes still on this Mac: a composer attachment before its upload finishes. Only the viewer
@@ -165,6 +166,9 @@ final class ImageLoader {
             url = URL(string: "\(base)/api/attachments/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)")
         case let .projectFile(project, path):
             url = Self.projectImageURL(base: base, projectId: project, path: path)
+        case let .toolSnapshot(requestPath, _):
+            let path = AppModel.shared.host.api?.resolvePath(path: requestPath, query: []) ?? requestPath
+            url = URL(string: path, relativeTo: URL(string: base))?.absoluteURL
         case let .url(raw):
             if raw.hasPrefix("data:") {
                 url = URL(string: raw)

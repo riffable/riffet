@@ -7,7 +7,7 @@ import { ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from
 import { activeTurnOf, initialState, reduce } from './session-state.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
-import { claudeApiFailure, claudeRowOwesStep, claudeRowSignals, parseRow, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, parseRow, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
 import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
@@ -62,7 +62,7 @@ export interface QueueReceipt { nativeId: string; runId: string; commandId: stri
 export interface LaneState { m: MapperSnapshot; t?: Turn; r?: string[]; d?: 1; x?: Op[]; parents?: Array<[string, string]>; q?: Array<{ key?: string; receipt?: QueueReceipt; dequeued?: 1; consumed?: 1 }> }
 
 /** File `f` of the conversation's transcripts, read up to byte `o`; `i` and `p` are the inode and the bytes before `o` it was read with. */
-export interface Cursor { v: 1; f: number; o: number; i?: number; p?: string; s: LaneState; lifecycle?: 1 }
+export interface Cursor { v: 1; f: number; o: number; i?: number; p?: string; s: LaneState; lifecycle?: 1; imageSnapshots?: 1 }
 
 /** Older cursors kept the previous mapper identity when output continued after a control-path stop. */
 export function cursorTurn(state: LaneState): Turn | undefined {
@@ -83,7 +83,7 @@ export function decode(cursor: string | null): Cursor | undefined {
   } catch { return undefined; }
 }
 
-export const fresh = (f: number, o: number): Cursor => ({ v: 1, f, o, s: { m: {} }, lifecycle: 1 });
+export const fresh = (f: number, o: number): Cursor => ({ v: 1, f, o, s: { m: {} }, lifecycle: 1, imageSnapshots: 1 });
 
 /** Whether `path` is still the file `cursor` was read from, as it was: Claude only appends (G8). Unknown files pass. */
 export async function sameFile(path: string | undefined, cursor: Cursor | undefined): Promise<boolean> {
@@ -159,6 +159,8 @@ export class LaneRead {
   private f: number;
   private o: number;
   private ino?: number;
+  private snapshotFile?: ReturnType<typeof imageSnapshotFile>;
+  private readonly imageSnapshots?: 1;
   private probe: Buffer;
   private queuedInputs: NonNullable<LaneState['q']>;
   private readonly parents: Map<string, string>;
@@ -178,6 +180,7 @@ export class LaneRead {
     this.settled = d === 1;
     this.f = cursor.f;
     this.o = cursor.o;
+    this.imageSnapshots = cursor.imageSnapshots;
     if (cursor.i !== undefined) this.ino = cursor.i;
     this.probe = cursor.p ? Buffer.from(cursor.p, 'base64') : EMPTY;
     this.ops = x ?? [];
@@ -276,6 +279,7 @@ export class LaneRead {
     try {
       const { size, ino } = await handle.stat();
       this.ino = ino;
+      this.snapshotFile = imageSnapshotFile(path, this.w.lane);
       let read = 0, buffer = EMPTY, at = this.o, position = this.o, since = performance.now();
       for (;;) {
         if (signal?.aborted) return { eof: false, read };
@@ -308,21 +312,21 @@ export class LaneRead {
 
   private line(bytes: Buffer, start: number): void {
     const row = parseLine(bytes);
-    if (row) { if (this.main) this.mainRow(row, start); else this.childRow(row, start); }
+    if (row) { if (this.main) this.mainRow(row, start, bytes.length); else this.childRow(row, start, bytes.length); }
     this.o = start + bytes.length;
     this.probe = Buffer.from(bytes.length >= PROBE_BYTES ? bytes.subarray(-PROBE_BYTES) : Buffer.concat([this.probe, bytes]).subarray(-PROBE_BYTES));
     if (this.ops.length) { this.flush(); this.apply(); }
     else if (this.events.length >= COMMIT_EVENTS) this.flush();
   }
 
-  private mainRow(row: ClaudeRow, start: number): void {
+  private mainRow(row: ClaudeRow, start: number, length: number): void {
     const m = this.mapper;
     const signals = claudeRowSignals(row, this.parents, this.turn?.open ? this.turn.p : undefined);
     const prompt = signals.find(signal => signal.type === 'prompt');
     // The CLI's interruption marker names the prompt it ends: it closes a turn and never opens one.
     const marker = signals.some(signal => signal.type === 'turn_end' && signal.reason === 'interrupted');
     const before = m.turnId;
-    const { visible, activities, uuid, at } = this.map(row, start, signals);
+    const { visible, activities, uuid, at } = this.map(row, start, length, signals);
     if (m.turnId !== before && !marker && m.turnId) {
       const text = visible.find(event => event.type === 'user_message_chunk')?.data.content as { text?: unknown } | undefined;
       const typed = typeof text?.text === 'string' ? text.text : '';
@@ -350,7 +354,7 @@ export class LaneRead {
   }
 
   /** A subagent's row: its rounds are its turns, opened by its prompt or a wake after an answer, ended by the answer. */
-  private childRow(row: ClaudeRow, start: number): void {
+  private childRow(row: ClaudeRow, start: number, length: number): void {
     const m = this.mapper;
     const before = m.turnId;
     const uuid = typeof row.uuid === 'string' ? row.uuid : `line-${start}`;
@@ -358,7 +362,7 @@ export class LaneRead {
     const settles = subagentSettles(row);
     if (settles !== undefined) this.settled = settles;
     const marker = row.type === 'user' && claudeRowOwesStep(row) === false;
-    const { visible, activities, at } = this.map(row, start);
+    const { visible, activities, at } = this.map(row, start, length);
     if (m.turnId !== before && !marker && m.turnId) this.open(m.turnId, uuid, at, {});
     this.place(visible, activities, uuid, at);
     const failure = claudeApiFailure(row);
@@ -367,12 +371,13 @@ export class LaneRead {
     else if (settles === true && this.turn?.open) this.end('completed', at);
   }
 
-  private map(row: ClaudeRow, start: number, signals: ReturnType<typeof claudeRowSignals> = []) {
+  private map(row: ClaudeRow, start: number, length: number, signals: ReturnType<typeof claudeRowSignals> = []) {
     const uuid = typeof row.uuid === 'string' ? row.uuid : `line-${start}`;
     const at = typeof row.timestamp === 'string' ? row.timestamp : NO_TIME;
     // The conversation's hooks match its own input and belong to the main lane; what a command changed is looked up
     // by its call, in a subagent's lane as well.
     const hooks = this.main ? this.source.hooks : { observedChanges: this.source.hooks.observedChanges, fileSnapshots: this.source.hooks.fileSnapshots };
+    const imageSnapshotRef = row.type === 'user' && Array.isArray(row.message?.content) ? this.snapshotFile?.(start, length) : undefined;
     // Queuing/consuming an input is a receipt, not an execution boundary. In particular an input
     // absorbed mid-turn must not open an anonymous turn or close the turn still producing output.
     if (this.main && row.type === 'queue-operation' && row.isSidechain !== true && row.agentId === undefined) {
@@ -396,7 +401,7 @@ export class LaneRead {
     }
     const visible: Array<Omit<NativeWorkbenchEvent, 'sequence'>> = [];
     const activities: string[] = [];
-    for (const event of mapRow(row, start, this.source.session(), this.mapper, hooks, !this.main)) {
+    for (const event of mapRow(row, start, this.source.session(), this.mapper, imageSnapshotRef ? { ...hooks, imageSnapshotRef } : hooks, !this.main)) {
       const activity = activityOfEvent(event);
       if (!activity) visible.push(event);
       else if (this.source.invalidAgentActivity(activity)) this.mapper.activities?.forgetAgent(activity.id);
@@ -502,7 +507,7 @@ export class LaneRead {
       ...(this.queuedInputs.length ? { q: this.queuedInputs } : {}),
       ...(this.parents.size ? { parents: [...this.parents] } : {}),
     };
-    const cursor: Cursor = { v: 1, f: this.f, o: this.o, ...(this.ino !== undefined ? { i: this.ino } : {}), ...(this.probe.length ? { p: this.probe.toString('base64') } : {}), s: state, lifecycle: 1 };
+    const cursor: Cursor = { v: 1, f: this.f, o: this.o, ...(this.ino !== undefined ? { i: this.ino } : {}), ...(this.probe.length ? { p: this.probe.toString('base64') } : {}), s: state, lifecycle: 1, imageSnapshots: this.imageSnapshots };
     return JSON.stringify(cursor);
   }
 }

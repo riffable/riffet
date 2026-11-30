@@ -4,7 +4,8 @@ import { AppError } from '../errors.js';
 import { encodingFor } from '../static-assets.js';
 import { SyncConnection } from '../sync/connection.js';
 import type { SyncService } from '../sync/service.js';
-import type { SessionMedia } from '../timeline/media.js';
+import { MEDIA_MAX_BYTES, canServeSessionImage, type SessionMedia, type ServedImage } from '../timeline/media.js';
+import { previewImageMimeType } from '../workspace/index.js';
 import type { Budget, TimelineService } from '../timeline/service.js';
 import type { TurnSummaryService } from '../turn-summary/service.js';
 import type { RouteDeps } from './deps.js';
@@ -160,10 +161,20 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
     } finally { reply.raw.off('close', abort); }
   });
 
-  /** An image the conversation's own tool calls named, by its path; anything else is a plain 404. */
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/sessions/:id/media', async (request, reply) => {
-    const id = store.getSession(request.params.id).id;
-    const image = typeof request.query.path === 'string' ? await sessionMedia.read(id, request.query.path, allowOutsideRead(request.headers)) : undefined;
+  /** Images returned by a tool, or workspace images whose paths this conversation named. */
+  app.get<{ Params: { id: string }; Querystring: { path?: string; snapshot?: string } }>('/api/sessions/:id/media', async (request, reply) => {
+    const session = store.getSession(request.params.id);
+    const { path, snapshot } = request.query;
+    let image: ServedImage | undefined;
+    if (typeof snapshot === 'string' && snapshot && path === undefined) {
+      const bytes = await deps.nativeBackends.readToolImage(session, snapshot, MEDIA_MAX_BYTES);
+      if (bytes) {
+        const type = previewImageMimeType(bytes);
+        if (canServeSessionImage(type, bytes.length)) image = { bytes, type };
+      }
+    } else if (typeof path === 'string' && snapshot === undefined) {
+      image = await sessionMedia.read(session.id, path, allowOutsideRead(request.headers));
+    }
     if (!image) throw new AppError('NOT_FOUND', 'Not found', 404);
     return reply.type(image.type).header('Cache-Control', 'private, max-age=60').header('X-Content-Type-Options', 'nosniff').send(image.bytes);
   });

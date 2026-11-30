@@ -528,6 +528,8 @@ export interface NativeDriverStored {
   usage?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string): Promise<UsageTranscript | undefined>;
   /** Bounded cold history used by explicit references; must not start a runtime or follow children. */
   context?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }): Promise<NativeWorkbenchEvent[]>;
+  /** Bytes returned by one tool call in this session's stored transcript. The driver owns and validates the reference. */
+  image?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, snapshot: string, maxBytes: number): Promise<Buffer | undefined>;
   /** A complete read of the stored transcript; must never launch a process or change live emission state. */
   share?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: NativeShareReadOptions): Promise<NativeShareTranscript>;
   /**

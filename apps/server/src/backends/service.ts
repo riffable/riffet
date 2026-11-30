@@ -418,6 +418,12 @@ export class NativeBackendService {
     return driver.stored?.context?.(this.host, session, profile, { maxBytes, signal });
   }
 
+  async readToolImage(session: Session, snapshot: string, maxBytes: number): Promise<Buffer | undefined> {
+    if (session.kind !== 'native' || this.unavailable(this.backendId(session))) return undefined;
+    const { driver, profile } = this.resolveSync(session);
+    return driver.stored?.image?.(this.host, session, profile, snapshot, maxBytes);
+  }
+
   async indexableTranscript(sessionId: string): Promise<WorkbenchEvent[]> {
     const session = this.options.store.getSession(sessionId);
     if (this.unavailable(this.backendId(session))) return [];

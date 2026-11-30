@@ -23,6 +23,7 @@ import { claudeWarmKey, sessionClaudeWarmKey, startClaudeWarm, stopClaudeWarm, t
 import type { UsageTranscript } from '../../stats/types.js';
 import { claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
 import { findClaudeTranscript, forkClaudeTranscript } from './history.js';
+import { readClaudeImage } from './image-snapshots.js';
 import { readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
 import { claudePromptKey, parseRow, type ClaudeRow } from './rows.js';
@@ -165,6 +166,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     usage: (host, session, profile, known) => this.usageTranscript(host, session, profile, known),
     context: (host, session, profile, options) => this.readContextTranscript(host, session, profile, options),
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
+    image: (host, session, profile, snapshot, maxBytes) => readClaudeImage(host.journal, session, configDirOf(profile), snapshot, maxBytes, host.getProject(session.projectId).cwd),
     requests: (_host, session, profile, options) => readClaudeRequests(session, configDirOf(profile), options.lane, options.agentId, options.signal),
   };
   readonly id = backendId;

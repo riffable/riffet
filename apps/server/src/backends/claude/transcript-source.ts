@@ -6,8 +6,8 @@ import { subagentMetaId, turnMetaId, type LaneWriter, type TranscriptSource, typ
 import { ClaudeActivities, type ClaudeActivitiesState } from './activity.js';
 import { activeTurnOf, initialState, isNotificationText, reduce } from './session-state.js';
 import { ClaudeSubagentDiscovery, type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
-import { mapRow, type ClaudeTranscriptHooks, type MapperState } from './row-mapper.js';
-import { claudeApiFailure, claudeFailureText, claudePromptKey, claudeRowSignals, clip, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
+import { mapRow, readImageSnapshot, type ClaudeTranscriptHooks, type MapperState } from './row-mapper.js';
+import { claudeApiFailure, claudeFailureText, claudePromptKey, claudeRowSignals, clip, imageSnapshotFile, MAX_IMAGE_SNAPSHOT_ROW_BYTES, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
 import { ClaudeLiveDrafts, type LiveDrift } from './live/drafts.js';
 import type { ClaudeScreenFeed } from './live/feed.js';
 import { EMPTY, LaneRead, NO_TIME, OpenCalls, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLine, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
@@ -496,12 +496,80 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   private async read(w: LaneWriter, files: ReadonlyArray<string | undefined>, cursor: Cursor, limit: number, metas: readonly SubagentMeta[], signal?: AbortSignal): Promise<{ done: boolean; read: number }> {
     if (!await this.repairLifecycle(w, files, cursor, true, signal)) return { done: false, read: 0 };
     cursor = decode(w.cursor) ?? cursor;
+    if (!await this.repairReadImages(w, files, cursor, signal)) return { done: false, read: 0 };
+    cursor = decode(w.cursor) ?? cursor;
     if (!await this.recoverForkActivities(w, files, cursor, metas, signal)) return { done: false, read: 0 };
     cursor = decode(w.cursor) ?? cursor;
     const reader = new LaneRead(this, w, cursor, true);
     const result = await reader.run(files, limit, signal);
     if (result.done && !signal?.aborted) await reader.settle(metas, this.options.exited?.());
     return result;
+  }
+
+  /** Add image references to existing Read results once, preserving their turn, path and other content. */
+  private async repairReadImages(w: LaneWriter, files: ReadonlyArray<string | undefined>, cursor: Cursor, signal?: AbortSignal): Promise<boolean> {
+    if (cursor.imageSnapshots === 1) return true;
+    const sessionId = this.options.nativeSessionId();
+    for (let f = 0; f <= cursor.f; f += 1) {
+      const path = files[f];
+      const snapshotFile = path && imageSnapshotFile(path, w.lane);
+      if (!path || !snapshotFile) continue;
+      const handle = await openFile(path);
+      if (!handle) continue;
+      try {
+        const { size } = await handle.stat();
+        const end = f === cursor.f ? Math.min(size, cursor.o) : size;
+        let position = 0, buffer = EMPTY, partial = false, since = performance.now();
+        while (position < end) {
+          if (signal?.aborted) return false;
+          const chunkSize = Math.min(MAX_IMAGE_SNAPSHOT_ROW_BYTES - buffer.length, Math.max(READ_CHUNK, buffer.length));
+          const chunk = await readRange(handle, position, Math.min(end, position + chunkSize));
+          if (!chunk.length) break;
+          const bytes = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+          const changes: NativeWorkbenchEvent[] = [];
+          for (const line of linesOf(bytes, position - buffer.length, partial)) {
+            if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); if (signal?.aborted) return false; }
+            if (!line.bytes.includes('"image"')) continue;
+            const row = parseLine(line.bytes);
+            if (!row || w.lane === 'main' && (row.isSidechain === true || row.agentId !== undefined)) continue;
+            const uuid = string(row.uuid) ?? `line-${line.start}`;
+            const snapshotRef = snapshotFile(line.start, line.bytes.length);
+            if (!snapshotRef) continue;
+            for (const [resultIndex, part] of toolResultsOf(row).entries()) {
+              const toolUseId = string(part.tool_use_id);
+              if (!toolUseId || part.is_error === true) continue;
+              const nativeId = `claude:${sessionId ?? this.sessionId}:${uuid}:${resultIndex}`;
+              const event = w.event(nativeId);
+              if (event?.type !== 'tool_call_update' || event.data.toolName !== 'Read'
+                || event.data.toolCallId !== toolUseId || event.data.status !== 'completed' || !Array.isArray(event.data.content)) continue;
+              const images = toolResultImages(part.content).slice(0, 4);
+              let imageIndex = 0, changed = false;
+              const content = event.data.content.map((item: unknown) => {
+                const wrapper = record(item);
+                const image = record(wrapper?.content);
+                if (image?.type !== 'image') return item;
+                const index = imageIndex++;
+                if (image.snapshot) return item;
+                const snapshot = readImageSnapshot(record(images[index]?.source), () => snapshotRef(uuid, toolUseId, index, nativeId), image);
+                if (!snapshot) return item;
+                changed = true;
+                return { ...wrapper, content: snapshot };
+              });
+              if (changed) changes.push({ ...event, data: { ...event.data, content } });
+            }
+          }
+          if (changes.length) w.commit({ events: changes, cursor: w.cursor, reproject: true });
+          const newline = bytes.lastIndexOf(0x0a);
+          // A record larger than the budget cannot produce a snapshot. Drop its fragments through its newline.
+          partial = newline < 0 && (partial || bytes.length >= MAX_IMAGE_SNAPSHOT_ROW_BYTES);
+          buffer = partial ? EMPTY : newline >= 0 ? bytes.subarray(newline + 1) : bytes;
+          position += chunk.length;
+        }
+      } finally { await handle.close(); }
+    }
+    if (signal?.aborted) return false;
+    w.commit({ events: [], cursor: JSON.stringify({ ...cursor, imageSnapshots: 1 }) });
+    return true;
   }
 
   /** Recover only omitted Skill activities before an old cursor; never replay input or unrelated events. */
@@ -752,6 +820,8 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       let cursor = decode(child.cursor);
       if (cursor && !await sameFile(meta.file, cursor)) { child.rebuild('identity-changed'); cursor = undefined; }
       if (cursor && !await this.repairLifecycle(child, [meta.file], cursor, false, signal)) { caughtUp = false; continue; }
+      cursor = decode(child.cursor);
+      if (cursor && !await this.repairReadImages(child, [meta.file], cursor, signal)) { caughtUp = false; continue; }
       cursor = decode(child.cursor);
       const reader = new LaneRead(this, child, cursor ?? fresh(0, 0), false);
       const { done, read } = await reader.run([meta.file], budget, signal);

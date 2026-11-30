@@ -42,7 +42,9 @@ struct ConversationTool: View {
             }
             // Details sit under the title, past the 16pt icon slot, and fade in as the row opens.
             if !tool.opensSubagent && isExpanded { details(tool).padding(.leading, 24).padding(.bottom, 6).transition(.asymmetric(insertion: .opacity.animation(RiffetMotion.release), removal: .identity)) }
-            ForEach(Array(tool.images.enumerated()), id: \.offset) { _, image in imageView(image) }
+            ForEach(Array(tool.images.enumerated()), id: \.offset) { _, image in
+                ConversationToolImage(image: image, workbench: workbench, projectID: projectID, sessionID: item.event.sessionId)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
     }
     private func header(_ tool: ToolPresentation, activityState: ActivityView? = nil) -> some View {
@@ -70,11 +72,7 @@ struct ConversationTool: View {
         }
     }
     private func details(_ tool: ToolPresentation) -> some View {
-        ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID)
-    }
-    @ViewBuilder private func imageView(_ image: ToolImage) -> some View {
-        if let src = image.path ?? image.dataUrl { ConversationImage(workbench: workbench, projectID: projectID, source: src, label: image.caption, pixelSize: conversationPixelSize(image.width?.doubleValue, image.height?.doubleValue)) }
-        else if image.omitted { Label(image.placeholder, systemImage: "photo").riffetFont(.caption).foregroundStyle(palette.fg4) }
+        ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID, imagesAlreadyShown: !tool.failed)
     }
 }
 
@@ -83,6 +81,7 @@ private struct ConversationToolDetails: View {
     let tool: ToolPresentation
     let workbench: Workbench
     let projectID: String
+    var imagesAlreadyShown = false
     @Environment(\.palette) private var palette
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -115,15 +114,35 @@ private struct ConversationToolDetails: View {
                 case let .questionAnswer(answer): VStack(alignment: .leading, spacing: 6) { if let question = answer.question { Text(question).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3) }; Text(answer.answers.isEmpty ? String(localized: "已跳过", bundle: .riffet) : answer.answers.joined(separator: String(localized: "、", bundle: .riffet))).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2) }.frame(maxWidth: .infinity, alignment: .leading)
                 case let .diff(diff): ConversationToolDiff(diff: diff, workbench: workbench, projectID: projectID, stateID: "tool.\(tool.id).block.\(blockIndex).diff").accessibilityIdentifier("toolDiff.\(tool.id).\(blockIndex)")
                 case let .terminal(terminal): NavigationLink { TerminalPage(workbench: workbench, projectID: projectID, terminalID: terminal.terminalId) } label: { Label("打开终端输出", systemImage: "terminal").riffetFont(.caption).foregroundStyle(palette.fg3) }
-                case let .image(image): if tool.failed { imageView(image.image) } // Successful images already appear once beneath the folded row.
+                case let .image(image):
+                    if !imagesAlreadyShown {
+                        ConversationToolImage(image: image.image, workbench: workbench, projectID: projectID, sessionID: item.event.sessionId)
+                    }
                 }
             }
             if !tool.hasDetails { Text("没有更多详情").riffetFont(.caption).foregroundStyle(palette.fg4) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    @ViewBuilder private func imageView(_ image: ToolImage) -> some View {
-        if let src = image.path ?? image.dataUrl { ConversationImage(workbench: workbench, projectID: projectID, source: src, label: image.caption, pixelSize: conversationPixelSize(image.width?.doubleValue, image.height?.doubleValue)) }
-        else if image.omitted { Label(image.placeholder, systemImage: "photo").riffetFont(.caption).foregroundStyle(palette.fg4) }
+}
+
+private struct ConversationToolImage: View {
+    let image: ToolImage
+    let workbench: Workbench
+    let projectID: String
+    let sessionID: String
+    @Environment(\.palette) private var palette
+    private var source: String? {
+        if let snapshot = image.snapshotPath(sessionId: sessionID) {
+            return workbench.resources.serverURL(for: snapshot)?.absoluteString
+        }
+        return image.path ?? image.dataUrl
+    }
+    var body: some View {
+        if let source {
+            ConversationImage(workbench: workbench, projectID: projectID, source: source, label: image.caption, pixelSize: conversationPixelSize(image.width?.doubleValue, image.height?.doubleValue))
+        } else if image.omitted {
+            Label(image.placeholder, systemImage: "photo").riffetFont(.caption).foregroundStyle(palette.fg4)
+        }
     }
 }
 

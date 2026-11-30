@@ -65,11 +65,12 @@ function LocationChip({ path, line, outside, onOpenPath, onRevealPath }: {
   );
 }
 
-/** Tool images name a file the server can read, or carry small inline bytes; larger inline images are left out upstream. */
+/** Tool images can refer to a captured result, name a file or carry inline bytes. */
 function ToolImage({ content, root, maxHeight }: { content: Record<string, unknown>; root?: string; maxHeight?: number }) {
   const { t } = useLingui();
   const imageSource = useImageSource();
   const path = str(content.path);
+  const snapshot = str(content.snapshot);
   const uri = str(content.uri);
   const name = str(content.name);
   const mimeType = str(content.mimeType);
@@ -77,10 +78,10 @@ function ToolImage({ content, root, maxHeight }: { content: Record<string, unkno
   const bytes = typeof content.bytes === 'number' ? content.bytes : undefined;
   const width = pixelEdge(content.width);
   const height = pixelEdge(content.height);
-  const src = path ? imageSource(path) : uri ? uri : data && mimeType?.startsWith('image/') ? `data:${mimeType};base64,${data}` : undefined;
+  const src = path || snapshot ? imageSource(path ?? '', snapshot) : uri ? uri : data && mimeType?.startsWith('image/') ? `data:${mimeType};base64,${data}` : undefined;
   const label = name ?? (path ? stripRoot(path, root) : undefined);
   if (src) return <ZoomableImage src={src} name={name ?? (path ? path.split('/').pop() || path : t`工具返回的图片`)} {...(label ? { label } : {})} {...(path ? { path } : {})} {...(width && height ? { size: { width, height } } : {})} {...(maxHeight ? { maxHeight } : {})} placeholder="large" />;
-  if (!path && content.omitted !== true) return null;
+  if (!path && !snapshot && content.omitted !== true) return null;
   // An image left out upstream still says which one it was and how big: `图片未在此展示 · wk-hero.png · 820×520 · 196 KB`.
   const parts = [name ?? label, width && height ? `${width}×${height}` : undefined, bytes && bytes > 0 ? formatBytes(bytes) : undefined].filter(Boolean);
   const text = path ? t`图片 · ${label}` : parts.length ? t`图片未在此展示 · ${parts.join(' · ')}` : t`工具返回了一张图片，未在此展示`;
@@ -114,7 +115,7 @@ function toolContents(view: ToolView, listSeparator: string, root?: string, onOp
     if (item.type === 'markdown' && typeof item.text === 'string' && item.text.trim()) return <Markdown key={index} text={item.text} />;
     const content = isRecord(item.content) ? item.content : undefined;
     if (content?.type === 'text' && typeof content.text === 'string' && content.text.trim()) return <CodeBlock key={index} copy={content.text} remember={`output:${index}`}>{content.text}</CodeBlock>;
-    if (content?.type === 'image' && (str(content.path) || str(content.uri) || content.omitted === true || str(content.data) && str(content.mimeType)?.startsWith('image/'))) return <ToolImage key={index} content={content} root={root} />;
+    if (content?.type === 'image' && (str(content.path) || str(content.snapshot) || str(content.uri) || content.omitted === true || str(content.data) && str(content.mimeType)?.startsWith('image/'))) return <ToolImage key={index} content={content} root={root} />;
     return null;
   }).filter(Boolean);
   const diffPaths = new Set(view.contents.flatMap(item => item.type === 'diff' && str(item.path) ? [stripRoot(str(item.path)!, root)] : []));

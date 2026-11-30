@@ -1,10 +1,11 @@
 import { isAbsolute } from 'node:path';
 import type { FileSnapshotRecord, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
 import { describeCommandActions } from '../../../../../packages/timeline/src/toolTitle.js';
+import { canServeSessionImage } from '../../timeline/media.js';
 import { commandActions } from '../shared/command-actions.js';
 import { isImagePath, toolImageContent } from '../shared/tool-images.js';
 import { ClaudeActivities, commandNameOf, exitCodeOf, localCommandOutput, noticeRowKind, shellInputOf, shellOutputOf, taskNotification, type ClaudeActivityHooks } from './activity.js';
-import { clip, record, string, INTERRUPTED_MARKER, claudeApiFailure, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt } from './rows.js';
+import { clip, record, recordedImageBytes, string, INTERRUPTED_MARKER, claudeApiFailure, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt, toolResultImages, toolResultsOf } from './rows.js';
 
 /** Edits are whole-file sized: `Write` sends the file's full text. Matches the other backends' limit. */
 export const EDIT_LIMIT = 256 * 1024;
@@ -73,6 +74,7 @@ export interface ClaudeTranscriptHooks {
   observedChanges?: (toolUseId: string) => readonly Record<string, unknown>[] | undefined;
   /** Exact before/after per-file snapshots captured around an edit tool or shell command (`file-snapshots.ts`). */
   fileSnapshots?: (toolUseId: string) => readonly FileSnapshotRecord[] | undefined;
+  imageSnapshotRef?: (rowId: string, toolUseId: string, index: number, eventId: string) => string;
   onModel?: (model: string) => void;
   /** Read-only exports associate the response model with its original message identity. */
   onMessageModel?: (nativeId: string, model: string) => void;
@@ -243,8 +245,17 @@ function questionAnswers(call: ToolCall, result: Record<string, unknown>): Array
   });
 }
 
+/** Add a transcript source to path-based or omitted images. Inline images are already immutable. */
+export function readImageSnapshot(source: Record<string, unknown> | undefined, ref: () => string, metadata: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (metadata.data || metadata.uri) return undefined;
+  const bytes = recordedImageBytes(source);
+  const mimeType = string(source?.media_type);
+  if (!bytes || !canServeSessionImage(mimeType, bytes)) return undefined;
+  return { ...metadata, snapshot: ref(), mimeType, bytes };
+}
+
 /** A tool_result is either a string or text/image blocks; Read of an image file answers with the latter. */
-export function toolResultContent(value: unknown, call: ToolCall | undefined, failed: boolean, unbounded = false): Array<Record<string, unknown>> {
+export function toolResultContent(value: unknown, call: ToolCall | undefined, failed: boolean, unbounded = false, snapshotRef?: (index: number) => string): Array<Record<string, unknown>> {
   const single = string(value);
   if (single) return [{ type: 'content', content: { type: 'text', text: unbounded ? single : clip(single) } }];
   if (!Array.isArray(value)) return [];
@@ -253,7 +264,7 @@ export function toolResultContent(value: unknown, call: ToolCall | undefined, fa
   // The browser's screenshot saves the picture as an attachment and names its path in the JSON text; the row then loads it by that path.
   const savedPath = call && /(?:^|__)browser_screenshot$/.test(call.name) ? savedScreenshot(text) : undefined;
   const sourcePath = string(call?.input.file_path);
-  const images = failed ? [] : blocks.filter(block => block.type === 'image').slice(0, unbounded ? undefined : 4).map((block, index) => {
+  const images = failed ? [] : toolResultImages(blocks).slice(0, unbounded ? undefined : 4).map((block, index) => {
     const source = record(block.source);
     const data = source?.type === 'base64' ? string(source.data) : undefined;
     const mimeType = string(source?.media_type);
@@ -261,7 +272,10 @@ export function toolResultContent(value: unknown, call: ToolCall | undefined, fa
     // A picture slimmed out of its row (`slim`) still says how big it was, as its data would have.
     const omitted = !path && typeof source?.omittedBytes === 'number' ? source.omittedBytes : undefined;
     // A saved screenshot's path is an attachment object (`<id>.bin`); the row names the picture instead.
-    return toolImageContent({ ...(path ? { path } : {}), ...(path && path === savedPath ? { name: 'screenshot.jpg' } : {}), ...(data ? { data } : {}), ...(omitted ? { bytes: omitted } : {}), ...(mimeType ? { mimeType } : {}) }, { unbounded });
+    const item = toolImageContent({ ...(path ? { path } : {}), ...(path && path === savedPath ? { name: 'screenshot.jpg' } : {}), ...(data ? { data } : {}), ...(omitted ? { bytes: omitted } : {}), ...(mimeType ? { mimeType } : {}) }, { unbounded });
+    const image = record(item.content);
+    const snapshot = call?.name === 'Read' && image && snapshotRef && readImageSnapshot(source, () => snapshotRef(index), image);
+    return snapshot ? { ...item, content: snapshot } : item;
   });
   return [...(text ? [{ type: 'content', content: { type: 'text', text: unbounded ? text : clip(text) } }] : []), ...images];
 }
@@ -364,8 +378,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
   };
 
   if (type === 'user') {
-    const parts = Array.isArray(content) ? content.map(record).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-    const toolResults = parts.filter(part => part.type === 'tool_result');
+    const toolResults = toolResultsOf(row);
     for (const [index, part] of toolResults.entries()) {
       const toolUseId = string(part.tool_use_id);
       if (!toolUseId) continue;
@@ -409,9 +422,12 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
       const overwriteDiff = !patchedDiffs && editPath && !failed && toolResults.length === 1 && call?.name === 'Write' && rowResult.type === 'update' && string(call.input.content) !== undefined
         ? [{ type: 'diff', path: editPath, oldText: '', newText: clip(string(call.input.content)!, hooks.unbounded ? Infinity : EDIT_LIMIT), status: 'modified', created: false }]
         : undefined;
-      const baseResultContent = receipt ? [] : answered ?? toolResultContent(part.content, call, failed, hooks.unbounded);
+      const result = resultBase(index, call);
+      const snapshotRef = call?.name === 'Read' ? hooks.imageSnapshotRef : undefined;
+      const baseResultContent = receipt ? [] : answered ?? toolResultContent(part.content, call, failed, hooks.unbounded,
+        snapshotRef ? imageIndex => snapshotRef(uuid, toolUseId, imageIndex, result.nativeId) : undefined);
       const resultContent = [...(patchedDiffs ?? overwriteDiff ?? []), ...baseResultContent, ...observed];
-      events.push({ ...resultBase(index, call), type: 'tool_call_update', data: {
+      events.push({ ...result, type: 'tool_call_update', data: {
         sessionUpdate: 'tool_call_update', toolCallId: toolUseId, status: failed ? 'failed' : 'completed',
         ...(call ? { toolName: call.name } : { contextMissing: true }),
         ...(resultContent.length ? { content: resultContent } : {}),

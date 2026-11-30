@@ -5,6 +5,11 @@ const MAX_SESSIONS = 32;
 
 export interface ServedImage { bytes: Buffer; type: string }
 
+/** A tool result can name a snapshot only when the session media route can serve its format and size. */
+export function canServeSessionImage(type: string | undefined, byteLength: number): type is string {
+  return type !== undefined && SERVED.has(type) && byteLength > 0 && byteLength <= MEDIA_MAX_BYTES;
+}
+
 /**
  * The images of a conversation's own tool calls, for a client that holds only the path the call named
  * (a screenshot an agent read or viewed). A file is served when the conversation named exactly that path,
@@ -30,7 +35,7 @@ export class SessionMedia {
     if (!await this.named(sessionId, path)) return undefined;
     try {
       const { mimeType, data } = await this.load(sessionId, path, allowOutside);
-      return SERVED.has(mimeType) && data.length <= MEDIA_MAX_BYTES ? { bytes: data, type: mimeType } : undefined;
+      return canServeSessionImage(mimeType, data.length) ? { bytes: data, type: mimeType } : undefined;
     } catch { return undefined; }
   }
 

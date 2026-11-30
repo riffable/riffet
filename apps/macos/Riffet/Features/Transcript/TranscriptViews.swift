@@ -1260,6 +1260,7 @@ final class ImageFragmentView: FragmentView, NSDraggingSource, HoverTarget {
     var asset: (name: String, path: String?) {
         switch spec?.source {
         case let .projectFile(_, path)?: return ((path as NSString).lastPathComponent, path)
+        case let .toolSnapshot(_, path?)?: return ((path as NSString).lastPathComponent, path)
         case let .url(src)? where !src.hasPrefix("data:"):
             let path = URL(string: src).flatMap { $0.isFileURL || $0.scheme == nil ? $0.path : nil } ?? src
             return ((path as NSString).lastPathComponent.isEmpty ? String(localized: "图片.png") : (path as NSString).lastPathComponent, path)

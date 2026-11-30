@@ -872,7 +872,7 @@ struct RowBuilder {
 
     private mutating func toolCall(_ tool: TimelineItemTool, turnActive: Bool, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         if let job = tool.job { return self.job(job, key: tool.key, x: x, y: y, width: width) }
-        return self.tool(toolPresentation(item: tool, root: root, stale: !turnActive), key: tool.key, activity: currentToolActivity(item: tool), x: x, y: y, width: width)
+        return self.tool(toolPresentation(item: tool, root: root, stale: !turnActive), key: tool.key, sessionId: tool.event.sessionId, activity: currentToolActivity(item: tool), x: x, y: y, width: width)
     }
 
     private mutating func thought(_ item: TimelineItemThought, running: Bool, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
@@ -901,7 +901,7 @@ struct RowBuilder {
         return style.row + 4 + body + 4
     }
 
-    private mutating func tool(_ presentation: ToolPresentation, key: String, activity: NativeActivity?, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+    private mutating func tool(_ presentation: ToolPresentation, key: String, sessionId: String, activity: NativeActivity?, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         let id = "tool:\(key)"
         let rowH = callRow
         let lead: CGFloat = 24
@@ -952,7 +952,7 @@ struct RowBuilder {
             cursor += 4
             for (index, image) in images.enumerated() {
                 if index > 0 { cursor += 8 }
-                cursor += toolImage(image, maxHeight: 220, x: x + lead, y: cursor, width: width - lead - tail)
+                cursor += toolImage(image, sessionId: sessionId, maxHeight: 220, x: x + lead, y: cursor, width: width - lead - tail)
             }
             cursor += 4
         }
@@ -961,7 +961,7 @@ struct RowBuilder {
             if background, !presentation.isCommand {
                 cursor += textBlock(text.plain(presentation.title, size: 13, color: style.color(\.fg2)), x: x + lead, y: cursor, width: width - lead - tail) + 8
             }
-            cursor += toolDetails(presentation, x: x + lead, y: cursor, width: width - lead - tail)
+            cursor += toolDetails(presentation, sessionId: sessionId, x: x + lead, y: cursor, width: width - lead - tail)
             if background, let activity {
                 cursor += 8 + backgroundTaskMetadata(activity, fallbackTime: nil, x: x + lead, y: cursor + 8, width: width - lead - tail)
             }
@@ -1001,12 +1001,12 @@ struct RowBuilder {
             }
             cursor += textBlock(text.plain("#\(index + 1)", size: 11, color: style.color(\.fg4), mono: true), x: x + lead, y: cursor, width: width - lead - tail, selectable: false) + 4
             let pres = toolPresentation(item: sub, root: root, stale: true)
-            cursor += toolDetails(pres, x: x + lead, y: cursor, width: width - lead - tail)
+            cursor += toolDetails(pres, sessionId: sub.event.sessionId, x: x + lead, y: cursor, width: width - lead - tail)
         }
         return cursor + 8 - y
     }
 
-    private mutating func toolDetails(_ presentation: ToolPresentation, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+    private mutating func toolDetails(_ presentation: ToolPresentation, sessionId: String, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         var cursor = y
         var first = true
         func gap() -> CGFloat {
@@ -1044,7 +1044,7 @@ struct RowBuilder {
             case let .text(output):
                 cursor += codeBlock(output.text, language: nil, prefix: nil, maxHeight: 320, syntax: outputSyntax(output.text, presentation), x: x, y: cursor, width: width)
             case let .image(image):
-                cursor += toolImage(image.image, maxHeight: 420, x: x, y: cursor, width: width)
+                cursor += toolImage(image.image, sessionId: sessionId, maxHeight: 420, x: x, y: cursor, width: width)
             }
         }
         if !presentation.hasDetails {
@@ -1062,10 +1062,13 @@ struct RowBuilder {
         return CodeHighlighter.language(forPath: presentation.locations[0].path)
     }
 
-    private mutating func toolImage(_ image: ToolImage, maxHeight: CGFloat, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+    private mutating func toolImage(_ image: ToolImage, sessionId: String, maxHeight: CGFloat, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         let source: TimelineImageSource
         let label: String
-        if let path = image.path {
+        if let snapshot = image.snapshotPath(sessionId: sessionId) {
+            source = .toolSnapshot(requestPath: snapshot, originalPath: image.path)
+            label = image.caption
+        } else if let path = image.path {
             source = .url(path)
             label = image.caption
         } else if let data = image.dataUrl {

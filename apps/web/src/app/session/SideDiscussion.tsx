@@ -15,7 +15,7 @@ import { useSessionSync } from './useSessionSync';
 import { useSessionTranscript } from './useSessionTranscript';
 import { isUncertainRequest } from './nativeOutbox';
 import { SessionMarksContext } from './marks';
-import { ImageSourceContext, projectImageSource } from './imageSource';
+import { ImageSourceContext, sessionImageSource } from './imageSource';
 import { FileAccessContext } from './fileAccess';
 import { SubagentContext, SubagentStoreContext, NativeJobStoreContext } from './subagents';
 import { ActivityContext, useActivityControls } from './Activities';
@@ -378,7 +378,7 @@ function DiscussionConversation({ session, initialRun, active, enterBehavior, on
   const working = native.status.phase === 'busy' || native.sending || native.interrupting || native.runs.some(run => run.state === 'running');
   const transcript = useSessionTranscript(native, { working, busy: working, compacting: false });
   const activities = useActivityControls(session.id, () => native.activities);
-  const source = useMemo(() => projectImageSource(session.projectId), [session.projectId]);
+  const source = useMemo(() => sessionImageSource(session.projectId, session.id), [session.projectId, session.id]);
   return <>
     <SessionMarksContext.Provider value={undefined}>
     <AnswerBringBackContext.Provider value={onBringBack}>

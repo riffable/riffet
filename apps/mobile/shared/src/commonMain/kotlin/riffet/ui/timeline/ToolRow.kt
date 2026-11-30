@@ -466,7 +466,7 @@ private fun RegularToolRow(
                 activityState?.stats?.let { Text(it, style = type.caption, color = colors.fg3) }
                 formatDateTime(activity.endedAt ?: activity.startedAt)?.let { Text(it, style = type.caption, color = colors.fg3) }
             }
-            ToolContents(view, root, onOpenFile)
+            ToolContents(view, root, item.event.sessionId, onOpenFile)
         }
         // A screenshot is the point of the call, so a folded row still shows it (the web's `ml-6`).
         if (images.isNotEmpty() && !open) {
@@ -474,7 +474,7 @@ private fun RegularToolRow(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(start = 24.dp, bottom = 6.dp),
             ) {
-                images.forEach { ToolImage(it, root, maxHeight = 192.dp) }
+                images.forEach { ToolImage(it, root, item.event.sessionId, maxHeight = 192.dp) }
             }
         }
     }
@@ -531,7 +531,7 @@ internal fun MergedToolRow(
                 color = colors.fg4,
                 maxLines = 1,
             )
-            ToolContents(subView, root, onOpenFile)
+            ToolContents(subView, root, sub.event.sessionId, onOpenFile)
         }
     }
 }
@@ -563,14 +563,14 @@ internal fun ToolIcon(icon: ImageVector, tint: Color = TimelineTheme.colors.fg4)
 }
 
 /**
- * The web's `ToolImage`: a file the server can read, or small inline bytes. A path outside a
+ * The web's `ToolImage`: a transcript snapshot, file path, or small inline image. A path outside a
  * project, or bytes left out upstream for size, get a one-line note instead.
  *
  * The reading of the entry — which fields name and size the picture, when there is nothing to draw
  * — is the shared [toolImage] model, so this row, the web and the Swift client say the same thing.
  */
 @Composable
-private fun ToolImage(content: JsonObject, root: String?, maxHeight: Dp = 448.dp) {
+private fun ToolImage(content: JsonObject, root: String?, sessionId: String, maxHeight: Dp = 448.dp) {
     rememberResourceEnvironment()
     val colors = TimelineTheme.colors
     val files = LocalFileAccess.current
@@ -579,7 +579,9 @@ private fun ToolImage(content: JsonObject, root: String?, maxHeight: Dp = 448.dp
     val placeholder = image.placeholder
     val path = image.path
     val dataUrl = image.dataUrl
+    val snapshotPath = image.snapshotPath(sessionId)
     val source = when {
+        snapshotPath != null -> ImageSource.ServerPath(snapshotPath)
         path != null && files != null -> ImageSource.ProjectFile(files.projectId, path)
         dataUrl != null -> ImageSource.DataUrl(dataUrl)
         else -> null
@@ -590,7 +592,7 @@ private fun ToolImage(content: JsonObject, root: String?, maxHeight: Dp = 448.dp
             label = caption,
             maxHeight = maxHeight,
             detail = image.mimeType,
-            onDownload = if (path != null && files?.canDownload == true) ({ files.download(path) }) else null,
+            onDownload = if (snapshotPath == null && path != null && files?.canDownload == true) ({ files.download(path) }) else null,
         )
         return
     }
@@ -613,6 +615,7 @@ private fun ToolImage(content: JsonObject, root: String?, maxHeight: Dp = 448.dp
 private fun ToolContents(
     view: ToolView,
     root: String?,
+    sessionId: String,
     onOpenFile: (String, Int?) -> Unit,
 ) {
     val colors = TimelineTheme.colors
@@ -644,7 +647,7 @@ private fun ToolContents(
         }
     }
 
-    view.contents.forEach { item -> ToolContentBlock(item, root, onOpenFile) }
+    view.contents.forEach { item -> ToolContentBlock(item, root, sessionId, onOpenFile) }
 
     val nothingToShow = view.command == null &&
         view.locations.isEmpty() &&
@@ -667,6 +670,7 @@ private fun renderableContent(item: JsonObject): Boolean = when (jsonText(item["
 private fun ToolContentBlock(
     item: JsonObject,
     root: String?,
+    sessionId: String,
     onOpenFile: (String, Int?) -> Unit,
 ) {
     val colors = TimelineTheme.colors
@@ -720,7 +724,7 @@ private fun ToolContentBlock(
                     CodeBlock(text)
                 }
 
-                "image" -> if (content != null) ToolImage(content, root)
+                "image" -> if (content != null) ToolImage(content, root, sessionId)
 
                 else -> Unit
             }

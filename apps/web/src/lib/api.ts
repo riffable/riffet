@@ -163,6 +163,11 @@ export function projectImageUrl(projectId: string, path: string, version: string
   return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/image?path=${encodeURIComponent(path)}&version=${version}`);
 }
 
+/** A tool result image served by the server that owns the conversation. */
+export function sessionImageSnapshotUrl(sessionId: string, snapshot: string): string {
+  return withClientFeatures(`/api/sessions/${encodeURIComponent(sessionId)}/media?snapshot=${encodeURIComponent(snapshot)}`);
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;

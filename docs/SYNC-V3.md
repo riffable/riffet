@@ -24,9 +24,14 @@ GET /api/v3/sessions/:id/outline?lane&generation
 GET /api/v3/sessions/:id/outputs/diff?path=<规范路径>                                     → SessionOutputDiff（本会话单文件净 Diff，基于快照账本；无快照返回 404，客户端回退工作区 Git Diff）
 GET /api/v3/sessions/:id/find?lane&generation&q=<查询>                                   → LaneFind（会话内查找：整条车道按 pos 排序的命中行；客户端以 around=<pos> 翻到未加载的命中）
 GET /api/sessions/:id/blobs/:hash                                                          不变
+GET /api/sessions/:id/media?snapshot=<工具结果引用>                                          该次工具调用返回的图片字节
 ```
 
 发送、引导、交互、停止活动等控制请求不变。
+
+Claude `Read` 返回路径图片时，工具行的 `content.snapshot` 指向那次调用在原始转写里的图片。`path` 保留文件名和位置。客户端显示预览时才请求快照；只有路径的记录仍走原有文件预览。旧客户端继续使用 `path`，已内联的小图沿用原数据。快照随原始转写保留，服务端按会话校验引用、图片格式和大小。
+
+**多服务器**　工具图片属于会话（A 类），请求发给会话所在服务器，复用会话媒体接口的 `serve` 策略。对端离线时显示现有的图片加载失败状态。Mac 属于 W 类，原生会话使用相同的快照。
 
 ## 消息（`packages/contracts/src/sync.ts`）
 

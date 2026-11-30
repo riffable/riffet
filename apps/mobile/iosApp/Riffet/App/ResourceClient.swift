@@ -88,6 +88,11 @@ final class ResourceClient {
     func fileURL(projectID: String, path: String, image: Bool = false) -> URL? {
         endpoint("/api/projects/\(projectID)/file/\(image ? "image" : "raw")", query: [URLQueryItem(name: "path", value: path)])
     }
+    func serverURL(for path: String) -> URL? {
+        guard path.hasPrefix("/api/") else { return nil }
+        let resolved = host.api?.resolvePath(path: path, query: []) ?? path
+        return URL(string: resolved, relativeTo: baseURL)?.absoluteURL
+    }
     func endpoint(_ path: String, query: [URLQueryItem] = []) -> URL? {
         let resolved = host.api?.resolvePath(path: path, query: []) ?? path
         var value = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)

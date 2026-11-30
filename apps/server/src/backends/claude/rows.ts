@@ -1,3 +1,7 @@
+import { basename, dirname } from 'node:path';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
+import { MEDIA_MAX_BYTES } from '../../timeline/media.js';
 import { INLINE_IMAGE_LIMIT } from '../shared/tool-images.js';
 import { type ClaudeSignal, type ClaudeTurnOrigin } from './session-state.js';
 import { compactedOutput, localCommandOutput, shellInputOf, shellOutputOf, taskNotification } from './activity.js';
@@ -18,6 +22,49 @@ export const clip = (value: string, limit = 24 * 1024) => value.length > limit ?
 export const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 export const string = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
+
+export function toolResultImages(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.flatMap(item => {
+    const block = record(item);
+    return block?.type === 'image' ? [block] : [];
+  }) : [];
+}
+
+/** Raw image data may already have been replaced with its size by the bounded transcript parser. */
+export function recordedImageBytes(source: Record<string, unknown> | undefined): number | undefined {
+  if (source?.type !== 'base64' || !string(source.media_type)?.startsWith('image/')) return undefined;
+  const data = string(source.data);
+  if (data && BASE64.test(data)) return Buffer.byteLength(data, 'base64') || undefined;
+  const bytes = source.omittedBytes;
+  return typeof bytes === 'number' && bytes > 0 ? bytes : undefined;
+}
+
+export function toolResultsOf(row: ClaudeRow): Record<string, unknown>[] {
+  const content = record(row.message)?.content;
+  return row.type === 'user' && Array.isArray(content)
+    ? content.map(record).filter((part): part is Record<string, unknown> => part?.type === 'tool_result')
+    : [];
+}
+
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const IMAGE_AGENT_ID = /^[\w-]{1,128}$/;
+/** Claude writes the same base64 in both the tool result and its metadata. Allow room for both. */
+export const MAX_IMAGE_SNAPSHOT_ROW_BYTES = Math.min(SERVER_BUDGET.parsedTranscriptBytes, MEDIA_MAX_BYTES * 4);
+
+/** The reader only hands this the main or child transcript files it located. */
+export function imageSnapshotFile(path: string, lane: SyncLane) {
+  const name = basename(path, '.jsonl');
+  const childRoot = dirname(path);
+  const candidate = basename(childRoot) === 'subagents' && name.startsWith('agent-') ? name.slice(6) : undefined;
+  const agentId = candidate && IMAGE_AGENT_ID.test(candidate) ? candidate : undefined;
+  const sessionId = agentId ? basename(dirname(childRoot)) : name;
+  if (!SESSION_ID.test(sessionId)) return undefined;
+  return (offset: number, length: number) => {
+    if (length > MAX_IMAGE_SNAPSHOT_ROW_BYTES) return undefined;
+    return (rowId: string, toolUseId: string, index: number, eventId: string): string =>
+      Buffer.from(JSON.stringify([sessionId, agentId ?? null, offset, length, rowId, toolUseId, index, lane, eventId])).toString('base64url');
+  };
+}
 
 /**
  * The user row Claude Code writes for itself when a turn is cut short (`… for tool use` for the

@@ -39,6 +39,8 @@ co-change:
 
 ## 外部行为
 
+- 展开会话中的 Claude `Read` 图片时，`TimelineTools.tsx#ToolImage` 通过原会话读取当次工具返回的图片。子 Agent 转录沿用原会话的图片来源，分享页使用分享包中的图片。
+
 - 工作台返回会话时，`TranscriptView.tsx#TranscriptView` 按本次访问的行 ID 和视口偏移恢复阅读位置，从调用行离开时优先恢复那一行。复用 `useTranscriptScroll.ts#useTranscriptScroll` 和已有的分页定位。过程分组可按已挂载的行或虚拟列表位置定位。恢复后的目标继续作为阅读锚点，直到用户接管滚动，避免延迟展开的过程块移动调用行。访问记录只保留可序列化的坐标。
 
 - 同一调用的多次后台任务通知中，只有最近一条能读取启动行上的输出。`TimelineTools.tsx#TaskNotificationRow` 按 `blobRef` 重置已加载的全文，较早通知展开时显示它自己的内容。

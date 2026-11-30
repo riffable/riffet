@@ -407,7 +407,7 @@ private fun TimelineItem.isArtifactTool(): Boolean {
     if (view.status != "completed") return false
     return view.contents.any { entry ->
         val content = entry["content"] as? JsonObject ?: entry
-        toolImage(content, root = null)?.let { !it.omitted && (it.path != null || it.dataUrl != null) } == true
+        toolImage(content, root = null)?.let { !it.omitted && (it.path != null || it.dataUrl != null || it.snapshot != null) } == true
     }
 }
 

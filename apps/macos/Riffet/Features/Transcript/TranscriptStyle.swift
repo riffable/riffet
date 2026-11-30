@@ -281,6 +281,7 @@ enum ImageSizes {
         switch source {
         case let .attachment(id): "a|\(id)"
         case let .projectFile(project, path): "p|\(project)|\(path)"
+        case let .toolSnapshot(path, _): "snapshot|\(path)"
         case let .url(raw): raw.count > 256 ? "uh|\(projectId ?? "")|\(raw.hashValue)" : "u|\(projectId ?? "")|\(raw)"
         case let .local(data): "l|\(data.hashValue)"
         }

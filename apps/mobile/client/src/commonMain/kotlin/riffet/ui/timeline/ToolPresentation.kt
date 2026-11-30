@@ -1,5 +1,7 @@
 package riffet.ui.timeline
 
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -38,7 +40,7 @@ import riffet.core.toolView
  * comfortably (Swift) render from this instead of re-deriving the rules.
  */
 
-/** An image a tool returned: a project file the server can read, or small inline bytes. */
+/** An image a tool returned, stored with the transcript, referenced by file path, or sent inline. */
 data class ToolImage(
     val path: String?,
     val label: String?,
@@ -53,9 +55,15 @@ data class ToolImage(
     val bytes: Long? = null,
     val width: Int? = null,
     val height: Int? = null,
+    val snapshot: String? = null,
 ) {
     /** What the picture is called where it is drawn. */
     val caption: String get() = name ?: label ?: L10n.uiText("tool.imageFromTool")
+
+    fun snapshotPath(sessionId: String): String? {
+        val reference = snapshot ?: return null
+        return "/api/sessions/${sessionId.encodeURLPathPart()}/media?snapshot=${reference.encodeURLParameter()}"
+    }
 
     /**
      * The one line a row shows when there is nothing to draw: which image was left out and how big it
@@ -152,17 +160,19 @@ fun toolImage(content: JsonObject, root: String?): ToolImage? {
     val data = text(content["data"])
     val dataUrl = uri ?: if (data != null && mimeType?.startsWith("image/") == true) "data:$mimeType;base64,$data" else null
     val omitted = (content["omitted"] as? JsonPrimitive)?.booleanOrNull == true
-    if (path == null && dataUrl == null && !omitted) return null
+    val snapshot = text(content["snapshot"])?.takeIf(String::isNotEmpty)
+    if (snapshot == null && path == null && dataUrl == null && !omitted) return null
     return ToolImage(
         path = path,
         label = path?.let { stripRoot(it, root) },
         mimeType = mimeType,
         dataUrl = dataUrl,
-        omitted = omitted,
+        omitted = omitted && snapshot == null,
         name = text(content["name"]),
         bytes = long(content["bytes"])?.takeIf { it > 0 },
         width = int(content["width"])?.takeIf { it > 0 },
         height = int(content["height"])?.takeIf { it > 0 },
+        snapshot = snapshot,
     )
 }
 

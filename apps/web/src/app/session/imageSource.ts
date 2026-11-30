@@ -1,15 +1,19 @@
-import { withClientFeatures } from '@/lib/api';
+import { sessionImageSnapshotUrl, withClientFeatures } from '@/lib/api';
 import { createContext, useContext } from 'react';
 
-/** Maps a file path an agent produced or read to a URL the browser can load; `undefined` outside a project. */
-export type ImageSource = (path: string) => string | undefined;
+/** Maps an image named by the transcript to its URL. Live tool results can carry a snapshot reference. */
+export type ImageSource = (path: string, snapshot?: string) => string | undefined;
 
 export const ImageSourceContext = createContext<ImageSource>(() => undefined);
 
 export const useImageSource = () => useContext(ImageSourceContext);
 
-export function projectImageSource(projectId: string): ImageSource {
-  return path => withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/image?path=${encodeURIComponent(path)}`);
+export function sessionImageSource(projectId: string, sessionId: string): ImageSource {
+  return (path, snapshot) => {
+    if (snapshot) return sessionImageSnapshotUrl(sessionId, snapshot);
+    if (path) return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/image?path=${encodeURIComponent(path)}`);
+    return undefined;
+  };
 }
 
 const decode = (value: string) => { try { return decodeURIComponent(value); } catch { return value; } };

@@ -12,6 +12,7 @@ import { JournalLaneWriter, pullLane, turnMetaId } from '../../journal/ingest.js
 import { assertUnchanged, checkSession, rowsOf, runIngestContract, snapshot, visibleLanes, type IngestContractFixture } from '../../journal/ingest-contract.js';
 import { Journal, laneKey } from '../../journal/journal.js';
 import { ClaudeTranscript } from './history.js';
+import { readClaudeImage } from './image-snapshots.js';
 import { activeTurnOf, initialState, phaseOf, reduce } from './session-state.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 
@@ -35,7 +36,7 @@ class SessionFile {
     return this.write({ type: 'assistant', uuid: `c-${id}`, message: { id: `m-c-${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }], stop_reason: 'tool_use' } });
   }
 
-  result(id: string, content: string, toolUseResult: Record<string, unknown> = {}, error = false): this {
+  result(id: string, content: unknown, toolUseResult: Record<string, unknown> = {}, error = false): this {
     return this.write({ type: 'user', uuid: `r-${id}`, toolUseResult, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, ...(error ? { is_error: true } : {}) }] } });
   }
 
@@ -162,6 +163,58 @@ async function importAll(source: ClaudeTranscriptSource, journal: Journal): Prom
 }
 
 describe('Claude transcript source', () => {
+  it('repairs an old image result and reads each version from its own transcript row', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'riffet-claude-read-images-'));
+    dirs.push(configDir);
+    const project = join(configDir, 'projects', 'project');
+    mkdirSync(project, { recursive: true });
+    const file = new SessionFile(project, '11111111-2222-4333-8444-555555555555');
+    const path = join(configDir, 'tmp.png');
+    const original = Buffer.alloc(48 * 1024, 1);
+    const secondary = Buffer.from('second image');
+    const replacement = Buffer.alloc(48 * 1024, 2);
+    const largeSecondary = Buffer.alloc(48 * 1024, 3);
+    const imageResult = (bytes: Buffer) => [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: bytes.toString('base64') } }];
+    writeFileSync(path, original);
+    file.turn('first', current => current.call('first-read', 'Read', { file_path: path }).result('first-read', [...imageResult(original), ...imageResult(secondary), ...imageResult(largeSecondary)]));
+    const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const writer = await importAll(source(), journal);
+    const firstId = `claude:${file.id}:r-first-read:0`;
+    const first = writer.event(firstId)!;
+    const legacyCursor = JSON.parse(writer.cursor!);
+    delete legacyCursor.imageSnapshots;
+    // What a version that had only the file path wrote into the journal.
+    writer.commit({ cursor: JSON.stringify(legacyCursor), reproject: true, events: [{
+      ...first, data: { ...first.data, content: [
+        { type: 'content', content: { type: 'image', path, mimeType: 'image/png' } },
+        { type: 'content', content: { type: 'image', name: 'extra.png', mimeType: 'image/png', data: secondary.toString('base64') } },
+        { type: 'content', content: { type: 'image', omitted: true, mimeType: 'image/png', bytes: largeSecondary.length } },
+      ] },
+    }] });
+
+    const generation = writer.generation;
+    writeFileSync(path, replacement);
+    file.turn('second', current => current.call('second-read', 'Read', { file_path: path }).result('second-read', imageResult(replacement)));
+    const upgraded = await importAll(source(), journal);
+    expect(upgraded.generation).toBe(generation);
+    const reference = (id: string, index = 0) => (upgraded.event(`claude:${file.id}:r-${id}-read:0`)?.data.content as Array<{ content: { snapshot: string } }>)[index]!.content.snapshot;
+    const session = { id: 'wb', nativeSessionId: file.id } as Session;
+    expect(upgraded.event(firstId)?.data.content).toEqual([
+      { type: 'content', content: { type: 'image', path, mimeType: 'image/png', bytes: original.length, snapshot: reference('first') } },
+      { type: 'content', content: { type: 'image', name: 'extra.png', mimeType: 'image/png', data: secondary.toString('base64') } },
+      { type: 'content', content: { type: 'image', omitted: true, mimeType: 'image/png', bytes: largeSecondary.length, snapshot: reference('first', 2) } },
+    ]);
+    await expect(readClaudeImage(journal, session, configDir, reference('first'), original.length)).resolves.toEqual(original);
+    await expect(readClaudeImage(journal, session, configDir, reference('first', 2), original.length)).resolves.toEqual(largeSecondary);
+    rmSync(path);
+    await expect(readClaudeImage(journal, session, configDir, reference('second'), replacement.length)).resolves.toEqual(replacement);
+    await expect(readClaudeImage(journal, { ...session, id: 'other' }, configDir, reference('first'), original.length)).resolves.toBeUndefined();
+    const settled = snapshot(journal, 'wb');
+    await importAll(source(), journal);
+    assertUnchanged(settled, snapshot(journal, 'wb'), 'image references after a restart');
+  });
+
   it.each(['running', 'finished', 'stopped'] as const)('recovers a %s fork beyond an old cursor without reopening finished work or duplicating lanes', async (outcome) => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-fork-recovery-'));
     dirs.push(dir);

@@ -870,18 +870,22 @@ async function readTail(file: string, offset: number, probe: Buffer, size: numbe
 }
 
 /** Search only Claude's own project transcript directory for an exact native UUID. */
-export async function findClaudeTranscript(configDir: string, nativeSessionId: string): Promise<string | undefined> {
+export async function findClaudeTranscript(configDir: string, nativeSessionId: string, cwd?: string): Promise<string | undefined> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nativeSessionId)) return undefined;
   const projectRoot = join(configDir, 'projects');
+  const fileIn = async (directory: string) => {
+    const path = join(projectRoot, directory, `${nativeSessionId}.jsonl`);
+    return stat(path).then(info => info.isFile() ? path : undefined, () => undefined);
+  };
+  // Imported conversations can live under another cwd.
+  const local = cwd && await fileIn(claudeProjectSlug(cwd));
+  if (local) return local;
   let directories: string[];
   try { directories = await readdir(projectRoot); } catch { return undefined; }
   for (const directory of directories) {
     if (directory.includes('/') || directory === '.' || directory === '..') continue;
-    const candidate = join(projectRoot, directory, `${nativeSessionId}.jsonl`);
-    try {
-      const info = await stat(candidate);
-      if (info.isFile()) return candidate;
-    } catch { /* exact transcript is not present in this project folder */ }
+    const found = await fileIn(directory);
+    if (found) return found;
   }
   return undefined;
 }
