@@ -64,7 +64,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       return {revision:store.listRevision,sessions,...(removed.length?{removed}:{})};
     });
   });
-  app.post<{Body:{projectId?:string;projectless?:boolean;kind:SessionKind;title?:string;backendId?:string;backendProfileId?:string;model?:string;mode?:string;approval?:string;resumePicker?:boolean;clientSessionId?:string;workItemId?:string;chatConfig?:ModelChatConfigPatch;initialMessage?:NativeMessageBody}&RequestedNativeSession}>('/api/sessions',async(request,reply)=>{
+  app.post<{Body:{projectId?:string;projectless?:boolean;kind:SessionKind;title?:string;backendId?:string;backendProfileId?:string;model?:string;mode?:string;approval?:string;resumePicker?:boolean;clientSessionId?:string;workItemId?:string;agentMemberId?:string|null;chatConfig?:ModelChatConfigPatch;initialMessage?:NativeMessageBody}&RequestedNativeSession}>('/api/sessions',async(request,reply)=>{
     const create=async()=>{
     const body=request.body;
     try {
@@ -120,7 +120,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         const member=input.agentMemberId?teamService?.find(input.agentMemberId):teamService?.resolveFor(project);
         // Quick chats and standing member conversations are not work on the board.
         const workItemId=project.system==='quick-chat'||project.system==='assistant'||Boolean(member)?undefined:startedWorkItem(body.workItemId,{clientSessionId,text:message.text,...(input.backendId?{backendId:input.backendId}:{}),...(input.backendProfileId?{profileId:input.backendProfileId}:{}),...(input.model?{model:input.model}:{}),...(project.system?{}:{projectId:project.id})});
-        if(member&&teamService)teamService.assertCanOpenConversation(member,clientSessionId);
+        if(member&&teamService)teamService.assertCanOpenConversation(member,clientSessionId,{allowTopic:Boolean(body.agentMemberId)});
         else assertNoOtherConversation(store,project,clientSessionId);
         const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots);
         let main;

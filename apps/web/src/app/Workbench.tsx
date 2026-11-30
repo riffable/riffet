@@ -84,7 +84,7 @@ import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memb
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { MemberConfigDialog } from './team/MemberConfigDialog';
 import { InboxAlertDock, type InboxAlertItem } from './work-items/InboxAlertDock';
-import { MemberSessionSheet, MemberSessionSidebar } from './team/MemberSessionSidebar';
+import { MemberSessionSheet, MemberSessionSidebar, sessionsOfMember } from './team/MemberSessionSidebar';
 import { confirmDialog } from '@/lib/dialogs';
 const StatsPage = lazy(() => import('./stats/StatsPage').then((module) => ({ default: module.StatsPage })));
 const InboxPage = lazy(() => import('./work-items/InboxPage').then((module) => ({ default: module.InboxPage })));
@@ -99,14 +99,6 @@ const SettingsPage = lazy(() => import('./settings/SettingsPage').then((module) 
 const SettingsDialog = lazy(() => import('./settings/SettingsPage').then((module) => ({ default: module.SettingsDialog })));
 
 const pushError = (message: string) => toast.error(message);
-
-/** A quick chat has no project files, so it neither reads nor writes the shared reference list. */
-function sessionsOfMember(member: AgentMember, sessions: readonly Session[]): Session[] {
-  return sessions.filter((item) => !item.archivedAt && (
-    item.agentMemberId === member.id
-    || (member.scope.kind !== 'project' && !item.agentMemberId && item.origin?.kind !== 'call' && item.projectId === member.projectId)
-  ));
-}
 
 function resolveNoticeMember(notice: RiffetNotice, sessions: readonly Session[], members: readonly AgentMember[]): AgentMember | undefined {
   const active = members.filter((item) => !item.archivedAt);
@@ -621,12 +613,13 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     });
     return true;
   };
-  // Every way onto the default continuous 助理 with no conversation selected lands on its main conversation.
+  // Legacy entry onto the single 助理 project with no member/session selected lands on its main conversation.
+  // Explicit member navigation (`selectedMemberId` set) stays on the empty composer when opening a new topic.
   useEffect(() => {
-    if (loaded && assistantMain && selectedProjectId === assistantMain.projectId && !selectedSessionId && (!activeMember || activeMember.sessionMode === 'continuous')) {
+    if (loaded && assistantMain && selectedProjectId === assistantMain.projectId && !selectedSessionId && !selectedMemberId) {
       nav.set({ sessionId: assistantMain.id });
     }
-  }, [loaded, assistantMain, selectedProjectId, selectedSessionId, activeMember, nav]);
+  }, [loaded, assistantMain, selectedProjectId, selectedSessionId, selectedMemberId, nav]);
   const onAssistantMain = Boolean(assistantMain && session?.id === assistantMain.id);
   useEffect(() => { if (onAssistantMain) settingsStore.syncAssistantTimeZone(); }, [onAssistantMain, settings.assistant?.timeZone]);
   const approvalsList = useApprovals((state) => state.approvals);

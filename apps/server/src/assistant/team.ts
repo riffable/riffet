@@ -620,10 +620,10 @@ export class AgentTeamService {
     return next;
   }
 
-  /** Asserts that a `continuous` member does not open a second active main conversation. */
-  assertCanOpenConversation(member: AgentMember, sessionId: string): void {
+  /** Asserts that a member may open a new conversation (`allowTopic` permits extra independent topics for `continuous` members). */
+  assertCanOpenConversation(member: AgentMember, sessionId: string, options?: { allowTopic?: boolean }): void {
     if (member.archivedAt) throw new AppError('TEAM_MEMBER_ARCHIVED', 'Restore this team member before starting a conversation', 409);
-    if (member.sessionMode !== 'continuous' || !member.mainSessionId || member.mainSessionId === sessionId) return;
+    if (options?.allowTopic || member.sessionMode !== 'continuous' || !member.mainSessionId || member.mainSessionId === sessionId) return;
     try {
       if (this.deps.store.getSession(member.mainSessionId).archivedAt) return;
     } catch { return; }

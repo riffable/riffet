@@ -2632,6 +2632,10 @@ msgstr "Status unknown"
 msgid "独立一行"
 msgstr "Own row"
 
+#: src/app/team/MemberSessionSidebar.tsx
+msgid "独立话题"
+msgstr "Topics"
+
 #: src/app/onboarding/Onboarding.tsx
 msgid "用手机上的 Riffet 扫码，离开电脑也能处理审批"
 msgstr "Scan with Riffet on your phone to handle approvals away from your computer"

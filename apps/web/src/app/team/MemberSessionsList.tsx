@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { DEFAULT_AGENT_MEMBER_ID, type AgentMember, type Session } from '@contracts';
+import type { AgentMember, Session } from '@contracts';
 import { IconChevronRight, IconSquareTerminal } from '@/components/icons';
 import { StatusDot } from '@/components/ui/controls';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { relativeTime } from '@/lib/utils';
+import { sessionsOfMember } from './MemberSessionSidebar';
 
 interface Props {
   member: AgentMember;
@@ -20,13 +21,10 @@ interface Props {
 export function MemberSessionsList({ member, sessions, onSelectSession }: Props) {
   const label = useBackendLabel();
   const { t } = useLingui();
-  const rows = useMemo(() => {
-    const owned = sessions.filter((session) => !session.archivedAt && (
-      session.agentMemberId === member.id
-      || (member.id === DEFAULT_AGENT_MEMBER_ID && session.projectId === member.projectId && !session.agentMemberId)
-    ));
-    return sortSessionsByActivity(owned).slice(0, 12);
-  }, [member.id, member.projectId, sessions]);
+  const rows = useMemo(
+    () => sortSessionsByActivity(sessionsOfMember(member, sessions)).slice(0, 12),
+    [member, sessions],
+  );
 
   if (!rows.length) return null;
   return (

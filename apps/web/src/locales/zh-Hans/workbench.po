@@ -2632,6 +2632,10 @@ msgstr "状态未知"
 msgid "独立一行"
 msgstr "独立一行"
 
+#: src/app/team/MemberSessionSidebar.tsx
+msgid "独立话题"
+msgstr "独立话题"
+
 #: src/app/onboarding/Onboarding.tsx
 msgid "用手机上的 Riffet 扫码，离开电脑也能处理审批"
 msgstr "用手机上的 Riffet 扫码，离开电脑也能处理审批"

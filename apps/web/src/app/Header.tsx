@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
-import { IconArchive, IconArchiveRestore, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconMenu, IconMessagesSquare, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, type Session } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { AgentLogo } from '@/components/AgentLogo';
@@ -87,7 +87,7 @@ export interface HeaderProps extends HeaderSlots {
   onEditTags?: () => void;
   onTogglePin?: () => void;
   onOpenMemberConfig?: (memberId: string) => void;
-  memberSessionsToggle?: { open: boolean; count: number; onToggle: () => void };
+  memberSessionsToggle?: { open: boolean; badge?: 'accent' | 'warning'; onToggle: () => void };
   onToggleArchive?: () => void;
   onDelete?: () => void;
   deleteDisabled?: boolean;
@@ -308,8 +308,16 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
         {member && !mobile && memberSessionsToggle && !memberSessionsToggle.open && (
           <Tip label={t`会话列表`}>
             <Button size="icon-sm" variant="quiet" aria-label={t`会话列表`} className="relative size-7 shrink-0" onClick={memberSessionsToggle.onToggle}>
-              <IconMessagesSquare />
-              {memberSessionsToggle.count > 1 && <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-accent ring-2 ring-bg" />}
+              <IconList />
+              {memberSessionsToggle.badge && (
+                <span
+                  aria-hidden
+                  className={cn(
+                    'absolute right-1 top-1 size-1.5 rounded-full ring-2 ring-bg',
+                    memberSessionsToggle.badge === 'warning' ? 'bg-warning' : 'bg-accent',
+                  )}
+                />
+              )}
             </Button>
           </Tip>
         )}
@@ -373,8 +381,16 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
       {center && <div className="flex h-full min-h-12 min-w-0 items-center justify-center">{center}</div>}
       {member && memberSessionsToggle && mobile && (
         <Button size="icon-sm" variant="quiet" aria-label={t`会话列表`} onClick={memberSessionsToggle.onToggle} className="relative size-11 shrink-0">
-          <IconMessagesSquare />
-          {memberSessionsToggle.count > 1 && <span aria-hidden className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-accent ring-2 ring-bg" />}
+          <IconList />
+          {memberSessionsToggle.badge && (
+            <span
+              aria-hidden
+              className={cn(
+                'absolute right-2.5 top-2.5 size-1.5 rounded-full ring-2 ring-bg',
+                memberSessionsToggle.badge === 'warning' ? 'bg-warning' : 'bg-accent',
+              )}
+            />
+          )}
         </Button>
       )}
       {member && onOpenMemberConfig && mobile && (

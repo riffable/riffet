@@ -656,6 +656,63 @@ describe('team members (docs/TEAM.md)', () => {
     expect((memberSessionsRes.json() as { sessions: Array<{ id: string }> }).sessions.map(s => s.id)).toContain(callSessionId);
   });
 
+  it('allows a continuous member to start independent topic sessions without replacing its main session', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-topic-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const server = await boot(stateDir);
+    const createMemberRes = await server.call('POST', '/api/team/members', {
+      name: '投资理财顾问',
+      scope: { kind: 'personal' },
+      sessionMode: 'continuous',
+    });
+    expect(createMemberRes.statusCode, createMemberRes.body).toBe(201);
+    const advisor = createMemberRes.json() as AgentMember;
+
+    // First conversation claims `mainSessionId` and adopts the member's name.
+    const mainRes = await server.call('POST', '/api/sessions', {
+      kind: 'native',
+      projectId: advisor.projectId,
+      agentMemberId: advisor.id,
+      backendId: 'claude',
+      clientSessionId: 'advisor-main',
+      initialMessage: { commandId: 'cmd-main', text: '建立我的资产配置框架' },
+    });
+    expect(mainRes.statusCode, mainRes.body).toBe(202);
+    expect(server.team.get(advisor.id).mainSessionId).toBe('advisor-main');
+    expect(server.store.getSession('advisor-main').title).toBe('投资理财顾问');
+
+    // Second explicit member conversation opens an independent topic without overwriting `mainSessionId`.
+    const topicRes = await server.call('POST', '/api/sessions', {
+      kind: 'native',
+      projectId: advisor.projectId,
+      agentMemberId: advisor.id,
+      backendId: 'claude',
+      clientSessionId: 'advisor-topic',
+      initialMessage: { commandId: 'cmd-topic', text: '分析一下英伟达财报' },
+    });
+    expect(topicRes.statusCode, topicRes.body).toBe(202);
+    expect(server.team.get(advisor.id).mainSessionId).toBe('advisor-main');
+    const topicSession = server.store.getSession('advisor-topic');
+    expect(topicSession.agentMemberId).toBe(advisor.id);
+    expect(topicSession.title).not.toBe('投资理财顾问');
+
+    const listed = server.team.listSessions(advisor.id).map(s => s.id);
+    expect(listed).toEqual(expect.arrayContaining(['advisor-main', 'advisor-topic']));
+
+    // Archiving the member still blocks opening new topic conversations.
+    server.team.update(advisor.id, { archived: true });
+    const archivedRes = await server.call('POST', '/api/sessions', {
+      kind: 'native',
+      projectId: advisor.projectId,
+      agentMemberId: advisor.id,
+      backendId: 'claude',
+      clientSessionId: 'advisor-topic-archived',
+      initialMessage: { commandId: 'cmd-archived', text: '另一个话题' },
+    });
+    expect(archivedRes.statusCode).toBe(409);
+    expect((archivedRes.json() as { error: { code: string } }).error.code).toBe('TEAM_MEMBER_ARCHIVED');
+  });
+
   it('classifies and denies /api/team routes over server links', () => {
     expect(classifyLinkRoute('GET', '/api/team/members')).toBe('deny');
     expect(linkPolicy('GET', '/api/team/members')).toBe('deny');

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconBot, IconPanelLeft, IconSquarePen } from '@/components/icons';
-import type { AgentMember, Session } from '@contracts';
+import { isDoneUnseen, type AgentMember, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,31 @@ import { sortSessionsByActivity } from '@/lib/session-order';
 import { cn, relativeTime } from '@/lib/utils';
 import { SessionIndicator } from '../Sidebar';
 import { MemberAvatar } from './MemberAvatar';
+
+/** Interactive conversations belonging to a team member (mirrors server `team.listSessions`, excluding background runs). */
+export function sessionsOfMember(member: AgentMember, sessions: readonly Session[]): Session[] {
+  return sessions.filter((item) => !item.archivedAt
+    && item.origin?.kind !== 'assistant'
+    && item.origin?.kind !== 'council'
+    && item.origin?.kind !== 'discussion'
+    && (
+      item.agentMemberId === member.id
+      || (member.scope.kind !== 'project' && !item.agentMemberId && item.origin?.kind !== 'call' && item.projectId === member.projectId)
+    ));
+}
+
+/** Attention badge for the collapsed member sessions button: only reflects other sessions needing attention. */
+export function memberSessionsBadge(sessions: readonly Session[], activeSessionId?: string): 'warning' | 'accent' | undefined {
+  let hasAttention = false;
+  for (const item of sessions) {
+    if (item.id === activeSessionId) continue;
+    if (item.state === 'waiting') return 'warning';
+    if (item.state === 'running' || item.state === 'starting' || isDoneUnseen(item)) {
+      hasAttention = true;
+    }
+  }
+  return hasAttention ? 'accent' : undefined;
+}
 
 interface MemberSessionSidebarProps {
   member: AgentMember;
@@ -42,15 +67,19 @@ function SessionListBody({
   const sessionById = useMemo(() => new Map(allSessions.map((item) => [item.id, item])), [allSessions]);
   const memberById = useMemo(() => new Map(teamMembers.map((item) => [item.id, item])), [teamMembers]);
 
-  const { mainSession, otherSessions } = useMemo(() => {
+  const { mainSession, topicSessions, callSessions } = useMemo(() => {
     const ordered = sortSessionsByActivity(sessions);
     if (member.sessionMode !== 'continuous') {
-      return { mainSession: undefined, otherSessions: ordered };
+      return { mainSession: undefined, topicSessions: ordered, callSessions: [] as Session[] };
     }
     const main = (member.mainSessionId ? ordered.find((item) => item.id === member.mainSessionId) : undefined)
       ?? ordered.find((item) => item.origin?.kind !== 'call');
     const rest = main ? ordered.filter((item) => item.id !== main.id) : ordered;
-    return { mainSession: main, otherSessions: rest };
+    return {
+      mainSession: main,
+      topicSessions: rest.filter((item) => item.origin?.kind !== 'call'),
+      callSessions: rest.filter((item) => item.origin?.kind === 'call'),
+    };
   }, [member.sessionMode, member.mainSessionId, sessions]);
 
   const renderRow = (item: Session, options?: { main?: boolean }) => {
@@ -109,13 +138,18 @@ function SessionListBody({
       {!mobile && (
         <div className="flex h-[52px] shrink-0 items-center gap-1 px-3">
           <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-fg-3"><Trans>对话</Trans></span>
-          {member.sessionMode === 'fresh' && (
-            <Tip label={t`新对话`}>
-              <Button size="icon-sm" variant="quiet" aria-label={t`新对话`} className="size-7" onClick={onNewSession}>
-                <IconSquarePen />
-              </Button>
-            </Tip>
-          )}
+          <Tip label={t`新对话`}>
+            <Button
+              size="icon-sm"
+              variant="quiet"
+              aria-label={t`新对话`}
+              aria-pressed={!activeSessionId}
+              className={cn('size-7', !activeSessionId && 'bg-active text-fg')}
+              onClick={onNewSession}
+            >
+              <IconSquarePen />
+            </Button>
+          </Tip>
           {onCollapse && (
             <Tip label={t`收起会话列表`}>
               <Button size="icon-sm" variant="quiet" aria-label={t`收起会话列表`} className="size-7" onClick={onCollapse}>
@@ -127,7 +161,7 @@ function SessionListBody({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {mobile && member.sessionMode === 'fresh' && (
+        {mobile && (
           <button
             type="button"
             aria-current={!activeSessionId ? 'page' : undefined}
@@ -148,18 +182,27 @@ function SessionListBody({
           </div>
         )}
 
-        {otherSessions.length > 0 && (
+        {topicSessions.length > 0 && (
           <div className={cn('flex flex-col gap-0.5', mainSession && 'mt-3')}>
             {mainSession && (
               <div className="px-2 pb-1 text-2xs font-medium text-fg-4">
-                <Trans>来信与调用</Trans>
+                <Trans>独立话题</Trans>
               </div>
             )}
-            {otherSessions.map((item) => renderRow(item))}
+            {topicSessions.map((item) => renderRow(item))}
           </div>
         )}
 
-        {!mainSession && !otherSessions.length && (
+        {callSessions.length > 0 && (
+          <div className={cn('flex flex-col gap-0.5', (mainSession || topicSessions.length > 0) && 'mt-3')}>
+            <div className="px-2 pb-1 text-2xs font-medium text-fg-4">
+              <Trans>来信与调用</Trans>
+            </div>
+            {callSessions.map((item) => renderRow(item))}
+          </div>
+        )}
+
+        {!mainSession && !topicSessions.length && !callSessions.length && (
           <div className="px-2 py-4 text-xs text-fg-4">
             <Trans>暂无历史对话</Trans>
           </div>
