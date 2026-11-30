@@ -54,6 +54,7 @@ import { TranscriptView } from '../session/TranscriptView';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import { connectionNoticeState } from '../session/transcriptLoad';
 import { FailureDetails } from '../session/FailureDetails';
+import { presentFailure } from '../session/failurePresentation';
 import { SideDiscussionPanel as DiscussionPanel } from '../session/SideDiscussion';
 import type { MessageFocus } from '../session/focus-message';
 import { NativeInteractionCard } from '../session/NativeInteractionCard';
@@ -867,7 +868,15 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     ...sessionNotices.filter(notice => notice.text === failureNotice).map(notice => ({ ...notice, ...failureMessage, id: `session:${notice.text}` })),
   ];
   const transientNotices: FeedbackMessage[] = sessionNotices.filter(notice => notice.text !== failureNotice)
-    .map(notice => ({ ...notice, id: `native:${notice.text}` }));
+    .map(notice => {
+      const presented = presentFailure(notice.text, undefined, { retrying: working });
+      return {
+        id: presented.kind ? `native:${presented.kind}` : `native:${notice.text}`,
+        tone: notice.tone,
+        text: presented.summary,
+        ...(presented.detail ? { detail: presented.detail } : {}),
+      };
+    });
 
   const changeView = useCallback((next: SessionView) => { setView(next); onViewChange?.(next); }, [onViewChange]);
   // A message asked for by a search result or a plugin's view is read in the transcript.
@@ -965,6 +974,41 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     if (ok && command && !skill && (backendId === 'claude' && command !== 'compact' || paneAnswers && commandNeedsTerminal(command))) setDrawer(true);
     return ok;
   }, []);
+  const retryableFailedRunId = useMemo(() => {
+    if (archived || held || working || starting || sendingInitial || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission) return undefined;
+    const latestRun = [...native.runs]
+      .filter((run) => run.native && run.native.intent !== 'steer')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .at(-1);
+    return latestRun?.state === 'failed' && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
+  }, [archived, held, working, starting, sendingInitial, switchingConfig, switchingModel, native.sending, native.interrupting, native.hasUnknownSubmission, native.runs]);
+  const retryFailedTurn = useCallback(async (runId: string) => {
+    const run = latest.current.native.runs.find((item) => item.id === runId);
+    if (!run?.native?.input.text.trim() || latest.current.native.sending || latest.current.native.interrupting) return;
+    try {
+      const attachments = await Promise.all((run.native.input.attachmentIds ?? []).map((id) => api.attachmentMetadata(id)));
+      if (!recipientAlive.current) return;
+      const context = restoreContext({
+        context: run.native.input.context,
+        references: run.native.input.references,
+        agents: run.native.input.agents,
+      }, run);
+      await submit(run.native.input.text, attachments, context);
+    } catch (error) {
+      if (recipientAlive.current) onError(errorMessage(error, t`无法重新发送消息`));
+    }
+  }, [submit, onError, t]);
+  const openProviderSettings = useCallback(() => {
+    void stores.nav.navigate(() => {
+      if (session.backendProfileId) {
+        stores.ui.setProviderTarget({ kind: 'edit', backendId, profileId: session.backendProfileId });
+      } else {
+        stores.ui.clearProviderTarget();
+      }
+      stores.nav.openSettings('providers');
+      stores.ui.setMobileSidebar(false);
+    }, { keepUnderlying: true });
+  }, [stores.nav, stores.ui, backendId, session.backendProfileId]);
   const compactContext = useCallback(async () => {
     const { native, compactCommand, assistantMain } = latest.current;
     if (!compactCommand) return false;
@@ -1490,6 +1534,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             if (!draft || !recipientAlive.current) return;
             setRestoreDraft({ text: draft.text, attachments: draft.attachments, context: draft.context, onPersisted: draft.onPersisted, nonce: Date.now() });
           }}
+          retryableFailedRunId={retryableFailedRunId}
+          retryFailedTurnBlockedReason={connectionNotice && connectionNotice !== 'conflict' ? t`服务器离线，重连后可发送` : undefined}
+          onRetryFailedTurn={retryFailedTurn}
+          onOpenProviderSettings={!remoteSession ? openProviderSettings : undefined}
           onTurnAction={archived || assistant ? undefined : turnAction}
           onDiscuss={discussionAllowed && !archived ? discuss : undefined}
           onQuote={archived || held ? undefined : quote}

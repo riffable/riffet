@@ -1127,6 +1127,39 @@ describe('Codex native protocol controls', () => {
     } finally { await h.adapter.close(h.host); }
   });
 
+  it('surfaces retrying provider errors as a transient warning and clears them on output or turn end', async () => {
+    const h = makeHarness();
+    try {
+      await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      await h.send('cmd-retrying');
+      h.transport!.emitNativeNotification('error', {
+        threadId: 'native-thread',
+        turnId: 'turn-1',
+        willRetry: true,
+        error: { message: 'workspace routing discovery failed' },
+      });
+      expect(h.adapter.status(h.host, h.session)).toMatchObject({
+        notice: 'workspace routing discovery failed',
+        noticeLevel: 'warning',
+      });
+      // Non-retrying terminal errors are owned by turn/completed, not duplicated into the notice.
+      h.transport!.emitNativeNotification('item/agentMessage/delta', {
+        threadId: 'native-thread',
+        turnId: 'turn-1',
+        itemId: 'msg-1',
+        delta: 'Recovered',
+      });
+      expect(h.adapter.status(h.host, h.session).notice).toBeUndefined();
+      h.transport!.emitNativeNotification('error', {
+        threadId: 'native-thread',
+        turnId: 'turn-1',
+        willRetry: false,
+        error: { message: 'terminal failure' },
+      });
+      expect(h.adapter.status(h.host, h.session).notice).toBeUndefined();
+    } finally { await h.adapter.close(h.host); }
+  });
+
   it('does not assign a new thread error to a failed root turn from before recovery', async () => {
     const h = makeHarness();
     try {

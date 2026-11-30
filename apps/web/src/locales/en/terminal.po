@@ -367,9 +367,17 @@ msgstr "Couldn't read the attachment"
 msgid "无法调整终端尺寸"
 msgstr "Couldn't resize the terminal"
 
+#: src/app/terminal/NativeSession.tsx
+msgid "无法重新发送消息"
+msgstr "Could not resend message"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "更多操作"
 msgstr "More actions"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "服务器离线，重连后可发送"
+msgstr "Server is offline. Reconnect to send."
 
 #: src/app/terminal/NativeSession.tsx
 msgid "未命名会话"

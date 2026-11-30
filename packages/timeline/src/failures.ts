@@ -13,6 +13,49 @@ export function nativeTaskOutcome(run: Run): 'unknown' | 'failed' | undefined {
 
 const SUMMARY_LENGTH = 180;
 const ENVELOPE_LENGTH = 16_384;
+const HAN = /\p{Script=Han}/u;
+
+/**
+ * Coarse, user-facing categories for raw upstream/provider errors. Only unambiguous provider
+ * transport, gateway, auth, quota, endpoint and safety errors are classified; everything else
+ * stays `undefined` so the original diagnostic message is preserved verbatim.
+ */
+export type FailureKind =
+  | 'network'
+  | 'upstream_unavailable'
+  | 'rate_limit'
+  | 'auth'
+  | 'endpoint_not_found'
+  | 'safety';
+
+const HTTP_STATUS_PREFIX = '(?:http(?:/\\d(?:\\.\\d)?)?|status(?:\\s+code)?|error|api error|rejected)[\\s:=(\\[]*';
+const RATE_LIMIT_RE = /\b429\b|\btoo many requests\b|\brate[ _-]?limit(?:ed|s)?\b|\b(?:account|upstream|daily|weekly|usage)\s+quota\b|\bquota\s+(?:exceeded|exhausted|unavailable|depleted|limit)\b|\blocal request capacity\b/i;
+const AUTH_RE = new RegExp(`\\b${HTTP_STATUS_PREFIX}(?:401|403)\\b|\\bunauthorized\\b|\\bauthentication failed\\b|\\binvalid[_ ]api[_ ]key\\b|\\bapi key (?:is )?(?:invalid|missing|expired)\\b|\\btoken (?:has )?expired\\b|\\bnot authenticated\\b|\\blogin required\\b|\\bplease (?:log ?in|sign ?in)\\b`, 'i');
+const ENDPOINT_NOT_FOUND_RE = new RegExp(`\\b${HTTP_STATUS_PREFIX}404\\b|\\bunknown path\\b|\\bmodel[ _-]not[ _-]found\\b|\\b404 page not found\\b`, 'i');
+const SAFETY_RE = /\bblocked by (?:our )?safety\b|\bsafeguards flagged\b|\bcontent[_ ](?:policy|filter)\b/i;
+const UPSTREAM_UNAVAILABLE_RE = new RegExp(`\\b${HTTP_STATUS_PREFIX}(?:502|503|504)\\b|\\bbad gateway\\b|\\bservice unavailable\\b|\\bgateway timeout\\b|\\bno eligible upstream\\b|\\bat capacity\\b|\\boverloaded\\b|\\btemporarily unavailable\\b|\\bPreviewServiceUnavailable\\b`, 'i');
+const NETWORK_RE = /\bworkspace routing discovery\b|\bfetch failed\b|\bfailed to fetch\b|\bnetwork error\b|\bconnection refused\b|\bconnection reset\b|\bconnection dropped\b|\bconnection lost\b|\bconnection (?:was )?interrupted\b|\bconnection closed\b|\bstream disconnected\b|\bstream closed before\b|\brequest timed out\b|\bconnection timed out\b|\bupstream[^\n]*timed? ?out\b|\bsocket hang up\b|\btrouble connecting to the model\b|\bunable to connect\b|\bcould not connect\b|\b(?:dns|tls|ssl)\b[^\n]*\b(?:fail|error|timeout|handshake|resolve)\b|\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|ERR_NETWORK)\b/i;
+
+/**
+ * Classifies a raw failure diagnostic into an actionable category. Messages that already contain
+ * Chinese prose are treated as human-authored copy and left unclassified so specific explanations
+ * are never replaced with a generic summary.
+ */
+export function classifyFailure(text: string): FailureKind | undefined {
+  const original = text.trim();
+  if (!original) return undefined;
+  const body = envelope(original);
+  const unwrapped = (body && providerMessage(body)) || original;
+  if (HAN.test(unwrapped)) return undefined;
+  const target = unwrapped === original ? original : `${unwrapped}\n${original}`;
+  if (RATE_LIMIT_RE.test(target)) return 'rate_limit';
+  if (AUTH_RE.test(target)) return 'auth';
+  if (ENDPOINT_NOT_FOUND_RE.test(target)) return 'endpoint_not_found';
+  if (SAFETY_RE.test(target)) return 'safety';
+  if (UPSTREAM_UNAVAILABLE_RE.test(target)) return 'upstream_unavailable';
+  if (NETWORK_RE.test(target)) return 'network';
+  return undefined;
+}
 
 /** Read a provider's JSON envelope even when an HTTP transport prefixes it or appends a URL. */
 function envelope(text: string): Record<string, unknown> | undefined {

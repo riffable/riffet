@@ -15,6 +15,7 @@ import { useStore } from '@/lib/store';
 import { accountFigures, loadHint, loadTone, statusQuotaTags } from '@/lib/usage';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import type { Choice } from './model';
+import { presentFailure } from './failurePresentation';
 import { isComposingKey } from './composerKeyboard';
 import { useLingering, WAIT_GRACE_MS } from './sessionLayout';
 
@@ -483,13 +484,15 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const current = models.find((model) => model.id === value);
   const label = current?.label ?? (value || shownPlaceholder);
   const catalogError = error?.trim();
-  const failure = catalogError ? `Couldn't load models: ${catalogError}` : undefined;
+  const presentedCatalogError = catalogError ? presentFailure(catalogError) : undefined;
+  const failure = presentedCatalogError ? t`无法读取模型列表：${presentedCatalogError.title}` : undefined;
+  const failureDetail = presentedCatalogError?.detail;
   // Stays the retry while that retry runs, so the focused trigger is not disabled out from under it.
   // The Agent menu always opens so even an empty list can be rechecked.
   const retryOnly = !models.length && !failure && Boolean(onRetry) && !picksAgent && !agentColumn;
   const retryHeld = retryOnly && (loading || refreshing);
   const waited = useLingering(loading, WAIT_GRACE_MS);
-  const retryTitle = retryOnly && !loading ? failure ?? 'No models available' : undefined;
+  const retryTitle = retryOnly && !loading ? failure ?? t`没有可用模型` : undefined;
   const tags = selectionTags(params);
   const selectedEffort = params.find((param) => paramKind(param) === 'effort')?.value;
   const sorted = useMemo(() => [...params].sort((a, b) => kindOrder[paramKind(a)] - kindOrder[paramKind(b)]), [params]);
@@ -834,8 +837,8 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
         {/* The failure is the active agent's; another one previewed brings its own note in the list. */}
         {failure && previewIsActive && (
           <div role="status" className="flex shrink-0 items-center gap-2 edge-b px-3 py-1.5 text-2xs text-fg-3">
-            <span className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words">{failure}</span>
-            {onRetry && <Button size="xs" variant="quiet" className="-my-1 shrink-0" disabled={loading || refreshing} onClick={onRetry}>Retry</Button>}
+            <span title={failureDetail} className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words">{failure}</span>
+            {onRetry && <Button size="xs" variant="quiet" className="-my-1 shrink-0" disabled={loading || refreshing} onClick={onRetry}>{t`重试`}</Button>}
           </div>
         )}
         {providerColumn ? (

@@ -134,6 +134,10 @@ msgstr "{skipped} 行未改动"
 msgid "{title} · 预览不可用"
 msgstr "{title} · 预览不可用"
 
+#: src/app/session/failurePresentation.ts
+msgid "{title}，{hint}"
+msgstr "{title}，{hint}"
+
 #: src/app/session/SessionAside.tsx
 msgid "{totalCount} 个文件"
 msgstr "{totalCount} 个文件"
@@ -1582,6 +1586,10 @@ msgstr "提交"
 msgid "提交中…"
 msgstr "提交中…"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "提供商设置"
+msgstr "提供商设置"
+
 #. placeholder {0}: content.slice(0, answer)
 #: src/app/session/SessionReferences.tsx
 msgid "提问节选：{0}"
@@ -1823,6 +1831,11 @@ msgstr "无法读取交互预览文件"
 msgid "无法读取技能与工具"
 msgstr "无法读取技能与工具"
 
+#. placeholder {0}: presentedCatalogError.title
+#: src/app/session/ModelPicker.tsx
+msgid "无法读取模型列表：{0}"
+msgstr "无法读取模型列表：{0}"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "无法读取设备"
 msgstr "无法读取设备"
@@ -1834,6 +1847,14 @@ msgstr "无法读取这个尝试的改动"
 #: src/app/session/useComposerUploads.ts
 msgid "无法读取附件"
 msgstr "无法读取附件"
+
+#: src/app/session/failurePresentation.ts
+msgid "无法连接到模型服务"
+msgstr "无法连接到模型服务"
+
+#: src/app/session/failurePresentation.ts
+msgid "无法连接到模型服务，正在重试"
+msgstr "无法连接到模型服务，正在重试"
 
 #: src/app/session/Attempts.tsx
 msgid "无法追加"
@@ -2012,6 +2033,10 @@ msgstr "查看 Wire 请求"
 msgid "查看全文"
 msgstr "查看全文"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "查看原始错误"
+msgstr "查看原始错误"
+
 #: src/app/session/TimelineTools.tsx
 msgid "查看子 Agent 对话"
 msgstr "查看子 Agent 对话"
@@ -2070,6 +2095,22 @@ msgstr "模型响应时间（含首字延迟）"
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "模型对话面板"
 msgstr "模型对话面板"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型或接口地址不可用"
+msgstr "模型或接口地址不可用"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型服务暂时不可用"
+msgstr "模型服务暂时不可用"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型服务暂时不可用，正在重试"
+msgstr "模型服务暂时不可用，正在重试"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型服务鉴权失败"
+msgstr "模型服务鉴权失败"
 
 #. placeholder {0}: sample.windowSeconds
 #: src/app/session/speed.ts
@@ -2139,6 +2180,7 @@ msgid "没有匹配的文件"
 msgstr "没有匹配的文件"
 
 #: src/app/session/Composer.tsx
+#: src/app/session/ModelPicker.tsx
 msgid "没有可用模型"
 msgstr "没有可用模型"
 
@@ -2533,9 +2575,37 @@ msgstr "语音输入"
 msgid "语音输入已关闭"
 msgstr "语音输入已关闭"
 
+#: src/app/session/failurePresentation.ts
+msgid "请检查当前提供商的登录状态或 API 密钥"
+msgstr "请检查当前提供商的登录状态或 API 密钥"
+
+#: src/app/session/failurePresentation.ts
+msgid "请检查当前模型与提供商的接口地址配置"
+msgstr "请检查当前模型与提供商的接口地址配置"
+
+#: src/app/session/failurePresentation.ts
+msgid "请检查网络、VPN 或代理设置后重试"
+msgstr "请检查网络、VPN 或代理设置后重试"
+
+#: src/app/session/failurePresentation.ts
+msgid "请求受限，正在重试"
+msgstr "请求受限，正在重试"
+
 #: src/app/session/Activities.tsx
 msgid "请求未完成"
 msgstr "请求未完成"
+
+#: src/app/session/failurePresentation.ts
+msgid "请求被模型安全策略拦截"
+msgstr "请求被模型安全策略拦截"
+
+#: src/app/session/failurePresentation.ts
+msgid "请求限流或额度不足"
+msgstr "请求限流或额度不足"
+
+#: src/app/session/failurePresentation.ts
+msgid "请稍后重试，或切换其他模型与提供商"
+msgstr "请稍后重试，或切换其他模型与提供商"
 
 #: src/app/session/ComposerAttachments.tsx
 #: src/app/session/composerDraft.ts
@@ -2828,8 +2898,10 @@ msgstr "重置"
 #: src/app/session/DictationBar.tsx
 #: src/app/session/HoldToTalk.tsx
 #: src/app/session/messageCommands.tsx
+#: src/app/session/ModelPicker.tsx
 #: src/app/session/NativeInteractionCard.tsx
 #: src/app/session/SideDiscussion.tsx
+#: src/app/session/TimelineBlocks.tsx
 #: src/app/session/ToolsPicker.tsx
 #: src/app/session/VisualizationPreview.tsx
 msgid "重试"
@@ -2891,6 +2963,10 @@ msgstr "附件"
 #: src/app/session/MessageAttachments.tsx
 msgid "附件不可用"
 msgstr "附件不可用"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "隐藏原始错误"
+msgstr "隐藏原始错误"
 
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "需确认"

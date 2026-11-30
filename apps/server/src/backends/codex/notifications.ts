@@ -22,7 +22,7 @@ import { parseAsyncQuestionReplies } from './interactions.js';
 import { isCodexQuestionTool } from './question-history.js';
 import { isCodexToolItem, projectCompletedTool, projectStartedTool } from './transcript.js';
 import { userMessageText } from './project-item.js';
-import { safeProviderError } from './errors.js';
+import { safeProviderError, safeTurnError } from './errors.js';
 import type { RpcItem, RpcThread, RpcTurn } from './types.js';
 import { asArray, asRecord, finiteToken, str, toIso } from './util.js';
 
@@ -84,8 +84,9 @@ export interface CodexNotificationsContext {
  * turns, interactions, settings, log and the other objects, in the order the original chain did.
  */
 export class CodexNotifications {
-  /** A provider notice that holds only while its condition does, such as a queue position. */
+  /** A provider notice that holds only while its condition does, such as a queue position or retry warning. */
   private transientNotice: string | undefined;
+  private transientKind: 'retry' | 'other' | undefined;
   /** Notifications of the conversation's own thread. */
   private readonly routes = new Map<string, (params: Params) => void>();
   /** Notifications of a child thread: the child tracker reads the rest (see `routeChild`). */
@@ -107,6 +108,7 @@ export class CodexNotifications {
     this.routes.set('thread/goal/cleared', () => ctx.settings.adoptGoal(undefined));
     this.routes.set('queue/status', params => this.queueStatus(params));
     this.routes.set('model/fallback', params => this.modelFallback(params));
+    this.routes.set('error', params => this.turnError(params));
     this.routes.set('model/loopDetectedRecovering', () => ctx.refreshStatus({ notice: { text: `The model repeated itself; ${ctx.flavor.label} compacted the context and is retrying.`, level: 'info', source: 'other' } }));
     this.routes.set('mode/changeRequested', params => interactions.raiseModeChange(params));
     this.routes.set('mode/changeResolved', params => interactions.settleModeChange(params));
@@ -178,6 +180,8 @@ export class CodexNotifications {
       if (typeof turn?.startedAt === 'number') meter.requestStartAt = turn.startedAt * 1000;
       else meter.requestStartAt ??= Date.now();
     }
+    this.transientNotice = undefined;
+    this.transientKind = undefined;
     ctx.refreshStatus({ link: 'working', notice: undefined });
     ctx.log.forward(method, params);
   }
@@ -236,6 +240,7 @@ export class CodexNotifications {
     if (turnId) ctx.activities.turnCompleted(turnId, turn?.status as RpcTurn['status']);
     ctx.activities.hint();
     this.transientNotice = undefined;
+    this.transientKind = undefined;
     void ctx.usage.refreshContextBreakdown();
     if (turn && turnId) {
       const completedTurn = turn as unknown as RpcTurn;
@@ -285,6 +290,15 @@ export class CodexNotifications {
     } else if (type === 'exhausted') this.showTransientNotice(undefined);
   }
 
+  private turnError(params: Params): void {
+    // Terminal turn failures (willRetry !== true) belong to `turn/completed` and its status row,
+    // not a second notice (DECISIONS 2026-11-12). Only retrying transport/provider errors surface
+    // while the turn is still trying to reach the provider.
+    if (params.willRetry !== true) return;
+    const message = safeTurnError(params.error, this.ctx.profileConfig);
+    this.showTransientNotice(message, 'warning', 'retry');
+  }
+
   private settingsUpdated(params: Params): void {
     const settings = asRecord(params.threadSettings);
     this.ctx.thread.noteModel(str(settings?.model));
@@ -302,6 +316,7 @@ export class CodexNotifications {
     const item = asRecord(params.item) as RpcItem | undefined;
     const turnId = str(params.turnId);
     if (!item || !turnId) return;
+    if (this.transientKind === 'retry' && item.type !== 'userMessage') this.showTransientNotice(undefined);
     const command = ctx.nativeCommand();
     if (item.type === 'userMessage' && command?.type === 'compact') command.userTurns.add(turnId);
     if (item.type === 'fileChange' && typeof item.id === 'string' && ctx.thread.isStanding()) {
@@ -378,9 +393,10 @@ export class CodexNotifications {
   }
 
   /** Shows a notice that lasts only while its condition holds, without clearing an unrelated one. */
-  private showTransientNotice(text: string | undefined): void {
+  private showTransientNotice(text: string | undefined, level: 'info' | 'warning' = 'info', kind: 'retry' | 'other' = 'other'): void {
     this.transientNotice = text;
-    if (text) this.ctx.refreshStatus({ notice: { text, level: 'info', source: 'transient' } });
+    this.transientKind = text ? kind : undefined;
+    if (text) this.ctx.refreshStatus({ notice: { text, level, source: 'transient' } });
     else if (this.ctx.noticeSource() === 'transient') this.ctx.refreshStatus({ notice: undefined });
   }
 }

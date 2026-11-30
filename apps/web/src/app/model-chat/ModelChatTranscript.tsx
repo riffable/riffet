@@ -192,6 +192,7 @@ const CompareCard = memo(function CompareCard({
   onSelectAndCollapse,
   onStop,
   onOpenWire,
+  onRetry,
 }: {
   answer: ModelChatBranchAnswer;
   selected: boolean;
@@ -201,6 +202,7 @@ const CompareCard = memo(function CompareCard({
   onSelectAndCollapse: () => void;
   onStop: () => void;
   onOpenWire: () => void;
+  onRetry?: () => void;
 }) {
   const { t } = useLingui();
   const ttft = formatTtft(answer.metrics?.ttftMs);
@@ -294,7 +296,11 @@ const CompareCard = memo(function CompareCard({
           />
         )}
         {answer.status === 'failed' && answer.error && (
-          <StatusRow tone="danger" text={answer.error} />
+          <StatusRow
+            tone="danger"
+            text={answer.error}
+            onRetry={onRetry}
+          />
         )}
       </div>
 
@@ -707,6 +713,7 @@ const TurnRow = memo(function TurnRow({
                 }}
                 onStop={() => onStopAssistant(answer.id)}
                 onOpenWire={() => onOpenInspector('wire', answer.id)}
+                onRetry={!readOnly && !running ? () => void onRegenerate(turn.userNode, answer.modelSelection ?? answer.model) : undefined}
               />
             ))}
           </div>
@@ -771,7 +778,11 @@ const TurnRow = memo(function TurnRow({
           )}
 
           {activeAnswer.status === 'failed' && activeAnswer.error && (
-            <StatusRow tone="danger" text={activeAnswer.error} />
+            <StatusRow
+              tone="danger"
+              text={activeAnswer.error}
+              onRetry={!readOnly && !running ? () => onRegenerate(turn.userNode, activeAnswer.modelSelection ?? activeAnswer.model) : undefined}
+            />
           )}
         </div>
       ) : null}

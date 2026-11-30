@@ -367,9 +367,17 @@ msgstr "无法读取附件"
 msgid "无法调整终端尺寸"
 msgstr "无法调整终端尺寸"
 
+#: src/app/terminal/NativeSession.tsx
+msgid "无法重新发送消息"
+msgstr "无法重新发送消息"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "更多操作"
 msgstr "更多操作"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "服务器离线，重连后可发送"
+msgstr "服务器离线，重连后可发送"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "未命名会话"

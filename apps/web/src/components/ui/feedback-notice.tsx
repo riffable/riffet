@@ -72,18 +72,22 @@ function FeedbackRow({ message, current, revision, onFinished, action, renderMes
       onFocusCapture={() => setFocusReading(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusReading(false); }}>
       <Notice tone={current ? message.tone : 'neutral'} action={action} icon={icon} className={cn(noticeClassName, floating && 'border border-line-strong bg-elevated! shadow-soft')}>
         {!current && recovered && <span className="mr-2 text-xs text-fg-3"><Trans>已恢复</Trans></span>}
-        {floating ? <>
-          <div ref={setPreview} className="line-clamp-3 whitespace-pre-wrap break-words">{message.text}</div>
-          {overflow && <Button variant="quiet" size="xs" onClick={() => setDetailOpen(true)}><Trans>详情</Trans></Button>}
-        </> : renderMessage ? renderMessage(message, current) : message.text}
+        {floating ? <div className="flex min-w-0 items-start gap-2">
+          <div ref={setPreview} className="min-w-0 flex-1 line-clamp-3 whitespace-pre-wrap break-words">{message.text}</div>
+          {(overflow || Boolean(message.detail)) && <Button variant="quiet" size="xs" className="-my-0.5 shrink-0" onClick={() => setDetailOpen(true)}><Trans>详情</Trans></Button>}
+        </div> : renderMessage ? renderMessage(message, current) : message.text}
       </Notice>
     </div>
   </Collapse>
     {floating && <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
       <DialogContent mobileSheet aria-describedby={undefined}>
         <DialogHeader><DialogTitle><Trans>通知详情</Trans></DialogTitle></DialogHeader>
-        <DialogBody><div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words text-sm text-fg-2">{message.text}</div>
-          <Button variant="quiet" size="xs" className="mt-3" onClick={() => void copyWithToast(message.text)}><Trans>复制</Trans></Button>
+        <DialogBody>
+          <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words text-sm text-fg-2">{message.text}</div>
+          {message.detail && (
+            <pre className="mt-3 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-lg bg-subtle p-3 font-mono text-xs text-fg-3">{message.detail}</pre>
+          )}
+          <Button variant="quiet" size="xs" className="mt-3" onClick={() => void copyWithToast(message.detail ?? message.text)}><Trans>复制</Trans></Button>
         </DialogBody>
       </DialogContent>
     </Dialog>}

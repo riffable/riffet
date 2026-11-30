@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Upstream model and provider failures (unreachable network/proxy, 502/503/504 outages, rate limits, auth errors, missing endpoints, safety blocks) now render on Web as a readable error card with a troubleshooting hint, collapsible raw diagnostic, in-place Retry for the latest failed turn (preserving attachments and references) and Model Chat answers, and a shortcut to Provider settings for auth or endpoint errors; retrying Codex turns now show a transient warning instead of spinning silently (Web, Codex).
 - Riffet keeps serving other connections when an incoming connection fails during protocol detection.
 - A conversation can run up to five Agent calls at once. An interrupted call releases its slot even when its last message has no delivery receipt. Stopping a running call targets its own turn and reports if the stop could not be confirmed.
 - Web background task notices group “View full text”, “Go to launch” and “Task info” in one footer. Opening a notice shows its full task description once.

@@ -386,7 +386,7 @@ function States() {
         </div>
       </Specimen>
       <Specimen name={t`失败`} prop="StatusRow danger">
-        <div className="w-full"><StatusRow tone="danger" text={t`上游服务暂时不可用，请稍后重试`} /></div>
+        <div className="w-full"><StatusRow tone="danger" text="workspace routing discovery failed" onRetry={() => undefined} /></div>
       </Specimen>
     </div>
   );

@@ -1,14 +1,15 @@
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
   IconChevronRight, IconCircle, IconCircleAlert, IconCircleCheck, IconCircleDashed,
-  IconDownload, IconListTodo, IconSquareArrowOutUpRight, IconX,
+  IconDownload, IconListTodo, IconRefreshCw, IconSquareArrowOutUpRight, IconX,
 } from '@/components/icons';
 import type { OutputRate } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { ShimmerText } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
+import { Notice } from '@/components/ui/notice';
 import { Tip } from '@/components/ui/tooltip';
 import { downloadProjectFile, projectFileUrl } from '@/lib/files';
 import { formatDuration } from '@/lib/format-duration';
@@ -18,6 +19,7 @@ import { cn } from '@/lib/utils';
 import { CODE_PADDING, CODE_TEXT } from './codeSurface';
 import { previewOnPlainClick, useFileAccess } from './fileAccess';
 import { FailureDetails } from './FailureDetails';
+import { presentFailure } from './failurePresentation';
 import { ZoomableImage } from './ImageViewer';
 import { lineDiff } from './lineDiff';
 import { useRemembered } from './rememberedState';
@@ -335,13 +337,125 @@ export const PlanBlock = memo(function PlanBlock({ entries }: { entries: Record<
   );
 });
 
-export const StatusRow = memo(function StatusRow({ tone, text, detail, reveal, footer }: { tone: 'danger' | 'muted'; text: string; detail?: string; reveal?: number; footer?: ReactNode }) {
+export const StatusRow = memo(function StatusRow({
+  tone,
+  text,
+  detail,
+  reveal,
+  footer,
+  onRetry,
+  retryDisabled,
+  retryBlockedReason,
+  onOpenProviderSettings,
+}: {
+  tone: 'danger' | 'muted';
+  text: string;
+  detail?: string;
+  reveal?: number;
+  footer?: ReactNode;
+  onRetry?: () => Promise<void> | void;
+  retryDisabled?: boolean;
+  retryBlockedReason?: string;
+  onOpenProviderSettings?: () => void;
+}) {
+  const { t } = useLingui();
+  const [detailOpen, setDetailOpen] = useRemembered(`failure:${detail ?? text}`, false);
+  const [retrying, setRetrying] = useState(false);
+  const detailId = useId();
+  useEffect(() => { if (reveal !== undefined) setDetailOpen(true); }, [reveal, setDetailOpen]);
+
+  if (tone !== 'danger') {
+    return (
+      <div className="group/message flex min-w-0 flex-col gap-2.5">
+        <FailureDetails text={text} detail={detail} reveal={reveal}
+          className="text-sm text-fg-3"
+          leading={<IconX className="size-3.5" />}
+        />
+        {footer}
+      </div>
+    );
+  }
+
+  const presented = presentFailure(text, detail);
+  const showProviderSettings = Boolean(
+    onOpenProviderSettings
+    && (presented.kind === 'auth' || presented.kind === 'endpoint_not_found'),
+  );
+  const handleRetry = () => {
+    if (!onRetry || retrying || retryDisabled || retryBlockedReason) return;
+    const result = onRetry();
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      setRetrying(true);
+      void Promise.resolve(result).finally(() => setRetrying(false));
+    }
+  };
+  const rawRetryButton = onRetry ? (
+    <Button
+      size="xs"
+      variant="secondary"
+      busy={retrying}
+      disabled={!retrying && (retryDisabled || Boolean(retryBlockedReason))}
+      onClick={handleRetry}
+      className="shrink-0"
+    >
+      <IconRefreshCw />
+      <Trans>重试</Trans>
+    </Button>
+  ) : null;
+  const retryButton = rawRetryButton && retryBlockedReason
+    ? <Tip label={retryBlockedReason}><span className="inline-flex">{rawRetryButton}</span></Tip>
+    : rawRetryButton;
+
+  const actions = (showProviderSettings || retryButton) ? (
+    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      {showProviderSettings && (
+        <Button size="xs" variant="quiet" onClick={onOpenProviderSettings} className="shrink-0">
+          <Trans>提供商设置</Trans>
+        </Button>
+      )}
+      {retryButton}
+    </div>
+  ) : undefined;
+
   return (
-    <div className="group/message flex min-w-0 flex-col gap-2.5">
-      <FailureDetails text={text} detail={detail} reveal={reveal}
-        className={cn('text-sm', tone === 'danger' ? 'text-danger' : 'text-fg-3')}
-        leading={tone === 'danger' ? <IconCircleAlert className="size-3.5" /> : <IconX className="size-3.5" />}
-      />
+    <div className="group/message flex min-w-0 flex-col gap-2">
+      <Notice
+        tone="danger"
+        icon={<IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" />}
+        action={actions}
+        className="flex-wrap items-start gap-x-2.5 gap-y-2"
+      >
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="min-w-0 select-text break-words text-sm font-medium text-fg [overflow-wrap:anywhere]">
+            {presented.title}
+          </p>
+          {presented.hint && (
+            <p className="min-w-0 select-text break-words text-xs text-fg-2 [overflow-wrap:anywhere]">
+              {presented.hint}
+            </p>
+          )}
+          {presented.detail && (
+            <div className="min-w-0 pt-0.5">
+              <button
+                type="button"
+                aria-expanded={detailOpen}
+                aria-controls={detailId}
+                onClick={() => setDetailOpen(!detailOpen)}
+                className="inline-flex min-h-6 items-center gap-1 rounded-md px-1 -ml-1 text-2xs text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
+              >
+                <IconChevronRight aria-hidden className={cn('size-3 transition-transform duration-[var(--duration-fast)]', detailOpen && 'rotate-90')} />
+                <span>{detailOpen ? t`隐藏原始错误` : t`查看原始错误`}</span>
+              </button>
+              <Collapse open={detailOpen}>
+                <div id={detailId} className="relative mt-1.5 rounded-lg bg-bg/75 text-xs text-fg-3">
+                  <pre className="max-h-48 select-text overflow-auto whitespace-pre-wrap break-words p-2.5 pr-10 font-mono no-hover:pr-12">{presented.detail}</pre>
+                  <CopyButton text={presented.detail} className="absolute right-1 top-1 no-hover:right-0 no-hover:top-0" />
+                </div>
+              </Collapse>
+            </div>
+          )}
+        </div>
+      </Notice>
       {footer}
     </div>
   );

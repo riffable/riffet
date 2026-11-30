@@ -134,6 +134,10 @@ msgstr "{skipped} unchanged lines"
 msgid "{title} · 预览不可用"
 msgstr "{title} · Preview unavailable"
 
+#: src/app/session/failurePresentation.ts
+msgid "{title}，{hint}"
+msgstr "{title}. {hint}"
+
 #: src/app/session/SessionAside.tsx
 msgid "{totalCount} 个文件"
 msgstr "{totalCount} files"
@@ -1582,6 +1586,10 @@ msgstr "Submit"
 msgid "提交中…"
 msgstr "Submitting…"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "提供商设置"
+msgstr "Provider settings"
+
 #. placeholder {0}: content.slice(0, answer)
 #: src/app/session/SessionReferences.tsx
 msgid "提问节选：{0}"
@@ -1823,6 +1831,11 @@ msgstr "Couldn't read the interactive preview file"
 msgid "无法读取技能与工具"
 msgstr "Couldn't read skills and tools"
 
+#. placeholder {0}: presentedCatalogError.title
+#: src/app/session/ModelPicker.tsx
+msgid "无法读取模型列表：{0}"
+msgstr "Could not load models: {0}"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "无法读取设备"
 msgstr "Couldn't load devices"
@@ -1834,6 +1847,14 @@ msgstr "Couldn't read this attempt's changes"
 #: src/app/session/useComposerUploads.ts
 msgid "无法读取附件"
 msgstr "Couldn't read the attachment"
+
+#: src/app/session/failurePresentation.ts
+msgid "无法连接到模型服务"
+msgstr "Could not reach the model service"
+
+#: src/app/session/failurePresentation.ts
+msgid "无法连接到模型服务，正在重试"
+msgstr "Could not reach the model service, retrying"
 
 #: src/app/session/Attempts.tsx
 msgid "无法追加"
@@ -2012,6 +2033,10 @@ msgstr "View Wire request"
 msgid "查看全文"
 msgstr "View full text"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "查看原始错误"
+msgstr "Show raw error"
+
 #: src/app/session/TimelineTools.tsx
 msgid "查看子 Agent 对话"
 msgstr "View subagent conversation"
@@ -2070,6 +2095,22 @@ msgstr "Model response time (includes first-token latency)"
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "模型对话面板"
 msgstr "Model Chat panel"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型或接口地址不可用"
+msgstr "Model or endpoint unavailable"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型服务暂时不可用"
+msgstr "Model service temporarily unavailable"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型服务暂时不可用，正在重试"
+msgstr "Model service temporarily unavailable, retrying"
+
+#: src/app/session/failurePresentation.ts
+msgid "模型服务鉴权失败"
+msgstr "Model service authentication failed"
 
 #. placeholder {0}: sample.windowSeconds
 #: src/app/session/speed.ts
@@ -2139,6 +2180,7 @@ msgid "没有匹配的文件"
 msgstr "No matching files"
 
 #: src/app/session/Composer.tsx
+#: src/app/session/ModelPicker.tsx
 msgid "没有可用模型"
 msgstr "No models available"
 
@@ -2533,9 +2575,37 @@ msgstr "Voice input"
 msgid "语音输入已关闭"
 msgstr "Voice input is off"
 
+#: src/app/session/failurePresentation.ts
+msgid "请检查当前提供商的登录状态或 API 密钥"
+msgstr "Check your sign-in status or API key in provider settings"
+
+#: src/app/session/failurePresentation.ts
+msgid "请检查当前模型与提供商的接口地址配置"
+msgstr "Check the selected model and provider endpoint settings"
+
+#: src/app/session/failurePresentation.ts
+msgid "请检查网络、VPN 或代理设置后重试"
+msgstr "Check your network, VPN, or proxy settings and try again"
+
+#: src/app/session/failurePresentation.ts
+msgid "请求受限，正在重试"
+msgstr "Request rate limited, retrying"
+
 #: src/app/session/Activities.tsx
 msgid "请求未完成"
 msgstr "Request didn't complete"
+
+#: src/app/session/failurePresentation.ts
+msgid "请求被模型安全策略拦截"
+msgstr "Request blocked by model safety policy"
+
+#: src/app/session/failurePresentation.ts
+msgid "请求限流或额度不足"
+msgstr "Rate limited or quota reached"
+
+#: src/app/session/failurePresentation.ts
+msgid "请稍后重试，或切换其他模型与提供商"
+msgstr "Try again later, or switch models or providers"
 
 #: src/app/session/ComposerAttachments.tsx
 #: src/app/session/composerDraft.ts
@@ -2828,8 +2898,10 @@ msgstr "Reset"
 #: src/app/session/DictationBar.tsx
 #: src/app/session/HoldToTalk.tsx
 #: src/app/session/messageCommands.tsx
+#: src/app/session/ModelPicker.tsx
 #: src/app/session/NativeInteractionCard.tsx
 #: src/app/session/SideDiscussion.tsx
+#: src/app/session/TimelineBlocks.tsx
 #: src/app/session/ToolsPicker.tsx
 #: src/app/session/VisualizationPreview.tsx
 msgid "重试"
@@ -2891,6 +2963,10 @@ msgstr "Attachment"
 #: src/app/session/MessageAttachments.tsx
 msgid "附件不可用"
 msgstr "Attachment unavailable"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "隐藏原始错误"
+msgstr "Hide raw error"
 
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "需确认"

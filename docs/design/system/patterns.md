@@ -281,7 +281,7 @@
 | 一次操作的结果 | `toast` | 顶部居中，最多 4 条；成功 2.8 s、信息 3.5 s、错误 6.5 s，带撤销的至少 6 s，悬停暂停 |
 | 持续存在的状态 | `Notice`（行内） | 留在所属内容里，状态解除才消失 |
 | 输入框里的提示 | `FeedbackNotices`（`components/ui/feedback-notice.tsx`） | 输入框上方；出现后至少可见 1500 ms |
-| 会话中的失败 | `FailureDetails`（`session/FailureDetails.tsx`） | 在时间线的失败记录里；原因可见，诊断折叠在 `Collapse` 里 |
+| 会话中的失败 | `StatusRow` / `FailureDetails`（`session/TimelineBlocks.tsx`、`session/FailureDetails.tsx`） | 在时间线的失败记录里以 `Notice tone="danger"` 卡片呈现可读结论、排查提示与就地「重试」；原始上游诊断折叠在 `Collapse` 里可复制 |
 
 - **同一次失败只显示一处**（DECISIONS 2026-11-12）：已加载的失败记录负责展示，消息下方不重复。
 - **提示条跟随主题**（DECISIONS 2026-11-13）：`toast` 与提示条用浮层底色、细描边与阴影；成功与失败只体现在图标颜色上，失败时整条不染红。`Notice` 是行内的浅色底，不是浮层。

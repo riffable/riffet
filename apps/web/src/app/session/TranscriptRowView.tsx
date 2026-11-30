@@ -234,6 +234,10 @@ export interface RowContext {
   onContinueNativeRun?: (run: Run) => void;
   nativeRecoveries?: Record<string, NativeRunRecovery>;
   onRestoreNativeRun?: (run: Run) => void;
+  retryableFailedRunId?: string;
+  retryFailedTurnBlockedReason?: string;
+  onRetryFailedTurn?: (runId: string) => Promise<void> | void;
+  onOpenProviderSettings?: () => void;
   onTurnAction?: (action: TurnAction, runId: string) => void;
   /** Fetches the whole of a row sent cut to a preview (sync v3). */
   onExpandRow?: (key: string) => Promise<boolean>;
@@ -577,8 +581,17 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
   }
   else if (item.kind === 'task_notification') content = <TaskNotificationRow item={item} root={context.root} more={<TruncatedMore item={item} expand={context.onExpandRow} />} />;
   else if (item.kind === 'activity') content = <ActivityRow item={item} root={context.root} />;
-  else if (item.kind === 'status') content = <StatusRow tone={item.tone} text={item.text} detail={item.detail} reveal={reveal?.item === item.key ? reveal.version : undefined}
-    footer={<MessageFooter text={row.answerText} showActions={settled} time={settled ? timelineItemTime(item) || undefined : undefined} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} {...footerProgress} />} />;
+  else if (item.kind === 'status') content = <StatusRow
+    tone={item.tone}
+    text={item.text}
+    detail={item.detail}
+    reveal={reveal?.item === item.key ? reveal.version : undefined}
+    onRetry={item.tone === 'danger' && latestTurn && settled && row.runId && row.runId === context.retryableFailedRunId && context.onRetryFailedTurn ? () => context.onRetryFailedTurn!(row.runId!) : undefined}
+    retryDisabled={actionPending}
+    retryBlockedReason={context.retryFailedTurnBlockedReason}
+    onOpenProviderSettings={item.tone === 'danger' ? context.onOpenProviderSettings : undefined}
+    footer={<MessageFooter text={row.answerText} showActions={settled} time={settled ? timelineItemTime(item) || undefined : undefined} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} {...footerProgress} />}
+  />;
   return (
     <div
       ref={attach}

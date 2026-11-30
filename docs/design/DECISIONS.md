@@ -1181,3 +1181,12 @@
 - **原因**：纯 1.25px 空心单色 Lucide 图标在数十行连续排列的文件树里单薄发飘，3D 纸箱 `package` 在 16px 下折线拥挤发黑，所有代码文件共用一两个灰色图标导致扫读效率极低；左栏与编辑区同白且文字无明暗分层也让目录面板缺少 IDE 质感。
 - **否决**：引入整套第三方高饱和彩色图标包（包体大、硬编码色值破坏 Riffet 12 套主题和谐度）；把按钮与主导航图标也改成双色填充（工具栏仍需极简克制的 Lucide 线框）。
 - **规则**：[CODE-STUDIO.md](../CODE-STUDIO.md)；代码 `apps/web/src/app/panels/fileIcons.tsx`、`apps/web/src/app/panels/fileVisuals.tsx`、`apps/web/src/app/panels/FileTree.tsx`、`apps/web/src/plugins/CodeFile.tsx`、`packages/plugin-web/src/index.ts`、`plugins/riffet/code-studio/web/TreePane.tsx`、`plugins/riffet/code-studio/web/CodeStudio.tsx`。
+
+## 2026-11-30 · 后端接口异常统一可读呈现、重试期提前提示并支持就地重试
+
+- **决定**：模型或 Agent 上游接口失败时，不再把原始英文报错（如 `workspace routing discovery failed`、`fetch failed`、`ECONNRESET`、`429`/`502`/`503`）直接作为主标题展示。共享层（`packages/timeline/src/failures.ts#classifyFailure`）识别网络/代理不可达、上游服务不可用、限流/额度、鉴权失败、模型/端点不可用与安全策略拦截六类故障（已有中文人工说明的错误原样保留）；Web 端（`failurePresentation.ts`）映射为本地化结论与一句排查提示，把原始诊断折叠在「查看原始错误」里供展开与复制。会话中的失败记录（`StatusRow tone="danger"`）改用行内 `Notice tone="danger"` 卡片承载，最新失败回合与模型对话提供就地「重试」（复用原消息、附件与引用，服务离线时随离线规范禁用），鉴权与端点类失败提供「提供商设置」直达对应 Agent 与提供商。Codex 重试中发出的 `error`（`willRetry: true`）通知作为临时警告浮条透出，一旦恢复输出或回合结束自动收起，避免接口不通时静默转圈。
+- **原因**：上游网络或代理不通时，Codex 会重试两分半钟后再吐出 `workspace routing discovery failed` 一行裸红字：用户既看不懂含义，也不知道重试期间发生了什么，修复网络后还要手动重打消息并重新上传附件。
+- **否决**：在服务端把文案直接写死为中文写入时间线（会破坏多语言与原始诊断留存）；在失败时对整条消息气泡套红框或另弹确认框（违背同一次失败只显示一处）；吞掉原始英文错误（排障时仍需查看与复制原始错误）。
+- **范围**：共享分类器、Codex 驱动与 Web 先落地；Mac 与移动端按 W 类后续对齐。
+- **规则**：[界面](system/surfaces.md) §1.7；[模式](system/patterns.md) §5.1；[文案](system/content.md) §4；代码 `packages/timeline/src/failures.ts`、`apps/web/src/app/session/failurePresentation.ts`、`apps/web/src/app/session/TimelineBlocks.tsx`、`apps/server/src/backends/codex/notifications.ts`。
+
