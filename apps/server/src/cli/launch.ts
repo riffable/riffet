@@ -11,11 +11,13 @@ import { isServerProfileInput, parseIdleExitMs, resolveServerProfile, serverProf
 import { claimStateDirectory, StateDirectoryBusy } from '../compat.js';
 import { runRequestedCompaction, runStorageMigrationIfNeeded } from '../storage/compaction.js';
 import { startDiscovery, type DiscoveryHandle } from '../discovery.js';
-import { SERVER_VERSION } from '../version.js';
+import { LAUNCHED_BY, SERVER_VERSION } from '../version.js';
+import { registerProcessCrashHandlers } from '../crash-diagnostics.js';
 import { rotateServerLog, stampServerOutput, startupPhaseLine, type StartupPhase } from '../server-log.js';
 import { portFree } from '../doctor.js';
 import { APP_MANAGED_HINT, DEFAULT_HOST, DEFAULT_PORT, accessToken, active, entry, health, installRoot, isLoopback, ownsPid, pidExists, readDaemon, serverUrl, stateDir, type DaemonRecord } from './context.js';
 import { drainWithProgress } from './drain.js';
+import { hasInstalledLoginService, isLoginServiceLoaded, restartLoginService, startLoginService, stopLoginService } from './service.js';
 import { StartupStalled, logSize, startingServer, waitForStartup, type StartingServer } from './startup.js';
 import { assertSourceStartAllowed } from './source-update.js';
 import { serverSummary } from './status.js';
@@ -160,6 +162,7 @@ export async function serve(options: LaunchOptions): Promise<void> {
   runStorageMigrationIfNeeded(dir);
   runRequestedCompaction(dir);
   const instanceId = randomUUID();
+  const unregisterCrashHandlers = registerProcessCrashHandlers({ stateDir: dir, version: SERVER_VERSION, instanceId, ...(LAUNCHED_BY ? { managedBy: LAUNCHED_BY } : {}), startedAtMs: began });
   const webRoot = options.dev ? undefined : join(dirname(entry), 'public');
   // Development reads the plugin index `pnpm build:site` wrote, when there is one and nothing else was asked for.
   const localIndex = fileURLToPath(new URL('../../../../dist/site/plugins/index.json', import.meta.url));
@@ -182,7 +185,7 @@ export async function serve(options: LaunchOptions): Promise<void> {
     saveLaunchConfig(options, record.args);
     // Discovery is best-effort: it must never keep the HTTP server from starting or stop it.
     if (options.mdns !== false && !mdnsDisabled(process.env.RIFFET_MDNS)) discovery = await startDiscovery({ port: address.port, host: options.host, name: 'Riffet', version: SERVER_VERSION });
-  } catch (error) { await discovery?.stop(); await services?.app.close(); releaseState(); throw error; }
+  } catch (error) { unregisterCrashHandlers(); await discovery?.stop(); await services?.app.close(); releaseState(); throw error; }
   if (process.stdout.isTTY) {
     printLines(await serverSummary(record, dir, { readyMs: Date.now() - began }));
     if (options.dev) process.stdout.write(hint('`pnpm dev:web`, then open http://localhost:5173', out) + '\n');
@@ -200,6 +203,7 @@ export async function serve(options: LaunchOptions): Promise<void> {
   const stop = async () => {
     if (shuttingDown) process.exit(1);
     shuttingDown = true;
+    // Keep crash handlers active through shutdown so stray rejections during close do not force exit(1).
     const timeout = setTimeout(() => process.exit(1), 8000); timeout.unref();
     try { await discovery?.stop(); await services!.app.close(); if (readDaemon(dir)?.instanceId === instanceId) unlinkSync(path); }
     finally { releaseState(); clearTimeout(timeout); process.exit(0); }
@@ -209,8 +213,6 @@ export async function serve(options: LaunchOptions): Promise<void> {
   if (effectiveIdleExitMs !== undefined && effectiveIdleExitMs > 0) {
     stopWhenUnused(services, effectiveIdleExitMs, isTempStateDir(dir) && idleExitMs === undefined ? 'temp instance unused' : 'idle-exit timeout reached', () => void stop());
   }
-  // Node exits on an unhandled rejection; one stray background promise must not take every session down with it.
-  process.on('unhandledRejection', reason => console.error('[riffet] unhandled rejection:', reason));
 }
 
 /**
@@ -239,8 +241,20 @@ function stopWhenUnused(services: Awaited<ReturnType<typeof createApp>>, idleMs:
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
+const SERVICE_OVERRIDE_OPTIONS = ['host', 'port', 'cli', 'allowHost', 'trustNetwork', 'profile', 'auth', 'mdns'] as const;
+const TRANSIENT_LAUNCH_OPTIONS = ['dev', 'workspace', 'idleExit'] as const;
+
+function explicitOptionFlags(command: Command | undefined): { transient: boolean; serviceOverride: boolean } {
+  if (!command) return { transient: false, serviceOverride: false };
+  const isExplicit = (name: string) => ['cli', 'env'].includes(command.getOptionValueSource(name) ?? '');
+  return {
+    transient: TRANSIENT_LAUNCH_OPTIONS.some(isExplicit),
+    serviceOverride: SERVICE_OVERRIDE_OPTIONS.some(isExplicit),
+  };
+}
+
 /** Starts a background server unless one runs; resolves to it either way. A server already starting is waited for, not started twice. */
-export async function start(options: LaunchOptions, report: { quietIfRunning?: boolean } = {}): Promise<DaemonRecord> {
+export async function start(options: LaunchOptions, report: { quietIfRunning?: boolean; command?: Command } = {}): Promise<DaemonRecord> {
   assertSourceStartable();
   const dir = stateDir(options.stateDir);
   const existing = await active(dir);
@@ -253,6 +267,11 @@ export async function start(options: LaunchOptions, report: { quietIfRunning?: b
   validateLaunchOptions(options);
   if (await portFree(options.host, Number(options.port)).then(error => error?.code === 'EADDRINUSE')) {
     throw new CliError(`Port ${options.port} is already in use`, [`lsof -nP -iTCP:${options.port} -sTCP:LISTEN`, `riffet start --port ${Number(options.port) + 1}`]);
+  }
+  const flags = explicitOptionFlags(report.command);
+  // Keep supervised installations under launchd/systemd unless this invocation explicitly asks for a transient mode.
+  if (!options.dev && !flags.transient && hasInstalledLoginService(dir)) {
+    return await startLoginService(dir, { quiet: report.quietIfRunning, ...(flags.serviceOverride ? { refreshOptions: options } : {}) });
   }
   const log = join(dir, 'server.log');
   // Only what this server writes is followed and quoted; earlier lines belong to the server it replaces.
@@ -312,11 +331,19 @@ export async function stop(options: { stateDir: string }, report: { quiet?: bool
     if (!report.quiet) process.stdout.write(`${out.dim(MARK.stopped)} Riffet is not running\n`);
     return false;
   }
-  if (record && (await health(record))?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', [APP_MANAGED_HINT]);
+  const state = record ? await health(record) : undefined;
+  if (state?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', [APP_MANAGED_HINT]);
   if (record && !ownsPid(record)) throw new CliError(`Process ${record.pid} does not look like this Riffet server; not signalling it`, ['riffet status']);
   const target = pid;
-  const progress = spinner('Stopping Riffet');
   const signal = (name: NodeJS.Signals) => { try { process.kill(target, name); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; } };
+  // Route through launchd/systemd whenever the service owns this process, including when `/health` timed out or startup stalled.
+  if (hasInstalledLoginService(dir) && (state?.managedBy === 'launchd' || (!state && isLoginServiceLoaded()))) {
+    if (await stopLoginService(pid, report)) return true;
+    signal('SIGKILL');
+    warning('Riffet did not stop via the login service in 10s and was killed; check your conversations after the next start');
+    return true;
+  }
+  const progress = spinner('Stopping Riffet');
   let stopped = false;
   try {
     signal('SIGTERM');
@@ -345,8 +372,22 @@ export async function restart(options: LaunchOptions & RestartWaitOptions, comma
   const waitSeconds = restartWaitSeconds(options);
   // A restart runs the build installed now, so one still starting is waited for and then restarted too.
   const record = await runningOrStarting(dir);
-  if (record && (await health(record))?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', [APP_MANAGED_HINT]);
+  const state = record ? await health(record) : undefined;
+  if (state?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', [APP_MANAGED_HINT]);
   const release = record && waitSeconds > 0 ? await drainWithProgress(record, accessToken(dir), waitSeconds) : undefined;
+  const flags = explicitOptionFlags(command);
+  if (!next.dev && !flags.transient && hasInstalledLoginService(dir)) {
+    try {
+      // Only stop directly when a drifted unsupervised process holds the state dir; otherwise let launchd/systemd restart cleanly.
+      const drifted = Boolean(record && (state?.managedBy === 'cli' || (!state && !isLoginServiceLoaded())));
+      if (drifted) await stop({ stateDir: dir }, { quiet: true });
+      await restartLoginService(dir, { previous: record, ...(flags.serviceOverride ? { refreshOptions: next } : {}) });
+      return;
+    } catch (error) {
+      await release?.();
+      throw error;
+    }
+  }
   // The service is still up if stopping failed: let it deliver again.
   try { await stop({ stateDir: dir }, { quiet: true }); } catch (error) { await release?.(); throw error; }
   await start(next);

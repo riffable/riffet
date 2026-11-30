@@ -54,6 +54,7 @@
 
 ### 修复
 
+- 修复互联服务器在对端提前取消通道流时因 `ERR_HTTP2_INVALID_STREAM` 崩溃退出；服务端未捕获异常现会自动落盘至 `diagnostics/crash-*.json` 并在 `riffet status` 与 `riffet doctor` 中展示，已安装登录服务（`launchd`/`systemd`）时 `riffet start`/`stop`/`restart` 统一保持服务管理器托管，Linux systemd 单元默认启用 `KillMode=process` 以在崩溃或重启时保留运行中的 Agent。
 - Claude Code 的提问行标题显示问的是什么，展开后逐条列出问题、选项和作答，与 Codex、Cursor 一致，不再只有固定的「Ask a question」和一段原始回复。
 
 ## 0.11.0 - 2026-11-27

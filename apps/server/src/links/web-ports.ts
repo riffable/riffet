@@ -1,5 +1,6 @@
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
+import { guardCallback } from '../safe-boundary.js';
 
 /**
  * Loopback ports through which a browser on this machine opens a linked server's own web app (docs/TRANSPORT-SECURITY.md
@@ -49,7 +50,7 @@ export class LinkWebPorts {
   private async listen(serverId: string, preferred: number | undefined) {
     const entry: Port = { servers: [], sockets: new Set(), closed: false };
     this.ports.set(serverId, entry);
-    const relay = (socket: net.Socket) => {
+    const relay = guardCallback('link-web-port', (socket: net.Socket) => {
       socket.on('error', () => undefined);
       if (entry.closed) { socket.destroy(); return; }
       let tunnel: Duplex;
@@ -67,7 +68,7 @@ export class LinkWebPorts {
       tunnel.once('close', end);
       tunnel.once('error', end);
       socket.pipe(tunnel).pipe(socket);
-    };
+    }, (_error, socket) => socket.destroy());
     // The previous number keeps the page's origin, so its local storage and open tabs survive a restart.
     for (const port of preferred ? [preferred, 0, 0] : [0, 0, 0]) {
       const servers = await listenBoth(relay, port).catch(error => {

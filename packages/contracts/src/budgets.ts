@@ -219,6 +219,12 @@ export const SERVER_BUDGET = {
   loopBlockMs: 200,
   /** A starting server that logs nothing new for this long is reported as stuck by the launching CLI, which leaves it running. */
   startupStallMs: 60_000,
+  /** Server crash reports (`diagnostics/crash-*.json`) retained on disk. */
+  crashReportsKept: 20,
+  /** Unhandled-rejection records kept in `diagnostics/unhandled-rejections.jsonl`. */
+  unhandledRejectionsKept: 20,
+  /** How long a past server crash is surfaced by `riffet status` and `riffet doctor` (ms). */
+  recentCrashWindowMs: 24 * 60 * 60_000,
 } as const;
 
 /** Total host RAM ceiling (bytes) at or below which `--profile=auto` selects the low-footprint `lite` profile. */

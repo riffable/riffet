@@ -7,6 +7,7 @@ import WebSocket, { createWebSocketStream } from 'ws';
 import type { LinkAuditEntry, LinkInfo, LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkState, LinkTransportId, LinkUpdateRequest, ProtocolInfo, ServerInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { emitSafe, guardCallback } from '../safe-boundary.js';
 import { linkVerificationCode, loadLinkIdentity, sameFingerprint, type LinkIdentity } from './identity.js';
 import { decodeInvite, encodeInvite, inviteProof, newInviteSecret, proofMatches, type LinkInvite } from './invite.js';
 import { LINK_SOCKET, LINK_WEB_SOCKET } from './socket.js';
@@ -675,14 +676,14 @@ export class LinkService {
         else this.changed();
       });
     });
-    server.on('stream', (stream, headers) => {
+    server.on('stream', guardCallback('link-http2-stream', (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
       // A stream the peer resets would otherwise raise an uncaught `ERR_HTTP2_STREAM_ERROR`.
       stream.on('error', () => undefined);
-      if (stream.destroyed) return;
+      if (stream.destroyed || stream.closed) return;
       const method = headers[':method'];
       if (method === 'CONNECT') {
-        if (!linkId || !this.admits(linkId)) { stream.respond({ ':status': 403 }); stream.end(); return; }
-        stream.respond({ ':status': 200 });
+        if (!linkId || !this.admits(linkId)) { if (respond(stream, { ':status': 403 })) stream.end(); return; }
+        if (!respond(stream, { ':status': 200 })) return;
         const connection = plain(stream as unknown as Duplex) as Duplex & { [LINK_SOCKET]?: string; [LINK_WEB_SOCKET]?: string };
         // A browser on the peer's machine: no link identity, or it would skip this server's sign-in.
         if (headers[':authority'] === WEB_AUTHORITY) connection[LINK_WEB_SOCKET] = linkId;
@@ -693,29 +694,28 @@ export class LinkService {
         this.options.httpServer().emit('connection', connection);
         return;
       }
-      void readBody(stream).then(async body => {
+      return readBody(stream).then(async body => {
         const path = String(headers[':path'] ?? '');
         if (path === '/_link/join') {
           const joined = this.completeJoin(fingerprint, pendingJoin, body);
           linkId = joined.serverId;
           onLinked?.();
           const session = stream.session as http2.ServerHttp2Session | undefined;
-          if (session) { session.settings({ maxConcurrentStreams: LINK_BUDGET.maxStreams }); this.addServed(linkId, session); }
+          if (session && !session.destroyed && !session.closed) { session.settings({ maxConcurrentStreams: LINK_BUDGET.maxStreams }); this.addServed(linkId, session); }
           this.liveOf(linkId).transports.add(socket);
           return joined.reply;
         }
         if (!linkId) throw new AppError('LINK_REMOVED', 'This server is no longer linked with yours', 410);
         return this.handleControl(linkId, path, body);
       }).then(reply => {
-        if (stream.destroyed) return;
-        stream.respond({ ':status': 200, 'content-type': 'application/json' });
+        if (!respond(stream, { ':status': 200, 'content-type': 'application/json' })) return;
         stream.end(JSON.stringify(reply ?? {}));
       }, error => {
         const status = error instanceof AppError ? error.statusCode : 500;
         const code = error instanceof AppError ? error.code : 'LINK_CONTROL_FAILED';
-        if (!stream.destroyed) { stream.respond({ ':status': status, 'content-type': 'application/json' }); stream.end(JSON.stringify({ error: { code, message: error instanceof Error ? error.message : String(error) } })); }
+        if (respond(stream, { ':status': status, 'content-type': 'application/json' })) stream.end(JSON.stringify({ error: { code, message: error instanceof Error ? error.message : String(error) } }));
       });
-    });
+    }, (_error, stream) => { if (!stream.destroyed) stream.destroy(); }));
     server.emit('connection', plain(socket));
   }
 
@@ -724,13 +724,12 @@ export class LinkService {
     const server = http2.createServer({ settings: { maxConcurrentStreams: 1 } });
     server.on('sessionError', () => undefined);
     server.on('session', session => { session.on('error', () => undefined); });
-    server.on('stream', stream => {
+    server.on('stream', guardCallback('link-http2-unknown', (stream: http2.ServerHttp2Stream) => {
       stream.on('error', () => undefined);
-      if (stream.destroyed) return;
-      stream.respond({ ':status': 410, 'content-type': 'application/json' });
+      if (!respond(stream, { ':status': 410, 'content-type': 'application/json' })) return;
       stream.end(JSON.stringify({ error: { code: 'LINK_REMOVED', message: 'This server is no longer linked with yours' } }));
       setTimeout(() => stream.session?.destroy(), 100).unref();
-    });
+    }, (_error, stream) => { if (!stream.destroyed) stream.destroy(); }));
     server.emit('connection', plain(socket));
     setTimeout(() => socket.destroy(), LINK_BUDGET.handshakeMs).unref();
   }
@@ -810,7 +809,7 @@ export class LinkService {
   private closeInbound(serverId: string) {
     const live = this.live.get(serverId);
     for (const stream of live?.streams ?? []) stream.destroy();
-    for (const revoke of this.revokers) revoke(serverId);
+    emitSafe(this.revokers, 'link-revoke', serverId);
   }
 
   /** A link is up only with both tunnels: losing either drops both, and the dialing side dials again. */
@@ -841,7 +840,7 @@ export class LinkService {
     if (live) clearTimeout(live.retry);
     this.teardownTunnels(serverId);
     this.live.delete(serverId);
-    for (const revoke of this.revokers) revoke(serverId);
+    emitSafe(this.revokers, 'link-revoke', serverId);
   }
 
   private liveOf(serverId: string): Live {
@@ -869,7 +868,7 @@ export class LinkService {
 
   private changed() {
     this.syncWebPorts();
-    for (const listener of this.listeners) listener();
+    emitSafe(this.listeners, 'link-change');
   }
 
   /** A loopback port for each link that may operate a peer able to tell a relayed browser from the link itself. */
@@ -935,6 +934,16 @@ function control<T>(session: http2.ClientHttp2Session, path: string, body: unkno
     stream.on('error', error => { clearTimeout(timer); reject(error); });
     stream.end(JSON.stringify(body));
   });
+}
+
+/** Answers an HTTP/2 stream unless the peer already closed it (`RST_STREAM(NO_ERROR)` sets `closed` before `destroyed`). */
+function respond(stream: http2.ServerHttp2Stream, headers: http2.OutgoingHttpHeaders): boolean {
+  if (stream.destroyed || stream.closed || stream.headersSent) return false;
+  try { stream.respond(headers); return true; } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ERR_HTTP2_INVALID_STREAM' || code === 'ERR_HTTP2_STREAM_CANCEL' || code === 'ERR_HTTP2_INVALID_SESSION') return false;
+    throw error;
+  }
 }
 
 function readBody(stream: http2.ServerHttp2Stream): Promise<Record<string, unknown>> {

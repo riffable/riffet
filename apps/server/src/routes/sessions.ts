@@ -16,6 +16,7 @@ import { applicableExtensionsOff, extensionsOffList } from '../extensions/toggle
 import type { PreparedSessionReference } from '../context-references/service.js';
 import { registerDiscussionRoutes } from '../chat/discussions.js';
 import { assertNoOtherConversation, claimMainConversation } from '../assistant/standing.js';
+import { guardWebSocket } from '../safe-boundary.js';
 
 /** `toolGroups` overrides the conversation's snapshot; a running CLI keeps the tools it was launched with until its next launch. */
 export interface SessionPatch { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
@@ -227,7 +228,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         streams.delete(response);
       });
     },
-    wsHandler: (socket, request) => {
+    wsHandler: guardWebSocket('lists-ws', (socket, request) => {
       const unwatch = auth.onRevoke(request, () => socket.terminate());
       const unsubscribe = subscribeLists(deps, request, unwatch, (event, json) => {
         if (socket.readyState !== socket.OPEN) return;
@@ -248,7 +249,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         clearInterval(heartbeat);
         unsubscribe();
       });
-    },
+    }),
   });
   app.get<{Params:{id:string};Querystring:{commandId?:string}}>('/api/sessions/:id/runs',async(request)=>{
     const session=store.getSession(request.params.id);

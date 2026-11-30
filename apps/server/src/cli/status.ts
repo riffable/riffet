@@ -1,6 +1,7 @@
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import type { Session } from '../../../../packages/contracts/src/index.js';
+import { formatCrashSummary, latestCrash, type ServerCrashReport } from '../crash-diagnostics.js';
 import { Api } from './api.js';
 import { accessToken, active, health, isLoopback, isWildcard, managerLabel, serverUrl, stateDir, type DaemonRecord, type Health } from './context.js';
 import { currentStartupPhase, phaseLabel, startingServer } from './startup.js';
@@ -55,6 +56,11 @@ function describeSessions(counts: SessionCounts): string {
   return `${parts.length ? parts.join(out.dim(' · ')) : 'idle'}${out.dim(` · ${plural(counts.total, 'conversation')}`)}`;
 }
 
+function describeCrash(crash: ServerCrashReport): string {
+  const ago = duration(Math.max(0, Date.now() - Date.parse(crash.at)));
+  return `${out.warn(formatCrashSummary(crash))} ${out.dim(`· ${ago} ago`)}${crash.file ? out.dim(` · ${tilde(crash.file)}`) : ''}`;
+}
+
 /**
  * The block `start`, `serve`, `open` and `status` print about a running server. `readyMs` titles it as
  * a fresh start, `already` as a start that found one running; `detail` adds what only `status` shows.
@@ -68,6 +74,7 @@ export async function serverSummary(record: DaemonRecord, dir: string, options: 
     : `${title} ${out.dim(`· up ${uptime}`)}`;
   const network = networkUrls(record);
   const update = availableUpdate(dir, state?.build);
+  const crash = options.detail ? latestCrash(dir) : undefined;
   const rows: Array<[string, string | undefined]> = [
     ['Local', out.url(serverUrl(record) + '/')],
     ...(network.length
@@ -80,6 +87,7 @@ export async function serverSummary(record: DaemonRecord, dir: string, options: 
     if (counts) rows.push(['Sessions', describeSessions(counts)]);
     rows.push(['Managed', `${managerLabel(state?.managedBy) ?? 'unknown'}${out.dim(` · pid ${record.pid}`)}`]);
     rows.push(['State', tilde(dir)]);
+    if (crash) rows.push(['Last crash', describeCrash(crash)]);
   }
   if (update) rows.push(['Update', `${out.ok(update)} available  ${out.dim(MARK.arrow)} ${out.cmd('riffet update')}`]);
   const lines = [heading, '', ...fields(rows)];
@@ -92,14 +100,16 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
   const record = await active(dir);
   const starting = record ? undefined : startingServer(dir);
   const phase = starting && currentStartupPhase(join(dir, 'server.log'), starting.since);
+  const crash = latestCrash(dir);
   if (options.json) {
-    if (!record) { printJson({ running: false, stateDir: dir, ...(starting ? { starting: { pid: starting.pid, since: new Date(starting.since).toISOString(), phase: phase ?? null } } : {}) }); return; }
+    if (!record) { printJson({ running: false, stateDir: dir, ...(starting ? { starting: { pid: starting.pid, since: new Date(starting.since).toISOString(), phase: phase ?? null } } : {}), ...(crash ? { lastCrash: crash } : {}) }); return; }
     const state = await health(record);
     const counts = await sessionCounts(record, dir);
     printJson({
       running: true, pid: record.pid, version: state?.version ?? null, build: state?.build ?? null, startedAt: record.startedAt,
       url: serverUrl(record), host: record.host, port: record.port, network: networkUrls(record), auth: authenticated(record),
       managedBy: state?.managedBy ?? null, stateDir: dir, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
+      ...(crash ? { lastCrash: crash } : {}),
     });
     return;
   }
@@ -108,7 +118,16 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
     return;
   }
   if (!record) {
-    printLines([`${out.dim(MARK.stopped)} ${out.bold('Riffet')} ${out.dim('is not running')}`, '', ...fields([['State', tilde(dir)]]), '', hint('riffet start', out)]);
+    printLines([
+      `${out.dim(MARK.stopped)} ${out.bold('Riffet')} ${out.dim('is not running')}`,
+      '',
+      ...fields([
+        ['State', tilde(dir)],
+        ...(crash ? [['Last crash', describeCrash(crash)] as [string, string]] : []),
+      ]),
+      '',
+      hint(crash ? 'riffet logs' : 'riffet start', out),
+    ]);
     return;
   }
   printLines(await serverSummary(record, dir, { detail: true }));

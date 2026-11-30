@@ -2,6 +2,7 @@ import http from 'node:http';
 import type { Readable } from 'node:stream';
 import WebSocket from 'ws';
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
+import { guardCallback } from '../safe-boundary.js';
 import type { LinkService } from './service.js';
 
 /**
@@ -102,14 +103,18 @@ export function forwardWebSocket(links: LinkService, serverId: string, path: str
     if (to.bufferedAmount > LINK_BUDGET.relayBufferBytes) { to.close(1013, 'Too far behind'); from.close(1013, 'Too far behind'); return; }
     to.send(data, { binary });
   };
-  client.on('message', (data, binary) => {
+  const failSockets = () => {
+    try { if (client.readyState <= WebSocket.OPEN) client.terminate(); } catch { /* ignore */ }
+    try { if (upstream.readyState <= WebSocket.OPEN) upstream.terminate(); } catch { /* ignore */ }
+  };
+  client.on('message', guardCallback('server-forward-ws-client', (data: WebSocket.RawData, binary: boolean) => {
     if (upstream.readyState === WebSocket.OPEN) { relay(upstream, client, data, binary); return; }
     pendingBytes += Buffer.isBuffer(data) ? data.length : 0;
     if (pendingBytes > LINK_BUDGET.relayPendingBytes) { client.close(1013, 'Linked server is not ready'); upstream.terminate(); return; }
     pending.push({ data, binary });
-  });
-  upstream.on('open', () => { for (const item of pending.splice(0)) upstream.send(item.data, { binary: item.binary }); });
-  upstream.on('message', (data, binary) => { if (client.readyState === WebSocket.OPEN) relay(client, upstream, data, binary); });
+  }, failSockets));
+  upstream.on('open', guardCallback('server-forward-ws-open', () => { for (const item of pending.splice(0)) upstream.send(item.data, { binary: item.binary }); }, failSockets));
+  upstream.on('message', guardCallback('server-forward-ws-upstream', (data: WebSocket.RawData, binary: boolean) => { if (client.readyState === WebSocket.OPEN) relay(client, upstream, data, binary); }, failSockets));
   const closeCode = (code: number) => (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code) ? code : 1011);
   upstream.on('close', (code, reason) => { if (client.readyState <= WebSocket.OPEN) client.close(closeCode(code), reason); });
   upstream.on('error', () => { if (client.readyState <= WebSocket.OPEN) client.close(1011, 'Linked server connection failed'); });

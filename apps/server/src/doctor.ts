@@ -20,6 +20,7 @@ import { TMUX_MIN_VERSION } from './terminal/control.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
 import { officeConverter } from './previews/office-convert.js';
+import { formatCrashSummary, readRecentCrashes } from './crash-diagnostics.js';
 
 export type { DoctorCheck, DoctorStatus };
 
@@ -216,7 +217,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
       ...agents, ...core,
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: 'Install and sign in to at least one of the CLIs above.' }],
     ]) },
-    { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), officeCheck()] },
+    { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), crashHistoryCheck(input.stateDir), officeCheck()] },
     { title: 'Storage' as const, checks: await storageChecks(input.stateDir) },
     { title: 'Plugins' as const, checks: strip(others) },
   ].filter(section => section.checks.length);
@@ -232,6 +233,20 @@ async function pluginChecks(stateDir: string, settings: SettingsService): Promis
     return { agents: checks.filter(isAgent), others: checks.filter(check => !isAgent(check)) };
   } finally { await plugins.close(); }
 }
+/** Recent uncaught server crashes (`diagnostics/crash-*.json`) so silent exits show up in `riffet doctor`. */
+function crashHistoryCheck(stateDir: string): DoctorCheck {
+  const crashes = readRecentCrashes(stateDir);
+  if (!crashes.length) return { id: 'server-crashes', label: 'Crash history', status: 'ok', detail: 'no server crashes in the last 24h' };
+  const latest = crashes[0]!;
+  return {
+    id: 'server-crashes',
+    label: 'Crash history',
+    status: 'warn',
+    detail: `${crashes.length} server crash${crashes.length === 1 ? '' : 'es'} in the last 24h; latest ${formatCrashSummary(latest)} (${latest.at})`,
+    fix: latest.file ? `Inspect ${latest.file} and \`riffet logs\`.` : 'Run `riffet logs` to inspect the crash stack.',
+  };
+}
+
 /** Optional: office documents keep their layout in previews only with LibreOffice (`previews/office-convert.ts`). */
 function officeCheck(): DoctorCheck {
   const executable = officeConverter();

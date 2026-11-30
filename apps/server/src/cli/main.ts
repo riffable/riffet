@@ -103,7 +103,7 @@ export function buildProgram(relaunchArgs?: string[]): Command {
   void openCommand;
   configure(program.command('start').alias('up').description('start in the background'))
     .addHelpText('after', EXAMPLES([['riffet start', 'this computer only, no token'], ['riffet start --host 0.0.0.0', 'reachable from your network, token required'], ['riffet start --workspace .', 'also add this directory as a project']]))
-    .action(async (_opts, command: Command) => { const opts = launchOptions(command); await start(resolveLaunchOptions(opts, command, savedLaunchArgs(stateDir(opts.stateDir)))); });
+    .action(async (_opts, command: Command) => { const opts = launchOptions(command); await start(resolveLaunchOptions(opts, command, savedLaunchArgs(stateDir(opts.stateDir))), { command }); });
   program.command('stop').alias('down').description('stop the server; terminals and agent sessions keep running')
     .action(async (_opts, command: Command) => { await stop(options(command)); });
   configure(program.command('restart').description('restart with the last launch settings'))

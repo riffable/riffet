@@ -54,6 +54,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Linked servers no longer crash with `ERR_HTTP2_INVALID_STREAM` when a peer cancels a tunnel stream before the server answers; unexpected server crashes are now saved under `diagnostics/crash-*.json` and surfaced in `riffet status` and `riffet doctor`, and `riffet start`/`stop`/`restart` keep login-service installations (`launchd`/`systemd`) supervised with `KillMode=process` on Linux so running agents survive restarts.
 - Claude Code questions now show what was asked in the row title, and expanding the row lists each question with its options and the answer given, as Codex and Cursor questions do, instead of a fixed "Ask a question" and the raw reply.
 
 ## 0.11.0 - 2026-11-27

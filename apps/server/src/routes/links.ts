@@ -6,6 +6,7 @@ import { AppError } from '../errors.js';
 import { forwardHttp, forwardWebSocket, peerPath } from '../links/forward.js';
 import { attachRemoteShell, runRemoteExec } from '../links/remote-exec.js';
 import type { LinkService } from '../links/service.js';
+import { guardWebSocket } from '../safe-boundary.js';
 import type { RouteDeps } from './deps.js';
 
 /**
@@ -105,7 +106,7 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
     }
   });
 
-  app.get<{ Querystring: { cwd?: string; cols?: string; rows?: string } }>('/api/remote/shell', { websocket: true }, (socket, request) => {
+  app.get<{ Querystring: { cwd?: string; cols?: string; rows?: string } }>('/api/remote/shell', { websocket: true }, guardWebSocket('remote-shell-ws', (socket, request) => {
     const cols = request.query.cols ? Number(request.query.cols) : undefined;
     const rows = request.query.rows ? Number(request.query.rows) : undefined;
     deps.recordSecurity(request, 'remote-exec', { detail: 'shell' });
@@ -114,12 +115,12 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
       ...(cols && Number.isFinite(cols) ? { cols } : {}),
       ...(rows && Number.isFinite(rows) ? { rows } : {}),
     }, (cb) => auth.onRevoke(request, cb));
-  });
+  }));
 
   // Public: the TLS certificate inside the tunnel is the credential (`app.ts` lists the route in PUBLIC_API).
-  app.get<{ Querystring: { role?: string; join?: string } }>(LINK_TUNNEL_ROUTE, { websocket: true }, (socket, request) => {
-    void links.accept(socket, { role: request.query.role, join: request.query.join });
-  });
+  app.get<{ Querystring: { role?: string; join?: string } }>(LINK_TUNNEL_ROUTE, { websocket: true }, guardWebSocket('link-tunnel-ws', (socket, request) => {
+    return links.accept(socket, { role: request.query.role, join: request.query.join });
+  }));
 
   const origin = (request: FastifyRequest) => {
     try {
@@ -153,11 +154,11 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
         reply.hijack();
         forwardHttp(links, request.params.serverId, path, request.raw, undefined, reply.raw, origin(request));
       },
-      wsHandler: (socket, request) => {
+      wsHandler: guardWebSocket('server-forward-ws', (socket, request) => {
         const path = peerPath(request.raw.url ?? '', (request.params as { serverId: string }).serverId);
         if (!path) { socket.close(1008, 'Not a path on a linked server'); return; }
         forwardWebSocket(links, (request.params as { serverId: string }).serverId, path, socket, request.raw, origin(request));
-      },
+      }),
     });
   });
 }

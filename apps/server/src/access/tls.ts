@@ -3,6 +3,7 @@ import { Socket } from 'node:net';
 import { TLSSocket, createSecureContext, type SecureContext } from 'node:tls';
 import { TRANSPORT_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { loadIdentity, type LinkIdentity } from '../links/identity.js';
+import { guardCallback } from '../safe-boundary.js';
 
 /**
  * What a device's comparison code is computed under: `sha256("riffet-device-sas\n" ‖ the two certificate fingerprints,
@@ -39,14 +40,14 @@ export function acceptTlsOnSamePort(server: Server, identity: Pick<LinkIdentity,
   server.removeAllListeners('connection');
   const deliver = (socket: unknown) => { for (const handler of handlers) handler.call(server, socket); };
   const context: SecureContext = createSecureContext({ key: identity.key, cert: identity.cert, minVersion: 'TLSv1.2' });
-  server.on('connection', (socket: unknown) => {
+  server.on('connection', guardCallback('tls-multiplex', (socket: unknown) => {
     if (!(socket instanceof Socket) || socket instanceof TLSSocket) { deliver(socket); return; }
     // This socket belongs to us before HTTP or TLS takes over, and again during an HTTP upgrade.
     socket.on('error', () => socket.destroy());
     const timer = setTimeout(() => socket.destroy(), TRANSPORT_BUDGET.handshakeMs);
     timer.unref();
     socket.once('close', () => clearTimeout(timer));
-    socket.once('readable', () => {
+    socket.once('readable', guardCallback('tls-multiplex-read', () => {
       const first = socket.read(1) as Buffer | null;
       if (!first) { clearTimeout(timer); socket.destroy(); return; }
       socket.unshift(first);
@@ -54,6 +55,6 @@ export function acceptTlsOnSamePort(server: Server, identity: Pick<LinkIdentity,
       const secure = new TLSSocket(socket, { isServer: true, secureContext: context, requestCert: true, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'] });
       secure.once('secure', () => { clearTimeout(timer); deliver(secure); });
       secure.on('error', () => { clearTimeout(timer); secure.destroy(); });
-    });
-  });
+    }, () => { clearTimeout(timer); socket.destroy(); }));
+  }, (_error, socket) => { if (socket instanceof Socket) socket.destroy(); }));
 }

@@ -45,7 +45,8 @@ export function buildLaunchAgentPlist(input: {
     `<key>ProgramArguments</key><array>${argumentsXml}</array>`,
     `<key>EnvironmentVariables</key><dict>${variablesXml}</dict>`,
     '<key>RunAtLoad</key><true/>',
-    '<key>KeepAlive</key><true/>',
+    '<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>',
+    '<key>ThrottleInterval</key><integer>5</integer>',
     `<key>StandardOutPath</key><string>${log}</string>`,
     `<key>StandardErrorPath</key><string>${log}</string>`,
     '</dict></plist>',
@@ -65,6 +66,8 @@ export function buildSystemdUnit(input: {
     '[Unit]',
     `Description=${input.description}`,
     'After=network-online.target',
+    'StartLimitIntervalSec=120',
+    'StartLimitBurst=5',
     '',
     '[Service]',
     'Type=simple',
@@ -73,6 +76,8 @@ export function buildSystemdUnit(input: {
     // This field expands specifiers but does not unquote or unescape a command argument.
     // A trailing slash preserves trailing whitespace/backslashes through the unit line parser.
     `WorkingDirectory=${input.workingDirectory.replaceAll('%', '%%')}/`,
+    // Agent CLIs and tmux sessions outlive a server crash or restart.
+    'KillMode=process',
     'Restart=on-failure',
     'RestartSec=3',
     `StandardOutput=append:${input.logPath}`,

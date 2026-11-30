@@ -34,6 +34,8 @@ describe('buildLaunchAgentPlist', () => {
     expect(plist.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
     expect(plist.trimEnd().endsWith('</plist>')).toBe(true);
     expect(xmlEscape("it's")).toBe('it&apos;s');
+    expect(plist).toContain('<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>');
+    expect(plist).toContain('<key>ThrottleInterval</key><integer>5</integer>');
   });
 });
 
@@ -74,6 +76,10 @@ describe('buildSystemdUnit', () => {
   it('runs in the foreground so systemd owns the process lifecycle', () => {
     const unit = buildSystemdUnit({ description: 'Riffet', programArguments: ['n', 'c', 'serve'], environment: {}, workingDirectory: '/r', logPath: '/l' });
     expect(unit).toContain('Type=simple');
+    expect(unit).toContain('KillMode=process');
+    expect(unit).toContain('Restart=on-failure');
+    expect(unit).toContain('StartLimitIntervalSec=120');
+    expect(unit).toContain('StartLimitBurst=5');
     expect(unit).not.toContain('start --state-dir');
   });
 

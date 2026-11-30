@@ -10,6 +10,7 @@ import { localRequest } from '../auth.js';
 import { readTerminalAppearance, resolveTerminalAppearance, sameTerminalAppearance } from '../terminal/appearance.js';
 import { decodeClientBinaryFrame, encodeOutputFrame, encodePingFrame, encodePongFrame, encodeSnapshotFrame } from '../terminal/wire.js';
 import { registerTerminalAttachmentRoutes } from './terminal-attachments.js';
+import { guardWebSocket } from '../safe-boundary.js';
 
 /** A protocol 3 socket may hold this much unsent data before it is closed: a few seeds and the output between them. */
 const TERMINAL_SOCKET_BUFFER_LIMIT=32*1024*1024;
@@ -68,7 +69,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
     }
     await terminal.stop(request.params.id);return terminal.get(request.params.id);
   });
-  app.get<{Params:{id:string};Querystring:{protocol?:string}}>('/api/terminals/:id/ws',{websocket:true},(socket,request)=>{
+  app.get<{Params:{id:string};Querystring:{protocol?:string}}>('/api/terminals/:id/ws',{websocket:true},guardWebSocket('terminal-ws',(socket,request)=>{
     const id=request.params.id;store.getTerminal(id);
     // This machine's own windows open terminals all day; one from elsewhere is worth a line (docs/TRANSPORT-SECURITY.md §7).
     if(!localRequest(request))deps.recordSecurity(request,'terminal-opened',{subjectId:id,once:id});
@@ -167,5 +168,5 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
       }).catch(error=>reply(error,requestType));
     });
     socket.on('close',()=>{closed=true;stopHeartbeat();unsubscribe();if(clientId&&epoch!==undefined)void terminal.release(id,clientId,epoch).catch(()=>undefined);});
-  });
+  }));
 }

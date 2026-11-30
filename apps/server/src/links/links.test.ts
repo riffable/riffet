@@ -269,14 +269,30 @@ describe('server links', () => {
       const session = http2.connect('http://riffet.link', { createConnection: () => plain(tlsSocket) as never });
       session.on('error', () => undefined);
       for (const method of ['POST', 'CONNECT']) {
-        const stream = session.request(method === 'CONNECT' ? { ':method': 'CONNECT', ':authority': 'riffet.link:80' } : { ':method': 'POST', ':path': '/_link/hello' });
-        stream.on('error', () => undefined);
-        stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR);
+        for (const code of [http2.constants.NGHTTP2_INTERNAL_ERROR, http2.constants.NGHTTP2_NO_ERROR]) {
+          const stream = session.request(method === 'CONNECT' ? { ':method': 'CONNECT', ':authority': 'riffet.link:80' } : { ':method': 'POST', ':path': '/_link/hello' });
+          stream.on('error', () => undefined);
+          stream.close(code);
+        }
       }
       await new Promise(resolve => setTimeout(resolve, 200));
       session.destroy(); socket.terminate();
     }
     expect((await fetch(`${b.base}/health`)).status).toBe(200);
+  });
+
+  it('survives a paired peer closing CONNECT streams before the server responds', async () => {
+    // Closing a stream with NGHTTP2_NO_ERROR right after opening it (e.g. a cancelled browser preconnect during an
+    // event-loop stall) can deliver `stream.closed === true` with `stream.destroyed === false` to `server.on('stream')`.
+    const opened: Array<ReturnType<typeof a.links.open>> = [];
+    for (let i = 0; i < 8; i++) {
+      const tunnel = a.links.open(b.serverId);
+      tunnel.on('error', () => undefined);
+      opened.push(tunnel);
+    }
+    for (const tunnel of opened) tunnel.destroy();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect((await a.call('GET', `/api/servers/${b.serverId}/projects`)).status).toBe(200);
   });
 
   it('ends the link on both sides when one removes it', async () => {
