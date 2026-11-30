@@ -1,11 +1,13 @@
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
-  IconArrowRightLeft, IconArrowUp, IconBot, IconBrain, IconEye, IconFilePenLine, IconFileText, IconGitBranch,
+  IconArrowRightLeft, IconArrowUp, IconBot, IconBrain, IconChevronDown, IconEye, IconFilePenLine, IconFileText, IconGitBranch,
   IconGlobe, IconImage, IconListChecks, IconMessageCircleQuestion, IconRepeat, IconSearch,
   IconSend, IconSquareTerminal, IconTrash2, IconWrench,
 } from '@/components/icons';
 import type { NativeJob } from '@contracts';
+import { Button } from '@/components/ui/button';
+import { Collapse } from '@/components/ui/collapse';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Spinner } from '@/components/ui/controls';
 import { formatDuration } from '@/lib/format-duration';
@@ -502,6 +504,7 @@ export const TaskNotificationRow = memo(function TaskNotificationRow({ item, mor
   const { t } = useLingui();
   const [open, setOpen] = useRemembered('notice', false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useRemembered('notice-diagnostics', false);
+  const diagnosticsId = useId();
   const subagents = useContext(SubagentContext);
   const launches = useContext(TaskLaunchContext);
   // Kinds this row can say the outcome of; any other notice (a peer's message, a worktree entered, a provider's note) keeps its own title.
@@ -542,12 +545,13 @@ export const TaskNotificationRow = memo(function TaskNotificationRow({ item, mor
   // A shell task's output is on its launching row once the task ended; a monitor's notice carries its own event.
   const output = activity && (kind === 'shell' || kind === 'workflow') && (activity.detail || activity.blobRef) ? activity : undefined;
   const time = item.event.createdAt;
+  const hasDiagnostics = Boolean(item.taskId || item.sourceStatus);
   return (
     <Disclosure
       icon={running ? <Spinner className="size-3.5" /> : <Icon className={cn(failed && 'text-danger')} />}
       failed={failed}
       title={headline}
-      detail={name ? <ToolTargetSlot presentation={name} /> : undefined}
+      detail={name && !(open && name.primaryKind === 'prose') ? <ToolTargetSlot presentation={name} /> : undefined}
       inline={(name?.extraCommands !== undefined || figures || item.status === 'unknown') && (
         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-fg-4">
           {name?.extraCommands !== undefined && <span className="rounded-sm bg-subtle px-1.5 font-mono text-2xs text-fg-3">+{name.extraCommands}</span>}
@@ -560,33 +564,33 @@ export const TaskNotificationRow = memo(function TaskNotificationRow({ item, mor
     >
       {name?.primaryKind === 'prose' && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{name.primary}</p>}
       {command && <CodeBlock className="text-fg" copy={command} remember="command"><span className="select-none text-fg-4">$ </span>{command}</CodeBlock>}
-      {output
-        ? <ActivityDetails activity={output} />
-        : item.detail && (subagent ? <Markdown text={item.detail} /> : <CodeBlock copy={item.detail} remember="detail">{item.detail}</CodeBlock>)}
-      {more}
-      <div className="flex flex-wrap items-center gap-2 text-2xs text-fg-3">
-        <time dateTime={time} className="tabular-nums">{formatDateTime(time)}</time>
-        {item.tokens !== undefined && <span className="tabular-nums">{compactTokens(item.tokens)} tok</span>}
-        {openSubagent && (
-          <button type="button" onClick={openSubagent} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg no-hover:min-h-11">
-            <IconBot className="size-3" /><Trans>查看子 Agent 对话</Trans>
-          </button>
-        )}
-        {launch && launches && (
-          <button type="button" onClick={() => launches.jump(launch.key)} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg no-hover:min-h-11">
-            <IconArrowUp className="size-3" /><Trans>跳到启动处</Trans>
-          </button>
-        )}
-      </div>
-      {(item.taskId || item.sourceStatus) && <Disclosure
-        icon={<IconWrench className="size-3.5" />}
-        title={t`诊断信息`}
-        open={diagnosticsOpen}
-        onToggle={() => setDiagnosticsOpen(!diagnosticsOpen)}
-      >
-        {item.taskId && <CodeBlock copy={item.taskId} remember="task-id"><Trans>任务 ID：{item.taskId}</Trans></CodeBlock>}
-        {item.sourceStatus && <span className="text-xs text-fg-3"><Trans>CLI 状态：{item.sourceStatus}</Trans></span>}
-      </Disclosure>}
+      <ActivityDetails key={output?.blobRef} activity={output} footer={<>
+        {more}
+        {openSubagent && <Button size="xs" variant="quiet" onClick={openSubagent}>
+          <IconBot /><Trans>查看子 Agent 对话</Trans>
+        </Button>}
+        {launch && launches && <Button size="xs" variant="quiet" onClick={() => launches.jump(launch.key)}>
+          <IconArrowUp /><Trans>跳到启动处</Trans>
+        </Button>}
+        {hasDiagnostics && <Button size="xs" variant="quiet" aria-expanded={diagnosticsOpen} aria-controls={diagnosticsOpen ? diagnosticsId : undefined} onClick={() => setDiagnosticsOpen(!diagnosticsOpen)}>
+          <IconChevronDown className={cn(diagnosticsOpen && 'rotate-180')} /><Trans>任务信息</Trans>
+        </Button>}
+        <span className="ml-auto flex items-center gap-2 whitespace-nowrap pl-2 text-2xs tabular-nums text-fg-3">
+          <time dateTime={time}>{formatDateTime(time)}</time>
+          {item.tokens !== undefined && <span>{compactTokens(item.tokens)} tok</span>}
+        </span>
+      </>}>
+        {!output && item.detail && (subagent ? <Markdown text={item.detail} /> : <CodeBlock copy={item.detail} remember="detail">{item.detail}</CodeBlock>)}
+      </ActivityDetails>
+      {hasDiagnostics && <Collapse id={diagnosticsId} open={diagnosticsOpen}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-3">
+          {item.taskId && <span className="inline-flex min-w-0 items-center gap-1">
+            <span className="break-all"><Trans>任务 ID：{item.taskId}</Trans></span>
+            <CopyButton size="xs" text={item.taskId} />
+          </span>}
+          {item.sourceStatus && <span className="break-all"><Trans>CLI 状态：{item.sourceStatus}</Trans></span>}
+        </div>
+      </Collapse>}
     </Disclosure>
   );
 });

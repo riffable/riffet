@@ -476,6 +476,10 @@ msgstr "Task {0}"
 msgid "任务 ID：{0}"
 msgstr "Task ID: {0}"
 
+#: src/app/session/TimelineTools.tsx
+msgid "任务信息"
+msgstr "Task info"
+
 #: src/app/session/nativeRunCommands.ts
 #: src/app/session/Timeline.tsx
 msgid "任务失败"
@@ -2091,10 +2095,6 @@ msgid "正在创建 Worktree…"
 msgstr "Creating Worktree…"
 
 #: src/app/session/Activities.tsx
-msgid "正在加载全文…"
-msgstr "Loading full text…"
-
-#: src/app/session/Activities.tsx
 msgid "正在压缩上下文"
 msgstr "Compacting context"
 
@@ -2507,10 +2507,6 @@ msgstr "Plan"
 #: src/app/session/DictationBar.tsx
 msgid "识别失败：{message}"
 msgstr "Couldn't transcribe: {message}"
-
-#: src/app/session/TimelineTools.tsx
-msgid "诊断信息"
-msgstr "Diagnostics"
 
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "该回复未保留 Wire 快照。仅记录当前服务内发出的脱敏请求报文。"

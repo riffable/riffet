@@ -476,6 +476,10 @@ msgstr ""
 msgid "任务 ID：{0}"
 msgstr ""
 
+#: src/app/session/TimelineTools.tsx
+msgid "任务信息"
+msgstr ""
+
 #: src/app/session/nativeRunCommands.ts
 #: src/app/session/Timeline.tsx
 msgid "任务失败"
@@ -2091,10 +2095,6 @@ msgid "正在创建 Worktree…"
 msgstr ""
 
 #: src/app/session/Activities.tsx
-msgid "正在加载全文…"
-msgstr ""
-
-#: src/app/session/Activities.tsx
 msgid "正在压缩上下文"
 msgstr ""
 
@@ -2506,10 +2506,6 @@ msgstr ""
 
 #: src/app/session/DictationBar.tsx
 msgid "识别失败：{message}"
-msgstr ""
-
-#: src/app/session/TimelineTools.tsx
-msgid "诊断信息"
 msgstr ""
 
 #: src/app/model-chat/ModelChatInspector.tsx

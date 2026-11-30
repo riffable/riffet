@@ -4,7 +4,7 @@ import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { NativeActivity } from '@contracts';
-import { IconBot, IconCompress, IconEye, IconRepeat, IconSquare, IconSquareTerminal, IconTerminal } from '@/components/icons';
+import { IconBot, IconCompress, IconEye, IconFileText, IconRepeat, IconSquare, IconSquareTerminal, IconTerminal } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { ShimmerText, Spinner } from '@/components/ui/controls';
 import { api, HttpError } from '@/lib/api';
@@ -193,12 +193,11 @@ export function BackgroundTaskMetadata({ activity, status: reported, fallbackSta
 }
 
 /** Full text on request: the preview stays until the reader asks, and a failed fetch can be retried. */
-export function ActivityDetails({ activity }: { activity: NativeActivity }) {
-  const { t } = useLingui();
+export function ActivityDetails({ activity, children, footer }: { activity?: NativeActivity; children?: ReactNode; footer?: ReactNode }) {
   const sessionId = useContext(ActivityContext)?.sessionId;
   const resources = useTranscriptResources();
-  const frozenText = activity.blobRef ? resources?.blobs[activity.blobRef] : undefined;
-  const blobRef = !resources && sessionId ? activity.blobRef : undefined;
+  const frozenText = activity?.blobRef ? resources?.blobs[activity.blobRef] : undefined;
+  const blobRef = !resources && sessionId ? activity?.blobRef : undefined;
   const [state, setState] = useState<{ phase: 'idle' | 'loading' | 'failed' } | { phase: 'done'; text: string }>({ phase: 'idle' });
   const aborter = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => aborter.current?.abort(), []);
@@ -213,19 +212,23 @@ export function ActivityDetails({ activity }: { activity: NativeActivity }) {
       () => { if (!controller.signal.aborted) setState({ phase: 'failed' }); },
     );
   };
-  if (frozenText !== undefined) return <CodeBlock maxHeight="max-h-96" copy={frozenText}>{frozenText}</CodeBlock>;
-  if (state.phase === 'done') return <CodeBlock maxHeight="max-h-96" copy={state.text}>{state.text}</CodeBlock>;
+  const fullText = frozenText ?? (state.phase === 'done' ? state.text : undefined);
+  const canLoad = Boolean(blobRef && fullText === undefined);
   return (
     <>
-      {activity.detail && <CodeBlock copy={activity.detail}>{activity.detail}</CodeBlock>}
-      {blobRef && (state.phase === 'loading'
-        ? <span className="flex items-center gap-1.5 text-xs text-fg-3"><Spinner /><Trans>正在加载全文…</Trans></span>
-        : (
-          <div className="flex items-center gap-2 text-xs">
-            {state.phase === 'failed' && <span className="text-danger"><Trans>全文加载失败</Trans></span>}
-            <button type="button" onClick={load} className="rounded-md px-1.5 py-0.5 text-fg-3 transition-colors hover:bg-hover hover:text-fg-2 no-hover:min-h-11">{state.phase === 'failed' ? <Trans>重试</Trans> : <Trans>查看全文</Trans>}</button>
-          </div>
-        ))}
+      {fullText !== undefined ? <CodeBlock maxHeight="max-h-96" copy={fullText}>{fullText}</CodeBlock>
+        : activity?.detail ? <CodeBlock copy={activity.detail}>{activity.detail}</CodeBlock> : children}
+      {(canLoad || footer) && (
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+          {canLoad && <>
+            {state.phase === 'failed' && <span role="alert" className="text-xs text-danger"><Trans>全文加载失败</Trans></span>}
+            <Button size="xs" variant="quiet" onClick={load} busy={state.phase === 'loading'}>
+              <IconFileText />{state.phase === 'failed' ? <Trans>重试</Trans> : <Trans>查看全文</Trans>}
+            </Button>
+          </>}
+          {footer}
+        </div>
+      )}
     </>
   );
 }
