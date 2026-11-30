@@ -60,7 +60,8 @@
 | `scope` | `{ kind: 'global' \| 'personal' \| 'project'; projectIds?: string[] }` | 作用范围：`global` 可跨项目；`personal` 无代码项目；`project` 绑定 1 个或多个项目 |
 | `sessionMode` | `'continuous' \| 'fresh'` | 会话方式：`continuous` 维护一条长期主对话（支持 `/new`）；`fresh` 每次发起开一条干净的新会话 |
 | `target` | `{ backendId; profileId?; model?; permissionMode? }` | 默认使用的底层 Agent（限支持隔离的后端 `ASSISTANT_BACKENDS`）、Provider、模型与权限档位 |
-| `capabilities` | `AgentMemberCapabilities` | 按需开关的 Riffet 能力集合（§4.1），自动受 `scope` 约束 |
+| `capabilities` | `AgentMemberCapabilities` | 成员专属权限集合（§4.1），在常规会话底座之上叠加并受 `scope` 约束 |
+| `toolGroups?` | `ToolGroupId[]` | 成员默认继承的会话工具组（互联机器 `server:<id>`、配对设备 `device:<id>`、插件工具组、`riffet.agents`、`riffet.sessions`），对主对话、`fresh`、被调用与后台委托统一生效 |
 | `memory` | `{ consolidation: boolean }` | 是否参与每晚自动记忆整理，默认开 |
 | `budget` | `{ dailyRuns: number }` | 任意 24 小时内后台运行次数上限，受 `TEAM_BUDGET` 约束 |
 | `mainSessionId?` | `string` | 仅 `continuous` 模式：当前主对话 id |
@@ -140,18 +141,24 @@
 
 ## 4. 能力拼装、隔离与协作
 
-### 4.1 能力积木（拆解原个人助理特权）
+### 4.1 能力超集模型（常规会话底座 + 成员专属权限）
 
-不再将看板、工作台设置等权限硬编码给某一个特殊实体，而是拆为 6 项可按需开关的能力，且自动受 `scope` 收窄：
+**核心原则：成员会话的能力是常规会话能力的超集。**
+
+- **常规会话底座（不因成员权限关闭而削减）**：
+  - 所有常规基础工具（`schedule_wakeup` / `cancel_wakeup` / `list_wakeups`、`notify_user`、`read_context`、`list_devices`、`agent_member`、`agent_*`、引用范围的 `session_list` / `session_send`）对所有成员会话保留（仅系统项目仍隐藏 `schedule_task`）。
+  - 常规会话可通过输入框「技能与工具」挂载的 `toolGroups`（互联机器 `server:<id>`、已配对设备 `device:<id>`、插件工具组 `<plugin>/<group>`、`riffet.agents`、`riffet.sessions`）全部可在成员的 `toolGroups` 字段中预设默认授权；成员的任何启动路径（主对话、`fresh` 每次新开、`@成员` 调用、后台委托、IM 通道）自动继承成员的 `toolGroups`，单次对话中仍可通过「技能与工具」临时调整。修改 `continuous` 成员的 `toolGroups` 时同步更新其活跃主对话。
+- **成员专属权限（叠加在底座之上，并受 `scope` 收窄）**：
 
 | 能力键 | 包含工具与行为 | 作用域约束 | 典型成员 |
 | --- | --- | --- | --- |
 | `workspace` | 读文件、跑命令、在独立 worktree 中改动（受权限档位控制） | `project` 限绑定项目；`personal` 仅限成员自己目录 | QA（只读 / 独立 worktree）、打包 / 发版 |
-| `taskBoard` | `task_list`、`task_get`、`task_create`、`task_start`、`task_comment`、后台跟进（`supervision`） | `project` **仅可读写所属项目的任务与会话**；`global` 可跨项目 | 默认总管（全局）、QA（仅限本项目的建单与返工） |
+| `taskBoard` | `task_list`、`task_get`、`task_create`、`task_start`、`task_comment`、全量 `session_list` / `session_read`、后台跟进（`supervision`） | `project` **仅可读写所属项目的任务与会话**；`global` 可跨项目 | 默认总管（全局）、QA（仅限本项目的建单与返工） |
 | `delegations` | `delegation_*`（定时、网页变化、GitHub 发版、任务状态、插件事件） | 任务类订阅受 `scope` 限制 | 投资理财、QA、默认总管 |
-| `memberCalls` | 调用其他已授权成员（扩展 `agent_call`） | 只可调用显式允许的目标成员，深度上限 1 | 默认总管、Release（可咨询 QA） |
-| `externalTools` | Riffet 浏览器、已授权的配对设备、成员专属 MCP 与 Skill | 按成员目录物理隔离 | 投资理财（行情 MCP + 浏览器）、QA（浏览器 E2E） |
+| `memberCalls` | 无需用户显式 `@` 即可自主调用其他团队成员（扩展 `agent_call`） | 深度上限 1 | 默认总管、Release（可咨询 QA） |
 | `workbenchAdmin` | `server_status`、`capability_read`、`setting_set`、外观与默认模型调整 | 仅限本机且仅在真实用户回合生效 | 默认只给初始化生成的默认成员开启 |
+
+（协议字段 `externalTools` 保留用于向后兼容旧客户端，运行时由 `toolGroups` 统一治理，不再另设重复总开关。）
 
 权限分级（直接做 / 先问用户 / 无此能力）沿用 [ASSISTANT.md](ASSISTANT.md) §6 的规则；后台运行统一以 `dontAsk` 启动，审批与高危发布确认只能交由用户在收件箱处理。
 
@@ -272,7 +279,7 @@
 4. **客户端请求**：各端一律经按服务器选目标的请求层发往本机入口（`lib/server-routing.ts`），业务代码不手拼 `/api/team/...`。
 5. **对象标识**：成员 `id` 使用 UUID（默认迁移成员为 `default`），跨服务器不会产生编号歧义；不引入服务器内自增序号。
 6. **插件扩展点范围**：现有 `assistantEvents`、`assistantPack` 继续归为 `global`（仅作用于本机成员）；不新增 `object` 级扩展点。
-7. **Riffet MCP 工具**：沿用 `defineRead` 的 `servers` 声明；只有开启跨项目 `global` 作用域且工具本身标为 `linked` 时才跨服务器查询，其他成员的工具一律 `local`。
+7. **Riffet MCP 工具**：成员与本机常规会话一致，可通过 `toolGroups` 显式挂载互联机器（`server:<id>` → `remote_list` / `remote_exec`），并受对端入站开关实时约束；`defineRead` 类工具仍沿用 `servers` 声明（仅 `global` 作用域且工具标为 `linked` 时跨服务器查询）。
 8. **入口缓存**：无跨服务器成员副本缓存；本机成员列表随 bootstrap 与列表流同步。
 9. **提醒与推送**：由成员所在服务器发出，入口代推时按 `(serverId, memberId, runId)` 去重。
 10. **协议兼容**：在 `packages/contracts/src/protocol.ts` 新增 `ProtocolFeature`（如 `team-members`）；对端或旧客户端无此能力时回退到旧单助理视图（映射 `default` 成员）。

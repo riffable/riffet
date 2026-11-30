@@ -22,8 +22,10 @@ import androidx.compose.ui.text.intl.Locale
 import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.ExtensionToggles
+import riffet.contracts.LinkedServerStatus
 import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendId
+import riffet.contracts.ServerInfo
 import riffet.shared.ExtensionsOff
 import riffet.shared.LoadedExtensionsCache
 import riffet.shared.PluginToolGroup
@@ -148,17 +150,66 @@ internal fun rememberPluginToolGroups(api: RiffetApi?, enabled: Boolean, value: 
 }
 
 /** There is something to pick, or something already picked that can be switched off. */
-internal fun toolsOffered(devices: List<PublicDevice>?, value: List<String>, plugins: List<PluginToolGroup>? = null): Boolean =
-    value.isNotEmpty() || devices?.let { ToolGroups.controllable(it).isNotEmpty() } == true || plugins?.any { it.enabled } == true
+internal fun toolsOffered(
+    devices: List<PublicDevice>?,
+    value: List<String>,
+    plugins: List<PluginToolGroup>? = null,
+    servers: List<ServerInfo> = emptyList(),
+    linkedStatus: Map<String, LinkedServerStatus> = emptyMap(),
+    agents: Boolean = false,
+    allowServers: Boolean = false,
+): Boolean =
+    agents ||
+        value.isNotEmpty() ||
+        devices?.let { ToolGroups.controllable(it).isNotEmpty() } == true ||
+        plugins?.any { it.enabled } == true ||
+        (allowServers && ToolGroups.linkableServers(servers, linkedStatus, value).isNotEmpty())
 
-/** A new conversation's pick: the remembered phones and plugin tools that can be offered now. One offline is kept for the next. */
-internal fun offeredPicks(devices: List<PublicDevice>?, value: List<String>, plugins: List<PluginToolGroup>? = null): List<String> {
+/**
+ * A new conversation's pick: the remembered phones, plugin tools, linked servers and agent-call
+ * options that can be offered now. One offline is kept in local preferences for the next regular
+ * conversation; a team member keeps its explicit grants even while a phone or peer is momentarily offline.
+ */
+internal fun offeredPicks(
+    devices: List<PublicDevice>?,
+    value: List<String>,
+    plugins: List<PluginToolGroup>? = null,
+    servers: List<ServerInfo> = emptyList(),
+    linkedStatus: Map<String, LinkedServerStatus> = emptyMap(),
+    agents: Boolean = false,
+    allowServers: Boolean = false,
+    keepSelectedUnavailable: Boolean = false,
+): List<String> {
     val offered = devices?.let(ToolGroups::controllable).orEmpty().mapTo(HashSet()) { ToolGroups.deviceGroup(it.id) }
+    if (keepSelectedUnavailable) {
+        if (devices == null) {
+            offered.addAll(ToolGroups.phones(value))
+        } else {
+            val selectedPhones = ToolGroups.phones(value).toHashSet()
+            devices.filter { it.platform != null && ToolGroups.deviceGroup(it.id) in selectedPhones }
+                .mapTo(offered) { ToolGroups.deviceGroup(it.id) }
+        }
+        if (plugins == null) {
+            value.filter(ToolGroups::isPluginGroup).forEach(offered::add)
+        }
+    }
     plugins.orEmpty().filter { it.enabled }.mapTo(offered) { it.id }
+    if (allowServers) {
+        val list = if (keepSelectedUnavailable) {
+            ToolGroups.linkableServers(servers, linkedStatus, value)
+        } else {
+            ToolGroups.availableServers(servers, linkedStatus)
+        }
+        list.mapTo(offered) { ToolGroups.serverGroup(it.id) }
+    }
+    if (agents) {
+        offered.add(ToolGroups.AGENT_CALL_GROUP)
+        offered.add(ToolGroups.SESSION_MESSAGE_GROUP)
+    }
     return ToolGroups.picks(value).filter { it in offered }
 }
 
-/** The value shown on the send-settings row: the phones picked, then how many MCP servers and Skills are off. */
+/** The value shown on the send-settings row: the tools picked, then how many MCP servers and Skills are off. */
 @Composable
 internal fun toolsSummary(value: List<String>, off: List<String> = emptyList(), switches: Boolean = false): String = when {
     // With switches and nothing changed, everything installed is on.
@@ -169,8 +220,8 @@ internal fun toolsSummary(value: List<String>, off: List<String> = emptyList(), 
 }
 
 /**
- * The phone list and the MCP and Skill switches as one page of a sheet; see [ModePickerPage]. A pick
- * changes the selection and keeps the page open. [footnote] is for a selection that does not apply to
+ * The agent-call, plugin, phone, linked-server and MCP/Skill switches as one page of a sheet; see [ModePickerPage].
+ * A pick changes the selection and keeps the page open. [footnote] is for a selection that does not apply to
  * the running CLI yet. The switches are read when the page opens; phones never wait on them.
  */
 @Composable
@@ -179,6 +230,10 @@ internal fun ToolsPickerPage(
     devices: List<PublicDevice>?,
     onChange: (List<String>) -> Unit,
     plugins: List<PluginToolGroup>? = null,
+    servers: List<ServerInfo> = emptyList(),
+    linkedStatus: Map<String, LinkedServerStatus> = emptyMap(),
+    agents: Boolean = false,
+    allowServers: Boolean = false,
     extensions: ExtensionsPick? = null,
     footnote: String? = null,
     error: String? = null,
@@ -192,6 +247,21 @@ internal fun ToolsPickerPage(
     // A phone in the value that is no longer offered stays listed, so it can be switched off.
     val offered = controllable.map { ToolGroups.deviceGroup(it.id) }
     val stale = if (devices == null) emptyList() else ToolGroups.phones(value).filter { it !in offered }
+    val linkableServers = if (allowServers) ToolGroups.linkableServers(servers, linkedStatus, value) else emptyList()
+    val toggle: (String, Boolean) -> Unit = { group, on ->
+        onChange(
+            ToolGroups.toggled(
+                value = value,
+                devices = devices,
+                plugins = plugins,
+                group = group,
+                on = on,
+                servers = if (allowServers) servers else emptyList(),
+                linkedStatus = linkedStatus,
+                agents = agents,
+            ),
+        )
+    }
     // Read when the page opens, and kept for the app session; the first frame already has what was read before.
     val readKey = extensions?.let { "${it.backendId}|${it.profileId}|${it.projectId}" }
     var loaded by remember(readKey, extensions?.api) {
@@ -215,12 +285,28 @@ internal fun ToolsPickerPage(
         error?.let { SheetNotice(stringResource(Res.string.session_last_change_failed, it), SettingsNoticeKind.ERROR) }
         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = metrics.rowPadding)) {
             val language = Locale.current.language
+            if (agents) {
+                OptionRow(
+                    label = stringResource(Res.string.pickers_tools_call_agents),
+                    selected = ToolGroups.AGENT_CALL_GROUP in value,
+                    onClick = { toggle(ToolGroups.AGENT_CALL_GROUP, ToolGroups.AGENT_CALL_GROUP !in value) },
+                    disabledReason = "".takeUnless { enabled },
+                    multiple = true,
+                )
+                OptionRow(
+                    label = stringResource(Res.string.pickers_tools_message_sessions),
+                    selected = ToolGroups.SESSION_MESSAGE_GROUP in value,
+                    onClick = { toggle(ToolGroups.SESSION_MESSAGE_GROUP, ToolGroups.SESSION_MESSAGE_GROUP !in value) },
+                    disabledReason = "".takeUnless { enabled },
+                    multiple = true,
+                )
+            }
             plugins.orEmpty().forEach { group ->
                 OptionRow(
                     label = group.label(language),
                     selected = group.id in value,
                     description = if (group.enabled) null else stringResource(Res.string.settings_disabled),
-                    onClick = { onChange(ToolGroups.toggled(value, devices.orEmpty(), plugins, group.id, group.id !in value)) },
+                    onClick = { toggle(group.id, group.id !in value) },
                     disabledReason = "".takeUnless { enabled },
                     multiple = true,
                 )
@@ -231,7 +317,7 @@ internal fun ToolsPickerPage(
                 OptionRow(
                     label = stringResource(Res.string.pickers_tools_control, device.name),
                     selected = group in value,
-                    onClick = { onChange(ToolGroups.toggled(value, devices.orEmpty(), plugins, group, group !in value)) },
+                    onClick = { toggle(group, group !in value) },
                     disabledReason = "".takeUnless { enabled },
                     multiple = true,
                 )
@@ -247,7 +333,28 @@ internal fun ToolsPickerPage(
                         !known.allowControl -> stringResource(Res.string.settings_disabled)
                         else -> null
                     },
-                    onClick = { onChange(ToolGroups.toggled(value, devices.orEmpty(), plugins, group, false)) },
+                    onClick = { toggle(group, false) },
+                    disabledReason = "".takeUnless { enabled },
+                    multiple = true,
+                )
+            }
+            if (linkableServers.isNotEmpty()) SectionLabel(stringResource(Res.string.pickers_tools_servers))
+            linkableServers.forEach { server ->
+                val group = ToolGroups.serverGroup(server.id)
+                val online = ToolGroups.isServerOnline(server, linkedStatus)
+                val status = when {
+                    !online -> stringResource(Res.string.pickers_tools_offline)
+                    !server.compatible -> stringResource(Res.string.pickers_tools_incompatible)
+                    !server.outbound -> stringResource(Res.string.pickers_tools_not_allowed)
+                    else -> null
+                }
+                val description = status ?: server.alias?.takeIf { it.isNotBlank() && it != server.name }
+                val selected = group in value
+                OptionRow(
+                    label = server.name,
+                    selected = selected,
+                    description = description,
+                    onClick = { toggle(group, !selected) },
                     disabledReason = "".takeUnless { enabled },
                     multiple = true,
                 )

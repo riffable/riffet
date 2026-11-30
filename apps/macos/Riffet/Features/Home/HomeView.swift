@@ -265,8 +265,11 @@ struct HomeView: View {
                             .equatable()
                             .disabled(!catalogCurrent)
                     }
+                    let local = !workbench.isRemoteProject(project)
                     ToolsPicker(
                         model: tools, api: workbench.host.api, capabilities: catalog.capabilities, agent: backend, profileId: resolvedProfileId, projectId: project?.id,
+                        servers: workbench.servers, linkedStatus: workbench.linkedStatus,
+                        allowAgents: true, allowLocalTools: local, allowServers: local,
                         groups: tools.groups, off: tools.offItems(scope: toolsScope),
                         setGroups: { tools.setGroups($0) }, setOff: { tools.setOff($0, scope: toolsScope) }
                     )
@@ -725,7 +728,14 @@ struct HomeView: View {
         let selectedMode = effectiveMode
         let selectedApproval = quickChat ? nil : approval
         let selectedReferences = quickChat ? [] : workbench.references(for: selectedProjectId)
-        let selectedTools = quickChat ? (groups: nil, off: nil) : tools.creation(capabilities: currentCatalog?.capabilities, agent: backend, projectId: selectedProjectId, scope: toolsScope)
+        let localProject = !workbench.isRemoteProject(project)
+        let selectedTools = quickChat
+            ? (groups: nil, off: nil)
+            : tools.creation(
+                capabilities: currentCatalog?.capabilities, agent: backend, projectId: selectedProjectId, scope: toolsScope,
+                servers: workbench.servers, linkedStatus: workbench.linkedStatus,
+                allowAgents: true, allowLocalTools: localProject, allowServers: localProject
+            )
         Task {
             do {
                 let request: PendingSessionCreation
@@ -755,6 +765,7 @@ struct HomeView: View {
                 guard UserDefaults.standard.synchronize() else { throw SettingsFailure(String(localized: "无法保存任务草稿")) }
                 try workbench.store.acknowledgePreparedCreation(id: request.id)
                 pendingCreation = nil
+                tools.clearServers()
             } catch {
                 if ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.creationRejectedBeforeAcceptance == true,
                    let request = pendingCreation {

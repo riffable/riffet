@@ -37,8 +37,12 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   const {store,settings,nativeBackends}=deps;
   const savedSettings=settings.getSettings();
   const team=deps.team?.();
-  const optOutMember=body.agentMemberId===null;
-  const requestedMember=body.agentMemberId!==undefined&&body.agentMemberId!==null&&body.agentMemberId!==''?team?.get(requireString(body.agentMemberId,'agentMemberId',100)):undefined;
+  const linkedServer=linkedFrom(headers);
+  if(linkedServer&&body.agentMemberId!==undefined&&body.agentMemberId!==null&&body.agentMemberId!==''){
+    throw new AppError('LINK_FORBIDDEN','Team members are local to their server',403);
+  }
+  const optOutMember=body.agentMemberId===null||Boolean(linkedServer);
+  const requestedMember=!optOutMember&&body.agentMemberId!==undefined&&body.agentMemberId!==''?team?.get(requireString(body.agentMemberId,'agentMemberId',100)):undefined;
   if(requestedMember?.archivedAt)throw new AppError('TEAM_MEMBER_ARCHIVED','Restore this team member before opening a conversation',409);
   const project=reservedProject??store.getProject(
     requestedMember
@@ -81,10 +85,13 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   // A backend whose modes do not include `agent` (TRAE CLI calls it `default`) starts in its first one.
   const fallbackMode=capabilities.supportsModeSelection&&!capabilities.modes.some(item=>item.id==='agent')?capabilities.modes[0]?.id??'agent':'agent';
   const mode=body.mode===undefined?(applyBackendDefaults?defaults?.mode:undefined)??legacyDefaults(backendId,savedSettings).mode??fallbackMode:requireString(body.mode,'mode',100);
-  // The conversation's tool groups: only a client request's pick (docs/DEVICES.md §2). A device no longer paired is dropped,
-  // since a pick remembered by the client or replayed from its outbox may name one revoked since.
-  const picked=headers!==undefined&&body.toolGroups!==undefined?toolGroupList(body.toolGroups):[];
+  // The conversation's tool groups: an explicit pick from the caller, or the team member's default
+  // grants so every member session (continuous, fresh, @call, background run, channel) inherits them.
+  // A device no longer paired is dropped, since a remembered pick or member grant may name one revoked since.
+  const explicitGroups=body.toolGroups!==undefined?toolGroupList(body.toolGroups):undefined;
+  const picked=explicitGroups??(member?.toolGroups?.length?toolGroupList(member.toolGroups):[]);
   if(quickChat&&picked.length)throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
+  if(linkedServer&&picked.some(group=>group.startsWith('server:')))throw new AppError('INVALID_TOOL_GROUPS','Linked conversations cannot mount remote servers');
   const toolGroups=picked.filter(group=>!group.startsWith('device:')||Boolean(deps.auth?.device(group.slice('device:'.length))));
   const requestedOff=headers!==undefined&&body.extensionsOff!==undefined?extensionsOffList(body.extensionsOff):[];
   if(quickChat&&requestedOff.length)throw new AppError('INVALID_EXTENSIONS_OFF','A quick chat has no extensions to switch off');

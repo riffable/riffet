@@ -371,7 +371,9 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   if(body.toolGroups!==undefined){
     const groups=toolGroupList(body.toolGroups);
     requirePairedDevices(groups,deviceId=>Boolean(deps.auth.device(deviceId)));
-    if(groups.length&&store.getSession(id).backendId==='chat')throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
+    const target=store.getSession(id);
+    if(groups.length&&target.backendId==='chat')throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
+    if(target.origin?.kind==='link'&&groups.some(group=>group.startsWith('server:')))throw new AppError('INVALID_TOOL_GROUPS','Linked conversations cannot mount remote servers');
     patch.toolGroups=groups.length?groups:undefined;
   }
   if(body.extensionsOff!==undefined){

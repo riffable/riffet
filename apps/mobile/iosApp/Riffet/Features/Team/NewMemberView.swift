@@ -85,7 +85,7 @@ struct NewMemberView: View {
             NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, backend: backend, loading: loading, error: catalogError,
                               retry: { Task { await loadCatalog(reload: true) } }, assistant: true,
                               more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, backend: backend, loading: loading, error: catalogError,
-                                                             retry: { Task { await loadCatalog(reload: true) } }, toolDevices: nil, extensions: nil)) },
+                                                             retry: { Task { await loadCatalog(reload: true) } }, toolDevices: nil, allowTools: false, extensions: nil)) },
                               close: { modelPanel = false })
         }
         .task(id: contextKey) { await loadCatalog() }

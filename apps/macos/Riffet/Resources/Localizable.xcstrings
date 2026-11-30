@@ -24927,6 +24927,56 @@
           }
         }
       }
+    },
+    "互联机器": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Linked servers"
+          }
+        }
+      }
+    },
+    "版本不兼容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Incompatible version"
+          }
+        }
+      }
+    },
+    "未允许": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not allowed"
+          }
+        }
+      }
+    },
+    "调用其他 Agent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Call other Agents"
+          }
+        }
+      }
+    },
+    "给其他会话发消息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message other conversations"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

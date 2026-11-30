@@ -59,6 +59,7 @@ data class AgentMember(
     val sessionMode: String,
     val target: AgentMemberTarget? = null,
     val capabilities: AgentMemberCapabilities = AgentMemberCapabilities(),
+    val toolGroups: List<String>? = null,
     val memory: AgentMemberMemorySettings = AgentMemberMemorySettings(),
     val budget: AgentMemberBudget = AgentMemberBudget(),
     val projectId: String,

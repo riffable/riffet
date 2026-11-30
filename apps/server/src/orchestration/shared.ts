@@ -55,6 +55,7 @@ export interface OrchestrationDeps {
   git: GitService;
   dispatch: NativeDispatcher;
   sessionCommands: SessionCommands;
+  auth?: { device(id: string): unknown };
   team?: () => { get(id: string): AgentMember; resolveFor(project: Project): AgentMember | undefined } | undefined;
   schedulerIntervalMs?: number;
   notices?: NoticeLog;

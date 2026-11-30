@@ -13,6 +13,22 @@ export type ToolGroupId = 'riffet.core' | typeof AGENT_CALL_TOOL_GROUP | typeof 
 export const AGENT_CALL_TOOL_GROUP = 'riffet.agents';
 export const SESSION_MESSAGE_TOOL_GROUP = 'riffet.sessions';
 export const RIFFET_TOOL_GROUPS = ['riffet.core'] as const satisfies readonly ToolGroupId[];
+export const TOOL_GROUP_MAX = 32;
+
+const DEVICE_TOOL_GROUP = /^device:[A-Za-z0-9._-]{1,100}$/;
+const SERVER_TOOL_GROUP = /^server:[0-9a-f-]{36}$/i;
+const PLUGIN_TOOL_GROUP = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*\/[a-z0-9][a-z0-9.-]{0,63}$/;
+
+export function isToolGroupId(value: unknown): value is ToolGroupId {
+  return typeof value === 'string' && (
+    (RIFFET_TOOL_GROUPS as readonly string[]).includes(value)
+    || value === AGENT_CALL_TOOL_GROUP
+    || value === SESSION_MESSAGE_TOOL_GROUP
+    || DEVICE_TOOL_GROUP.test(value)
+    || SERVER_TOOL_GROUP.test(value)
+    || (value.length <= 130 && PLUGIN_TOOL_GROUP.test(value))
+  );
+}
 /**
  * A one-shot wake-up an agent scheduled for its own conversation (`schedule_wakeup`). It is marked
  * `fired` before the turn is sent, so it starts at most one turn; `failed` and `missed` carry `error`.

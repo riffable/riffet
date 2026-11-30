@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
+  AGENT_CALL_TOOL_GROUP,
   DEFAULT_AGENT_MEMBER_ID,
+  SESSION_MESSAGE_TOOL_GROUP,
   TEAM_BUDGET,
   isStandingMemberBackend,
   memberChoice,
@@ -10,6 +12,7 @@ import {
   type AgentMemberScope,
   type AgentMemberScopeKind,
   type AgentMemberSessionMode,
+  type ToolGroupId,
 } from '@contracts';
 import { IconChevronDown, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -23,8 +26,9 @@ import { toast } from '@/lib/toast';
 import { cn, errorMessage } from '@/lib/utils';
 import { useAgentModelChoice, type AgentModelValue } from '../session/agentModelChoice';
 import { ModelPicker } from '../session/ModelPicker';
+import { phoneGroup, serverGroup, useControllablePhones, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
 import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
-import { useCatalog } from '../state/stores';
+import { useCatalog, useLists } from '../state/stores';
 import { avatarDraftFromMember, avatarInputFromDraft, MemberAvatar, MemberAvatarControls, type MemberAvatarDraft } from './MemberAvatar';
 
 type Tab = 'general' | 'rules' | 'capabilities';
@@ -61,6 +65,15 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const [capabilities, setCapabilities] = useState<AgentMemberCapabilities>({
     workspace: true, taskBoard: true, delegations: true, memberCalls: true, externalTools: true, workbenchAdmin: false,
   });
+  const [toolGroups, setToolGroups] = useState<ToolGroupId[]>([]);
+  const displayToolGroups = useMemo(
+    () => [...new Set([...(member?.toolGroups ?? []), ...toolGroups])],
+    [member?.toolGroups, toolGroups],
+  );
+  const linkedStatus = useLists((state) => state.linkedStatus);
+  const { phones } = useControllablePhones(displayToolGroups);
+  const pluginGroups = usePluginToolGroups(displayToolGroups);
+  const linkedServers = useLinkableServers(displayToolGroups, open);
 
   const [instructionsText, setInstructionsText] = useState('');
   const [instructionsBaseline, setInstructionsBaseline] = useState('');
@@ -84,7 +97,8 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
     setProjectId(member.scope.kind === 'project' ? (member.scope.projectIds?.[0] ?? member.projectId) : (codeProjects[0]?.id ?? ''));
     setSessionMode(member.sessionMode);
     setDailyRuns(String(member.budget.dailyRuns));
-    setCapabilities(member.capabilities);
+    setCapabilities({ ...member.capabilities, externalTools: true });
+    setToolGroups(member.toolGroups ?? []);
 
     let live = true;
     setLoadingDocs(true);
@@ -125,6 +139,11 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const isDefault = member?.id === DEFAULT_AGENT_MEMBER_ID;
   const avatarDirty = JSON.stringify(avatar) !== JSON.stringify(avatarBaseline);
   const targetDirty = JSON.stringify(target ?? null) !== JSON.stringify(targetBaseline ?? null);
+  const normalizedMemberCapabilities = useMemo(
+    () => (member ? { ...member.capabilities, externalTools: true } : undefined),
+    [member],
+  );
+  const toolGroupsDirty = Boolean(member && JSON.stringify(toolGroups) !== JSON.stringify(member.toolGroups ?? []));
   const metaDirty = Boolean(member && (
     avatarDirty
     || targetDirty
@@ -133,7 +152,8 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
     || (scopeKind === 'project' && member.scope.kind === 'project' && projectId !== (member.scope.projectIds?.[0] ?? member.projectId))
     || sessionMode !== member.sessionMode
     || (Number.isFinite(parsedRuns) && Math.round(parsedRuns) !== member.budget.dailyRuns)
-    || JSON.stringify(capabilities) !== JSON.stringify(member.capabilities)
+    || JSON.stringify(capabilities) !== JSON.stringify(normalizedMemberCapabilities)
+    || toolGroupsDirty
   ));
   const instructionsDirty = instructionsText !== instructionsBaseline;
   const profileDirty = userProfileText !== userProfileBaseline;
@@ -159,12 +179,15 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
 
   const capabilityItems: Array<{ key: keyof AgentMemberCapabilities; label: string; hint: string; lockedForDefault?: boolean }> = useMemo(() => [
     { key: 'workspace', label: t`读写代码目录`, hint: t`绑定代码项目时生效` },
-    { key: 'taskBoard', label: t`操作任务看板`, hint: t`创建和更新任务状态`, lockedForDefault: true },
-    { key: 'delegations', label: t`自动值守与提醒`, hint: t`创建定时唤醒、委托与通知`, lockedForDefault: true },
-    { key: 'memberCalls', label: t`调用其他成员`, hint: t`向团队内其他成员发起协作调用`, lockedForDefault: true },
-    { key: 'externalTools', label: t`设备与外部工具`, hint: t`使用已配对设备与外部能力` },
+    { key: 'taskBoard', label: t`操作任务看板`, hint: t`读写看板任务与全量会话列表`, lockedForDefault: true },
+    { key: 'delegations', label: t`后台委托`, hint: t`创建定时或事件驱动的后台值守`, lockedForDefault: true },
+    { key: 'memberCalls', label: t`调用团队成员`, hint: t`无需 @ 即可自主调用其他团队成员`, lockedForDefault: true },
     { key: 'workbenchAdmin', label: t`工作台管理`, hint: t`读取状态与修改外观设置`, lockedForDefault: true },
   ], [t]);
+
+  const toggleToolGroup = (group: ToolGroupId, on: boolean) => {
+    setToolGroups((prev) => (on ? (prev.includes(group) ? prev : [...prev, group]) : prev.filter((item) => item !== group)));
+  };
 
   if (!member) return null;
 
@@ -200,7 +223,8 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
           } : {}),
           ...(!isDefault ? { scope } : {}),
           sessionMode,
-          capabilities,
+          capabilities: { ...capabilities, externalTools: true },
+          ...(toolGroupsDirty ? { toolGroups } : {}),
           ...(Number.isFinite(parsedRuns) ? { budget: { dailyRuns: Math.round(parsedRuns) } } : {}),
         });
         latest = updated;
@@ -468,21 +492,93 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
               )}
 
               {tab === 'capabilities' && (
-                <SettingsGroup>
-                  {capabilityItems.map((item) => {
-                    const locked = isDefault && Boolean(item.lockedForDefault);
-                    return (
-                      <SettingsRow key={item.key} title={item.label} description={item.hint}>
+                <div className="flex flex-col gap-6">
+                  <SettingsGroup title={t`成员专属权限`}>
+                    {capabilityItems.map((item) => {
+                      const locked = isDefault && Boolean(item.lockedForDefault);
+                      return (
+                        <SettingsRow key={item.key} title={item.label} description={item.hint}>
+                          <Switch
+                            checked={capabilities[item.key]}
+                            disabled={locked}
+                            onCheckedChange={(checked) => setCapabilities((prev) => ({ ...prev, [item.key]: checked }))}
+                            aria-label={item.label}
+                          />
+                        </SettingsRow>
+                      );
+                    })}
+                  </SettingsGroup>
+
+                  <SettingsGroup title={t`技能与工具`}>
+                    <SettingsRow title={t`调用其他 Agent`}>
+                      <Switch
+                        checked={toolGroups.includes(AGENT_CALL_TOOL_GROUP)}
+                        onCheckedChange={(checked) => toggleToolGroup(AGENT_CALL_TOOL_GROUP, checked)}
+                        aria-label={t`调用其他 Agent`}
+                      />
+                    </SettingsRow>
+                    <SettingsRow title={t`给其他会话发消息`}>
+                      <Switch
+                        checked={toolGroups.includes(SESSION_MESSAGE_TOOL_GROUP)}
+                        onCheckedChange={(checked) => toggleToolGroup(SESSION_MESSAGE_TOOL_GROUP, checked)}
+                        aria-label={t`给其他会话发消息`}
+                      />
+                    </SettingsRow>
+                    {pluginGroups.rows.map((row) => (
+                      <SettingsRow key={row.id} title={row.name} description={row.off ? t`已停用` : undefined}>
                         <Switch
-                          checked={capabilities[item.key]}
-                          disabled={locked}
-                          onCheckedChange={(checked) => setCapabilities((prev) => ({ ...prev, [item.key]: checked }))}
-                          aria-label={item.label}
+                          checked={toolGroups.includes(row.id)}
+                          disabled={row.off && !toolGroups.includes(row.id)}
+                          onCheckedChange={(checked) => toggleToolGroup(row.id, checked)}
+                          aria-label={row.name}
                         />
                       </SettingsRow>
-                    );
-                  })}
-                </SettingsGroup>
+                    ))}
+                  </SettingsGroup>
+
+                  {phones.length > 0 && (
+                    <SettingsGroup title={t`手机`}>
+                      {phones.map((device) => {
+                        const group = phoneGroup(device.id);
+                        const checked = toolGroups.includes(group);
+                        const label = t`控制 ${device.name}`;
+                        return (
+                          <SettingsRow key={group} title={label} description={!device.online ? t`离线` : undefined}>
+                            <Switch
+                              checked={checked}
+                              disabled={!device.online && !checked}
+                              onCheckedChange={(on) => toggleToolGroup(group, on)}
+                              aria-label={label}
+                            />
+                          </SettingsRow>
+                        );
+                      })}
+                    </SettingsGroup>
+                  )}
+
+                  {linkedServers.servers.length > 0 && (
+                    <SettingsGroup title={t`互联机器`}>
+                      {linkedServers.servers.map((server) => {
+                        const group = serverGroup(server.id);
+                        const checked = toolGroups.includes(group);
+                        const online = server.online && linkedStatus[server.id] !== 'offline';
+                        const usable = online && server.compatible && server.outbound;
+                        const status = !online ? t`离线` : !server.compatible ? t`版本不兼容` : !server.outbound ? t`未允许` : undefined;
+                        const detail = status ?? (server.alias && server.alias !== server.name ? server.alias : undefined);
+                        return (
+                          <SettingsRow key={group} title={server.name} description={detail}>
+                            <Switch
+                              checked={checked}
+                              disabled={!usable && !checked}
+                              onCheckedChange={(on) => toggleToolGroup(group, on)}
+                              aria-label={server.name}
+                            />
+                          </SettingsRow>
+                        );
+                      })}
+                    </SettingsGroup>
+                  )}
+                </div>
               )}
             </div>
 

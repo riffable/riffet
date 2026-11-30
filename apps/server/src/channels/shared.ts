@@ -1,4 +1,4 @@
-import type { ModelInfo, NativeBackendCatalogEntry, NativeInteraction, Project, Session } from '../../../../packages/contracts/src/index.js';
+import type { AgentMember, ModelInfo, NativeBackendCatalogEntry, NativeInteraction, Project, Session } from '../../../../packages/contracts/src/index.js';
 import type { ChannelConnectionStatus, ChannelHealth, ChannelKind, ChannelRegistrationState } from '../../../../packages/contracts/src/channels.js';
 import type { SessionLock } from '../agent-host/session-lock.js';
 import type { NativeBackendService } from '../backends/service.js';
@@ -28,6 +28,8 @@ export interface ChannelDeps {
   ingest: TranscriptIngest;
   workspace: WorkspaceService;
   owner: OwnerService;
+  auth?: { device(id: string): unknown };
+  team?: () => { get(id: string): AgentMember; resolveFor(project: Project): AgentMember | undefined } | undefined;
   stateDir: string;
   /** The platforms of the plugins that are on, read each time: a plugin can be turned on or off at any time. */
   providers: () => ChannelProvider[];

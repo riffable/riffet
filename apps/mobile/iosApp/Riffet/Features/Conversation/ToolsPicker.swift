@@ -70,18 +70,60 @@ enum ToolsPick {
         plugins.map { ToolGroups.shared.pluginGroups(plugins: $0, value: value) }
     }
     /// There is something to pick, or something already picked that can be switched off.
-    static func offered(devices: [PublicDevice]?, value: [String], plugins: [PluginDescriptor]? = nil) -> Bool {
-        !value.isEmpty || devices.map { !ToolGroups.shared.controllable(devices: $0).isEmpty } == true
+    static func offered(
+        devices: [PublicDevice]?,
+        value: [String],
+        plugins: [PluginDescriptor]? = nil,
+        servers: [ServerInfo] = [],
+        linkedStatus: [String: LinkedServerStatus] = [:],
+        agents: Bool = false,
+        allowServers: Bool = false
+    ) -> Bool {
+        agents || !value.isEmpty
+            || devices.map { !ToolGroups.shared.controllable(devices: $0).isEmpty } == true
             || pluginGroups(plugins, value: [])?.contains(where: \.enabled) == true
+            || (allowServers && !ToolGroups.shared.linkableServers(servers: servers, linkedStatus: linkedStatus, value: value).isEmpty)
     }
-    /// A new conversation's pick: the remembered phones and plugin tools that can be offered now. One offline is kept for the next.
-    static func offeredPicks(devices: [PublicDevice]?, value: [String], plugins: [PluginDescriptor]? = nil) -> [String] {
+    /// A new conversation's pick: the remembered phones, plugin tools, linked servers and agent-call
+    /// options that can be offered now. One offline is kept in local preferences for the next regular
+    /// conversation; a team member keeps its explicit grants even while a phone or peer is momentarily offline.
+    static func offeredPicks(
+        devices: [PublicDevice]?,
+        value: [String],
+        plugins: [PluginDescriptor]? = nil,
+        servers: [ServerInfo] = [],
+        linkedStatus: [String: LinkedServerStatus] = [:],
+        agents: Bool = false,
+        allowServers: Bool = false,
+        keepSelectedUnavailable: Bool = false
+    ) -> [String] {
         let kit = ToolGroups.shared
         var offered = Set((devices.map { kit.controllable(devices: $0) } ?? []).map { kit.deviceGroup(deviceId: $0.id) })
+        if keepSelectedUnavailable {
+            if let devices {
+                let selectedPhones = Set(kit.phones(groups: value))
+                offered.formUnion(devices.filter { $0.platform != nil && selectedPhones.contains(kit.deviceGroup(deviceId: $0.id)) }.map { kit.deviceGroup(deviceId: $0.id) })
+            } else {
+                offered.formUnion(kit.phones(groups: value))
+            }
+            if plugins == nil {
+                offered.formUnion(value.filter { kit.isPluginGroup(id: $0) })
+            }
+        }
         offered.formUnion((pluginGroups(plugins, value: []) ?? []).filter(\.enabled).map(\.id))
+        if allowServers {
+            let serverList = keepSelectedUnavailable
+                ? kit.linkableServers(servers: servers, linkedStatus: linkedStatus, value: value)
+                : kit.availableServers(servers: servers, linkedStatus: linkedStatus)
+            offered.formUnion(serverList.map { kit.serverGroup(serverId: $0.id) })
+        }
+        if agents {
+            offered.insert(kit.AGENT_CALL_GROUP)
+            offered.insert(kit.SESSION_MESSAGE_GROUP)
+        }
         return kit.picks(groups: value).filter { offered.contains($0) }
     }
-    /// The phones picked, then how many MCP servers and Skills are off.
+    /// The tools picked, then how many MCP servers and Skills are off.
     /// With switches and nothing changed, everything installed is on: 默认, not 未开启.
     static func summary(_ value: [String], off: Int = 0, switches: Bool = false) -> String {
         if off == 0 { return value.isEmpty ? (switches ? String(localized: "默认", bundle: .riffet) : String(localized: "未开启", bundle: .riffet)) : String(localized: "\(value.count) 项", bundle: .riffet) }
@@ -113,26 +155,47 @@ struct ToolsPickerLink: View {
     let devices: [PublicDevice]?
     let onChange: ([String]) -> Void
     var plugins: [PluginDescriptor]? = nil
+    var servers: [ServerInfo] = []
+    var linkedStatus: [String: LinkedServerStatus] = [:]
+    var agents = false
+    var allowServers = false
     var extensions: ExtensionsPick? = nil
     var footnote: String? = nil
     var error: String? = nil
     var enabled = true
     var body: some View {
         NavigationLink {
-            ToolsPickerPage(value: value, devices: devices, onChange: onChange, plugins: plugins, extensions: extensions, footnote: footnote, error: error, enabled: enabled)
+            ToolsPickerPage(
+                value: value,
+                devices: devices,
+                onChange: onChange,
+                plugins: plugins,
+                servers: servers,
+                linkedStatus: linkedStatus,
+                agents: agents,
+                allowServers: allowServers,
+                extensions: extensions,
+                footnote: footnote,
+                error: error,
+                enabled: enabled
+            )
         } label: {
             LabeledContent("技能与工具", value: ToolsPick.summary(value, off: extensions?.off.count ?? 0, switches: extensions != nil))
         }.accessibilityIdentifier("sessionToolsOptions")
     }
 }
 
-/// The phone list and the MCP and Skill switches as one page; a pick changes the selection and keeps
-/// the page open. The switches are read when the page opens; phones never wait on them.
+/// The agent-call, plugin, phone, linked-server and MCP/Skill switches as one page; a pick changes the
+/// selection and keeps the page open. The switches are read when the page opens; phones never wait on them.
 struct ToolsPickerPage: View {
     let value: [String]
     let devices: [PublicDevice]?
     let onChange: ([String]) -> Void
     var plugins: [PluginDescriptor]? = nil
+    var servers: [ServerInfo] = []
+    var linkedStatus: [String: LinkedServerStatus] = [:]
+    var agents = false
+    var allowServers = false
     var extensions: ExtensionsPick? = nil
     var footnote: String? = nil
     var error: String? = nil
@@ -147,21 +210,26 @@ struct ToolsPickerPage: View {
         let offered = Set(controllable.map { kit.deviceGroup(deviceId: $0.id) })
         let stale = devices == nil ? [] : kit.phones(groups: value).filter { !offered.contains($0) }
         let groups = ToolsPick.pluginGroups(plugins, value: value)
+        let linkable = allowServers ? kit.linkableServers(servers: servers, linkedStatus: linkedStatus, value: value) : []
         let language = Locale.current.language.languageCode?.identifier ?? "zh"
         Form {
             RiffetNotice.section(.error, error)
-            if let groups, !groups.isEmpty { Section {
-                ForEach(groups, id: \.id) { group in
-                    let on = value.contains(group.id)
-                    Button { onChange(kit.toggled(value: value, devices: known, plugins: groups, group: group.id, on: !on)) } label: {
-                        ConfigurationChoiceRow(title: group.label(language: language), detail: group.enabled ? nil : String(localized: "已停用", bundle: .riffet), selected: on)
-                    }.foregroundStyle(palette.fg)
+            if agents || !(groups ?? []).isEmpty { Section {
+                if agents {
+                    row(String(localized: "调用其他 Agent", bundle: .riffet), detail: nil, group: kit.AGENT_CALL_GROUP, groups: groups)
+                    row(String(localized: "给其他会话发消息", bundle: .riffet), detail: nil, group: kit.SESSION_MESSAGE_GROUP, groups: groups)
+                }
+                if let groups {
+                    ForEach(groups, id: \.id) { group in
+                        row(group.label(language: language), detail: group.enabled ? nil : String(localized: "已停用", bundle: .riffet),
+                            group: group.id, groups: groups)
+                    }
                 }
             } }
             if !controllable.isEmpty || !stale.isEmpty { Section {
                 ForEach(controllable, id: \.id) { device in
                     let group = kit.deviceGroup(deviceId: device.id)
-                    row(String(localized: "控制 \(device.name)", bundle: .riffet), detail: nil, group: group, known: known)
+                    row(String(localized: "控制 \(device.name)", bundle: .riffet), detail: nil, group: group, groups: groups)
                 }
                 ForEach(stale, id: \.self) { group in
                     let device = known.first { kit.deviceGroup(deviceId: $0.id) == group }
@@ -170,9 +238,21 @@ struct ToolsPickerPage: View {
                         return $0.allowControl ? nil : String(localized: "已停用", bundle: .riffet)
                     }
                     row(device.map { String(localized: "控制 \($0.name)", bundle: .riffet) } ?? String(localized: "已移除的设备", bundle: .riffet),
-                        detail: detail, group: group, known: known)
+                        detail: detail, group: group, groups: groups)
                 }
             } header: { Text("设备", bundle: .riffet) } }
+            if !linkable.isEmpty { Section {
+                ForEach(linkable, id: \.id) { server in
+                    let group = kit.serverGroup(serverId: server.id)
+                    let online = kit.isServerOnline(server: server, linkedStatus: linkedStatus)
+                    let status: String? = !online ? String(localized: "离线", bundle: .riffet)
+                        : !server.compatible ? String(localized: "版本不兼容", bundle: .riffet)
+                        : !server.outbound ? String(localized: "未允许", bundle: .riffet)
+                        : nil
+                    let detail = status ?? server.alias.flatMap { !$0.isEmpty && $0 != server.name ? $0 : nil }
+                    row(server.name, detail: detail, group: group, groups: groups)
+                }
+            } header: { Text("互联机器", bundle: .riffet) } }
             if let extensions { extensionSections(extensions, loaded: reader.loaded ?? extensions.cached()) }
             if let footnote { Section {} footer: { Text(footnote) } }
         }
@@ -180,9 +260,22 @@ struct ToolsPickerPage: View {
         .disabled(!enabled)
         .navigationTitle(String(localized: "技能与工具", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
     }
-    private func row(_ title: String, detail: String?, group: String, known: [PublicDevice]) -> some View {
+    private func row(_ title: String, detail: String?, group: String, groups: [PluginToolGroup]?) -> some View {
         let on = value.contains(group)
-        return Button { onChange(ToolGroups.shared.toggled(value: value, devices: known, plugins: ToolsPick.pluginGroups(plugins, value: value), group: group, on: !on)) } label: {
+        return Button {
+            onChange(
+                ToolGroups.shared.toggled(
+                    value: value,
+                    devices: devices,
+                    plugins: groups,
+                    group: group,
+                    on: !on,
+                    servers: allowServers ? servers : [],
+                    linkedStatus: linkedStatus,
+                    agents: agents
+                )
+            )
+        } label: {
             ConfigurationChoiceRow(title: title, detail: detail, selected: on)
         }.foregroundStyle(palette.fg)
     }

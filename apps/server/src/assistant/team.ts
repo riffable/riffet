@@ -6,8 +6,10 @@ import {
   OWNER_AVATAR_MAX_BYTES,
   OWNER_AVATAR_TYPES,
   TEAM_BUDGET,
+  TOOL_GROUP_MAX,
   defaultMemberCapabilities,
   isAssistantBackend,
+  isToolGroupId,
   type AgentMember,
   type AgentMemberAvatar,
   type AgentMemberAvatarInput,
@@ -27,6 +29,7 @@ import {
   type OwnerAvatarType,
   type Project,
   type Session,
+  type ToolGroupId,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
@@ -77,6 +80,10 @@ export interface AgentTeamDeps {
   syncDefaultSettings?: (target: AgentMemberTarget | undefined, extra?: { consolidation?: boolean; dailyRuns?: number }) => void;
   /** Called right after a team member is deleted so runtime state (delegations, pending notes) can be cleaned up. */
   onMemberDeleted?: (memberId: string) => void;
+  /** Checks whether a paired device still exists when syncing a member's `toolGroups` onto its standing main session. */
+  isDevicePaired?: (deviceId: string) => boolean;
+  /** Whether a live standing session needs `configPending` marked when its `toolGroups` change. */
+  shouldMarkConfigPending?: (session: Session) => boolean;
   /** Renders a plugin-provided generated avatar PNG (same engine as Settings -> Profile). */
   renderAvatar?: (request: OwnerAvatarGenerateRequest, name?: string) => Promise<{ png: Buffer }>;
   /** Whether a backend supports isolated standing team members. Defaults to `isAssistantBackend`. */
@@ -143,6 +150,18 @@ function normalizeCapabilities(scope: AgentMemberScope['kind'], raw?: Partial<Ag
 function normalizeDailyRuns(value: unknown, fallback: number = TEAM_BUDGET.defaultDailyRuns): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(1, Math.min(TEAM_BUDGET.maxDailyRuns, Math.floor(value)));
+}
+
+function normalizeToolGroups(raw: unknown): ToolGroupId[] | undefined {
+  if (!Array.isArray(raw) || raw.length > TOOL_GROUP_MAX) {
+    throw new AppError('INVALID_TOOL_GROUPS', `toolGroups must list at most ${TOOL_GROUP_MAX} tool groups`);
+  }
+  const groups: ToolGroupId[] = [];
+  for (const item of raw) {
+    if (!isToolGroupId(item)) throw new AppError('INVALID_TOOL_GROUPS', 'toolGroups contains an unknown tool group');
+    if (item !== 'riffet.core' && !groups.includes(item)) groups.push(item);
+  }
+  return groups.length ? groups : undefined;
 }
 
 /**
@@ -321,6 +340,7 @@ export class AgentTeamService {
       : (scope.kind === 'project' ? 'fresh' : 'continuous');
     const target = normalizeTarget(input.target, this.deps.supportsMemberBackend);
     const capabilities = normalizeCapabilities(scope.kind, input.capabilities);
+    const toolGroups = input.toolGroups !== undefined ? normalizeToolGroups(input.toolGroups) : undefined;
     const dailyRuns = normalizeDailyRuns(input.budget?.dailyRuns);
     const id = randomUUID();
     const dir = this.memberDir(id);
@@ -376,6 +396,7 @@ export class AgentTeamService {
         sessionMode,
         ...(target ? { target } : {}),
         capabilities,
+        ...(toolGroups ? { toolGroups } : {}),
         memory: { consolidation: input.memory?.consolidation ?? true },
         budget: { dailyRuns },
         projectId,
@@ -453,6 +474,17 @@ export class AgentTeamService {
     if (patch.capabilities !== undefined) {
       next.capabilities = normalizeCapabilities(next.scope.kind, { ...current.capabilities, ...patch.capabilities });
     }
+    let toolGroupsChanged = false;
+    if (patch.toolGroups !== undefined) {
+      if (patch.toolGroups === null) {
+        delete next.toolGroups;
+      } else {
+        const normalized = normalizeToolGroups(patch.toolGroups);
+        if (normalized) next.toolGroups = normalized;
+        else delete next.toolGroups;
+      }
+      toolGroupsChanged = JSON.stringify(current.toolGroups ?? []) !== JSON.stringify(next.toolGroups ?? []);
+    }
     if (patch.memory?.consolidation !== undefined) {
       next.memory = { consolidation: Boolean(patch.memory.consolidation) };
     }
@@ -509,7 +541,36 @@ export class AgentTeamService {
     const updated = members.map((item, idx) => idx === index ? next : item);
     this.homes.clear();
     this.writeRaw(updated);
+    if (toolGroupsChanged && next.sessionMode === 'continuous') {
+      this.syncMainSessionToolGroups(next, current.toolGroups ?? [], next.toolGroups ?? []);
+    }
     return next;
+  }
+
+  private syncMainSessionToolGroups(member: AgentMember, previous: readonly ToolGroupId[], next: readonly ToolGroupId[]): void {
+    let mainId = member.mainSessionId;
+    if (!mainId && member.scope.kind !== 'project') {
+      try { mainId = this.deps.store.getProject(member.projectId).mainSessionId; } catch { /* missing */ }
+    }
+    if (!mainId) return;
+    const session = this.deps.store.findSession(mainId);
+    if (!session || session.archivedAt || session.backendId === 'chat') return;
+    const removed = new Set(previous.filter(group => !next.includes(group)));
+    const added = next.filter(group => !previous.includes(group));
+    const currentGroups = session.toolGroups ?? [];
+    const merged = [
+      ...currentGroups.filter(group => !removed.has(group)),
+      ...added.filter(group => !currentGroups.includes(group)),
+    ]
+      .filter(group => !group.startsWith('device:') || !this.deps.isDevicePaired || this.deps.isDevicePaired(group.slice('device:'.length)))
+      .slice(0, TOOL_GROUP_MAX);
+    if (JSON.stringify(merged) === JSON.stringify(currentGroups)) return;
+    const markPending = Boolean(this.deps.shouldMarkConfigPending?.(session));
+    const saved = this.deps.store.updateSession(session.id, {
+      toolGroups: merged.length ? merged : undefined,
+      ...(markPending ? { configPending: true } : {}),
+    });
+    this.deps.store.appendEvent(saved.id, 'session', { session: saved });
   }
 
   delete(id: string): void {

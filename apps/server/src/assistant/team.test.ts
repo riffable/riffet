@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_AGENT_MEMBER_ID, TEAM_BUDGET, type AgentMember } from '@contracts';
 import { createApp } from '../app.js';
+import { resolveNativeSessionInput } from '../native/session-input.js';
 import { OwnerService } from '../owner/index.js';
 import { classifyLinkRoute, linkPolicy } from '../links/policy.js';
 import { assistantProject } from '../work-items/index.js';
@@ -232,7 +233,10 @@ describe('team members (docs/TEAM.md)', () => {
     const personalTools = await mcpToolsOf(server, personalSession.id);
     expect(personalTools).not.toContain('task_create');
     expect(personalTools).not.toContain('delegation_create');
-    expect(personalTools).not.toContain('schedule_wakeup');
+    // Member sessions are a superset of regular sessions: wake-ups and cross-session messaging stay available.
+    expect(personalTools).toContain('schedule_wakeup');
+    expect(personalTools).toContain('session_send');
+    expect(personalTools).toContain('session_list');
     // agent_call stays exposed so explicit user @mentions work mid-conversation; AgentCallService enforces memberCalls at call time.
     expect(personalTools).toContain('agent_call');
     expect(personalTools).not.toContain('capability_read');
@@ -242,10 +246,29 @@ describe('team members (docs/TEAM.md)', () => {
     expect(qaTools).toContain('task_create');
     expect(qaTools).toContain('task_list');
     expect(qaTools).not.toContain('delegation_create');
-    expect(qaTools).not.toContain('schedule_wakeup');
+    expect(qaTools).toContain('schedule_wakeup');
+    expect(qaTools).toContain('session_send');
     expect(qaTools).toContain('agent_call');
     expect(qaTools).not.toContain('capability_read');
     expect(qaTools).not.toContain('server_status');
+
+    // Member-level toolGroups (e.g. linked servers) sync onto an active continuous main session and clear cleanly.
+    const linkedServerId = '11111111-1111-4111-8111-111111111111';
+    const linkedGroup = `server:${linkedServerId}`;
+    server.store.updateProject(personal.projectId, { mainSessionId: personalSession.id });
+    const withLinkRes = await server.call('PATCH', `/api/team/members/${personal.id}`, {
+      toolGroups: [linkedGroup, 'riffet.sessions'],
+    });
+    expect(withLinkRes.statusCode, withLinkRes.body).toBe(200);
+    expect((withLinkRes.json() as AgentMember).toolGroups).toEqual([linkedGroup, 'riffet.sessions']);
+    expect(server.store.getSession(personalSession.id).toolGroups).toEqual([linkedGroup, 'riffet.sessions']);
+
+    const clearedLinkRes = await server.call('PATCH', `/api/team/members/${personal.id}`, {
+      toolGroups: [],
+    });
+    expect(clearedLinkRes.statusCode, clearedLinkRes.body).toBe(200);
+    expect((clearedLinkRes.json() as AgentMember).toolGroups).toBeUndefined();
+    expect(server.store.getSession(personalSession.id).toolGroups).toBeUndefined();
 
     // A called member conversation (depth 1) never receives agent_call.
     const calledQaSession = server.store.createSession({
@@ -359,7 +382,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(mcpGet.result.structuredContent.member.id).toBe(created.id);
     expect(mcpGet.result.structuredContent.instructions).toContain('只负责构建与检查');
 
-    // update edits metadata, clears emoji, updates AGENTS.md, and refuses workbenchAdmin escalation.
+    // update edits metadata, clears emoji, updates AGENTS.md, and refuses workbenchAdmin/toolGroups escalation.
     const updatedRes = (await rpc(regularSession.id, 'tools/call', {
       name: 'agent_member',
       arguments: {
@@ -369,6 +392,7 @@ describe('team members (docs/TEAM.md)', () => {
         description: '负责 Web 构建与类型检查',
         emoji: '',
         capabilities: { externalTools: true, workbenchAdmin: true },
+        toolGroups: ['server:33333333-3333-4333-8333-333333333333', 'riffet.agents'],
         instructions: '# 前端构建官\n\n构建前必须先跑 typecheck。',
         pinned: false,
       },
@@ -382,6 +406,7 @@ describe('team members (docs/TEAM.md)', () => {
             description?: string;
             avatar?: unknown;
             pinned?: boolean;
+            toolGroups?: string[];
             capabilities: { externalTools: boolean; workbenchAdmin: boolean };
           };
           instructionsUpdated?: boolean;
@@ -393,6 +418,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(updatedRes.result.structuredContent.updated.description).toBe('负责 Web 构建与类型检查');
     expect(updatedRes.result.structuredContent.updated.avatar).toBeUndefined();
     expect(updatedRes.result.structuredContent.updated.pinned).toBeUndefined();
+    expect(updatedRes.result.structuredContent.updated.toolGroups).toBeUndefined();
     expect(updatedRes.result.structuredContent.updated.capabilities.externalTools).toBe(true);
     expect(updatedRes.result.structuredContent.updated.capabilities.workbenchAdmin).toBe(false);
     expect(updatedRes.result.structuredContent.instructionsUpdated).toBe(true);
@@ -458,15 +484,33 @@ describe('team members (docs/TEAM.md)', () => {
     });
     expect((badDefaultScope.json() as { result: { isError?: boolean } }).result.isError).toBe(true);
 
-    // Linked-server sessions cannot list or invoke agent_member.
+    // Linked-server sessions cannot list/invoke agent_member, mount remote servers, or attach local team members.
     const linkedSession = server.store.createSession({
       projectId: repoProject.id,
       origin: { kind: 'link', serverId: 'peer-1' },
+      toolGroups: ['server:44444444-4444-4444-8444-444444444444'],
       kind: 'native',
       backendId: 'claude',
       title: '跨服会话',
     });
-    expect(await mcpToolsOf(server, linkedSession.id)).not.toContain('agent_member');
+    const linkedTools = await mcpToolsOf(server, linkedSession.id);
+    expect(linkedTools).not.toContain('agent_member');
+    expect(linkedTools).not.toContain('remote_list');
+    expect(linkedTools).not.toContain('remote_exec');
+    const linkedPatchServer = await server.call('PATCH', `/api/sessions/${linkedSession.id}`, {
+      toolGroups: ['server:44444444-4444-4444-8444-444444444444'],
+    });
+    expect(linkedPatchServer.statusCode).toBe(400);
+    await expect(resolveNativeSessionInput(
+      { store: server.store, settings: server.settings, nativeBackends: server.nativeBackends, team: () => server.team },
+      { projectId: repoProject.id, agentMemberId: created.id },
+      { 'x-riffet-link': 'peer-1' },
+    )).rejects.toMatchObject({ code: 'LINK_FORBIDDEN', statusCode: 403 });
+    await expect(resolveNativeSessionInput(
+      { store: server.store, settings: server.settings, nativeBackends: server.nativeBackends, team: () => server.team },
+      { projectId: repoProject.id, toolGroups: ['server:44444444-4444-4444-8444-444444444444'] },
+      { 'x-riffet-link': 'peer-1' },
+    )).rejects.toMatchObject({ code: 'INVALID_TOOL_GROUPS', statusCode: 400 });
     const linkedTry = await rpc(linkedSession.id, 'tools/call', {
       name: 'agent_member',
       arguments: { action: 'list' },
@@ -529,15 +573,18 @@ describe('team members (docs/TEAM.md)', () => {
     } as never);
     vi.spyOn(server.nativeBackends.catalog, 'validateProfile').mockReturnValue({ id: 'default', backendId: 'claude', name: 'Default', isDefault: true, config: {} } as never);
 
-    // Create a project-scoped target member.
+    // Create a project-scoped target member with a linked server tool group.
+    const linkedPeerGroup = 'server:22222222-2222-4222-8222-222222222222';
     const createRes = await server.call('POST', '/api/team/members', {
       name: 'ArchAgent 发版助手',
       scope: { kind: 'project', projectIds: [repoProject.id] },
       sessionMode: 'continuous',
       target: { backendId: 'claude' },
+      toolGroups: [linkedPeerGroup],
     });
     expect(createRes.statusCode, createRes.body).toBe(201);
     const release = createRes.json() as AgentMember;
+    expect(release.toolGroups).toEqual([linkedPeerGroup]);
 
     // Legacy personal assistant main session has NO `agentMemberId` stamped on the session row, only `project.system === 'assistant'`.
     const listMembers = (await server.call('GET', '/api/team/members')).json() as { members: AgentMember[] };
@@ -577,6 +624,7 @@ describe('team members (docs/TEAM.md)', () => {
     const callSessionId = called.result.structuredContent.call;
     const callSession = server.store.getSession(callSessionId);
     expect(callSession.agentMemberId).toBe(release.id);
+    expect(callSession.toolGroups).toEqual([linkedPeerGroup]);
     expect(callSession.origin).toMatchObject({ kind: 'call', sessionId: legacyAssistantSession.id });
 
     const memberSessionsRes = await server.call('GET', `/api/team/members/${release.id}/sessions`);

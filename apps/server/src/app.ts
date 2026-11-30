@@ -361,6 +361,8 @@ export async function createApp(options: AppOptions = {}) {
       assistantDelegationsRef?.endForMember(id,'owner');
       assistantRuns?.clearPending(id);
     },
+    isDevicePaired:deviceId=>Boolean(auth.device(deviceId)),
+    shouldMarkConfigPending:session=>Boolean(session.terminalId&&backendRegistry.get(session.backendId??'cursor')?.traits?.relaunchesForPendingConfig),
     supportsMemberBackend:id=>Boolean(backendRegistry.get(id)?.traits?.startsNewTopic)||isAssistantBackend(id),
     renderAvatar:(request,name)=>owner.renderGeneratedAvatar(request,name),
   });
@@ -424,7 +426,7 @@ export async function createApp(options: AppOptions = {}) {
   const offIndexFeed=journalFeed.subscribe((_sessionId,lane)=>lane==='main',batch=>liveIndex.observeEntities(batch.sessionId,latestEvents(batch.items)));
   const offServiceFeed=nativeBackends.readJournal(journalFeed);
   const sessionCommands=new SessionCommands();
-  const orchestration=new OrchestrationService({store,settings,nativeBackends,git,dispatch,sessionCommands,team:()=>team,notices,recordAuxiliaryCall,onWakeup:wakeup=>devices.wakeupChanged(wakeup)});
+  const orchestration=new OrchestrationService({store,settings,nativeBackends,git,dispatch,sessionCommands,auth,team:()=>team,notices,recordAuxiliaryCall,onWakeup:wakeup=>devices.wakeupChanged(wakeup)});
   orchestrationRef=orchestration;
   const app=Fastify({logger:options.logger??false,bodyLimit:36*1024*1024,requestTimeout:60_000});
   // Apps reach this port over TLS with the certificate pinned from the pairing code; browsers keep plain HTTP (docs/TRANSPORT-SECURITY.md §3).
@@ -564,7 +566,7 @@ export async function createApp(options: AppOptions = {}) {
     activity:id=>store.sessionActivity(id),
     projectRoot:id=>{try{const session=store.getSession(id);const project=store.getProject(session.projectId);return project.system==='quick-chat'||project.system==='assistant'?undefined:project.cwd;}catch{return undefined;}},
     nativeChatId:id=>{try{const session=store.getSession(id);return session.nativeSessionId;}catch{return undefined;}},deleted:id=>store.isSessionDeleted(id)});
-  pluginAgentsRef=createPluginAgentHostFactory({store,settings,nativeBackends,team,memberMain:id=>memberMainRef?.(id),sessionCommands,dispatch,ingest,timeline});
+  pluginAgentsRef=createPluginAgentHostFactory({store,settings,nativeBackends,auth,team,memberMain:id=>memberMainRef?.(id),sessionCommands,dispatch,ingest,timeline});
   cacheRegistry.register({name:'store',stats:()=>store.cacheStats(),trim:()=>store.trimCaches()});
   cacheRegistry.register({name:'timeline',stats:()=>timeline.cacheStats(),trim:()=>timeline.trimCaches()});
   cacheRegistry.register({name:'exec-worker',stats:()=>execWorkerStats(),trim:()=>trimExecWorker()});
@@ -580,7 +582,7 @@ export async function createApp(options: AppOptions = {}) {
     }catch{return undefined;}
   },subscribeControlRefresh});
   // Needs the timeline, so it is built here rather than beside orchestration. Unfinished turn cards are taken over once connected.
-  const channels=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
+  const channels=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
   if(!lite)void channels.start().catch(error=>console.warn('[riffet] channels failed to start',error));
   const externalSessions=new ExternalSessions({store,settings,nativeBackends,auth});
   const terminalHolds=new TerminalHolds({store,nativeBackends,runtime:sessionLock,log:(message,fields)=>console.info(`[riffet] ${message}`,fields)});

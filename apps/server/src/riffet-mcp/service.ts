@@ -491,8 +491,9 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return deviceGroupIds(session).filter(id => this.deps.auth.device(id));
   }
 
-  /** Linked servers explicitly mounted in this conversation's `toolGroups` (`server:<serverId>`). */
+  /** Linked servers explicitly mounted in this conversation's `toolGroups` (`server:<serverId>`). Denied on linked-in sessions to prevent A -> B -> C chaining. */
   private serversOf(session: Session): ServerInfo[] {
+    if (session.origin?.kind === 'link') return [];
     const ids = serverGroupIds(session);
     if (!ids.length) return [];
     const available = this.deps.links?.()?.servers().filter(item => !item.self) ?? [];
@@ -589,11 +590,9 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // A scheduled task opens conversations in its project. In a standing member's system project that is one nobody is shown.
     const project = this.deps.store.getProject(session.projectId);
     const hideScheduleTask = assistant && project.system === 'assistant';
-    const allowDelegations = !member || member.capabilities.delegations;
     const allowManageMember = this.canManageMember(session);
     const baseTools = TOOLS.filter(tool => {
       if (hideScheduleTask && tool.name === 'schedule_task') return false;
-      if (!allowDelegations && (tool.name === 'schedule_wakeup' || tool.name === 'cancel_wakeup' || tool.name === 'list_wakeups' || tool.name === 'schedule_task')) return false;
       if (!allowManageMember && tool.name === 'agent_member') return false;
       return true;
     });
@@ -606,17 +605,17 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // Expose agent_* tools to every non-call conversation: user-explicit @mentions are always authorized
     // at call time, while autonomous team calls are enforced by AgentCallService against `memberCalls`.
     const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call');
-    // A member that may not read other conversations may not message them either (docs/SESSION-MESSAGES.md §3).
-    const allowMessages = this.deps.sessionMessages?.()?.allowed(session) === true && this.memberAllowsTool(member, SESSION_LIST_TOOL.name);
-    const allowExternal = !member || member.capabilities.externalTools;
+    // Every non-call interactive conversation (including team members) may message referenced sessions;
+    // `taskBoard` adds the full-directory `session_list` on top without stripping regular messaging.
+    const allowMessages = this.deps.sessionMessages?.()?.allowed(session) === true;
     // An assistant with the board already has session_list, listing every conversation; it is not offered twice.
     const sessionTools = allowMessages ? [...(assistantTools.some(tool => tool.name === SESSION_LIST_TOOL.name) ? [] : [SESSION_LIST_TOOL]), SESSION_SEND_TOOL] : [];
     const core = [...baseTools, ...(session.workItemId ? TASK_TOOLS : []),
       ...(allowAgents ? AGENT_TOOLS : []), ...sessionTools, ...assistantTools,
       ...(main && this.deps.workbenchAppearance ? [...WORKBENCH_TOOLS, deviceAppearanceTool] : []), ...(main && this.catalog ? discoveryTools : []),
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
-      ...(allowExternal ? this.pluginTools(session) : []), ...this.remoteTools(session)];
-    const devices = allowExternal ? this.devicesOf(session) : [];
+      ...this.pluginTools(session), ...this.remoteTools(session)];
+    const devices = this.devicesOf(session);
     if (!devices.length) return core;
     const names = Object.fromEntries(devices.map(id => [id, this.deps.auth.device(id)!.name]));
     const common = {
@@ -681,8 +680,6 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         throw error;
       }
     }
-    const allowDelegations = !member || member.capabilities.delegations;
-    const allowExternal = !member || member.capabilities.externalTools;
     const command = typeof raw.name === 'string' ? this.catalog?.commands.get(raw.name) : undefined;
     if (command) {
       const runId = mainAdmin ? this.deps.activeWorkbenchRun?.(session.id) : undefined;
@@ -730,7 +727,6 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
     }
     if (typeof raw.name === 'string' && !this.reserved(raw.name)) {
-      if (!allowExternal) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is unavailable in this member role`);
       const plugin = await this.callPlugin(session, raw.name, args, signal);
       if (plugin) return plugin;
     }
@@ -739,15 +735,12 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const deviceTool = DEVICE_TOOLS.find(item => item.name === raw.name) ?? windowTool ?? screenTool;
     const tool = TOOLS.find(item => item.name === raw.name);
     if (raw.name === 'schedule_task' && this.inAssistant(session)) return errorResult('TOOL_NOT_AVAILABLE', 'schedule_task is not available to the assistant; use schedule_wakeup');
-    if (!allowDelegations && (raw.name === 'schedule_wakeup' || raw.name === 'cancel_wakeup' || raw.name === 'list_wakeups' || raw.name === 'schedule_task')) {
-      return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is unavailable in this member role`);
-    }
     if (raw.name === 'agent_member' && !this.canManageMember(session)) return errorResult('TOOL_NOT_AVAILABLE', 'agent_member is only available in interactive conversations');
     const boardTool = typeof raw.name === 'string' ? this.deps.assistant?.()?.tools.get(raw.name) : undefined;
     const boardOffers = Boolean(boardTool && allowsAssistantTool(role, boardTool.audience) && this.memberAllowsTool(member, boardTool.definition.name));
     if (raw.name === SESSION_SEND_TOOL.name || (raw.name === SESSION_LIST_TOOL.name && !boardOffers)) {
       const messages = this.deps.sessionMessages?.();
-      if (!messages || !messages.allowed(session) || !this.memberAllowsTool(member, SESSION_LIST_TOOL.name)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
+      if (!messages || !messages.allowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
       try {
         return textResult(raw.name === SESSION_SEND_TOOL.name ? await messages.send(session, args) : messages.list(session, args));
       } catch (error) {
@@ -813,9 +806,9 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
     }
     // A group removed from the conversation stops working at once, even in a CLI launched with it.
-    const available = screenTool || raw.name === SCREEN_HELP_TOOL.name ? (allowExternal && this.screenTools(session))
-      : windowTool ? (allowExternal && this.windowTools(session))
-      : deviceTool ? (allowExternal && this.devicesOf(session).length > 0) : Boolean(tool);
+    const available = screenTool || raw.name === SCREEN_HELP_TOOL.name ? this.screenTools(session)
+      : windowTool ? this.windowTools(session)
+      : deviceTool ? this.devicesOf(session).length > 0 : Boolean(tool);
     if (!available) return errorResult('TOOL_NOT_AVAILABLE', `${String(raw.name)} is not available in this conversation`);
     try {
       if (raw.name === SCREEN_HELP_TOOL.name) return { content: [{ type: 'text', text: screenHelp(args) }] };

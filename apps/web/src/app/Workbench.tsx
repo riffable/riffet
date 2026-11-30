@@ -362,9 +362,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const homeServerOptions = useHomeServerOptions();
   /** Only set when the reader picked a linked server that has no registered projects yet. */
   const [pickedServerId, setPickedServerId] = useState('');
-  const homeServerId = project && !project.system
-    ? (serverOfObject(project.id) ?? '')
-    : (pickedServerId && homeServerOptions.some((item) => item.id === pickedServerId && item.usable) ? pickedServerId : '');
+  const homeServerId = activeMember || isAssistantProject(project)
+    ? ''
+    : project && !project.system
+      ? (serverOfObject(project.id) ?? '')
+      : (pickedServerId && homeServerOptions.some((item) => item.id === pickedServerId && item.usable) ? pickedServerId : '');
   useEffect(() => { if (project && !project.system && pickedServerId) setPickedServerId(''); }, [project, pickedServerId]);
   useEffect(() => { if (pickedServerId && !homeServerOptions.some((item) => item.id === pickedServerId && item.usable)) setPickedServerId(''); }, [pickedServerId, homeServerOptions]);
   // The 助理 or team member home composer starts with that member's own agent, model and approval.

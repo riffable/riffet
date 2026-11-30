@@ -6,6 +6,7 @@ import type { NativeBackendId } from './agent-ids.js';
 import type { AssistantChoice } from './assistant-choice.js';
 import { ASSISTANT_BACKENDS, isStandingMemberBackend } from './assistant-choice.js';
 import type { NativeBackendCatalogEntry } from './backends.js';
+import type { ToolGroupId } from './devices.js';
 import type { OwnerAvatarGenerateRequest, OwnerAvatarType } from './owner.js';
 
 /** The default member migrated from the legacy singleton personal assistant. */
@@ -37,13 +38,13 @@ export type AgentMemberSessionMode = 'continuous' | 'fresh';
 export interface AgentMemberCapabilities {
   /** Read/run commands in the bound workspace (or member directory when personal). */
   workspace: boolean;
-  /** Read/create tasks and inspect sessions (automatically narrowed to `scope.projectIds` for project members). */
+  /** Read/create tasks and inspect the full session directory (automatically narrowed to `scope.projectIds` for project members). */
   taskBoard: boolean;
-  /** Manage timed or event-driven delegations. */
+  /** Manage timed or event-driven background delegations (`delegation_*`). */
   delegations: boolean;
-  /** Call other allowed agents/members (`agent_call`). */
+  /** Autonomously call other team members (`agent_call` without explicit user `@`). */
   memberCalls: boolean;
-  /** Use Riffet browser, paired devices, and member-scoped MCP/skills. */
+  /** @deprecated Retained for wire compatibility; external tool grants are configured via `AgentMember.toolGroups`. */
   externalTools: boolean;
   /** Read server status and modify workbench/instance settings (owner turn only). */
   workbenchAdmin: boolean;
@@ -65,6 +66,12 @@ export interface AgentMember {
   sessionMode: AgentMemberSessionMode;
   target?: AgentMemberTarget;
   capabilities: AgentMemberCapabilities;
+  /**
+   * Default Riffet tool groups granted to every conversation of this member (linked servers
+   * `server:<id>`, paired devices `device:<id>`, plugin tool groups `<plugin>/<group>`,
+   * `riffet.agents`, `riffet.sessions`).
+   */
+  toolGroups?: ToolGroupId[];
   memory: { consolidation: boolean };
   budget: { dailyRuns: number };
   /**
@@ -90,6 +97,7 @@ export interface AgentMemberCreate {
   sessionMode?: AgentMemberSessionMode;
   target?: AgentMemberTarget;
   capabilities?: Partial<AgentMemberCapabilities>;
+  toolGroups?: ToolGroupId[];
   memory?: { consolidation?: boolean };
   budget?: { dailyRuns?: number };
   pinned?: boolean;
@@ -108,6 +116,7 @@ export interface AgentMemberUpdate {
     permissionMode?: string | null;
   } | null;
   capabilities?: Partial<AgentMemberCapabilities>;
+  toolGroups?: ToolGroupId[] | null;
   memory?: { consolidation?: boolean };
   budget?: { dailyRuns?: number };
   pinned?: boolean;

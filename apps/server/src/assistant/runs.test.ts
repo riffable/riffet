@@ -261,9 +261,9 @@ describe('assistant background runs', () => {
 
     const advisorMcp = await mcpOf(server, advisorMain.id);
     const advisorTools = (await advisorMcp('tools/list')).tools.map((tool: { name: string }) => tool.name);
-    expect(advisorTools).toEqual(expect.arrayContaining(['delegation_create', 'delegation_list', 'delegation_end', 'history_search']));
+    expect(advisorTools).toEqual(expect.arrayContaining(['delegation_create', 'delegation_list', 'delegation_end', 'history_search', 'session_list', 'session_send']));
     expect(advisorTools).not.toContain('task_list');
-    expect(advisorTools).not.toContain('session_list');
+    expect(advisorTools).not.toContain('session_read');
 
     // Member without taskBoard may search its own conversation, never another session.
     const otherProj = server.store.createProject(stateDir, 'PrivateCode');
@@ -277,6 +277,10 @@ describe('assistant background runs', () => {
     });
     expect(await advisorMcp('tools/call', { name: 'history_search', arguments: { query: 'private-code-secret-99' } })).toMatchObject({
       structuredContent: { hits: [] },
+    });
+    // Without taskBoard or riffet.sessions, session_list stays scoped to @-referenced sessions only.
+    expect(await advisorMcp('tools/call', { name: 'session_list', arguments: {} })).toMatchObject({
+      structuredContent: { sessions: [] },
     });
     expect(await advisorMcp('tools/call', { name: 'history_search', arguments: { query: 'private-code-secret-99', session: otherSession.id } })).toMatchObject({
       isError: true,

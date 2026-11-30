@@ -79,6 +79,7 @@ export function createPluginAgentHostFactory(deps: {
   store: Store;
   settings: SettingsService;
   nativeBackends: NativeBackendService;
+  auth?: { device(id: string): unknown };
   team: AgentTeamService;
   memberMain: (memberId: string) => string | undefined;
   sessionCommands: SessionCommands;
@@ -86,7 +87,7 @@ export function createPluginAgentHostFactory(deps: {
   ingest: TranscriptIngest;
   timeline: TimelineService;
 }): (pluginId: PluginManifest['id']) => PluginAgentHost {
-  const { store, settings, nativeBackends, team, memberMain, sessionCommands, dispatch, ingest, timeline } = deps;
+  const { store, settings, nativeBackends, auth, team, memberMain, sessionCommands, dispatch, ingest, timeline } = deps;
   return (pluginId) => ({
     listBackends: async () => (await nativeBackends.catalog.listBackends()).map((entry) => ({
       id: entry.backendId,
@@ -136,7 +137,7 @@ export function createPluginAgentHostFactory(deps: {
         sessionId = session.id;
         dispatch.kick();
       } else {
-        const sessionInput = await resolveNativeSessionInput({ store, settings, nativeBackends, team: () => team }, {
+        const sessionInput = await resolveNativeSessionInput({ store, settings, nativeBackends, auth, team: () => team }, {
           ...(target.memberId ? { agentMemberId: target.memberId } : { agentMemberId: null }),
           ...(target.projectId ? { projectId: target.projectId } : {}),
           ...(target.backendId ? { backendId: target.backendId } : {}),

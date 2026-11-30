@@ -695,12 +695,56 @@ private fun HomeContent(
     // and only the page changes, so the pickers never tear down and remount.
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
     val catalogReady = config.capabilities != null
-    // Phone/plugin tools belong to the entry server only (`docs/SERVER-LINKS.md §3`).
-    val toolsSupported = !remoteServer && config.capabilities?.supportsRiffetTools == true
-    val toolDevices = rememberToolDevices(api, enabled = toolsSupported)
-    val pluginTools = rememberPluginToolGroups(api, enabled = toolsSupported, value = emptyList())
-    val pickedTools = offeredPicks(toolDevices, config.toolGroups, pluginTools)
-    val phonesShown = toolsSupported && toolsOffered(toolDevices, emptyList(), pluginTools)
+    // Regular conversations start from the last pick on this device; a team member (including the
+    // default assistant) starts from its own configured defaults (`member.toolGroups`) without
+    // overwriting the regular local preference.
+    val member = assistant?.member
+    val isMemberComposer = member != null || assistant != null
+    val memberToolsKey = remember(member?.id, member?.toolGroups, isMemberComposer) {
+        member?.let { "${it.id}\u0000${it.toolGroups.orEmpty().joinToString(",")}" }
+            ?: if (isMemberComposer) "assistant" else null
+    }
+    var memberToolGroups by remember(memberToolsKey) { mutableStateOf(ToolGroups.picks(member?.toolGroups)) }
+    var memberToolGroupsEdited by remember(memberToolsKey) { mutableStateOf(false) }
+    val rawToolGroups = if (isMemberComposer) memberToolGroups else config.toolGroups
+    val changeToolGroups: (List<String>) -> Unit = { next ->
+        if (isMemberComposer) {
+            memberToolGroups = ToolGroups.picks(next)
+            memberToolGroupsEdited = true
+        } else {
+            config.pickToolGroups(next)
+        }
+    }
+    // Phone, plugin and linked-server tools belong to the entry server only (`docs/SERVER-LINKS.md §3`);
+    // calling other Agents / messaging conversations is offered wherever the backend takes Riffet tools.
+    val offersTools = config.backendId != NativeBackendId.CHAT && config.capabilities?.supportsRiffetTools == true
+    val localToolsSupported = !remoteServer && offersTools
+    val callsOffered = offersTools
+    val allowServers = localToolsSupported
+    val toolDevices = rememberToolDevices(api, enabled = localToolsSupported)
+    val pluginTools = rememberPluginToolGroups(api, enabled = localToolsSupported, value = if (isMemberComposer) rawToolGroups else emptyList())
+    val activeDevices = if (localToolsSupported) toolDevices else null
+    val activePlugins = if (localToolsSupported) pluginTools else null
+    val activeServers = if (allowServers) list.servers else emptyList()
+    val pickedTools = offeredPicks(
+        devices = activeDevices,
+        value = rawToolGroups,
+        plugins = activePlugins,
+        servers = activeServers,
+        linkedStatus = list.linkedStatus,
+        agents = callsOffered,
+        allowServers = allowServers,
+        keepSelectedUnavailable = isMemberComposer,
+    )
+    val phonesShown = offersTools && toolsOffered(
+        devices = activeDevices,
+        value = if (isMemberComposer) pickedTools else emptyList(),
+        plugins = activePlugins,
+        servers = activeServers,
+        linkedStatus = list.linkedStatus,
+        agents = callsOffered,
+        allowServers = allowServers,
+    )
     // MCP servers and Skills switched off for this conversation only; a new one starts with everything on.
     var extensionsOff by remember(config.backendId, config.profileId, target?.id, activeServerId) { mutableStateOf(emptyList<String>()) }
     val extensions = extensionsPick(
@@ -768,6 +812,13 @@ private fun HomeContent(
         scope.launch {
             try {
                 val member = assistant?.member
+                // For a member / assistant composer, omit `toolGroups` unless the user edited them here so
+                // the server authoritatively applies the member's configured defaults.
+                val submitToolGroups = when {
+                    !phonesShown -> null
+                    isMemberComposer -> pickedTools.takeIf { memberToolGroupsEdited }
+                    else -> pickedTools
+                }
                 val session = if (member != null) store.createMemberSession(
                     agentMemberId = member.id,
                     projectId = project.id,
@@ -780,7 +831,7 @@ private fun HomeContent(
                     approval = config.approval,
                     context = references,
                     agentId = null,
-                    toolGroups = if (phonesShown) pickedTools else null,
+                    toolGroups = submitToolGroups,
                     extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
                 ) else store.createSession(
                     projectId = project.id,
@@ -793,7 +844,7 @@ private fun HomeContent(
                     approval = config.approval,
                     context = references,
                     agentId = null,
-                    toolGroups = if (phonesShown) pickedTools else null,
+                    toolGroups = submitToolGroups,
                     extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
                 )
                 text = ""
@@ -801,6 +852,7 @@ private fun HomeContent(
                 references = emptyList()
                 thumbnails = emptyMap()
                 drafts?.save(draftId, draft)
+                if (!isMemberComposer) config.clearServerToolGroups()
                 assistant?.onStarted?.invoke(config.backendId, config.profileId, config.model)
                 onOpenSession(session)
             } catch (cancellation: CancellationException) {
@@ -1007,9 +1059,13 @@ private fun HomeContent(
                 }
                 HomeSheet.Tools -> ToolsPickerPage(
                     value = pickedTools,
-                    devices = toolDevices,
-                    plugins = pluginTools,
-                    onChange = { config.pickToolGroups(it) },
+                    devices = activeDevices,
+                    plugins = activePlugins,
+                    servers = activeServers,
+                    linkedStatus = list.linkedStatus,
+                    agents = callsOffered,
+                    allowServers = allowServers,
+                    onChange = changeToolGroups,
                     extensions = extensions,
                     enabled = api != null,
                     onBack = back,
@@ -1067,6 +1123,7 @@ internal fun AssistantHome(
 ) {
     val list by store.list.collectAsState()
     val config = configs.assistant
+    val defaultMember = remember(list.teamMembers) { list.teamMembers?.firstOrNull { it.isDefault } }
     val settings = remember(list.settings, config.backends) { assistantSettings(list.settings, config.backends) }
     LaunchedEffect(configs, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }
     Box(Modifier.fillMaxSize().appearancePageBackground(LocalRiffetSurfaces.current.page).blurOnTap()) {
@@ -1086,6 +1143,7 @@ internal fun AssistantHome(
                     },
                     onStarted = onStarted,
                     packs = entries.setup.packs.orEmpty(),
+                    member = defaultMember,
                 ),
             )
         }
@@ -1220,6 +1278,12 @@ internal class HomeConfig(
     fun pickToolGroups(groups: List<String>) {
         toolGroups = ToolGroups.picks(groups)
         preferences?.setString(PreferenceKeys.TOOL_GROUPS, ToolGroups.encode(groups))
+    }
+
+    /** Clears one-shot `server:*` grants kept in memory after a regular conversation is created. */
+    fun clearServerToolGroups() {
+        val next = toolGroups.filterNot { it.startsWith(ToolGroups.SERVER_PREFIX) }
+        if (next.size != toolGroups.size) toolGroups = next
     }
 
     var backends by mutableStateOf<List<NativeBackendCatalogEntry>>(emptyList())

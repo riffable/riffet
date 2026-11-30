@@ -79,9 +79,14 @@ struct NewTaskOptions: View {
     var loading = false
     var error: String?
     var retry: (() -> Void)?
-    /// The phones the new task may control: the list read now and the remembered pick that is offered.
+    /// The tools the new task may use: phones, plugins, linked servers and agent calls.
     var toolDevices: [PublicDevice]?
     var toolPlugins: [PluginDescriptor]? = nil
+    var toolServers: [ServerInfo] = []
+    var toolLinkedStatus: [String: LinkedServerStatus] = [:]
+    var toolAgents = false
+    var allowToolServers = false
+    var allowTools = true
     var toolGroups: [String] = []
     var onPickTools: ([String]) -> Void = { _ in }
     @Environment(\.palette) private var palette
@@ -118,11 +123,32 @@ struct NewTaskOptions: View {
                         ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, showPermissionIcons: true) { draft.approval = $0 }
                     } header: { Text("操作确认") }
                 }
-                let phones = catalog.capabilities.supportsRiffetTools && backend != .chat && ToolsPick.offered(devices: toolDevices, value: [], plugins: toolPlugins)
+                let riffetSupported = allowTools && catalog.capabilities.supportsRiffetTools && backend != .chat
+                let toolsAvailable = riffetSupported && ToolsPick.offered(
+                    devices: toolDevices,
+                    value: toolGroups,
+                    plugins: toolPlugins,
+                    servers: toolServers,
+                    linkedStatus: toolLinkedStatus,
+                    agents: toolAgents,
+                    allowServers: allowToolServers
+                )
                 // Nothing to toggle, nothing to show; a list not read yet keeps the row.
-                let phonesUnknown = catalog.capabilities.supportsRiffetTools && backend != .chat && toolDevices == nil
-                if phones || phonesUnknown || extensions.map({ hasSwitches($0) ?? true }) == true {
-                    Section { ToolsPickerLink(value: toolGroups, devices: phones ? toolDevices : nil, onChange: onPickTools, plugins: phones ? toolPlugins : nil, extensions: extensions) }
+                let toolsUnknown = riffetSupported && !toolAgents && allowToolServers && toolDevices == nil
+                if toolsAvailable || toolsUnknown || extensions.map({ hasSwitches($0) ?? true }) == true {
+                    Section {
+                        ToolsPickerLink(
+                            value: toolGroups,
+                            devices: toolsAvailable ? toolDevices : nil,
+                            onChange: onPickTools,
+                            plugins: toolsAvailable ? toolPlugins : nil,
+                            servers: toolsAvailable && allowToolServers ? toolServers : [],
+                            linkedStatus: toolLinkedStatus,
+                            agents: toolsAvailable && toolAgents,
+                            allowServers: toolsAvailable && allowToolServers,
+                            extensions: extensions
+                        )
+                    }
                 }
             } else { RiffetNotice.section(.info, String(localized: "尚未读取到此项目的 Agent 配置。", bundle: .riffet), actionTitle: String(localized: "重新读取", bundle: .riffet), action: { retry?() }) }
             RiffetNotice.section(.error, workbench.backendError, actionTitle: String(localized: "重新读取 Agent", bundle: .riffet), action: { Task { await workbench.loadBackends() } })
@@ -223,10 +249,26 @@ struct SessionOptionsView: View {
     private var usage: NativeBackendUsage? { usageRead?.scope == usageScope ? usageRead?.value : nil }
     private var tools: [String] { pendingTools ?? ToolGroups.shared.picks(groups: current.toolGroups) }
     private var extensionsOff: [String] { pendingOff ?? ExtensionsOff.shared.clean(value: current.extensionsOff) }
-    /// Phones need a backend that takes the tools and something to pick or switch off; quick chat and archived sessions have none.
+    private var remoteSession: Bool { !workbench.serverOf(current.id).isEmpty }
+    private func callsOffered(_ catalog: NativeBackendCatalogEntry) -> Bool {
+        catalog.capabilities.supportsRiffetTools && current.backendId != .chat && current.archivedAt == nil && current.origin?.kind != "call"
+    }
+    private func allowServers(_ catalog: NativeBackendCatalogEntry) -> Bool {
+        catalog.capabilities.supportsRiffetTools && current.backendId != .chat && current.archivedAt == nil && !remoteSession
+    }
+    /// Riffet tools need a backend that takes them and something to pick or switch off; quick chat and archived sessions have none.
     private func phonesShown(_ catalog: NativeBackendCatalogEntry) -> Bool {
-        catalog.capabilities.supportsRiffetTools && current.backendId != .chat && current.archivedAt == nil
-            && ToolsPick.offered(devices: toolDevices.devices, value: tools, plugins: toolDevices.plugins)
+        let local = allowServers(catalog)
+        return catalog.capabilities.supportsRiffetTools && current.backendId != .chat && current.archivedAt == nil
+            && ToolsPick.offered(
+                devices: local ? toolDevices.devices : nil,
+                value: tools,
+                plugins: local ? toolDevices.plugins : nil,
+                servers: local ? workbench.list.servers : [],
+                linkedStatus: workbench.list.linkedStatus,
+                agents: callsOffered(catalog),
+                allowServers: local
+            )
     }
     private func extensionsPick(_ catalog: NativeBackendCatalogEntry) -> ExtensionsPick? {
         ExtensionsPick.make(workbench: workbench, allowed: current.backendId != .chat && current.archivedAt == nil, capabilities: catalog.capabilities,
@@ -275,9 +317,21 @@ struct SessionOptionsView: View {
                     .disabled(pending || current.archivedAt != nil)
                 }
                 if focus == .settings && toolsShown(catalog) {
+                    let local = allowServers(catalog)
                     Section {
-                        ToolsPickerLink(value: tools, devices: phonesShown(catalog) ? toolDevices.devices : nil, onChange: setTools, plugins: phonesShown(catalog) ? toolDevices.plugins : nil,
-                            extensions: extensionsPick(catalog), footnote: String(localized: "下次启动时生效", bundle: .riffet), error: toolsError)
+                        ToolsPickerLink(
+                            value: tools,
+                            devices: local ? toolDevices.devices : nil,
+                            onChange: setTools,
+                            plugins: local ? toolDevices.plugins : nil,
+                            servers: local ? workbench.list.servers : [],
+                            linkedStatus: workbench.list.linkedStatus,
+                            agents: callsOffered(catalog),
+                            allowServers: local,
+                            extensions: extensionsPick(catalog),
+                            footnote: String(localized: "下次启动时生效", bundle: .riffet),
+                            error: toolsError
+                        )
                     }.disabled(pending || current.archivedAt != nil)
                 }
                 if current.state.isActive { Section { Text("当前轮次继续执行。模型和运行模式的修改将在 Agent 下次空闲时应用。").riffetFont(.caption).foregroundStyle(palette.fg3) } }
@@ -295,7 +349,7 @@ struct SessionOptionsView: View {
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .bottomBar)
         .task { await load() }
         .task(id: usageScope) { await loadUsage(usageScope) }
-        .readsToolDevices(toolDevices, workbench: workbench, enabled: true)
+        .readsToolDevices(toolDevices, workbench: workbench, enabled: !remoteSession)
         .onChange(of: workbench.selected?.configRevision) { _, _ in if workbench.selected?.id == session.id { receipt = nil } }
     }
     @MainActor private func loadUsage(_ scope: ModelUsageScope) async {

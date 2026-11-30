@@ -185,10 +185,15 @@
     <string name="pickers_approval_title">Permission mode</string>
     <string name="pickers_approval_escalated">This permission does not confirm each time; the Agent can run every command directly.</string>
     <string name="pickers_tools_title">Skills &amp; tools</string>
+    <string name="pickers_tools_call_agents">Call other Agents</string>
+    <string name="pickers_tools_message_sessions">Message other conversations</string>
     <string name="pickers_tools_devices">Devices</string>
+    <string name="pickers_tools_servers">Linked servers</string>
     <string name="pickers_tools_control">Control %1$s</string>
     <string name="pickers_tools_removed">Removed device</string>
     <string name="pickers_tools_offline">Offline</string>
+    <string name="pickers_tools_incompatible">Incompatible version</string>
+    <string name="pickers_tools_not_allowed">Not allowed</string>
     <string name="pickers_tools_default">Default</string>
     <string name="pickers_tools_count">%1$d on</string>
     <string name="pickers_tools_off">Off</string>

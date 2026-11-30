@@ -105,8 +105,16 @@ struct AssistantPage: View {
     @State private var creating = false
     @State private var error: String?
     @State private var setup = AssistantSetup()
+    /// Assistant conversations inherit the member's own `toolGroups`, never regular sessions' UserDefaults.
+    @State private var tools = ToolsPickerModel(remember: false)
+    @State private var pickedToolGroups: (key: String, groups: [String])?
 
     private var project: Project? { workbench.assistantProject }
+    private var member: AgentMember? { workbench.defaultTeamMember }
+    private var memberToolGroupsKey: String { "\(member?.id ?? "")|\((member?.toolGroups ?? []).joined(separator: ","))" }
+    private var hasCustomToolGroups: Bool { pickedToolGroups?.key == memberToolGroupsKey }
+    private var effectiveToolGroups: [String] { hasCustomToolGroups ? (pickedToolGroups?.groups ?? []) : (member?.toolGroups ?? []) }
+    private var toolsScope: String { "\(backend)|\(profileId ?? "")|\(project?.id ?? "")" }
     private var catalogKey: String { "\(backend)|\(profileId ?? "")|\(project?.id ?? "")|\(workbench.backendRevision)|\(workbench.catalogs.connectionRevision)" }
     private var currentCatalog: NativeBackendCatalogEntry? {
         loadedKey == catalogKey ? catalog : workbench.catalogs.cached(backend, profileId: profileId, projectId: project?.id)
@@ -161,10 +169,21 @@ struct AssistantPage: View {
                 onStop: nil,
                 upload: { file in try await workbench.upload(file, projectId: project?.id) }
             ) {
-                if let catalog = currentCatalog ?? catalog,
-                   catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
-                    OptionMenu(title: String(localized: "审批"), options: catalog.capabilities.permissions, selection: approval ?? catalog.capabilities.permissions.first?.id ?? "") { approval = $0 }
-                        .equatable()
+                if let catalog = currentCatalog ?? catalog {
+                    if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
+                        OptionMenu(title: String(localized: "审批"), options: catalog.capabilities.permissions, selection: approval ?? catalog.capabilities.permissions.first?.id ?? "") { approval = $0 }
+                            .equatable()
+                    }
+                    let local = !workbench.isRemoteProject(project)
+                    ToolsPicker(
+                        model: tools, api: workbench.host.api, capabilities: catalog.capabilities,
+                        agent: backend, profileId: profileId, projectId: project?.id,
+                        servers: workbench.servers, linkedStatus: workbench.linkedStatus,
+                        allowAgents: true, allowLocalTools: local, allowServers: local,
+                        groups: effectiveToolGroups, off: tools.offItems(scope: toolsScope),
+                        setGroups: { pickedToolGroups = (key: memberToolGroupsKey, groups: $0) },
+                        setOff: { tools.setOff($0, scope: toolsScope) }
+                    )
                 }
             } trailing: {
                 agentMenu
@@ -305,13 +324,22 @@ struct AssistantPage: View {
         let intent = workbench.creationNavigationIntent
         let submission = composer.submission()
         let agent = backend, profile = profileId, selected = effectiveModel, mode = effectiveMode, permission = approval
+        let localProject = !workbench.isRemoteProject(project)
+        let selectedTools = tools.creation(
+            capabilities: currentCatalog?.capabilities, agent: agent, projectId: project.id, scope: toolsScope,
+            servers: workbench.servers, linkedStatus: workbench.linkedStatus,
+            allowAgents: true, allowLocalTools: localProject, allowServers: localProject,
+            groups: effectiveToolGroups, keepSelectedServers: true
+        )
+        // Leave toolGroups nil when untouched so the server inherits member.toolGroups directly.
+        let explicitToolGroups = hasCustomToolGroups ? selectedTools.groups : nil
         Task {
             var prepared: PendingSessionCreation?
             do {
                 let request = try workbench.store.prepareCreation(
                     projectId: project.id, prompt: submission.text, attachments: submission.attachments,
                     backendId: nil, backendProfileId: profile, model: selected, mode: mode,
-                    approval: permission, context: [], agentId: agent, toolGroups: nil, extensionsOff: nil
+                    approval: permission, context: [], agentId: agent, toolGroups: explicitToolGroups, extensionsOff: selectedTools.off
                 )
                 prepared = request
                 _ = try await workbench.createPreparedSession(request, intent: intent, rememberSelection: false)

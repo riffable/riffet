@@ -236,6 +236,10 @@ msgstr "主题"
 msgid "二进制文件"
 msgstr "二进制文件"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "互联机器"
+msgstr "互联机器"
+
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
 msgid "仅本机"
@@ -351,10 +355,6 @@ msgstr "使用"
 #: src/app/plugins/PluginVersionsDialog.tsx
 msgid "使用中"
 msgstr "使用中"
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "使用已配对设备与外部能力"
-msgstr "使用已配对设备与外部能力"
 
 #: src/app/DirectoryPicker.tsx
 msgid "使用此目录"
@@ -604,12 +604,8 @@ msgid "创建"
 msgstr "创建"
 
 #: src/app/team/MemberConfigDialog.tsx
-msgid "创建和更新任务状态"
-msgstr "创建和更新任务状态"
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "创建定时唤醒、委托与通知"
-msgstr "创建定时唤醒、委托与通知"
+msgid "创建定时或事件驱动的后台值守"
+msgstr "创建定时或事件驱动的后台值守"
 
 #: src/app/team/MemberConfigDialog.tsx
 #: src/app/Workbench.tsx
@@ -815,8 +811,8 @@ msgid "后台任务"
 msgstr "后台任务"
 
 #: src/app/team/MemberConfigDialog.tsx
-msgid "向团队内其他成员发起协作调用"
-msgstr "向团队内其他成员发起协作调用"
+msgid "后台委托"
+msgstr "后台委托"
 
 #: src/app/ImportSessionDialog.tsx
 msgid "含非交互"
@@ -1081,6 +1077,7 @@ msgstr "已保存「{0}」"
 
 #: src/app/plugins/PluginChannelsBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/app/team/MemberConfigDialog.tsx
 msgid "已停用"
 msgstr "已停用"
 
@@ -1276,6 +1273,10 @@ msgstr "恢复默认服务器范围"
 msgid "成功"
 msgstr "成功"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "成员专属权限"
+msgstr "成员专属权限"
+
 #: src/app/Sidebar.tsx
 msgid "成员操作"
 msgstr "成员操作"
@@ -1308,6 +1309,10 @@ msgstr "所有设备都会移除，无法恢复。项目文件和 CLI 历史保�
 #: src/app/state/catalogStore.ts
 msgid "所选后端不可用"
 msgstr "所选后端不可用"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "手机"
+msgstr "手机"
 
 #: src/app/plugins/PluginSharesBlock.tsx
 msgid "打开"
@@ -1380,6 +1385,10 @@ msgstr "扩展管理"
 msgid "扫码配对"
 msgstr "扫码配对"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "技能与工具"
+msgstr "技能与工具"
+
 #: src/app/Sidebar.tsx
 msgid "折叠"
 msgstr "折叠"
@@ -1424,6 +1433,11 @@ msgstr "排序"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "排队中"
 msgstr "排队中"
+
+#. placeholder {0}: device.name
+#: src/app/team/MemberConfigDialog.tsx
+msgid "控制 {0}"
+msgstr "控制 {0}"
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "推理 {effort}"
@@ -2026,6 +2040,10 @@ msgstr "无法重命名收藏"
 msgid "无法重新打开终端"
 msgstr "无法重新打开终端"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "无需 @ 即可自主调用其他团队成员"
+msgstr "无需 @ 即可自主调用其他团队成员"
+
 #: src/app/plugins/PluginsPage.tsx
 #: src/plugins/LogRecords.tsx
 #: src/plugins/TasksView.tsx
@@ -2162,6 +2180,10 @@ msgstr "服务器范围"
 #: src/plugins/host.ts
 msgid "未保存的修改会丢失，撤销删除也不会恢复它们。"
 msgstr "未保存的修改会丢失，撤销删除也不会恢复它们。"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "未允许"
+msgstr "未允许"
 
 #: src/app/useServerLabel.tsx
 msgid "未允许本机操作"
@@ -2482,6 +2504,7 @@ msgctxt "plugin-version-label"
 msgid "版本"
 msgstr "版本"
 
+#: src/app/team/MemberConfigDialog.tsx
 #: src/app/useServerLabel.tsx
 msgid "版本不兼容"
 msgstr "版本不兼容"
@@ -2556,6 +2579,7 @@ msgstr "目录路径"
 msgid "直接添加为项目"
 msgstr "直接添加为项目"
 
+#: src/app/team/MemberConfigDialog.tsx
 #: src/app/useServerLabel.tsx
 msgid "离线"
 msgstr "离线"
@@ -2730,6 +2754,10 @@ msgstr "绑定代码项目时生效"
 msgid "绑定项目"
 msgstr "绑定项目"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "给其他会话发消息"
+msgstr "给其他会话发消息"
+
 #: src/app/Workbench.tsx
 msgid "统计"
 msgstr "统计"
@@ -2792,10 +2820,6 @@ msgstr "能力权限"
 msgid "自动"
 msgstr "自动"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "自动值守与提醒"
-msgstr "自动值守与提醒"
-
 #: src/app/sidebarDestinations.ts
 #: src/app/Workbench.tsx
 msgid "自动化"
@@ -2842,10 +2866,6 @@ msgstr "规则与画像"
 #: src/app/SessionInfo.tsx
 msgid "记忆"
 msgstr "记忆"
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "设备与外部工具"
-msgstr "设备与外部工具"
 
 #: src/app/plugins/PluginsPage.tsx
 #: src/app/SessionInfo.tsx
@@ -2914,6 +2934,10 @@ msgstr "请重新选择文件"
 msgid "读写代码目录"
 msgstr "读写代码目录"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "读写看板任务与全量会话列表"
+msgstr "读写看板任务与全量会话列表"
+
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "读取中…"
 msgstr "读取中…"
@@ -2948,8 +2972,12 @@ msgid "调用"
 msgstr "调用"
 
 #: src/app/team/MemberConfigDialog.tsx
-msgid "调用其他成员"
-msgstr "调用其他成员"
+msgid "调用其他 Agent"
+msgstr "调用其他 Agent"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "调用团队成员"
+msgstr "调用团队成员"
 
 #: src/plugins/TasksView.tsx
 msgid "警告"

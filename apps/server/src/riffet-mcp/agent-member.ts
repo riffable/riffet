@@ -43,10 +43,9 @@ export const AGENT_MEMBER_TOOL: ToolDefinition = {
     permissionMode: { type: 'string', description: 'Permission mode id (empty string clears on update).' },
     capabilities: object({
       workspace: { type: 'boolean', description: 'Read/run commands in the bound workspace.' },
-      taskBoard: { type: 'boolean', description: 'Read/create tasks and inspect sessions.' },
-      delegations: { type: 'boolean', description: 'Manage timed or event-driven delegations.' },
-      memberCalls: { type: 'boolean', description: 'Autonomously call other team members/Agents.' },
-      externalTools: { type: 'boolean', description: 'Use Riffet browser, paired devices, and member-scoped MCP/skills.' },
+      taskBoard: { type: 'boolean', description: 'Read/create tasks and inspect the full session directory.' },
+      delegations: { type: 'boolean', description: 'Manage timed or event-driven background delegations.' },
+      memberCalls: { type: 'boolean', description: 'Autonomously call other team members.' },
     }),
     consolidation: { type: 'boolean', description: 'Whether periodic memory consolidation is enabled (default true on create).' },
     dailyRuns: { type: 'integer', minimum: 1, maximum: TEAM_BUDGET.maxDailyRuns, description: `Daily background run budget (1-${TEAM_BUDGET.maxDailyRuns}, default ${TEAM_BUDGET.defaultDailyRuns}).` },
@@ -84,6 +83,7 @@ function formatMember(member: AgentMember) {
     projectId: member.projectId,
     ...(member.target ? { target: member.target } : {}),
     capabilities: member.capabilities,
+    ...(member.toolGroups?.length ? { toolGroups: member.toolGroups } : {}),
     memory: member.memory,
     budget: member.budget,
     ...(member.avatar ? { avatar: member.avatar } : {}),
@@ -207,7 +207,7 @@ export async function callAgentMemberTool(
       scope: scopeKind === 'project' ? { kind: 'project', projectIds: projectIds! } : { kind: scopeKind },
       ...(sessionMode ? { sessionMode } : {}),
       ...(target ? { target } : {}),
-      // Never allow MCP creation to grant workbenchAdmin (even for scope="global").
+      // Never allow MCP creation to grant workbenchAdmin or toolGroups (owner-only in Member Settings).
       capabilities: { ...capabilities, workbenchAdmin: false },
       ...(consolidation !== undefined ? { memory: { consolidation } } : {}),
       ...(dailyRuns !== undefined ? { budget: { dailyRuns } } : {}),

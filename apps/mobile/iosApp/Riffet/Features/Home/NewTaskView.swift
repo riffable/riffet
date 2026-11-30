@@ -35,6 +35,8 @@ struct NewTaskView: View {
     @State private var discardPending = false
     @State private var toolDevices = ToolDevices()
     @State private var remembered: [String]?
+    /// Per-member tool-group override; kept separate from the regular conversation preference.
+    @State private var memberToolPick: (key: String, groups: [String])?
     /// MCP servers and Skills switched off for this task only; a new one starts with everything on.
     @State private var extensionsOff: [String] = []
     /// A warm CLI held for this page's choice while it is open; a send hands it to the new conversation.
@@ -113,11 +115,54 @@ struct NewTaskView: View {
                            mode: choice.mode, approval: choice.approval, agentId: nil, claimId: nil)
     }
     private var toolsKey: String { "riffet.ios.\(workbench.baseURL.absoluteString).tool-groups" }
-    /// The last pick on this device; only the phones online now are shown and sent.
+    /// The member whose configured tool groups this composer inherits: an explicit team member, or the
+    /// server's default assistant member on the 个人助理 page.
+    private var effectiveMember: AgentMember? {
+        member ?? (assistant != nil ? workbench.teamMembers?.first(where: \.isDefault) : nil)
+    }
+    private var isMemberComposer: Bool { effectiveMember != nil || assistant != nil }
+    private var memberToolsKey: String {
+        if let m = effectiveMember {
+            return "\(m.id)\u{0000}\((m.toolGroups ?? []).joined(separator: ","))"
+        }
+        return assistant != nil ? "assistant" : ""
+    }
+    private var memberToolsEdited: Bool { isMemberComposer && memberToolPick?.key == memberToolsKey }
+    /// The last pick on this device; only the phones/plugins available now are shown and sent.
     private var rememberedTools: [String] { remembered ?? ToolGroups.shared.decode(raw: UserDefaults.standard.string(forKey: toolsKey)) }
-    private var pickedTools: [String] { ToolsPick.offeredPicks(devices: toolDevices.devices, value: rememberedTools, plugins: toolDevices.plugins) }
+    private var rawTools: [String] {
+        if isMemberComposer {
+            if let pick = memberToolPick, pick.key == memberToolsKey { return pick.groups }
+            return ToolGroups.shared.picks(groups: effectiveMember?.toolGroups)
+        }
+        return rememberedTools
+    }
+    private var offersTools: Bool { backend != .chat && catalog?.capabilities.supportsRiffetTools == true }
+    private var localToolsSupported: Bool { activeServerID.isEmpty && offersTools }
+    private var callsOffered: Bool { offersTools }
+    private var allowServers: Bool { localToolsSupported }
+    private var pickedTools: [String] {
+        ToolsPick.offeredPicks(
+            devices: localToolsSupported ? toolDevices.devices : nil,
+            value: rawTools,
+            plugins: localToolsSupported ? toolDevices.plugins : nil,
+            servers: allowServers ? workbench.list.servers : [],
+            linkedStatus: workbench.list.linkedStatus,
+            agents: callsOffered,
+            allowServers: allowServers,
+            keepSelectedUnavailable: isMemberComposer
+        )
+    }
     private var phonesShown: Bool {
-        activeServerID.isEmpty && catalog?.capabilities.supportsRiffetTools == true && ToolsPick.offered(devices: toolDevices.devices, value: [], plugins: toolDevices.plugins)
+        offersTools && ToolsPick.offered(
+            devices: localToolsSupported ? toolDevices.devices : nil,
+            value: isMemberComposer ? pickedTools : [],
+            plugins: localToolsSupported ? toolDevices.plugins : nil,
+            servers: allowServers ? workbench.list.servers : [],
+            linkedStatus: workbench.list.linkedStatus,
+            agents: callsOffered,
+            allowServers: allowServers
+        )
     }
     private var extensions: ExtensionsPick? {
         ExtensionsPick.make(workbench: workbench, allowed: project != nil, capabilities: catalog?.capabilities, backendId: backend,
@@ -126,7 +171,12 @@ struct NewTaskView: View {
     }
     private var extensionsKey: String { "\(activeServerID)|\(backend.name)|\(draft.profileID ?? "")|\(project?.id ?? "")" }
     private func pickTools(_ groups: [String]) {
-        remembered = ToolGroups.shared.picks(groups: groups)
+        let cleaned = ToolGroups.shared.picks(groups: groups)
+        if isMemberComposer {
+            memberToolPick = (key: memberToolsKey, groups: cleaned)
+            return
+        }
+        remembered = cleaned
         UserDefaults.standard.set(ToolGroups.shared.encode(groups: groups), forKey: toolsKey)
     }
     private var contextKey: String { "\(activeServerID)|\(backend.name)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
@@ -164,7 +214,7 @@ struct NewTaskView: View {
             if assistant != nil, let id, draft.projectID != id { draft.projectID = id }
         }
         .onChange(of: extensionsKey) { _, _ in extensionsOff = [] }
-        .readsToolDevices(toolDevices, workbench: workbench, enabled: catalog?.capabilities.supportsRiffetTools == true)
+        .readsToolDevices(toolDevices, workbench: workbench, enabled: localToolsSupported)
     }
 
     private var presentedBody: some View {
@@ -208,7 +258,13 @@ struct NewTaskView: View {
                               serverID: activeServerID, sourceLabel: modelSourceLabel,
                               more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, backend: backend,
                                   loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },
-                                  toolDevices: toolDevices.devices, toolPlugins: toolDevices.plugins, toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
+                                  toolDevices: localToolsSupported ? toolDevices.devices : nil,
+                                  toolPlugins: localToolsSupported ? toolDevices.plugins : nil,
+                                  toolServers: allowServers ? workbench.list.servers : [],
+                                  toolLinkedStatus: workbench.list.linkedStatus,
+                                  toolAgents: callsOffered,
+                                  allowToolServers: allowServers,
+                                  toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
                               close: { modelPanel = false })
         }
         .sheet(isPresented: $files) { DocumentAttachmentPicker { picked($0); files = false } }
@@ -626,10 +682,19 @@ struct NewTaskView: View {
             } else {
                 guard let project, draft.canSend, let catalog, catalog.available else { return }
                 let choice = NativeConfigurationSummary.choice(catalog: catalog, draft: draft, settings: settings)
+                // For a member / assistant composer, omit `toolGroups` unless the user edited them here so
+                // the server authoritatively applies the member's configured defaults.
+                let submitToolGroups: [String]? = if !phonesShown {
+                    nil
+                } else if isMemberComposer {
+                    memberToolsEdited ? pickedTools : nil
+                } else {
+                    pickedTools
+                }
                 request = try workbench.store.prepareMemberCreation(agentMemberId: member?.id, projectId: project.id, prompt: draft.text, attachments: draft.attachments,
                     backendId: backend, backendProfileId: draft.profileID, model: draft.model,
                     mode: choice.mode, approval: choice.approval, context: draft.references, agentId: nil,
-                    toolGroups: phonesShown ? pickedTools : nil,
+                    toolGroups: submitToolGroups,
                     extensionsOff: extensions != nil && !extensionsOff.isEmpty ? extensionsOff : nil)
                 draft.pendingCreationID = request.id
             }
@@ -643,6 +708,12 @@ struct NewTaskView: View {
             draft.save()
             try workbench.store.acknowledgePreparedCreation(id: request.id)
             draft.pendingCreationID = nil
+            // Clear one-shot `server:*` grants kept in memory so the next regular conversation starts clean.
+            if !isMemberComposer, let current = remembered {
+                let prefix = ToolGroups.shared.SERVER_PREFIX
+                let trimmed = current.filter { !$0.hasPrefix(prefix) }
+                if trimmed.count != current.count { remembered = trimmed }
+            }
             writing = false
             // Every device opens the assistant's composer on what this one started with.
             if let member, let api = workbench.api {

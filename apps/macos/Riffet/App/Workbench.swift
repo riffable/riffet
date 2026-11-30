@@ -103,6 +103,10 @@ final class Workbench {
     /// these should not follow it.
     private(set) var settings: AppSettings?
     private(set) var projectList: [Project] = []
+    private(set) var servers: [ServerInfo] = []
+    private(set) var linkedStatus: [String: LinkedServerStatus] = [:]
+    private(set) var objectServers: [String: String] = [:]
+    private(set) var teamMembers: [AgentMember]?
     // Everything below that belongs to the open conversation is written together by
     // `apply(_ state:)`, from the store's one atomic `openSession` snapshot: a switch never pairs
     // the new title with the previous conversation's interaction card, queue or status.
@@ -335,6 +339,10 @@ final class Workbench {
             self.list = list
             if list.settings != self.settings { self.settings = list.settings }
             if list.projects != self.projectList { self.projectList = list.projects }
+            if list.servers != self.servers { self.servers = list.servers }
+            if list.linkedStatus != self.linkedStatus { self.linkedStatus = list.linkedStatus }
+            if list.objectServers != self.objectServers { self.objectServers = list.objectServers }
+            if list.teamMembers != self.teamMembers { self.teamMembers = list.teamMembers }
             guard self.role == .main else { return }
             // A server that was late or offline at launch has not told the Agents or its features yet: ask once it answers.
             if self.connected, list.loaded, list.error == nil, !self.backendsLoaded || !self.serverFeaturesLoaded, !self.backendsReading {
@@ -1697,6 +1705,18 @@ final class Workbench {
             configurationError = String(localized: "模式设置失败：\(error.riffetMessage)")
         }
     }
+
+    /// True when the conversation lives on a linked remote server rather than this entry server.
+    func isRemoteSession(_ session: Session) -> Bool { objectServers[session.id] != nil }
+
+    /// True when the project belongs to a linked remote server rather than this entry server.
+    func isRemoteProject(_ project: Project?) -> Bool {
+        guard let project, !project.isSystemProject else { return false }
+        return objectServers[project.id] != nil
+    }
+
+    /// The default standing team member (个人助理), when the server reports team members.
+    var defaultTeamMember: AgentMember? { teamMembers?.first { $0.isDefault } }
 }
 
 extension Project {

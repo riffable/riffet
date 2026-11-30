@@ -188,18 +188,37 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const defaultApproval = capabilities?.permissions.find((option) => option.id === defaults?.approval)?.id ?? capabilities?.permissions[0]?.id ?? '';
   const [approval, setApproval] = useState(defaultApproval);
   const approvalBaseline = useRef(defaultApproval);
-  // Starts from the last pick on this browser; the server drops a phone that has since gone.
-  const [toolGroups, setToolGroups] = useState<ToolGroupId[]>(lastToolGroups);
-  const changeToolGroups = useCallback((next: ToolGroupId[]) => { setToolGroups(next); rememberToolGroups(next); }, []);
+  // Regular conversations start from the last pick on this browser; a team member starts from its own
+  // configured defaults (`member.toolGroups`) so linked servers, devices and plugins carry into every run.
+  const [regularToolGroups, setRegularToolGroups] = useState<ToolGroupId[]>(lastToolGroups);
+  const memberToolGroupsKey = member ? `${member.id}\u0000${JSON.stringify(member.toolGroups ?? [])}` : '';
+  const [memberToolGroupsPick, setMemberToolGroupsPick] = useState<{ key: string; groups: ToolGroupId[] }>({ key: '', groups: NO_TOOL_GROUPS });
+  const memberToolGroupsEdited = Boolean(member && memberToolGroupsPick.key === memberToolGroupsKey);
+  const toolGroups = member
+    ? (memberToolGroupsEdited ? memberToolGroupsPick.groups : (member.toolGroups ?? NO_TOOL_GROUPS))
+    : regularToolGroups;
+  const changeToolGroups = useCallback((next: ToolGroupId[]) => {
+    if (member) {
+      setMemberToolGroupsPick({ key: memberToolGroupsKey, groups: next });
+      return;
+    }
+    setRegularToolGroups(next);
+    rememberToolGroups(next);
+  }, [member, memberToolGroupsKey]);
   const activeServerId = serverId ?? (project && !project.system ? (serverOfObject(project.id) ?? '') : '');
   const activeServer = serverOptions?.find((item) => item.id === activeServerId) ?? serverOptions?.[0];
-  const { phones } = useControllablePhones(NO_TOOL_GROUPS);
-  const pluginTools = usePluginToolGroups(NO_TOOL_GROUPS);
+  const { phones } = useControllablePhones(member ? toolGroups : NO_TOOL_GROUPS);
+  const pluginTools = usePluginToolGroups(member ? toolGroups : NO_TOOL_GROUPS);
   const linkedServerTools = useLinkableServers(toolGroups, !quickChat && !activeServerId);
-  // A remembered phone that is offline now (or a plugin that is off) is left out of this conversation and kept for the next.
+  // A remembered phone that is offline now (or a plugin that is off) is left out of an ordinary conversation
+  // and kept for the next; a member keeps its explicit linked-server grants even while a peer is momentarily offline.
   // The new conversation's Agent may call other Agents (docs/AGENT-CALLS.md).
   const callsOffered = !quickChat && offersRiffetTools(capabilities);
-  const pickedToolGroups = toolGroups.filter((id) => phones.some((device) => phoneGroup(device.id) === id) || pluginTools.available.includes(id) || linkedServerTools.available.includes(id) || (callsOffered && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP)));
+  const pickedToolGroups = toolGroups.filter((id) => phones.some((device) => phoneGroup(device.id) === id)
+    || pluginTools.available.includes(id)
+    || linkedServerTools.available.includes(id)
+    || (Boolean(member) && linkedServerTools.servers.some((server) => `server:${server.id}` === id))
+    || (callsOffered && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP)));
   const toolsOffered = callsOffered || (!quickChat && offersRiffetTools(capabilities) && (phones.length > 0 || pluginTools.available.length > 0 || linkedServerTools.offered));
   const teamMembers = useLists((state) => state.teamMembers);
   const agentMentions = useMemo<AgentMentionSource | undefined>(
@@ -751,7 +770,14 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
           const effectiveModel = quickChat
             ? parseSelection(submitSelection).model
             : submitSelection;
-          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(toolsOffered ? { toolGroups: pickedToolGroups } : {}), ...(extensionPick && extensionsOff.length ? { extensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) });
+          const sendToolGroups = toolsOffered && (!member || memberToolGroupsEdited);
+          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(sendToolGroups ? { toolGroups: pickedToolGroups } : {}), ...(extensionPick && extensionsOff.length ? { extensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) })
+            .then((ok) => {
+              if (ok && !member) {
+                setRegularToolGroups((current) => current.some((id) => id.startsWith('server:')) ? current.filter((id) => !id.startsWith('server:')) : current);
+              }
+              return ok;
+            });
         }}
         onError={onError}
       />

@@ -456,12 +456,24 @@ fun SessionScreen(
         sessionProviderGroups(current.backendProfileId, catalog, detail?.profiles.orEmpty(), detail?.continuations.orEmpty())
     }
     val capabilities = detail?.capabilities
-    // The phones the agent may control: offered only where the backend takes tools, and where there is
-    // a phone to pick or one already picked to switch off.
+    val serverState by remember(store, current.id) {
+        store.list.map { list ->
+            Triple(list.objectServers[current.id] != null, list.servers, list.linkedStatus)
+        }.distinctUntilChanged()
+    }.collectAsState(initial = Triple(store.list.value.objectServers[current.id] != null, store.list.value.servers, store.list.value.linkedStatus))
+    val (remoteSession, allServers, linkedStatus) = serverState
+    // Tools the agent may use: phones, plugins and linked servers belong to local conversations only
+    // (`docs/SERVER-LINKS.md §3`, preventing remote chaining); a called conversation cannot call further.
     val toolsSupported = !quickChat && current.archivedAt == null && capabilities?.supportsRiffetTools == true
-    val toolDevices = rememberToolDevices(api, enabled = toolsSupported)
+    val localToolsSupported = toolsSupported && !remoteSession
+    val callsOffered = toolsSupported && current.origin?.kind != "call"
+    val allowServers = localToolsSupported
+    val toolDevices = rememberToolDevices(api, enabled = localToolsSupported)
     val toolGroups = riffet.shared.ToolGroups.picks(intended.toolGroups)
-    val pluginTools = rememberPluginToolGroups(api, enabled = toolsSupported, value = toolGroups)
+    val pluginTools = rememberPluginToolGroups(api, enabled = localToolsSupported, value = toolGroups)
+    val activeDevices = if (localToolsSupported) toolDevices else null
+    val activePlugins = if (localToolsSupported) pluginTools else null
+    val activeServers = if (allowServers) allServers else emptyList()
     val extensionsOff = riffet.shared.ExtensionsOff.clean(intended.extensionsOff)
     val extensions = extensionsPick(
         api, allowed = !quickChat && current.archivedAt == null, capabilities = capabilities, backendId = current.backendId,
@@ -469,7 +481,15 @@ fun SessionScreen(
         onChange = { controller?.setExtensionsOff(it) },
     )
     val extensionsListed = rememberExtensionsListed(extensions)
-    val toolsShown = (toolsSupported && toolsOffered(toolDevices, toolGroups, pluginTools)) || (extensions != null && extensionsListed != false)
+    val toolsShown = (toolsSupported && toolsOffered(
+        devices = activeDevices,
+        value = toolGroups,
+        plugins = activePlugins,
+        servers = activeServers,
+        linkedStatus = linkedStatus,
+        agents = callsOffered,
+        allowServers = allowServers,
+    )) || (extensions != null && extensionsListed != false)
     val currentModelLabel = detailModelLabel(detail, intended)
     // The composer's chip and the 发送设置 row repeat Fast / Max / the thinking level: their controls
     // are two sheets deep, so the state has to be readable without opening them.
@@ -1086,8 +1106,12 @@ fun SessionScreen(
                 SessionSheet.Tools -> if (controller != null) {
                     ToolsPickerPage(
                         value = toolGroups,
-                        devices = toolDevices,
-                        plugins = pluginTools,
+                        devices = activeDevices,
+                        plugins = activePlugins,
+                        servers = activeServers,
+                        linkedStatus = linkedStatus,
+                        agents = callsOffered,
+                        allowServers = allowServers,
                         onChange = { controller.setToolGroups(it) },
                         extensions = extensions,
                         footnote = stringResource(Res.string.pickers_tools_next_launch),
