@@ -1,31 +1,38 @@
 import { execFile } from 'node:child_process';
-import { lstat, open, readlink, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
+import { constants } from 'node:fs';
+import { access, lstat, open, readlink, realpath } from 'node:fs/promises';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { PLUGIN_SANDBOX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
 
 // Operating-system isolation for the process an installed package runs in (docs/PLUGIN_ARCHITECTURE.md "执行位置").
-// On macOS the process is started under a Seatbelt profile (`sandbox-exec`) that starts from
-// `(deny default)`: it may execute the interpreter and nothing else, read its shim, its package and its own
-// state directory, write only the latter, signal only itself, and open IP connections only when the
-// package was granted `network`. The Node permission model stays on as a second layer.
-// Nothing user-controlled is ever written into the profile text: every path is a `-D` parameter.
+// Seatbelt uses an outbound rule for the host proxy. Bubblewrap creates a private network namespace
+// and mounts only the proxy's Unix socket. The Node permission model stays on as a second layer.
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 export const UNSAFE_ENV = 'RIFFET_UNSAFE_PLUGIN_PROCESS';
+export const LINUX_EGRESS_SOCKET = '/run/riffet-egress.sock';
+export const SYSTEMD_SCOPE_STARTED = 'riffet: systemd scope started';
 
-export interface SandboxPolicy {
-  /** Real path of the interpreter, the one thing the process may execute. */
-  node: string;
-  /** Dynamic libraries the interpreter loads from outside the system (Homebrew builds link several). */
-  libraries?: readonly string[];
+interface SandboxPolicy {
   /** Real paths the process may read: the shim, the package, its state directory. */
   read: readonly string[];
   /** Real paths the process may write below: its state directory. */
   write: readonly string[];
-  /** Outbound IP connections (the `network` grant). Unix sockets stay closed except the resolver's. */
-  network: boolean;
-  /** Loopback ports that stay closed even with `network`: the server's own, which a token-free server would answer to anyone. */
-  withhold?: readonly number[];
+  cwd: string;
+  /** Set only for a plugin with the network grant. */
+  egress?: { port: number } | { socketPath: string };
+}
+
+type Sandbox =
+  | { platform: 'darwin'; node: string; libraries: readonly string[] }
+  | { platform: 'linux'; node: string; bwrap: string; systemdRun?: { file: string; env: NodeJS.ProcessEnv } };
+
+export interface SandboxCommand {
+  file: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  fallback?: SandboxCommand;
 }
 
 /** Static facts about the machine, read-only: what Node asks of the kernel to start and to answer `os.*`. */
@@ -33,8 +40,6 @@ const SYSCTLS = [
   'hw.ncpu', 'hw.logicalcpu', 'hw.physicalcpu', 'hw.memsize', 'hw.pagesize_compat', 'hw.machine', 'hw.cputype', 'hw.cpusubtype', 'hw.cpufamily',
   'kern.ostype', 'kern.osrelease', 'kern.osversion', 'kern.osproductversion', 'kern.version', 'kern.hostname', 'kern.boottime',
 ];
-const RESOLVER_SOCKET = '/private/var/run/mDNSResponder';
-
 const quote = (value: string): string => JSON.stringify(value);
 
 /**
@@ -51,9 +56,10 @@ export function ancestors(paths: readonly string[]): string[] {
   return [...found].sort();
 }
 
-/** The Seatbelt profile for a policy: constant text apart from how many paths each rule lists. */
-export function sandboxProfile(policy: Pick<SandboxPolicy, 'read' | 'write' | 'network' | 'withhold'> & { libraries?: readonly string[] }): string {
+/** Only the number of path parameters and the validated proxy port vary in the profile text. */
+export function sandboxProfile(policy: Pick<SandboxPolicy, 'read' | 'write'> & { libraries?: readonly string[]; port?: number }): string {
   const above = ancestors([...policy.read, ...policy.write, ...(policy.libraries ?? [])]).length;
+  const port = policy.port;
   return [
     '(version 1)',
     '(deny default)',
@@ -69,29 +75,69 @@ export function sandboxProfile(policy: Pick<SandboxPolicy, 'read' | 'write' | 'n
     '; Signals: itself.',
     '(allow signal (target self))',
     `(allow sysctl-read (sysctl-name ${SYSCTLS.map(quote).join(' ')}))`,
-    ...(policy.network ? [
-      '; Network: outbound IP, and the name resolver. No listening, no other unix sockets.',
-      `(allow network-outbound (remote ip "*:*") (remote unix-socket (path-literal ${quote(RESOLVER_SOCKET)})))`,
-      `(allow file-read-metadata (literal "/var") (literal ${quote(RESOLVER_SOCKET)}))`,
-      // Later rules win: these ports are closed again on every host. `localhost` would not match an IPv4-mapped
-      // IPv6 address (`::ffff:127.0.0.1`), which reaches a 127.0.0.1 listener all the same.
-      ...[...new Set(policy.withhold ?? [])].filter(port => Number.isInteger(port) && port > 0 && port < 65536).map(port => `(deny network-outbound (remote ip "*:${port}"))`),
+    ...(port !== undefined && Number.isInteger(port) && port > 0 && port < 65536 ? [
+      `(allow network-outbound (remote tcp4 "localhost:${port}"))`,
     ] : []),
     '',
   ].join('\n');
 }
 
-/** What goes between `sandbox-exec` and the interpreter's own flags: `-D` parameters, `-p <profile>`, then the interpreter. */
-export function sandboxArguments(policy: SandboxPolicy): string[] {
-  const libraries = [...(policy.libraries ?? [])];
+function seatbeltArguments(policy: SandboxPolicy, sandbox: Extract<Sandbox, { platform: 'darwin' }>): string[] {
+  const { node, libraries } = sandbox;
   const values: Array<[string, string]> = [
-    ['NODE', policy.node],
+    ['NODE', node],
     ...policy.read.map((path, index): [string, string] => [`READ${index}`, path]),
     ...policy.write.map((path, index): [string, string] => [`WRITE${index}`, path]),
     ...libraries.map((path, index): [string, string] => [`LIB${index}`, path]),
     ...ancestors([...policy.read, ...policy.write, ...libraries]).map((path, index): [string, string] => [`ABOVE${index}`, path]),
   ];
-  return [...values.flatMap(([name, value]) => ['-D', `${name}=${value}`]), '-p', sandboxProfile({ ...policy, libraries }), policy.node];
+  const port = policy.egress && 'port' in policy.egress ? policy.egress.port : undefined;
+  return [...values.flatMap(([name, value]) => ['-D', `${name}=${value}`]), '-p', sandboxProfile({ ...policy, libraries, port }), node];
+}
+
+// The Linux dynamic loader, libraries and public CA bundles. Bubblewrap resolves host symlinks
+// when binding them, so this also covers distributions with /lib symlinked to /usr/lib.
+const LINUX_SYSTEM_PATHS = [
+  '/lib', '/lib64', '/usr/lib', '/usr/lib64', '/etc/ld.so.cache',
+  '/etc/ssl/cert.pem', '/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt',
+];
+const SYSTEMD_ENV = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const;
+
+export function sandboxCommand(sandbox: Sandbox, policy: SandboxPolicy, childEnv: Readonly<Record<string, string>> = { OPENSSL_CONF: '/dev/null' }): SandboxCommand {
+  if (sandbox.platform === 'darwin') return { file: SANDBOX_EXEC, args: seatbeltArguments(policy, sandbox), env: {} };
+
+  const readOnly = new Set([sandbox.node, ...policy.read]);
+  for (const writable of policy.write) readOnly.delete(writable);
+  const socket = policy.egress && 'socketPath' in policy.egress ? policy.egress.socketPath : undefined;
+  const args = [
+    '--unshare-user', '--disable-userns', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-net',
+    '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+    '--dev', '/dev', '--remount-ro', '/dev', '--proc', '/proc', '--remount-ro', '/proc',
+    ...LINUX_SYSTEM_PATHS.flatMap(path => ['--ro-bind-try', path, path]),
+    ...[...readOnly].flatMap(path => ['--ro-bind', path, path]),
+    ...policy.write.flatMap(path => ['--bind', path, path]),
+    ...(socket ? ['--ro-bind', socket, LINUX_EGRESS_SOCKET] : []),
+    '--remount-ro', '/', '--chdir', policy.cwd,
+    // systemd-run needs the user bus and can add its own variables (e.g. INVOCATION_ID).
+    '--clearenv', ...Object.entries(childEnv).flatMap(([key, value]) => ['--setenv', key, value]),
+    '--', sandbox.node,
+  ];
+  const bare = { file: sandbox.bwrap, args, env: {} };
+  if (!sandbox.systemdRun) return bare;
+
+  // systemd-run only execs this command after the scope starts. Mark that boundary before
+  // running bwrap, then replace the shell in place. Plugin paths and arguments are passed verbatim.
+  return {
+    file: sandbox.systemdRun.file,
+    env: sandbox.systemdRun.env,
+    fallback: bare,
+    args: [
+      '--user', '--scope', '--quiet', '--expand-environment=no',
+      `--property=MemoryMax=${PLUGIN_SANDBOX_BUDGET.linuxMemoryMaxBytes}`,
+      `--property=CPUQuota=${PLUGIN_SANDBOX_BUDGET.linuxCpuQuotaPercent}%`,
+      '--', '/bin/sh', '-c', `printf '%s\\n' '${SYSTEMD_SCOPE_STARTED}' || exit; exec "$@"`, 'sh', bare.file, ...bare.args,
+    ],
+  };
 }
 
 // ── The interpreter's own libraries ──────────────────────────────────────────
@@ -201,29 +247,71 @@ export async function interpreterLibraries(node: string): Promise<string[]> {
 // ── Whether the machine can isolate ──────────────────────────────────────────
 
 export type Isolation =
-  | { kind: 'os'; node: string; libraries: readonly string[] }
+  | ({ kind: 'os' } & Sandbox)
   | { kind: 'none'; warning: string };
 
-let support: Promise<{ ok: true; node: string; libraries: readonly string[] } | { ok: false; reason: string }> | undefined;
+type SandboxSupport = ({ ok: true } & Sandbox) | { ok: false; reason: string };
+let support: Promise<SandboxSupport> | undefined;
 
-async function probe(): Promise<NonNullable<Awaited<typeof support>>> {
-  if (process.platform !== 'darwin') return { ok: false, reason: `no operating-system isolation is implemented for ${process.platform}` };
-  let node: string;
-  let libraries: string[];
-  try { node = await realpath(process.execPath); libraries = await interpreterLibraries(node); }
-  catch (error) { return { ok: false, reason: `the Node binary could not be inspected (${error instanceof Error ? error.message : String(error)})` }; }
-  // Actually apply the profile once: a missing binary, a profile this macOS rejects, or a server already inside a sandbox all show up here.
-  const args = [...sandboxArguments({ node, libraries, read: [], write: [], network: false }), '-e', 'process.exit(0)'];
+async function findExecutable(name: string): Promise<string | undefined> {
+  const paths = new Set(['/usr/bin', '/bin', ...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute)]);
+  for (const directory of paths) {
+    const file = join(directory, name);
+    if (await access(file, constants.X_OK).then(() => true, () => false)) return file;
+  }
+}
+
+// Actually run Node inside the sandbox. A missing wrapper, unavailable user namespaces and
+// rejected profiles show up before the server tries to run plugin code.
+function probeCommand({ file, args, env }: SandboxCommand): Promise<string | undefined> {
   return new Promise(done => {
-    execFile(SANDBOX_EXEC, args, { timeout: 10_000, env: { OPENSSL_CONF: '/dev/null' }, windowsHide: true }, (error, _stdout, stderr) => {
-      if (!error) return done({ ok: true, node, libraries });
+    execFile(file, [...args, '-e', 'process.exit(0)'], {
+      timeout: PLUGIN_SANDBOX_BUDGET.probeTimeoutMs,
+      killSignal: 'SIGKILL',
+      env: { OPENSSL_CONF: '/dev/null', ...env },
+      windowsHide: true,
+    }, (error, _stdout, stderr) => {
+      if (!error) return done(undefined);
       const detail = (stderr.trim().split('\n')[0] ?? '').slice(0, 200) || error.message;
-      done({ ok: false, reason: (error as NodeJS.ErrnoException).code === 'ENOENT' ? `${SANDBOX_EXEC} is not available` : `${SANDBOX_EXEC} could not run Node (${detail})` });
+      done((error as NodeJS.ErrnoException).code === 'ENOENT' ? `${file} is not available` : `${file} could not run Node (${detail})`);
     });
   });
 }
 
-/** Runs once per server: the answer cannot change while it runs. */
+async function probe(): Promise<SandboxSupport> {
+  const platform = process.platform;
+  if (platform !== 'darwin' && platform !== 'linux') {
+    return { ok: false, reason: `no operating-system isolation is implemented for ${platform}` };
+  }
+  let sandbox: Sandbox;
+  try {
+    const node = await realpath(process.execPath);
+    if (platform === 'darwin') {
+      sandbox = { platform, node, libraries: await interpreterLibraries(node) };
+    } else {
+      const bwrap = await findExecutable('bwrap');
+      if (!bwrap) return { ok: false, reason: 'bubblewrap (bwrap) is not available' };
+      sandbox = { platform, node, bwrap };
+    }
+  } catch (error) {
+    return { ok: false, reason: `the Node binary could not be inspected (${error instanceof Error ? error.message : String(error)})` };
+  }
+
+  const policy = { read: [], write: [], cwd: '/' };
+  const failure = await probeCommand(sandboxCommand(sandbox, policy));
+  if (failure) return { ok: false, reason: failure };
+  if (sandbox.platform === 'linux') {
+    const file = await findExecutable('systemd-run');
+    if (file) {
+      const env = Object.fromEntries(SYSTEMD_ENV.map(name => [name, process.env[name]]));
+      const scoped = { ...sandbox, systemdRun: { file, env } };
+      if (!(await probeCommand(sandboxCommand(scoped, policy)))) sandbox = scoped;
+    }
+  }
+  return { ok: true, ...sandbox };
+}
+
+/** Probe once per server. A later scope startup failure can fall back to the verified bwrap command. */
 export function sandboxSupport(): ReturnType<typeof probe> { return (support ??= probe()); }
 
 /**
@@ -233,7 +321,10 @@ export function sandboxSupport(): ReturnType<typeof probe> { return (support ??=
  */
 export async function requireIsolation(env: NodeJS.ProcessEnv = process.env, available: ReturnType<typeof sandboxSupport> = sandboxSupport()): Promise<Isolation> {
   const result = await available;
-  if (result.ok) return { kind: 'os', node: result.node, libraries: result.libraries };
+  if (result.ok) {
+    const { ok: _ok, ...sandbox } = result;
+    return { kind: 'os', ...sandbox };
+  }
   if (env[UNSAFE_ENV] === '1') return { kind: 'none', warning: `Running without operating-system isolation (${result.reason}); ${UNSAFE_ENV}=1 allows it. The package can use the network and signal other processes.` };
   throw new AppError('PLUGIN_ISOLATION_UNAVAILABLE', `Installed packages need operating-system isolation, and ${result.reason}. Set ${UNSAFE_ENV}=1 to run them with only Node's permission model, which does not restrict the network or signals.`, 409);
 }

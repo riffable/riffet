@@ -1,9 +1,14 @@
+import type { LookupAddress } from 'node:dns';
+import { lookup } from 'node:dns/promises';
+import { addAbortListener } from 'node:events';
+import { BlockList, isIP } from 'node:net';
+import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
 import type { PluginManifest, SourceOverrides } from '@riffet/plugin-api';
 import { hostMatchesDeclared } from '../plugins/declarations.js';
 
 // Where an installed package's model traffic may go. A source that declares `contributes.modelSources[].hosts`
 // reaches those hosts and the addresses the user typed: the profile's own endpoint for the call, and the package's
-// `text` settings (a package cannot write its settings). Literal host names only; nothing is resolved.
+// `text` settings (a package cannot write its settings). The egress proxy also checks the resolved addresses.
 
 const DEFAULT_PORT: Record<string, number> = { 'http:': 80, 'https:': 443 };
 
@@ -29,16 +34,67 @@ export const isLoopbackOrUnspecified = (hostname: string): boolean => {
   return bare === 'localhost' || bare.endsWith('.localhost') || bare === '::1' || bare === '::' || bare === '0.0.0.0' || bare.startsWith('127.');
 };
 
-export const isLinkLocal = (hostname: string): boolean => {
-  const bare = dotted(hostname);
-  return bare.startsWith('169.254.') || /^fe[89ab][0-9a-f]?:/.test(bare);
-};
+const nonPublic = new BlockList();
+// Special-purpose IPv4 ranges, including scoped, shared, test, multicast and reserved space.
+for (const [address, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], // privacy: allow standard special-purpose ranges blocked by egress
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], // privacy: allow standard special-purpose ranges blocked by egress
+  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) nonPublic.addSubnet(address, prefix, 'ipv4');
+// Only global unicast IPv6. Exclude special allocations within it, including 6to4.
+const ipv6Unicast = new BlockList();
+ipv6Unicast.addSubnet('2000::', 3, 'ipv6');
+for (const [address, prefix] of [
+  ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20],
+] as const) nonPublic.addSubnet(address, prefix, 'ipv6');
+const mappedIpv4 = new BlockList();
+mappedIpv4.addSubnet('::ffff:0:0', 96, 'ipv6');
+
+function publiclyRoutable(address: string): boolean {
+  switch (isIP(address)) {
+    case 4: return !nonPublic.check(address, 'ipv4');
+    case 6: return (mappedIpv4.check(address, 'ipv6') || ipv6Unicast.check(address, 'ipv6')) && !nonPublic.check(address, 'ipv6');
+    default: return false;
+  }
+}
 
 export class AddressRefused extends Error {}
+export class AddressLookupBusy extends Error {}
+
+let runningLookups = 0;
+const queuedLookups = new Set<() => Promise<void>>();
+
+async function lookupHost(name: string, signal: AbortSignal): Promise<LookupAddress[]> {
+  signal.throwIfAborted();
+  if (queuedLookups.size >= budget.dnsQueue) throw new AddressLookupBusy('Too many plugin DNS requests');
+  return new Promise((resolve, reject) => {
+    const abort = addAbortListener(signal, () => {
+      queuedLookups.delete(start);
+      abort[Symbol.dispose]();
+      reject(signal.reason);
+    });
+    async function start() {
+      queuedLookups.delete(start);
+      runningLookups++;
+      try {
+        resolve(await lookup(name, { all: true }));
+      } catch (error) {
+        reject(error);
+      } finally {
+        // getaddrinfo can outlive an aborted caller. Keep its slot until it actually completes.
+        abort[Symbol.dispose]();
+        runningLookups--;
+        void queuedLookups.values().next().value?.();
+      }
+    }
+    if (runningLookups < budget.dnsLookups) void start();
+    else queuedLookups.add(start);
+  });
+}
 
 export class SourceAddresses {
   /** Endpoints of the profile overrides of the calls now running: the user's choice, which a catalog fetch made for that call may follow. */
-  private readonly active = new Map<string, number>();
+  private readonly active = new Map<string, { holders: number; connections?: AbortController }>();
 
   constructor(
     private readonly manifest: Pick<PluginManifest, 'contributes' | 'settings'>,
@@ -81,20 +137,57 @@ export class SourceAddresses {
   /** Runs a call to the child made for these overrides, so a catalog fetch it makes may reach the endpoint the profile names. */
   async during<T>(overrides: SourceOverrides, run: () => Promise<T>): Promise<T> {
     const url = httpUrl(overrides.apiEndpoint);
-    const endpoint = url ? endpointOf(url) : undefined;
-    if (endpoint) this.active.set(endpoint, (this.active.get(endpoint) ?? 0) + 1);
+    if (!url) return run();
+    const endpoint = endpointOf(url);
+    const grant = this.active.get(endpoint) ?? { holders: 0 };
+    grant.holders++;
+    this.active.set(endpoint, grant);
     try { return await run(); } finally {
-      if (endpoint) { const left = (this.active.get(endpoint) ?? 1) - 1; if (left > 0) this.active.set(endpoint, left); else this.active.delete(endpoint); }
+      if (--grant.holders === 0) {
+        this.active.delete(endpoint);
+        if (grant.connections) {
+          let permitted = false;
+          try { permitted = this.permitted(url, this.declaredAny() ?? []); }
+          finally { if (!permitted) grant.connections.abort(); }
+        }
+      }
     }
   }
 
-  /** The server fetches for the package, so the sandbox's closed ports do not apply: refuse this server's own port, link-local addresses and, when hosts are declared, anything else. Throws `AddressRefused`. */
+  /** Connections opened under a profile grant stop when its last caller leaves, unless a persistent grant covers the endpoint. */
+  temporaryGrant(url: URL): AbortSignal | undefined {
+    const grant = this.active.get(endpointOf(url));
+    if (grant) return (grant.connections ??= new AbortController()).signal;
+    return undefined;
+  }
+
+  /** Check the destination before resolving it, including public address policy for IP literals. */
   checkFetch(url: URL): void {
     const port = Number(url.port || DEFAULT_PORT[url.protocol]);
-    if (isLoopbackOrUnspecified(url.hostname) && this.serverPorts().includes(port)) throw new AddressRefused('the address is this server');
+    if (!port || !DEFAULT_PORT[url.protocol]) throw new AddressRefused('the address must use HTTP or HTTPS and a nonzero port');
+    if (this.serverPorts().includes(port)) throw new AddressRefused('the port belongs to this server');
+    const name = url.hostname.replace(/^\[|\]$|\.+$/g, '');
+    if (name === 'localhost' || name.endsWith('.localhost') || (isIP(name) && !publiclyRoutable(name))) {
+      throw new AddressRefused('the address is not public');
+    }
     const declared = this.declaredAny();
-    const entered = this.entered().includes(endpointOf(url));
-    if (isLinkLocal(url.hostname) && !entered) throw new AddressRefused('link-local addresses are not reachable from a package');
-    if (declared && !this.permitted(url, declared)) throw new AddressRefused(`${url.host} is not among the hosts the package declares`);
+    const entered = this.entered();
+    const endpoint = endpointOf(url);
+    if ((declared || entered.length) && !hostMatchesDeclared(endpoint, declared ?? []) && !entered.includes(endpoint)) {
+      throw new AddressRefused(`${url.host} is not among the package's declared or configured hosts`);
+    }
+  }
+
+  /** Resolve once and return the numeric addresses to dial. Every answer must be public. */
+  async resolveEgress(url: URL, signal: AbortSignal): Promise<readonly string[]> {
+    signal.throwIfAborted();
+    this.checkFetch(url);
+    const name = url.hostname.replace(/^\[|\]$/g, '');
+    if (isIP(name)) return [name];
+    const records = await lookupHost(name, signal);
+    signal.throwIfAborted();
+    this.checkFetch(url);
+    if (!records.length || records.some(record => !publiclyRoutable(record.address))) throw new AddressRefused('the address is not public');
+    return [...new Set(records.map(record => record.address))];
   }
 }

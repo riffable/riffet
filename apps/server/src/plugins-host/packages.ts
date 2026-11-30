@@ -11,6 +11,7 @@ import { apiVersionProblem, checkManifest } from '../plugins/declarations.js';
 import { MANIFEST_FILE, confined, readPackage } from '../plugins/development.js';
 import { MAX_ARCHIVE_BYTES, integrityOf, readArchive, readDirectory, reroot, writeFiles, type PackageFile } from './archive.js';
 import { installedModelSourceProblem, referencedFiles, requestedCapabilities, serverIncompatibility } from './compat.js';
+import { cleanStaleEgressDirectories } from './egress-directory.js';
 
 // Installed packages (docs/PLUGIN_ARCHITECTURE.md "独立包"): `<stateDir>/plugins/<id>/<version>/` holds the
 // files, `installed.json` records which versions exist and which one is selected, and a plugin's data
@@ -93,6 +94,7 @@ export class PackageStore {
 
   constructor(private readonly stateDir: string) {
     migratePluginStorage(stateDir);
+    if (process.platform === 'linux') void cleanStaleEgressDirectories();
     this.root = join(stateDir, 'plugins');
     this.file = join(this.root, 'installed.json');
     this.dataRoot = join(stateDir, 'plugin-data');

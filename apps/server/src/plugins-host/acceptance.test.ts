@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PLUGIN_QUERY_BUDGET, PLUGIN_QUERY_ROUTE, type AppearanceCatalog, type PluginDescriptor, type PluginsResponse } from '../../../../packages/contracts/src/index.js';
 import { packPlugin, tarball } from '../../../../scripts/pack-plugin.js';
 import { readDirectory } from './archive.js';
+import { SourceAddresses } from './addresses.js';
 import { createApp } from '../app.js';
 
 // Phase F acceptance (docs/design/plugin-system.md): the sample packages in examples/plugins/, installed and
@@ -65,16 +66,23 @@ async function variant(sample: string, version: string, files: Record<string, st
 const sample = async (name: string) => (await packPlugin(join(examples, name))).archive;
 const palettesOf = (catalog: AppearanceCatalog) => catalog.palettes.filter(item => item.plugin === 'example.graphite-theme');
 
-/** An OpenAI-compatible gateway that lists two models and remembers how it was asked. */
+/** A model server bound to loopback. The test resolver supplies its IP for the configured gateway name. */
 async function gateway(): Promise<{ url: string; asked: string[] }> {
   const asked: string[] = [];
   const server: Server = createServer((request, response) => {
-    asked.push(`${request.url} ${request.headers.authorization ?? ''}`);
+    asked.push(`${request.headers.host} ${request.url} ${request.headers.authorization ?? ''}`);
     response.setHeader('content-type', 'application/json').end(JSON.stringify({ data: [{ id: 'gw-large' }, { id: 'gw-small' }] }));
   }).listen(0, '127.0.0.1');
   await new Promise(done => server.once('listening', done));
   cleanups.push(() => new Promise(done => server.close(done)));
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, asked };
+  const origin = `http://gateway.example:${(server.address() as { port: number }).port}`;
+  const resolveEgress = SourceAddresses.prototype.resolveEgress;
+  vi.spyOn(SourceAddresses.prototype, 'resolveEgress').mockImplementation(async function (this: SourceAddresses, target: URL, signal: AbortSignal) {
+    if (target.origin !== origin) return resolveEgress.call(this, target, signal);
+    this.checkFetch(target);
+    return ['127.0.0.1'];
+  });
+  return { url: origin, asked };
 }
 
 describe('the sample packages, installed through the HTTP API', () => {
@@ -229,6 +237,7 @@ describe('the sample packages, installed through the HTTP API', () => {
     const probed = await call('POST', '/api/backends/codex/model-probe', { modelSource: 'example.gateway-models.gateway' });
     expect(probed.statusCode).toBe(200);
     expect((probed.json().models as Array<{ value: string }>).map(model => model.value)).toEqual(expect.arrayContaining(['gw-large', 'gw-small']));
+    expect(gw.asked).toContain(`${new URL(gw.url).host} /v1/models Bearer sk-test`);
     expect(gw.asked.every(request => request.endsWith('Bearer sk-test'))).toBe(true);
     expect((await row('example.gateway-models')).settings).toEqual([
       expect.objectContaining({ key: 'baseUrl', value: gw.url }),

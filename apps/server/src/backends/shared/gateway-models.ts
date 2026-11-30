@@ -200,11 +200,16 @@ function toModel(entry: unknown, reasoningLevels: boolean): ModelInfo | undefine
   return { value, name: label ?? value, configOptions: option ? [option] : [], ...(contextWindow !== undefined ? { contextWindow } : {}) };
 }
 
+type CatalogTransport = (url: URL, options: { headers: Record<string, string>; signal: AbortSignal; redirect: 'manual' }) => Promise<Response>;
+
 /**
  * Throws on an unreachable or rejecting gateway so callers can surface the reason; an endpoint
  * that answers with no usable entries yields an empty list rather than an error.
  */
-export async function fetchGatewayModels(request: GatewayModelsRequest): Promise<ModelInfo[]> {
+export async function fetchGatewayModels(
+  request: GatewayModelsRequest,
+  transport: CatalogTransport = fetch,
+): Promise<ModelInfo[]> {
   const { protocol, ...rest } = request;
   if (protocol === 'google-generative-ai') {
     // Gemini lists at `<root>/v1beta/models` as `models/<id>`, keyed by `x-goog-api-key`, and names models that cannot
@@ -217,15 +222,18 @@ export async function fetchGatewayModels(request: GatewayModelsRequest): Promise
       apiKey: undefined,
       headers: { ...(apiKey ? { 'x-goog-api-key': apiKey } : {}), ...rest.headers },
       select: entry => (!Array.isArray(entry.supportedGenerationMethods) || entry.supportedGenerationMethods.includes('generateContent')) && (!select || select(entry)),
-    });
+    }, transport);
     return models.map(model => ({ ...model, value: model.value.replace(/^models\//, '') }));
   }
   // An Anthropic-only directory takes `x-api-key`; compatible gateways take a bearer key there too.
-  if (protocol === 'anthropic-messages') return fetchFrom({ fallbackAuth: 'anthropic', ...rest });
-  return fetchFrom(rest);
+  if (protocol === 'anthropic-messages') return fetchFrom({ fallbackAuth: 'anthropic', ...rest }, transport);
+  return fetchFrom(rest, transport);
 }
 
-async function fetchFrom({ baseUrl, apiKey, auth = 'bearer', fallbackAuth, timeoutMs = GATEWAY_MODELS_TIMEOUT_MS, signal, reasoningLevels = false, modelsPath, headers: extraHeaders, select }: Omit<GatewayModelsRequest, 'protocol'>): Promise<ModelInfo[]> {
+async function fetchFrom(
+  { baseUrl, apiKey, auth = 'bearer', fallbackAuth, timeoutMs = GATEWAY_MODELS_TIMEOUT_MS, signal, reasoningLevels = false, modelsPath, headers: extraHeaders, select }: Omit<GatewayModelsRequest, 'protocol'>,
+  transport: CatalogTransport,
+): Promise<ModelInfo[]> {
   const url = gatewayModelsUrl(baseUrl, modelsPath);
   const timeout = AbortSignal.timeout(timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -244,7 +252,7 @@ async function fetchFrom({ baseUrl, apiKey, auth = 'bearer', fallbackAuth, timeo
     for (let redirects = 0; ; redirects++) {
       // fetch only strips standard Authorization on cross-origin redirects, not x-api-key or
       // x-goog-api-key. Keep every credential within this configured provider's origin.
-      const response = await fetch(target, { headers, signal: requestSignal, redirect: 'manual' });
+      const response = await transport(target, { headers, signal: requestSignal, redirect: 'manual' });
       if (![301, 302, 303, 307, 308].includes(response.status)) return response;
       const location = response.headers.get('location');
       if (!location) return response;

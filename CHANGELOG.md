@@ -4,6 +4,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Fixes
+
+- Isolated plugins can now run on Linux with bubblewrap. On Linux and macOS their network grant allows proxied public destinations within their declared hosts and configured endpoints, and blocks local services and private networks.
+
 ## 0.13.0 - 2026-12-02
 
 ### Workbench
