@@ -79,7 +79,7 @@ describe('assistant background runs', () => {
 
   it('starts one run per key, writes its note with its outcome, and pushes an ask once across a restart', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-assistant-runs-'));
-    cleanups.push(() => rm(stateDir, { recursive: true, force: true }));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
     const first = await boot(stateDir);
     const runs = first.assistantRuns!;
     const brief = { goal: 'Watch releases', attention: 'Anything', trigger: '{}', until: '2027-01-01', cursor: 'v1', reason: 'v2 is out.', payload: 'notes' };
@@ -141,7 +141,7 @@ describe('assistant background runs', () => {
     cleanups.push(async () => {
       await first?.app.close();
       await second?.app.close();
-      await rm(stateDir, { recursive: true, force: true });
+      await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
     first = await boot(stateDir);
     const task = first.workItems.create({ title: 'Review deployment' });
@@ -241,7 +241,7 @@ describe('assistant background runs', () => {
   it('isolates delegations, plugin-event runs, pending notes, and self-only history_search per team member', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-member-runs-'));
     const server = await boot(stateDir);
-    cleanups.push(async () => { await server.app.close(); await rm(stateDir, { recursive: true, force: true }); });
+    cleanups.push(async () => { await server.app.close(); await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     vi.spyOn(server.plugins, 'assistantEventDeclared').mockImplementation(topic => topic === 'personal.finance/alert');
 
     const advisor = await server.team.create({
@@ -364,7 +364,7 @@ describe('assistant background runs', () => {
     const server = await boot(stateDir);
     cleanups.push(async () => {
       await server.app.close();
-      await rm(stateDir, { recursive: true, force: true });
+      await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
 
     vi.mocked(server.nativeBackends.catalog.listBackends).mockResolvedValue([

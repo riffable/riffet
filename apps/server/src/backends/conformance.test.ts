@@ -514,7 +514,7 @@ describe('backend conformance suite', () => {
     }
   });
 
-  it('prunes wakeup/schedule tools when delegations=false while always preserving read_context as MCP readiness probe', async () => {
+  it('prunes delegation_* tools when delegations=false while preserving regular base tools and read_context', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-conformance-mcp-'));
     const store = new Store(':memory:');
     cleanups.push(async () => {
@@ -544,9 +544,20 @@ describe('backend conformance suite', () => {
       mode: 'agent',
     });
 
+    const delegationTools = new Map(
+      ['delegation_list', 'delegation_create', 'delegation_end'].map(name => [
+        name,
+        {
+          audience: 'all' as const,
+          definition: { name, description: name, inputSchema: { type: 'object', properties: {} } },
+          call: async () => ({}),
+        },
+      ]),
+    );
     const mcp = new RiffetMcpService({
       store,
       team: () => team,
+      assistant: () => ({ tools: delegationTools }) as never,
       auth: { device: () => undefined } as never,
       credentials: {} as never,
       notices: {} as never,
@@ -556,8 +567,10 @@ describe('backend conformance suite', () => {
     });
 
     const toolNames = mcp.tools(session).map(tool => tool.name);
-    expect(toolNames).toContain('read_context');
-    for (const pruned of ['list_wakeups', 'schedule_wakeup', 'cancel_wakeup', 'schedule_task']) {
+    for (const preserved of ['read_context', 'list_wakeups', 'schedule_wakeup', 'cancel_wakeup', 'schedule_task']) {
+      expect(toolNames, `member session must preserve regular base tool ${preserved}`).toContain(preserved);
+    }
+    for (const pruned of ['delegation_list', 'delegation_create', 'delegation_end']) {
       expect(toolNames, `delegations=false member session must not expose ${pruned}`).not.toContain(pruned);
     }
   });

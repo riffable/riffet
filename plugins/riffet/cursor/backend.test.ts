@@ -106,6 +106,7 @@ describe('CursorBackend profiles', () => {
     // Account state stays behind; preferences come along; the gateway's transport is its own.
     writeFileSync(join(loginDir, 'cli-config.json'), JSON.stringify({ permissions: { allow: ['Read'] }, authInfo: { email: 'user@example.com' }, network: { useHttp1ForAgent: false }, selectedModel: 'gpt-5' }));
     vi.stubEnv('RIFFET_CONFIG_DIR', loginDir);
+    vi.stubEnv('CURSOR_API_KEY', undefined);
     const host = new FakeHost({ sessions: [session], projects: [project] });
     const backend = new CursorBackend({ stateDir });
     const login = { id: 'default', name: 'Cursor CLI', config: {} };

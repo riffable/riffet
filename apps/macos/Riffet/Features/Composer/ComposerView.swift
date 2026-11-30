@@ -1232,7 +1232,8 @@ struct OptionMenu: View, Equatable {
     private var value: String {
         let label = options.first { $0.id == selection }?.label ?? String(localized: "默认")
         guard showsModes, let mode = modes.first(where: { $0.id == modeSelection }) else { return label }
-        return "\(label) · \(String(localized: "模式"))：\(mode.label)"
+        let modeTitle = String(localized: "模式")
+        return "\(label) · \(String(localized: "\(modeTitle)：\(mode.label)"))"
     }
 
     /// A mode's symbol on the same 15-point canvas as the permission glyphs, so both groups' titles line up.
