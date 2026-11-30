@@ -14,6 +14,7 @@ import { linkInvite, linkJoin, linkList, linkRemove, linkRename, linkSelfName, l
 import { sshList, sshRun } from './ssh.js';
 import { buildPluginIndex, deletePluginData, developPlugin, inspectPlugin, installPlugin, listPlugins, manageSources, readPluginLogs, recoverPlugins, selectPlugin, uninstallPlugin, unlinkDevelopmentPlugin, updatePlugins, type PluginCliContext } from './plugins.js';
 import { installService, serviceStatus, uninstallService } from './service.js';
+import { runSupervisor } from './supervise.js';
 import { list, resume } from './sessions.js';
 import { status } from './status.js';
 import { update } from './update.js';
@@ -102,13 +103,16 @@ export function buildProgram(relaunchArgs?: string[]): Command {
     });
   void openCommand;
   configure(program.command('start').alias('up').description('start in the background'))
-    .addHelpText('after', EXAMPLES([['riffet start', 'this computer only, no token'], ['riffet start --host 0.0.0.0', 'reachable from your network, token required'], ['riffet start --workspace .', 'also add this directory as a project']]))
-    .action(async (_opts, command: Command) => { const opts = launchOptions(command); await start(resolveLaunchOptions(opts, command, savedLaunchArgs(stateDir(opts.stateDir))), { command }); });
+    .option('--supervise', 'auto-restart with backoff on crashes (for environments without launchd/systemd)')
+    .addHelpText('after', EXAMPLES([['riffet start', 'this computer only, no token'], ['riffet start --host 0.0.0.0', 'reachable from your network, token required'], ['riffet start --supervise', 'auto-restart on crashes without a login service']]))
+    .action(async (_opts, command: Command) => { const opts = launchOptions(command); await start({ ...resolveLaunchOptions(opts, command, savedLaunchArgs(stateDir(opts.stateDir))), ...(opts.supervise ? { supervise: true } : {}) }, { command }); });
   program.command('stop').alias('down').description('stop the server; terminals and agent sessions keep running')
     .action(async (_opts, command: Command) => { await stop(options(command)); });
   configure(program.command('restart').description('restart with the last launch settings'))
     .option('--wait-idle <seconds>', 'wait this long for running turns to finish (default 180)')
     .option('--force', 'restart now, interrupting running turns')
+    .option('--supervise', 'run under the crash-restarting watchdog')
+    .option('--no-supervise', 'stop using the crash-restarting watchdog')
     .addHelpText('after', EXAMPLES([['riffet restart', 'same address and settings as before'], ['riffet restart --host 0.0.0.0', 'open it to your network'], ['riffet restart --force', 'do not wait for running turns']]))
     .action(async (_opts, command: Command) => { await restart(options(command), command); });
   program.command('status').description('show whether Riffet runs, where, and what it is doing')
@@ -125,6 +129,8 @@ export function buildProgram(relaunchArgs?: string[]): Command {
     .action(async (_opts, command: Command) => { await logs(options(command)); });
   configure(program.command('serve').description('run in the foreground; Ctrl+C stops it'))
     .action(async (_opts, command: Command) => { await serve(resolveLaunchOptions(launchOptions(command), command)); });
+  configure(program.command('supervise', { hidden: true }).description('internal crash-restarting watchdog'))
+    .action(async (_opts, command: Command) => { await runSupervisor(resolveLaunchOptions(launchOptions(command), command)); });
 
   // ---- Connect
   program.commandsGroup('Connect:');

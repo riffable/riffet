@@ -1,9 +1,13 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
-import { formatCrashSummary, latestCrash, readRecentCrashes, recordUnhandledRejection, writeCrashReport } from './crash-diagnostics.js';
+import { attributePluginFromStack, evaluateCrashLoop, formatCrashSummary, latestCrash, readRecentCrashes, recordUnhandledRejection, writeCrashReport } from './crash-diagnostics.js';
+import { applyCrashLoopProtection } from './cli/launch.js';
+import { nextSupervisorDecision, type SupervisorState } from './cli/supervise.js';
+import { PluginStore } from './plugins/store.js';
 import { emitSafe, guardCallback, guardWebSocket } from './safe-boundary.js';
 
 const tempDirs: string[] = [];
@@ -110,5 +114,105 @@ describe('safe boundary', () => {
     const second = vi.fn();
     emitSafe([() => { throw new Error('broken listener'); }, second], 'event-test');
     expect(second).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('crash attribution and crash-loop protection', () => {
+  it('attributes crashes to installed, cached-dev, and development plugins (with spaces) without misattributing core frames', () => {
+    const dir = makeStateDir();
+    const devDir = join(dir, 'my dev plugin');
+    mkdirSync(devDir, { recursive: true });
+    writeFileSync(join(dir, 'plugins.json'), JSON.stringify({ version: 1, items: {}, development: { 'acme.dev': devDir } }));
+
+    const installedUrl = pathToFileURL(join(dir, 'plugins', 'acme.bad', '1.0.0', 'index.js')).href;
+    const cachedUrl = pathToFileURL(join(dir, 'plugin-cache', 'acme.cached', 'abc123', 'index.mjs')).href;
+    expect(attributePluginFromStack(`Error: boom\n    at onTick (${installedUrl}:12:3)`, dir)).toBe('acme.bad');
+    expect(attributePluginFromStack(`Error: boom\n    at onTick (${cachedUrl}:7:2)`, dir)).toBe('acme.cached');
+    expect(attributePluginFromStack(`Error: boom\n    at run (${join(devDir, 'src', 'index.ts')}:5:1)`, dir)).toBe('acme.dev');
+    // Top-most frame wins when a dev plugin calls into an installed plugin.
+    expect(attributePluginFromStack(`Error: boom\n    at inner (${cachedUrl}:1:1)\n    at outer (${installedUrl}:2:2)`, dir)).toBe('acme.cached');
+    expect(attributePluginFromStack('Error: boom\n    at Server.emit (node:events:514:28)', dir)).toBeUndefined();
+  });
+
+  it('auto-disables a repeatedly crashing plugin once, escalates to recovery if an already-disabled plugin keeps crashing, and ignores stale crashes', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const dir = makeStateDir();
+    const now = Date.parse('2026-11-30T08:00:00.000Z');
+    for (let i = 0; i < SERVER_BUDGET.crashLoopPluginThreshold; i++) {
+      writeCrashReport(dir, {
+        at: new Date(now - (2 - i) * 1000).toISOString(),
+        origin: 'uncaughtException', pid: 300 + i, version: '0.11.0', uptimeMs: 1000,
+        error: { name: 'Error', message: `plugin boom ${i}` },
+        suspectedPluginId: 'acme.flaky',
+        memory: { rssBytes: 1, heapUsedBytes: 1, heapTotalBytes: 1 },
+      });
+    }
+    const action = applyCrashLoopProtection(dir, now);
+    expect(action).toMatchObject({ action: 'disabled-plugin', pluginId: 'acme.flaky', crashCount: SERVER_BUDGET.crashLoopPluginThreshold });
+    expect(new PluginStore(dir).enablement('acme.flaky')).toBe('off');
+    // Re-enabling manually does not immediately re-trip on the already-handled crashes.
+    new PluginStore(dir).update('acme.flaky', { enablement: 'on' });
+    expect(evaluateCrashLoop(dir, now + 1000)).toBeUndefined();
+
+    // If a plugin is already disabled yet crashes attributed to it keep occurring past recovery threshold, escalate to recovery.
+    new PluginStore(dir).update('acme.flaky', { enablement: 'off' });
+    const later = now + 10_000;
+    for (let i = 0; i < SERVER_BUDGET.crashLoopRecoveryThreshold; i++) {
+      writeCrashReport(dir, {
+        at: new Date(later - (3 - i) * 1000).toISOString(),
+        origin: 'uncaughtException', pid: 350 + i, version: '0.11.0', uptimeMs: 1000,
+        error: { name: 'Error', message: `still crashing ${i}` },
+        suspectedPluginId: 'acme.flaky',
+        memory: { rssBytes: 1, heapUsedBytes: 1, heapTotalBytes: 1 },
+      });
+    }
+    expect(applyCrashLoopProtection(dir, later)).toMatchObject({ action: 'enabled-recovery', crashCount: SERVER_BUDGET.crashLoopRecoveryThreshold });
+    expect(new PluginStore(dir).recovery()).toBe(true);
+    // Already in recovery mode: no duplicate guard write.
+    expect(applyCrashLoopProtection(dir, later + 1000)).toBeUndefined();
+  });
+
+  it('enables plugin recovery mode after repeated unattributed crashes in the crash-loop window', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const dir = makeStateDir();
+    const now = Date.parse('2026-11-30T08:05:00.000Z');
+    for (let i = 0; i < SERVER_BUDGET.crashLoopRecoveryThreshold; i++) {
+      writeCrashReport(dir, {
+        at: new Date(now - (3 - i) * 1000).toISOString(),
+        origin: 'uncaughtException', pid: 400 + i, version: '0.11.0', uptimeMs: 1000,
+        error: { name: 'Error', message: `core boom ${i}` },
+        memory: { rssBytes: 1, heapUsedBytes: 1, heapTotalBytes: 1 },
+      });
+    }
+    const action = applyCrashLoopProtection(dir, now);
+    expect(action).toMatchObject({ action: 'enabled-recovery', crashCount: SERVER_BUDGET.crashLoopRecoveryThreshold });
+    expect(new PluginStore(dir).recovery()).toBe(true);
+  });
+});
+
+describe('supervisor state transitions', () => {
+  it('exits cleanly on code 0 or explicit stop, backs off exponentially, resets after stable uptime, and trips the breaker', () => {
+    const empty: SupervisorState = { consecutiveCrashes: 0, crashTimestamps: [] };
+    expect(nextSupervisorDecision(empty, { code: 0, signal: null, uptimeMs: 500, stopping: false, now: 10_000 })).toMatchObject({ action: 'exit', code: 0 });
+    expect(nextSupervisorDecision(empty, { code: 1, signal: 'SIGTERM', uptimeMs: 500, stopping: true, now: 10_000 })).toMatchObject({ action: 'exit', code: 0 });
+
+    let state = empty;
+    const delays: number[] = [];
+    for (let i = 0; i < SERVER_BUDGET.superviseMaxRestarts - 1; i++) {
+      const decision = nextSupervisorDecision(state, { code: 1, signal: null, uptimeMs: 2_000, stopping: false, now: 20_000 + i * 5_000 });
+      expect(decision.action).toBe('restart');
+      if (decision.action === 'restart') delays.push(decision.delayMs);
+      state = decision.nextState;
+    }
+    expect(delays).toEqual([1_000, 2_000, 4_000, 8_000]);
+
+    // Hitting the max restarts inside the window trips the circuit breaker.
+    const tripped = nextSupervisorDecision(state, { code: 1, signal: null, uptimeMs: 2_000, stopping: false, now: 45_000 });
+    expect(tripped).toMatchObject({ action: 'exit', code: 1 });
+
+    // A stable run resets consecutive backoff and crash window.
+    const reset = nextSupervisorDecision(state, { code: 1, signal: null, uptimeMs: SERVER_BUDGET.superviseStableMs + 1000, stopping: false, now: 120_000 });
+    expect(reset).toMatchObject({ action: 'restart', delayMs: SERVER_BUDGET.superviseMinBackoffMs });
+    expect(reset.nextState.crashTimestamps).toHaveLength(1);
   });
 });

@@ -1,7 +1,8 @@
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import type { Session } from '../../../../packages/contracts/src/index.js';
-import { formatCrashSummary, latestCrash, type ServerCrashReport } from '../crash-diagnostics.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
+import { formatCrashSummary, latestCrash, readCrashGuard, type CrashGuardRecord, type ServerCrashReport } from '../crash-diagnostics.js';
 import { Api } from './api.js';
 import { accessToken, active, health, isLoopback, isWildcard, managerLabel, serverUrl, stateDir, type DaemonRecord, type Health } from './context.js';
 import { currentStartupPhase, phaseLabel, startingServer } from './startup.js';
@@ -61,6 +62,14 @@ function describeCrash(crash: ServerCrashReport): string {
   return `${out.warn(formatCrashSummary(crash))} ${out.dim(`· ${ago} ago`)}${crash.file ? out.dim(` · ${tilde(crash.file)}`) : ''}`;
 }
 
+function describeCrashGuard(guard: CrashGuardRecord): string {
+  const ago = duration(Math.max(0, Date.now() - Date.parse(guard.at)));
+  const summary = guard.action === 'disabled-plugin' && guard.pluginId
+    ? `disabled plugin ${guard.pluginId} after ${guard.crashCount} crashes`
+    : `enabled plugin recovery mode after ${guard.crashCount} crashes`;
+  return `${out.warn(summary)} ${out.dim(`· ${ago} ago`)}`;
+}
+
 /**
  * The block `start`, `serve`, `open` and `status` print about a running server. `readyMs` titles it as
  * a fresh start, `already` as a start that found one running; `detail` adds what only `status` shows.
@@ -75,6 +84,8 @@ export async function serverSummary(record: DaemonRecord, dir: string, options: 
   const network = networkUrls(record);
   const update = availableUpdate(dir, state?.build);
   const crash = options.detail ? latestCrash(dir) : undefined;
+  const guard = options.detail ? readCrashGuard(dir) : undefined;
+  const recentGuard = guard && Date.now() - Date.parse(guard.at) <= SERVER_BUDGET.recentCrashWindowMs ? guard : undefined;
   const rows: Array<[string, string | undefined]> = [
     ['Local', out.url(serverUrl(record) + '/')],
     ...(network.length
@@ -88,6 +99,7 @@ export async function serverSummary(record: DaemonRecord, dir: string, options: 
     rows.push(['Managed', `${managerLabel(state?.managedBy) ?? 'unknown'}${out.dim(` · pid ${record.pid}`)}`]);
     rows.push(['State', tilde(dir)]);
     if (crash) rows.push(['Last crash', describeCrash(crash)]);
+    if (recentGuard) rows.push(['Protection', describeCrashGuard(recentGuard)]);
   }
   if (update) rows.push(['Update', `${out.ok(update)} available  ${out.dim(MARK.arrow)} ${out.cmd('riffet update')}`]);
   const lines = [heading, '', ...fields(rows)];
@@ -101,8 +113,10 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
   const starting = record ? undefined : startingServer(dir);
   const phase = starting && currentStartupPhase(join(dir, 'server.log'), starting.since);
   const crash = latestCrash(dir);
+  const guard = readCrashGuard(dir);
+  const recentGuard = guard && Date.now() - Date.parse(guard.at) <= SERVER_BUDGET.recentCrashWindowMs ? guard : undefined;
   if (options.json) {
-    if (!record) { printJson({ running: false, stateDir: dir, ...(starting ? { starting: { pid: starting.pid, since: new Date(starting.since).toISOString(), phase: phase ?? null } } : {}), ...(crash ? { lastCrash: crash } : {}) }); return; }
+    if (!record) { printJson({ running: false, stateDir: dir, ...(starting ? { starting: { pid: starting.pid, since: new Date(starting.since).toISOString(), phase: phase ?? null } } : {}), ...(crash ? { lastCrash: crash } : {}), ...(recentGuard ? { crashGuard: recentGuard } : {}) }); return; }
     const state = await health(record);
     const counts = await sessionCounts(record, dir);
     printJson({
@@ -110,6 +124,7 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
       url: serverUrl(record), host: record.host, port: record.port, network: networkUrls(record), auth: authenticated(record),
       managedBy: state?.managedBy ?? null, stateDir: dir, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
       ...(crash ? { lastCrash: crash } : {}),
+      ...(recentGuard ? { crashGuard: recentGuard } : {}),
     });
     return;
   }
@@ -124,6 +139,7 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
       ...fields([
         ['State', tilde(dir)],
         ...(crash ? [['Last crash', describeCrash(crash)] as [string, string]] : []),
+        ...(recentGuard ? [['Protection', describeCrashGuard(recentGuard)] as [string, string]] : []),
       ]),
       '',
       hint(crash ? 'riffet logs' : 'riffet start', out),

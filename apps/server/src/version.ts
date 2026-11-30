@@ -20,12 +20,12 @@ export const SERVER_VERSION = SERVER_BUILD.version;
 /** Private local association. Never include in public health/check responses. Empty in public builds. */
 export const SOURCE_ROOT: string | undefined = record.sourceRoot || undefined;
 
-export type ServerManager = 'cli' | 'launchd' | 'app';
+export type ServerManager = 'cli' | 'launchd' | 'app' | 'watchdog';
 
 /** Who keeps this process running, as the launcher that started it reported (`RIFFET_MANAGED_BY`). */
 export function serverManager(env: NodeJS.ProcessEnv = process.env): ServerManager | undefined {
   const value = env.RIFFET_MANAGED_BY;
-  return value === 'cli' || value === 'launchd' || value === 'app' ? value : undefined;
+  return value === 'cli' || value === 'launchd' || value === 'app' || value === 'watchdog' ? value : undefined;
 }
 
 /**
@@ -34,3 +34,10 @@ export function serverManager(env: NodeJS.ProcessEnv = process.env): ServerManag
  */
 export const LAUNCHED_BY: ServerManager | undefined = serverManager();
 delete process.env.RIFFET_MANAGED_BY;
+
+/** PID of the lightweight `--supervise` watchdog process, when started by one; removed from env so children never inherit it. */
+export const SUPERVISOR_PID: number | undefined = (() => {
+  const raw = Number(process.env.RIFFET_SUPERVISOR_PID);
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined;
+})();
+delete process.env.RIFFET_SUPERVISOR_PID;

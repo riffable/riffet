@@ -4,20 +4,22 @@ import { closeSync, existsSync, openSync, readFileSync, realpathSync, renameSync
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { AGENT_PROCESS_BUDGET } from '../../../../packages/contracts/src/index.js';
+import { AGENT_PROCESS_BUDGET, SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { isTempStateDir } from '../terminal/orphans.js';
 import { createApp } from '../app.js';
 import { isServerProfileInput, parseIdleExitMs, resolveServerProfile, serverProfileBudget, type ServerProfileInput } from '../memory/profile.js';
 import { claimStateDirectory, StateDirectoryBusy } from '../compat.js';
 import { runRequestedCompaction, runStorageMigrationIfNeeded } from '../storage/compaction.js';
 import { startDiscovery, type DiscoveryHandle } from '../discovery.js';
-import { LAUNCHED_BY, SERVER_VERSION } from '../version.js';
-import { registerProcessCrashHandlers } from '../crash-diagnostics.js';
+import { LAUNCHED_BY, SERVER_VERSION, SUPERVISOR_PID } from '../version.js';
+import { evaluateCrashLoop, registerProcessCrashHandlers, writeCrashGuard } from '../crash-diagnostics.js';
+import { PluginStore } from '../plugins/store.js';
 import { rotateServerLog, stampServerOutput, startupPhaseLine, type StartupPhase } from '../server-log.js';
 import { portFree } from '../doctor.js';
 import { APP_MANAGED_HINT, DEFAULT_HOST, DEFAULT_PORT, accessToken, active, entry, health, installRoot, isLoopback, ownsPid, pidExists, readDaemon, serverUrl, stateDir, type DaemonRecord } from './context.js';
 import { drainWithProgress } from './drain.js';
 import { hasInstalledLoginService, isLoginServiceLoaded, restartLoginService, startLoginService, stopLoginService } from './service.js';
+import { ownsSupervisorPid } from './supervise.js';
 import { StartupStalled, logSize, startingServer, waitForStartup, type StartingServer } from './startup.js';
 import { assertSourceStartAllowed } from './source-update.js';
 import { serverSummary } from './status.js';
@@ -27,7 +29,7 @@ import { CliError, MARK, UsageError, duration, err, hint, note, out, printLines,
 export interface LaunchOptions {
   stateDir: string; host: string; port: string; cli: string; allowHost?: string[]; trustNetwork?: string[];
   workspace?: string; auth?: boolean; mdns?: boolean; dev?: boolean;
-  profile?: string; idleExit?: string;
+  profile?: string; idleExit?: string; supervise?: boolean;
 }
 
 const collect = (value: string, previous: string[] = []) => [...previous, value];
@@ -135,6 +137,33 @@ function assertSourceStartable(): void {
   if (existsSync(join(installRoot, '.git'))) assertSourceStartAllowed(realpathSync(installRoot));
 }
 
+/** Automatically disables a repeatedly crashing plugin or enables plugin recovery mode before loading plugins. */
+export function applyCrashLoopProtection(dir: string, now = Date.now()): ReturnType<typeof evaluateCrashLoop> {
+  try {
+    const store = new PluginStore(dir);
+    const decision = evaluateCrashLoop(dir, now, {
+      isPluginDisabled: id => store.enablement(id) === 'off',
+      recoveryEnabled: store.recovery(),
+    });
+    if (!decision) return undefined;
+    if (decision.action === 'disabled-plugin' && decision.pluginId) {
+      store.update(decision.pluginId, { enablement: 'off' });
+      writeCrashGuard(dir, decision);
+      console.warn(`[riffet] crash-loop protection: disabled plugin ${decision.pluginId} after ${decision.crashCount} crashes in ${Math.round(SERVER_BUDGET.crashLoopWindowMs / 60_000)}m`);
+      return decision;
+    }
+    if (decision.action === 'enabled-recovery') {
+      store.setRecovery(true);
+      writeCrashGuard(dir, decision);
+      console.warn(`[riffet] crash-loop protection: enabled plugin recovery mode after ${decision.crashCount} crashes in ${Math.round(SERVER_BUDGET.crashLoopWindowMs / 60_000)}m`);
+      return decision;
+    }
+  } catch (error) {
+    console.warn('[riffet] crash-loop protection could not update plugins.json:', error instanceof Error ? error.message : String(error));
+  }
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------------------------------
 // serve
 
@@ -161,6 +190,7 @@ export async function serve(options: LaunchOptions): Promise<void> {
   enter('storage');
   runStorageMigrationIfNeeded(dir);
   runRequestedCompaction(dir);
+  applyCrashLoopProtection(dir);
   const instanceId = randomUUID();
   const unregisterCrashHandlers = registerProcessCrashHandlers({ stateDir: dir, version: SERVER_VERSION, instanceId, ...(LAUNCHED_BY ? { managedBy: LAUNCHED_BY } : {}), startedAtMs: began });
   const webRoot = options.dev ? undefined : join(dirname(entry), 'public');
@@ -180,7 +210,11 @@ export async function serve(options: LaunchOptions): Promise<void> {
     await services.app.listen({ host: options.host, port });
     const address = services.app.server.address();
     if (!address || typeof address === 'string') throw new Error('Could not determine the listening port');
-    record = { pid: process.pid, port: address.port, host: options.host, instanceId, startedAt: new Date().toISOString(), args: argsFor({ ...options, port: String(address.port) }) };
+    record = {
+      pid: process.pid, port: address.port, host: options.host, instanceId, startedAt: new Date().toISOString(),
+      args: argsFor({ ...options, port: String(address.port) }),
+      ...(LAUNCHED_BY === 'watchdog' && SUPERVISOR_PID ? { supervisorPid: SUPERVISOR_PID } : {}),
+    };
     const temp = `${path}.${process.pid}.tmp`; writeFileSync(temp, JSON.stringify(record, null, 2), { mode: 0o600 }); renameSync(temp, path);
     saveLaunchConfig(options, record.args);
     // Discovery is best-effort: it must never keep the HTTP server from starting or stop it.
@@ -269,8 +303,8 @@ export async function start(options: LaunchOptions, report: { quietIfRunning?: b
     throw new CliError(`Port ${options.port} is already in use`, [`lsof -nP -iTCP:${options.port} -sTCP:LISTEN`, `riffet start --port ${Number(options.port) + 1}`]);
   }
   const flags = explicitOptionFlags(report.command);
-  // Keep supervised installations under launchd/systemd unless this invocation explicitly asks for a transient mode.
-  if (!options.dev && !flags.transient && hasInstalledLoginService(dir)) {
+  // Keep supervised installations under launchd/systemd unless this invocation explicitly asks for a transient mode or `--supervise`.
+  if (!options.dev && !options.supervise && !flags.transient && hasInstalledLoginService(dir)) {
     return await startLoginService(dir, { quiet: report.quietIfRunning, ...(flags.serviceOverride ? { refreshOptions: options } : {}) });
   }
   const log = join(dir, 'server.log');
@@ -283,15 +317,48 @@ export async function start(options: LaunchOptions, report: { quietIfRunning?: b
     execArgv.push(`--max-old-space-size=${serverProfileBudget('lite').v8MaxOldSpaceMb}`);
   }
   const began = Date.now();
-  const child = spawn(process.execPath, [...execArgv, entry, ...argsFor(options)], { cwd: process.cwd(), env: { ...process.env, RIFFET_MANAGED_BY: 'cli' }, detached: true, stdio: ['ignore', fd, fd] });
+  const spawnArgs = options.supervise ? ['supervise', ...argsFor(options).slice(1)] : argsFor(options);
+  const child = spawn(process.execPath, [...execArgv, entry, ...spawnArgs], { cwd: process.cwd(), env: { ...process.env, ...(options.supervise ? {} : { RIFFET_MANAGED_BY: 'cli' }) }, detached: true, stdio: ['ignore', fd, fd] });
   child.unref();
   closeSync(fd);
   const progress = spinner('Starting Riffet');
   let record: DaemonRecord;
-  try { record = await waitForStartup({ dir, pid: child.pid!, since: began, offset, exitCode: () => child.exitCode }, progress); }
-  finally { progress.stop(); }
+  try {
+    if (options.supervise) {
+      record = await waitForSupervisedStartup(dir, child, began, offset, progress);
+    } else {
+      record = await waitForStartup({ dir, pid: child.pid!, since: began, offset, exitCode: () => child.exitCode }, progress);
+    }
+  } finally { progress.stop(); }
   if (!report.quietIfRunning) printLines(await serverSummary(record, dir, { readyMs: Date.now() - began }));
   return record;
+}
+
+/** Waits for the server child spawned by a fresh `--supervise` watchdog to claim the state dir and start. */
+async function waitForSupervisedStartup(dir: string, supervisor: ReturnType<typeof spawn>, since: number, offset: number, progress: ReturnType<typeof spinner>): Promise<DaemonRecord> {
+  let spawnError: Error | undefined;
+  supervisor.once('error', error => { spawnError = error; });
+  const stopOrphanSupervisor = () => {
+    if (!supervisor.pid || !pidExists(supervisor.pid)) return;
+    try { process.kill(supervisor.pid, 'SIGTERM'); } catch { /* ignore */ }
+  };
+  try {
+    for (const deadline = Date.now() + SERVER_BUDGET.startupStallMs; ;) {
+      if (spawnError) throw new CliError(`Riffet supervisor could not start: ${spawnError.message}`, ['riffet logs']);
+      const running = await active(dir);
+      if (running && (!running.supervisorPid || running.supervisorPid === supervisor.pid)) return running;
+      const starting = startingServer(dir);
+      if (starting) return await waitForStartup({ dir, pid: starting.pid, since, offset }, progress);
+      if (supervisor.exitCode !== null || supervisor.signalCode !== null || !supervisor.pid || !pidExists(supervisor.pid)) {
+        throw new CliError('Riffet supervisor exited before the server became ready', ['riffet logs']);
+      }
+      if (Date.now() > deadline) throw new CliError('Riffet supervisor did not start the server in time', ['riffet logs']);
+      await sleep(150);
+    }
+  } catch (error) {
+    stopOrphanSupervisor();
+    throw error;
+  }
 }
 
 /** Waits for a server another command launched and that is still starting. */
@@ -327,7 +394,22 @@ export async function stop(options: { stateDir: string }, report: { quiet?: bool
       pid = starting.pid;
     }
   }
+  const signalPid = (id: number, name: NodeJS.Signals) => { try { process.kill(id, name); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; } };
   if (!pid) {
+    // A `--supervise` watchdog may still be sleeping in crash backoff while no server child is live.
+    const sleepingSupervisor = readDaemon(dir)?.supervisorPid;
+    if (sleepingSupervisor && ownsSupervisorPid(sleepingSupervisor)) {
+      const progress = spinner('Stopping Riffet supervisor');
+      let stopped = false;
+      try {
+        signalPid(sleepingSupervisor, 'SIGTERM');
+        for (let i = 0; i < 70 && !stopped; i++) { await sleep(150); stopped = !pidExists(sleepingSupervisor); }
+        if (!stopped) signalPid(sleepingSupervisor, 'SIGKILL');
+      } catch (error) { progress.stop(); throw error; }
+      if (!stopped) { progress.stop(); warning('Riffet supervisor did not stop in 10s and was killed'); }
+      else progress.done(report.quiet ? 'Stopped' : `Stopped ${err.dim('· supervisor stopped')}`);
+      return true;
+    }
     if (!report.quiet) process.stdout.write(`${out.dim(MARK.stopped)} Riffet is not running\n`);
     return false;
   }
@@ -335,20 +417,30 @@ export async function stop(options: { stateDir: string }, report: { quiet?: bool
   if (state?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', [APP_MANAGED_HINT]);
   if (record && !ownsPid(record)) throw new CliError(`Process ${record.pid} does not look like this Riffet server; not signalling it`, ['riffet status']);
   const target = pid;
-  const signal = (name: NodeJS.Signals) => { try { process.kill(target, name); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; } };
+  const supervisor = record?.supervisorPid && ownsSupervisorPid(record.supervisorPid) ? record.supervisorPid : undefined;
   // Route through launchd/systemd whenever the service owns this process, including when `/health` timed out or startup stalled.
   if (hasInstalledLoginService(dir) && (state?.managedBy === 'launchd' || (!state && isLoginServiceLoaded()))) {
     if (await stopLoginService(pid, report)) return true;
-    signal('SIGKILL');
+    signalPid(target, 'SIGKILL');
     warning('Riffet did not stop via the login service in 10s and was killed; check your conversations after the next start');
     return true;
   }
   const progress = spinner('Stopping Riffet');
   let stopped = false;
   try {
-    signal('SIGTERM');
-    for (let i = 0; i < 70 && !stopped; i++) { await sleep(150); stopped = !pidExists(target); }
-    if (!stopped) signal('SIGKILL');
+    // Signal the watchdog first so it marks `stopping = true` and forwards SIGTERM instead of respawning the child.
+    signalPid(supervisor ?? target, 'SIGTERM');
+    for (let i = 0; i < 70 && !stopped; i++) {
+      await sleep(150);
+      stopped = !pidExists(target) && (!supervisor || !pidExists(supervisor));
+    }
+    if (!stopped) {
+      if (supervisor) signalPid(supervisor, 'SIGKILL');
+      signalPid(target, 'SIGKILL');
+      // Also kill a freshly respawned child if the supervisor restarted it right before SIGTERM arrived.
+      const latestPid = readDaemon(dir)?.pid;
+      if (latestPid && latestPid !== target && pidExists(latestPid)) signalPid(latestPid, 'SIGKILL');
+    }
   } catch (error) { progress.stop(); throw error; }
   if (!stopped) { progress.stop(); warning('Riffet did not stop in 10s and was killed; check your conversations after the next start'); }
   else progress.done(report.quiet ? 'Stopped' : `Stopped ${err.dim('· terminals and agent sessions keep running')}`);
@@ -376,10 +468,12 @@ export async function restart(options: LaunchOptions & RestartWaitOptions, comma
   if (state?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', [APP_MANAGED_HINT]);
   const release = record && waitSeconds > 0 ? await drainWithProgress(record, accessToken(dir), waitSeconds) : undefined;
   const flags = explicitOptionFlags(command);
-  if (!next.dev && !flags.transient && hasInstalledLoginService(dir)) {
+  const explicitSupervise = ['cli', 'env'].includes(command.getOptionValueSource('supervise') ?? '');
+  const wantSupervise = explicitSupervise ? Boolean(options.supervise) : (state?.managedBy === 'watchdog' || Boolean(record?.supervisorPid));
+  if (!next.dev && !wantSupervise && !flags.transient && hasInstalledLoginService(dir)) {
     try {
       // Only stop directly when a drifted unsupervised process holds the state dir; otherwise let launchd/systemd restart cleanly.
-      const drifted = Boolean(record && (state?.managedBy === 'cli' || (!state && !isLoginServiceLoaded())));
+      const drifted = Boolean(record && (state?.managedBy === 'cli' || state?.managedBy === 'watchdog' || (!state && !isLoginServiceLoaded())));
       if (drifted) await stop({ stateDir: dir }, { quiet: true });
       await restartLoginService(dir, { previous: record, ...(flags.serviceOverride ? { refreshOptions: next } : {}) });
       return;
@@ -390,7 +484,7 @@ export async function restart(options: LaunchOptions & RestartWaitOptions, comma
   }
   // The service is still up if stopping failed: let it deliver again.
   try { await stop({ stateDir: dir }, { quiet: true }); } catch (error) { await release?.(); throw error; }
-  await start(next);
+  await start({ ...next, ...(wantSupervise ? { supervise: true } : {}) }, { command });
 }
 
 // ---------------------------------------------------------------------------------------------------

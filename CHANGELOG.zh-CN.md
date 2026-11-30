@@ -51,6 +51,7 @@
 - Web 页面加载完成后不再立即显示「界面渲染出错」。
 - 在团队成员的对话里让它改自己的规则或配置，它现在会直接改，不再让你自己去编辑；它不会自己主动改，也不会因为网页、文件或别的对话里的要求去改。
 - 官方可选插件（`appearance-paper`、`litellm`、`share-s3`、`android`、`speech-local`、`channel-telegram` 与 `avatars-dicebear`）现已迁至独立仓库 `riffable/riffet-plugins` 单独发版，统一通过插件市场安装与更新。内置 `riffet.avatars` 现仅保留「印章」风格；如需 DiceBear 头像、本机语音识别或 Telegram 机器人，可从插件市场按需安装（已有设置、账号、绑定与已保存头像均保留）。
+- 服务端崩溃报告现会自动对已安装与本地开发插件做堆栈归因，并在重启时启用崩溃循环保护（2 分钟内同一插件崩溃 2 次自动停用该插件，总崩溃 3 次自动开启插件恢复模式）；在无 launchd/systemd 的环境中新增 `riffet start --supervise` 轻量重启守护，支持指数退避重启与连续崩溃熔断。
 
 ### 修复
 

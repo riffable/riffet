@@ -28,8 +28,8 @@ export const entry = import.meta.url.endsWith('.ts')
 /** The checkout or package root: `dist/..` when bundled, `apps/server/src/../../..` from source. */
 export const installRoot = entry.endsWith('.ts') ? resolve(dirname(entry), '../../..') : resolve(dirname(entry), '..');
 
-export interface DaemonRecord { pid: number; port: number; host: string; instanceId: string; startedAt: string; args: string[] }
-export interface Health { ok?: boolean; version?: string; build?: BuildInfo; instanceId?: string; managedBy?: 'cli' | 'launchd' | 'app' | string; profile?: 'full' | 'lite' }
+export interface DaemonRecord { pid: number; port: number; host: string; instanceId: string; startedAt: string; args: string[]; supervisorPid?: number }
+export interface Health { ok?: boolean; version?: string; build?: BuildInfo; instanceId?: string; managedBy?: 'cli' | 'launchd' | 'app' | 'watchdog' | string; profile?: 'full' | 'lite' }
 
 export function stateDir(path: string): string {
   const dir = resolve(path);
@@ -102,4 +102,4 @@ export function appAgentLoaded(): boolean {
 }
 
 export const managerLabel = (manager: string | undefined): string | undefined =>
-  manager === 'app' ? 'Riffet.app' : manager === 'launchd' ? 'login service' : manager === 'cli' ? 'riffet start' : manager;
+  manager === 'app' ? 'Riffet.app' : manager === 'launchd' ? 'login service' : manager === 'watchdog' ? 'riffet --supervise' : manager === 'cli' ? 'riffet start' : manager;

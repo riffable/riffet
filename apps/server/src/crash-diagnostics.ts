@@ -1,7 +1,8 @@
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PLUGIN_ID, SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
 import { loopHealth } from './loop-health.js';
 
 /**
@@ -20,14 +21,25 @@ export interface ServerCrashReport {
   managedBy?: string;
   uptimeMs: number;
   error: { name: string; code?: string; message: string; stack?: string };
+  suspectedPluginId?: string;
   memory: { rssBytes: number; heapUsedBytes: number; heapTotalBytes: number };
   loop?: { stalls: number; lastStallAt?: string; recentLagMs: number };
   file?: string;
 }
 
+export interface CrashGuardRecord {
+  at: string;
+  action: 'disabled-plugin' | 'enabled-recovery';
+  pluginId?: string;
+  crashCount: number;
+  latestCrashFile?: string;
+}
+
 const CRASH_PREFIX = 'crash-';
 const CRASH_SUFFIX = '.json';
 const REJECTIONS_FILE = 'unhandled-rejections.jsonl';
+const CRASH_GUARD_FILE = 'crash-guard.json';
+const isPluginId = (value: string): boolean => value.length > 0 && value.length <= 64 && PLUGIN_ID.test(value);
 const MAX_MESSAGE_CHARS = 1024;
 const MAX_STACK_CHARS = 16_384;
 const REJECTION_BURST_WINDOW_MS = 10_000;
@@ -71,13 +83,82 @@ function serializeError(reason: unknown): ServerCrashReport['error'] {
   return { name: 'Error', message: redactSecrets(safeString(reason)).slice(0, MAX_MESSAGE_CHARS) };
 }
 
+function normalizePath(value: string): string {
+  const normalized = value.replaceAll('\\', '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+/** Extracts file paths from stack frames in top-to-bottom order, preserving spaces and Windows drive letters. */
+function normalizedStackPaths(stack: string): string[] {
+  const paths: string[] = [];
+  for (const rawLine of stack.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const target = /\(([^()]+)\)\s*$/.exec(line)?.[1] ?? /^\s*at\s+(.+)$/.exec(line)?.[1];
+    if (!target) continue;
+    const stripped = target.trim().replace(/:\d+(?::\d+)?$/, '');
+    if (stripped.startsWith('file://')) {
+      try { paths.push(normalizePath(fileURLToPath(stripped))); } catch { /* ignore malformed URL */ }
+    } else if (/^(?:\/|[a-zA-Z]:[\\/])/.test(stripped)) {
+      paths.push(normalizePath(stripped));
+    }
+  }
+  return paths;
+}
+
+function developmentPluginRoots(stateDir: string): Array<[string, string]> {
+  try {
+    const raw = JSON.parse(readFileSync(join(stateDir, 'plugins.json'), 'utf8')) as { development?: Record<string, unknown> };
+    if (!raw?.development || typeof raw.development !== 'object') return [];
+    const entries: Array<[string, string]> = [];
+    for (const [id, dir] of Object.entries(raw.development)) {
+      if (!isPluginId(id) || typeof dir !== 'string' || !dir) continue;
+      entries.push([id, normalizePath(resolve(dir))]);
+      try {
+        const real = normalizePath(realpathSync(dir));
+        if (real !== entries.at(-1)![1]) entries.push([id, real]);
+      } catch { /* directory may not exist */ }
+    }
+    return entries.sort((a, b) => b[1].length - a[1].length);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Attributes a stack trace (top-most frame first) to an installed (`<stateDir>/plugins/<id>/...`),
+ * cached development (`<stateDir>/plugin-cache/<id>/...`), or registered development plugin directory.
+ */
+export function attributePluginFromStack(stack: string | undefined, stateDir: string): string | undefined {
+  if (!stack) return undefined;
+  const frames = normalizedStackPaths(stack);
+  if (!frames.length) return undefined;
+  const roots = new Set<string>([normalizePath(resolve(stateDir))]);
+  try { roots.add(normalizePath(realpathSync(stateDir))); } catch { /* ignore */ }
+  const packagePrefixes = [...roots].flatMap(root => [`${root}/plugins/`, `${root}/plugin-cache/`]);
+  const devRoots = developmentPluginRoots(stateDir);
+  for (const frame of frames) {
+    for (const prefix of packagePrefixes) {
+      if (!frame.startsWith(prefix)) continue;
+      const candidate = frame.slice(prefix.length).split('/')[0];
+      if (candidate && isPluginId(candidate)) return candidate;
+    }
+    for (const [id, root] of devRoots) {
+      if (frame === root || frame.startsWith(`${root}/`)) return id;
+    }
+  }
+  return undefined;
+}
+
 function buildReport(
   origin: ServerCrashReport['origin'],
   reason: unknown,
-  context: { version: string; instanceId?: string; managedBy?: string; startedAtMs: number },
+  context: { stateDir: string; version: string; instanceId?: string; managedBy?: string; startedAtMs: number },
 ): Omit<ServerCrashReport, 'file'> {
   const mem = process.memoryUsage();
   const loop = loopHealth();
+  const error = serializeError(reason);
+  const suspectedPluginId = attributePluginFromStack(error.stack, context.stateDir);
   return {
     at: new Date().toISOString(),
     origin,
@@ -86,7 +167,8 @@ function buildReport(
     version: context.version,
     ...(context.managedBy ? { managedBy: context.managedBy } : {}),
     uptimeMs: Math.max(0, Date.now() - context.startedAtMs),
-    error: serializeError(reason),
+    error,
+    ...(suspectedPluginId ? { suspectedPluginId } : {}),
     memory: { rssBytes: mem.rss, heapUsedBytes: mem.heapUsed, heapTotalBytes: mem.heapTotal },
     ...(loop.stalls > 0 || loop.recentLagMs > 0
       ? { loop: { stalls: loop.stalls, ...(loop.lastStallAt ? { lastStallAt: loop.lastStallAt } : {}), recentLagMs: loop.recentLagMs } }
@@ -171,8 +253,78 @@ export function latestCrash(stateDir: string, maxAgeMs = SERVER_BUDGET.recentCra
 export function formatCrashSummary(report: ServerCrashReport): string {
   const tag = report.error.code || report.error.name || 'Error';
   const msg = report.error.message.replace(/\s+/g, ' ').trim();
-  const detail = msg && msg !== tag ? `${tag}: ${msg}` : tag;
-  return detail.length > 140 ? `${detail.slice(0, 139)}…` : detail;
+  const base = msg && msg !== tag ? `${tag}: ${msg}` : tag;
+  const detail = report.suspectedPluginId ? `${base} [plugin: ${report.suspectedPluginId}]` : base;
+  return detail.length > 160 ? `${detail.slice(0, 159)}…` : detail;
+}
+
+/** Reads the last crash-loop protection action taken on this state directory, if any. */
+export function readCrashGuard(stateDir: string): CrashGuardRecord | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(join(stateDir, 'diagnostics', CRASH_GUARD_FILE), 'utf8')) as CrashGuardRecord;
+    if (!parsed || typeof parsed.at !== 'string' || !Number.isFinite(Date.parse(parsed.at))) return undefined;
+    if (parsed.action !== 'disabled-plugin' && parsed.action !== 'enabled-recovery') return undefined;
+    if (typeof parsed.crashCount !== 'number' || !Number.isFinite(parsed.crashCount) || parsed.crashCount < 1) return undefined;
+    if (parsed.action === 'disabled-plugin' && (!parsed.pluginId || !isPluginId(parsed.pluginId))) return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Atomically persists the last crash-loop protection action so old crashes do not re-trigger after manual recovery. */
+export function writeCrashGuard(stateDir: string, record: CrashGuardRecord): void {
+  try {
+    const dir = diagnosticsDir(stateDir);
+    const target = join(dir, CRASH_GUARD_FILE);
+    const temp = `${target}.${process.pid}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temp, target);
+  } catch { /* best-effort */ }
+}
+
+/**
+ * Evaluates recent fatal crashes inside `SERVER_BUDGET.crashLoopWindowMs` (after the last recorded guard
+ * action) and decides whether to disable a repeatedly crashing plugin or enable plugin recovery mode.
+ */
+export function evaluateCrashLoop(
+  stateDir: string,
+  now = Date.now(),
+  currentState?: { isPluginDisabled?: (id: string) => boolean; recoveryEnabled?: boolean },
+): CrashGuardRecord | undefined {
+  const lastGuard = readCrashGuard(stateDir);
+  const lastGuardMs = lastGuard ? Date.parse(lastGuard.at) : 0;
+  const crashes = readRecentCrashes(stateDir, SERVER_BUDGET.crashLoopWindowMs, now)
+    .filter(crash => crash.origin === 'uncaughtException' && Date.parse(crash.at) > (Number.isFinite(lastGuardMs) ? lastGuardMs : 0));
+  if (!crashes.length) return undefined;
+  const byPlugin = new Map<string, ServerCrashReport[]>();
+  for (const crash of crashes) {
+    if (!crash.suspectedPluginId) continue;
+    if (currentState?.isPluginDisabled?.(crash.suspectedPluginId)) continue;
+    const list = byPlugin.get(crash.suspectedPluginId) ?? [];
+    list.push(crash);
+    byPlugin.set(crash.suspectedPluginId, list);
+  }
+  for (const [pluginId, hits] of byPlugin) {
+    if (hits.length >= SERVER_BUDGET.crashLoopPluginThreshold) {
+      return {
+        at: new Date(now).toISOString(),
+        action: 'disabled-plugin',
+        pluginId,
+        crashCount: hits.length,
+        ...(hits[0]?.file ? { latestCrashFile: hits[0].file } : {}),
+      };
+    }
+  }
+  if (!currentState?.recoveryEnabled && crashes.length >= SERVER_BUDGET.crashLoopRecoveryThreshold) {
+    return {
+      at: new Date(now).toISOString(),
+      action: 'enabled-recovery',
+      crashCount: crashes.length,
+      ...(crashes[0]?.file ? { latestCrashFile: crashes[0].file } : {}),
+    };
+  }
+  return undefined;
 }
 
 /**
@@ -202,11 +354,12 @@ export function registerProcessCrashHandlers(context: {
 
   const onRejection = (reason: unknown) => {
     try {
-      const report = buildReport('unhandledRejection', reason, context);
-      console.error('[riffet] unhandled rejection:', formatCrashSummary(report));
       const now = Date.now();
       if (now - windowStart >= REJECTION_BURST_WINDOW_MS) { windowStart = now; windowCount = 0; }
+      // Throttle BEFORE `buildReport` so a rejection storm does not repeatedly read disk for plugin attribution.
       if (++windowCount > REJECTION_BURST_LIMIT) return;
+      const report = buildReport('unhandledRejection', reason, context);
+      console.error('[riffet] unhandled rejection:', formatCrashSummary(report));
       writeChain = writeChain.then(() => recordUnhandledRejection(context.stateDir, report)).catch(() => undefined);
     } catch { /* rejection handler must never escalate into uncaughtException */ }
   };

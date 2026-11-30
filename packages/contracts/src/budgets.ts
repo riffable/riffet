@@ -225,6 +225,20 @@ export const SERVER_BUDGET = {
   unhandledRejectionsKept: 20,
   /** How long a past server crash is surfaced by `riffet status` and `riffet doctor` (ms). */
   recentCrashWindowMs: 24 * 60 * 60_000,
+  /** Sliding window (ms) used to detect server crash loops and trigger automatic plugin protection. */
+  crashLoopWindowMs: 2 * 60_000,
+  /** Crashes attributed to the same plugin inside `crashLoopWindowMs` before that plugin is auto-disabled. */
+  crashLoopPluginThreshold: 2,
+  /** Total uncaught crashes inside `crashLoopWindowMs` before plugin recovery mode is auto-enabled. */
+  crashLoopRecoveryThreshold: 3,
+  /** Minimum restart delay (ms) for the `--supervise` watchdog. */
+  superviseMinBackoffMs: 1_000,
+  /** Maximum restart delay (ms) for the `--supervise` watchdog. */
+  superviseMaxBackoffMs: 30_000,
+  /** Uptime (ms) after which `--supervise` resets consecutive crash backoff and loop counters. */
+  superviseStableMs: 60_000,
+  /** Maximum crashes inside `crashLoopWindowMs` before `--supervise` stops respawning. */
+  superviseMaxRestarts: 5,
 } as const;
 
 /** Total host RAM ceiling (bytes) at or below which `--profile=auto` selects the low-footprint `lite` profile. */

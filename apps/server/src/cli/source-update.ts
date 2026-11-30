@@ -95,7 +95,8 @@ export function assertSourceStartAllowed(root: string): void {
 }
 
 /** Catch a server using this clone even when it uses a different state directory. */
-async function assertSourceProcessesStopped(root: string, allowedPid?: number): Promise<void> {
+async function assertSourceProcessesStopped(root: string, allowedPids?: number | readonly number[]): Promise<void> {
+  const allowed = new Set<number>([process.pid, ...(Array.isArray(allowedPids) ? allowedPids : allowedPids !== undefined ? [allowedPids] : [])]);
   const result = await runProcess('ps', ['-axo', 'pid=,command='], { cwd: root, maxOutputBytes: 4 * 1024 * 1024 });
   if (result.code !== 0 || result.timedOut || result.truncated) throw new Error('Could not check running processes for this checkout; the source was not changed.');
   const entries = [join(root, 'dist/cli.js'), join(root, 'apps/server/src/cli.ts')];
@@ -103,7 +104,7 @@ async function assertSourceProcessesStopped(root: string, allowedPid?: number): 
     const match = /^\s*(\d+)\s+(.+)$/.exec(line);
     if (!match) continue;
     const pid = Number(match[1]);
-    if (pid === process.pid || pid === allowedPid) continue;
+    if (allowed.has(pid)) continue;
     const command = match[2];
     let usesSource = entries.some(entry => command.includes(entry));
     if (!usesSource && /(?:dist\/cli\.js|apps\/server\/src\/cli\.ts)(?:\s|$)/.test(command)) {
@@ -143,6 +144,7 @@ export async function runSourceUpdate(options: {
   app?: boolean;
   configuration?: string;
   runningPid?: number;
+  supervisorPid?: number;
   lifecycle: UpdateLifecycle;
 }): Promise<void> {
   const { current, lifecycle } = options;
@@ -193,7 +195,8 @@ export async function runSourceUpdate(options: {
     const source = await readSourceInfo(root);
     originalCommit = source.commit;
     if (source.dirty || !source.tag || !source.commit) throw new Error('Updating needs a clean checkout of a release tag. Deal with local changes or development commits, then switch to a release tag.');
-    await assertSourceProcessesStopped(root, options.runningPid);
+    const allowedPids = [options.runningPid, options.supervisorPid].filter((pid): pid is number => typeof pid === 'number');
+    await assertSourceProcessesStopped(root, allowedPids);
     const branch = await runProcess('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: root, env: gitEnvironment() });
     logFile(`Before update: ${source.tag} · ${source.commit} · ${branch.code === 0 ? branch.stdout.trim() : 'detached HEAD'}`);
     const check = await checkForUpdates({ root, current });

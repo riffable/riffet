@@ -3,7 +3,7 @@ import { access, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { MachineReport, NativeBackendId } from '../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
 import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
 import { detectTailscale, tmuxTooOld } from '@riffet/plugin-api/kit';
@@ -20,7 +20,7 @@ import { TMUX_MIN_VERSION } from './terminal/control.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
 import { officeConverter } from './previews/office-convert.js';
-import { formatCrashSummary, readRecentCrashes } from './crash-diagnostics.js';
+import { formatCrashSummary, readCrashGuard, readRecentCrashes } from './crash-diagnostics.js';
 
 export type { DoctorCheck, DoctorStatus };
 
@@ -236,13 +236,19 @@ async function pluginChecks(stateDir: string, settings: SettingsService): Promis
 /** Recent uncaught server crashes (`diagnostics/crash-*.json`) so silent exits show up in `riffet doctor`. */
 function crashHistoryCheck(stateDir: string): DoctorCheck {
   const crashes = readRecentCrashes(stateDir);
+  const guard = readCrashGuard(stateDir);
   if (!crashes.length) return { id: 'server-crashes', label: 'Crash history', status: 'ok', detail: 'no server crashes in the last 24h' };
   const latest = crashes[0]!;
+  const guardNote = guard && Date.now() - Date.parse(guard.at) <= SERVER_BUDGET.recentCrashWindowMs
+    ? guard.action === 'disabled-plugin' && guard.pluginId
+      ? `; auto-disabled plugin ${guard.pluginId}`
+      : '; auto-enabled plugin recovery mode'
+    : '';
   return {
     id: 'server-crashes',
     label: 'Crash history',
     status: 'warn',
-    detail: `${crashes.length} server crash${crashes.length === 1 ? '' : 'es'} in the last 24h; latest ${formatCrashSummary(latest)} (${latest.at})`,
+    detail: `${crashes.length} server crash${crashes.length === 1 ? '' : 'es'} in the last 24h; latest ${formatCrashSummary(latest)} (${latest.at})${guardNote}`,
     fix: latest.file ? `Inspect ${latest.file} and \`riffet logs\`.` : 'Run `riffet logs` to inspect the crash stack.',
   };
 }

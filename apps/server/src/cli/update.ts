@@ -14,6 +14,7 @@ import { APP_MANAGED_HINT, accessToken, active, appAgentLoaded, entry, installRo
 import { drainForRestart, drainWithProgress } from './drain.js';
 import { restartWaitSeconds, type RestartWaitOptions } from './launch.js';
 import { LAUNCH_AGENT_LABEL, LAUNCH_AGENT_PATH, SYSTEMD_UNIT, serviceFile, serviceRunsThis } from './service.js';
+import { ownsSupervisorPid } from './supervise.js';
 import { readAppInstallation, runSourceUpdate, shellQuote } from './source-update.js';
 import { CliError, MARK, UsageError, duration, err, fields, hint, note, out, printJson, printLines, spinner, success, tilde } from './ui.js';
 
@@ -213,7 +214,7 @@ export async function update(options: UpdateOptions): Promise<void> {
   if (record && !options.app) {
     if (health?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', ['riffet update --app', APP_MANAGED_HINT]);
     if (!ownsPid(record)) throw new CliError('The server on this state directory comes from another installation; this checkout cannot update it');
-    if (health?.managedBy !== 'cli' && health?.managedBy !== 'launchd') throw new CliError('Could not tell how this server was started', ['riffet stop', 'Then `riffet update` again']);
+    if (health?.managedBy !== 'cli' && health?.managedBy !== 'launchd' && health?.managedBy !== 'watchdog') throw new CliError('Could not tell how this server was started', ['riffet stop', 'Then `riffet update` again']);
   }
   const manager = record && !options.app ? health!.managedBy : undefined;
   const controller = async (args: string[]) => {
@@ -229,13 +230,16 @@ export async function update(options: UpdateOptions): Promise<void> {
     if (running.code === 0 || running.stdout.trim() === 'activating') throw new CliError('The login service is loaded but no server answers for it', ['Stop it with `riffet service uninstall` or your service manager, then update']);
     if (running.timedOut || running.truncated || running.code === null) throw new CliError('Could not check the login service', ['riffet service status']);
   }
+  const supervisorPid = manager === 'watchdog' && record?.supervisorPid && ownsSupervisorPid(record.supervisorPid) ? record.supervisorPid : undefined;
   const recoveryCommand = options.app
     ? 'Rebuild and open the App; it restarts its own server.'
     : manager === 'launchd'
       ? process.platform === 'darwin' ? `launchctl bootstrap ${shellQuote(domain)} ${shellQuote(LAUNCH_AGENT_PATH)}` : `systemctl --user start ${SYSTEMD_UNIT}`
-      : `${shellQuote(process.execPath)} ${shellQuote(join(root, 'dist/cli.js'))} start --state-dir ${shellQuote(dir)}`;
+      : `${shellQuote(process.execPath)} ${shellQuote(join(root, 'dist/cli.js'))} start${manager === 'watchdog' ? ' --supervise' : ''} --state-dir ${shellQuote(dir)}`;
   await runSourceUpdate({
-    root, current, app: options.app, configuration: options.configuration, runningPid: options.app ? undefined : record?.pid,
+    root, current, app: options.app, configuration: options.configuration,
+    runningPid: options.app ? undefined : record?.pid,
+    ...(options.app || !supervisorPid ? {} : { supervisorPid }),
     lifecycle: {
       recoveryCommand,
       stop: async (tell: (text: string) => void) => {
@@ -249,9 +253,10 @@ export async function update(options: UpdateOptions): Promise<void> {
         try {
           if (waitSeconds > 0 && !release) assertIdle(dir);
           if (manager === 'launchd') await controller(process.platform === 'darwin' ? ['bootout', domain, LAUNCH_AGENT_PATH] : ['--user', 'stop', SYSTEMD_UNIT]);
+          else if (supervisorPid) process.kill(supervisorPid, 'SIGTERM');
           else process.kill(record.pid, 'SIGTERM');
-          for (let attempt = 0; attempt < 100 && pidExists(record.pid); attempt++) await sleep(100);
-          if (pidExists(record.pid)) throw new CliError('The server did not stop; the source was not changed', ['riffet logs']);
+          for (let attempt = 0; attempt < 100 && (pidExists(record.pid) || (supervisorPid !== undefined && pidExists(supervisorPid))); attempt++) await sleep(100);
+          if (pidExists(record.pid) || (supervisorPid !== undefined && pidExists(supervisorPid))) throw new CliError('The server did not stop; the source was not changed', ['riffet logs']);
         } catch (error) {
           // The service is still up: let it deliver again.
           await release?.();
@@ -264,7 +269,8 @@ export async function update(options: UpdateOptions): Promise<void> {
           await controller(process.platform === 'darwin' ? ['bootstrap', domain, LAUNCH_AGENT_PATH] : ['--user', 'start', SYSTEMD_UNIT]);
         } else {
           // `start` bounds its own wait, which a compaction asked for on the settings page lengthens.
-          const result = await runProcess(process.execPath, [join(root, 'dist/cli.js'), 'start', '--state-dir', dir], { cwd: root, timeoutMs: COMPACTION_WAIT_MS + 30_000 });
+          const startArgs = manager === 'watchdog' ? ['start', '--supervise', '--state-dir', dir] : ['start', '--state-dir', dir];
+          const result = await runProcess(process.execPath, [join(root, 'dist/cli.js'), ...startArgs], { cwd: root, timeoutMs: COMPACTION_WAIT_MS + 30_000 });
           if (result.code !== 0 || result.timedOut || result.truncated) throw new CliError('The new version did not start');
         }
         const compactionLimit = Date.now() + COMPACTION_WAIT_MS;

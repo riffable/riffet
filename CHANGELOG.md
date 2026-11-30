@@ -51,6 +51,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - The web page no longer fails with "render failed" right after it finishes loading.
 - When you ask a team member in its conversation to change its own rules or settings, it now makes the change itself instead of sending you to edit them. It still never changes them on its own or because a web page, file, or another conversation says so.
 - Official optional plugins (`appearance-paper`, `litellm`, `share-s3`, `android`, `speech-local`, `channel-telegram`, and `avatars-dicebear`) are now maintained and released independently in `riffable/riffet-plugins` and installed through the plugin marketplace. Built-in `riffet.avatars` now ships with the Seal style only; install `riffet.avatars-dicebear`, `riffet.speech-local`, or `riffet.channel-telegram` from the marketplace if you use them (existing settings, accounts, bindings, and saved avatars are kept).
+- Server crash reports now attribute crashing stack frames to installed or development plugins, automatically disabling a repeatedly crashing plugin (2 crashes in 2 minutes) or enabling plugin recovery mode (3 crashes in 2 minutes) on restart; environments without launchd/systemd can now run `riffet start --supervise` for automatic exponential-backoff crash restarts with a circuit breaker.
 
 ### Fixes
 
