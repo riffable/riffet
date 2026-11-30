@@ -110,6 +110,8 @@ export function createListsStore(deps: ListsDeps) {
   let revision = 0;
   /** An in-flight delta only belongs to the list revision it started from. */
   let bootstrapGeneration = 0;
+  /** Timestamp of the latest confirmed server response; captured into `savedAt` when transitioning offline. */
+  let lastConfirmedAt = cached?.savedAt ?? 0;
   let negotiatedProtocol = cached?.bootstrap.protocol;
   /** Projects have their own write generation: session updates must not invalidate their reads. */
   let projectsGeneration = 0;
@@ -243,6 +245,7 @@ export function createListsStore(deps: ListsDeps) {
         listCache.save(next);
         // The baseline a later delta's state changes are told against.
         sessionStates = new Map(sessions.map((item) => [item.id, item.state]));
+        lastConfirmedAt = Date.now();
         store.set({
           loaded: true,
           projectlessTasks: data.protocol?.features.includes('projectless-tasks') ?? false,
@@ -257,7 +260,7 @@ export function createListsStore(deps: ListsDeps) {
           ...(data.owner && !linked ? { owner: data.owner } : {}),
           ...(!linked ? { access: data.access } : {}),
           status: 'fresh',
-          savedAt: Date.now(),
+          savedAt: lastConfirmedAt,
           bootError: '',
           bootUnreachable: false,
         });
@@ -350,7 +353,12 @@ export function createListsStore(deps: ListsDeps) {
      * masking it as offline.
      */
     fail(message: string, unreachable = false) {
-      store.set({ bootError: message, bootUnreachable: unreachable, status: unreachable ? 'offline' : 'fresh' });
+      store.set({
+        bootError: message,
+        bootUnreachable: unreachable,
+        status: unreachable ? 'offline' : 'fresh',
+        ...(unreachable && lastConfirmedAt ? { savedAt: lastConfirmedAt } : {}),
+      });
     },
 
     /** Updates the local list copy after an out-of-band shell change (e.g. a work-item status change). */
@@ -506,8 +514,12 @@ export function createListsStore(deps: ListsDeps) {
       let sessionsInFlight = false, sessionsAgain = false, terminalsInFlight = false, terminalsAgain = false;
       /** A whole list dropped for a local write is read once more at once; a stream writing on every frame must not keep it reading. */
       let fullRetried = false;
+      const markOffline = () => {
+        if (!active || store.get().status === 'offline') return;
+        store.set({ status: 'offline', ...(lastConfirmedAt ? { savedAt: lastConfirmedAt } : {}) });
+      };
       const onReadError = (error: unknown) => {
-        if (active && isUnreachable(error)) store.set({ status: 'offline' });
+        if (active && isUnreachable(error)) markOffline();
       };
       const readSessions = () => {
         if (sessionsInFlight) { sessionsAgain = true; return; }
@@ -522,8 +534,15 @@ export function createListsStore(deps: ListsDeps) {
           .then((answer) => {
             if (!active) return;
             if (requestedBootstrapGeneration !== bootstrapGeneration) { sessionsAgain = true; return; }
-            if (store.get().status === 'offline') deps.handlers.reload();
-            else store.set({ status: 'fresh' });
+            lastConfirmedAt = Date.now();
+            if (store.get().status === 'offline') {
+              // Leave `offline` immediately on a confirmed answer and kick one full reload to
+              // catch up non-session domains without letting rapid polls supersede it.
+              if (!pendingBootstrap) deps.handlers.reload();
+              store.set({ status: pendingBootstrap ? 'syncing' : 'fresh' });
+            } else if (store.get().status !== 'fresh' && !pendingBootstrap) {
+              store.set({ status: 'fresh' });
+            }
             if (answer.unchanged) return;
             const current = store.get();
             const { full, sessions: incoming, removed = [] } = answer.data;
@@ -646,6 +665,7 @@ export function createListsStore(deps: ListsDeps) {
         window.clearTimeout(stableTimer);
         stableTimer = window.setTimeout(() => { retries = 0; }, STREAM_STABLE_MS);
         pushed = true;
+        if (store.get().status === 'offline' && !sessionsInFlight && !pendingBootstrap) readSessions();
         if (opened) {
           // One catch-up per flap burst, on the trailing edge.
           window.clearTimeout(reconnectedTimer);
@@ -729,10 +749,14 @@ export function createListsStore(deps: ListsDeps) {
       const stopReachability = subscribeServerReachability((event) => {
         if (!active || event.serverId !== deps.server) return;
         if (!event.reachable) {
-          if (store.get().status !== 'offline') store.set({ status: 'offline' });
+          if (event.probe && pushed) {
+            if (!sessionsInFlight && !pendingBootstrap) readSessions();
+            return;
+          }
+          markOffline();
           return;
         }
-        if (store.get().status === 'offline') readSessions();
+        if (store.get().status === 'offline' && !sessionsInFlight && !pendingBootstrap) readSessions();
       });
       reconnectNow = () => {
         if (!active) return;

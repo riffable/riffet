@@ -1583,6 +1583,10 @@ msgstr "Sidebar button · title"
 msgid "侧栏收起"
 msgstr "Sidebar collapsed"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "侧栏收起、手机端或对端离线时的页头与会话头：不添行，悬停切换重试"
+msgstr "Page and session headers when the sidebar is collapsed, on mobile, or for an offline peer: no extra row, reveals Retry on hover"
+
 #: src/app/design/mac/StylesChapter.tsx
 msgid "侧栏行高"
 msgstr "Sidebar row height"
@@ -10283,10 +10287,6 @@ msgstr "Page header"
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "页头 52 · 内容列居中"
 msgstr "Page header 52 · centered content column"
-
-#: src/app/design/patterns/FeedbackChapter.tsx
-msgid "页头、会话头与输入框工具行：不添行，悬停切换重试"
-msgstr "Page header, session header, and composer toolbar: no extra row; hover switches to reconnect"
 
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "页头、单一滚动区、内容列档位"

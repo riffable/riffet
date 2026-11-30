@@ -1583,6 +1583,10 @@ msgstr "侧栏按钮 · 标题"
 msgid "侧栏收起"
 msgstr "侧栏收起"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "侧栏收起、手机端或对端离线时的页头与会话头：不添行，悬停切换重试"
+msgstr "侧栏收起、手机端或对端离线时的页头与会话头：不添行，悬停切换重试"
+
 #: src/app/design/mac/StylesChapter.tsx
 msgid "侧栏行高"
 msgstr "侧栏行高"
@@ -10283,10 +10287,6 @@ msgstr "页头"
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "页头 52 · 内容列居中"
 msgstr "页头 52 · 内容列居中"
-
-#: src/app/design/patterns/FeedbackChapter.tsx
-msgid "页头、会话头与输入框工具行：不添行，悬停切换重试"
-msgstr "页头、会话头与输入框工具行：不添行，悬停切换重试"
 
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "页头、单一滚动区、内容列档位"

@@ -509,6 +509,8 @@ export interface ServerReachabilityEvent {
   /** The linked server id, or undefined for the entry server. */
   serverId?: string;
   reachable: boolean;
+  /** True when a single timed-out read should trigger a probe instead of flipping an open stream offline at once. */
+  probe?: boolean;
 }
 
 const reachabilityListeners = new Set<(event: ServerReachabilityEvent) => void>();
@@ -566,7 +568,16 @@ export async function requestResponse(path: string, init: RequestInit = {}): Pro
   } catch (error) {
     // A timed read that went quiet is a lost connection; only the caller's own abort is passed through.
     if (init.signal?.aborted && !expired.has(init.signal)) throw error;
-    emitServerReachability({ reachable: false });
+    // Best-effort keepalive beacons (e.g. tab-hide metrics/jank uploads) are subject to browser
+    // 64 KB quotas and lifecycle aborts; their failure must not mark the workbench offline.
+    if (!init.keepalive) {
+      const timedOut = Boolean(init.signal && expired.has(init.signal));
+      emitServerReachability({
+        ...(targetServerId ? { serverId: targetServerId } : {}),
+        reachable: false,
+        ...(timedOut ? { probe: true } : {}),
+      });
+    }
     throw new HttpError(0, error instanceof Error ? error.message : 'Network request failed');
   }
   if (!response.ok && !(response.status === 304 && headers.has('If-None-Match'))) {

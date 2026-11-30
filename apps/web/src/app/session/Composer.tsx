@@ -5,7 +5,7 @@ import { IconChevronDown, IconMaximize, IconMic, IconMinimize, IconPaperclip } f
 import { REMOTE_SPEECH_RECOGNIZER } from '@contracts';
 import { Collapse } from '@/components/ui/collapse';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
-import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import type { PromptContextReference } from '@/lib/api';
 import { usePlugins } from '@/lib/plugins';
@@ -897,7 +897,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               stranded from the model while the send button sat right against it.
             */}
             <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 md:flex-nowrap">
-              {serverOffline && !compact && <OfflineStatusPill label={server.label} onRetry={server.retry} />}
               {!isMobile && props.usage && <span className="hidden md:inline-flex"><ContextMeter usage={props.usage} onCompact={props.onCompact} compacting={props.compacting} compactDisabled={effectiveCompactDisabled} /></span>}
               {!isMobile && props.startPickers && <span className="hidden min-w-0 md:inline-flex">{props.startPickers}</span>}
               {!isMobile && !modelLeadsRow && hasDesktopModelPicker && <span className="hidden min-w-0 md:inline-flex">{renderModelPicker()}</span>}

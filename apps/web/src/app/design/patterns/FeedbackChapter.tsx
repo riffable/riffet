@@ -95,7 +95,7 @@ function ServerOffline() {
   const { t } = useLingui();
   return (
     <Frame className="grid grid-cols-3 gap-x-6 gap-y-8 p-8 max-md:grid-cols-1 max-md:p-4">
-      <Cell name="OfflineStatusPill" where={t`页头、会话头与输入框工具行：不添行，悬停切换重试`}>
+      <Cell name="OfflineStatusPill" where={t`侧栏收起、手机端或对端离线时的页头与会话头：不添行，悬停切换重试`}>
         <div className="flex flex-wrap items-center gap-2">
           <OfflineStatusPill onRetry={() => undefined} />
           <OfflineStatusPill label={t`Mac Studio 离线`} onRetry={() => undefined} />

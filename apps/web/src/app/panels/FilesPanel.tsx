@@ -8,7 +8,7 @@ import { ContentPreview } from '@/components/ContentPreview';
 import { EmptyState, Segmented, Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ResizeHandle } from '@/components/ui/resize-handle';
-import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { isApplePlatform, shortcutLabel } from '@/lib/platform';
@@ -734,7 +734,6 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     <div className={cn('flex min-h-0 flex-1 flex-col', usages && 'hidden')}>
       <div className="flex h-9 shrink-0 items-center gap-1 pl-3 pr-1.5">
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg-2">{project.name}</span>
-        {server.offline && <OfflineStatusPill label={server.label} onRetry={server.retry} />}
         {newMenu('')}
         <Tip label={t`定位当前文件`}><Button size="icon-xs" variant="quiet" aria-label={t`定位当前文件`} disabled={!previewFilePath} onClick={locate}><IconTarget /></Button></Tip>
       </div>

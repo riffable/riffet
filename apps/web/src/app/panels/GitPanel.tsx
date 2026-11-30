@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { EmptyState, Input, Segmented, Spinner, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type ProjectRecord } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
@@ -332,9 +332,13 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 px-3 py-2">
         <Segmented size="xs" className="max-md:[&_button]:h-8 max-md:[&_button]:px-3 max-md:[&_button]:text-sm" value={tab} onChange={setTab} ariaLabel={t`Git view`} options={[{ value: 'changes', label: t`Changes` }, ...(status ? [{ value: 'history' as const, label: t`History` }] : []), { value: 'checkpoints', label: t`Checkpoints` }, ...(!project.system ? [{ value: 'worktrees' as const, label: t`Worktrees` }] : [])]} />
-        {server.offline
-          ? <OfflineStatusPill label={server.label} onRetry={server.retry} className="ml-auto" />
-          : (tab === 'changes' || tab === 'history') && <Tip label={t`Refresh`}><Button size="icon-xs" variant="quiet" className="ml-auto max-md:size-10" aria-label={t`Refresh`} onClick={() => void refreshStatus()}><IconRefreshCw /></Button></Tip>}
+        {(tab === 'changes' || tab === 'history') && (
+          <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="ml-auto">
+            <Tip label={t`Refresh`} disabled={server.offline}>
+              <Button size="icon-xs" variant="quiet" className={cn(!server.offline && 'ml-auto', 'max-md:size-10')} aria-label={t`Refresh`} disabled={server.offline} onClick={() => void refreshStatus()}><IconRefreshCw /></Button>
+            </Tip>
+          </OfflineActionTip>
+        )}
       </div>
 
       {tab === 'changes' && (

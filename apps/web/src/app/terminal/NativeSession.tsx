@@ -53,7 +53,7 @@ import { SubagentSession } from '../session/SubagentSession';
 import { NativeJobStoreContext, SubagentContext, SubagentStoreContext, useRunningSubagentCount, type SubagentRenderer, type SubagentTarget } from '../session/subagents';
 import { BackgroundWorkIndicator, WorkingIndicator, type TurnAction } from '../session/Timeline';
 import { ActivityContext, liveBackgroundActivities, useActivityControls } from '../session/Activities';
-import { ImageSourceContext, projectImageSource } from '../session/imageSource';
+import { ImageSourceContext, sessionImageSource } from '../session/imageSource';
 import { conversationFiles, FileAccessContext, resolveFileMention } from '../session/fileAccess';
 import { TranscriptView } from '../session/TranscriptView';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
@@ -69,7 +69,7 @@ import { HandoffDialog, SaveAutomationDialog } from '../session/SessionHandoff';
 import { AttemptStrip } from '../session/Attempts';
 import { shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 import { MessageCommandsContext } from '../session/messageCommands';
-import { useCatalog, useLists, useStores } from '../state/stores';
+import { useCatalog, useLists, useStores, useUi } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
 import { AgentCallsProvider } from '../session/agentCalls';
 import type { AgentMentionSource } from '../session/agentMentions';
@@ -801,7 +801,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     const item = latestTimeline.current.find((entry) => entry.kind === 'tool' && entry.event.data.toolCallId === toolCallId);
     return item?.event;
   }, []);
-  const imageSource = useMemo(() => projectImageSource(session.projectId), [session.projectId]);
+  const imageSource = useMemo(() => sessionImageSource(session.projectId, session.id), [session.projectId, session.id]);
   const onRevealPath = useRevealInFinder(session.projectId, onError);
   // Mentions resolve against the files touched so far, read when a mention renders: the access
   // stays stable, so memoized rows do not re-render on every streamed event.
@@ -1252,9 +1252,13 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   // Session.state may aggregate background children; the conversation header describes only the
   // foreground phase once the native control stream has answered, including an explicit idle.
   // An accepted first message can be preparing before the CLI reports a live phase.
+  const sidebarCollapsed = useUi((state) => state.sidebarCollapsed);
+  const showHeaderServerOffline = (serverAvailability.entryOffline || serverAvailability.peerOffline)
+    && (sidebarCollapsed || mobileViewport || serverAvailability.peerOffline);
   const headerStatus = archived ? ''
     : connectionNotice === 'conflict' ? 'connection:conflict'
-    : serverOffline ? 'server-offline'
+    : showHeaderServerOffline ? 'server-offline'
+    : connectionNotice && !serverAvailability.entryOffline && !serverAvailability.peerOffline ? `connection:${connectionNotice}`
     : starting || sendingInitial ? 'starting'
     : !native.statusKnown ? busy ? 'busy' : 'connecting'
     : recognizedInteraction ? 'interaction' : unknownAttention ? 'attention' : busy ? 'busy' : !silentConfigBoot && phase === 'offline' ? 'offline' : '';

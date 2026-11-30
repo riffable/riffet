@@ -88,9 +88,108 @@ describe('server availability', () => {
       fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'SERVICE_CLOSED', message: 'Shutting down' } }), { status: 503, headers: { 'content-type': 'application/json' } }));
       await expect(requestResponse('/api/servers/peer-1/sessions')).rejects.toThrow();
       expect(events).toEqual([{ reachable: true }, { serverId: 'peer-1', reachable: false }]);
+
+      // Network failure on a linked peer targets only that peer, not the entry server.
+      events.length = 0;
+      fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await expect(requestResponse('/api/servers/peer-1/sessions')).rejects.toThrow();
+      expect(events).toEqual([{ serverId: 'peer-1', reachable: false }]);
+
+      // Best-effort keepalive beacons never flip the workbench offline on rejection.
+      events.length = 0;
+      fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await expect(requestResponse('/api/client-jank', { method: 'POST', keepalive: true })).rejects.toThrow();
+      expect(events).toEqual([]);
     } finally {
       unsubscribe();
       fetchSpy.mockRestore();
+    }
+  });
+
+  it('recovers from offline with a single bootstrap reload instead of a readSessions livelock', async () => {
+    const cached = {
+      savedAt: 1_000,
+      bootstrap: { projects: [], sessions: [], terminals: [], settings: {}, csrfToken: '' },
+    };
+    let resolveBootstrap!: (response: Response) => void;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/bootstrap')) {
+        return new Promise<Response>((resolve) => { resolveBootstrap = resolve; });
+      }
+      if (url.includes('/api/sessions')) {
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json', ETag: 'W/"2"' } }));
+      }
+      if (url.includes('/api/terminals')) {
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } }));
+    });
+    class FakeEventSource {
+      static CLOSED = 2;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    const stubWindow = {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      location: { href: 'http://127.0.0.1:4337/' },
+    };
+    const stubDocument = {
+      visibilityState: 'visible',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    if (!originalWindow) vi.stubGlobal('window', stubWindow);
+    if (!originalDocument) vi.stubGlobal('document', stubDocument);
+
+    let disconnect: (() => void) | undefined;
+    try {
+      let reloadCount = 0;
+      let lists!: ReturnType<typeof createListsStore>;
+      lists = createListsStore({
+        settings: createSettingsStore({}),
+        selectedSessionId: () => '',
+        handlers: {
+          selectSession: () => {},
+          reload: () => {
+            reloadCount += 1;
+            void lists.load();
+          },
+        },
+        cache: { load: () => cached, save: () => {}, refresh: () => {}, clear: () => {}, retire: () => {} },
+      });
+      disconnect = lists.connect();
+      lists.fail('无法连接 Riffet 服务器', true);
+      expect(lists.get().status).toBe('offline');
+
+      // Any reachable answer triggers a single sessions check -> single bootstrap reload.
+      await requestResponse('/api/models');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(lists.get().status).toBe('syncing');
+      expect(reloadCount).toBe(1);
+
+      resolveBootstrap(new Response(
+        JSON.stringify({ projects: [], sessions: [], terminals: [], settings: {}, csrfToken: '' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(lists.get().status).toBe('fresh');
+      expect(reloadCount).toBe(1);
+    } finally {
+      disconnect?.();
+      fetchSpy.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 
