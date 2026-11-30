@@ -1,6 +1,6 @@
 # Riffet 任务看板与助理
 
-日期：2026-11-16（初稿 2026-11-13）。状态：P1、P2 的服务端与 Web 已实现（Mac 未开始）；P4 助理主对话的服务端与 Web 已实现，助理本身的设计移到 [ASSISTANT.md](ASSISTANT.md)；P3 跟进的服务端与 Web 已实现（[ASSISTANT.md](ASSISTANT.md) §7.2）。交互原型：[design/task-board-demo.html](design/task-board-demo.html)。
+日期：2026-11-16（初稿 2026-11-13）。状态：P1、P2 的服务端与 Web 已实现（Mac 未开始）；P4 助理主对话的服务端与 Web 已实现，助理本身的设计移到 [ASSISTANT.md](ASSISTANT.md)；P3 跟进的服务端与 Web 已实现（[ASSISTANT.md](ASSISTANT.md) §7.2）。
 
 ## 1. 问题与目标
 

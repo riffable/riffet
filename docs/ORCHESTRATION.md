@@ -1,6 +1,6 @@
 # Riffet 审阅发布与会话编排
 
-日期：2026-10-17。状态：服务端能力、API 与 Web 界面已接入。交互探索稿保留在 [design/orchestration-demo.html](design/orchestration-demo.html)，实际行为以本文和当前界面为准。
+日期：2026-10-17。状态：服务端能力、API 与 Web 界面已接入，实际行为以本文和当前界面为准。
 
 这一组能力补齐「agent 写完之后」的工作流：把审阅意见交回 agent、发布改动、按回合回退、分叉或交接会话、多个后端并行尝试同一任务，以及模板与自动化。实现复用已有的 Git 服务、worktree 项目、检查点、原生提交（`createNativeSubmission` / `acceptNativeRun`）与调度器，没有新增依赖；并行尝试保存在设置键 `orchestration:attempt-groups`，自动化与运行记录存在 SQLite（见 §5）。
 

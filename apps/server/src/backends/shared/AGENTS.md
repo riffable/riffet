@@ -45,4 +45,4 @@ verify:
 - 预热命中率低，服务日志持续出现 `prewarm: a new session did not match`：比较两侧的键，看 `launch-input.ts#sessionLaunchInput` 与各后端的 `warmKey` 派生。
 - 等待在服务繁忙时偶发超时：先确认调用走的是 `wait-for.ts#waitFor` 而不是裸 `setTimeout`。
 - 残留的 App Server 进程：`app-server-daemons.ts` 列出的就是本工作台的，用它而不是 `ps | grep` 判断归属。
-- 并行命令的文件改动归错会话：`workspace-observer.ts` 的 `attribute`、`beginEdit`/`endEdit` 与失败命令的 `failed` 匹配约束（Cursor 需确认 `steer.ts` 读取了 `file_path`/`path`/`target_file`）。
+- 并行命令的文件改动归错会话：`workspace-observer.ts` 的 `attribute`、`beginEdit`/`endEdit` 与失败命令的 `failed` 匹配约束（Cursor 驱动需确认 steer 逻辑读取了 `file_path`/`path`/`target_file`）。
