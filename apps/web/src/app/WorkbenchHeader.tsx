@@ -29,15 +29,16 @@ export function togglePanelTab(ui: UiStore, tab: string, shown: string | undefin
  * panel and dock state itself, so toggling them re-renders only this, not the page around it.
  * A stable component type: a parent that rebuilds its `renderHeader` callback does not remount it.
  */
-export function WorkbenchHeader({ sessionId, slots, center }: { sessionId?: string; slots?: HeaderSlots; center?: ReactNode }) {
+export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hidePanelToggle = false, slots, center }: { sessionId?: string; projectId?: string; hidePanelToggle?: boolean; slots?: HeaderSlots; center?: ReactNode }) {
   const { t } = useLingui();
   const { ui, handlers, lists, nav } = useStores();
   const desktop = !useMediaQuery(MOBILE_LAYOUT_QUERY);
-  const projectId = useNav((state) => state.projectId);
+  const navProjectId = useNav((state) => state.projectId);
+  const session = useLists((state) => sessionId ? state.sessions.find((item) => item.id === sessionId) : undefined);
+  const projectId = explicitProjectId ?? session?.projectId ?? navProjectId;
   const project = useLists((state) => state.projects.find((item) => item.id === projectId));
   const quickChat = project?.system === 'quick-chat';
   const originProject = useLists((state) => state.projects.find((item) => item.id === project?.worktree?.originProjectId));
-  const session = useLists((state) => sessionId ? state.sessions.find((item) => item.id === sessionId) : undefined);
   // Resumed in a terminal it would start without the 助理's own prompt and isolation (docs/ASSISTANT.md §4).
   // None of the 个人助理's or team members' conversations is listed, tabbed or resumed outside its launch.
   const assistantOwned = project?.system === 'assistant' || Boolean(session?.agentMemberId);
@@ -49,7 +50,8 @@ export function WorkbenchHeader({ sessionId, slots, center }: { sessionId?: stri
   const sidebarViews = useSidebarViews(project, sessionId);
   const shownTab = shownView(sidebarViews, panelTab)?.id;
   const dockOpen = useUi((state) => state.dockOpen);
-  const infoOpen = useUi((state) => state.sessionInfoOpen);
+  const infoSessionId = useUi((state) => state.sessionInfoSessionId);
+  const infoOpen = Boolean(sessionId && infoSessionId === sessionId);
   const memberSessionsPref = useUi((state) => state.memberSessionsOpen);
   const selectedMemberId = useNav((state) => state.memberId);
   const teamMembers = useLists((state) => state.teamMembers);
@@ -70,8 +72,12 @@ export function WorkbenchHeader({ sessionId, slots, center }: { sessionId?: stri
   const memberSessionsOpen = activeMember
     ? (desktop ? (memberSessionsPref ?? (activeMember.sessionMode === 'fresh' || memberSessionCount > 1)) : false)
     : false;
-  // The popover describes one session; it does not follow the reader to the next, and closes before the next one paints.
-  useLayoutEffect(() => { ui.set({ sessionInfoOpen: false }); }, [ui, sessionId]);
+  // The popover describes one session; close it when switching away from that session.
+  useLayoutEffect(() => {
+    if (sessionId && ui.get().sessionInfoSessionId === sessionId) {
+      ui.setSessionInfoOpen(undefined, false);
+    }
+  }, [ui, sessionId]);
   const [resumeOpen, setResumeOpen] = useState(false);
   return (
     <>
@@ -85,14 +91,14 @@ export function WorkbenchHeader({ sessionId, slots, center }: { sessionId?: stri
       onExpandSidebar={() => ui.setSidebarCollapsed(false)}
       onOpenMobileSidebar={() => ui.setMobileSidebar(true)}
       panelTab={panelOpen ? (quickChat ? 'model-chat' : shownTab) : undefined}
-      panelOffered={quickChat ? Boolean(session || center) : (project?.system !== 'assistant' || sidebarViews.length > 0)}
+      panelOffered={!hidePanelToggle && (quickChat ? Boolean(session || center) : (project?.system !== 'assistant' || sidebarViews.length > 0))}
       onTogglePanel={(tab) => {
         if (quickChat) { ui.setPanelOpen(!ui.get().panelOpen); return; }
         togglePanelTab(ui, tab, shownTab);
       }}
       terminalOpen={dockOpen}
       infoOpen={infoOpen}
-      onInfoOpenChange={(open) => ui.set({ sessionInfoOpen: open })}
+      onInfoOpenChange={(open) => ui.setSessionInfoOpen(sessionId, open)}
       onToggleTerminal={() => ui.setDockOpen((value) => !value)}
       onOpenMemberConfig={(memberId) => handlers.openMemberConfig(memberId)}
       {...(activeMember ? {

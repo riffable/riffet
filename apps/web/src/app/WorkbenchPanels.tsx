@@ -33,7 +33,7 @@ export interface CustomPanelChrome {
  * It owns its mount/animation state and reads the panel state itself, so opening, resizing or
  * switching tabs re-renders this, not the workbench.
  */
-export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTabStrip = false, customPanel, onReference, onOpenWorktree, onWorktreeMerged, onError }: {
+export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTabStrip = false, splitActive = false, customPanel, onReference, onOpenWorktree, onWorktreeMerged, onError }: {
   project?: ProjectRecord;
   sessionId?: string;
   desktop: boolean;
@@ -41,6 +41,8 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
   pageOpen: boolean;
   /** The 独立一行 tab strip spans the top of the window, so the panel starts below it, level with the conversation. */
   belowTabStrip?: boolean;
+  /** While two panes are split side by side, float the context panel over the canvas instead of docking a fourth column. */
+  splitActive?: boolean;
   /** When set, the host renders a portal mount for a conversation's own panel (e.g. Model Chat inspector) inside the same docked/floating/fullscreen frame. */
   customPanel?: {
     title: string;
@@ -82,8 +84,8 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
 
   // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
   const maximized = fullscreen && desktop;
-  // Floating is for the wide desktop layout; a narrower window shows the sheet as before.
-  const floating = floatingPref && desktop && wide;
+  // Floating is for the wide desktop layout; while two panes are split, float automatically to avoid squeezing four columns.
+  const floating = (floatingPref || splitActive) && desktop && wide;
   const customOnChrome = customPanel?.onChrome;
   const customOnSlot = customPanel?.onSlot;
   useEffect(() => {

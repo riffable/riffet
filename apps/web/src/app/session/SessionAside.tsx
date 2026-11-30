@@ -158,7 +158,7 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
 
 const OUTPUT_LIMIT = 8;
 
-function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion, root, onOpenPath }: {
+function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff }: {
   projectId: string;
   sessionId?: string;
   syncOutputs?: SessionOutputsSummary;
@@ -166,6 +166,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
   timelineVersion: number;
   root?: string;
   onOpenPath?: (path: string) => void;
+  onOpenOutputDiff?: (output: SessionOutput) => void;
 }) {
   const { t } = useLingui();
   const cache = useRef(new WeakMap<object, EditCacheEntry>());
@@ -191,7 +192,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
           const status = output.status ?? (output.created ? 'created' : 'modified');
           return (
             <li key={output.path}>
-              <button type="button" onClick={() => setSelected(output)} title={output.path} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+              <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} title={output.path} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                 <span className="grid w-4 shrink-0 place-items-center"><FileIcon entry={{ kind: 'file', name }} className="size-3.5 text-fg-4" /></span>
                 <span className={cn('min-w-0 flex-1 truncate font-mono text-xs text-fg-2', status === 'deleted' && 'line-through text-fg-4')}>{label}</span>
                 <span className="flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">
@@ -227,7 +228,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
  * on screen is `useSessionLayout`'s call, never its contents': an empty column stays a column.
  */
 /** Streamed frames only reach `Outputs`: the plan and the work list keep their memo while the timeline moves. */
-export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, memberRuns, onOpenSession, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, outputs = true }: {
+export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, memberRuns, onOpenSession, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
   projectId: string;
   sessionId?: string;
   outlineRef: Ref<HTMLDivElement>;
@@ -246,6 +247,7 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
   timelineVersion: number;
   root?: string;
   onOpenPath?: (path: string) => void;
+  onOpenOutputDiff?: (output: SessionOutput) => void;
   /** 产出 lists a project's changed files with their diffs; off where the directory is not a project (the 个人助理's). */
   outputs?: boolean;
 }) {
@@ -260,7 +262,7 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
       <div ref={outlineRef} className="contents" />
       {memberRuns && memberRuns.length > 0 && <AsideMemberRuns runs={memberRuns} onOpenSession={onOpenSession} onInspectRun={onInspectRun} />}
       <Work subagentStore={subagentStore} jobStore={jobStore} tasks={backgroundTasks} reportedBackground={reportedBackground} briefs={subagentBriefs} root={root} />
-      {outputs && <Outputs key={sessionId ?? projectId} projectId={projectId} sessionId={sessionId} syncOutputs={syncOutputs} timeline={timeline} timelineVersion={timelineVersion} root={root} onOpenPath={onOpenPath} />}
+      {outputs && <Outputs key={sessionId ?? projectId} projectId={projectId} sessionId={sessionId} syncOutputs={syncOutputs} timeline={timeline} timelineVersion={timelineVersion} root={root} onOpenPath={onOpenPath} onOpenOutputDiff={onOpenOutputDiff} />}
     </aside>
   );
 });

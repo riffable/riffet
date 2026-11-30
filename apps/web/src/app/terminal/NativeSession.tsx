@@ -38,6 +38,9 @@ import { useSessionTranscript } from '../session/useSessionTranscript';
 import { modelUsageAliases, timelineItemTime, type Choice, type SlashCommand } from '../session/model';
 import { ModelPicker, type ModelProviderChoices } from '../session/ModelPicker';
 import { SessionAside } from '../session/SessionAside';
+import { sessionOutputs, type EditCacheEntry, type SessionOutput } from '../session/sessionAsideModel';
+import { clearSessionLiveOutputs, publishSessionLiveOutputs } from '../workspace/sessionLiveOutputs';
+import { SessionOutputPill } from '../workspace/SessionOutputPill';
 import { MemberRunDetailDialog, MemberRunReportsDock, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
 import { ASSEMBLY_MS, ContentColumn, useLingering, useSessionLayout } from '../session/sessionLayout';
 import { ShareDialog } from '../shares/ShareDialog';
@@ -267,6 +270,12 @@ interface Props {
   onReferencesChange: (references: PromptContextReference[]) => void;
   /** Absent where the conversation's files cannot be previewed: its paths are then plain text. */
   onOpenPath?: ((path: string, line?: number) => void) | undefined;
+  /** Desktop multi-pane handler for opening a session output's net diff in a side pane instead of a dialog. */
+  onOpenOutputDiff?: ((output: SessionOutput) => void) | undefined;
+  /** Desktop multi-pane handler for opening or focusing a Follow Diff pane. */
+  onOpenFollowDiff?: (() => void) | undefined;
+  /** False when another workspace pane currently holds focus; gates session-local shortcuts. */
+  paneActive?: boolean;
   onOpenInEditor?: (path: string, line?: number) => void;
   renderHeader: (slots: HeaderSlots) => ReactNode;
   /** A search result asked to see one message in this conversation. */
@@ -377,7 +386,7 @@ function SessionComposerSlot({ autoFocus, className, onSent }: ComposerSlotProps
 /** Same conversations in the same order, as far as a list of them re-renders. */
 const sameIds = (left: readonly Session[], right: readonly Session[]) => left.length === right.length && left.every((item, index) => item === right[index]);
 
-export function NativeSession({ session, initialRun, catalog, continuations, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenInEditor, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
+export function NativeSession({ session, initialRun, catalog, continuations, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, paneActive = true, onOpenInEditor, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
   const { t } = useLingui();
   const mobileViewport = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const tabChrome = useContext(TabChromeContext);
@@ -685,6 +694,83 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   }), [session.title, session.model, backendId, projectName, catalog, t]);
   const messageCommands = useMemo(() => ({ sessionId: session.id, ...(projectSystem ? { projectSystem } : {}), openModelSettings: (section: 'auxiliary' | 'quickchat') => { void stores.nav.navigate(() => { stores.nav.openSettings(section); stores.ui.setMobileSidebar(false); }, { keepUnderlying: true }); } }), [session.id, projectSystem, stores.nav, stores.ui]);
   const liveActivities = useMemo(() => native.activities ?? liveBackgroundActivities(visibleTimeline), [native.activities, visibleTimeline, native.timelineVersion]);
+  const liveOutputCache = useRef(new WeakMap<object, EditCacheEntry>());
+  const liveOutputItems = useMemo<readonly SessionOutput[]>(() => (
+    native.outputs !== undefined ? native.outputs.items : sessionOutputs(visibleTimeline, root, liveOutputCache.current)
+  ), [native.outputs, visibleTimeline, native.timelineVersion, root]);
+  const liveOutputTotal = native.outputs !== undefined ? native.outputs.total : liveOutputItems.length;
+  const editingPaths = useMemo<readonly string[]>(() => {
+    if (assistant) return [];
+    const base = root ? `${root.replace(/\\/g, '/').replace(/\/+$/, '')}/` : '';
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    const pushRaw = (raw: unknown) => {
+      if (typeof raw !== 'string' || !raw.trim()) return;
+      const normalized = raw.replace(/\\/g, '/').trim();
+      const rel = base && normalized.startsWith(base) ? normalized.slice(base.length) : normalized;
+      if (rel && !seen.has(rel)) {
+        seen.add(rel);
+        paths.push(rel);
+      }
+    };
+    const isWriteTool = (data: Record<string, unknown>) => {
+      const kind = typeof data.kind === 'string' ? data.kind.toLowerCase() : '';
+      if (kind === 'edit' || kind === 'write' || kind === 'delete') return true;
+      const name = String(data.toolName ?? data.name ?? data.title ?? '').toLowerCase();
+      return /\b(edit|multiedit|write|notebookedit|str_replace|apply_patch|patch|delete_file|remove_file)\b/.test(name);
+    };
+    for (const item of visibleTimeline) {
+      if (item.kind !== 'tool') continue;
+      const data = item.event.data && typeof item.event.data === 'object' ? (item.event.data as Record<string, unknown>) : undefined;
+      if (!data) continue;
+      const status = data.status;
+      if (status !== 'pending' && status !== 'in_progress' && status !== 'running') continue;
+      const writeTool = isWriteTool(data);
+      const content = Array.isArray(data.content) ? data.content : [];
+      let foundDiffBlock = false;
+      for (const block of content) {
+        if (!block || typeof block !== 'object') continue;
+        const entry = block as Record<string, unknown>;
+        if (entry.type === 'diff' && typeof entry.path === 'string') {
+          foundDiffBlock = true;
+          pushRaw(entry.path);
+        }
+      }
+      if (!writeTool && !foundDiffBlock) continue;
+      pushRaw(data.path ?? data.file_path ?? data.filePath ?? data.notebook_path);
+      const rawInput = data.rawInput && typeof data.rawInput === 'object' ? (data.rawInput as Record<string, unknown>) : undefined;
+      if (rawInput) {
+        pushRaw(rawInput.path ?? rawInput.file_path ?? rawInput.filePath ?? rawInput.notebook_path ?? rawInput.target_file);
+        if (Array.isArray(rawInput.edits)) {
+          for (const edit of rawInput.edits) {
+            if (edit && typeof edit === 'object') pushRaw((edit as Record<string, unknown>).path ?? (edit as Record<string, unknown>).file_path);
+          }
+        }
+      }
+      if (Array.isArray(data.locations)) {
+        for (const loc of data.locations) {
+          if (loc && typeof loc === 'object') pushRaw((loc as Record<string, unknown>).path);
+        }
+      }
+    }
+    return paths;
+  }, [assistant, root, visibleTimeline, native.timelineVersion]);
+  useEffect(() => {
+    if (assistant) {
+      clearSessionLiveOutputs(session.id);
+      return;
+    }
+    publishSessionLiveOutputs({
+      sessionId: session.id,
+      projectId: session.projectId,
+      ...(root ? { root } : {}),
+      items: liveOutputItems,
+      total: liveOutputTotal,
+      editingPaths,
+      updatedAt: Date.now(),
+    });
+  }, [assistant, session.id, session.projectId, root, liveOutputItems, liveOutputTotal, editingPaths]);
+  useEffect(() => () => clearSessionLiveOutputs(session.id), [session.id]);
   // The header and the side column list these; they keep their memo while the transcript streams.
   const backgroundKey = liveActivities.map((activity) => `${activity.id}:${activity.status}:${activity.title}:${activity.startedAt ?? ''}`).join('\n');
   const backgroundActivities = useMemo(() => liveActivities, [backgroundKey]);
@@ -1219,15 +1305,29 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const views = viewIds.flatMap((id) => offered.filter((entry) => entry.id === id));
   const switcher = !mobileViewport && !subagentOpen && views.length > 1;
   const viewsKey = viewIds.join();
-  useViewShortcuts(viewIds, changeView, switcher);
+  useViewShortcuts(viewIds, changeView, switcher && paneActive);
+  const showHeaderOutputPill = layout.aside === 'none' && !assistant && !mobileViewport && Boolean(onOpenOutputDiff) && (liveOutputItems.length > 0 || editingPaths.length > 0);
   // A different alert is a new arrival; the same one re-rendering is not.
-  const alertsKey = `${tabbedAlert ? headerStatus : ''}|${runtimeProgressShown ? 'progress' : runtimeNotice ? `${runtimeNotice.tone}:${runtimeNotice.action?.id ?? ''}` : ''}`;
+  const alertsKey = `${showHeaderOutputPill ? 'outputs' : ''}|${tabbedAlert ? headerStatus : ''}|${runtimeProgressShown ? 'progress' : runtimeNotice ? `${runtimeNotice.tone}:${runtimeNotice.action?.id ?? ''}` : ''}`;
   const header = useMemo(() => renderHeader({
     views: switcher && prefs.placement === 'header' ? <ViewSwitch views={viewsKey.split(',').flatMap((id) => offered.filter((entry) => entry.id === id))} value={view} onChange={changeView} /> : undefined,
     usage: native.context,
     approval: backendCapabilities?.permissions.find((mode) => mode.id === approval)?.label,
     // Shown in the row only while the route is changing or failing; the route in force is in the ⋯ menu.
-    alerts: tabbedAlert ? <>{runtimeAlert()}{statusSlot()}</> : runtimeAlert(),
+    alerts: (
+      <>
+        {showHeaderOutputPill && onOpenOutputDiff && (
+          <SessionOutputPill
+            sessionId={session.id}
+            projectId={session.projectId}
+            onOpenDiff={(path, preferSession, outsideProject) => onOpenOutputDiff({ path, added: 0, removed: 0, created: false, hasSnapshotDiff: preferSession, outsideProject })}
+            onOpenFile={onOpenPath}
+            onOpenFollowDiff={onOpenFollowDiff}
+          />
+        )}
+        {tabbedAlert ? <>{runtimeAlert()}{statusSlot()}</> : runtimeAlert()}
+      </>
+    ),
     alertsKey,
     infoBadge: runningSubagents > 0 || (native.status.activity?.background ?? 0) > 0 || activeMemberRuns || Boolean(infoNotice),
     info: (
@@ -1284,7 +1384,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
   const dialogs = (
     <>
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
@@ -1568,7 +1668,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
               ? <BackgroundWorkIndicator
                   agents={delegatedAgents}
                   workflows={delegatedWorkflows}
-                  onOpen={() => stores.ui.set({ sessionInfoOpen: true })}
+                  onOpen={() => stores.ui.setSessionInfoOpen(session.id, true)}
                 />
               : undefined}
           empty={!working && (
@@ -1698,6 +1798,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             timelineVersion={native.timelineVersion}
             root={root}
             onOpenPath={onOpenPath}
+            onOpenOutputDiff={onOpenOutputDiff}
             outputs={!assistant}
           />
           </ActivityContext.Provider>

@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { EmptyState, UnderlineTabs } from '@/components/ui/controls';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { IconArchive, IconSquareKanban, IconBookmark, IconBot, IconBrain, IconCalendarClock, IconChartColumn, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
+import { IconArchive, IconSquareKanban, IconBookmark, IconBot, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery, useMobileViewport } from '@/lib/use-media-query';
 import { BrandMark, LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -70,6 +70,11 @@ import { serverOfObject } from '@/lib/server-routing';
 import { TabChromeContext } from './tabs/chrome';
 import { TabBar } from './tabs/TabBar';
 import { useTabs } from './tabs/useTabs';
+import { WorkspaceCanvas } from './workspace/WorkspaceCanvas';
+import { useWorkspace } from './workspace/useWorkspace';
+import { activeSessionIdOf } from './workspace/workspaceStore';
+import type { WorkspacePane } from './workspace/types';
+import { useDraftsGuard } from './panels/fileDrafts';
 import { AppearanceBackdrop } from '@/components/appearance-backdrop';
 import { WorkbenchOverlays } from './WorkbenchOverlays';
 import { Onboarding } from './onboarding/Onboarding';
@@ -136,7 +141,7 @@ export function Workbench({ onLogout }: { onLogout?: () => void }) {
 
 function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const { t } = useLingui();
-  const { lists, nav, ui, tabs, catalog, settings: settingsStore, handlers, workItems, approvals: approvalsStore } = useStores();
+  const { lists, nav, ui, tabs, workspace, catalog, settings: settingsStore, handlers, workItems, approvals: approvalsStore } = useStores();
   const loaded = useLists((state) => state.loaded);
   const projectlessTasks = useLists((state) => state.projectlessTasks);
   const sessionReferences = useLists(state => state.sessionReferences);
@@ -187,6 +192,13 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const owner = useLists((state) => state.owner);
   const panelFullscreen = useUi((state) => state.panelFullscreen);
   const references = useUi((state) => state.references);
+  const referencesBySession = useUi((state) => state.referencesBySession);
+  const workspacePanes = useWorkspace((state) => state.panes);
+  const activeSessionPaneId = useWorkspace((state) => state.activeSessionPaneId);
+  const activeWorkspaceSessionId = useWorkspace(activeSessionIdOf);
+  // Keep page-level unsaved-file reload guard active even when a dirty file tab is not mounted.
+  useDraftsGuard();
+  const paneHeaderRenderers = useRef(new Map<string, (slots: HeaderSlots) => ReactNode>());
   const extensionsFocus = useUi((state) => state.extensionsFocus);
   const pendingProviderTarget = useUi((state) => state.pendingProviderTarget);
   const creating = useUi((state) => state.creating);
@@ -466,8 +478,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const sidebarSessions = useSidebarSessions(sidebarProjects, sessions, sidebarSelectedSessionId, t`未关联项目`, t`模型对话`);
   /** On the 助理 or a team member's page: with no overlay page open, never tabbed or listed in the sidebar. */
   const assistantPage = Boolean((activeMember || isAssistantProject(project)) && !anyPageOpen);
+  const workspaceMultiPane = desktop && workspacePanes.length > 1;
+  const workspaceHasNonSession = desktop && workspacePanes.some((pane) => pane.tabs.some((tab) => tab.kind === 'file' || tab.kind === 'review'));
+  const stripTabs = tabbed && tabStyle === 'strip' && !workspaceMultiPane && !workspaceHasNonSession;
   // On the 助理 page the inline style has no tab bar to host the header's actions, so the header keeps its own row.
-  const tabChrome = useMemo(() => tabbed && !(tabStyle === 'inline' && assistantPage) ? { actions: tabActions } : null, [tabbed, tabStyle, assistantPage, tabActions]);
+  const tabChrome = useMemo(() => (tabbed && stripTabs) ? { actions: tabActions } : null, [tabbed, stripTabs, tabActions]);
   useDocumentTitle(pageOpen ? undefined : assistantPage && session ? { ...session, title: activeMember?.name ?? t`个人助理` } : session, sidebarSessions.unreadCount, settingsOpen ? t`设置` : mainViewId ? (activeMainView?.title ?? t`插件`) : pluginsOpen ? t`插件` : extensionsOpen ? t`扩展管理` : statsOpen ? t`统计` : inboxOpen ? t`收件箱` : tasksOpen ? t`任务看板` : automationsOpen ? t`自动化` : councilOpen ? t`模型协作` : marksOpen ? t`收藏夹` : designOpen ? t`设计规范` : quickChat ? t`模型对话` : assistantPage ? (activeMember?.name ?? t`个人助理`) : project?.name);
 
   const upsertSession = lists.upsertSession;
@@ -807,9 +822,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   }, [lists, nav, handlers]);
 
   const addReference = useCallback((reference: PromptContextReference) => {
-    ui.addReference(reference);
+    const targetSessionId = activeWorkspaceSessionId || nav.get().sessionId;
+    if (targetSessionId) ui.addReferenceFor(targetSessionId, reference);
+    else ui.addReference(reference);
     if (window.matchMedia(MOBILE_LAYOUT_QUERY).matches) ui.setPanelOpen(false);
-  }, [ui]);
+  }, [activeWorkspaceSessionId, nav, ui]);
 
   /**
    * Switches provider because a model belonging to it was chosen, so the model is saved in the
@@ -859,7 +876,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       if (!target) return false;
       // The conversation under the page reads its project's files; one of another project cannot, so a new conversation takes the reference there.
       const move = session?.projectId === projectId ? nav.navigate(() => nav.set({ ...NO_PAGE })) : selectProject(target);
-      void move.then((moved) => { if (moved) ui.addReference(reference); });
+      void move.then((moved) => {
+        if (!moved) return;
+        if (session?.projectId === projectId) ui.addReferenceFor(session.id, reference);
+        else ui.addReference(reference);
+      });
       return true;
     };
     handlers.openPluginView = (id) => {
@@ -1321,10 +1342,255 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     );
   }
 
+  const renderWorkspaceSession = (targetSession: Session, _pane: WorkspacePane, isActivePane: boolean, canSplit: boolean, isRightmostPane: boolean) => {
+    const targetProject = projects.find((item) => item.id === targetSession.projectId);
+    const targetQuickChat = targetSession.backendId === 'chat' || isQuickChatProject(targetProject);
+    const targetServerId = serverOfObject(targetSession.id) ?? '';
+    const targetBackends = (targetServerId ? remoteBackendsMap[targetServerId] : undefined) ?? backends;
+    const targetBackendId = sessionBackend(targetSession);
+    const isPrimaryCatalog = catalogSession?.id === targetSession.id;
+    const peekedTargetEntry = isPrimaryCatalog
+      ? currentCatalog?.entry
+      : catalog.peek({
+          projectId: targetSession.projectId,
+          sessionId: targetSession.id,
+          backendId: targetBackendId,
+          profileId: targetSession.backendProfileId,
+          ...(targetServerId ? { serverId: targetServerId } : {}),
+        });
+    const targetBackend = peekedTargetEntry ?? targetBackends.find((entry) => entry.backendId === targetBackendId);
+    const targetModels = peekedTargetEntry ? peekedTargetEntry.models : (targetBackend?.models ?? []);
+    const targetContinuations = peekedTargetEntry?.continuations;
+    const targetCatalogLoading = isPrimaryCatalog ? homeCatalogState.catalogLoading : false;
+    const targetCatalogError = isPrimaryCatalog ? nativeCatalogError : '';
+    const targetRetryCatalog = () => {
+      if (isPrimaryCatalog) {
+        loadCatalog();
+        return;
+      }
+      void catalog.load({
+        projectId: targetSession.projectId,
+        sessionId: targetSession.id,
+        backendId: targetBackendId,
+        profileId: targetSession.backendProfileId,
+        ...(targetServerId ? { serverId: targetServerId } : {}),
+        key: `${targetServerId}@${targetSession.projectId}:${targetSession.id}:${targetBackendId}:${targetSession.backendProfileId ?? 'default'}:${targetSession.nativeSessionId ?? ''}`,
+      });
+    };
+    const targetTerminal = targetSession.kind === 'native'
+      ? terminals.find((item) => item.id === targetSession.terminalId) ?? terminals.find((item) => item.sessionId === targetSession.id && !isShellTerminal(item))
+      : undefined;
+    const headerKey = `${targetSession.id}:${targetSession.projectId}:${isRightmostPane ? '1' : '0'}`;
+    let targetHeader = paneHeaderRenderers.current.get(headerKey);
+    if (!targetHeader) {
+      if (paneHeaderRenderers.current.size >= 8) paneHeaderRenderers.current.clear();
+      targetHeader = (slots: HeaderSlots) => (
+        <WorkbenchHeader sessionId={targetSession.id} projectId={targetSession.projectId} hidePanelToggle={!isRightmostPane} slots={slots} />
+      );
+      paneHeaderRenderers.current.set(headerKey, targetHeader);
+    }
+    if (targetQuickChat) {
+      return (
+        <SessionFrame sessionId={targetSession.id}>
+          <ModelChatSession
+            session={targetSession}
+            catalog={targetBackend}
+            catalogLoading={targetCatalogLoading}
+            catalogError={targetCatalogError}
+            onRetryCatalog={targetRetryCatalog}
+            onSessionChanged={upsertSession}
+            onPromoteToAgent={promoteModelChatToAgent}
+            onError={pushError}
+            renderHeader={targetHeader}
+            enterBehavior={settings.composerEnterBehavior}
+            panelSlot={isActivePane ? customPanelSlot : null}
+            panelChrome={customPanelChrome}
+          />
+        </SessionFrame>
+      );
+    }
+    if (targetSession.kind !== 'native') {
+      return <NoProjects onAddProject={() => ui.set({ addProjectOpen: true })} header={homeHeader} />;
+    }
+    const targetReferences = referencesBySession[targetSession.id] ?? [];
+    const targetAssistant = isAssistantProject(targetProject);
+    return (
+      <SessionFrame sessionId={targetSession.id}>
+        <NativeSession
+          session={targetSession}
+          {...(focusMessage?.sessionId === targetSession.id ? { focus: focusMessage.focus } : {})}
+          initialRun={nativeRunSeed?.sessionId === targetSession.id ? nativeRunSeed.run : undefined}
+          terminal={targetTerminal}
+          root={targetProject?.cwd}
+          reopening={startingNativeId === targetSession.id}
+          sendingInitial={false}
+          catalog={targetModels}
+          {...(targetContinuations ? { continuations: targetContinuations } : {})}
+          backendCapabilities={targetBackend?.capabilities}
+          catalogLoading={targetCatalogLoading}
+          catalogError={targetCatalogError}
+          onRetryCatalog={targetRetryCatalog}
+          onReopen={() => void reopenNative(targetSession)}
+          onTerminalChanged={upsertTerminal}
+          onSessionChanged={upsertSession}
+          {...(targetServerId ? {} : { onRememberModel: (model: string) => settingsStore.remember(targetBackendId, { model, ...(targetSession.backendProfileId ? { profileId: targetSession.backendProfileId } : {}) }) })}
+          onError={pushError}
+          notificationsEnabled={settings.notifications === true}
+          enterBehavior={settings.composerEnterBehavior}
+          runningBehavior={settings.composerRunningBehavior}
+          sendLaterEnabled={settings.composerSendLater ?? SETTING_DEFAULTS.composerSendLater}
+          sessionReferences={sessionReferences}
+          referenceSessions={sessions}
+          referenceProjects={projects}
+          references={targetReferences}
+          onReferencesChange={(next) => ui.setReferencesFor(targetSession.id, next)}
+          {...(targetAssistant ? {} : {
+            onOpenPath: (path: string, line?: number) => workspace.openFile({
+              projectId: targetSession.projectId,
+              path,
+              view: 'code',
+              sessionId: targetSession.id,
+              ...(line ? { line } : {}),
+              side: true,
+              canSplit,
+            }),
+            onOpenOutputDiff: (output) => workspace.openFile({
+              projectId: targetSession.projectId,
+              path: output.path,
+              view: 'diff',
+              sessionId: targetSession.id,
+              preferSession: output.hasSnapshotDiff === true,
+              outsideProject: output.outsideProject === true,
+              side: true,
+              canSplit,
+            }),
+            onOpenFollowDiff: () => workspace.openReview({ side: true, canSplit }),
+          })}
+          paneActive={isActivePane}
+          onOpenInEditor={openInEditor}
+          renderHeader={targetHeader}
+          onLaunched={openLaunched}
+          backends={targetBackends}
+          findSession={findSession}
+          onOpenSession={openSessionById}
+          onAttemptAdopted={onWorktreeMerged}
+          onOpenAttemptGroup={(group) => nav.openAttemptsGroup(group.id)}
+          {...(sessionView?.sessionId === targetSession.id ? { initialView: sessionView.view } : {})}
+          onViewChange={(view) => nav.set({ sessionView: { sessionId: targetSession.id, view } })}
+        />
+      </SessionFrame>
+    );
+  };
+
+  const renderHomeContent = () => {
+    if (!project && !projectlessTasks && !homeServerId) {
+      return <NoProjects onAddProject={() => ui.set({ addProjectOpen: true })} header={homeHeader} />;
+    }
+    const homeChatTokenBreakdown = {
+      systemTokens: homeChatConfig.bareMode ? 0 : estimateTextTokens(homeChatConfig.systemPrompt),
+      pinnedDocsTokens: homeChatDocs.filter((doc) => doc.pinned).reduce((sum, doc) => sum + (doc.tokens || estimateTextTokens(doc.text)), 0),
+      summaryTokens: 0,
+      historyTokens: 0,
+      totalTokens: (homeChatConfig.bareMode ? 0 : estimateTextTokens(homeChatConfig.systemPrompt))
+        + homeChatDocs.filter((doc) => doc.pinned).reduce((sum, doc) => sum + (doc.tokens || estimateTextTokens(doc.text)), 0),
+      budget: homeChatConfig.contextBudget,
+      includedTurnIds: [],
+      droppedTurnIds: [],
+    };
+    const homeChatProtocol = inferModelProtocol(
+      homeChatModel
+      || recentModel
+      || (settings.auxiliaryModels?.chat
+        ? `${settings.auxiliaryModels.chat.backendId}:${settings.auxiliaryModels.chat.profileId}:${settings.auxiliaryModels.chat.model}`
+        : undefined),
+    );
+    return (
+      <>
+      <NewSessionHome
+        {...composerProps}
+        serverId={homeServerId}
+        serverOptions={homeServerOptions}
+        onSelectServer={selectHomeServer}
+        onOpenLinksSettings={() => openSettingsAt('links')}
+        backendId={quickChat ? 'chat' : homeBackendId}
+        profileId={quickChat ? undefined : homeProfileId}
+        profileCatalogs={quickChat ? undefined : composerProps.profileCatalogs}
+        recentModel={recentModel}
+        project={project}
+        member={activeMember}
+        onOpenMemberConfig={activeMember ? () => setEditingMemberId(activeMember.id) : undefined}
+        referenceProjectId={quickChat ? taskProjectId ?? '' : project?.id ?? ''}
+        sessions={sessions.filter((item) => project ? item.projectId === project.id : projects.some((target) => target.id === item.projectId && target.system === 'task-workspace'))}
+        onSelectProject={selectProject}
+        onChooseDirectory={() => void chooseSessionDirectory(homeServerId)}
+        onOpenDirectory={(path) => void startSessionInDirectory(path)}
+        onCreateWorktree={project && !project.system ? () => void startIsolatedDirectory() : undefined}
+        isolating={creatingWorktree}
+        onOpenShell={() => void openShell()}
+        onAttemptsStarted={onAttemptsStarted}
+        onOpenAttemptGroup={(group) => nav.openAttemptsGroup(group.id)}
+        onSelectSession={selectSession}
+        onSessionAction={onSessionAction}
+        header={homeHeader}
+        {...(quickChat ? {
+          modelChatConfig: homeChatConfig,
+          modelChatDocs: homeChatDocs,
+          onUpdateModelChatConfig: updateHomeChatConfig,
+          onOpenModelChatPanel: openHomeChatInspector,
+          onActiveModelChange: setHomeChatModel,
+          onCreate: async (input) => {
+            const ok = await createNative(input);
+            if (ok) {
+              setHomeChatConfig({ ...MODEL_CHAT_DEFAULT_CONFIG });
+              setHomeChatDocs([]);
+            }
+            return ok;
+          },
+        } : {})}
+      />
+      {isModelChatHome && !anyPageOpen && customPanelSlot && createPortal(
+        <ModelChatInspector
+          hideWire
+          tab={homeInspectorTab}
+          onTabChange={setHomeInspectorTab}
+          chrome={customPanelChrome}
+          config={homeChatConfig}
+          protocol={homeChatProtocol}
+          pinnedDocs={homeChatDocs}
+          summary=""
+          tokenBreakdown={homeChatTokenBreakdown}
+          turns={[]}
+          nodes={[]}
+          models={nativeCatalog}
+          selectedWireId={undefined}
+          onSelectWireId={() => undefined}
+          wireCache={{}}
+          wireLoadingId={undefined}
+          onLoadWire={async () => undefined}
+          onUpdateConfig={updateHomeChatConfig}
+          onSetTurnFlags={async () => undefined}
+        />,
+        customPanelSlot,
+      )}
+      </>
+    );
+  };
+
+  const useWorkspaceCanvas = desktop && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
   const showMemberShell = Boolean(activeMember && !anyPageOpen && project);
   const desktopMemberSessionsOpen = showMemberShell && desktop && (memberSessionsPref ?? (activeMember!.sessionMode === 'fresh' || activeMemberSessions.length > 1));
 
-  const mainContent = showMemberShell && activeMember ? (
+  const mainContent = useWorkspaceCanvas ? (
+    <WorkspaceCanvas
+      usesOuterStrip={stripTabs}
+      sidebarCollapsed={sidebarCollapsed}
+      onExpandSidebar={expandSidebar}
+      onNewSession={newSession}
+      renderSession={renderWorkspaceSession}
+      renderHome={() => renderHomeContent()}
+      onError={pushError}
+    />
+  ) : showMemberShell && activeMember ? (
     <div className="flex min-h-0 min-w-0 flex-1">
       {desktopMemberSessionsOpen && (
         <MemberSessionSidebar
@@ -1397,12 +1663,22 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     ...(!pageOpen && !attemptsGroupId && !session?.archivedAt && runnerFits() ? [{ id: 'open-runner', label: t`黑马跑酷`, keywords: 'game runner horse dino 游戏 小游戏 跑酷 黑马', icon: <BrandMark forceDefault className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => openRunner() }] : []),
     // i18n-ignore: search keywords in both languages, not interface text
     { id: 'toggle-color-mode', label: t`切换浅色 / 深色`, keywords: 'theme dark light appearance 主题 明暗 深色 浅色', icon: <IconMoon className="size-4 shrink-0 text-fg-3" />, run: () => setThemeMode(document.documentElement.classList.contains('dark') ? 'light' : 'dark') },
+    ...(desktop && !anyPageOpen && !assistantPage ? [
+      // i18n-ignore: search keywords in both languages, not interface text
+      { id: 'pane-split', label: t`拆到右侧分屏`, keywords: 'split pane right 分屏 拆分 窗格', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.splitCurrent() },
+      // i18n-ignore: search keywords in both languages, not interface text
+      { id: 'open-follow-diff', label: t`并排跟随会话改动`, keywords: 'follow diff review outputs 联动 审阅 产出 差异 跟随', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => workspace.openFollowDiff({ side: true }) },
+    ] : []),
     // i18n-ignore: search keywords in both languages, not interface text
-    ...(session && !session.archivedAt ? [{ id: 'focus-composer', label: t`聚焦输入框`, keywords: 'composer input focus 输入 消息', icon: <IconPencilLine className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input]')?.focus() }] : []),
+    ...(session && !session.archivedAt ? [{ id: 'focus-composer', label: t`聚焦输入框`, keywords: 'composer input focus 输入 消息', icon: <IconPencilLine className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => {
+      const scope = (activeSessionPaneId ? document.querySelector(`[data-pane-id="${activeSessionPaneId}"]`) : null) ?? document;
+      scope.querySelector<HTMLTextAreaElement>('textarea[data-composer-input]')?.focus();
+    } }] : []),
     // Opens the composer's model list; `ModelPicker` has no handle on it other than its trigger.
     // i18n-ignore: search keywords in both languages, not interface text
     ...(composerShown ? [{ id: 'choose-model', label: t({ message: '选择模型', context: 'workbench-choose-model-action' }), keywords: 'model 模型 切换', icon: <IconBrain className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => {
-      const trigger = document.querySelector<HTMLButtonElement>('main button[data-model-picker]:not(:disabled)');
+      const scope = (activeSessionPaneId ? document.querySelector(`[data-pane-id="${activeSessionPaneId}"]`) : null) ?? document.querySelector('main') ?? document;
+      const trigger = scope.querySelector<HTMLButtonElement>('button[data-model-picker]:not(:disabled)');
       trigger?.focus();
       trigger?.click();
     } }] : []),
@@ -1420,7 +1696,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
   const panelMaximized = panelFullscreen && desktop;
   const peeking = sidebarPeek.peek;
-  const stripTabs = tabbed && tabStyle === 'strip';
   // The first-run guide stands in for the whole window until it is finished or skipped (patterns §1.5).
   if (firstRun.open) return <Onboarding loadBootstrap={loadBootstrap} onSelectProject={selectProject} onSelectNoProject={selectNoProject} onFinish={firstRun.finish} />;
   return (
@@ -1496,7 +1771,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <TabChromeContext.Provider value={tabChrome}>
       {/* Stay unpositioned so PanelHost's absolute frame sizes against .workbench-viewport (and animates with the sidebar). */}
       <div className="flex min-w-0 flex-1 flex-col">
-      {tabbed && tabStyle === 'strip' && (
+      {stripTabs && (
         // Stats, tasks, marks and extensions carry their own expand button under the strip.
         <TabBar variant="strip" activeId={anyPageOpen || assistantPage ? '' : session?.id ?? ''} sidebarCollapsed={sidebarCollapsed && !pageOpen} onExpandSidebar={expandSidebar} onNewSession={newSession} actionsRef={setTabActions} />
       )}
@@ -1506,7 +1781,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         aria-hidden={(panelMaximized && wide) || undefined}
         inert={panelMaximized && wide}
       >
-        {tabbed && tabStyle === 'inline' && !anyPageOpen && !assistantPage && (
+        {tabbed && tabStyle === 'inline' && !anyPageOpen && !assistantPage && !useWorkspaceCanvas && (
           <TabBar variant="inline" activeId={session?.id ?? ''} sidebarCollapsed={sidebarCollapsed} onExpandSidebar={expandSidebar} onNewSession={newSession} actionsRef={setTabActions} />
         )}
         {/* Scoped to the conversation/home region so a bad row cannot take the sidebar or the
@@ -1539,6 +1814,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         wide={wide}
         pageOpen={pageOpen || (quickChat && !usesModelChatPanel)}
         belowTabStrip={stripTabs}
+        splitActive={workspaceMultiPane}
         customPanel={modelChatPanelConfig}
         onReference={addReference}
         onOpenWorktree={(path) => void openWorktreeProject(path)}

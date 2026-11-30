@@ -16,7 +16,7 @@ import { createNavStore, STORAGE_KEYS, type NavState } from './navStore';
 import { pageAddressUrl } from './page-url';
 import { createSettingsStore } from './settingsStore';
 import { createUiStore, paintPaneWidth, PANEL_DEFAULT, SIDEBAR_DEFAULT, type UiState } from './uiStore';
-import { createTabsStore } from '../tabs/tabsStore';
+import { createWorkspaceStore } from '../workspace/workspaceStore';
 import { useStore } from '@/lib/store';
 import type { SessionAction } from '../Sidebar';
 
@@ -66,8 +66,8 @@ export function createWorkbenchStores() {
   workItemsRef = workItems;
   const approvals = createApprovalsStore(lists);
   const council = createCouncilStore(lists);
-  const tabs = createTabsStore({ lists, nav, ui, handlers });
-  return { handlers, catalog, settings, nav, ui, lists, marks, workItems, approvals, council, tabs };
+  const workspace = createWorkspaceStore({ lists, nav, ui, handlers });
+  return { handlers, catalog, settings, nav, ui, lists, marks, workItems, approvals, council, workspace, tabs: workspace };
 }
 
 export type WorkbenchStores = ReturnType<typeof createWorkbenchStores>;

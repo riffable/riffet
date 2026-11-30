@@ -3,7 +3,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { Notice } from '@/components/ui/notice';
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconEllipsis, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconLaptop, IconLink, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconColumns2, IconEllipsis, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconLaptop, IconLink, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
 import { isDoneUnseen, WORK_ITEM_STATUSES, type AgentMember, type NativeBackendCatalogEntry, type Session, type WorkItemStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -255,7 +255,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   onAction: (session: Session, action: SessionAction) => void;
 }) {
   const { t } = useLingui();
-  const { tabs } = useStores();
+  const { tabs, workspace } = useStores();
   const tabsOn = useTabs((state) => state.style !== 'off');
   const kept = useTabs((state) => state.tabs.some((tab) => tab.sessionId === session.id && !tab.preview));
   const deletable = useLists((state) => state.sessionDelete);
@@ -270,7 +270,13 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   return (
     <ListRow
       title={`${label}${server ? ` · ${server.label}` : ''} · ${session.title}`}
-      onClick={(event) => onSelect(session, event.metaKey || event.ctrlKey)}
+      onClick={(event) => {
+        if (!mobile && event.altKey && !session.archivedAt) {
+          workspace.openSession(session.id, { side: true, keep: true });
+          return;
+        }
+        onSelect(session, event.metaKey || event.ctrlKey);
+      }}
       selected={selected}
       aria-current={selected ? 'page' : undefined}
       leading={<SessionIndicator session={session} mobile={mobile} selected={selected} taskStatus={taskStatus} />}
@@ -315,6 +321,9 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
             ? <TaskStatusSub workItemId={session.workItemId} />
             : <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'work-item')}><IconSquareKanban /><Trans>转为任务</Trans></DropdownMenuItem>)}
           <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'pin')}>{session.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}</DropdownMenuItem>
+          {!mobile && !session.archivedAt && (
+            <DropdownMenuItem onSelect={() => workspace.openSession(session.id, { side: true, keep: true })}><IconColumns2 /><Trans>并排打开</Trans></DropdownMenuItem>
+          )}
           {tabsOn && !mobile && !session.archivedAt && (kept
             ? <DropdownMenuItem onSelect={() => tabs.close(session.id)}><IconX /><Trans>移出标签栏</Trans></DropdownMenuItem>
             : <DropdownMenuItem onSelect={() => tabs.add(session.id)}><IconPlus /><Trans>加入标签栏</Trans></DropdownMenuItem>)}

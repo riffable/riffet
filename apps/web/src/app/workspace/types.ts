@@ -1,0 +1,71 @@
+import type { TabNewMode, TabOpenMode, TabStyle } from '../tabs/tabsStore';
+
+export type { TabNewMode, TabOpenMode, TabStyle };
+
+export type DiffScope = 'session' | 'git';
+export type FileTabMode = 'code' | 'diff';
+
+export type WorkspaceTab =
+  | {
+      id: string;
+      kind: 'session';
+      sessionId: string;
+      preview: boolean;
+    }
+  | {
+      /** Unified document tab: one instance per `(projectId, path)` across the canvas, switching `code` / `diff` in place. */
+      id: string;
+      kind: 'file';
+      projectId: string;
+      path: string;
+      view: FileTabMode;
+      diffScope?: DiffScope;
+      /** Optional session owning the net snapshot diff when opened from a conversation's outputs. */
+      sessionId?: string;
+      preferSession?: boolean;
+      outsideProject?: boolean;
+      line?: number;
+      column?: number;
+      preview: boolean;
+    }
+  | {
+      /** Single canvas-wide Follow review tab that tracks the currently focused conversation's live outputs & diff. */
+      id: string;
+      kind: 'review';
+      scope: DiffScope;
+      path?: string;
+      preview: boolean;
+    }
+  | {
+      id: string;
+      kind: 'home';
+      projectId: string;
+      preview: boolean;
+    };
+
+export interface WorkspacePane {
+  id: string;
+  tabs: WorkspaceTab[];
+  activeTabId: string;
+  /** Relative horizontal width weight; normalized across visible panes. */
+  weight: number;
+  /** Last active session tab in this pane, used as fallback when closing file/review tabs. */
+  anchorTabId?: string;
+}
+
+export interface WorkspaceState {
+  tabStyle: TabStyle;
+  openMode: TabOpenMode;
+  newMode: TabNewMode;
+  panes: WorkspacePane[];
+  activePaneId: string;
+  /** Most recently focused pane containing an active session tab. */
+  activeSessionPaneId: string;
+  /** Per-session last viewed file path inside the Follow review tab (in-memory only). */
+  lastDiffPathBySession: Record<string, string>;
+}
+
+export const sessionTabId = (sessionId: string) => `session:${sessionId}`;
+export const fileTabId = (projectId: string, path: string) => `file:${projectId}:${path}`;
+export const REVIEW_TAB_ID = 'review:follow';
+export const homeTabId = (paneId: string) => `home:${paneId}`;

@@ -2,14 +2,14 @@ import { useEffect } from 'react';
 import { useStores } from './state/stores';
 import { matchIndex, matches } from './shortcuts';
 import { isPageOpen } from './tabs/tabsStore';
+import { activeSessionIdOf, shouldShowPaneTabs } from './workspace/workspaceStore';
 
 /**
  * Answers the workbench's shortcuts. Which keys they are is the table's (`shortcuts/`, rebindable in
- * settings); this only says what each does. With session tabs on, 1–8 and 9 pick a tab, the step keys
- * move, close and reopen act. New conversation and session info work with or without tabs.
+ * settings); this only says what each does. Tab & pane shortcuts act on the active workspace pane.
  */
 export function useGlobalShortcuts(desktop: boolean, newSession: () => void) {
-  const { nav, ui, tabs } = useStores();
+  const { nav, ui, workspace } = useStores();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const once = (run: () => void) => { event.preventDefault(); if (!event.repeat) run(); };
@@ -24,20 +24,34 @@ export function useGlobalShortcuts(desktop: boolean, newSession: () => void) {
       if (!desktop) return;
       if (matches(event, 'sessionInfo')) {
         event.preventDefault();
-        if (!event.repeat && nav.get().sessionId && !isPageOpen(nav.get())) ui.set({ sessionInfoOpen: !ui.get().sessionInfoOpen });
+        const targetId = activeSessionIdOf(workspace.get()) || nav.get().sessionId;
+        if (!event.repeat && targetId && !isPageOpen(nav.get())) {
+          ui.setSessionInfoOpen(targetId, ui.get().sessionInfoSessionId !== targetId);
+        }
         return;
       }
       if (matches(event, 'newSession')) return once(newSession);
-      if (tabs.get().style === 'off') return;
+      const pageOpen = isPageOpen(nav.get());
+      if (!pageOpen && matches(event, 'paneSplit')) return once(() => workspace.splitCurrent());
+      if (!pageOpen && matches(event, 'paneFocusPrev')) return once(() => workspace.stepPane(-1));
+      if (!pageOpen && matches(event, 'paneFocusNext')) return once(() => workspace.stepPane(1));
+      const state = workspace.get();
+      const activePane = state.panes.find((pane) => pane.id === state.activePaneId) ?? state.panes[0];
+      const tabsVisible = Boolean(activePane && shouldShowPaneTabs(state, activePane));
+      if (!tabsVisible && state.tabStyle === 'off') return;
       const goTo = matchIndex(event, 'tabGoTo');
-      if (goTo >= 0) { event.preventDefault(); tabs.goTo(goTo + 1); return; }
-      if (matches(event, 'tabLast')) { event.preventDefault(); tabs.goTo(9); return; }
-      if (matches(event, 'tabPrevious')) { event.preventDefault(); tabs.step(-1); return; }
-      if (matches(event, 'tabNext')) { event.preventDefault(); tabs.step(1); return; }
-      if (matches(event, 'tabClose')) return once(() => { const { sessionId } = nav.get(); if (sessionId && !isPageOpen(nav.get())) tabs.close(sessionId); });
-      if (matches(event, 'tabReopen')) return once(() => tabs.reopen());
+      if (goTo >= 0) { event.preventDefault(); workspace.goTo(goTo + 1); return; }
+      if (matches(event, 'tabLast')) { event.preventDefault(); workspace.goTo(9); return; }
+      if (matches(event, 'tabPrevious')) { event.preventDefault(); workspace.step(-1); return; }
+      if (matches(event, 'tabNext')) { event.preventDefault(); workspace.step(1); return; }
+      if (matches(event, 'tabClose')) return once(() => {
+        if (pageOpen || !activePane) return;
+        if (activePane.activeTabId) workspace.closeTab(activePane.id, activePane.activeTabId);
+        else if (nav.get().sessionId) workspace.close(nav.get().sessionId);
+      });
+      if (matches(event, 'tabReopen')) return once(() => workspace.reopenClosedTab(activePane?.id));
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [desktop, nav, ui, tabs, newSession]);
+  }, [desktop, nav, ui, workspace, newSession]);
 }

@@ -1,0 +1,423 @@
+import type { Session } from '@contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from '@/lib/store';
+import type { ListsStore } from '../state/listsStore';
+import type { NavStore } from '../state/navStore';
+import type { WorkbenchHandlers } from '../state/stores';
+import type { UiState, UiStore } from '../state/uiStore';
+import { fileDrafts } from '../panels/fileDrafts';
+import { activeSessionIdOf, createWorkspaceStore, shouldShowPaneTabs } from './workspaceStore';
+import { fileTabId, REVIEW_TAB_ID } from './types';
+
+const storage = new Map<string, string>();
+
+function session(id: string, projectId = 'project'): Session {
+  return {
+    id,
+    projectId,
+    kind: 'native',
+    title: id,
+    tags: [],
+    state: 'idle',
+    mode: '',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+function dependencies(sessions = [session('one')], selected = sessions[0]?.id ?? '') {
+  const listsBase = createStore({
+    loaded: true,
+    status: 'fresh' as const,
+    sessions,
+    projects: [{ id: 'project', system: undefined, mainSessionId: undefined }],
+  });
+  const lists = {
+    ...listsBase,
+    upsertSession(next: Session) {
+      listsBase.set((current) => ({ sessions: current.sessions.map((item) => item.id === next.id ? next : item) }));
+    },
+  } as unknown as ListsStore;
+  const nav = createStore({
+    projectId: selected ? sessions.find((item) => item.id === selected)?.projectId ?? 'project' : 'project',
+    sessionId: selected,
+    pluginsOpen: false,
+    statsOpen: false,
+    tasksOpen: false,
+    automationsOpen: false,
+    councilOpen: false,
+    marksOpen: false,
+    designOpen: false,
+    settingsOpen: false,
+    extensionsOpen: false,
+    mainViewId: '',
+    attemptsGroupId: '',
+  }) as unknown as NavStore;
+  const uiBase = createStore<Pick<UiState, 'nativeRunSeed'>>({});
+  const ui = { ...uiBase, clearReferencesFor: vi.fn() } as unknown as UiStore;
+  const handlers = {
+    selectSession: vi.fn(),
+    reload: vi.fn(),
+    sessionAction: vi.fn(),
+    openMark: vi.fn(),
+    openAssistant: vi.fn(() => false),
+    openMemberConfig: vi.fn(),
+    openPluginView: vi.fn(() => false),
+    quoteInProject: vi.fn(() => false),
+  } satisfies WorkbenchHandlers;
+  return { lists, nav, ui, handlers };
+}
+
+function clearFileDrafts() {
+  for (const path of fileDrafts.pathsOf('project')) fileDrafts.drop('project', path);
+}
+
+beforeEach(() => {
+  storage.clear();
+  clearFileDrafts();
+  vi.stubGlobal('window', {
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+    addEventListener: vi.fn(),
+  });
+});
+
+afterEach(() => {
+  clearFileDrafts();
+  vi.unstubAllGlobals();
+});
+
+describe('workspace invariants', () => {
+  it('migrates legacy session tabs into the default pane', () => {
+    storage.set('riffet.sessionTabs.v1', JSON.stringify([
+      { sessionId: 'one', preview: false },
+      { sessionId: 'two', preview: true },
+    ]));
+    const workspace = createWorkspaceStore(dependencies([session('one'), session('two')]));
+
+    expect(workspace.get().panes).toHaveLength(1);
+    expect(workspace.get().panes[0]).toMatchObject({
+      id: 'pane-1',
+      tabs: [
+        { id: 'session:one', sessionId: 'one', preview: false },
+        { id: 'session:two', sessionId: 'two', preview: true },
+      ],
+    });
+    expect(JSON.parse(storage.get('riffet.workspace.v1')!)).toMatchObject({ activePaneId: 'pane-1' });
+  });
+
+  it('migrates old pinned and follow diffs plus files without a view', () => {
+    storage.set('riffet.workspace.v1', JSON.stringify({
+      panes: [
+        {
+          id: 'pane-1',
+          tabs: [
+            {
+              id: 'diff:pinned:old',
+              kind: 'diff',
+              mode: 'pinned',
+              scope: 'session',
+              projectId: 'project',
+              sessionId: 'one',
+              path: 'src/index.ts',
+              preferSession: true,
+              outsideProject: true,
+              preview: true,
+            },
+            {
+              id: 'file:old-id',
+              kind: 'file',
+              projectId: 'project',
+              path: 'src/legacy.ts',
+              preview: false,
+            },
+          ],
+          activeTabId: 'diff:pinned:old',
+          weight: 1,
+        },
+        {
+          id: 'pane-2',
+          tabs: [{
+            id: 'diff:follow:pane-2',
+            kind: 'diff',
+            mode: 'follow',
+            scope: 'git',
+            path: 'src/follow.ts',
+            preview: true,
+          }],
+          activeTabId: 'diff:follow:pane-2',
+          weight: 1,
+        },
+      ],
+      activePaneId: 'pane-2',
+      activeSessionPaneId: 'pane-1',
+    }));
+
+    const workspace = createWorkspaceStore(dependencies([session('one')], ''));
+    const tabs = workspace.get().panes.flatMap((pane) => pane.tabs);
+
+    expect(tabs).toContainEqual({
+      id: fileTabId('project', 'src/index.ts'),
+      kind: 'file',
+      projectId: 'project',
+      path: 'src/index.ts',
+      view: 'diff',
+      diffScope: 'session',
+      sessionId: 'one',
+      preferSession: true,
+      outsideProject: true,
+      preview: true,
+    });
+    expect(tabs).toContainEqual({
+      id: fileTabId('project', 'src/legacy.ts'),
+      kind: 'file',
+      projectId: 'project',
+      path: 'src/legacy.ts',
+      view: 'code',
+      preview: false,
+    });
+    expect(tabs).toContainEqual({
+      id: REVIEW_TAB_ID,
+      kind: 'review',
+      scope: 'git',
+      path: 'src/follow.ts',
+      preview: false,
+    });
+    expect(workspace.get().panes[1]!.activeTabId).toBe(REVIEW_TAB_ID);
+    expect(storage.get('riffet.workspace.v1')).not.toContain('"kind":"diff"');
+  });
+
+  it('focuses an existing session normally and moves it instead of duplicating it for side opening', () => {
+    const workspace = createWorkspaceStore(dependencies([session('one'), session('two')]));
+    workspace.add('two');
+    workspace.openSession('two', { keep: true });
+    workspace.openSession('one');
+    expect(workspace.get().activePaneId).toBe('pane-1');
+
+    workspace.openSession('one', { side: true });
+    const locations = workspace.get().panes.flatMap((pane) =>
+      pane.tabs.filter((tab) => tab.kind === 'session' && tab.sessionId === 'one').map(() => pane.id));
+    expect(workspace.get().panes).toHaveLength(2);
+    expect(locations).toHaveLength(1);
+    expect(locations[0]).not.toBe('pane-1');
+  });
+
+  it('merges code and diff openings of one file and moves the single tab across panes', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', paneId: 'pane-1', side: false, keep: true });
+    workspace.openFile({
+      projectId: 'project',
+      path: 'src/index.ts',
+      view: 'diff',
+      diffScope: 'session',
+      sessionId: 'one',
+      preferSession: true,
+      line: 8,
+      side: true,
+      keep: true,
+    });
+
+    const files = workspace.get().panes.flatMap((pane) =>
+      pane.tabs.flatMap((tab) => tab.kind === 'file' && tab.path === 'src/index.ts' ? [{ paneId: pane.id, tab }] : []));
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({
+      paneId: 'pane-2',
+      tab: {
+        id: fileTabId('project', 'src/index.ts'),
+        view: 'diff',
+        diffScope: 'session',
+        sessionId: 'one',
+        preferSession: true,
+        line: 8,
+      },
+    });
+  });
+
+  it('keeps one review globally and pins its current file as a file diff without removing review', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', paneId: 'pane-1', side: false, keep: true });
+    workspace.focusTab('pane-1', 'session:one');
+    workspace.openReview({ path: 'src/first.ts' });
+    workspace.openReview({ path: 'src/index.ts' });
+
+    let reviews = workspace.get().panes.flatMap((pane) =>
+      pane.tabs.flatMap((tab) => tab.kind === 'review' ? [{ paneId: pane.id, tab }] : []));
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toMatchObject({ paneId: 'pane-2', tab: { id: REVIEW_TAB_ID, path: 'src/index.ts' } });
+    expect(workspace.get().lastDiffPathBySession.one).toBe('src/index.ts');
+
+    workspace.pinReviewFile('pane-2', REVIEW_TAB_ID, {
+      projectId: 'project',
+      path: 'src/index.ts',
+      sessionId: 'one',
+      preferSession: true,
+    });
+
+    const pane = workspace.get().panes.find((item) => item.id === 'pane-2')!;
+    expect(pane.tabs.some((tab) => tab.kind === 'review')).toBe(true);
+    expect(pane.tabs.filter((tab) => tab.kind === 'file')).toEqual([
+      expect.objectContaining({
+        id: fileTabId('project', 'src/index.ts'),
+        view: 'diff',
+        diffScope: 'session',
+        sessionId: 'one',
+        preferSession: true,
+        preview: false,
+      }),
+    ]);
+    expect(pane.activeTabId).toBe(fileTabId('project', 'src/index.ts'));
+
+    workspace.openFollowDiff();
+    reviews = workspace.get().panes.flatMap((item) =>
+      item.tabs.flatMap((tab) => tab.kind === 'review' ? [{ paneId: item.id, tab }] : []));
+    expect(reviews).toHaveLength(1);
+    expect(workspace.get().panes.find((item) => item.id === 'pane-2')!.activeTabId).toBe(REVIEW_TAB_ID);
+  });
+
+  it('never grows beyond two panes or empties a lone tab when splitting', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    workspace.splitCurrent();
+    expect(workspace.get().panes).toHaveLength(2);
+    expect(workspace.get().panes.map((pane) => pane.weight)).toEqual([0.5, 0.5]);
+    expect(workspace.get().panes[1]!.tabs[0]).toMatchObject({ id: REVIEW_TAB_ID, kind: 'review' });
+
+    workspace.splitCurrent();
+    expect(workspace.get().panes).toHaveLength(2);
+    workspace.focusPane('pane-1');
+    workspace.splitCurrent('pane-1');
+    expect(workspace.get().panes).toHaveLength(2);
+    expect(workspace.get().panes[0]!.tabs).toHaveLength(1);
+    expect(workspace.get().panes[0]!.tabs[0]).toMatchObject({ kind: 'session', sessionId: 'one' });
+  });
+
+  it('keeps session focus independent and reclaims an emptied file pane', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', side: true });
+
+    expect(workspace.get()).toMatchObject({ activePaneId: 'pane-2', activeSessionPaneId: 'pane-1' });
+    expect(activeSessionIdOf(workspace.get())).toBe('one');
+    const pane = workspace.get().panes[1]!;
+    workspace.closeTab(pane.id, pane.activeTabId);
+
+    expect(workspace.get().panes).toHaveLength(1);
+    expect(workspace.get().panes[0]!.weight).toBe(1);
+  });
+
+  it('keeps a dirty file tab when discard is cancelled and closes it after confirmation', async () => {
+    const confirmDiscard = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const workspace = createWorkspaceStore({ ...dependencies(), confirmDiscard });
+    const path = 'src/dirty.ts';
+    const tabId = fileTabId('project', path);
+    workspace.openFile({ projectId: 'project', path, paneId: 'pane-1', side: false });
+    fileDrafts.set('project', path, { base: 'base', text: 'changed' });
+
+    workspace.closeTab('pane-1', tabId);
+    await Promise.resolve();
+
+    expect(confirmDiscard).toHaveBeenLastCalledWith([{ projectId: 'project', path }]);
+    expect(workspace.get().panes[0]!.tabs.some((tab) => tab.id === tabId)).toBe(true);
+    expect(fileDrafts.get('project', path)).toBeDefined();
+
+    workspace.closeTab('pane-1', tabId);
+    await Promise.resolve();
+
+    expect(workspace.get().panes[0]!.tabs.some((tab) => tab.id === tabId)).toBe(false);
+    expect(fileDrafts.get('project', path)).toBeUndefined();
+  });
+
+  it('does not replace a dirty preview file when another preview opens', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    workspace.openFile({ projectId: 'project', path: 'src/dirty.ts', paneId: 'pane-1', side: false });
+    fileDrafts.set('project', 'src/dirty.ts', { base: 'base', text: 'changed' });
+
+    workspace.openFile({ projectId: 'project', path: 'src/next.ts', paneId: 'pane-1', side: false });
+
+    const paths = workspace.get().panes[0]!.tabs.flatMap((tab) => tab.kind === 'file' ? [tab.path] : []);
+    expect(paths).toEqual(['src/dirty.ts', 'src/next.ts']);
+  });
+
+  it('falls back to the pane anchor when a file is active', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', paneId: 'pane-1', side: false, keep: true });
+
+    expect(workspace.get().panes).toHaveLength(1);
+    expect(activeSessionIdOf(workspace.get())).toBe('one');
+  });
+
+  it('clears navigation when closing other tabs removes its background session', () => {
+    const deps = dependencies();
+    const workspace = createWorkspaceStore(deps);
+    const tabId = fileTabId('project', 'src/index.ts');
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', paneId: 'pane-1', side: false, keep: true });
+
+    workspace.closeOtherTabs('pane-1', tabId);
+
+    expect(deps.nav.get()).toMatchObject({ projectId: 'project', sessionId: '' });
+  });
+
+  it('does not move the only tab out of a pane for side opening', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    workspace.openReview();
+    workspace.focusTab('pane-1', 'session:one');
+
+    workspace.openSession('one', { side: true });
+
+    expect(workspace.get().panes).toHaveLength(2);
+    expect(workspace.get().panes[0]!.tabs).toEqual([
+      expect.objectContaining({ kind: 'session', sessionId: 'one' }),
+    ]);
+  });
+
+  it('keeps review in the only pane when splitting is disabled', () => {
+    const workspace = createWorkspaceStore(dependencies());
+
+    workspace.openReview({ canSplit: false });
+
+    expect(workspace.get().panes).toHaveLength(1);
+    expect(workspace.get().panes[0]!.tabs).toContainEqual(expect.objectContaining({ id: REVIEW_TAB_ID, kind: 'review' }));
+  });
+
+  it('shows pane tabs progressively', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    const single = workspace.get();
+    expect(shouldShowPaneTabs(single, single.panes[0]!)).toBe(false);
+
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', side: true });
+    const split = workspace.get();
+    expect(split.panes.every((pane) => shouldShowPaneTabs(split, pane))).toBe(true);
+
+    workspace.closePane(split.panes[1]!.id);
+    workspace.openFile({ projectId: 'project', path: 'src/other.ts', paneId: 'pane-1', side: false });
+    const file = workspace.get();
+    expect(shouldShowPaneTabs(file, file.panes[0]!)).toBe(true);
+  });
+
+  it('retires deleted sessions but keeps their file tabs as Git diffs', () => {
+    const workspace = createWorkspaceStore(dependencies([session('one'), session('two')]));
+    workspace.add('two');
+    workspace.openFile({
+      projectId: 'project',
+      path: 'src/index.ts',
+      view: 'diff',
+      diffScope: 'session',
+      sessionId: 'one',
+      preferSession: true,
+      side: true,
+      keep: true,
+    });
+    workspace.retire(['one']);
+
+    const tabs = workspace.get().panes.flatMap((pane) => pane.tabs);
+    expect(tabs.some((tab) => tab.kind === 'session' && tab.sessionId === 'one')).toBe(false);
+    expect(tabs.some((tab) => tab.kind === 'session' && tab.sessionId === 'two')).toBe(true);
+    const file = tabs.find((tab) => tab.kind === 'file' && tab.path === 'src/index.ts');
+    expect(file).toMatchObject({ kind: 'file', view: 'diff', diffScope: 'git' });
+    expect(file && 'sessionId' in file).toBe(false);
+    expect(file && 'preferSession' in file).toBe(false);
+  });
+});

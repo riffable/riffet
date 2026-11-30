@@ -286,6 +286,8 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
     </div>
   );
 
+  const sessionServer = useServerBadge(session?.id ?? project?.id);
+
   // The tab bar stands in for the title row: only the project home's centered switcher and the 助理 page keep one.
   if (tabbed && !assistantPage) {
     return (
@@ -296,7 +298,6 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
     );
   }
 
-  const sessionServer = useServerBadge(session?.id ?? project?.id);
   return (
     <header className={cn('workbench-header flex min-h-12 shrink-0 items-center gap-0 max-md:bg-bg md:bg-transparent px-1.5 md:gap-1 max-md:edge-b md:h-13 md:pl-4 md:pr-3', center && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
       <div className={center ? 'flex min-w-0 items-center gap-1' : 'contents'}>

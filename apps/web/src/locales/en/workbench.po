@@ -82,6 +82,10 @@ msgstr "{inboxCount} pending in Inbox"
 msgid "{schedules, plural, other {# 个定时计划继续运行。}}"
 msgstr "{schedules, plural, one {# scheduled task keeps running.} other {# scheduled tasks keep running.}}"
 
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "{total} 个文件"
+msgstr "{total} files"
+
 #. placeholder {0}: item.displayTitle ?? item.title
 #: src/app/state/listsStore.ts
 msgid "「{0}」{body}"
@@ -118,6 +122,10 @@ msgstr "CLI and terminal tools"
 msgid "Couldn't read Git status"
 msgstr "Couldn't read Git status"
 
+#: src/app/workspace/PaneTabBar.tsx
+msgid "Diff"
+msgstr "Diff"
+
 #: src/app/onboarding/Onboarding.tsx
 msgid "Riffet 调用服务器上安装的 CLI，装好任意一个即可"
 msgstr "Riffet runs the CLIs installed on the server. Install any one of them."
@@ -130,6 +138,10 @@ msgstr "Riffet runs the CLIs installed on this computer. Install any one of them
 #: src/app/WorkbenchPanels.tsx
 msgid "Shell 终端"
 msgstr "Shell terminal"
+
+#: src/app/workspace/PaneTabBar.tsx
+msgid "Worktree"
+msgstr "Worktree"
 
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
@@ -199,6 +211,10 @@ msgstr "Missing"
 msgid "不过期"
 msgstr "No expiry"
 
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "与另一会话重叠"
+msgstr "Overlaps another conversation"
+
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "个人事务"
@@ -232,6 +248,10 @@ msgstr "Home"
 msgid "主题"
 msgstr "Theme"
 
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "二进制"
+msgstr "Binary"
+
 #: src/plugins/CodeFile.tsx
 msgid "二进制文件"
 msgstr "Binary file"
@@ -239,6 +259,10 @@ msgstr "Binary file"
 #: src/app/team/MemberConfigDialog.tsx
 msgid "互联机器"
 msgstr "Linked servers"
+
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "产出"
+msgstr "Outputs"
 
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
@@ -313,6 +337,10 @@ msgstr "Session"
 #: src/app/ResumeInTerminalDialog.tsx
 msgid "会话 ID"
 msgstr "Session ID"
+
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "会话不可用"
+msgstr "Conversation unavailable"
 
 #: src/app/Header.tsx
 #: src/app/hostShortcuts.ts
@@ -469,6 +497,7 @@ msgid "全部标为已读"
 msgstr "Mark all as seen"
 
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "全部标签"
 msgstr "All tabs"
 
@@ -481,10 +510,16 @@ msgstr "All models"
 #: src/app/tabs/TabBar.tsx
 #: src/app/tabs/TabStyleSetting.tsx
 #: src/app/use-terminal-actions.ts
+#: src/app/workspace/PaneTabBar.tsx
 msgid "关闭"
 msgstr "Close"
 
+#: src/app/workspace/PaneTabBar.tsx
+msgid "关闭{name}"
+msgstr "Close {name}"
+
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "关闭{title}"
 msgstr "Close {title}"
 
@@ -493,10 +528,12 @@ msgid "关闭侧边栏"
 msgstr "Close sidebar"
 
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "关闭其他标签"
 msgstr "Close other tabs"
 
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "关闭右侧标签"
 msgstr "Close tabs to the right"
 
@@ -505,8 +542,13 @@ msgid "关闭标签"
 msgstr "Close tab"
 
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "关闭标签后仍在后台运行"
 msgstr "Keeps running in the background after the tab closes"
+
+#: src/app/workspace/PaneTabBar.tsx
+msgid "关闭窗格"
+msgstr "Close pane"
 
 #: src/app/use-terminal-actions.ts
 msgid "关闭终端？"
@@ -779,6 +821,7 @@ msgstr "Remove this folder from favorites"
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "取消置顶"
 msgstr "Unpin"
 
@@ -868,6 +911,10 @@ msgstr "Team"
 #: src/app/Sidebar.tsx
 msgid "固定侧边栏"
 msgstr "Pin sidebar"
+
+#: src/app/workspace/PaneTabBar.tsx
+msgid "固定标签"
+msgstr "Keep tab"
 
 #: src/plugins/CodeFile.tsx
 msgid "图片无法加载"
@@ -1031,10 +1078,6 @@ msgstr "Session mode"
 msgid "导入范围"
 msgstr "Import scope"
 
-#: src/app/Sidebar.tsx
-msgid "展开"
-msgstr "Expand"
-
 #. placeholder {0}: row.lines.length
 #: src/plugins/TasksView.tsx
 msgid "展开 {0} 行"
@@ -1067,6 +1110,7 @@ msgstr "Workbench admin"
 
 #: src/app/Header.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "已中断"
 msgstr "Interrupted"
 
@@ -1090,6 +1134,10 @@ msgstr "Switched to {0}"
 #: src/app/team/CreateMemberDialog.tsx
 msgid "已创建「{0}」"
 msgstr "Created “{0}”"
+
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "已删除"
+msgstr "Deleted"
 
 #. placeholder {0}: member.name
 #: src/app/team/MemberConfigDialog.tsx
@@ -1127,6 +1175,7 @@ msgstr "Installed plugins stay but no longer receive updates."
 
 #: src/app/state/listsStore.ts
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgctxt "workbench-item-status-completed"
 msgid "已完成"
 msgstr "Completed"
@@ -1140,6 +1189,7 @@ msgid "已带入新建任务草稿"
 msgstr "Added to new task draft"
 
 #: src/app/SessionSearchDialog.tsx
+#: src/app/Sidebar.tsx
 msgid "已归档"
 msgstr "Archived"
 
@@ -1180,6 +1230,16 @@ msgstr "Expired"
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "已连接"
 msgstr "Connected"
+
+#: src/app/Sidebar.tsx
+#: src/app/workspace/PaneTabBar.tsx
+msgid "并排打开"
+msgstr "Open side by side"
+
+#: src/app/Workbench.tsx
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "并排跟随会话改动"
+msgstr "Follow session changes side by side"
 
 #: src/app/ProjectHome.tsx
 msgid "并行尝试"
@@ -1360,6 +1420,10 @@ msgstr "Open files panel"
 msgid "打开模型协作"
 msgstr "Open Collaboration"
 
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "打开源码"
+msgstr "Open source"
+
 #: src/app/Workbench.tsx
 msgid "打开统计"
 msgstr "Open stats"
@@ -1389,9 +1453,10 @@ msgstr "Scan to pair"
 msgid "技能与工具"
 msgstr "Skills & tools"
 
-#: src/app/Sidebar.tsx
-msgid "折叠"
-msgstr "Collapse"
+#: src/app/hostShortcuts.ts
+#: src/app/Workbench.tsx
+msgid "拆到右侧分屏"
+msgstr "Split to right pane"
 
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
@@ -1600,6 +1665,10 @@ msgstr "Add this folder to favorites"
 msgid "收藏的目录"
 msgstr "Favorite folders"
 
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "收起"
+msgstr "Collapse"
+
 #: src/app/team/MemberSessionSidebar.tsx
 msgid "收起会话列表"
 msgstr "Hide conversations"
@@ -1640,15 +1709,22 @@ msgstr "Use an access token"
 msgid "改用配对码"
 msgstr "Use a pairing code"
 
+#. placeholder {0}: files.length
+#: src/app/workspace/workspaceStore.ts
+msgid "放弃 {0} 个文件未保存的修改？"
+msgstr "Discard unsaved changes in {0} files?"
+
 #. placeholder {0}: dirty.length
 #: src/plugins/host.ts
 msgid "放弃 {0} 个文件的未保存修改？"
 msgstr "Discard unsaved changes in {0} files?"
 
+#: src/app/workspace/workspaceStore.ts
 #: src/plugins/host.ts
 msgid "放弃修改"
 msgstr "Discard changes"
 
+#: src/app/workspace/workspaceStore.ts
 #: src/plugins/host.ts
 msgid "放弃未保存的修改？"
 msgstr "Discard unsaved changes?"
@@ -1676,12 +1752,18 @@ msgstr "Files"
 msgid "文件不存在"
 msgstr "File not found"
 
+#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "文件改动"
+msgstr "File changes"
+
 #: src/plugins/CodeFile.tsx
 msgid "文件过大，仅显示前一部分"
 msgstr "File too large; showing only the first part"
 
 #: src/app/hostShortcuts.ts
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "新会话"
 msgstr "New session"
 
@@ -1695,6 +1777,7 @@ msgstr "New"
 msgid "新对话"
 msgstr "New conversation"
 
+#: src/app/workspace/SessionOutputPill.tsx
 #: src/plugins/host.ts
 msgid "新建"
 msgstr "New"
@@ -2177,6 +2260,10 @@ msgstr "Server is offline. Reconnect to send."
 msgid "服务器范围"
 msgstr "Server scope"
 
+#: src/app/workspace/PaneTabBar.tsx
+msgid "未保存修改"
+msgstr "Unsaved changes"
+
 #: src/plugins/host.ts
 msgid "未保存的修改会丢失，撤销删除也不会恢复它们。"
 msgstr "Unsaved edits are lost, and undoing the deletion doesn’t bring them back."
@@ -2320,6 +2407,10 @@ msgstr "Model requests and the key go to an address the plugin chooses"
 #: src/app/ProjectHome.tsx
 msgid "模型选择已保留，目录恢复前暂不能发送。"
 msgstr "Your model choice is kept; sending stays unavailable until the catalog is back."
+
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "正在修改"
+msgstr "Editing"
 
 #: src/app/Header.tsx
 msgid "正在停止"
@@ -2600,6 +2691,10 @@ msgstr "Offline · Showing the list saved just now"
 msgid "移出标签栏"
 msgstr "Remove from tab bar"
 
+#: src/app/workspace/PaneTabBar.tsx
+msgid "移到另一栏"
+msgstr "Move to other pane"
+
 #: src/app/Sidebar.tsx
 msgid "移到顶部"
 msgstr "Move to top"
@@ -2635,6 +2730,11 @@ msgctxt "session-info-idle"
 msgid "空闲"
 msgstr "Idle"
 
+#. placeholder {0}: index + 1
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "窗格 {0}"
+msgstr "Pane {0}"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "立即停用或切换版本？"
 msgstr "Disable or switch versions now?"
@@ -2649,6 +2749,7 @@ msgstr "Waiting for tasks to finish"
 
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "等待处理"
 msgstr "Waiting"
 
@@ -2789,6 +2890,7 @@ msgstr "Pinned"
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "置顶会话"
 msgstr "Pin session"
 
@@ -2803,6 +2905,14 @@ msgstr "Responsibilities, workflow, output style, or boundaries…"
 #: src/app/team/CreateMemberDialog.tsx
 msgid "职责与规则"
 msgstr "Role & rules"
+
+#: src/app/hostShortcuts.ts
+msgid "聚焦右侧窗格"
+msgstr "Focus right pane"
+
+#: src/app/hostShortcuts.ts
+msgid "聚焦左侧窗格"
+msgstr "Focus left pane"
 
 #: src/app/Workbench.tsx
 msgid "聚焦输入框"
@@ -2962,6 +3072,10 @@ msgstr "Read project files"
 msgid "调整侧栏宽度"
 msgstr "Adjust sidebar width"
 
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "调整分屏宽度"
+msgstr "Resize split panes"
+
 #: src/app/WorkbenchPanels.tsx
 msgid "调整面板宽度"
 msgstr "Adjust panel width"
@@ -3015,6 +3129,7 @@ msgstr "Run"
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 #: src/plugins/TasksView.tsx
 msgid "运行中"
 msgstr "Running"
@@ -3026,6 +3141,7 @@ msgstr "Running tasks continue; plugin features are withdrawn immediately"
 #: src/app/Sidebar.tsx
 #: src/app/state/listsStore.ts
 #: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
 msgid "运行失败"
 msgstr "Run failed"
 
@@ -3056,6 +3172,10 @@ msgstr "Last 7 days"
 #: src/app/plugins/PluginSharesBlock.tsx
 msgid "返回"
 msgstr "Back"
+
+#: src/app/workspace/SessionOutputPill.tsx
+msgid "还有 {hiddenOutputs} 个文件"
+msgstr "{hiddenOutputs} more files"
 
 #. placeholder {0}: backendLabel(primary)
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
@@ -3282,6 +3402,10 @@ msgstr "This page reconnects by itself"
 #: src/app/Sidebar.tsx
 msgid "项目"
 msgstr "Project"
+
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "项目不可用"
+msgstr "Project unavailable"
 
 #: src/app/MobileSidebar.tsx
 msgid "项目与会话"

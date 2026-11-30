@@ -855,3 +855,15 @@ export const OUTPUT_BUDGET = {
   /** Maximum changed files captured per shell command in `WorkspaceObserver`. */
   maxObservedFiles: 200,
 } as const;
+
+/** Desktop multi-pane workspace limits (docs/WORKSPACE-PANES.md). */
+export const WORKSPACE_PANE_BUDGET = {
+  /** Maximum horizontal panes mounted side by side on desktop (left / right). */
+  maxPanes: 2,
+  /** Minimum visible width (px) for each pane before collapsing to single-pane switching. */
+  minPaneWidthPx: 360,
+  /** Maximum open tabs kept inside one pane. */
+  maxTabsPerPane: 100,
+  /** Recently closed tabs retained for reopen across panes. */
+  closedTabsKept: 30,
+} as const;

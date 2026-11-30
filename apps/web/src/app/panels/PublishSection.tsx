@@ -116,6 +116,8 @@ export function PublishSection({ project, status, sessionId, active, onError, on
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', resume); };
   }, [active, open, pending, refreshPull]);
 
+  const server = useServerAvailability({ objectId: project.id });
+
   if (!branch) {
     return (
       <div className="flex h-8 shrink-0 items-center gap-2 px-4 text-xs text-fg-3">
@@ -126,7 +128,6 @@ export function PublishSection({ project, status, sessionId, active, onError, on
     );
   }
 
-  const server = useServerAvailability({ objectId: project.id });
   const pr = pull.pullRequest ?? undefined;
   const noRemote = !branch.remotes.length;
   // Without an upstream git needs to be told where; `origin` or a lone remote is the obvious answer.

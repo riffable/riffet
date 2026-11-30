@@ -65,6 +65,9 @@ export const SHORTCUTS = [
   { id: 'tabNext', scope: 'tabs', customizable: true, defaults: { web: both('Alt+]'), mac: ['Ctrl+Tab'] } },
   { id: 'tabClose', scope: 'tabs', customizable: true, defaults: { web: both('Alt+W'), mac: ['Cmd+W'] } },
   { id: 'tabReopen', scope: 'tabs', customizable: true, defaults: { web: both('Alt+Shift+T'), mac: ['Cmd+Shift+T'] } },
+  { id: 'paneSplit', scope: 'tabs', customizable: true, defaults: { web: both('Mod+\\') } },
+  { id: 'paneFocusPrev', scope: 'tabs', customizable: true, defaults: { web: both('Alt+Shift+[') } },
+  { id: 'paneFocusNext', scope: 'tabs', customizable: true, defaults: { web: both('Alt+Shift+]') } },
   // The open session
   { id: 'sessionInfo', scope: 'session', customizable: true, defaults: { web: both('Alt+I') } },
   { id: 'switchView', scope: 'session', customizable: false, defaults: { web: both(...digits('Alt+Shift', 1, 3)) } },

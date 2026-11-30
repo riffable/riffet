@@ -96,7 +96,9 @@ export interface UiState {
   /** The side panel's view, by id; one that is not offered for the project shows the first that is. */
   panelTab: string;
   dockOpen: boolean;
-  /** The 会话信息 popover in the header; a shortcut outside the header opens it too. */
+  /** The 会话信息 popover in the header; keyed by sessionId so split panes never open two popovers at once. */
+  sessionInfoSessionId: string;
+  /** Compatibility mirror of `Boolean(sessionInfoSessionId)`. */
   sessionInfoOpen: boolean;
   dockHeight: number;
   sidebarWidth: number;
@@ -115,6 +117,9 @@ export interface UiState {
   sessionDirectoryOpen: boolean;
   /** The server that `DirectoryPicker` opens on (`''` is the entry server; undefined falls back to the current project's). */
   sessionDirectoryServer?: string;
+  /** Composer references keyed by conversation; `''` belongs to the new-conversation page. */
+  referencesBySession: Record<string, PromptContextReference[]>;
+  /** Backward-compatible mirror of `referencesBySession['']`. */
   references: PromptContextReference[];
   creating: boolean;
   creatingWorktree: boolean;
@@ -136,6 +141,7 @@ export function createUiStore() {
     ...storedFloat(),
     panelTab: 'changes',
     dockOpen: false,
+    sessionInfoSessionId: '',
     sessionInfoOpen: false,
     dockHeight: Math.min(DOCK_MAX, Math.max(DOCK_MIN, Number(readStored(STORAGE_KEYS.dock)) || DOCK_DEFAULT)),
     sidebarWidth: storedWidth(STORAGE_KEYS.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, SIDEBAR_DEFAULT),
@@ -145,6 +151,7 @@ export function createUiStore() {
     searchOpen: false,
     addProjectOpen: false,
     sessionDirectoryOpen: false,
+    referencesBySession: { '': [] },
     references: [],
     creating: false,
     creatingWorktree: false,
@@ -164,6 +171,17 @@ export function createUiStore() {
    * and comes back, on the same tab, when the reader returns. Closing the dock drops the entry.
    */
   const dockByProject = new Map<string, string>();
+  // Older callers still write `references` through the raw store. Keep that path mirrored into
+  // the new-conversation bucket until every composer uses the session-aware actions.
+  let mirroredReferences = store.get().references;
+  store.subscribe(() => {
+    const current = store.get();
+    if (current.references === mirroredReferences) return;
+    mirroredReferences = current.references;
+    if (current.referencesBySession[''] !== current.references) {
+      store.set({ referencesBySession: { ...current.referencesBySession, '': current.references } });
+    }
+  });
   store.subscribe(() => {
     const { panelFloating, panelFrame } = store.get();
     const next = panelFloating || panelFrame ? JSON.stringify({ floating: panelFloating, frame: panelFrame }) : '';
@@ -175,6 +193,12 @@ export function createUiStore() {
   // Desktop panels can coexist. Phone surfaces are mutually exclusive. These are plain functions on
   // a stable object because file links and asynchronous terminal creation retain them across resizes.
   const actions = {
+    setSessionInfoOpen(sessionId: string | undefined, open: boolean) {
+      store.set({
+        sessionInfoSessionId: open && sessionId ? sessionId : '',
+        sessionInfoOpen: Boolean(open && sessionId),
+      });
+    },
     setMobileSidebar(next: Toggle) {
       const value = resolve(next, store.get().mobileSidebar);
       store.set(value ? { mobileSidebar: true, panelOpen: false, dockOpen: false } : { mobileSidebar: false });
@@ -224,10 +248,44 @@ export function createUiStore() {
       store.set({ previewTarget: { path, ...(line === undefined ? {} : { line }), token: previewToken }, panelTab: 'files' });
       actions.setPanelOpen(true);
     },
-    addReference(reference: PromptContextReference) {
-      store.set((current) => ({ references: current.references.some((item) => sameContextReference(item, reference)) ? current.references : [...current.references, reference] }));
+    referencesFor(sessionId: string) {
+      return store.get().referencesBySession[sessionId] ?? [];
     },
-    setReferences(next: PromptContextReference[] | ((value: PromptContextReference[]) => PromptContextReference[])) { store.set({ references: resolve(next, store.get().references) }); },
+    addReferenceFor(sessionId: string, reference: PromptContextReference) {
+      store.set((current) => {
+        const references = current.referencesBySession[sessionId] ?? [];
+        if (references.some((item) => sameContextReference(item, reference))) return current;
+        const next = [...references, reference];
+        return {
+          referencesBySession: { ...current.referencesBySession, [sessionId]: next },
+          ...(sessionId === '' ? { references: next } : {}),
+        };
+      });
+    },
+    setReferencesFor(sessionId: string, next: PromptContextReference[] | ((value: PromptContextReference[]) => PromptContextReference[])) {
+      store.set((current) => {
+        const references = resolve(next, current.referencesBySession[sessionId] ?? []);
+        return {
+          referencesBySession: { ...current.referencesBySession, [sessionId]: references },
+          ...(sessionId === '' ? { references } : {}),
+        };
+      });
+    },
+    clearReferencesFor(sessionId: string) {
+      store.set((current) => {
+        if (!(sessionId in current.referencesBySession) && (sessionId !== '' || !current.references.length)) return current;
+        const referencesBySession = { ...current.referencesBySession };
+        if (sessionId === '') referencesBySession[''] = [];
+        else delete referencesBySession[sessionId];
+        return { referencesBySession, ...(sessionId === '' ? { references: [] } : {}) };
+      });
+    },
+    addReference(reference: PromptContextReference) {
+      actions.addReferenceFor('', reference);
+    },
+    setReferences(next: PromptContextReference[] | ((value: PromptContextReference[]) => PromptContextReference[])) {
+      actions.setReferencesFor('', next);
+    },
     openSearch(initial?: { query?: string; mode?: 'title' | 'content' }) {
       const hasQuery = typeof initial?.query === 'string';
       const hasMode = initial?.mode === 'title' || initial?.mode === 'content';

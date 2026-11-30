@@ -1198,6 +1198,14 @@
 - **范围**：共享分类器、Codex 驱动与 Web 先落地；Mac 与移动端按 W 类后续对齐。
 - **规则**：[界面](system/surfaces.md) §1.7；[模式](system/patterns.md) §5.1；[文案](system/content.md) §4；代码 `packages/timeline/src/failures.ts`、`apps/web/src/app/session/failurePresentation.ts`、`apps/web/src/app/session/TimelineBlocks.tsx`、`apps/server/src/backends/codex/notifications.ts`。
 
+## 2026-11-30 · 工作区采用平级多窗格（Workspace Panes），会话、文件与净 Diff 同级分屏
+
+- **决定**：Web 桌面端工作画布由 `workspaceStore` 管理 1–2 个水平 Pane（左 / 右，最小宽度 360px，预算集中定义于 `WORKSPACE_PANE_BUDGET`），每个 Pane 的标签栏平级承载三类一等工作对象：`session`（Agent 会话与模型对话）、`file`（统一代码文档标签，以 `(projectId, path)` 唯一，内部由单行顶栏 `Segmented` 直接切换 `源码` / `Diff`，不再将同一文件的源码与 Diff 拆成两张标签）与 `review`（全局最多 1 张的 Follow 联动审阅标签，自动跟随最近聚焦会话展示实时产出与净 Diff，可一键将单个文件固定为独立 `file` 标签），另有临时 `home` 标签。全画布维持**资源唯一不变量**：任意 `tab.id` 在所有 Pane 中只存在一份，普通打开聚焦已有标签，跨栏打开或分屏一律执行移动而不产生左右重复副本；且不允许对仅剩 1 张标签的窗格执行拆空。单 Pane 且仅有会话时遵守用户原有的「标签样式」设置（默认关闭时保持经典标题行）；一旦分屏或打开文件/审阅标签，自动显露轻量 Pane 标签栏（不放常驻分屏图标，全局右侧面板按钮只留在最右栏，非聚焦栏退半档底色以示焦点归属），关闭回单 Pane 单会话后自动恢复。双栏分屏时，右侧上下文面板（`PanelHost`）自动以悬浮层呈现，避免挤成四栏；会话信息浮窗（`sessionInfoSessionId`）按会话隔离。桌面端点击会话「产出」或正文文件引用不再弹出 `FileDiffDialog` 遮罩，优先在另一栏以 `file` 标签打开（产出默认落 `Diff` 视图、引用默认落 `源码` 视图，单栏时自动向右裂开 50/50）；侧栏支持 `⌥+点击` 或右键「并排打开」在另一栏并行查看多条会话；分屏后 `SessionAside` 自动退位时，会话页头常驻紧凑产出胶囊（展示实时正在编辑文件与净产出汇总）。双焦点区分 `activePaneId`（键盘与标签操作）与 `activeSessionPaneId`（引用、批注与 Follow 审阅目标）。
+- **原因**：传统 IDE 将 Agent 压在侧栏，纯 Agent 工作台又将代码和 Diff 藏在弹窗或窄抽屉里；Riffet 已具备服务端精确净产出、多 CLI 并发保活以及支持并发冲突合并的 `CodeView` / `fileDrafts`，将现有会话标签页升维为平级多窗格即可在不牺牲单会话阅读克制感的前提下，同时满足「边聊边看实时改动」「多文件对照」与「多会话并行」。
+- **否决**：在 `tabsStore`、`PanelHost`、`Code Studio` 之外再建一套独立的分屏页面（维护多套看代码入口且状态割裂）；支持无限层级的任意递归拖拽分屏树（窄屏挤压阅读列，且难以约束多路 Sync v3 与编辑器内存预算）；允许同一会话在两个 Pane 同时挂载（双份流订阅与草稿竞争）；桌面端强行将标签样式默认值从 `off` 改为常开（破坏单会话专注阅读的既有体验）。
+- **范围**：Web 桌面端先行落地；手机端保持单页与抽屉/弹窗；Mac 为 W 类，待 Web 模型稳定后评估。
+- **规则**：[WORKSPACE-PANES.md](../WORKSPACE-PANES.md)；[快捷键](../../packages/contracts/src/shortcuts.ts)；代码 `apps/web/src/app/workspace/`、`apps/web/src/app/panels/FileTabView.tsx`、`apps/web/src/app/panels/FileDiffDialog.tsx`。
+
 ## 2026-11-30 · 侧栏列表头独立、项目按置顶与活跃排序、支持原地过滤
 
 - **决定**：

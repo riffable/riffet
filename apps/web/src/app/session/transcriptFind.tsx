@@ -244,10 +244,10 @@ export function useTranscriptFind({
       // Only the conversation on screen: not one hidden behind a subagent page, behind the
       // fullscreen composer or under a dialog, and not while the keyboard is in a side panel or a
       // terminal (the dock shares the session's `main`; the page's own find still reads its rows).
-      if (!scroller || !scroller.getClientRects().length || scroller.closest('[inert]')) return;
+      if (!scroller || !scroller.getClientRects().length || scroller.closest('[inert]') || scroller.closest('[data-pane-active="false"]')) return;
       const active = document.activeElement;
       const dialog = scroller.closest('[role="dialog"],[role="alertdialog"]');
-      const region = dialog ?? scroller.closest('main') ?? frameRef.current?.parentElement;
+      const region = dialog ?? scroller.closest('[data-pane-id]') ?? scroller.closest('main') ?? frameRef.current?.parentElement;
       if (active === findInput.current || (active instanceof Element && active !== document.body && region && !region.contains(active))) return;
       if (active instanceof Element && (active.closest('[data-terminal]') || active.closest('[role="dialog"],[role="alertdialog"]') !== dialog)) return;
       event.preventDefault();

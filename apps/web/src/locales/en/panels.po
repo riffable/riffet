@@ -33,6 +33,7 @@ msgstr "{0, plural, =1 {Sent # comment to the agent} other {Sent # comments to t
 
 #. placeholder {0}: formatBytes(preview.size)
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "{0} · 无法在这里预览"
 msgstr "{0} · Can't preview here"
 
@@ -397,6 +398,10 @@ msgstr "Description"
 msgid "Detached HEAD"
 msgstr "Detached HEAD"
 
+#: src/app/panels/FileTabView.tsx
+msgid "Diff"
+msgstr "Diff"
+
 #: src/app/panels/GitPanel.tsx
 msgid "Discard"
 msgstr "Discard changes"
@@ -452,6 +457,7 @@ msgid "History scope"
 msgstr "History scope"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "HTML 预览"
 msgstr "HTML preview"
 
@@ -886,6 +892,7 @@ msgid "上下文视图"
 msgstr "Context view"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "下载"
 msgstr "Download"
 
@@ -909,15 +916,22 @@ msgstr "Download this folder (ZIP)"
 msgid "不存在"
 msgstr "Missing"
 
+#: src/app/panels/FileDiffDialog.tsx
+msgid "与另一会话重叠"
+msgstr "Overlaps another conversation"
+
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "二进制文件"
 msgstr "Binary file"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "以十六进制查看"
 msgstr "View as hex"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "保存"
 msgstr "Save"
 
@@ -988,6 +1002,11 @@ msgstr "Load more"
 msgid "十六进制"
 msgstr "Hex"
 
+#: src/app/panels/FileDiffDialog.tsx
+#: src/app/panels/FileTabView.tsx
+msgid "发送"
+msgstr "Send"
+
 #: src/app/panels/FilesPanel.tsx
 msgid "取消收藏"
 msgstr "Remove from favorites"
@@ -996,7 +1015,12 @@ msgstr "Remove from favorites"
 msgid "取消收藏此文件夹"
 msgstr "Remove this folder from favorites"
 
+#: src/app/panels/FileDiffDialog.tsx
+msgid "同一文件按连续段快照拆分归属"
+msgstr "Changes to the same file are attributed per contiguous snapshot"
+
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "图片无法加载"
 msgstr "Couldn't load the image"
 
@@ -1009,8 +1033,13 @@ msgid "在文件内容中搜索「{needle}」"
 msgstr "Search file contents for “{needle}”"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "在新标签页打开"
 msgstr "Open in new tab"
+
+#: src/app/panels/FileDiffDialog.tsx
+msgid "在独立标签打开"
+msgstr "Open in own tab"
 
 #: src/app/panels/FilesPanel.tsx
 msgid "在编辑器中打开"
@@ -1056,6 +1085,10 @@ msgstr "Expand"
 msgid "工作区"
 msgstr "Workspace"
 
+#: src/app/panels/FileTabView.tsx
+msgid "工作区标签暂不支持交互式 HTML 页面，请在文件面板或新标签页打开。"
+msgstr "Interactive HTML pages are not rendered in workspace tabs; open in the files panel or a new browser tab."
+
 #. placeholder {0}: nameOf(path)
 #: src/app/panels/useFileOperations.ts
 msgid "已删除「{0}」"
@@ -1086,6 +1119,7 @@ msgid "引用到对话"
 msgstr "Reference in chat"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "引用整个文件"
 msgstr "Reference the whole file"
 
@@ -1102,9 +1136,24 @@ msgstr "Current"
 msgid "悬浮"
 msgstr "Float"
 
+#: src/app/panels/FileDiffDialog.tsx
+msgid "打开源码"
+msgstr "Open source"
+
 #: src/app/panels/FileTabs.tsx
 msgid "打开的文件"
 msgstr "Open files"
+
+#: src/app/panels/FileDiffDialog.tsx
+#: src/app/panels/FileTabView.tsx
+msgctxt "diff-review-comment"
+msgid "批注"
+msgstr "Comment"
+
+#: src/app/panels/FileDiffDialog.tsx
+#: src/app/panels/FileTabView.tsx
+msgid "批注并发给会话"
+msgstr "Comment and send to conversation"
 
 #: src/app/panels/FilesPanel.tsx
 msgid "按 {quickOpenHint} 搜索文件"
@@ -1156,6 +1205,7 @@ msgid "收藏的文件夹"
 msgstr "Favorite folders"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "收起比较"
 msgstr "Hide comparison"
 
@@ -1172,10 +1222,12 @@ msgid "文件"
 msgstr "Files"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "文件不存在"
 msgstr "File not found"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "文件可能已更改，或超过图片预览大小上限。"
 msgstr "The file may have changed, or it exceeds the image preview size limit."
 
@@ -1184,7 +1236,12 @@ msgstr "The file may have changed, or it exceeds the image preview size limit."
 msgid "文件名"
 msgstr "File name"
 
+#: src/app/panels/FileTabView.tsx
+msgid "文件视图"
+msgstr "File view"
+
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "文件过大，仅显示前一部分"
 msgstr "File too large; showing only the first part"
 
@@ -1231,6 +1288,7 @@ msgid "无法在编辑器中打开"
 msgstr "Couldn't open in editor"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "无法打开文件"
 msgstr "Couldn't open the file"
 
@@ -1265,8 +1323,13 @@ msgid "无法重命名"
 msgstr "Couldn't rename"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "显示源码"
 msgstr "Show source"
+
+#: src/app/panels/FileDiffDialog.tsx
+msgid "暂无产出"
+msgstr "No outputs yet"
 
 #: src/app/panels/FilesPanel.tsx
 msgid "更多操作"
@@ -1307,10 +1370,12 @@ msgid "查找用法失败"
 msgstr "Could not find usages"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "查看末尾"
 msgstr "View the end"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "比较"
 msgstr "Compare"
 
@@ -1341,15 +1406,21 @@ msgid "没有显示的视图"
 msgstr "No views shown"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgctxt "panels-render-preview-toggle"
 msgid "渲染预览"
 msgstr "Show preview"
+
+#: src/app/panels/FileTabView.tsx
+msgid "源码"
+msgstr "Source"
 
 #: src/app/panels/CodeView.tsx
 msgid "用磁盘上的"
 msgstr "Use the disk version"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "用磁盘上的版本"
 msgstr "Use the version on disk"
 
@@ -1362,18 +1433,22 @@ msgid "空目录"
 msgstr "Empty folder"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "结束编辑"
 msgstr "Stop editing"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "编辑"
 msgstr "Edit"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "覆盖保存"
 msgstr "Save over it"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "该文件在项目目录之外。可在「设置 → 文件与编辑器」中允许只读预览项目外文件。"
 msgstr "This file is outside the project folder. You can allow read-only previews of files outside the project in Settings → Files & Editor."
 
@@ -1382,6 +1457,7 @@ msgid "调整文件树宽度"
 msgstr "Resize file tree"
 
 #: src/app/panels/ByteViews.tsx
+#: src/app/panels/FileDiffDialog.tsx
 msgid "跟随"
 msgstr "Follow"
 
@@ -1410,6 +1486,7 @@ msgid "返回预览"
 msgstr "Back to preview"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "这个文件在你编辑时被改过"
 msgstr "This file changed while you were editing it"
 
@@ -1423,6 +1500,7 @@ msgid "重命名"
 msgstr "Rename"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "重试"
 msgstr "Retry"
 
