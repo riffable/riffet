@@ -61,6 +61,10 @@ msgstr "上一条命令退出码"
 msgid "上一条消息是否已执行仍无法确认"
 msgstr "上一条消息是否已执行仍无法确认"
 
+#: src/app/terminal/TerminalDock.tsx
+msgid "上下分屏"
+msgstr "上下分屏"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "下"
 msgstr "下"

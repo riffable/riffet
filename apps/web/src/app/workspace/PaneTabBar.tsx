@@ -16,8 +16,10 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { WORKSPACE_PANE_BUDGET, isDoneUnseen, needsYou, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import {
+  IconArrowDown,
   IconArrowLeft,
   IconArrowRight,
+  IconArrowUp,
   IconChevronDown,
   IconColumns2,
   IconFolder,
@@ -28,6 +30,7 @@ import {
   IconPin,
   IconPinOff,
   IconPlus,
+  IconRows2,
   IconServer,
   IconX,
 } from '@/components/icons';
@@ -54,7 +57,7 @@ import { useShortcutHint } from '../shortcuts';
 import { useGitStatus } from '../state/gitStatusStore';
 import { useLists, useStores } from '../state/stores';
 import { ServerTag, useServerBadge } from '../useServerLabel';
-import type { WorkspacePane, WorkspaceTab } from './types';
+import type { ResolvedSplitOrientation, WorkspacePane, WorkspaceTab } from './types';
 
 export interface PaneTabBarProps {
   pane: WorkspacePane;
@@ -62,6 +65,10 @@ export interface PaneTabBarProps {
   paneCount: number;
   isPrimaryPane: boolean;
   isActivePane: boolean;
+  orientation?: ResolvedSplitOrientation;
+  isManualOrientation?: boolean;
+  onToggleOrientation?: () => void;
+  onResetOrientation?: () => void;
   /** Whether the sidebar expand button should appear at the leading edge (only first pane when sidebar collapsed). */
   showExpandSidebar?: boolean;
   onExpandSidebar?: () => void;
@@ -601,6 +608,10 @@ export const PaneTabBar = memo(function PaneTabBar({
   paneCount,
   isPrimaryPane,
   isActivePane,
+  orientation = 'horizontal',
+  isManualOrientation = false,
+  onToggleOrientation,
+  onResetOrientation,
   showExpandSidebar = false,
   onExpandSidebar,
   onFocusPane,
@@ -857,7 +868,9 @@ export const PaneTabBar = memo(function PaneTabBar({
       })()
     : 0;
 
+  const isVertical = orientation === 'vertical';
   const showNewSessionButton = Boolean(onNewSession && isPrimaryPane);
+  const showOrientationButton = Boolean(paneCount > 1 && paneIndex > 0 && onToggleOrientation);
   const showClosePaneButton = Boolean(paneCount > 1 && activeTab?.kind !== 'session' && onClosePane);
 
   return (
@@ -936,6 +949,23 @@ export const PaneTabBar = memo(function PaneTabBar({
       <div className="flex shrink-0 items-center gap-0.5">
         <div ref={actionsRef} className="flex shrink-0 items-center empty:hidden" />
 
+        {showOrientationButton && (
+          <Tip label={isVertical ? t`切换为左右分屏` : t`切换为上下分屏`}>
+            <Button
+              size="icon-sm"
+              variant="quiet"
+              className="shrink-0"
+              aria-label={isVertical ? t`切换为左右分屏` : t`切换为上下分屏`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleOrientation?.();
+              }}
+            >
+              {isVertical ? <IconColumns2 /> : <IconRows2 />}
+            </Button>
+          </Tip>
+        )}
+
         {showClosePaneButton && (
           <Tip label={t`关闭窗格`}>
             <Button
@@ -985,15 +1015,28 @@ export const PaneTabBar = memo(function PaneTabBar({
             )}
             {canSplitMenuTab && (
               <DropdownMenuItem onSelect={() => onSplitTab(menuTab.id)}>
-                <IconColumns2 />
+                {isVertical ? <IconRows2 /> : <IconColumns2 />}
                 <Trans>并排打开</Trans>
                 {splitHint && <span className="ml-auto pl-4 text-xs text-fg-4">{splitHint}</span>}
               </DropdownMenuItem>
             )}
             {canMoveOtherPane && (
               <DropdownMenuItem onSelect={() => onMoveTab?.(menuTab.id, moveDirection)}>
-                {moveDirection < 0 ? <IconArrowLeft /> : <IconArrowRight />}
+                {isVertical
+                  ? (moveDirection < 0 ? <IconArrowUp /> : <IconArrowDown />)
+                  : (moveDirection < 0 ? <IconArrowLeft /> : <IconArrowRight />)}
                 <Trans>移到另一栏</Trans>
+              </DropdownMenuItem>
+            )}
+            {paneCount > 1 && onToggleOrientation && (
+              <DropdownMenuItem onSelect={() => onToggleOrientation()}>
+                {isVertical ? <IconColumns2 /> : <IconRows2 />}
+                {isVertical ? <Trans>切换为左右分屏</Trans> : <Trans>切换为上下分屏</Trans>}
+              </DropdownMenuItem>
+            )}
+            {paneCount > 1 && isManualOrientation && onResetOrientation && (
+              <DropdownMenuItem onSelect={() => onResetOrientation()}>
+                <Trans>分屏方向：跟随窗口</Trans>
               </DropdownMenuItem>
             )}
             {(menuTab.preview || Boolean(menuSession) || canSplitMenuTab || canMoveOtherPane) && (

@@ -858,10 +858,12 @@ export const OUTPUT_BUDGET = {
 
 /** Desktop multi-pane workspace limits (docs/WORKSPACE-PANES.md). */
 export const WORKSPACE_PANE_BUDGET = {
-  /** Maximum horizontal panes mounted side by side on desktop (left / right). */
+  /** Maximum panes mounted at once on desktop (left/right in landscape, top/bottom in portrait). */
   maxPanes: 2,
-  /** Minimum visible width (px) for each pane before collapsing to single-pane switching. */
+  /** Minimum visible width (px) for each pane in horizontal split before collapsing to single-pane switching. */
   minPaneWidthPx: 360,
+  /** Minimum visible height (px) for each pane in vertical split before collapsing to single-pane switching. */
+  minPaneHeightPx: 260,
   /** Maximum open tabs kept inside one pane. */
   maxTabsPerPane: 100,
   /** Recently closed tabs retained for reopen across panes. */

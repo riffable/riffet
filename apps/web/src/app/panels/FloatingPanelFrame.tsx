@@ -117,7 +117,17 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     const size = box();
     if (!size || gesture.current) return;
     const { frame: stored, defaultWidth: width } = latest.current;
-    const base: PanelFrame = stored ?? { x: 0, y: INSET, w: width, h: Math.round(size.h * 0.7), ax: 'right', ay: 'top' };
+    const portrait = size.h > size.w * 1.15;
+    const base: PanelFrame = stored ?? (portrait
+      ? {
+          x: 0,
+          y: 0,
+          w: Math.round(clamp(Math.max(width, 520), MIN_W, size.w - INSET * 2)),
+          h: Math.round(clamp(size.h * 0.44, MIN_H, Math.min(720, size.h - INSET * 2))),
+          ax: 'right',
+          ay: 'bottom',
+        }
+      : { x: 0, y: INSET, w: width, h: Math.round(size.h * 0.7), ax: 'right', ay: 'top' });
     paint(resolve(base, size));
   };
   useLayoutEffect(() => {

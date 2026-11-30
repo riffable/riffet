@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { MODEL_CHAT_DEFAULT_CONFIG, SETTING_DEFAULTS, type AgentMember, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatPinnedDoc, type NativeBackendId, type RiffetNotice, type Session, type StatsRunRow, type Task, type WorkItem } from '@contracts';
+import { MODEL_CHAT_DEFAULT_CONFIG, SETTING_DEFAULTS, WORKSPACE_PANE_BUDGET, type AgentMember, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatPinnedDoc, type NativeBackendId, type RiffetNotice, type Session, type StatsRunRow, type Task, type WorkItem } from '@contracts';
 import { focusTask } from '@/lib/tasks';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { EmptyState, UnderlineTabs } from '@/components/ui/controls';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { IconArchive, IconSquareKanban, IconBookmark, IconBot, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
+import { IconArchive, IconSquareKanban, IconBookmark, IconBot, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconRows2, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery, useMobileViewport } from '@/lib/use-media-query';
 import { BrandMark, LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -72,7 +72,7 @@ import { TabBar } from './tabs/TabBar';
 import { useTabs } from './tabs/useTabs';
 import { WorkspaceCanvas } from './workspace/WorkspaceCanvas';
 import { useWorkspace } from './workspace/useWorkspace';
-import { activeSessionIdOf } from './workspace/workspaceStore';
+import { activeSessionIdOf, resolveSplitOrientation } from './workspace/workspaceStore';
 import type { WorkspacePane } from './workspace/types';
 import { useDraftsGuard } from './panels/fileDrafts';
 import { AppearanceBackdrop } from '@/components/appearance-backdrop';
@@ -1665,7 +1665,27 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     { id: 'toggle-color-mode', label: t`切换浅色 / 深色`, keywords: 'theme dark light appearance 主题 明暗 深色 浅色', icon: <IconMoon className="size-4 shrink-0 text-fg-3" />, run: () => setThemeMode(document.documentElement.classList.contains('dark') ? 'light' : 'dark') },
     ...(desktop && !anyPageOpen && !assistantPage ? [
       // i18n-ignore: search keywords in both languages, not interface text
-      { id: 'pane-split', label: t`拆到右侧分屏`, keywords: 'split pane right 分屏 拆分 窗格', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.splitCurrent() },
+      { id: 'pane-split', label: t`分屏打开当前标签`, keywords: 'split pane right bottom 分屏 拆分 窗格 上下 左右', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.splitCurrent() },
+      ...(workspaceMultiPane ? (() => {
+        const mainEl = document.querySelector<HTMLElement>('[data-workspace-orientation]');
+        const width = mainEl?.clientWidth ?? window.innerWidth;
+        const height = mainEl?.clientHeight ?? window.innerHeight;
+        const currentOrientation = resolveSplitOrientation(workspace.get().splitOrientation, width, height);
+        const isVertical = currentOrientation === 'vertical';
+        const canToggle = isVertical
+          ? width >= WORKSPACE_PANE_BUDGET.minPaneWidthPx * 2
+          : height >= WORKSPACE_PANE_BUDGET.minPaneHeightPx * 2;
+        return [
+          ...(canToggle ? [
+            // i18n-ignore: search keywords in both languages, not interface text
+            { id: 'pane-toggle-orientation', label: isVertical ? t`切换为左右分屏` : t`切换为上下分屏`, keywords: 'split orientation vertical horizontal portrait landscape 分屏 方向 上下 左右 竖屏 横屏', icon: isVertical ? <IconColumns2 className="size-4 shrink-0 text-fg-3" /> : <IconRows2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.toggleSplitOrientation(currentOrientation) },
+          ] : []),
+          ...(workspace.get().splitOrientation !== 'auto' ? [
+            // i18n-ignore: search keywords in both languages, not interface text
+            { id: 'pane-reset-orientation', label: t`分屏方向：跟随窗口`, keywords: 'split orientation auto reset portrait landscape 分屏 自动 方向 竖屏', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.setSplitOrientation('auto') },
+          ] : []),
+        ];
+      })() : []),
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-follow-diff', label: t`并排跟随会话改动`, keywords: 'follow diff review outputs 联动 审阅 产出 差异 跟随', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => workspace.openFollowDiff({ side: true }) },
     ] : []),
@@ -1778,8 +1798,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <div className="flex min-h-0 min-w-0 flex-1">
       <main
         className={cn('relative flex min-w-0 flex-1 flex-col', desktop && 'mb-2 mr-2 overflow-hidden rounded-xl bg-card', desktop && !stripTabs && 'mt-2', desktop && sidebarCollapsed && 'ml-2')}
-        aria-hidden={(panelMaximized && wide) || undefined}
-        inert={panelMaximized && wide}
+        aria-hidden={panelMaximized || undefined}
+        inert={panelMaximized}
       >
         {tabbed && tabStyle === 'inline' && !anyPageOpen && !assistantPage && !useWorkspaceCanvas && (
           <TabBar variant="inline" activeId={session?.id ?? ''} sidebarCollapsed={sidebarCollapsed} onExpandSidebar={expandSidebar} onNewSession={newSession} actionsRef={setTabActions} />

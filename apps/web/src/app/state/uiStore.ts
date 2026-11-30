@@ -12,6 +12,14 @@ export const SIDEBAR_MIN = 208, SIDEBAR_MAX = 400, SIDEBAR_DEFAULT = 280;
 export const PANEL_MIN = 320, PANEL_MAX = 720, PANEL_DEFAULT = 380;
 /** Whatever width was stored, the sidebar never takes more of the window than this. */
 const SIDEBAR_SHARE = 0.4;
+/** On tall portrait displays, let the bottom shell dock grow up to 60% of the viewport height. */
+const DOCK_HEIGHT_SHARE = 0.6;
+
+/** The tallest the bottom terminal dock can be dragged in the current window. */
+export function dockMaxHeight() {
+  if (typeof window === 'undefined') return DOCK_MAX;
+  return Math.max(DOCK_MAX, Math.round(window.innerHeight * DOCK_HEIGHT_SHARE));
+}
 
 /**
  * The narrowest window that docks the context panel beside the conversation (1200px, or 1024px with
@@ -143,7 +151,7 @@ export function createUiStore() {
     dockOpen: false,
     sessionInfoSessionId: '',
     sessionInfoOpen: false,
-    dockHeight: Math.min(DOCK_MAX, Math.max(DOCK_MIN, Number(readStored(STORAGE_KEYS.dock)) || DOCK_DEFAULT)),
+    dockHeight: Math.min(dockMaxHeight(), Math.max(DOCK_MIN, Number(readStored(STORAGE_KEYS.dock)) || DOCK_DEFAULT)),
     sidebarWidth: storedWidth(STORAGE_KEYS.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, SIDEBAR_DEFAULT),
     panelWidth: storedWidth(STORAGE_KEYS.panelWidth, PANEL_MIN, PANEL_MAX, PANEL_DEFAULT),
     selectedTerminalId: '',

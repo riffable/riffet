@@ -4,6 +4,8 @@ export type { TabNewMode, TabOpenMode, TabStyle };
 
 export type DiffScope = 'session' | 'git';
 export type FileTabMode = 'code' | 'diff';
+export type SplitOrientation = 'auto' | 'horizontal' | 'vertical';
+export type ResolvedSplitOrientation = 'horizontal' | 'vertical';
 
 export type WorkspaceTab =
   | {
@@ -47,7 +49,7 @@ export interface WorkspacePane {
   id: string;
   tabs: WorkspaceTab[];
   activeTabId: string;
-  /** Relative horizontal width weight; normalized across visible panes. */
+  /** Relative size weight along the active split axis; normalized across visible panes. */
   weight: number;
   /** Last active session tab in this pane, used as fallback when closing file/review tabs. */
   anchorTabId?: string;
@@ -57,6 +59,8 @@ export interface WorkspaceState {
   tabStyle: TabStyle;
   openMode: TabOpenMode;
   newMode: TabNewMode;
+  /** Split axis preference: `auto` follows canvas aspect ratio (vertical on portrait displays). */
+  splitOrientation: SplitOrientation;
   panes: WorkspacePane[];
   activePaneId: string;
   /** Most recently focused pane containing an active session tab. */

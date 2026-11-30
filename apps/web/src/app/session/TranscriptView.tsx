@@ -15,7 +15,7 @@ import type { CallSenderInfo, TurnAction } from './Timeline';
 import { COLUMN_GUTTER_TOTAL, ContentWidthHandle, WIDTH_HANDLE_GAP, WIDTH_HANDLE_WIDTH } from './ContentWidthHandle';
 import { showsRunningCompaction, TaskLaunchContext, type TaskLaunch, type TaskLaunches } from './Activities';
 import { TranscriptCatchUp } from './TurnProcess';
-import { useLingering, WAIT_GRACE_MS } from './sessionLayout';
+import { CONTENT_COLUMN_PADDING, useLingering, WAIT_GRACE_MS } from './sessionLayout';
 import { SWITCH_HOLD_MS, useSwitchedIn } from './sessionFrame';
 import { scopeTopicTurns, TurnOutline, TurnRail, type RowIndex, type Turn } from './TurnRail';
 import type { MessageFocus } from './focus-message';
@@ -875,7 +875,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
           role="region"
           aria-label={t`会话记录`}
           aria-busy={running || loadingEarlier || !loaded || undefined}
-          className={cn('mx-auto flex w-full flex-col pb-4', embedded ? 'px-4 pt-4' : 'max-w-(--content-width) px-3 pt-6 sm:px-4 sm:pt-8 md:px-12', holding ? 'opacity-0' : loaded && 'animate-in fade-in-0', loaded && (loadedInPlace ? 'duration-[var(--duration-base)] ease-[var(--ease-decelerate)]' : 'duration-[var(--duration-slow)]'))}>
+          className={cn('mx-auto flex w-full flex-col pb-4', embedded ? 'px-4 pt-4' : cn('max-w-(--content-width) pt-6 sm:pt-8', CONTENT_COLUMN_PADDING), holding ? 'opacity-0' : loaded && 'animate-in fade-in-0', loaded && (loadedInPlace ? 'duration-[var(--duration-base)] ease-[var(--ease-decelerate)]' : 'duration-[var(--duration-slow)]'))}>
           {showLoading && <div className="flex justify-center py-24"><Spinner className="size-5" /></div>}
           <FeedbackNotice scope={sessionId} tone="warning" className="mb-5" message={historyLoad.state === 'error' && (historyLoad.message || t`无法同步最新会话记录。`)}
             action={() => <Button size="xs" variant="secondary" onClick={() => onRetryHistory?.()}><IconRefreshCw /><Trans>重试同步</Trans></Button>}

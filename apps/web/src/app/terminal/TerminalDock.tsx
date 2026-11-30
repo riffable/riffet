@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconChevronDown, IconColumns2, IconPlus, IconTerminal, IconX } from '@/components/icons';
+import { IconChevronDown, IconColumns2, IconPlus, IconRows2, IconTerminal, IconX } from '@/components/icons';
 import { TERMINAL_BUDGET, type TerminalInfo, type TerminalProfile } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/controls';
@@ -8,9 +8,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { DOCK_MAX, DOCK_MIN } from '@/app/state/uiStore';
+import { DOCK_MIN, dockMaxHeight } from '@/app/state/uiStore';
 import type { CreateShellOptions } from '@/app/use-terminal-actions';
 import { TerminalView } from './TerminalView';
+
+/** Below this dock width, split terminals stack top/bottom instead of squeezing two narrow columns. */
+const TERMINAL_VERTICAL_SPLIT_MAX_WIDTH = 900;
 
 interface Props {
   terminals: TerminalInfo[];
@@ -44,6 +47,18 @@ export function TerminalDock({
   const { t } = useLingui();
   const active = terminals.find((terminal) => terminal.id === selectedId) ?? terminals[0];
   const [splitId, setSplitId] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const [dockWidth, setDockWidth] = useState(0);
+  useEffect(() => {
+    const node = sectionRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setDockWidth((prev) => (prev === node.clientWidth ? prev : node.clientWidth));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const stackSplit = dockWidth > 0 && dockWidth < TERMINAL_VERTICAL_SPLIT_MAX_WIDTH;
   const splitTerminal = !fullscreen && splitId && splitId !== active?.id
     ? terminals.find((terminal) => terminal.id === splitId)
     : undefined;
@@ -98,7 +113,7 @@ export function TerminalDock({
   };
 
   return (
-    <section className={cn('relative flex flex-col edge-t bg-bg', fullscreen ? 'h-full min-h-0 flex-1 border-0' : 'shrink-0')} style={fullscreen ? undefined : { height }} aria-label={t`终端面板`}>
+    <section ref={sectionRef} className={cn('relative flex flex-col edge-t bg-bg', fullscreen ? 'h-full min-h-0 flex-1 border-0' : 'shrink-0')} style={fullscreen ? undefined : { height }} aria-label={t`终端面板`}>
       {/* Fully inside the dock: the animated wrapper clips anything above the top
           edge, which would otherwise eat half of this drag strip. */}
       {!fullscreen && <ResizeHandle
@@ -106,7 +121,7 @@ export function TerminalDock({
         grow={-1}
         value={height}
         min={DOCK_MIN}
-        max={DOCK_MAX}
+        max={dockMaxHeight}
         label={t`调整终端高度`}
         valueText={t`${height} 像素`}
         onChange={onHeightChange}
@@ -177,21 +192,21 @@ export function TerminalDock({
           )}
         </div>
         {!fullscreen && active && (
-          <Tip label={splitTerminal ? t`退出分屏` : t`并排分屏`}>
+          <Tip label={splitTerminal ? t`退出分屏` : stackSplit ? t`上下分屏` : t`并排分屏`}>
             <Button
               size="icon-xs"
               variant={splitTerminal ? 'secondary' : 'quiet'}
-              aria-label={splitTerminal ? t`退出分屏` : t`并排分屏`}
+              aria-label={splitTerminal ? t`退出分屏` : stackSplit ? t`上下分屏` : t`并排分屏`}
               aria-pressed={Boolean(splitTerminal)}
               className="no-hover:size-11"
               onClick={() => void toggleSplit()}
-            ><IconColumns2 /></Button>
+            >{stackSplit ? <IconRows2 /> : <IconColumns2 />}</Button>
           </Tip>
         )}
         <Tip label={fullscreen ? t`返回对话` : t`收起`} kbd="⌃`"><Button size="icon-xs" variant="quiet" aria-label={fullscreen ? t`返回对话` : t({ message: '收起终端', context: 'terminal-collapse-terminal' })} className={cn('no-hover:size-11', fullscreen && 'size-10')} onClick={onHide}><IconChevronDown /></Button></Tip>
       </div>
       {active ? (
-        <div className="flex min-h-0 flex-1">
+        <div className={cn('flex min-h-0 flex-1', stackSplit && splitTerminal && 'flex-col')}>
           {keptTerminals.map((terminal) => {
             const isPrimary = terminal.id === active.id;
             const isSplit = terminal.id === splitTerminal?.id;
@@ -203,7 +218,7 @@ export function TerminalDock({
                 active={visible}
                 toolbar={false}
                 autoFocus={isPrimary && !fullscreen}
-                className={cn(!visible && 'hidden', isSplit && 'edge-l')}
+                className={cn(!visible && 'hidden', isSplit && (stackSplit ? 'edge-t' : 'edge-l'))}
                 onChanged={onChanged}
                 onClose={onClose}
                 onError={onError}

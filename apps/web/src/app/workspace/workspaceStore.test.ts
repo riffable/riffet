@@ -6,7 +6,7 @@ import type { NavStore } from '../state/navStore';
 import type { WorkbenchHandlers } from '../state/stores';
 import type { UiState, UiStore } from '../state/uiStore';
 import { fileDrafts } from '../panels/fileDrafts';
-import { activeSessionIdOf, createWorkspaceStore, shouldShowPaneTabs } from './workspaceStore';
+import { activeSessionIdOf, createWorkspaceStore, resolveSplitOrientation, shouldShowPaneTabs } from './workspaceStore';
 import { fileTabId, REVIEW_TAB_ID } from './types';
 
 const storage = new Map<string, string>();
@@ -419,5 +419,33 @@ describe('workspace invariants', () => {
     expect(file).toMatchObject({ kind: 'file', view: 'diff', diffScope: 'git' });
     expect(file && 'sessionId' in file).toBe(false);
     expect(file && 'preferSession' in file).toBe(false);
+  });
+
+  it('resolves split orientation automatically for portrait canvases and persists overrides', () => {
+    // Portrait desktop canvases (1080×1920 with/without sidebar, 1440×2560) flip to top/bottom split.
+    expect(resolveSplitOrientation('auto', 784, 1800)).toBe('vertical');
+    expect(resolveSplitOrientation('auto', 1064, 1800)).toBe('vertical');
+    expect(resolveSplitOrientation('auto', 1144, 2440)).toBe('vertical');
+    // Narrow canvas unable to fit two 360px side-by-side panes still splits vertically when tall enough.
+    expect(resolveSplitOrientation('auto', 680, 700)).toBe('vertical');
+    // Landscape desktop canvases stay horizontal.
+    expect(resolveSplitOrientation('auto', 1200, 820)).toBe('horizontal');
+    expect(resolveSplitOrientation('auto', 900, 900)).toBe('horizontal');
+    // Too short for two vertical panes falls back to horizontal.
+    expect(resolveSplitOrientation('auto', 400, 480)).toBe('horizontal');
+    // Explicit overrides always win over aspect ratio.
+    expect(resolveSplitOrientation('horizontal', 784, 1800)).toBe('horizontal');
+    expect(resolveSplitOrientation('vertical', 1440, 900)).toBe('vertical');
+
+    const workspace = createWorkspaceStore(dependencies([session('one')]));
+    expect(workspace.get().splitOrientation).toBe('auto');
+    workspace.toggleSplitOrientation('vertical');
+    expect(workspace.get().splitOrientation).toBe('horizontal');
+    expect(storage.get('riffet.workspaceSplitOrientation')).toBe('horizontal');
+
+    const reloaded = createWorkspaceStore(dependencies([session('one')]));
+    expect(reloaded.get().splitOrientation).toBe('horizontal');
+    reloaded.setSplitOrientation('auto');
+    expect(storage.get('riffet.workspaceSplitOrientation')).toBeUndefined();
   });
 });

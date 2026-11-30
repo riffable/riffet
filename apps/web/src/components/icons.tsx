@@ -6,7 +6,7 @@ import {
   GitMerge, GitPullRequest, Globe, GripVertical, Hand, HardDriveDownload, History, Highlighter, Home, Image, ImageDown, Infinity, Info,
   Keyboard, KeyRound, Languages, Laptop, Layers, ListChecks, ListFilter, ListTodo, Lock, LogOut, Maximize, MemoryStick, Menu, Mic, MessageCirclePlus,
   MessageCircleQuestion, MessageSquareQuote, MessageSquareText, MessagesSquare, Minimize, Minus, Monitor, Moon, OctagonX, Package, PanelLeft, PanelRight,
-  Paperclip, Pause, PencilLine, PictureInPicture2, Pin, PinOff, Play, Plus, Printer, Regex, Repeat, RotateCw, Save,
+  Paperclip, Pause, PencilLine, PictureInPicture2, Pin, PinOff, Play, Plus, Printer, Regex, Repeat, RotateCw, Rows2, Save,
   Search, Send, Server, Settings, Settings2, ShieldCheck, Shrink, Slash, Smartphone, Sparkle,
   Sparkles, Square, SquareArrowOutUpRight, TextQuote, SquareKanban, List, Inbox, SwatchBook, SquareCheck, SquarePen, SquareTerminal, Star, Sun, Tag, Target, Terminal,
   Timer, Trash2, Undo2, Unlock, Upload, User, Volume2, WholeWord, Workflow, WrapText, Wrench, Zap,
@@ -184,6 +184,7 @@ export const IconHighlighter = icon(Highlighter);
 export const IconTextQuote = icon(TextQuote);
 export const IconSquareCheck = icon(SquareCheck);
 export const IconColumns2 = icon(Columns2);
+export const IconRows2 = icon(Rows2);
 export const IconPackage = icon(Package);
 export const IconFileSearch = icon(FileSearch);
 export const IconFolderSearch = icon(FolderSearch);

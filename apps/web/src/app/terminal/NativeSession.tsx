@@ -1727,7 +1727,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           bottom gap travels with it so the composer below never moves on its own. */}
       {!mobileViewport && (
         <Collapse open={drawer && terminalLive} className={cn('shrink-0', subagentOpen && 'hidden')}>
-          <ContentColumn outside className="flex h-[min(46vh,440px)] flex-col pb-2">
+          <ContentColumn outside className="flex h-[min(50dvh,720px)] flex-col pb-2">
             {terminalPane('min-h-0 flex-1 overflow-hidden rounded-xl border border-line', (
               <Tip label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })}><Button size="icon-xs" variant="quiet" aria-label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })} onClick={() => { autoOpened.current = false; setDrawer(false); }}><IconMessagesSquare /></Button></Tip>
             ))}

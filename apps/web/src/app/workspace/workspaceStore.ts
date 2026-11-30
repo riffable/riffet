@@ -21,6 +21,8 @@ import {
   sessionTabId,
   type DiffScope,
   type FileTabMode,
+  type ResolvedSplitOrientation,
+  type SplitOrientation,
   type WorkspacePane,
   type WorkspaceState,
   type WorkspaceTab,
@@ -32,11 +34,15 @@ const STORAGE = {
   style: 'riffet.sessionTabStyle',
   openMode: 'riffet.sessionTabOpen',
   newMode: 'riffet.sessionTabNew',
+  splitOrientation: 'riffet.workspaceSplitOrientation',
 } as const;
 
 const DEFAULT_TAB_STYLE: TabStyle = 'off';
 const DEFAULT_OPEN_MODE: TabOpenMode = 'preview';
 const DEFAULT_NEW_MODE: TabNewMode = 'keep';
+const DEFAULT_SPLIT_ORIENTATION: SplitOrientation = 'auto';
+/** Canvas height/width ratio past which `auto` flips to a top/bottom split (covers 1080×1920, 1440×2560, tall halves). */
+const PORTRAIT_SPLIT_RATIO = 1.15;
 
 interface PersistedWorkspace {
   panes: WorkspacePane[];
@@ -101,6 +107,30 @@ function readOpenMode(): TabOpenMode {
 
 function readNewMode(): TabNewMode {
   return readStored(STORAGE.newMode) === 'preview' ? 'preview' : DEFAULT_NEW_MODE;
+}
+
+function readSplitOrientation(): SplitOrientation {
+  const value = readStored(STORAGE.splitOrientation);
+  return value === 'horizontal' || value === 'vertical' || value === 'auto' ? value : DEFAULT_SPLIT_ORIENTATION;
+}
+
+/**
+ * Decides the effective split axis for a desktop workspace canvas of `width × height`.
+ * In `auto` mode, portrait-shaped canvases (or canvases too narrow for side-by-side panes yet tall
+ * enough for two stacked panes) split top/bottom so both conversation and code keep full width.
+ */
+export function resolveSplitOrientation(
+  preference: SplitOrientation,
+  width: number,
+  height: number,
+): ResolvedSplitOrientation {
+  if (preference !== 'auto') return preference;
+  if (width <= 0 || height <= 0) return 'horizontal';
+  const fitsVertical = height >= WORKSPACE_PANE_BUDGET.minPaneHeightPx * 2;
+  if (!fitsVertical) return 'horizontal';
+  const fitsHorizontal = width >= WORKSPACE_PANE_BUDGET.minPaneWidthPx * 2;
+  if (!fitsHorizontal || height >= width * PORTRAIT_SPLIT_RATIO) return 'vertical';
+  return 'horizontal';
 }
 
 function readLegacyTabs(): TabEntry[] {
@@ -251,6 +281,7 @@ function readWorkspace(): { state: WorkspaceState; migrated: boolean } {
   const tabStyle = readStyle();
   const openMode = readOpenMode();
   const newMode = readNewMode();
+  const splitOrientation = readSplitOrientation();
   const raw = readStored(STORAGE.workspace);
   if (raw) {
     try {
@@ -306,6 +337,7 @@ function readWorkspace(): { state: WorkspaceState; migrated: boolean } {
             tabStyle,
             openMode,
             newMode,
+            splitOrientation,
             panes,
             activePaneId: typeof value.activePaneId === 'string' ? value.activePaneId : '',
             activeSessionPaneId: typeof value.activeSessionPaneId === 'string' ? value.activeSessionPaneId : '',
@@ -327,6 +359,7 @@ function readWorkspace(): { state: WorkspaceState; migrated: boolean } {
       tabStyle,
       openMode,
       newMode,
+      splitOrientation,
       panes: [{ id: 'pane-1', tabs, activeTabId, weight: 1, ...(activeTabId ? { anchorTabId: activeTabId } : {}) }],
       activePaneId: 'pane-1',
       activeSessionPaneId: 'pane-1',
@@ -971,6 +1004,12 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     setNewMode(newMode: TabNewMode) {
       store.set({ newMode });
     },
+    setSplitOrientation(splitOrientation: SplitOrientation) {
+      store.set({ splitOrientation });
+    },
+    toggleSplitOrientation(currentResolved: ResolvedSplitOrientation) {
+      store.set({ splitOrientation: currentResolved === 'vertical' ? 'horizontal' : 'vertical' });
+    },
     add(sessionId: string) {
       const session = sessionOf(sessionId);
       if (!session || session.archivedAt || isMain(sessionId)) return;
@@ -1103,6 +1142,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     tabStyle: store.get().tabStyle,
     openMode: store.get().openMode,
     newMode: store.get().newMode,
+    splitOrientation: store.get().splitOrientation,
   };
   if (loaded.migrated) writeStored(STORAGE.workspace, persisted.workspace);
   if (typeof window !== 'undefined') {
@@ -1123,12 +1163,14 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       if (all || event.key === STORAGE.style) preferences.tabStyle = readStyle();
       if (all || event.key === STORAGE.openMode) preferences.openMode = readOpenMode();
       if (all || event.key === STORAGE.newMode) preferences.newMode = readNewMode();
+      if (all || event.key === STORAGE.splitOrientation) preferences.splitOrientation = readSplitOrientation();
       if (Object.keys(preferences).length) {
         persisted = {
           ...persisted,
           ...(preferences.tabStyle ? { tabStyle: preferences.tabStyle } : {}),
           ...(preferences.openMode ? { openMode: preferences.openMode } : {}),
           ...(preferences.newMode ? { newMode: preferences.newMode } : {}),
+          ...(preferences.splitOrientation ? { splitOrientation: preferences.splitOrientation } : {}),
         };
         store.set(preferences);
       }
@@ -1141,7 +1183,8 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     if (state.tabStyle !== persisted.tabStyle) writeStored(STORAGE.style, state.tabStyle === DEFAULT_TAB_STYLE ? undefined : state.tabStyle);
     if (state.openMode !== persisted.openMode) writeStored(STORAGE.openMode, state.openMode === DEFAULT_OPEN_MODE ? undefined : state.openMode);
     if (state.newMode !== persisted.newMode) writeStored(STORAGE.newMode, state.newMode === DEFAULT_NEW_MODE ? undefined : state.newMode);
-    persisted = { workspace, tabStyle: state.tabStyle, openMode: state.openMode, newMode: state.newMode };
+    if (state.splitOrientation !== persisted.splitOrientation) writeStored(STORAGE.splitOrientation, state.splitOrientation === DEFAULT_SPLIT_ORIENTATION ? undefined : state.splitOrientation);
+    persisted = { workspace, tabStyle: state.tabStyle, openMode: state.openMode, newMode: state.newMode, splitOrientation: state.splitOrientation };
   });
 
   let lastNavSession = nav.get().sessionId;

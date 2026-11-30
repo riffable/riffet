@@ -152,6 +152,9 @@ export function useSessionLayout(asideAllowed: boolean) {
   return { containerRef, columnRef, layout: asideAllowed ? fits : WITHOUT_ASIDE };
 }
 
+/** Shared horizontal padding for transcript and composer columns: tighter in portrait/split panes (< 896px), full 48px on wide panes. */
+export const CONTENT_COLUMN_PADDING = 'px-3 sm:px-4 md:px-6 @4xl:px-12';
+
 /**
  * A column of the conversation's reading width. Every centred session column uses it, so the
  * transcript, the composer and the terminal drawer share one cap, one padding and one axis.
@@ -159,7 +162,7 @@ export function useSessionLayout(asideAllowed: boolean) {
  * gutter on its right so both centre on the same line.
  */
 export function ContentColumn({ outside, className, ...props }: ComponentProps<'div'> & { outside?: boolean }) {
-  const column = <div data-content-column className={cn('mx-auto w-full max-w-(--content-width) px-3 sm:px-4 md:px-12', className)} {...props} />;
+  const column = <div data-content-column className={cn('mx-auto w-full max-w-(--content-width)', CONTENT_COLUMN_PADDING, className)} {...props} />;
   return outside ? <div className="pr-(--session-gutter)">{column}</div> : column;
 }
 

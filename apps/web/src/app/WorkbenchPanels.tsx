@@ -84,38 +84,39 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
 
   // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
   const maximized = fullscreen && desktop;
-  // Floating is for the wide desktop layout; while two panes are split, float automatically to avoid squeezing four columns.
-  const floating = (floatingPref || splitActive) && desktop && wide;
+  // Side docking requires a wide single-pane desktop; narrow/portrait desktops and split view auto-float so the canvas stays interactive.
+  const canDock = desktop && wide && !splitActive;
+  const floating = desktop && !maximized && (floatingPref || !canDock);
   const customOnChrome = customPanel?.onChrome;
   const customOnSlot = customPanel?.onSlot;
   useEffect(() => {
     if (!customOnChrome) return;
     customOnChrome({
       onClose: () => ui.setPanelOpen(false),
-      ...(desktop && !floating ? { fullscreen: maximized, onToggleFullscreen: () => ui.set((state) => ({ panelFullscreen: !state.panelFullscreen, panelFloating: false })) } : {}),
-      ...(desktop && wide ? { floating, onToggleFloating: () => ui.set((state) => ({ panelFloating: !state.panelFloating, panelFullscreen: false })) } : {}),
+      ...(desktop && (!floating || !canDock) ? { fullscreen: maximized, onToggleFullscreen: () => ui.set((state) => ({ panelFullscreen: !state.panelFullscreen, panelFloating: false })) } : {}),
+      ...(canDock ? { floating, onToggleFloating: () => ui.set((state) => ({ panelFloating: !state.panelFloating, panelFullscreen: false })) } : {}),
     });
-  }, [customOnChrome, desktop, floating, maximized, ui, wide]);
+  }, [canDock, customOnChrome, desktop, floating, maximized, ui]);
   const panel = (current: ProjectRecord) => customPanel ? (
     <div ref={customOnSlot} className="flex h-full min-h-0 min-w-0 w-full flex-col" />
   ) : (
     <ErrorBoundary resetKey={`${current.id}:${panelTab}`}><Suspense fallback={loadingPanel}><ContextPanel
       project={current} sessionId={sessionId} previewTarget={previewTarget} tab={panelTab} onTabChange={(tab) => ui.set({ panelTab: tab })} onReference={onReference} onError={onError}
       onClose={() => ui.setPanelOpen(false)} onOpenWorktree={onOpenWorktree} onWorktreeMerged={onWorktreeMerged}
-      {...(desktop && !floating ? { fullscreen: maximized, onToggleFullscreen: () => ui.set((state) => ({ panelFullscreen: !state.panelFullscreen, panelFloating: false })) } : {})}
-      {...(desktop && wide ? { floating, onToggleFloating: () => ui.set((state) => ({ panelFloating: !state.panelFloating, panelFullscreen: false })) } : {})}
+      {...(desktop && (!floating || !canDock) ? { fullscreen: maximized, onToggleFullscreen: () => ui.set((state) => ({ panelFullscreen: !state.panelFullscreen, panelFloating: false })) } : {})}
+      {...(canDock ? { floating, onToggleFloating: () => ui.set((state) => ({ panelFloating: !state.panelFloating, panelFullscreen: false })) } : {})}
     /></Suspense></ErrorBoundary>
   );
   return (
     <>
-      {/* Wide layout reserves room once and slides the panel; narrow layout uses an overlay. */}
-      {wide && project && mounted && !pageOpen && (
+      {/* Desktop keeps one mounted frame across docked, floating and fullscreen; phones use a full-screen sheet. */}
+      {desktop && project && mounted && !pageOpen && (
         <>
           {/* Settle the reading column in one layout pass: animating this width repeatedly
               invalidates transcript measurements and crosses the session overview breakpoint.
               The reservation stays fixed while the panel goes fullscreen. */}
-          <div className={cn('relative shrink-0', panelOpen && !floating ? 'w-[calc(var(--panel-w)+8px)]' : 'w-0')}>
-            {panelOpen && !maximized && !floating && (
+          <div className={cn('relative shrink-0', canDock && panelOpen && !floating ? 'w-[calc(var(--panel-w)+8px)]' : 'w-0')}>
+            {canDock && panelOpen && !maximized && !floating && (
               // In the gap before the panel, overlapping each side a little.
               <ResizeHandle
                 axis="x"
@@ -152,9 +153,9 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
           </FloatingPanelFrame>
         </>
       )}
-      {!wide && project && !pageOpen && (
+      {!desktop && project && !pageOpen && (
         <Dialog open={panelOpen} onOpenChange={ui.setPanelOpen}>
-          <DialogContent mobileFullscreen hideClose aria-describedby={undefined} className={cn('left-auto right-0 top-0 h-dvh max-h-dvh max-w-none translate-x-0 translate-y-0 rounded-none bg-bg p-0 transition-[width] duration-[var(--duration-slow)] ease-out-soft', !maximized ? 'w-[min(400px,92vw)]' : sidebarCollapsed ? 'w-screen' : 'w-[calc(100vw-var(--sidebar-w))]')}>
+          <DialogContent mobileFullscreen hideClose aria-describedby={undefined} className="left-auto right-0 top-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none bg-bg p-0">
             <DialogTitle className="sr-only">{customPanel ? customPanel.title : <Trans>变更与文件</Trans>}</DialogTitle>
             {panel(project)}
           </DialogContent>

@@ -619,9 +619,30 @@ msgctxt "plugin-shares-section"
 msgid "分享"
 msgstr "分享"
 
+#: src/app/Workbench.tsx
+msgid "分屏打开当前标签"
+msgstr "分屏打开当前标签"
+
+#: src/app/Workbench.tsx
+#: src/app/workspace/PaneTabBar.tsx
+msgid "分屏方向：跟随窗口"
+msgstr "分屏方向：跟随窗口"
+
 #: src/app/SessionInfo.tsx
 msgid "分支"
 msgstr "分支"
+
+#: src/app/Workbench.tsx
+#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "切换为上下分屏"
+msgstr "切换为上下分屏"
+
+#: src/app/Workbench.tsx
+#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "切换为左右分屏"
+msgstr "切换为左右分屏"
 
 #: src/app/hostShortcuts.ts
 msgid "切换到第 1–8 个标签"
@@ -1454,7 +1475,6 @@ msgid "技能与工具"
 msgstr "技能与工具"
 
 #: src/app/hostShortcuts.ts
-#: src/app/Workbench.tsx
 msgid "拆到右侧分屏"
 msgstr "拆到右侧分屏"
 
@@ -3075,6 +3095,10 @@ msgstr "调整侧栏宽度"
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "调整分屏宽度"
 msgstr "调整分屏宽度"
+
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "调整分屏高度"
+msgstr "调整分屏高度"
 
 #: src/app/WorkbenchPanels.tsx
 msgid "调整面板宽度"

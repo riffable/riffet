@@ -3,9 +3,12 @@ import { useLingui } from '@lingui/react/macro';
 import { WORKSPACE_PANE_BUDGET, type Session } from '@contracts';
 import type { ProjectRecord, PromptContextReference } from '@/lib/api';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { IconColumns2, IconRows2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { Tip } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import { TabChromeContext, type TabChrome } from '../tabs/chrome';
 import { useLists, useStores } from '../state/stores';
 import { quoteIntoComposer } from '../session/composerQuotes';
@@ -13,9 +16,9 @@ import { readDraft, writeDraft } from '../session/composerDraft';
 import { joinQuotes, splitQuotes } from '../session/quotes';
 import { FileDiffView } from '../panels/FileDiffDialog';
 import { PaneTabBar } from './PaneTabBar';
-import { activeSessionIdOf, shouldShowPaneTabs } from './workspaceStore';
+import { activeSessionIdOf, resolveSplitOrientation, shouldShowPaneTabs } from './workspaceStore';
 import { useWorkspace } from './useWorkspace';
-import type { WorkspacePane, WorkspaceTab } from './types';
+import type { ResolvedSplitOrientation, WorkspacePane, WorkspaceTab } from './types';
 
 const FileTabView = lazy(() => import('../panels/FileTabView').then((module) => ({ default: module.FileTabView })));
 
@@ -43,9 +46,10 @@ export interface WorkspaceCanvasProps {
 
 /**
  * Two-pane desktop workspace canvas (docs/WORKSPACE-PANES.md).
- * Renders 1–2 horizontal panes with zero-rerender drag resizing via CSS variables, automatic
- * single-pane collapse when the viewport is narrower than `panes.length * minPaneWidthPx`,
- * and per-pane `TabChromeContext` so session headers seamlessly portal into their own pane bar.
+ * Renders 1–2 panes along either the horizontal (landscape) or vertical (portrait) axis with
+ * zero-rerender drag resizing via CSS variables, automatic single-pane collapse when the viewport
+ * cannot fit two panes along the active axis, and per-pane `TabChromeContext` so session headers
+ * seamlessly portal into their own pane bar.
  */
 export function WorkspaceCanvas({
   usesOuterStrip,
@@ -62,12 +66,16 @@ export function WorkspaceCanvas({
   const sessions = useLists((value) => value.sessions);
   const projects = useLists((value) => value.projects);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     const node = containerRef.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
-    const measure = () => setContainerWidth(node.clientWidth);
+    const measure = () => {
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      setContainerSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
@@ -77,8 +85,20 @@ export function WorkspaceCanvas({
   const sessionById = useMemo(() => new Map(sessions.map((item) => [item.id, item])), [sessions]);
   const projectById = useMemo(() => new Map(projects.map((item) => [item.id, item])), [projects]);
 
-  const visibleCapacity = containerWidth > 0
-    ? Math.max(1, Math.min(WORKSPACE_PANE_BUDGET.maxPanes, Math.floor(containerWidth / WORKSPACE_PANE_BUDGET.minPaneWidthPx)))
+  const orientation: ResolvedSplitOrientation = resolveSplitOrientation(
+    state.splitOrientation,
+    containerSize.width,
+    containerSize.height,
+  );
+  const isVertical = orientation === 'vertical';
+  const fitsHorizontal = containerSize.width === 0 || containerSize.width >= WORKSPACE_PANE_BUDGET.minPaneWidthPx * 2;
+  const fitsVertical = containerSize.height === 0 || containerSize.height >= WORKSPACE_PANE_BUDGET.minPaneHeightPx * 2;
+  const canToggleOrientation = isVertical ? fitsHorizontal : fitsVertical;
+  const axisSize = isVertical ? containerSize.height : containerSize.width;
+  const minPaneAxisPx = isVertical ? WORKSPACE_PANE_BUDGET.minPaneHeightPx : WORKSPACE_PANE_BUDGET.minPaneWidthPx;
+
+  const visibleCapacity = axisSize > 0
+    ? Math.max(1, Math.min(WORKSPACE_PANE_BUDGET.maxPanes, Math.floor(axisSize / minPaneAxisPx)))
     : WORKSPACE_PANE_BUDGET.maxPanes;
   const collapsed = state.panes.length > visibleCapacity;
   const visiblePanes = useMemo(
@@ -88,6 +108,8 @@ export function WorkspaceCanvas({
     [collapsed, state.panes, state.activePaneId],
   );
   const canSplitNow = state.panes.length < Math.min(WORKSPACE_PANE_BUDGET.maxPanes, visibleCapacity);
+  // Normalize visible weights so flex-grow sums to 1 (in CSS Flexbox a total flex-grow < 1 leaves empty space).
+  const visibleTotalWeight = visiblePanes.reduce((sum, item) => sum + (item.weight || 1), 0) || 1;
 
   // Sync baseline CSS flex weights whenever pane count or stored weights change.
   const weightsKey = visiblePanes.map((pane) => pane.weight).join(',');
@@ -95,9 +117,10 @@ export function WorkspaceCanvas({
     const node = containerRef.current;
     if (!node) return;
     for (let index = 0; index < visiblePanes.length; index += 1) {
-      node.style.setProperty(`--pane-w-${index}`, String(visiblePanes[index]!.weight || 1));
+      const normalized = visiblePanes.length === 1 ? 1 : (visiblePanes[index]!.weight || 1) / visibleTotalWeight;
+      node.style.setProperty(`--pane-w-${index}`, String(normalized));
     }
-  }, [weightsKey, visiblePanes]);
+  }, [weightsKey, visiblePanes, visibleTotalWeight]);
 
   const activeSessionId = useMemo(() => activeSessionIdOf(state), [state]);
   const activeSession = activeSessionId ? sessionById.get(activeSessionId) : undefined;
@@ -137,44 +160,53 @@ export function WorkspaceCanvas({
     }
   }, [workspace]);
 
-  const previewResize = useCallback((dividerIndex: number, leftPx: number) => {
+  const previewResize = useCallback((dividerIndex: number, leadPx: number) => {
     const node = containerRef.current;
     if (!node || visiblePanes.length < 2) return;
-    const totalPx = node.clientWidth;
+    const totalPx = isVertical ? node.clientHeight : node.clientWidth;
     if (totalPx <= 0) return;
     const totalWeight = visiblePanes.reduce((sum, pane) => sum + (pane.weight || 1), 0);
     const pairWeight = (visiblePanes[dividerIndex]?.weight ?? 1) + (visiblePanes[dividerIndex + 1]?.weight ?? 1);
     const pairPx = (pairWeight / totalWeight) * totalPx;
-    const minPx = WORKSPACE_PANE_BUDGET.minPaneWidthPx;
-    const clampedLeft = Math.min(Math.max(minPx, leftPx), Math.max(minPx, pairPx - minPx));
-    const ratio = pairPx > 0 ? clampedLeft / pairPx : 0.5;
-    node.style.setProperty(`--pane-w-${dividerIndex}`, String(pairWeight * ratio));
-    node.style.setProperty(`--pane-w-${dividerIndex + 1}`, String(pairWeight * (1 - ratio)));
-  }, [visiblePanes]);
+    const minPx = isVertical ? WORKSPACE_PANE_BUDGET.minPaneHeightPx : WORKSPACE_PANE_BUDGET.minPaneWidthPx;
+    const clampedLead = Math.min(Math.max(minPx, leadPx), Math.max(minPx, pairPx - minPx));
+    const ratio = pairPx > 0 ? clampedLead / pairPx : 0.5;
+    const normalizedPair = totalWeight > 0 ? pairWeight / totalWeight : 1;
+    node.style.setProperty(`--pane-w-${dividerIndex}`, String(normalizedPair * ratio));
+    node.style.setProperty(`--pane-w-${dividerIndex + 1}`, String(normalizedPair * (1 - ratio)));
+  }, [isVertical, visiblePanes]);
 
-  const commitResize = useCallback((dividerIndex: number, leftPx: number) => {
+  const commitResize = useCallback((dividerIndex: number, leadPx: number) => {
     const node = containerRef.current;
     if (!node || visiblePanes.length < 2) return;
-    const totalPx = node.clientWidth;
+    const totalPx = isVertical ? node.clientHeight : node.clientWidth;
     if (totalPx <= 0) return;
     const weights = visiblePanes.map((pane) => pane.weight || 1);
     const totalWeight = weights.reduce((sum, item) => sum + item, 0);
     const pairWeight = weights[dividerIndex]! + weights[dividerIndex + 1]!;
     const pairPx = (pairWeight / totalWeight) * totalPx;
-    const minPx = WORKSPACE_PANE_BUDGET.minPaneWidthPx;
-    const clampedLeft = Math.min(Math.max(minPx, leftPx), Math.max(minPx, pairPx - minPx));
-    const ratio = pairPx > 0 ? clampedLeft / pairPx : 0.5;
+    const minPx = isVertical ? WORKSPACE_PANE_BUDGET.minPaneHeightPx : WORKSPACE_PANE_BUDGET.minPaneWidthPx;
+    const clampedLead = Math.min(Math.max(minPx, leadPx), Math.max(minPx, pairPx - minPx));
+    const ratio = pairPx > 0 ? clampedLead / pairPx : 0.5;
     weights[dividerIndex] = pairWeight * ratio;
     weights[dividerIndex + 1] = pairWeight * (1 - ratio);
     workspace.resizePanes(weights);
-  }, [visiblePanes, workspace]);
+  }, [isVertical, visiblePanes, workspace]);
 
   const resetWeights = useCallback(() => {
     workspace.resizePanes(state.panes.map(() => 1));
   }, [state.panes, workspace]);
 
+  const toggleOrientation = useCallback(() => {
+    workspace.toggleSplitOrientation(orientation);
+  }, [orientation, workspace]);
+
+  const resetOrientation = useCallback(() => {
+    workspace.setSplitOrientation('auto');
+  }, [workspace]);
+
   return (
-    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div ref={containerRef} data-workspace-orientation={orientation} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {collapsed && state.panes.length > 1 && (
         <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto bg-bg-subtle px-2 edge-b">
           {state.panes.map((pane, index) => {
@@ -191,22 +223,37 @@ export function WorkspaceCanvas({
               </Button>
             );
           })}
+          {canToggleOrientation && (
+            <Tip label={isVertical ? t`切换为左右分屏` : t`切换为上下分屏`}>
+              <Button
+                size="icon-xs"
+                variant="quiet"
+                className="ml-auto shrink-0"
+                aria-label={isVertical ? t`切换为左右分屏` : t`切换为上下分屏`}
+                onClick={toggleOrientation}
+              >
+                {isVertical ? <IconColumns2 /> : <IconRows2 />}
+              </Button>
+            </Tip>
+          )}
         </div>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div className={cn('flex min-h-0 min-w-0 flex-1', isVertical && 'flex-col')}>
         {visiblePanes.map((pane, index) => {
           const isPrimaryPane = state.panes[0]?.id === pane.id;
           const isActivePane = pane.id === state.activePaneId;
           const hasDocOrReview = pane.tabs.some((tab) => tab.kind === 'file' || tab.kind === 'review');
           const showBar = !(usesOuterStrip && state.panes.length === 1 && !hasDocOrReview)
             && shouldShowPaneTabs(state, pane);
-          const totalWeight = visiblePanes.reduce((sum, item) => sum + (item.weight || 1), 0);
-          const leftWidthPx = containerWidth > 0 ? Math.round(((pane.weight || 1) / totalWeight) * containerWidth) : WORKSPACE_PANE_BUDGET.minPaneWidthPx;
+          const normalizedWeight = visiblePanes.length === 1 ? 1 : (pane.weight || 1) / visibleTotalWeight;
+          const leadSizePx = axisSize > 0 ? Math.round(normalizedWeight * axisSize) : minPaneAxisPx;
           const nextPane = visiblePanes[index + 1];
-          const pairPx = nextPane && containerWidth > 0
-            ? Math.round((((pane.weight || 1) + (nextPane.weight || 1)) / totalWeight) * containerWidth)
-            : containerWidth;
-          const maxLeftPx = Math.max(WORKSPACE_PANE_BUDGET.minPaneWidthPx, pairPx - WORKSPACE_PANE_BUDGET.minPaneWidthPx);
+          const pairPx = nextPane && axisSize > 0
+            ? Math.round((((pane.weight || 1) + (nextPane.weight || 1)) / visibleTotalWeight) * axisSize)
+            : axisSize;
+          const maxLeadPx = Math.max(minPaneAxisPx, pairPx - minPaneAxisPx);
+          // The global right-panel toggle lives in the top-right corner of the canvas: pane 0 in a vertical split, last pane in a horizontal split.
+          const isTopRightPane = isVertical ? index === 0 : index === visiblePanes.length - 1;
           return (
             <div key={pane.id} className="contents">
               <WorkspacePaneSlot
@@ -215,10 +262,17 @@ export function WorkspaceCanvas({
                 paneCount={state.panes.length}
                 isPrimaryPane={isPrimaryPane}
                 isActivePane={isActivePane}
+                isTopRightPane={isTopRightPane}
+                orientation={orientation}
+                isManualOrientation={state.splitOrientation !== 'auto'}
+                onToggleOrientation={!collapsed && visiblePanes.length > 1 && canToggleOrientation ? toggleOrientation : undefined}
+                onResetOrientation={state.splitOrientation !== 'auto' ? resetOrientation : undefined}
                 showBar={showBar}
                 showExpandSidebar={index === 0 && sidebarCollapsed && !usesOuterStrip}
                 canSplit={canSplitNow}
-                style={{ flexGrow: `var(--pane-w-${index}, ${pane.weight || 1})`, flexShrink: 1, flexBasis: 0 } as CSSProperties}
+                style={(visiblePanes.length === 1
+                  ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 }
+                  : { flexGrow: `var(--pane-w-${index}, ${normalizedWeight})`, flexShrink: 1, flexBasis: 0 }) as CSSProperties}
                 sessionById={sessionById}
                 projectById={projectById}
                 activeSessionId={activeSessionId}
@@ -233,20 +287,37 @@ export function WorkspaceCanvas({
                 onError={onError}
               />
               {!collapsed && index < visiblePanes.length - 1 && (
-                <div className="relative w-px shrink-0 bg-line">
-                  <ResizeHandle
-                    axis="x"
-                    grow={1}
-                    value={leftWidthPx}
-                    min={WORKSPACE_PANE_BUDGET.minPaneWidthPx}
-                    max={maxLeftPx}
-                    label={t`调整分屏宽度`}
-                    onPreview={(width) => previewResize(index, width)}
-                    onChange={(width) => commitResize(index, width)}
-                    onReset={resetWeights}
-                    className="absolute inset-y-0 -left-1.5 w-3"
-                  />
-                </div>
+                isVertical ? (
+                  <div className="relative h-px shrink-0 bg-line">
+                    <ResizeHandle
+                      axis="y"
+                      grow={1}
+                      value={leadSizePx}
+                      min={minPaneAxisPx}
+                      max={maxLeadPx}
+                      label={t`调整分屏高度`}
+                      onPreview={(height) => previewResize(index, height)}
+                      onChange={(height) => commitResize(index, height)}
+                      onReset={resetWeights}
+                      className="absolute inset-x-0 -top-1.5 h-3"
+                    />
+                  </div>
+                ) : (
+                  <div className="relative w-px shrink-0 bg-line">
+                    <ResizeHandle
+                      axis="x"
+                      grow={1}
+                      value={leadSizePx}
+                      min={minPaneAxisPx}
+                      max={maxLeadPx}
+                      label={t`调整分屏宽度`}
+                      onPreview={(width) => previewResize(index, width)}
+                      onChange={(width) => commitResize(index, width)}
+                      onReset={resetWeights}
+                      className="absolute inset-y-0 -left-1.5 w-3"
+                    />
+                  </div>
+                )
               )}
             </div>
           );
@@ -262,6 +333,11 @@ interface WorkspacePaneSlotProps {
   paneCount: number;
   isPrimaryPane: boolean;
   isActivePane: boolean;
+  isTopRightPane: boolean;
+  orientation: ResolvedSplitOrientation;
+  isManualOrientation: boolean;
+  onToggleOrientation?: () => void;
+  onResetOrientation?: () => void;
   showBar: boolean;
   showExpandSidebar: boolean;
   canSplit: boolean;
@@ -286,6 +362,11 @@ function WorkspacePaneSlot({
   paneCount,
   isPrimaryPane,
   isActivePane,
+  isTopRightPane,
+  orientation,
+  isManualOrientation,
+  onToggleOrientation,
+  onResetOrientation,
   showBar,
   showExpandSidebar,
   canSplit,
@@ -325,7 +406,7 @@ function WorkspacePaneSlot({
   } else if (activeTab.kind === 'session') {
     const session = sessionById.get(activeTab.sessionId);
     body = session
-      ? renderSession(session, pane, isActivePane, canSplit, paneIndex === paneCount - 1)
+      ? renderSession(session, pane, isActivePane, canSplit, isTopRightPane)
       : <EmptyState className="flex-1" title={t`会话不可用`} />;
   } else if (activeTab.kind === 'file') {
     const fileProject = projectById.get(activeTab.projectId);
@@ -395,6 +476,10 @@ function WorkspacePaneSlot({
           paneCount={paneCount}
           isPrimaryPane={isPrimaryPane}
           isActivePane={isActivePane}
+          orientation={orientation}
+          isManualOrientation={isManualOrientation}
+          onToggleOrientation={onToggleOrientation}
+          onResetOrientation={onResetOrientation}
           showExpandSidebar={showExpandSidebar}
           onExpandSidebar={onExpandSidebar}
           onFocusPane={() => workspace.focusPane(pane.id)}
