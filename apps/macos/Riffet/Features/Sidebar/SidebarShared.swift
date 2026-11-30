@@ -134,6 +134,11 @@ private struct ProjectActions: ViewModifier {
                     Button("新建任务") { workbench.selectHomeProject(nil); workbench.showHome() }
                 } else {
                     Button("在 \(project.name) 中新建会话") { workbench.showHome(projectId: project.id) }
+                    if !project.isSystemProject {
+                        Button(project.pinnedAt == nil ? "置顶项目" : "取消置顶") {
+                            Task { error = await workbench.updateProject(project, pinned: project.pinnedAt == nil) }
+                        }
+                    }
                     Divider()
                     Button("重命名…") { name = project.name; renaming = true }
                     Button("编辑标签…") { tagging = true }
@@ -254,10 +259,10 @@ enum SidebarProjects {
     }
 }
 
-/// The menu of arrangement, archive, unread and tag filters, and mark all as seen.
+/// The menu of arrangement, archive, unread, active and tag filters, and mark all as seen.
 @MainActor
 enum SidebarFilterMenu {
-    static func make(workbench: Workbench) -> NSMenu {
+    static func make(workbench: Workbench, onAddProject: (() -> Void)? = nil) -> NSMenu {
         let menu = NSMenu()
         func add(_ title: String, on: Bool, _ action: @escaping () -> Void) {
             let item = MenuAction.item(title, action)
@@ -276,6 +281,7 @@ enum SidebarFilterMenu {
         }
         add(String(localized: "显示已归档"), on: workbench.sidebar.showArchived) { workbench.sidebar.showArchived.toggle() }
         add(String(localized: "只看未读"), on: workbench.sidebar.unreadOnly) { workbench.sidebar.unreadOnly.toggle() }
+        add(String(localized: "仅进行中"), on: workbench.sidebar.activeOnly) { workbench.sidebar.activeOnly.toggle() }
         menu.addItem(MenuAction.item(String(localized: "全部标为已读")) { Task { try? await workbench.store.markAllSeen() } })
         if !workbench.sessionTags.isEmpty {
             menu.addItem(.separator())
@@ -284,6 +290,10 @@ enum SidebarFilterMenu {
             for tag in workbench.sessionTags {
                 add(tag, on: workbench.sidebar.tag == tag) { workbench.sidebar.tag = tag }
             }
+        }
+        if workbench.sidebar.layout == "TIME", let onAddProject {
+            menu.addItem(.separator())
+            menu.addItem(MenuAction.item(String(localized: "添加项目…"), onAddProject))
         }
         return menu
     }

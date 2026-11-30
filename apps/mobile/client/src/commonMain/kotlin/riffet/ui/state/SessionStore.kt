@@ -663,6 +663,9 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun promoteProject(id: String, name: String): Project = lists.promoteProject(id, name)
 
+    @Throws(Exception::class)
+    suspend fun setProjectPinned(id: String, pinned: Boolean): Project = lists.setProjectPinned(id, pinned)
+
     /** Freeze and persist the exact first message and configuration before the request can leave. */
     @Throws(Exception::class)
     fun prepareCreation(

@@ -278,9 +278,15 @@ final class Workbench {
         for id in gone { drafts.discard("session.\(id)"); drafts.setReadingAnchor(nil, for: id) }
         removal = SessionRemoval(serial: (removal?.serial ?? 0) + 1, ids: gone)
     }
-    func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil) async throws {
+    func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil) async throws {
         guard let api = api else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
-        _ = try await api.updateProject(id: project.id, name: name, tags: tags, archived: archived.map(KotlinBoolean.init(bool:)))
+        _ = try await api.updateProject(
+            id: project.id,
+            name: name,
+            tags: tags,
+            archived: archived.map(KotlinBoolean.init(bool:)),
+            pinned: pinned.map(KotlinBoolean.init(bool:))
+        )
         store.refresh()
     }
     func createSession(projectID: String, prompt: String, attachments: [Attachment], backend: NativeBackendId,

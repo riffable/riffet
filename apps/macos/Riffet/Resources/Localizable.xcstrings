@@ -1213,377 +1213,475 @@
         }
       }
     },
-      "模型提供商": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Model providers"
-            }
-          }
-        }
-      },
-      "默认 Agent、审批与启动设置": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Default Agent, approvals, and launch settings"
-            }
-          }
-        }
-      },
-      "连接、模型与额度": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Connections, models, and quota"
-            }
-          }
-        }
-      },
-      "Agent 审批 启动 CLI 项目配置 rules skills commands": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Agent approval launch CLI project configuration rules skills commands"
-            }
-          }
-        }
-      },
-      "模型 提供商 网关 API Key 额度 provider gateway quota": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "model provider gateway API Key quota"
-            }
-          }
-        }
-      },
-      "默认提供商": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Default provider"
-            }
-          }
-        }
-      },
-      "启动设置": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Launch settings"
-            }
-          }
-        }
-      },
-      "配置的 Agent": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Agent to configure"
-            }
-          }
-        }
-      },
-      "接入方式": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Connection method"
-            }
-          }
-        }
-      },
-      "网关类型": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Gateway type"
-            }
-          }
-        }
-      },
-      "通用": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Generic"
-            }
-          }
-        }
-      },
-      "额度": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Quota"
-            }
-          }
-        }
-      },
-      "刷新额度": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Refresh quota"
-            }
-          }
-        }
-      },
-      "保存后读取额度": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Save to read quota"
-            }
-          }
-        }
-      },
-      "额度不可用": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Quota unavailable"
-            }
-          }
-        }
-      },
-      "额度读取失败": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Could not read quota"
-            }
-          }
-        }
-      },
-      "在「Agent」中配置 Agent 后查看扩展。": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Configure an Agent under Settings → Agent to view its extensions."
-            }
-          }
-        }
-      },
-      "需先在「模型提供商」添加 API 连接。": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Add an API connection in Model providers first."
-            }
-          }
-        }
-      },
-      "更换后会切换账号与原生历史范围": {
-        "localizations": {
-          "en": {
-            "stringUnit": {
-              "state": "translated",
-              "value": "Changing this switches the account and native history scope"
-            }
-          }
-        }
-      },
-    "套用预设" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apply preset"
+    "模型提供商": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model providers"
           }
         }
       }
     },
-    "导入 VS Code 主题…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Import VS Code theme…"
+    "默认 Agent、审批与启动设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default Agent, approvals, and launch settings"
           }
         }
       }
     },
-    "导入 VS Code 主题" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Import VS Code theme"
+    "连接、模型与额度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connections, models, and quota"
           }
         }
       }
     },
-    "恢复跟随主题" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Follow theme"
+    "Agent 审批 启动 CLI 项目配置 rules skills commands": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent approval launch CLI project configuration rules skills commands"
           }
         }
       }
     },
-    "注释斜体" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Italic comments"
+    "模型 提供商 网关 API Key 额度 provider gateway quota": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "model provider gateway API Key quota"
           }
         }
       }
     },
-    "自定义代码高亮" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Customize code highlighting"
+    "默认提供商": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default provider"
           }
         }
       }
     },
-    "自定义…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Customize…"
+    "启动设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launch settings"
           }
         }
       }
     },
-    "代码高亮（14 色）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code highlighting (14 colours)"
+    "配置的 Agent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent to configure"
           }
         }
       }
     },
-    "粘贴 VS Code 主题 JSON / JSONC 内容，或选择文件导入。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Paste VS Code theme JSON / JSONC or choose a file to import."
+    "接入方式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection method"
           }
         }
       }
     },
-    "选择文件…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose file…"
+    "网关类型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gateway type"
           }
         }
       }
     },
-    "应用导入" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apply import"
+    "通用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generic"
           }
         }
       }
     },
-    "无法读取所选文件" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not read the selected file"
+    "额度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota"
           }
         }
       }
     },
-    "JSON 格式无法解析" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invalid JSON"
+    "刷新额度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh quota"
           }
         }
       }
     },
-    "未找到可用的 VS Code 语法配色字段" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No usable VS Code syntax colors found"
+    "保存后读取额度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to read quota"
           }
         }
       }
     },
-    "关键字" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Keyword" } } }
+    "额度不可用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota unavailable"
+          }
+        }
+      }
     },
-    "函数与声明" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Function & declaration" } } }
+    "额度读取失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read quota"
+          }
+        }
+      }
     },
-    "命名空间" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Namespace" } } }
+    "在「Agent」中配置 Agent 后查看扩展。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure an Agent under Settings → Agent to view its extensions."
+          }
+        }
+      }
     },
-    "字符串" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "String" } } }
+    "需先在「模型提供商」添加 API 连接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an API connection in Model providers first."
+          }
+        }
+      }
     },
-    "属性名" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Attribute" } } }
+    "更换后会切换账号与原生历史范围": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changing this switches the account and native history scope"
+          }
+        }
+      }
     },
-    "常量" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Constant" } } }
+    "套用预设": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply preset"
+          }
+        }
+      }
     },
-    "成员属性" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Property" } } }
+    "导入 VS Code 主题…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import VS Code theme…"
+          }
+        }
+      }
     },
-    "数字" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Number" } } }
+    "导入 VS Code 主题": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import VS Code theme"
+          }
+        }
+      }
     },
-    "标签" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tag" } } }
+    "恢复跟随主题": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow theme"
+          }
+        }
+      }
     },
-    "标题" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Heading" } } }
+    "注释斜体": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Italic comments"
+          }
+        }
+      }
     },
-    "注解" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Annotation" } } }
+    "自定义代码高亮": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Customize code highlighting"
+          }
+        }
+      }
     },
-    "注释" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Comment" } } }
+    "自定义…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom…"
+          }
+        }
+      }
     },
-    "类型" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Type" } } }
+    "代码高亮（14 色）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code highlighting (14 colours)"
+          }
+        }
+      }
     },
-    "转义与插值" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Escape & interpolation" } } }
+    "粘贴 VS Code 主题 JSON / JSONC 内容，或选择文件导入。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste VS Code theme JSON / JSONC or choose a file to import."
+          }
+        }
+      }
+    },
+    "选择文件…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose file…"
+          }
+        }
+      }
+    },
+    "应用导入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply import"
+          }
+        }
+      }
+    },
+    "无法读取所选文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read the selected file"
+          }
+        }
+      }
+    },
+    "JSON 格式无法解析": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid JSON"
+          }
+        }
+      }
+    },
+    "未找到可用的 VS Code 语法配色字段": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No usable VS Code syntax colors found"
+          }
+        }
+      }
+    },
+    "关键字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keyword"
+          }
+        }
+      }
+    },
+    "函数与声明": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Function & declaration"
+          }
+        }
+      }
+    },
+    "命名空间": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Namespace"
+          }
+        }
+      }
+    },
+    "字符串": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "String"
+          }
+        }
+      }
+    },
+    "属性名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attribute"
+          }
+        }
+      }
+    },
+    "常量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Constant"
+          }
+        }
+      }
+    },
+    "成员属性": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Property"
+          }
+        }
+      }
+    },
+    "数字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Number"
+          }
+        }
+      }
+    },
+    "标签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tag"
+          }
+        }
+      }
+    },
+    "标题": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title"
+          }
+        }
+      }
+    },
+    "注解": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annotation"
+          }
+        }
+      }
+    },
+    "注释": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment"
+          }
+        }
+      }
+    },
+    "类型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type"
+          }
+        }
+      }
+    },
+    "转义与插值": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escape & interpolation"
+          }
+        }
+      }
     },
     "代码高亮": {
       "localizations": {
@@ -3620,16 +3718,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chats"
-          }
-        }
-      }
-    },
-    "自定义…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom…"
           }
         }
       }
@@ -12748,16 +12836,6 @@
         }
       }
     },
-    "排列方式、归档与标签": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sort order, archive, and tags"
-          }
-        }
-      }
-    },
     "排序 · %@": {
       "localizations": {
         "en": {
@@ -15721,16 +15799,6 @@
         }
       }
     },
-    "标题": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Title"
-          }
-        }
-      }
-    },
     "标题 交接 摘要 模型 title handoff summary model": {
       "comment": "Search terms, space-separated",
       "localizations": {
@@ -17846,16 +17914,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Manage"
-          }
-        }
-      }
-    },
-    "类型": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type"
           }
         }
       }
@@ -24446,16 +24504,6 @@
         }
       }
     },
-    "只读": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read-only"
-          }
-        }
-      }
-    },
     "每次询问": {
       "localizations": {
         "en": {
@@ -24974,6 +25022,196 @@
           "stringUnit": {
             "state": "translated",
             "value": "Message other conversations"
+          }
+        }
+      }
+    },
+    "在消息内容中搜索「%@」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search message content for “%@”"
+          }
+        }
+      }
+    },
+    "筛选项目或会话…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter projects or conversations…"
+          }
+        }
+      }
+    },
+    "筛选会话或项目…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter conversations or projects…"
+          }
+        }
+      }
+    },
+    "仅进行中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active only"
+          }
+        }
+      }
+    },
+    "取消仅进行中筛选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear active-only filter"
+          }
+        }
+      }
+    },
+    "取消只看未读筛选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear unread-only filter"
+          }
+        }
+      }
+    },
+    "隐藏已归档": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide archived"
+          }
+        }
+      }
+    },
+    "没有未读会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No unread conversations"
+          }
+        }
+      }
+    },
+    "没有进行中的会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No active conversations"
+          }
+        }
+      }
+    },
+    "还没有会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No conversations yet"
+          }
+        }
+      }
+    },
+    "筛选列表 (/)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter list (/)"
+          }
+        }
+      }
+    },
+    "筛选列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter list"
+          }
+        }
+      }
+    },
+    "显示与筛选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display and filters"
+          }
+        }
+      }
+    },
+    "已置顶": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
+          }
+        }
+      }
+    },
+    "%lld 个会话等待处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld conversations waiting"
+          }
+        }
+      }
+    },
+    "%lld 个会话运行中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld conversations running"
+          }
+        }
+      }
+    },
+    "%lld 个未读会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld unread conversations"
+          }
+        }
+      }
+    },
+    "置顶项目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin project"
+          }
+        }
+      }
+    },
+    "添加项目…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add project…"
           }
         }
       }

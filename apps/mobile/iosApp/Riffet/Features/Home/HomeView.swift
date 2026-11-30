@@ -344,7 +344,13 @@ struct SessionHomeView: View {
         return map
     }
     private var sessions: [Session] {
-        let names = Dictionary(uniqueKeysWithValues: workbench.list.projects.map { ($0.id, $0.name) })
+        let projectMap = resolvedProjectMap(workbench.list.projects)
+        let names = Dictionary(workbench.list.projects.map { project -> (String, String) in
+            if let originName = projectMap[project.id]?.name, originName != project.name {
+                return (project.id, "\(project.name) \(originName)")
+            }
+            return (project.id, project.name)
+        }, uniquingKeysWith: { first, _ in first })
         let archivedProjects = Set(workbench.list.projects.filter { $0.archivedAt != nil }.map(\.id))
         let memberProjects = self.memberProjects
         // Quick chats have no project to scope by: 快速对话 lists the live ones, and 已归档 without a
@@ -404,7 +410,16 @@ struct SessionHomeView: View {
                 ForEach(listItems(visible)) { item in
                     switch item {
                     case let .header(_, title): groupHeader(title)
-                    case let .project(project, count): projectHeader(project, count: count)
+                    case let .project(project, count, collapsed, unreadCount, waitingCount, runningCount):
+                        ProjectHeaderRow(
+                            project: project,
+                            count: count,
+                            collapsed: collapsed,
+                            unreadCount: unreadCount,
+                            waitingCount: waitingCount,
+                            runningCount: runningCount,
+                            actions: rowActions
+                        )
                     case let .session(session):
                         SessionRow(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: scope == nil, actions: rowActions)
                     }
@@ -510,6 +525,8 @@ struct SessionHomeView: View {
         let _ = rowActions.open = { [onOpen] in onOpen.run($0) }
         let _ = rowActions.rename = { title = $0.title; renaming = $0 }
         let _ = rowActions.tag = { tags = $0.tags.joined(separator: ", "); tagging = $0 }
+        let _ = rowActions.toggleProject = { if query.isEmpty { toggleProject($0) } }
+        let _ = rowActions.toggleProjectPin = { toggleProjectPin($0) }
         renameAlertHome.alert("编辑标签", isPresented: taggingPresented) { tagActions }
     }
     private var decoratedHome: some View {
@@ -644,17 +661,108 @@ struct SessionHomeView: View {
         group("running", String(localized: "运行中", bundle: .riffet), running)
         group("pinned", String(localized: "置顶", bundle: .riffet), pinned)
         if grouping == .project && scope == nil {
-            let byProject = Dictionary(grouping: recent, by: \.projectId)
-            for project in workbench.list.projects {
-                guard let sessions = byProject[project.id] else { continue }
-                items.append(.project(project, count: sessions.count))
-                if !collapsedProjects.contains(project.id) { items.append(contentsOf: sessions.map(HomeListItem.session)) }
+            let projectMap = resolvedProjectMap(workbench.list.projects)
+            let projectOrder = Dictionary(workbench.list.projects.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            var grouped: [String: (project: Project, sessions: [Session])] = [:]
+            var unknown: [Session] = []
+            for session in recent {
+                if let target = projectMap[session.projectId] {
+                    if grouped[target.id] == nil {
+                        grouped[target.id] = (target, [session])
+                    } else {
+                        grouped[target.id]?.sessions.append(session)
+                    }
+                } else {
+                    unknown.append(session)
+                }
             }
-            group("unknown", String(localized: "其他会话", bundle: .riffet), recent.filter { workbench.project($0.projectId) == nil })
+            struct ProjectGroupEntry {
+                let project: Project
+                let sessions: [Session]
+                let tier: Int
+                let pinnedAt: TimeInterval
+                let newestActivity: TimeInterval
+                let updatedAt: TimeInterval
+                let orderIndex: Int
+            }
+            let sortedGroups = grouped.values.map { entry -> ProjectGroupEntry in
+                let project = entry.project
+                let tier: Int = project.system != nil ? 2 : (project.pinnedAt != nil ? 0 : 1)
+                let newestActivity = entry.sessions.reduce(-TimeInterval.infinity) { best, session in
+                    max(best, serverTimestamp(SidebarModelKt.activityAt(session: session)))
+                }
+                return ProjectGroupEntry(
+                    project: project,
+                    sessions: entry.sessions,
+                    tier: tier,
+                    pinnedAt: serverTimestamp(project.pinnedAt),
+                    newestActivity: newestActivity,
+                    updatedAt: serverTimestamp(project.updatedAt),
+                    orderIndex: projectOrder[project.id] ?? Int.max
+                )
+            }.sorted { lhs, rhs in
+                if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+                if lhs.tier == 0 && lhs.pinnedAt != rhs.pinnedAt { return lhs.pinnedAt > rhs.pinnedAt }
+                if lhs.newestActivity != rhs.newestActivity { return lhs.newestActivity > rhs.newestActivity }
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+                return lhs.orderIndex < rhs.orderIndex
+            }
+            let searching = !query.isEmpty
+            for entry in sortedGroups {
+                let collapsed = !searching && collapsedProjects.contains(entry.project.id)
+                let unreadCount = entry.sessions.count { $0.id != openSessionID && SidebarModelKt.isDoneUnseen(session: $0) }
+                let waitingCount = entry.sessions.count { $0.state == .waiting }
+                let runningCount = entry.sessions.count { $0.state != .waiting && $0.state.isActive }
+                items.append(.project(
+                    entry.project,
+                    count: entry.sessions.count,
+                    collapsed: collapsed,
+                    unreadCount: unreadCount,
+                    waitingCount: waitingCount,
+                    runningCount: runningCount
+                ))
+                if !collapsed { items.append(contentsOf: entry.sessions.map(HomeListItem.session)) }
+            }
+            group("unknown", String(localized: "其他会话", bundle: .riffet), unknown)
         } else {
             for time in timeGroups(recent) { group("time." + time.title, time.title, time.items) }
         }
         return items
+    }
+
+    /// Maps each project ID to its display group: worktrees walk up to their existing unarchived
+    /// origin project (with cycle protection), mirroring Web/KMP `sidebarProjectMap`.
+    private func resolvedProjectMap(_ projects: [Project]) -> [String: Project] {
+        let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var resolved: [String: Project] = [:]
+        resolved.reserveCapacity(projects.count)
+        for project in projects {
+            var current = project
+            var visited: Set<String> = [current.id]
+            while let originID = current.worktree?.originProjectId,
+                  let origin = byID[originID],
+                  origin.archivedAt == nil {
+                if visited.contains(origin.id) {
+                    current = project
+                    break
+                }
+                visited.insert(origin.id)
+                current = origin
+            }
+            resolved[project.id] = current
+        }
+        return resolved
+    }
+    private func serverTimestamp(_ value: String?) -> TimeInterval {
+        ServerTime.date(value)?.timeIntervalSinceReferenceDate ?? -TimeInterval.infinity
+    }
+    private func toggleProjectPin(_ project: Project) {
+        let pinned = project.pinnedAt == nil
+        Task {
+            do { try await workbench.updateProject(project, pinned: pinned) }
+            catch is CancellationError {}
+            catch { RiffetToastCenter.shared.error(error.riffetMessage) }
+        }
     }
 
     private func timeGroups(_ sessions: [Session]) -> [(title: String, items: [Session])] {
@@ -675,28 +783,6 @@ struct SessionHomeView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
     }
-    /// Project groups fold like the Mac sidebar's: a project with a long history
-    /// collapses to one line with its count, and the choice is remembered.
-    private func projectHeader(_ project: Project, count: Int) -> some View {
-        let collapsed = collapsedProjects.contains(project.id)
-        return HStack(spacing: 6) {
-            Image(systemName: collapsed ? "chevron.right" : "chevron.down").riffetFont(.caption, weight: .semibold).frame(width: 12)
-            Text(project.name).lineLimit(1)
-            Text("\(count)")
-            Spacer(minLength: 0)
-        }
-        .riffetFont(.label).foregroundStyle(palette.fg3)
-        .padding(.leading, 20).padding(.trailing, 16).padding(.top, 18).padding(.bottom, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { toggleProject(project.id) }
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("\(project.name)，\(count) 个会话")
-        .accessibilityValue(collapsed ? "已折叠" : "已展开")
-    }
     private func toggleProject(_ id: String) {
         withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) {
             if collapsedProjects.contains(id) { collapsedProjects.remove(id) } else { collapsedProjects.insert(id) }
@@ -708,6 +794,98 @@ struct SessionHomeView: View {
         // Both open the Git page on their view, so its tabs, bar and refresh are the same from here.
         NavigationLink { ProjectChangesView(workbench: workbench, project: project, tab: .checkpoints) } label: { Label(gitText("Checkpoints"), systemImage: "clock.arrow.circlepath") }
         NavigationLink { ProjectChangesView(workbench: workbench, project: project, tab: .worktrees) } label: { Label(gitText("Worktrees"), systemImage: "arrow.triangle.branch") }
+    }
+}
+
+/// Project group header row: collapses to one line with its count, remembers the choice,
+/// supports pinning non-system projects, and shows compact status markers while collapsed.
+private struct ProjectHeaderRow: View {
+    let project: Project
+    let count: Int
+    let collapsed: Bool
+    let unreadCount: Int
+    let waitingCount: Int
+    let runningCount: Int
+    let actions: SessionRowActions
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                .riffetFont(.caption, weight: .semibold)
+                .frame(width: 12)
+            Text(project.name).lineLimit(1)
+            if project.pinnedAt != nil {
+                Image(systemName: "pin")
+                    .riffetFont(.caption)
+                    .foregroundStyle(palette.fg4)
+                    .accessibilityHidden(true)
+            }
+            Text("\(count)")
+            Spacer(minLength: 0)
+            if collapsed {
+                collapsedIndicators
+            }
+        }
+        .riffetFont(.label).foregroundStyle(palette.fg3)
+        .padding(.leading, 20).padding(.trailing, 16).padding(.top, 18).padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { actions.toggleProject(project.id) }
+        .contextMenu {
+            if project.system == nil {
+                Button(
+                    project.pinnedAt == nil ? String(localized: "置顶项目", bundle: .riffet) : String(localized: "取消置顶", bundle: .riffet),
+                    systemImage: project.pinnedAt == nil ? "pin" : "pin.slash"
+                ) {
+                    actions.toggleProjectPin(project)
+                }
+            }
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityValue(collapsed ? "已折叠" : "已展开")
+    }
+
+    @ViewBuilder private var collapsedIndicators: some View {
+        if waitingCount > 0 || runningCount > 0 || unreadCount > 0 {
+            HStack(spacing: 8) {
+                if waitingCount > 0 {
+                    HStack(spacing: 4) {
+                        RiffetStatusDot(state: .waiting, size: 6)
+                        Text("\(waitingCount)").riffetFont(.caption).foregroundStyle(palette.warning).monospacedDigit()
+                    }
+                }
+                if runningCount > 0 {
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.mini).tint(palette.accent)
+                        if runningCount > 1 {
+                            Text("\(runningCount)").riffetFont(.caption).foregroundStyle(palette.accent).monospacedDigit()
+                        }
+                    }
+                }
+                if unreadCount > 0 {
+                    HStack(spacing: 4) {
+                        RiffetStatusDot(state: .unread, size: 6)
+                        Text("\(unreadCount)").riffetFont(.caption).foregroundStyle(palette.accent).monospacedDigit()
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var accessibilitySummary: String {
+        var parts = ["\(project.name)，\(count) 个会话"]
+        if collapsed {
+            if waitingCount > 0 { parts.append("\(String(localized: "待处理", bundle: .riffet)) \(waitingCount)") }
+            if runningCount > 0 { parts.append("\(String(localized: "运行中", bundle: .riffet)) \(runningCount)") }
+            if unreadCount > 0 { parts.append("\(String(localized: "未读", bundle: .riffet)) \(unreadCount)") }
+        }
+        return parts.joined(separator: "，")
     }
 }
 
@@ -776,6 +954,8 @@ private final class SessionRowActions {
     var open: (MobileRoute) -> Void = { _ in }
     var rename: (Session) -> Void = { _ in }
     var tag: (Session) -> Void = { _ in }
+    var toggleProject: (String) -> Void = { _ in }
+    var toggleProjectPin: (Project) -> Void = { _ in }
 }
 
 /// What a task-list row shows. Its body runs only for rows on screen.
@@ -871,12 +1051,12 @@ final class RouteAction {
 /// One row of the task list: a group heading, a project heading or a session.
 private enum HomeListItem: Identifiable {
     case header(String, String)
-    case project(Project, count: Int)
+    case project(Project, count: Int, collapsed: Bool, unreadCount: Int, waitingCount: Int, runningCount: Int)
     case session(Session)
     var id: String {
         switch self {
         case let .header(key, _): "header." + key
-        case let .project(project, _): "project." + project.id
+        case let .project(project, _, _, _, _, _): "project." + project.id
         case let .session(session): session.id
         }
     }

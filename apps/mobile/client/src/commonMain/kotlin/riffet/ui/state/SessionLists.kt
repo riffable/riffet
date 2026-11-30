@@ -916,6 +916,27 @@ internal class SessionLists(
         return project
     }
 
+    suspend fun setProjectPinned(id: String, pinned: Boolean): Project {
+        val target = api.locator.serverOf(id)
+        val project = api.forServer(target).updateProject(id, name = null, tags = null, archived = null, pinned = pinned)
+        if (target != null) {
+            api.locator.locateOne(project.id, target)
+            peers[target]?.let { peer ->
+                peer.projectWrites++
+                val index = peer.projects.indexOfFirst { it.id == project.id }
+                peer.projects = if (index < 0) peer.projects + project else peer.projects.toMutableList().also { it[index] = project }
+                schedulePeerSave(peer)
+            }
+        } else {
+            projectWrites++
+            val index = entryProjects.indexOfFirst { it.id == project.id }
+            entryProjects = if (index < 0) entryProjects + project else entryProjects.toMutableList().also { it[index] = project }
+            scheduleListSave()
+        }
+        publishMerged()
+        return project
+    }
+
     /**
      * Deletes [id] with the side chats the user confirmed ([sessionIds], from [SessionStore.deletionPreview]).
      * A 410 means it is gone already (a lost answer, another device): the same outcome.

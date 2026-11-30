@@ -1544,9 +1544,9 @@ final class Workbench {
         return !entry.profiles.contains { $0.id == profileId }
     }
 
-    func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil) async -> String? {
+    func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil) async -> String? {
         do {
-            _ = try await host.api?.updateProject(id: project.id, name: name, tags: tags, archived: archived.map { KotlinBoolean(bool: $0) })
+            _ = try await host.api?.updateProject(id: project.id, name: name, tags: tags, archived: archived.map { KotlinBoolean(bool: $0) }, pinned: pinned.map { KotlinBoolean(bool: $0) })
             listStore.refresh()
             return nil
         } catch {

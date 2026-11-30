@@ -83,7 +83,7 @@ struct CustomLinkRow: View {
             HStack(spacing: Space.sm) {
                 if let symbol {
                     Image(icon: symbol)
-                        .font(.riffet(size: S(style.text.label), weight: .semibold))
+                        .font(.riffet(size: S(style.text.label), weight: .medium))
                         .foregroundStyle(palette.fg4)
                         .frame(width: iconColumn)
                 }
@@ -103,13 +103,13 @@ struct CustomLinkRow: View {
     }
 }
 
-/// The label over a tree's projects: small, quiet, with its buttons at the trailing edge.
+/// The label over a list or a time band: small, quiet, with optional trailing buttons.
 struct CustomSectionTitle<Trailing: View>: View {
     let title: String
     let style: StyleSpec
-    /// The buttons show while the pointer is on the row, as on the web; a row that is nothing but
-    /// its buttons keeps them.
-    var buttonsOnHover = true
+    /// When true, trailing buttons reveal only while the pointer is on the row.
+    var buttonsOnHover = false
+    var topPadding: CGFloat = Space.md
     @ViewBuilder let trailing: Trailing
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -130,10 +130,25 @@ struct CustomSectionTitle<Trailing: View>: View {
         }
         .padding(.leading, rowInset)
         .padding(.trailing, Space.xs)
-        .padding(.top, Space.md)
+        .padding(.top, topPadding)
         .frame(height: style.layout.sidebarRow)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+    }
+}
+
+/// Caps a child's width without stretching it past its ideal width (CSS `max-width`).
+private struct MaxWidth: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let cap = proposal.width.map { min($0, limit) } ?? limit
+        return child.sizeThatFits(ProposedViewSize(width: cap, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -146,6 +161,8 @@ struct CustomSessionRow: View, Equatable {
     let selected: Bool
     /// The status of the task the conversation belongs to, drawn in the leading slot.
     let taskStatus: String?
+    /// The project name shown beside the title in the time layout, where projects share one list.
+    var projectName: String? = nil
     /// The relative time at the trailing edge; 待确认 takes its place while the agent waits.
     let activity: String?
     let style: StyleSpec
@@ -161,7 +178,7 @@ struct CustomSessionRow: View, Equatable {
 
     static func == (lhs: CustomSessionRow, rhs: CustomSessionRow) -> Bool {
         lhs.session == rhs.session && lhs.selected == rhs.selected && lhs.taskStatus == rhs.taskStatus
-            && lhs.activity == rhs.activity && lhs.style == rhs.style
+            && lhs.projectName == rhs.projectName && lhs.activity == rhs.activity && lhs.style == rhs.style
     }
 
     var body: some View {
@@ -171,12 +188,22 @@ struct CustomSessionRow: View, Equatable {
             HStack(spacing: Space.sm) {
                 SessionLeadingMark(session: session, unread: !selected && UnreadStore.shared.isUnread(session), taskStatus: taskStatus)
                     .frame(width: iconColumn)
-                // The title takes every point the time leaves; a spacer beside it would add its own gap.
+                // The title takes every point the project name and time leave; a spacer beside it would add its own gap.
                 Text(session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
                     .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .foregroundStyle(session.archivedAt != nil ? palette.fg3 : activeSelection || isHovered ? palette.fg : palette.fg2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let projectName, !projectName.isEmpty {
+                    MaxWidth(limit: style.layout.sidebarWidth * 0.3) {
+                        Text(projectName)
+                            .font(.riffet(size: S(style.text.label)))
+                            .foregroundStyle(palette.fg4)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
                 trailing
             }
             .padding(.horizontal, rowInset)
@@ -216,13 +243,23 @@ struct CustomSessionRow: View, Equatable {
     }
 }
 
-/// A project of the tree: folder, name, a plus for a new conversation. The row folds its conversations;
-/// the folder gives way to a chevron under the pointer.
+/// Attention counts aggregated across a project's visible conversations, shown when the project row is collapsed.
+struct ProjectRowSummary: Equatable {
+    var waitingCount = 0
+    var runningCount = 0
+    var unreadCount = 0
+
+    var hasActivity: Bool { waitingCount > 0 || runningCount > 0 || unreadCount > 0 }
+}
+
+/// A project of the tree: folder, name, pin mark, collapsed status summary, and a plus for a new
+/// conversation. The row folds its conversations; the folder gives way to a chevron under the pointer.
 struct CustomProjectRow: View {
     let workbench: Workbench
     let project: Project
     let favorites: FolderFavoritesModel
     let expanded: Bool
+    var summary = ProjectRowSummary()
     let style: StyleSpec
     let toggle: () -> Void
     @Environment(\.palette) private var palette
@@ -237,33 +274,46 @@ struct CustomProjectRow: View {
             Button(action: toggle) {
                 HStack(spacing: Space.sm) {
                     Image(icon: isHovered ? (expanded ? "chevron.down" : "chevron.right") : "folder")
-                        .font(.riffet(size: S(style.text.body - 3), weight: isHovered ? .semibold : .regular))
+                        .font(.riffet(size: S(style.text.body - 3), weight: isHovered ? .medium : .regular))
                         .foregroundStyle(appearsActive ? palette.fg2 : palette.fg3)
                         .frame(width: iconColumn)
                     Text(project.name)
                         .font(.riffet(size: S(style.text.sidebar)))
                         .foregroundStyle(appearsActive ? palette.fg : palette.fg2)
                         .lineLimit(1)
+                    if project.pinnedAt != nil {
+                        Image(icon: "pin")
+                            .font(.riffet(size: S(style.text.label - 1)))
+                            .foregroundStyle(palette.fg4)
+                            .accessibilityLabel("已置顶")
+                    }
                     if let worktree = project.worktree {
                         Text(worktree.branch).font(.riffet(size: S(style.text.label), design: .monospaced)).foregroundStyle(palette.fg4).lineLimit(1)
                     }
                     ForEach((project.tags ?? []).prefix(2), id: \.self) { tag in
                         Text(tag).font(.riffet(size: S(style.text.label - 1))).foregroundStyle(palette.fg4)
-                            .padding(.horizontal, 4).background(palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.control))
+                            .padding(.horizontal, Space.xs)
+                            .background(palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     }
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Button {
-                if project.isTaskWorkspace { workbench.selectHomeProject(nil); workbench.showHome() }
-                else { workbench.showHome(projectId: project.id) }
-            } label: { Image(icon: "plus").font(.riffet(size: S(style.text.label), weight: .semibold)) }
-                .buttonStyle(IconButtonStyle(size: 24))
-                .opacity(isHovered ? 1 : 0)
-                .help("在 \(project.name) 中新建会话")
-                .accessibilityLabel("在 \(project.name) 中新建会话")
+            ZStack(alignment: .trailing) {
+                if !expanded, !isHovered, summary.hasActivity {
+                    collapsedStatus
+                        .allowsHitTesting(false)
+                }
+                Button {
+                    if project.isTaskWorkspace { workbench.selectHomeProject(nil); workbench.showHome() }
+                    else { workbench.showHome(projectId: project.id) }
+                } label: { Image(icon: "plus").font(.riffet(size: S(style.text.label), weight: .medium)) }
+                    .buttonStyle(IconButtonStyle(size: 24))
+                    .opacity(isHovered ? 1 : 0)
+                    .help("在 \(project.name) 中新建会话")
+                    .accessibilityLabel("在 \(project.name) 中新建会话")
+            }
         }
         .padding(.leading, rowInset)
         .padding(.trailing, Space.xs)
@@ -274,5 +324,52 @@ struct CustomProjectRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .projectActions(workbench: workbench, project: project, favorites: favorites)
+    }
+
+    @ViewBuilder private var collapsedStatus: some View {
+        if summary.waitingCount > 0 {
+            HStack(spacing: Space.xs) {
+                Circle()
+                    .fill(appearsActive ? palette.warning : palette.fg3)
+                    .frame(width: 7, height: 7)
+                if summary.waitingCount > 1 {
+                    Text("\(summary.waitingCount)")
+                        .font(.riffet(size: S(style.text.label)))
+                        .monospacedDigit()
+                        .foregroundStyle(appearsActive ? palette.warning : palette.fg3)
+                }
+            }
+            .padding(.trailing, Space.xs)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(String(localized: "\(summary.waitingCount) 个会话等待处理"))
+        } else if summary.runningCount > 0 {
+            HStack(spacing: Space.xs) {
+                Spinner(size: .mini)
+                if summary.runningCount > 1 {
+                    Text("\(summary.runningCount)")
+                        .font(.riffet(size: S(style.text.label)))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.fg3)
+                }
+            }
+            .padding(.trailing, Space.xs)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(String(localized: "\(summary.runningCount) 个会话运行中"))
+        } else if summary.unreadCount > 0 {
+            HStack(spacing: Space.xs) {
+                Circle()
+                    .fill(appearsActive ? palette.accent : palette.fg3)
+                    .frame(width: 7, height: 7)
+                if summary.unreadCount > 1 {
+                    Text("\(summary.unreadCount)")
+                        .font(.riffet(size: S(style.text.label)))
+                        .monospacedDigit()
+                        .foregroundStyle(appearsActive ? palette.accent : palette.fg3)
+                }
+            }
+            .padding(.trailing, Space.xs)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(String(localized: "\(summary.unreadCount) 个未读会话"))
+        }
     }
 }

@@ -169,6 +169,7 @@ private const val ITEM_PROJECT = "project"
 private const val ITEM_EMPTY = "empty"
 private const val ITEM_MORE = "more"
 private const val ITEM_HIT = "hit"
+private const val PROJECTLESS_GROUP_ID = "__projectless__"
 
 /** A value kept by plain reference, so a fading surface can hold what it last showed. */
 private class Held<T>(var value: T)
@@ -232,6 +233,8 @@ fun SessionList(
     val layout = sidebarLayout(layoutName)
     var collapsedRaw by rememberSaveable { mutableStateOf("") }
     val collapsed = remember(collapsedRaw) { collapsedRaw.split(',').filter { it.isNotEmpty() }.toSet() }
+    val trimmedQuery = query.trim()
+    var filterCollapsed by remember(trimmedQuery) { mutableStateOf(emptySet<String>()) }
     var expandedProjectsRaw by rememberSaveable { mutableStateOf("") }
     val expandedProjects = remember(expandedProjectsRaw) { expandedProjectsRaw.split(',').filter { it.isNotEmpty() }.toSet() }
     var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -337,6 +340,11 @@ fun SessionList(
     val content = remember(list.projects, scopedSessions, query, filter, scope, layout, dayStart, environment, keptOpen) {
         sessionListContent(list.projects, scopedSessions, query, filter, scope, layout, dayStart, keptOpen)
     }
+    val groupSummaries = remember(content.groups, selectedSessionId) {
+        content.groups.associate { group ->
+            group.project.id to projectGroupSummary(group.sessions, selectedSessionId)
+        }
+    }
     val projectNames = remember(list.projects) { list.projects.associate { it.id to it.name } }
     val projectServerNames = remember(list.projects, list.objectServers, list.servers) {
         if (peerServers.isEmpty()) emptyMap()
@@ -401,12 +409,31 @@ fun SessionList(
             }
         } else {
             body.groups.forEach { group ->
-                val open = group.forceOpen || group.project.id !in collapsed
+                val open = if (group.forceOpen) group.project.id !in filterCollapsed else group.project.id !in collapsed
+                val canPin = group.project.system == null && group.project.id != PROJECTLESS_GROUP_ID
                 item(key = "project:${group.project.id}", contentType = ITEM_PROJECT) {
                     ProjectHeader(
                         project = group.project,
                         open = open,
-                        onToggle = { collapsedRaw = toggleCollapsed(collapsedRaw, group.project.id) },
+                        summary = groupSummaries[group.project.id] ?: ProjectGroupSummary(),
+                        onToggle = {
+                            if (group.forceOpen) {
+                                filterCollapsed = if (group.project.id in filterCollapsed) filterCollapsed - group.project.id else filterCollapsed + group.project.id
+                            } else {
+                                collapsedRaw = toggleCollapsed(collapsedRaw, group.project.id)
+                            }
+                        },
+                        onPin = if (canPin) ({ pinned ->
+                            coroutineScope.launch {
+                                try {
+                                    store.setProjectPinned(group.project.id, pinned)
+                                } catch (cancellation: CancellationException) {
+                                    throw cancellation
+                                } catch (failure: Throwable) {
+                                    store.reportListError(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
+                                }
+                            }
+                        }) else null,
                         onNewSession = if (group.project.system == "task-workspace") null else ({ onNewSession(group.project) }),
                         modifier = listItemMotion(),
                     )
@@ -835,12 +862,15 @@ private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** A project's subheader: the whole row folds it, + starts a session there. */
+/** A project's subheader: the whole row folds it, long-press pins non-system projects, + starts a session there. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProjectHeader(
     project: Project,
     open: Boolean,
+    summary: ProjectGroupSummary,
     onToggle: () -> Unit,
+    onPin: ((Boolean) -> Unit)?,
     onNewSession: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -848,50 +878,164 @@ private fun ProjectHeader(
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var menuOpen by remember { mutableStateOf(false) }
+    val press = remember { floatArrayOf(Float.NaN, 0f, 0f) }
     val title = project.name
     val chevron by animateFloatAsState(if (open) 90f else 0f, motion.spatial(), label = "project-chevron")
     // The plain list reads as a column of titles: the fold mark follows the name, and only + keeps the end edge.
     val plain = LocalInterfaceStyle.current.components.lists.plainObjectMarks
     val foldLabel = if (open) stringResource(Res.string.session_collapse_named, title) else stringResource(Res.string.session_expand_named, title)
-    Row(
+    val actionsLabel = stringResource(Res.string.session_project_actions)
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onToggle)
-            // Plain: the name starts on the marks' edge and + ends on the times' edge.
-            .padding(start = if (plain) designMetrics.pageInset else designMetrics.pageInset + designMetrics.controlInset / 3,
-                end = if (plain) (designMetrics.pageInset - (designMetrics.controlHeight - designMetrics.smallIconSize) / 2).coerceAtLeast(0.dp) else designMetrics.controlInset,
-                top = if (plain) designMetrics.sectionGap / 2 else designMetrics.controlInset),
-        verticalAlignment = Alignment.CenterVertically,
+            .onSizeChanged { press[2] = it.height.toFloat() }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    press[0] = down.position.x
+                    press[1] = down.position.y
+                }
+            },
     ) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = title,
-                style = typography.footnote,
-                fontWeight = if (plain) FontWeight.Medium else null,
-                color = colors.fg3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = !plain),
-            )
-            if (plain) Icon(RiffetIcons.ChevronRight, contentDescription = foldLabel, tint = colors.fg4,
-                modifier = Modifier.padding(start = designMetrics.controlInset / 3).size(designMetrics.smallIconSize * 0.875f).graphicsLayer { rotationZ = chevron })
-        }
-        if (project.archivedAt != null) {
-            Text(text = stringResource(Res.string.session_archived), style = typography.caption, color = colors.fg3, modifier = Modifier.padding(horizontal = 8.dp))
-        }
-        if (onNewSession != null) Box(
-            modifier = Modifier.size(designMetrics.controlHeight).clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)).clickable(role = Role.Button, onClick = onNewSession),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onToggle,
+                    onLongClickLabel = if (onPin != null) actionsLabel else null,
+                    onLongClick = if (onPin != null) ({
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    }) else null,
+                )
+                // Plain: the name starts on the marks' edge and + ends on the times' edge.
+                .padding(start = if (plain) designMetrics.pageInset else designMetrics.pageInset + designMetrics.controlInset / 3,
+                    end = if (plain) (designMetrics.pageInset - (designMetrics.controlHeight - designMetrics.smallIconSize) / 2).coerceAtLeast(0.dp) else designMetrics.controlInset,
+                    top = if (plain) designMetrics.sectionGap / 2 else designMetrics.controlInset),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(RiffetIcons.Plus, contentDescription = stringResource(Res.string.session_new_session_in, title), tint = colors.fg3, modifier = Modifier.size(designMetrics.smallIconSize))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = typography.footnote,
+                    fontWeight = if (plain) FontWeight.Medium else null,
+                    color = colors.fg3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = !plain),
+                )
+                if (project.pinnedAt != null) {
+                    Icon(
+                        imageVector = RiffetIcons.Pin,
+                        contentDescription = null,
+                        tint = colors.fg4,
+                        modifier = Modifier.padding(start = designMetrics.controlInset / 3).size(designMetrics.smallIconSize * 0.75f),
+                    )
+                }
+                if (plain) Icon(RiffetIcons.ChevronRight, contentDescription = foldLabel, tint = colors.fg4,
+                    modifier = Modifier.padding(start = designMetrics.controlInset / 3).size(designMetrics.smallIconSize * 0.875f).graphicsLayer { rotationZ = chevron })
+            }
+            if (project.archivedAt != null) {
+                Text(text = stringResource(Res.string.session_archived), style = typography.caption, color = colors.fg3, modifier = Modifier.padding(horizontal = 8.dp))
+            }
+            if (!open) {
+                CollapsedProjectStatus(summary = summary)
+            }
+            if (onNewSession != null) Box(
+                modifier = Modifier.size(designMetrics.controlHeight).clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)).clickable(role = Role.Button, onClick = onNewSession),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(RiffetIcons.Plus, contentDescription = stringResource(Res.string.session_new_session_in, title), tint = colors.fg3, modifier = Modifier.size(designMetrics.smallIconSize))
+            }
+            if (!plain) Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = RiffetIcons.ChevronRight,
+                    contentDescription = foldLabel,
+                    tint = colors.fg3,
+                    modifier = Modifier.size(designMetrics.smallIconSize).graphicsLayer { rotationZ = chevron },
+                )
+            }
         }
-        if (!plain) Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = RiffetIcons.ChevronRight,
-                contentDescription = foldLabel,
-                tint = colors.fg3,
-                modifier = Modifier.size(designMetrics.smallIconSize).graphicsLayer { rotationZ = chevron },
-            )
+        if (onPin != null) {
+            val pinned = project.pinnedAt != null
+            RiffetDropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                offset = if (press[0].isNaN()) DpOffset(16.dp, (-8).dp) else with(density) {
+                    DpOffset(press[0].toDp(), (press[1] - press[2]).toDp())
+                },
+                modifier = Modifier.widthIn(min = 180.dp, max = 248.dp),
+            ) {
+                RiffetMenuItem(
+                    text = if (pinned) stringResource(Res.string.session_unpin) else stringResource(Res.string.session_pin_project),
+                    icon = if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin,
+                    onClick = { menuOpen = false; onPin(!pinned) },
+                )
+            }
+        }
+    }
+}
+
+/** Collapsed project's most urgent status indicator: waiting > running > unread. */
+@Composable
+private fun CollapsedProjectStatus(summary: ProjectGroupSummary, modifier: Modifier = Modifier) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    val countStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
+    when {
+        summary.waitingCount > 0 -> {
+            val label = stringResource(Res.string.session_band_waiting)
+            Row(
+                modifier = modifier
+                    .padding(horizontal = metrics.controlInset / 2)
+                    .semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(6.dp).background(colors.warning, CircleShape).semantics { contentDescription = label })
+                if (summary.waitingCount > 1) {
+                    Text(text = summary.waitingCount.toString(), style = countStyle, color = colors.warning, maxLines = 1)
+                }
+            }
+        }
+        summary.runningCount > 0 -> {
+            val label = stringResource(Res.string.session_state_running)
+            Row(
+                modifier = modifier
+                    .padding(horizontal = metrics.controlInset / 2)
+                    .semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                RiffetProgressIndicator(
+                    modifier = Modifier.size(metrics.smallIconSize * 0.75f).semantics { contentDescription = label },
+                    color = colors.fg3,
+                    strokeWidth = metrics.hairlineWidth * 1.5f,
+                )
+                if (summary.runningCount > 1) {
+                    Text(text = summary.runningCount.toString(), style = countStyle, color = colors.fg3, maxLines = 1)
+                }
+            }
+        }
+        summary.unreadCount > 0 -> {
+            val label = stringResource(Res.string.session_filter_unread)
+            Row(
+                modifier = modifier
+                    .padding(horizontal = metrics.controlInset / 2)
+                    .semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(6.dp).background(colors.accent, CircleShape).semantics { contentDescription = label })
+                if (summary.unreadCount > 1) {
+                    Text(text = summary.unreadCount.toString(), style = countStyle, color = colors.accent, maxLines = 1)
+                }
+            }
         }
     }
 }

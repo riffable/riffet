@@ -73,6 +73,9 @@ class RiffetApiProjectsTest {
         assertEquals("/api/projects/p1", patch.url.encodedPath)
         assertEquals("""{"archived":false}""", bodyOf(patch))
         assertEquals(null, restored.archivedAt)
+
+        api.updateProject(archived.id, name = null, tags = null, archived = null, pinned = true)
+        assertEquals("""{"pinned":true}""", bodyOf(seen[2]))
         client.close()
     }
 

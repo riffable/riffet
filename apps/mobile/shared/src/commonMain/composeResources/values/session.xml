@@ -94,6 +94,8 @@
     <string name="session_rename">重命名</string>
     <string name="session_unpin">取消置顶</string>
     <string name="session_pin">置顶会话</string>
+    <string name="session_pin_project">置顶项目</string>
+    <string name="session_project_actions">项目操作</string>
     <string name="session_restore">恢复会话</string>
     <string name="session_archive">归档会话</string>
     <string name="session_write_no_api">暂时无法修改会话</string>

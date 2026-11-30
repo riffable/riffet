@@ -40,10 +40,21 @@ final class WorkbenchSidebar {
     var unreadOnly = false {
         didSet { rebuild() }
     }
+    /// Only conversations with an open turn (`isActiveSession`), and the conversation on screen.
+    var activeOnly = false {
+        didSet { rebuild() }
+    }
     /// Only sessions carrying this tag are listed; empty lists everything.
     var tag = "" {
         didSet { rebuild() }
     }
+    /// Inline sidebar filter bar state, kept separate from the ⌘K palette's `query`.
+    var inlineFilterOpen = false
+    var inlineQuery = "" {
+        didSet { if inlineQuery != oldValue { rebuild() } }
+    }
+    var inlineNeedle: String { inlineQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var hasActiveFilters: Bool { activeOnly || unreadOnly || showArchived || !tag.isEmpty }
     var query = "" {
         didSet { if query != oldValue { clearMessageHits() } }
     }
@@ -72,10 +83,16 @@ final class WorkbenchSidebar {
     var searchKey: String { "\(searchMode.rawValue)\u{0}\(searchSessionId ?? "")\u{0}\(query)" }
     /// Projects whose long history the reader unfolded past the first few conversations.
     var expandedProjects: Set<String> = []
-    /// How the palette opens: on titles (⌘K), on message content (⇧⌘F), or on commands (⇧⌘P).
-    enum SearchOpening: Equatable { case titles, content, commands }
+    /// How the palette opens: on titles (⌘K), on message content (⇧⌘F, optionally prefilled), or on commands (⇧⌘P).
+    enum SearchOpening: Equatable { case titles, content, contentQuery(String), commands }
     /// Opens the workbench palette, including while the sidebar is hidden.
     var searchRequested: SearchOpening?
+
+    /// Opens the ⌘K palette directly on message content prefilled with [text].
+    func openContentSearch(_ text: String) {
+        let needle = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchRequested = needle.isEmpty ? .content : .contentQuery(needle)
+    }
     /// Opens the terminal-session picker, on [projectId]'s conversations or on all of them.
     struct ImportRequest: Equatable { var projectId: String? }
     var importRequested: ImportRequest?
@@ -122,14 +139,18 @@ final class WorkbenchSidebar {
         // Quick chats have their own page and are in no sidebar list.
         let open = workbench?.selected?.id
         let sessions = list.sessions.filter {
-            $0.backendId != .chat && (tag.isEmpty || $0.tags.contains(tag)) && (!unreadOnly || $0.id == open || SidebarModelKt.isDoneUnseen(session: $0))
+            $0.backendId != .chat
+                && (tag.isEmpty || $0.tags.contains(tag))
+                && (!unreadOnly || $0.id == open || SidebarModelKt.isDoneUnseen(session: $0))
+                && (!activeOnly || $0.id == open || SidebarModelKt.isActiveSession(session: $0))
         }
         if layout == "TIME" {
             let dayStart = Int64(Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000)
-            buckets = timeBuckets(projects: projects, sessions: sessions, query: "", showArchived: showArchived, dayStartMillis: dayStart)
+            buckets = timeBuckets(projects: projects, sessions: sessions, query: inlineQuery, showArchived: showArchived, dayStartMillis: dayStart)
         } else {
-            let groups = visibleGroups(projects: projects, sessions: sessions, query: "", showArchived: showArchived)
-            self.groups = tag.isEmpty && !unreadOnly ? groups : groups.filter { !$0.sessions.isEmpty }
+            let groups = visibleGroups(projects: projects, sessions: sessions, query: inlineQuery, showArchived: showArchived)
+            let keepEmpty = tag.isEmpty && !unreadOnly && !activeOnly && inlineNeedle.isEmpty
+            self.groups = keepEmpty ? groups : groups.filter { !$0.sessions.isEmpty }
         }
         if pinsInTabOrder, tabsShown { orderPinsAsTabs() }
     }
@@ -177,6 +198,9 @@ final class WorkbenchSidebar {
     /// others, all of them once unfolded, and the open one wherever it is.
     func slice(for group: ProjectGroup) -> (sessions: [Session], hiddenCount: Int, canCollapse: Bool) {
         let all = group.sessions
+        if !inlineNeedle.isEmpty {
+            return (all, 0, false)
+        }
         let activeOrPinned = all.prefix { $0.pinnedAt != nil || $0.state.isActive }.count
         let limit = max(Self.projectLimit, activeOrPinned)
         if group.forceOpen || all.count <= limit {

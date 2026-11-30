@@ -94,6 +94,8 @@
     <string name="session_rename">Rename</string>
     <string name="session_unpin">Unpin</string>
     <string name="session_pin">Pin session</string>
+    <string name="session_pin_project">Pin project</string>
+    <string name="session_project_actions">Project actions</string>
     <string name="session_restore">Restore session</string>
     <string name="session_archive">Archive session</string>
     <string name="session_write_no_api">Session changes are temporarily unavailable</string>

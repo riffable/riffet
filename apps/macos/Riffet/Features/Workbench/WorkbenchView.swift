@@ -212,9 +212,21 @@ struct WorkbenchView: View {
         .onChange(of: workbench.sidebar.searchRequested, initial: true) { _, requested in
             guard let requested else { return }
             workbench.sidebar.searchRequested = nil
-            workbench.sidebar.searchMode = requested == .content ? .content : .title
+            switch requested {
+            case .titles:
+                workbench.sidebar.searchMode = .title
+                workbench.sidebar.query = ""
+            case .content:
+                workbench.sidebar.searchMode = .content
+                workbench.sidebar.query = ""
+            case let .contentQuery(text):
+                workbench.sidebar.searchMode = .content
+                workbench.sidebar.query = text
+            case .commands:
+                workbench.sidebar.searchMode = .title
+                workbench.sidebar.query = ">"
+            }
             workbench.sidebar.searchSessionId = nil
-            workbench.sidebar.query = requested == .commands ? ">" : ""
             searchPresented = true
         }
         .onChange(of: workbench.sidebar.importRequested, initial: true) { _, requested in

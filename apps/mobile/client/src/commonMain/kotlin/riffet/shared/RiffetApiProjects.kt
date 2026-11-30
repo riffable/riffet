@@ -84,15 +84,22 @@ suspend fun RiffetApi.removeFolderFavorite(id: String) {
     delete("/api/folder-favorites/${id.enc()}").discard()
 }
 
-/** `PATCH /api/projects/:id` with any of name, tags and archived; absent fields are left alone. */
+/** `PATCH /api/projects/:id` with any of name, tags, archived and pinned; absent fields are left alone. */
 @Throws(Exception::class)
-suspend fun RiffetApi.updateProject(id: String, name: String?, tags: List<String>?, archived: Boolean?): Project =
+suspend fun RiffetApi.updateProject(
+    id: String,
+    name: String?,
+    tags: List<String>?,
+    archived: Boolean?,
+    pinned: Boolean? = null,
+): Project =
     patch(
         "/api/projects/${id.enc()}",
         buildJsonObject {
             if (name != null) put("name", JsonPrimitive(name))
             if (tags != null) put("tags", JsonArray(tags.map(::JsonPrimitive)))
             if (archived != null) put("archived", JsonPrimitive(archived))
+            if (pinned != null) put("pinned", JsonPrimitive(pinned))
         },
     ).decode()
 

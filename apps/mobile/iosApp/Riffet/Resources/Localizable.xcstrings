@@ -9007,6 +9007,16 @@
         }
       }
     },
+    "置顶项目" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin project"
+          }
+        }
+      }
+    },
     "自动换行" : {
       "localizations" : {
         "en" : {

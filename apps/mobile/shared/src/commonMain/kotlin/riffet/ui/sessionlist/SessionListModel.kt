@@ -14,6 +14,28 @@ enum class SessionFilter { ALL, RUNNING, WAITING, UNREAD, ARCHIVED }
 /** The stored form of [SessionFilter]; anything unrecognized is 全部. */
 fun sessionFilter(raw: String?): SessionFilter = SessionFilter.entries.firstOrNull { it.name == raw } ?: SessionFilter.ALL
 
+/** Per-group status counts shown on a collapsed project header; excludes the open conversation. */
+data class ProjectGroupSummary(
+    val waitingCount: Int = 0,
+    val runningCount: Int = 0,
+    val unreadCount: Int = 0,
+)
+
+fun projectGroupSummary(sessions: List<Session>, openSessionId: String? = null): ProjectGroupSummary {
+    var waiting = 0
+    var running = 0
+    var unread = 0
+    for (session in sessions) {
+        if (session.id == openSessionId) continue
+        when {
+            needsYou(session) -> waiting++
+            isRunningSession(session) -> running++
+            isDoneUnseen(session) -> unread++
+        }
+    }
+    return ProjectGroupSummary(waiting, running, unread)
+}
+
 /** What the list page draws: 待处理 and 置顶 above the layout's own groups or bands. */
 data class SessionListContent(
     val waiting: List<Session>,
