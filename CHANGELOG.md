@@ -4,6 +4,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+## 0.12.0 - 2026-11-30
+
 ### Workbench
 
 - The right session overview now includes a Calls section listing every Agent called from the conversation, sorting waiting and running calls first with live status indicators and direct click-through; the session info popover now mirrors these live states and updates immediately as calls start or finish (Web).
