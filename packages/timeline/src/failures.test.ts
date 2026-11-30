@@ -23,6 +23,8 @@ describe('classifyFailure', () => {
     expect(classifyFailure('model returned HTTP 401: authentication failed')).toBe('auth');
     expect(classifyFailure('unexpected status 404 Not Found: unknown path /responses')).toBe('endpoint_not_found');
     expect(classifyFailure('This request was blocked by our safety systems.')).toBe('safety');
+    expect(classifyFailure('Unauthorized request. The provider refused to serve this request based on the content')).toBe('safety');
+    expect(classifyFailure('model returned HTTP 403: content policy violation')).toBe('safety');
   });
 
   it('preserves human-written Chinese messages and unclassified diagnostics', () => {
