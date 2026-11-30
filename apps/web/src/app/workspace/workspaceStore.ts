@@ -66,9 +66,11 @@ export interface WorkspaceDeps {
 
 export interface SideOptions {
   paneId?: string;
+  /** Prefer an existing adjacent pane. Files and reviews default to this. */
   side?: boolean;
+  /** Explicitly open beside the source, creating a pane if necessary. */
+  split?: boolean;
   keep?: boolean;
-  canSplit?: boolean;
 }
 
 export interface OpenSessionOptions extends SideOptions {}
@@ -552,27 +554,16 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     store.set({ panes });
     return id;
   };
-  const sideTarget = (options: Pick<SideOptions, 'paneId' | 'side' | 'canSplit'>, defaultSide: boolean): string => {
-    const state = store.get();
-    if (options.paneId && state.panes.some((pane) => pane.id === options.paneId)) return options.paneId;
-    const sourceId = state.activePaneId;
-    if ((options.side ?? defaultSide) !== true) return sourceId;
-    const at = state.panes.findIndex((pane) => pane.id === sourceId);
-    const adjacent = state.panes[at + 1] ?? state.panes[at - 1];
-    if (adjacent) return adjacent.id;
-    if (options.canSplit !== false) return splitAfter(sourceId) ?? sourceId;
-    return sourceId;
-  };
-  const reviewTarget = (options: OpenReviewOptions): string => {
-    const state = store.get();
-    const sourceId = state.activePaneId;
-    if (options.paneId && options.paneId !== sourceId && state.panes.some((pane) => pane.id === options.paneId)) {
-      return options.paneId;
+  const targetPane = (options: SideOptions, kind: 'session' | 'file' | 'review'): string => {
+    if (options.paneId && paneOf(options.paneId)) return options.paneId;
+    const { panes, activePaneId, activeSessionPaneId } = store.get();
+    if (!options.split && !(options.side ?? (kind !== 'session'))) {
+      return kind === 'session' ? activeSessionPaneId : activePaneId;
     }
-    if (state.panes.length === 1 && options.canSplit === false) return sourceId;
-    const sourceAt = state.panes.findIndex((pane) => pane.id === sourceId);
-    const adjacent = state.panes[sourceAt + 1] ?? state.panes[sourceAt - 1];
-    return adjacent?.id ?? splitAfter(sourceId) ?? sourceId;
+    const sourceId = kind === 'session' ? activePaneId : activeSessionPaneId;
+    const at = panes.findIndex((pane) => pane.id === sourceId);
+    const adjacent = panes[at + 1] ?? panes[at - 1];
+    return adjacent?.id ?? (options.split ? splitAfter(sourceId) : undefined) ?? sourceId;
   };
   const insertTab = (paneId: string, tab: WorkspaceTab, activate = true): boolean => {
     let inserted = false;
@@ -689,26 +680,14 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       const session = sessionOf(sessionId);
       if (!session || session.archivedAt || isMain(sessionId)) return;
       const existing = sessionLocation(sessionId);
-      const sideRequested = options.side === true || Boolean(options.paneId);
-      if (existing && !sideRequested) {
-        if (options.keep && existing.tab.preview) {
-          update((state) => ({ panes: state.panes.map((pane) => pane.id === existing.pane.id
-            ? { ...pane, tabs: pane.tabs.map((tab) => tab.id === existing.tab.id ? { ...tab, preview: false } : tab) }
-            : pane) }));
-        }
-        focus(existing.pane.id, existing.tab.id);
-        return;
-      }
-      const paneId = sideTarget(options, false);
       if (existing) {
-        if (options.keep && existing.tab.preview) {
-          update((state) => ({ panes: state.panes.map((pane) => pane.id === existing.pane.id
-            ? { ...pane, tabs: pane.tabs.map((tab) => tab.id === existing.tab.id ? { ...tab, preview: false } : tab) }
-            : pane) }));
-        }
-        moveTab(existing.pane.id, existing.tab.id, paneId);
+        if (options.keep && existing.tab.preview) actions.keepTab(existing.pane.id, existing.tab.id);
+        if ((options.split || options.side || options.paneId) && existing.pane.tabs.length > 1) {
+          moveTab(existing.pane.id, existing.tab.id, targetPane(options, 'session'));
+        } else focus(existing.pane.id, existing.tab.id);
         return;
       }
+      const paneId = targetPane(options, 'session');
       const keep = options.keep === true || store.get().openMode === 'keep';
       insertTab(paneId, { id: sessionTabId(sessionId), kind: 'session', sessionId, preview: !keep });
     },
@@ -718,6 +697,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       const existing = tabLocation(id);
       const current = existing?.tab.kind === 'file' ? existing.tab : undefined;
       const nextTab: Extract<WorkspaceTab, { kind: 'file' }> = {
+        ...current,
         id,
         kind: 'file',
         projectId: options.projectId,
@@ -737,18 +717,14 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
             ? { ...pane, tabs: pane.tabs.map((tab) => tab.id === id ? nextTab : tab) }
             : pane),
         }));
-        let targetId = existing.pane.id;
-        if (options.paneId && options.paneId !== existing.pane.id && paneOf(options.paneId)) {
-          targetId = options.paneId;
-        } else if (options.side === true && existing.pane.id === store.get().activePaneId && existing.pane.tabs.length >= 2) {
-          targetId = sideTarget({ side: true, canSplit: options.canSplit }, true);
-        }
+        const targetId = options.paneId || (options.split && existing.pane.tabs.length > 1)
+          ? targetPane(options, 'file')
+          : existing.pane.id;
         if (targetId !== existing.pane.id) moveTab(existing.pane.id, id, targetId);
         else focus(existing.pane.id, id);
-        return;
+        return paneOf(targetId)?.activeTabId === id;
       }
-      const paneId = sideTarget(options, true);
-      insertTab(paneId, nextTab);
+      return insertTab(targetPane(options, 'file'), nextTab);
     },
     setFileView(paneId: string, tabId: string, view: FileTabMode) {
       update((state) => ({ panes: state.panes.map((pane) => pane.id === paneId
@@ -765,14 +741,17 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       const existing = reviewLocation();
       if (existing) {
         if (options.path) actions.setReviewPath(existing.pane.id, existing.tab.id, options.path, activeSessionIdOf(state));
-        focus(existing.pane.id, existing.tab.id);
+        if ((options.split || options.paneId) && existing.pane.tabs.length > 1) {
+          const target = targetPane(options, 'review');
+          moveTab(existing.pane.id, existing.tab.id, target);
+        } else focus(existing.pane.id, existing.tab.id);
         return;
       }
       const sessionId = activeSessionIdOf(state);
       if (options.path && sessionId) {
         store.set((current) => ({ lastDiffPathBySession: { ...current.lastDiffPathBySession, [sessionId]: options.path! } }));
       }
-      insertTab(reviewTarget(options), {
+      insertTab(targetPane(options, 'review'), {
         id: REVIEW_TAB_ID,
         kind: 'review',
         scope: 'session',
@@ -825,13 +804,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       const tab = activeTabOf(source);
       if (!source || !tab) return;
       if (tab.kind === 'review') return;
-      // Never empty a single-tab pane; a lone session in the only pane opens Follow review on the right.
-      if (source.tabs.length <= 1) {
-        if (tab.kind === 'session' && state.panes.length === 1) {
-          actions.openReview();
-        }
-        return;
-      }
+      if (source.tabs.length <= 1) return;
       const at = state.panes.findIndex((pane) => pane.id === paneId);
       const targetId = splitAfter(paneId) ?? state.panes[(at + 1) % state.panes.length]?.id;
       if (!targetId || targetId === paneId) return;

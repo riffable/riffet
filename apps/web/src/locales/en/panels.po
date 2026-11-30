@@ -986,6 +986,7 @@ msgid "删除「{name}」？"
 msgstr "Delete “{name}”?"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "刷新"
 msgstr "Refresh"
 
@@ -1084,10 +1085,6 @@ msgstr "Expand"
 #: src/app/panels/FileDiffDialog.tsx
 msgid "工作区"
 msgstr "Workspace"
-
-#: src/app/panels/FileTabView.tsx
-msgid "工作区标签暂不支持交互式 HTML 页面，请在文件面板或新标签页打开。"
-msgstr "Interactive HTML pages are not rendered in workspace tabs; open in the files panel or a new browser tab."
 
 #. placeholder {0}: nameOf(path)
 #: src/app/panels/useFileOperations.ts
@@ -1466,6 +1463,7 @@ msgid "跳转到定义"
 msgstr "Go to Definition"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "返回"
 msgstr "Back"
 

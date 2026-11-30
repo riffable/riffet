@@ -272,7 +272,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       title={`${label}${server ? ` · ${server.label}` : ''} · ${session.title}`}
       onClick={(event) => {
         if (!mobile && event.altKey && !session.archivedAt) {
-          workspace.openSession(session.id, { side: true, keep: true });
+          workspace.openSession(session.id, { split: true, keep: true });
           return;
         }
         onSelect(session, event.metaKey || event.ctrlKey);
@@ -322,7 +322,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
             : <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'work-item')}><IconSquareKanban /><Trans>转为任务</Trans></DropdownMenuItem>)}
           <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'pin')}>{session.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}</DropdownMenuItem>
           {!mobile && !session.archivedAt && (
-            <DropdownMenuItem onSelect={() => workspace.openSession(session.id, { side: true, keep: true })}><IconColumns2 /><Trans>并排打开</Trans></DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => workspace.openSession(session.id, { split: true, keep: true })}><IconColumns2 /><Trans>并排打开</Trans></DropdownMenuItem>
           )}
           {tabsOn && !mobile && !session.archivedAt && (kept
             ? <DropdownMenuItem onSelect={() => tabs.close(session.id)}><IconX /><Trans>移出标签栏</Trans></DropdownMenuItem>

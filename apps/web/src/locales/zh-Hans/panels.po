@@ -986,6 +986,7 @@ msgid "删除「{name}」？"
 msgstr "删除「{name}」？"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "刷新"
 msgstr "刷新"
 
@@ -1084,10 +1085,6 @@ msgstr "展开"
 #: src/app/panels/FileDiffDialog.tsx
 msgid "工作区"
 msgstr "工作区"
-
-#: src/app/panels/FileTabView.tsx
-msgid "工作区标签暂不支持交互式 HTML 页面，请在文件面板或新标签页打开。"
-msgstr "工作区标签暂不支持交互式 HTML 页面，请在文件面板或新标签页打开。"
 
 #. placeholder {0}: nameOf(path)
 #: src/app/panels/useFileOperations.ts
@@ -1466,6 +1463,7 @@ msgid "跳转到定义"
 msgstr "跳转到定义"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/FileTabView.tsx
 msgid "返回"
 msgstr "返回"
 

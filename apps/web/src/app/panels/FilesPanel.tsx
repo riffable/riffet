@@ -25,6 +25,7 @@ import { ZoomPanImage } from '../session/ZoomPanImage';
 import { FavoriteMenu, FavoriteStar, favoriteName, useFolderFavorites } from '../FolderFavorites';
 import type { SidebarBodyProps } from './sidebarViews';
 import type { CodeTarget, SymbolAt } from './CodeView';
+import { OpenFileBesideButton } from '../workspace/OpenFileBesideButton';
 import { FileTree } from './FileTree';
 import { useRevealInFinder } from './useRevealInFinder';
 import { EditorTabs, useFileTabs, type TabOpenMode } from './FileTabs';
@@ -778,6 +779,10 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
               </Button>
             </Tip>
           )}
+          <OpenFileBesideButton
+            file={{ projectId: project.id, path: previewFilePath, view: 'code', line: jump?.line ?? topLines.current.get(previewFilePath) }}
+            onOpened={onClose}
+          />
           <Tip label={t`引用整个文件`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`引用整个文件`} onClick={() => onReference({ path: previewFilePath })}><IconPlus /></Button></Tip>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger>

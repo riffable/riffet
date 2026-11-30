@@ -204,7 +204,7 @@ describe('workspace invariants', () => {
     workspace.openSession('one');
     expect(workspace.get().activePaneId).toBe('pane-1');
 
-    workspace.openSession('one', { side: true });
+    workspace.openSession('one', { split: true });
     const locations = workspace.get().panes.flatMap((pane) =>
       pane.tabs.filter((tab) => tab.kind === 'session' && tab.sessionId === 'one').map(() => pane.id));
     expect(workspace.get().panes).toHaveLength(2);
@@ -212,9 +212,10 @@ describe('workspace invariants', () => {
     expect(locations[0]).not.toBe('pane-1');
   });
 
-  it('merges code and diff openings of one file and moves the single tab across panes', () => {
+  it('keeps one file in place when opening its diff and moves it only for an explicit split', () => {
     const workspace = createWorkspaceStore(dependencies());
-    workspace.openFile({ projectId: 'project', path: 'src/index.ts', paneId: 'pane-1', side: false, keep: true });
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', keep: true });
+    expect(workspace.get().panes).toHaveLength(1);
     workspace.openFile({
       projectId: 'project',
       path: 'src/index.ts',
@@ -231,7 +232,7 @@ describe('workspace invariants', () => {
       pane.tabs.flatMap((tab) => tab.kind === 'file' && tab.path === 'src/index.ts' ? [{ paneId: pane.id, tab }] : []));
     expect(files).toHaveLength(1);
     expect(files[0]).toMatchObject({
-      paneId: 'pane-2',
+      paneId: 'pane-1',
       tab: {
         id: fileTabId('project', 'src/index.ts'),
         view: 'diff',
@@ -241,13 +242,15 @@ describe('workspace invariants', () => {
         line: 8,
       },
     });
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', split: true });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:one', fileTabId('project', 'src/index.ts')]);
   });
 
   it('keeps one review globally and pins its current file as a file diff without removing review', () => {
     const workspace = createWorkspaceStore(dependencies());
     workspace.openFile({ projectId: 'project', path: 'src/index.ts', paneId: 'pane-1', side: false, keep: true });
     workspace.focusTab('pane-1', 'session:one');
-    workspace.openReview({ path: 'src/first.ts' });
+    workspace.openReview({ path: 'src/first.ts', split: true });
     workspace.openReview({ path: 'src/index.ts' });
 
     let reviews = workspace.get().panes.flatMap((pane) =>
@@ -287,9 +290,11 @@ describe('workspace invariants', () => {
   it('never grows beyond two panes or empties a lone tab when splitting', () => {
     const workspace = createWorkspaceStore(dependencies());
     workspace.splitCurrent();
-    expect(workspace.get().panes).toHaveLength(2);
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:one']);
+
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', keep: true });
+    workspace.splitCurrent();
     expect(workspace.get().panes.map((pane) => pane.weight)).toEqual([0.5, 0.5]);
-    expect(workspace.get().panes[1]!.tabs[0]).toMatchObject({ id: REVIEW_TAB_ID, kind: 'review' });
 
     workspace.splitCurrent();
     expect(workspace.get().panes).toHaveLength(2);
@@ -301,12 +306,15 @@ describe('workspace invariants', () => {
   });
 
   it('keeps session focus independent and reclaims an emptied file pane', () => {
-    const workspace = createWorkspaceStore(dependencies());
-    workspace.openFile({ projectId: 'project', path: 'src/index.ts', side: true });
+    const deps = dependencies([session('one'), session('two')]);
+    const workspace = createWorkspaceStore(deps);
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', split: true });
 
     expect(workspace.get()).toMatchObject({ activePaneId: 'pane-2', activeSessionPaneId: 'pane-1' });
     expect(activeSessionIdOf(workspace.get())).toBe('one');
     const pane = workspace.get().panes[1]!;
+    deps.nav.set({ sessionId: 'two' });
+    expect(workspace.get().panes.map((item) => item.activeTabId)).toEqual(['session:two', pane.activeTabId]);
     workspace.closeTab(pane.id, pane.activeTabId);
 
     expect(workspace.get().panes).toHaveLength(1);
@@ -351,7 +359,7 @@ describe('workspace invariants', () => {
   it('restores a file tab in its original pane without submitting another navigation', () => {
     const deps = dependencies();
     const workspace = createWorkspaceStore(deps);
-    workspace.openFile({ projectId: 'project', path: 'src/main.ts', side: true, keep: true });
+    workspace.openFile({ projectId: 'project', path: 'src/main.ts', split: true, keep: true });
     const filePane = workspace.get().activePaneId;
     const tabId = fileTabId('project', 'src/main.ts');
     workspace.focusPane('pane-1');
@@ -385,10 +393,10 @@ describe('workspace invariants', () => {
 
   it('does not move the only tab out of a pane for side opening', () => {
     const workspace = createWorkspaceStore(dependencies());
-    workspace.openReview();
+    workspace.openReview({ split: true });
     workspace.focusTab('pane-1', 'session:one');
 
-    workspace.openSession('one', { side: true });
+    workspace.openSession('one', { split: true });
 
     expect(workspace.get().panes).toHaveLength(2);
     expect(workspace.get().panes[0]!.tabs).toEqual([
@@ -396,10 +404,10 @@ describe('workspace invariants', () => {
     ]);
   });
 
-  it('keeps review in the only pane when splitting is disabled', () => {
+  it('keeps review in the only pane by default', () => {
     const workspace = createWorkspaceStore(dependencies());
 
-    workspace.openReview({ canSplit: false });
+    workspace.openReview();
 
     expect(workspace.get().panes).toHaveLength(1);
     expect(workspace.get().panes[0]!.tabs).toContainEqual(expect.objectContaining({ id: REVIEW_TAB_ID, kind: 'review' }));
@@ -410,7 +418,7 @@ describe('workspace invariants', () => {
     const single = workspace.get();
     expect(shouldShowPaneTabs(single, single.panes[0]!)).toBe(false);
 
-    workspace.openFile({ projectId: 'project', path: 'src/index.ts', side: true });
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', split: true });
     const split = workspace.get();
     expect(split.panes.every((pane) => shouldShowPaneTabs(split, pane))).toBe(true);
 

@@ -70,10 +70,12 @@ import { serverOfObject } from '@/lib/server-routing';
 import { TabChromeContext } from './tabs/chrome';
 import { TabBar } from './tabs/TabBar';
 import { useTabs } from './tabs/useTabs';
+import { FileDiffDialog } from './panels/FileDiffDialog';
+import { SplitDirectionContext } from './workspace/OpenFileBesideButton';
 import { WorkspaceCanvas } from './workspace/WorkspaceCanvas';
 import { useWorkspace } from './workspace/useWorkspace';
-import { activeSessionIdOf, resolveSplitOrientation } from './workspace/workspaceStore';
-import type { WorkspacePane } from './workspace/types';
+import { activeSessionIdOf, resolveSplitOrientation, type OpenFileOptions } from './workspace/workspaceStore';
+import type { ResolvedSplitOrientation, WorkspacePane } from './workspace/types';
 import { useDraftsGuard } from './panels/fileDrafts';
 import { AppearanceBackdrop } from '@/components/appearance-backdrop';
 import { WorkbenchOverlays } from './WorkbenchOverlays';
@@ -187,6 +189,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const references = useUi((state) => state.references);
   const referencesBySession = useUi((state) => state.referencesBySession);
   const workspacePanes = useWorkspace((state) => state.panes);
+  const [outputDiff, setOutputDiff] = useState<OpenFileOptions>();
+  const [splitDirection, setSplitDirection] = useState<ResolvedSplitOrientation>();
   const activeSessionPaneId = useWorkspace((state) => state.activeSessionPaneId);
   const activeWorkspaceSessionId = useWorkspace(activeSessionIdOf);
   // Keep page-level unsaved-file reload guard active even when a dirty file tab is not mounted.
@@ -1344,7 +1348,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     );
   }
 
-  const renderWorkspaceSession = (targetSession: Session, _pane: WorkspacePane, isActivePane: boolean, canSplit: boolean, isRightmostPane: boolean) => {
+  const renderWorkspaceSession = (targetSession: Session, _pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean) => {
     const targetProject = projects.find((item) => item.id === targetSession.projectId);
     const targetQuickChat = targetSession.backendId === 'chat' || isQuickChatProject(targetProject);
     const targetServerId = serverOfObject(targetSession.id) ?? '';
@@ -1447,26 +1451,23 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           references={targetReferences}
           onReferencesChange={(next) => ui.setReferencesFor(targetSession.id, next)}
           {...(targetAssistant ? {} : {
-            onOpenPath: (path: string, line?: number) => workspace.openFile({
-              projectId: targetSession.projectId,
-              path,
-              view: 'code',
-              sessionId: targetSession.id,
-              ...(line ? { line } : {}),
-              side: true,
-              canSplit,
-            }),
-            onOpenOutputDiff: (output) => workspace.openFile({
-              projectId: targetSession.projectId,
-              path: output.path,
-              view: 'diff',
-              sessionId: targetSession.id,
-              preferSession: output.hasSnapshotDiff === true,
-              outsideProject: output.outsideProject === true,
-              side: true,
-              canSplit,
-            }),
-            onOpenFollowDiff: () => workspace.openReview({ side: true, canSplit }),
+            onOpenPath: (path: string, line?: number) => {
+              if (workspaceMultiPane) {
+                workspace.openFile({ projectId: targetSession.projectId, sessionId: targetSession.id, path, line, view: 'code' });
+              } else ui.preview(path, line);
+            },
+            onOpenOutputDiff: (output) => {
+              const file = {
+                projectId: targetSession.projectId,
+                sessionId: targetSession.id,
+                path: output.path,
+                preferSession: output.hasSnapshotDiff === true,
+                outsideProject: output.outsideProject === true,
+              };
+              if (workspaceMultiPane) workspace.openFile({ ...file, view: 'diff', diffScope: file.preferSession ? 'session' : 'git' });
+              else setOutputDiff(file);
+            },
+            onOpenFollowDiff: () => workspace.openReview({ split: true }),
           })}
           paneActive={isActivePane}
           renderHeader={targetHeader}
@@ -1578,11 +1579,15 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   };
 
   const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
+  useEffect(() => {
+    if (!useWorkspaceCanvas || (outputDiff && outputDiff.sessionId !== selectedSessionId)) setOutputDiff(undefined);
+  }, [useWorkspaceCanvas, selectedSessionId, outputDiff]);
   const showMemberShell = Boolean(activeMember && !missingHome && !anyPageOpen && project);
   const desktopMemberSessionsOpen = showMemberShell && desktop && (memberSessionsPref ?? (activeMember!.sessionMode === 'fresh' || activeMemberSessions.length > 1));
 
   const mainContent = useWorkspaceCanvas ? (
     <WorkspaceCanvas
+      onSplitDirection={setSplitDirection}
       usesOuterStrip={stripTabs}
       sidebarCollapsed={sidebarCollapsed}
       onExpandSidebar={expandSidebar}
@@ -1688,7 +1693,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         ];
       })() : []),
       // i18n-ignore: search keywords in both languages, not interface text
-      { id: 'open-follow-diff', label: t`并排跟随会话改动`, keywords: 'follow diff review outputs 联动 审阅 产出 差异 跟随', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => workspace.openFollowDiff({ side: true }) },
+      { id: 'open-follow-diff', label: t`并排跟随会话改动`, keywords: 'follow diff review outputs 联动 审阅 产出 差异 跟随', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => workspace.openFollowDiff({ split: true }) },
     ] : []),
     // i18n-ignore: search keywords in both languages, not interface text
     ...(session && !session.archivedAt ? [{ id: 'focus-composer', label: t`聚焦输入框`, keywords: 'composer input focus 输入 消息', icon: <IconPencilLine className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => {
@@ -1828,20 +1833,25 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         <DockHost mode="desktop" show={desktop && Boolean(project) && !pageOpen && !quickChat && !isAssistantProject(project)} onCreate={createShell} onChanged={upsertTerminal} onClose={(terminal) => void closeTerminal(terminal)} onError={pushError} />
       </main>
 
-      <PanelHost
-        project={project}
-        sessionId={session?.id}
-        desktop={desktop}
-        wide={wide}
-        pageOpen={pageOpen || (quickChat && !usesModelChatPanel)}
-        belowTabStrip={stripTabs}
-        splitActive={workspaceMultiPane}
-        customPanel={modelChatPanelConfig}
-        onReference={addReference}
-        onOpenWorktree={(path) => void openWorktreeProject(path)}
-        onWorktreeMerged={onWorktreeMerged}
-        onError={pushError}
-      />
+      <SplitDirectionContext.Provider value={useWorkspaceCanvas ? splitDirection : undefined}>
+        <PanelHost
+          project={project}
+          sessionId={session?.id}
+          desktop={desktop}
+          wide={wide}
+          pageOpen={pageOpen || (quickChat && !usesModelChatPanel)}
+          belowTabStrip={stripTabs}
+          splitActive={workspaceMultiPane}
+          customPanel={modelChatPanelConfig}
+          onReference={addReference}
+          onOpenWorktree={(path) => void openWorktreeProject(path)}
+          onWorktreeMerged={onWorktreeMerged}
+          onError={pushError}
+        />
+        {useWorkspaceCanvas && outputDiff && outputDiff.sessionId === selectedSessionId && (
+          <FileDiffDialog {...outputDiff} onOpenPath={ui.preview} onClose={() => setOutputDiff(undefined)} />
+        )}
+      </SplitDirectionContext.Provider>
       </div>
       </div>
       </TabChromeContext.Provider>

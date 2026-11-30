@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- In a single Web workspace pane, output files open in a diff dialog and conversation file links open in the side panel. Choose “Open side by side” to split. Switching conversations from the sidebar keeps the file pane in place.
 - Continuing terminal sessions ("Import from terminal" and `riffet resume`) now supports Cursor, Antigravity, pi, and Droid in addition to Claude, Codex, and TRAE CLI, with live terminal holder detection, terminal hand-off, copyable resume commands, and dynamic Agent filters across clients (Web, Mac, Android, iPhone).
 - On the Web, Back and Forward restore the conversation, task, or search you came from, including your place in the conversation. Opening an Agent call from a team member’s topic now returns to that topic.
 - An orphaned terminal record pointing to a deleted project no longer makes `/api/bootstrap` or `/api/terminals` return 404, and Web now surfaces server 4xx/5xx bootstrap errors in the sidebar instead of labeling an online server as offline (Web).

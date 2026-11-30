@@ -292,15 +292,17 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
         })}
       </ul>
       {outputs.length > OUTPUT_LIMIT && <button type="button" onClick={() => setExpanded((value) => !value)} className={cn(foldButton, 'pl-8')}>{expanded ? <Trans>收起</Trans> : <Trans>还有 {outputs.length - OUTPUT_LIMIT} 个文件</Trans>}</button>}
-      <FileDiffDialog
-        projectId={projectId}
-        sessionId={sessionId}
-        path={selected?.path}
-        preferSession={selected?.hasSnapshotDiff === true}
-        outsideProject={selected?.outsideProject === true}
-        onClose={() => setSelected(undefined)}
-        onOpenPath={onOpenPath}
-      />
+      {!onOpenOutputDiff && (
+        <FileDiffDialog
+          projectId={projectId}
+          sessionId={sessionId}
+          path={selected?.path}
+          preferSession={selected?.hasSnapshotDiff === true}
+          outsideProject={selected?.outsideProject === true}
+          onClose={() => setSelected(undefined)}
+          onOpenPath={onOpenPath}
+        />
+      )}
     </Section>
   );
 }

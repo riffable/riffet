@@ -1254,6 +1254,7 @@ msgid "已连接"
 msgstr ""
 
 #: src/app/Sidebar.tsx
+#: src/app/workspace/OpenFileBesideButton.tsx
 #: src/app/workspace/PaneTabBar.tsx
 msgid "并排打开"
 msgstr ""

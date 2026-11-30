@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { WORKSPACE_PANE_BUDGET, type Session } from '@contracts';
 import type { ProjectRecord, PromptContextReference } from '@/lib/api';
@@ -36,10 +36,11 @@ function paneTitle(pane: WorkspacePane, sessions: ReadonlyMap<string, Session>, 
 export interface WorkspaceCanvasProps {
   /** True when the global strip tab bar is rendered above the canvas (single-pane strip mode). */
   usesOuterStrip: boolean;
+  onSplitDirection: (direction: ResolvedSplitOrientation | undefined) => void;
   sidebarCollapsed: boolean;
   onExpandSidebar: () => void;
   onNewSession: () => void;
-  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, canSplit: boolean, isRightmostPane: boolean) => ReactNode;
+  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean) => ReactNode;
   renderHome: (pane: WorkspacePane, isActivePane: boolean) => ReactNode;
   onError: (message: string) => void;
 }
@@ -53,6 +54,7 @@ export interface WorkspaceCanvasProps {
  */
 export function WorkspaceCanvas({
   usesOuterStrip,
+  onSplitDirection,
   sidebarCollapsed,
   onExpandSidebar,
   onNewSession,
@@ -107,7 +109,11 @@ export function WorkspaceCanvas({
       : state.panes,
     [collapsed, state.panes, state.activePaneId],
   );
-  const canSplitNow = state.panes.length < Math.min(WORKSPACE_PANE_BUDGET.maxPanes, visibleCapacity);
+  const splitDirection = axisSize > 0 && visibleCapacity > 1 ? orientation : undefined;
+  useLayoutEffect(() => {
+    onSplitDirection(splitDirection);
+    return () => onSplitDirection(undefined);
+  }, [onSplitDirection, splitDirection]);
   // Normalize visible weights so flex-grow sums to 1 (in CSS Flexbox a total flex-grow < 1 leaves empty space).
   const visibleTotalWeight = visiblePanes.reduce((sum, item) => sum + (item.weight || 1), 0) || 1;
 
@@ -269,7 +275,6 @@ export function WorkspaceCanvas({
                 onResetOrientation={state.splitOrientation !== 'auto' ? resetOrientation : undefined}
                 showBar={showBar}
                 showExpandSidebar={index === 0 && sidebarCollapsed && !usesOuterStrip}
-                canSplit={canSplitNow}
                 style={(visiblePanes.length === 1
                   ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 }
                   : { flexGrow: `var(--pane-w-${index}, ${normalizedWeight})`, flexShrink: 1, flexBasis: 0 }) as CSSProperties}
@@ -340,7 +345,6 @@ interface WorkspacePaneSlotProps {
   onResetOrientation?: () => void;
   showBar: boolean;
   showExpandSidebar: boolean;
-  canSplit: boolean;
   style: CSSProperties;
   sessionById: ReadonlyMap<string, Session>;
   projectById: ReadonlyMap<string, ProjectRecord>;
@@ -349,7 +353,7 @@ interface WorkspacePaneSlotProps {
   lastDiffPathBySession: Record<string, string>;
   onExpandSidebar: () => void;
   onNewSession: () => void;
-  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, canSplit: boolean, isRightmostPane: boolean) => ReactNode;
+  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean) => ReactNode;
   renderHome: (pane: WorkspacePane, isActivePane: boolean) => ReactNode;
   onSendReference: (projectId: string, reference: PromptContextReference) => void;
   onSendComment: (sessionId: string, comment: string) => void;
@@ -369,7 +373,6 @@ function WorkspacePaneSlot({
   onResetOrientation,
   showBar,
   showExpandSidebar,
-  canSplit,
   style,
   sessionById,
   projectById,
@@ -406,7 +409,7 @@ function WorkspacePaneSlot({
   } else if (activeTab.kind === 'session') {
     const session = sessionById.get(activeTab.sessionId);
     body = session
-      ? renderSession(session, pane, isActivePane, canSplit, isTopRightPane)
+      ? renderSession(session, pane, isActivePane, isTopRightPane)
       : <EmptyState className="flex-1" title={t`会话不可用`} />;
   } else if (activeTab.kind === 'file') {
     const fileProject = projectById.get(activeTab.projectId);

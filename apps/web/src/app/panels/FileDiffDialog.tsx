@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { cn, errorMessage } from '@/lib/utils';
+import { OpenFileBesideButton } from '../workspace/OpenFileBesideButton';
 import { useOverlappingSessions, useSessionLiveOutputs } from '../workspace/sessionLiveOutputs';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { FileIcon, splitPath } from './fileVisuals';
@@ -557,6 +558,12 @@ export function FileDiffDialog({
                   <IconArrowUpRight />
                 </Button>
               </Tip>
+            )}
+            {path && (
+              <OpenFileBesideButton
+                file={{ projectId, sessionId, path, view: 'diff', preferSession, outsideProject, diffScope: current?.scope ?? requestedScope }}
+                onOpened={close}
+              />
             )}
           </DialogTitle>
           <DialogDescription className={(current?.bothSides || showScopeToggle) && diff && !diff.binary && !diff.truncated && !current?.externalEdits ? 'sr-only' : undefined}>
