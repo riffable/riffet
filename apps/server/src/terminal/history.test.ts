@@ -618,7 +618,13 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     }, { protocol: 3 });
     cleanups.push(sub);
 
-    await vi.waitFor(() => expect(rawChunks.join('')).toContain('\u001b]133;A'), { timeout: 8000 });
+    try {
+      await vi.waitFor(() => expect(rawChunks.join('')).toContain('\u001b]133;A'), { timeout: 2000 });
+    } catch {
+      // Initial prompt may have been painted before subscribe attached; tmux snapshots strip OSC 133.
+      await service.paste(created.id, '', true);
+      await vi.waitFor(() => expect(rawChunks.join('')).toContain('\u001b]133;A'), { timeout: 6000 });
+    }
     await service.paste(created.id, 'printf "PROF=%s\\n" "$RIFFET_TEST_PROFILE"', true);
     await vi.waitFor(() => {
       const joined = rawChunks.join('');
