@@ -202,7 +202,7 @@ Riffet 直接驱动官方 CLI，完整保留 CLI 自身的登录、Rules、Skill
 
 ### 05 · 插件与外观
 
-Riffet 提供完整的插件体系，可扩展 Agent 后端、模型源、会话视图、侧边面板、页面、命令、主题和 IM 通道，并支持自定义主题、壁纸和标志。内置插件在服务进程内运行，第三方插件默认隔离运行。公开插件见[插件市场](https://riffable.github.io/riffet/plugins/)，开发方法见[插件开发指南](docs/PLUGINS.md)。
+Riffet 提供完整的插件体系，可扩展 Agent 后端、模型源、会话视图、侧边面板、页面、命令、主题和 IM 通道，并支持自定义主题、壁纸和标志。内置插件在服务进程内运行，第三方插件默认隔离运行。官方可选插件维护在 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 并通过[插件市场](https://riffable.github.io/riffet/plugins/)分发，开发方法见[插件开发指南](docs/PLUGINS.md)。
 
 ```bash
 riffet plugin dev ./my-plugin
@@ -210,7 +210,7 @@ riffet plugin pack ./my-plugin --out my-plugin.tgz
 riffet plugin install my-plugin.tgz
 ```
 
-| 扩展点 | 内置 | 官方与示例 |
+| 扩展点 | 内置 | [官方插件](https://github.com/riffable/riffet-plugins)与示例 |
 | :--- | :--- | :--- |
 | Agent 后端 *（实验性）* | `cursor`、`antigravity` | `example.echo` |
 | 模型源 | — | `riffet.litellm`、`example.gateway-models` |

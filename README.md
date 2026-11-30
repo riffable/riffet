@@ -202,7 +202,7 @@ Members run on Claude Code, Codex, Cursor, or Antigravity. Every job a member do
 
 ### 05 · Plugins and appearance
 
-Riffet has a complete plugin system that extends agent backends, model sources, session views, side panels, pages, commands, themes, and IM channels, with custom themes, wallpapers, and logos. Built-in plugins run inside the server process; third-party plugins run isolated by default. Public plugins are listed in the [plugin marketplace](https://riffable.github.io/riffet/plugins/); see the [plugin guide](docs/PLUGINS.md) to write one.
+Riffet has a complete plugin system that extends agent backends, model sources, session views, side panels, pages, commands, themes, and IM channels, with custom themes, wallpapers, and logos. Built-in plugins run inside the server process; third-party plugins run isolated by default. Official optional plugins are maintained in [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) and distributed through the [plugin marketplace](https://riffable.github.io/riffet/plugins/); see the [plugin guide](docs/PLUGINS.md) to write one.
 
 ```bash
 riffet plugin dev ./my-plugin
@@ -210,7 +210,7 @@ riffet plugin pack ./my-plugin --out my-plugin.tgz
 riffet plugin install my-plugin.tgz
 ```
 
-| Extension point | Built in | Official and examples |
+| Extension point | Built in | [Official](https://github.com/riffable/riffet-plugins) and examples |
 | :--- | :--- | :--- |
 | Agent backend *(experimental)* | `cursor`, `antigravity` | `example.echo` |
 | Model source | — | `riffet.litellm`, `example.gateway-models` |
