@@ -1,18 +1,40 @@
-import { createHash } from 'node:crypto';
 import type { NativeActivity, NativeJob, NativeWorkbenchEvent, Run, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
-import { PENDING_ROW_POS, SYNC_BUDGET, type SessionOutputsSummary, type SyncLane, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
+import { PENDING_ROW_POS, type SyncLane, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
 import { buildTimeline, IncrementalTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
-import { nativeTaskOutcome } from '../../../../packages/timeline/src/failures.js';
 import type { TimelineItem } from '../../../../packages/timeline/src/model.js';
 import { appendProjectedEvents, projectEvents, projectionIndexes, type ProjectedEvent } from '../../../../packages/timeline/src/projectEvents.js';
 import { isRunRow, pendingOf, POS_STEP, rowContent, rowPlaces, type RowContent, type RowPlace } from '../../../../packages/timeline/src/rows.js';
-import { UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import { activityOfEvent, isLiveActivity } from '../journal/activity.js';
 import { hasTurnEnded, servingKey, subagentMetaId, turnMetaId, type TurnEndStatus } from '../journal/ingest.js';
 import { DRAFT_KIND, META_PREFIX, TOMBSTONE_KIND, type Journal, type JournalRow } from '../journal/journal.js';
 import { fitRow, type BlobWriter } from './budget.js';
+import {
+  accumulateTurn,
+  boundRunFailures,
+  buildTurnOutlines,
+  eventsWithTurnFailures,
+  identityOfPos,
+  isTurnReopened,
+  nativeTurnOf,
+  rowFrames,
+  runSignature,
+  sameSources,
+  sha1,
+  str,
+  subagentMetaOf,
+  timelineRuns,
+  toolKeyParts,
+  type ResetReason,
+  type RowEntry,
+  type SubagentMeta,
+  type TimelineChange,
+  type TurnMeta,
+  type TurnTally,
+} from './fold-helpers.js';
 import { extractDirectRowOutputs } from './outputs.js';
 import type { RowState, TimelineTables } from './tables.js';
+
+export { rowFrames, timelineRuns, type ResetReason, type RowEntry, type TimelineChange };
 
 /*
  * One lane's fold (docs/SYNC-V3.md, 时间线由服务端折叠): the lane's journal log, its runs and jobs, folded
@@ -30,49 +52,11 @@ import type { RowState, TimelineTables } from './tables.js';
 /** Bumped when a change to the fold rules must refold every lane: it changes every lane's generation. */
 export const FOLD_VERSION = 20;
 const READ_BATCH = 2000;
-const PREVIEW_CHARS = 120;
 const TERMINAL_RUN = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);
 
-const sha1 = (text: string) => createHash('sha1').update(text).digest('hex');
 /** `epoch` counts the times a lane's rows were dropped for being cold: it changes the generation, so a client holding the old rows is sent a snapshot. */
 export const generationOf = (journalGeneration: string | undefined, epoch = 0): string => sha1(`${journalGeneration ?? ''}\n${FOLD_VERSION}${epoch ? `\n${epoch}` : ''}`);
-
-export type ResetReason = 'rebuilt' | 'promoted' | 'fold';
-
-/** What subscribers hear about a lane. A `rows` change is contiguous in seq and fits one frame. */
-export type TimelineChange =
-  | { type: 'rows'; generation: string; from: number; to: number; upserts: TimelineRow[]; deletes: string[] }
-  | { type: 'reset'; generation: string; reason: ResetReason }
-  | { type: 'outline'; generation: string; turnCount: number; turns: TurnOutlineV3[] }
-  | { type: 'outputs'; outputs: SessionOutputsSummary };
-
-/** A row's latest change: its content, or the key of a row that left. */
-export type RowEntry = { seq: number; row: TimelineRow } | { seq: number; key: string };
-
-/**
- * Changes in seq order as `rows` frames that each fit one SSE frame and together cover `from..to`
- * without a gap: each frame runs to its last entry's seq, the last one to `to`.
- */
-export function rowFrames(generation: string, from: number, to: number, entries: readonly RowEntry[]): Array<Extract<TimelineChange, { type: 'rows' }>> {
-  const frames: Array<Extract<TimelineChange, { type: 'rows' }>> = [];
-  let frame: { upserts: TimelineRow[]; deletes: string[]; to: number; bytes: number } | undefined;
-  const close = () => {
-    if (frame) frames.push({ type: 'rows', generation, from: frames.length ? frames.at(-1)!.to + 1 : from, to: frame.to, upserts: frame.upserts, deletes: frame.deletes });
-    frame = undefined;
-  };
-  for (const entry of entries) {
-    const bytes = 'row' in entry ? Buffer.byteLength(JSON.stringify(entry.row)) : entry.key.length + 8;
-    if (frame && frame.bytes + bytes > SYNC_BUDGET.frameBytes - 1024) close();
-    frame ??= { upserts: [], deletes: [], to: entry.seq, bytes: 0 };
-    frame.to = entry.seq;
-    frame.bytes += bytes;
-    if ('row' in entry) frame.upserts.push(entry.row); else frame.deletes.push(entry.key);
-  }
-  if (frame) frame.to = to;
-  close();
-  return frames;
-}
 
 export interface FoldInputs { runs: Run[]; jobs: NativeJob[]; chatId: string | undefined }
 
@@ -87,40 +71,8 @@ export interface FoldContext {
 }
 
 interface Entity { event: WorkbenchEvent; draft: boolean }
-interface TurnMeta { started: boolean; runId?: string; status?: TurnEndStatus; endedAt?: string; error?: string; endIdentity?: number; reopened?: boolean }
-interface SubagentMeta { agentId: string; title?: string; subagentType?: string; model?: string }
 interface Emitted { item?: TimelineItem; deco: string; state: RowState }
 interface Seed { seenRunIds: Set<string>; echoedRuns: Set<string>; echoedPrompts: Set<string> }
-interface TurnTally { turn: string; startPos: number; endPos: number; at: string; rows: number; nativeTurn?: string; preview?: string; runId?: string; hasUserMessage: boolean; hasAttachments: boolean }
-
-const str = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
-const nativeTurnOf = (item: TimelineItem): string | undefined => (item.event as Partial<NativeWorkbenchEvent>).nativeTurnId ?? (item.kind === 'user' ? item.run?.native?.nativeTurnId : undefined);
-const identityOfPos = (pos: number) => Math.floor(pos / POS_STEP);
-const isTurnReopened = (row: JournalRow): boolean => row.kind === TOMBSTONE_KIND && Boolean(row.turnId) && row.nativeId === turnMetaId(row.turnId!, 'ended');
-
-function sameSources(left: ProjectedEvent, right: ProjectedEvent): boolean {
-  return left.projectionKey === right.projectionKey && left.sourceEvents.length === right.sourceEvents.length
-    && left.sourceEvents.every((event, index) => event === right.sourceEvents[index]);
-}
-
-/** What a fold reads of a run: everything but its metrics, which change all the time and no row shows. */
-const runSignature = (run: Run): string => JSON.stringify(run, (key, value) => key === 'metrics' ? undefined : value);
-
-/**
- * The runs a timeline is built with: all but a cancellation that never reached the CLI, as the web did
- * (`NativeTimelineModel.syncPending`).
- */
-export const timelineRuns = (runs: Run[]): Run[] => runs.filter(run => !(run.state === 'cancelled' && run.native && !run.native.nativeMessageId));
-
-/** A tool card's run and call id, read back from its row key (`tool:[<run>:]<id>`, both percent-encoded). */
-function toolKeyParts(key: string): { run?: string; id: string } | undefined {
-  const parts = key.split(':');
-  try {
-    if (parts.length === 2) return { id: decodeURIComponent(parts[1]!) };
-    if (parts.length === 3) return { run: decodeURIComponent(parts[1]!), id: decodeURIComponent(parts[2]!) };
-  } catch { /* not a key the fold wrote */ }
-  return undefined;
-}
 
 export class LaneFold {
   generation = '';
@@ -209,7 +161,7 @@ export class LaneFold {
     const previous = this.runs;
     this.runs = runs;
     const previousFailures = this.runFailures;
-    this.runFailures = this.boundRunFailures();
+    this.runFailures = boundRunFailures(this.runs, this.chatId);
     const failureChanges = [...new Set([...previousFailures.keys(), ...this.runFailures.keys()])]
       .filter(turnId => previousFailures.get(turnId) !== this.runFailures.get(turnId));
     if (failureChanges.length) this.reproject = true;
@@ -232,21 +184,6 @@ export class LaneFold {
 
   setChat(chatId: string | undefined): void {
     if (this.chatId !== chatId) this.setInputs({ chatId, runs: this.runs, jobs: [] });
-  }
-
-  /** Run errors are a fallback only for a confirmed failure of the same native chat and turn. */
-  private boundRunFailures(): Map<string, string> {
-    const seen = new Set<string>();
-    const failures = new Map<string, string>();
-    for (const run of this.runs) {
-      const native = run.native;
-      const turnId = native?.nativeTurnId;
-      if (!turnId || native.intent === 'steer' || !this.chatId || (native.nativeSessionId ?? native.cursorSessionId) !== this.chatId) continue;
-      if (seen.has(turnId)) failures.delete(turnId);
-      else if (run.state === 'failed' && nativeTaskOutcome(run) === 'failed' && run.error && run.error !== UNSPECIFIED_NATIVE_RUN_FAILURE) failures.set(turnId, run.error);
-      seen.add(turnId);
-    }
-    return failures;
   }
 
   /** Compare persisted derived rows with the exact Run error, including updates made while the lane was cold. */
@@ -438,7 +375,7 @@ export class LaneFold {
     // Frozen tools still depend on their child's current execution after this fold is reopened.
     for (const meta of journal.subagentEntities(this.key)) {
       const toolCallId = str((meta.payload as { toolCallId?: unknown }).toolCallId);
-      if (toolCallId) this.subagents.set(toolCallId, this.subagentMetaOf(meta.payload));
+      if (toolCallId) this.subagents.set(toolCallId, subagentMetaOf(meta.payload));
     }
     for (const entity of journal.activityEntities(this.key)) {
       const activity = activityOfEvent(entity.payload);
@@ -464,7 +401,7 @@ export class LaneFold {
       const toolCallId = TOOL_TYPES.has(event.type) ? str(event.data.toolCallId) : undefined;
       if (toolCallId && !this.subagents.has(toolCallId)) {
         const meta = journal.entity(this.key, subagentMetaId(toolCallId));
-        this.subagents.set(toolCallId, meta ? this.subagentMetaOf(meta.payload) : null);
+        this.subagents.set(toolCallId, meta ? subagentMetaOf(meta.payload) : null);
       }
     }
     const boundary = start * POS_STEP;
@@ -491,13 +428,6 @@ export class LaneFold {
     const runId = str((started?.payload as { runId?: unknown } | undefined)?.runId);
     const status = hasTurnEnded(this.ctx.journal, this.key, turnId) ? (ended!.payload as { status: TurnEndStatus }).status : undefined;
     this.turnMetas.set(turnId, { started: started?.kind === 'meta.turn_started', ...(runId ? { runId } : {}), ...(status ? { status, endedAt: ended!.at, error: str((ended!.payload as { error?: unknown }).error), endIdentity: this.ctx.journal.locate(this.key, ended!.nativeId)?.identity } : {}), ...(ended && isTurnReopened(ended) ? { reopened: true } : {}) });
-  }
-
-  private subagentMetaOf(payload: unknown): SubagentMeta | null {
-    const value = payload as Record<string, unknown> | undefined;
-    const agentId = str(value?.agentId);
-    if (!agentId) return null;
-    return { agentId, ...(str(value?.title) ? { title: str(value?.title) } : {}), ...(str(value?.subagentType) ? { subagentType: str(value?.subagentType) } : {}), ...(str(value?.model) ? { model: str(value?.model) } : {}) };
   }
 
   /** One row of the log into the window; a change to an entity before it is set aside in `frozen` when written after `since`. */
@@ -597,7 +527,7 @@ export class LaneFold {
       if (this.frozenTurnIds.has(turnId)) this.patchFrozenOutline(turnId);
     } else if (row.kind === 'meta.subagent') {
       const toolCallId = str(payload.toolCallId);
-      if (toolCallId) this.subagents.set(toolCallId, this.subagentMetaOf(payload));
+      if (toolCallId) this.subagents.set(toolCallId, subagentMetaOf(payload));
       if (toolCallId) this.decorationChanged(toolCallId);
     }
   }
@@ -752,43 +682,10 @@ export class LaneFold {
 
   // ---- folding -----------------------------------------------------------------------------
 
-  /** End metadata owns a native turn's failure; command outcomes remain available for settlement. */
-  private eventsWithTurnFailures(): WorkbenchEvent[] {
-    const legacy = new Map<string, string>();
-    const contentEnds = new Map<string, number>();
-    for (const event of this.events) {
-      const turnId = (event as Partial<NativeWorkbenchEvent>).nativeTurnId;
-      const reason = event.type === 'run_failed' ? str(event.data.error) : undefined;
-      if (turnId && reason) legacy.set(turnId, reason);
-      if (turnId && !event.type.startsWith('run_')) contentEnds.set(turnId, Math.max(contentEnds.get(turnId) ?? 0, event.sequence));
-    }
-    const events = this.events.filter(event => {
-      if (event.type !== 'run_failed' && event.type !== 'run_cancelled' && event.type !== 'run_interrupted') return true;
-      const meta = this.turnMetas.get((event as Partial<NativeWorkbenchEvent>).nativeTurnId ?? '');
-      if (meta?.reopened) return false;
-      // A reopened/corrected result also retires a former cancellation, without changing the
-      // command outcome retained by the journal for settlement.
-      return !meta?.status || (event.type !== 'run_failed' && meta.status === 'interrupted');
-    });
-    for (const [turnId, meta] of this.turnMetas) {
-      if (meta.status !== 'failed' || meta.endIdentity === undefined || meta.endIdentity < this.windowStart) continue;
-      const error = meta.error ?? legacy.get(turnId) ?? this.runFailures.get(turnId);
-      events.push({
-        // Reopening retains the first end identity. Put the failure after any newer content of
-        // its own turn, beyond that event's run-row slots and before the next journal entity.
-        sessionId: this.sessionId, sequence: Math.max(meta.endIdentity, (contentEnds.get(turnId) ?? 0) + 0.5), type: 'run_failed',
-        nativeId: `${turnMetaId(turnId, 'ended')}:failure`, nativeTurnId: turnId,
-        createdAt: meta.endedAt!, data: error ? { error } : {},
-        ...(meta.runId ? { runId: meta.runId } : {}),
-      } as NativeWorkbenchEvent);
-    }
-    // Preserve the fast append path when no end metadata contributes to this view.
-    if (events.length === this.events.length && events.every((event, index) => event === this.events[index])) return this.events;
-    return events.sort((left, right) => left.sequence - right.sequence);
-  }
-
   private project(): void {
-    const events = this.reproject || this.fresh.length ? this.eventsWithTurnFailures() : this.events;
+    const events = this.reproject || this.fresh.length
+      ? eventsWithTurnFailures(this.sessionId, this.windowStart, this.events, this.turnMetas, this.runFailures)
+      : this.events;
     if (this.reproject || events !== this.events) {
       const old = new Map(this.projected.map(event => [event.projectionKey, event]));
       this.projected = projectEvents(events).map(event => { const previous = old.get(event.projectionKey); return previous && sameSources(previous, event) ? previous : event; });
@@ -855,7 +752,7 @@ export class LaneFold {
       if (seen.has(item.key)) return;
       seen.add(item.key);
       const place = this.places[index]!;
-      this.accumulateTurn(turns, item, place);
+      accumulateTurn(turns, item, place);
       const { deco, subagent, activity } = this.decoration(item);
       const previous = this.emitted.get(item.key);
       if (previous && previous.item === item && previous.deco === deco && previous.state.pos === place.pos && previous.state.turn === place.turn) return;
@@ -867,7 +764,7 @@ export class LaneFold {
       changed.push({ row, digest, ...(previous ? { previous } : {}), item, deco });
     });
     const gone = [...this.emitted.keys()].filter(key => !seen.has(key));
-    const outlines = this.outlinesOf(turns);
+    const outlines = buildTurnOutlines(turns, this.turnMetas, id => this.runsById(id));
     const outlineChanges = [...outlines.values()].filter(outline => JSON.stringify(outline) !== JSON.stringify(this.outlines.get(outline.turn)));
     const outlineGone = [...this.outlines.keys()].filter(turn => !outlines.has(turn));
     const stored = this.ctx.tables.head(this.sessionId, this.lane);
@@ -903,45 +800,6 @@ export class LaneFold {
       this.putHead();
     });
     if (released.length) this.ctx.release(this.sessionId, released);
-  }
-
-  private accumulateTurn(turns: Map<string, TurnTally>, item: TimelineItem, place: RowPlace): void {
-    const nativeTurn = nativeTurnOf(item);
-    const runId = place.turn.startsWith('run:') ? place.turn.slice('run:'.length) : item.kind === 'user' ? item.run?.id : undefined;
-    const preview = item.kind === 'user' ? item.text.replace(/\s+/g, ' ').trim().slice(0, PREVIEW_CHARS) : undefined;
-    const tally = turns.get(place.turn);
-    if (!tally) {
-      turns.set(place.turn, { turn: place.turn, startPos: place.pos, endPos: place.pos, at: item.event.createdAt, rows: 1, hasUserMessage: item.kind === 'user', hasAttachments: item.kind === 'user' && item.attachments.length > 0, ...(nativeTurn ? { nativeTurn } : {}), ...(preview ? { preview } : {}), ...(runId ? { runId } : {}) });
-      return;
-    }
-    tally.rows += 1;
-    tally.startPos = Math.min(tally.startPos, place.pos);
-    tally.endPos = Math.max(tally.endPos, place.pos);
-    tally.nativeTurn ??= nativeTurn;
-    tally.preview ??= preview || undefined;
-    tally.runId ??= runId;
-    tally.hasUserMessage ||= item.kind === 'user';
-    tally.hasAttachments ||= item.kind === 'user' && item.attachments.length > 0;
-  }
-
-  /** Each turn's status: its end mark, else its run, else whether it has started without ending. */
-  private outlinesOf(turns: Map<string, TurnTally>): Map<string, TurnOutlineV3> {
-    const outlines = new Map<string, TurnOutlineV3>();
-    for (const [turn, tally] of turns) {
-      const turnId = tally.nativeTurn ?? tally.runId ?? turn;
-      const meta = this.turnMetas.get(turnId);
-      const run = tally.runId ? this.runsById(tally.runId) : undefined;
-      const status: TurnOutlineV3['status'] = meta?.status ? meta.status
-        : meta?.reopened ? 'running'
-          : run ? (run.state === 'queued' || run.state === 'running' ? 'running'
-            : run.native?.stage === 'turn_outcome_unknown' ? 'outcome_unknown' : run.state)
-            : meta?.started ? 'running' : 'completed';
-      outlines.set(turn, {
-        turn, turnId, startPos: tally.startPos, ...(status !== 'running' ? { endPos: tally.endPos } : {}), status, at: tally.at,
-        ...(meta?.endedAt ? { endedAt: meta.endedAt } : {}), ...(tally.preview ? { preview: tally.preview } : {}), hasUserMessage: tally.hasUserMessage, hasAttachments: tally.hasAttachments, rows: tally.rows, ...(tally.runId ? { runId: tally.runId } : {}),
-      });
-    }
-    return outlines;
   }
 
   /**

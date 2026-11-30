@@ -563,7 +563,7 @@ msgstr "保留"
 
 #: src/app/session/Activities.tsx
 #: src/app/session/Attempts.tsx
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "停止"
 msgstr "停止"
 
@@ -584,7 +584,7 @@ msgstr "停止全部"
 msgid "停止全部后台任务？"
 msgstr "停止全部后台任务？"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "停止后台任务"
 msgstr "停止后台任务"
 
@@ -725,7 +725,7 @@ msgstr "删除"
 msgid "删除…"
 msgstr "删除…"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "加入队列"
 msgstr "加入队列"
 
@@ -792,7 +792,7 @@ msgstr "参数、上下文与 Wire"
 msgid "双击恢复默认宽度"
 msgstr "双击恢复默认宽度"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "发送"
 msgstr "发送"
 
@@ -1141,16 +1141,16 @@ msgstr "子 Agent 正在启动…"
 msgid "完成"
 msgstr "完成"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "定时发送"
 msgstr "定时发送"
 
 #. placeholder {0}: formatWhen(scheduledAt.toISOString())
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "定时发送 ({0})"
 msgstr "定时发送 ({0})"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/useComposerSubmit.ts
 msgid "定时发送时间已过，请重新选择"
 msgstr "定时发送时间已过，请重新选择"
 
@@ -1425,7 +1425,7 @@ msgstr "引用"
 msgid "引用于 {0}"
 msgstr "引用于 {0}"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "引用会话"
 msgstr "引用会话"
 
@@ -1445,11 +1445,11 @@ msgstr "归档"
 msgid "归档并删除 Worktree"
 msgstr "归档并删除 Worktree"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/useComposerSubmit.ts
 msgid "当前 Agent 无法读取会话引用"
 msgstr "当前 Agent 无法读取会话引用"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/useComposerSubmit.ts
 msgid "当前 Agent 无法调用其他 Agent"
 msgstr "当前 Agent 无法调用其他 Agent"
 
@@ -1537,7 +1537,7 @@ msgstr "打开原会话"
 msgid "打开终端"
 msgstr "打开终端"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 #: src/app/session/ComposerPickers.tsx
 #: src/app/session/ToolsPicker.tsx
 msgid "技能与工具"
@@ -1568,7 +1568,7 @@ msgstr "换模型对比"
 msgid "排队中"
 msgstr "排队中"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "排队发送"
 msgstr "排队发送"
 
@@ -2147,7 +2147,7 @@ msgstr "模式"
 msgid "模式：{0}"
 msgstr "模式：{0}"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "正在停止"
 msgstr "正在停止"
 
@@ -2236,11 +2236,11 @@ msgstr "消息导航"
 msgid "添加"
 msgstr "添加"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "添加为附件"
 msgstr "添加为附件"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "添加图片或文件"
 msgstr "添加图片或文件"
 
@@ -2248,7 +2248,7 @@ msgstr "添加图片或文件"
 msgid "添加备注…"
 msgstr "添加备注…"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "添加附件"
 msgstr "添加附件"
 
@@ -2545,7 +2545,7 @@ msgstr "蓝色"
 msgid "补充"
 msgstr "补充"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 #: src/app/session/ComposerDock.tsx
 msgid "补充到当前任务"
 msgstr "补充到当前任务"
@@ -2587,6 +2587,7 @@ msgid "语音识别插件未开启"
 msgstr "语音识别插件未开启"
 
 #: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 #: src/app/session/DictationBar.tsx
 msgid "语音输入"
 msgstr "语音输入"
@@ -2980,7 +2981,7 @@ msgstr "钉住材料 ({0}/{1})"
 msgid "钉住第 {0} 轮"
 msgstr "钉住第 {0} 轮"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "键盘"
 msgstr "键盘"
 

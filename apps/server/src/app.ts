@@ -21,9 +21,9 @@ import { configureExecWorker, execWorkerStats, trimExecWorker } from './exec.js'
 import { ServerCacheRegistry } from './memory/cache-registry.js';
 import { serverProfileBudget, type ServerProfile } from './memory/profile.js';
 import { startIntegrityCheck } from './storage/integrity.js';
-import { Auth, type AuthContext, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } from './auth.js';
+import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } from './auth.js';
 import { AppError } from './errors.js';
-import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createNativeInputReader, createPluginAgentHostFactory } from './app-wiring.js';
+import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, startAppMaintenance } from './app-wiring.js';
 import { clearAuxiliaryAuthCache, completeForPlugin, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
 import { AuxiliaryStats } from './stats/auxiliary.js';
 import { PlanFileWriter } from './native/plan-files.js';
@@ -140,7 +140,7 @@ import { SyncService } from './sync/service.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerTraceRoutes } from './routes/trace.js';
 import type { RouteDeps } from './routes/deps.js';
-import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, DEFAULT_AGENT_MEMBER_ID, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SERVER_BUDGET, SETTING_DEFAULTS, STORAGE_BUDGET, assistantChoice, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
+import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, DEFAULT_AGENT_MEMBER_ID, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SETTING_DEFAULTS, assistantChoice, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor } from '../../../packages/contracts/src/index.js';
 import { TaskWorkspaceService } from './task-workspaces/index.js';
 import { RiffetMcpCredentials } from './riffet-mcp/credentials.js';
 import { NoticeLog } from './riffet-mcp/notices.js';
@@ -154,24 +154,19 @@ import { registerPushRoutes } from './push/routes.js';
 import { readServerId } from './server-id.js';
 import { LinkService } from './links/service.js';
 import { linkPolicy } from './links/policy.js';
-import { RoutePatterns, routeAccess, type Capability } from './access/capabilities.js';
-import { grantsFor } from './access/grants.js';
-import { secureTransport, trustedNetworks } from './access/transport.js';
+import { RoutePatterns } from './access/capabilities.js';
 import { SecurityAudit } from './access/audit.js';
 import { acceptTlsOnSamePort, loadServerTlsIdentity } from './access/tls.js';
-import { peerPath } from './links/forward.js';
 import { linkOfRequest, linkWebOfRequest } from './links/socket.js';
-import { LINK_TUNNEL_ROUTE, SERVER_FORWARD_ROUTE, registerLinkRoutes } from './routes/links.js';
+import { LINK_TUNNEL_ROUTE, registerLinkRoutes } from './routes/links.js';
 import { ChannelService, channelProvider } from './channels/service.js';
 import type { ChannelProvider } from './channels/types.js';
 import type { StartupPhase } from './server-log.js';
 import { registerChannelRoutes } from './channels/routes.js';
 import { RIFFET_MCP_HTTP_ROUTE, RIFFET_MCP_ROUTE, registerRiffetMcpRoutes } from './routes/riffet-mcp.js';
-import { CouncilService } from './council/service.js';
 import { AgentCallService } from './agent-calls/service.js';
 import { SessionMessageService } from './session-messages/service.js';
 import { registerAgentCallRoutes } from './routes/agent-calls.js';
-import { AgentSeats, councilProject } from './council/seats.js';
 import { registerCouncilRoutes } from './routes/council.js';
 
 export interface AppOptions { stateDir?:string; cliPath?:string; host?:string; token?:string; auth?:boolean; allowedHosts?:string[]; webRoot?:string; logger?:boolean; instanceId?:string;
@@ -448,51 +443,7 @@ export async function createApp(options: AppOptions = {}) {
   const loopbackBinding=['127.0.0.1','localhost','::1'].includes((options.host??'127.0.0.1').replace(/^\[|\]$/g,'').toLowerCase());
   const allowOutsideRead=(headers?:import('node:http').IncomingHttpHeaders)=>settings.getSettings().allowOutsideRead??(loopbackBinding&&!proxiedRequest(headers));
   const effectiveSettings=async(headers?:import('node:http').IncomingHttpHeaders)=>({...await effectiveSettingsForClient(headers,settings.getSettings(),nativeBackends),allowOutsideRead:allowOutsideRead(headers)});
-  const trusted=trustedNetworks(options.trustedNetworks);
-  /** What the caller may do over the connection it came on (docs/TRANSPORT-SECURITY.md §4, §6). */
-  const accessOf=(request:FastifyRequest)=>{
-    const context=auth.authenticate(request);
-    // A linked server's tunnel is TLS with pinned certificates (docs/SERVER-LINKS.md §6).
-    const secure=context.kind==='link'||secureTransport(request,trusted);
-    return {secure,granted:grantsFor(context,secure,{allowInsecureChat:settings.getSettings().allowInsecureChat})};
-  };
-  /** Who a request is, for the security record: the signed-in kind and name, and the address it came from. */
-  const securityActor=(request:FastifyRequest):SecurityActor=>{
-    let context:AuthContext|undefined;
-    try{context=auth.authenticate(request);}catch{/* not signed in */}
-    const loopback=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(request.ip);
-    const relayed=loopback?String(request.headers['x-forwarded-for']??'').split(',').at(-1)?.trim():undefined;
-    // A browser a linked server relayed from its own machine has no address here; the link names where it is.
-    const relayedWeb=linkWebOfRequest(request.raw);
-    const address=relayed||request.ip||(relayedWeb?`link:${relayedWeb}`:undefined);
-    const id=context?.linkServerId??context?.deviceId;
-    const name=context?.linkServerId?linksRef?.list().find(link=>link.serverId===context.linkServerId)?.name:context?.deviceId?auth.device(context.deviceId)?.name:undefined;
-    return {...(context?{kind:context.kind}:{}),...(id?{id}:{}),...(name?{name}:{}),...(address?{address}:{}),secure:context?.kind==='link'||secureTransport(request,trusted)};
-  };
-  /** [once] keys an event that repeats (a reconnecting terminal): it is recorded once per `SECURITY_AUDIT_BUDGET.repeatWindowMs`. */
-  const recordSecurity=(request:FastifyRequest,kind:SecurityEventKind,{once,...fields}:{subject?:string;subjectId?:string;detail?:string;once?:string}={})=>{
-    const actor=securityActor(request);
-    if(once)securityAudit.recordOnce(`${kind}|${actor.id??actor.address??''}|${once}`,kind,actor,fields);
-    else securityAudit.record(kind,actor,fields);
-  };
-  /** A forwarded request needs what its target route needs on the linked server, which runs the same table. */
-  const requiredAccess=(request:FastifyRequest,route:string|undefined):Capability|'public'=>{
-    if(request.method==='OPTIONS')return 'read';
-    if(route!==SERVER_FORWARD_ROUTE)return routeAccess(request.method,route);
-    const serverId=(request.params as {serverId?:string}|undefined)?.serverId;
-    const path=serverId?peerPath(request.raw.url??'',serverId):undefined;
-    return routeAccess(request.method,path?routePatterns.match(request.method,path):undefined);
-  };
-  const requireAccess=(request:FastifyRequest,route:string|undefined)=>{
-    const required=requiredAccess(request,route);
-    if(required==='public')return;
-    const {secure,granted}=accessOf(request);
-    if(granted.has(required))return;
-    const actor=securityActor(request);
-    securityAudit.recordOnce(`${actor.address}|${actor.id??''}|${request.method} ${route}`,'access-denied',actor,{subject:`${request.method} ${route??request.url}`,detail:required});
-    if(!secure)throw new AppError('INSECURE_CONNECTION_READ_ONLY','This connection is not encrypted; on it this browser can only read',403,undefined,{capability:required});
-    throw new AppError('CAPABILITY_REQUIRED','This device is not allowed to do this',403,undefined,{capability:required});
-  };
+  const {accessOf,recordSecurity,requireAccess}=createRequestAccessHelpers({auth,settings,securityAudit,routePatterns,links:()=>linksRef,...(options.trustedNetworks?{trustedNetworks:options.trustedNetworks}:{})});
   const cacheRegistry=new ServerCacheRegistry();
   const monitor=new ServiceMonitor({store,terminal,streams,profile,agentProcesses:()=>reclaimerRef?.report(),caches:()=>cacheRegistry.report()});
   monitor.observe(app);
@@ -615,43 +566,7 @@ export async function createApp(options: AppOptions = {}) {
   ));
   // Seats are Agent conversations; deleting one goes through the same path as a reader's delete, set up below.
   let deletionRef:SessionDeletion|undefined;
-  const council=new CouncilService({
-    db:store.db,
-    seats:new AgentSeats({
-      store,orchestration,timeline,
-      // A quick chat runs only in its own project; every other seat in the empty council one.
-      project:backendId=>backendId==='chat'?quickChatProject(store,stateDir):councilProject(store,stateDir),
-      // A seat speaks with nobody to answer it: what would need asking is refused, and it starts in the backend's
-      // plain mode, never the owner's saved one (a plan mode stops for approval, a quick-chat preset rewrites the brief).
-      launch:async(backendId,profileId)=>{
-        const capabilities=await nativeBackends.catalog.capabilitiesFor(backendId,profileId).catch(()=>undefined);
-        if(!capabilities)return {};
-        const approval=capabilities.supportsPermissionSelection&&capabilities.permissions.some(item=>item.id==='dontAsk')?'dontAsk':undefined;
-        const mode=capabilities.supportsModeSelection?capabilities.modes.find(item=>item.id==='agent')?.id??capabilities.modes[0]?.id:undefined;
-        return {...(approval?{approval}:{}),...(mode?{mode}:{})};
-      },
-      cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
-      delete:async sessionId=>{
-        if(!deletionRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);
-        return await deletionRef.delete(sessionId,[sessionId]);
-      },
-    }),
-    profileName:(backendId,profileId)=>{
-      try{return nativeBackends.catalog.validateProfile(backendId,profileId).name;}catch{return undefined;}
-    },
-    log:(message,fields)=>app.log.warn(fields,message),
-    exports:{
-      createWorkItem:input=>{
-        const item=workItems.create({title:input.title,description:input.body,...(input.projectId?{projectId:input.projectId}:{})});
-        return item.id;
-      },
-      openSession:async input=>{
-        const fallbackProject=input.projectId??store.listProjects().find(p=>!p.archivedAt&&!p.system)?.id??assistantProject(store,stateDir).id;
-        const created=await orchestration.open({projectId:fallbackProject,...(input.backendId?{backendId:input.backendId}:{}),...(input.model?{model:input.model}:{}),title:input.title},input.prompt,()=>{});
-        return created.id;
-      },
-    },
-  });
+  const council=createCouncilService({store,stateDir,orchestration,timeline,nativeBackends,dispatch,workItems,deletion:()=>deletionRef,log:app.log});
   const deps:RouteDeps={profile,team:()=>team,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
     if((!request.headers['x-riffet-workbench'] && !request.headers.authorization) || session.origin?.kind==='assistant') return;
     const project=store.getProject(session.projectId);
@@ -962,42 +877,10 @@ export async function createApp(options: AppOptions = {}) {
     managedSoftLimitBytes:profileBudget.managedSoftLimitBytes,
     pressure:()=>reclaimer.report()?.pressure??'normal',
   });
-  const pruneOldExitedTerminals=()=>{
-    const terminalCutoff=new Date(Date.now()-SERVER_BUDGET.exitedTerminalRetentionDays*86_400_000).toISOString();
-    try{store.pruneExitedTerminals(terminalCutoff);}catch(error){app.log.warn({err:error},'terminal pruning failed');}
-  };
-  // Low-priority housekeeping, once the server is up: old attachments nothing recent refers to,
-  // and exited terminal records nothing points at. Failures wait for the next start.
-  const maintenance=setTimeout(()=>{
-    pruneOldExitedTerminals();
-    const cutoff=new Date(Date.now()-RETENTION_MS).toISOString();
-    let keep:Set<string>;
-    try{keep=store.referencedAttachmentIds(cutoff);}catch(error){app.log.warn({err:error},'attachment pruning failed');return;}
-    void workspace.pruneAttachments({olderThan:Date.now()-RETENTION_MS,keep}).catch(error=>app.log.warn({err:error},'attachment pruning failed'));
-  },MAINTENANCE_DELAY_MS);
-  maintenance.unref();
-  // The log's own housekeeping (superseded revisions, unreferenced blobs, cold archived trimming & incremental vacuum): once after start-up, then now and then.
-  const sweepJournal=()=>{
-    pruneOldExitedTerminals();
-    void deletion.resumeCleanup();
-    void contextReferences.sweep().catch(error=>app.log.warn({err:error},'context file pruning failed'));
-    try{
-      if(STORAGE_BUDGET.archivedTrimDays>0){
-        const archivedBefore=new Date(Date.now()-STORAGE_BUDGET.archivedTrimDays*86_400_000).toISOString();
-        const archivedIds=store.archivedSessionsBefore(archivedBefore);
-        if(archivedIds.length)store.journal.trimArchivedToolBlobs(archivedIds);
-      }
-      const assistantCold=store.assistantMainForTrimming();
-      if(assistantCold)store.journal.trimArchivedToolBlobs([assistantCold.sessionId],{beforeAt:assistantCold.beforeAt});
-      store.journal.maintainAll();
-      store.reclaimSpace();
-    }catch(error){app.log.warn({err:error},'journal maintenance failed');}
-  };
-  const journalSweep=setTimeout(sweepJournal,MAINTENANCE_DELAY_MS*2);journalSweep.unref();
-  const journalSweepEvery=setInterval(sweepJournal,JOURNAL_SWEEP_MS);journalSweepEvery.unref();
+  const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>dispatch.close()],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>plugins.close()],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>{clearTimeout(maintenance);clearTimeout(journalSweep);clearInterval(journalSweepEvery);}],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>dispatch.close()],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>plugins.close()],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }
@@ -1005,13 +888,3 @@ export async function createApp(options: AppOptions = {}) {
   return {app,profile,cacheRegistry,links,registeredRoutes,workItems,pluginApprovals,team,assistant:assistantRef,assistantRuns:runs,assistantDelegations:delegations,channels,contextReferences,store,auth,riffetMcp,devices,push,notices,terminal,nativeBackends,plugins,tasks,dispatch,orchestration,workspace,git,settings,taskWorkspaces,themes,stateDir,timeline,ingest,quickChats};
 }
 const gzipAsync=promisify(gzip);
-/** How often the journal drops superseded draft chunks and unreferenced blobs. */
-const JOURNAL_SWEEP_MS = 6 * 60 * 60_000;
-/** Attachments and exited terminals older than this, and unreferenced, are removed. */
-const RETENTION_MS = 30 * 24 * 60 * 60_000;
-const MAINTENANCE_DELAY_MS = 60_000;
-/** The client of the other server that sent a linked request, as that server reported it (`links/forward.ts`). */
-function linkOrigin(headers:import('node:http').IncomingHttpHeaders):{origin?:string}{
-  const value=headers['x-riffet-link-origin'];
-  return typeof value==='string'&&value?{origin:value.slice(0,120)}:{};
-}

@@ -1,4 +1,28 @@
-import { MODEL_CHAT_BUDGET, type ModelChatResponseFormat, type NativeBackendId } from '../../../../packages/contracts/src/index.js';
+import type { ModelChatResponseFormat, NativeBackendId } from '../../../../packages/contracts/src/index.js';
+import {
+  cutOff,
+  errorOf,
+  extractCompletionUsage,
+  readAnthropic,
+  readChat,
+  readResponses,
+  record,
+  serverSentEvents,
+  textOf,
+  wholeAnswer,
+  type Delta,
+} from './gateway-sse.js';
+import {
+  acceptsPart,
+  prepareWireSnapshot,
+  redactSensitiveText,
+  wireMessage,
+  type ChatMessage,
+  type ChatPart,
+  type WirePreparedSnapshot,
+} from './gateway-wire.js';
+
+export { acceptsPart, redactSensitiveText, type ChatMessage, type ChatPart, type WirePreparedSnapshot };
 
 /**
  * Backends whose profile gateway the workbench can call itself, and the wire format each one
@@ -52,25 +76,6 @@ export async function modelRequest(url: URL, init: RequestInit, fetchImpl: typeo
     if (redirects >= 5) throw new Error('Model endpoint exceeded the redirect limit');
     target = destination;
   }
-}
-
-function textOf(protocol: GatewayProtocol, body: unknown): string | undefined {
-  const value = body as Record<string, unknown> | undefined;
-  if (protocol === 'anthropic') {
-    const blocks = Array.isArray(value?.content) ? value.content as Array<Record<string, unknown>> : [];
-    return blocks.filter(block => block.type === 'text' && typeof block.text === 'string').map(block => block.text as string).join('');
-  }
-  if (protocol === 'chat') {
-    const message = (Array.isArray(value?.choices) ? value.choices[0] as Record<string, unknown> : undefined)?.message as Record<string, unknown> | undefined;
-    const content = message?.content;
-    if (typeof content === 'string') return content;
-    if (Array.isArray(content)) return content.map(part => typeof part?.text === 'string' ? part.text : '').join('');
-    return undefined;
-  }
-  if (typeof value?.output_text === 'string') return value.output_text;
-  const output = Array.isArray(value?.output) ? value.output as Array<Record<string, unknown>> : [];
-  return output.flatMap(item => Array.isArray(item.content) ? item.content as Array<Record<string, unknown>> : [])
-    .filter(part => part.type === 'output_text' && typeof part.text === 'string').map(part => part.text as string).join('');
 }
 
 /** Where one auxiliary model is served, resolved from a backend profile. */
@@ -195,55 +200,6 @@ function buildFastRequest(
     };
   }
   return { url, headers, body };
-}
-
-function extractCompletionUsage(protocol: GatewayProtocol, body: unknown): {
-  inputTokens?: number; outputTokens?: number; reasoningTokens?: number; reasoningChars: number;
-} {
-  const value = record(body);
-  const usage = record(value?.usage);
-  if (protocol === 'anthropic') {
-    const blocks = Array.isArray(value?.content) ? value.content as Array<Record<string, unknown>> : [];
-    const reasoningChars = blocks
-      .filter(block => block.type === 'thinking' && typeof block.thinking === 'string')
-      .reduce((sum, block) => sum + String(block.thinking).length, 0);
-    return {
-      ...(count(usage?.input_tokens) !== undefined ? { inputTokens: count(usage?.input_tokens)! } : {}),
-      ...(count(usage?.output_tokens) !== undefined ? { outputTokens: count(usage?.output_tokens)! } : {}),
-      reasoningChars,
-    };
-  }
-  if (protocol === 'chat') {
-    const message = record((Array.isArray(value?.choices) ? value.choices[0] : undefined))?.message;
-    const msg = record(message);
-    const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : typeof msg?.reasoning === 'string' ? msg.reasoning : '';
-    const details = record(usage?.completion_tokens_details);
-    const reasoningTokens = count(details?.reasoning_tokens);
-    return {
-      ...(count(usage?.prompt_tokens) !== undefined ? { inputTokens: count(usage?.prompt_tokens)! } : {}),
-      ...(count(usage?.completion_tokens) !== undefined ? { outputTokens: count(usage?.completion_tokens)! } : {}),
-      ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-      reasoningChars: reasoning.length,
-    };
-  }
-  const output = Array.isArray(value?.output) ? value.output as Array<Record<string, unknown>> : [];
-  let reasoningChars = 0;
-  for (const item of output) {
-    if (item?.type !== 'reasoning') continue;
-    const summary = Array.isArray(item.summary) ? item.summary : [];
-    for (const part of summary) {
-      const text = record(part)?.text;
-      if (typeof text === 'string') reasoningChars += text.length;
-    }
-  }
-  const details = record(usage?.output_tokens_details);
-  const reasoningTokens = count(details?.reasoning_tokens);
-  return {
-    ...(count(usage?.input_tokens) !== undefined ? { inputTokens: count(usage?.input_tokens)! } : {}),
-    ...(count(usage?.output_tokens) !== undefined ? { outputTokens: count(usage?.output_tokens)! } : {}),
-    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-    reasoningChars,
-  };
 }
 
 function decodeSpeed(outputTokens: number | undefined, text: string, firstTextAt: number | undefined, endedAt: number): number | null {
@@ -498,44 +454,6 @@ export async function streamComplete(request: StreamCompletionRequest): Promise<
   }
 }
 
-/** One piece of a user's turn beyond its text: a picture, or a document the gateway reads itself. */
-export type ChatPart =
-  | { type: 'text'; text: string }
-  | { type: 'image'; mimeType: string; data: string }
-  | { type: 'pdf'; name: string; data: string };
-export interface ChatMessage { role: 'user' | 'assistant'; content: string; parts?: ChatPart[] }
-
-/** Which non-text parts a protocol accepts: every gateway takes images, only Anthropic and Responses take a PDF. */
-export function acceptsPart(protocol: GatewayProtocol, type: ChatPart['type']): boolean {
-  return type !== 'pdf' || protocol !== 'chat';
-}
-
-/** A message in the protocol's own shape; one without parts stays a plain string. */
-function wireMessage(protocol: GatewayProtocol, message: ChatMessage): Record<string, unknown> {
-  if (!message.parts?.length) return { role: message.role, content: message.content };
-  const parts = [...message.parts, ...(message.content ? [{ type: 'text', text: message.content } as const] : [])];
-  if (protocol === 'anthropic') {
-    return { role: message.role, content: parts.map(part => part.type === 'text' ? { type: 'text', text: part.text }
-      : part.type === 'image' ? { type: 'image', source: { type: 'base64', media_type: part.mimeType, data: part.data } }
-      : { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: part.data }, title: part.name }) };
-  }
-  if (protocol === 'chat') {
-    return { role: message.role, content: parts.flatMap((part): Array<Record<string, unknown>> => part.type === 'text' ? [{ type: 'text', text: part.text }]
-      : part.type === 'image' ? [{ type: 'image_url', image_url: { url: `data:${part.mimeType};base64,${part.data}` } }] : []) };
-  }
-  return { role: message.role, content: parts.map(part => part.type === 'text' ? { type: 'input_text', text: part.text }
-    : part.type === 'image' ? { type: 'input_image', image_url: `data:${part.mimeType};base64,${part.data}` }
-    : { type: 'input_file', filename: part.name, file_data: `data:application/pdf;base64,${part.data}` }) };
-}
-
-export interface WirePreparedSnapshot {
-  protocol: GatewayProtocol;
-  endpoint: string;
-  headers: Record<string, string>;
-  body: Record<string, unknown>;
-  truncated?: boolean;
-}
-
 export interface ChatStreamRequest extends GatewayEndpoint {
   system?: string;
   /** Oldest first, alternating, ending with the user's turn. */
@@ -594,126 +512,6 @@ export interface ChatStreamResult {
   outputTokens?: number;
   reasoningTokens?: number;
   stopReason?: string;
-}
-
-const SENSITIVE_HEADER_RE = /auth|key|token|cookie|secret|pass|cred|sig|bearer|jwt|session/i;
-const BINARY_VALUE_KEYS = new Set(['data', 'file_data', 'image_url']);
-const BINARY_STRING_LIMIT = 1_024;
-/** Allowance reserved inside Wire snapshots for envelope metadata (`assistantId`, `at`, `metrics`) added at persistence. */
-const WIRE_ENVELOPE_RESERVE_BYTES = 1_024;
-
-/** Strips credentials, tokens, keys, and URL secrets from header values or persisted error text. */
-export function redactSensitiveText(text: string): string {
-  return text
-    .replace(/(https?:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, '$1[REDACTED]@')
-    .replace(/([?&](?:api[-_]?key|access[-_]?token|auth[-_]?token|token|key|secret|password|passwd|sig|signature|jwt)=)[^&\s#'"]+/gi, '$1[REDACTED]')
-    .replace(/\b(Bearer)\s+[^\s,;'"`]+/gi, '$1 [REDACTED]')
-    .replace(/\b(Basic)\s+[A-Za-z0-9+/=]{8,}/gi, '$1 [REDACTED]')
-    .replace(/\bsk-[A-Za-z0-9_-]{4,}/gi, '[REDACTED]')
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g, '[REDACTED]');
-}
-
-function redactWireHeaders(headers: Record<string, string>): Record<string, string> {
-  const redacted: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    redacted[key] = SENSITIVE_HEADER_RE.test(key) ? '[REDACTED]' : redactSensitiveText(value);
-  }
-  return redacted;
-}
-
-function sanitizeWireValue(value: unknown, key?: string, stringCap?: number): { value: unknown; truncated: boolean } {
-  if (typeof value === 'string') {
-    if (value.length > BINARY_STRING_LIMIT && ((key && BINARY_VALUE_KEYS.has(key)) || (key === 'url' && value.startsWith('data:')))) {
-      return { value: '[binary data omitted]', truncated: false };
-    }
-    if (stringCap !== undefined && value.length > stringCap) {
-      return { value: `${value.slice(0, stringCap)}… [truncated]`, truncated: true };
-    }
-    return { value, truncated: false };
-  }
-  if (Array.isArray(value)) {
-    let truncated = false;
-    const out = value.map(item => {
-      const next = sanitizeWireValue(item, undefined, stringCap);
-      if (next.truncated) truncated = true;
-      return next.value;
-    });
-    return { value: out, truncated };
-  }
-  if (value && typeof value === 'object') {
-    let truncated = false;
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      const next = sanitizeWireValue(v, k, stringCap);
-      if (next.truncated) truncated = true;
-      out[k] = next.value;
-    }
-    return { value: out, truncated };
-  }
-  return { value, truncated: false };
-}
-
-function prepareWireSnapshot(protocol: GatewayProtocol, url: URL, headers: Record<string, string>, body: Record<string, unknown>): WirePreparedSnapshot {
-  const cleanEndpoint = `${url.origin}${url.pathname}`;
-  const redactedHeaders = redactWireHeaders(headers);
-  const maxBytes = Math.max(512, MODEL_CHAT_BUDGET.maxWireBytes - WIRE_ENVELOPE_RESERVE_BYTES);
-  const build = (nextBody: Record<string, unknown>, isTruncated: boolean): WirePreparedSnapshot => ({
-    protocol,
-    endpoint: cleanEndpoint,
-    headers: redactedHeaders,
-    body: nextBody,
-    ...(isTruncated ? { truncated: true } : {}),
-  });
-  const byteSize = (wire: WirePreparedSnapshot) => Buffer.byteLength(JSON.stringify(wire), 'utf8');
-
-  const initial = sanitizeWireValue(body);
-  let sanitized = initial.value as Record<string, unknown>;
-  let truncated = false;
-  for (const cap of [8_192, 2_048, 512, 128, 32]) {
-    if (byteSize(build(sanitized, truncated)) <= maxBytes) break;
-    const shrunk = sanitizeWireValue(sanitized, undefined, cap);
-    sanitized = shrunk.value as Record<string, unknown>;
-    truncated = true;
-  }
-  if (byteSize(build(sanitized, true)) > maxBytes) {
-    truncated = true;
-    const serialized = JSON.stringify(sanitized);
-    const baseBody: Record<string, unknown> = {
-      ...(typeof body.model === 'string' ? { model: body.model } : {}),
-      truncated: true,
-    };
-    let lo = 0;
-    let hi = serialized.length;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >>> 1;
-      if (byteSize(build({ ...baseBody, preview: serialized.slice(0, mid) }, true)) <= maxBytes) lo = mid;
-      else hi = mid - 1;
-    }
-    if (lo > 0 && lo < serialized.length) {
-      const code = serialized.charCodeAt(lo - 1);
-      if (code >= 0xd800 && code <= 0xdbff) lo -= 1;
-    }
-    sanitized = { ...baseBody, preview: serialized.slice(0, lo) };
-    if (byteSize(build(sanitized, true)) > maxBytes) {
-      return {
-        protocol,
-        endpoint: cleanEndpoint.slice(0, 1_024),
-        headers: {},
-        body: { truncated: true },
-        truncated: true,
-      };
-    }
-  }
-  return build(sanitized, truncated);
-}
-
-function setStopReason(result: ChatStreamResult, reason: string): void {
-  Object.defineProperty(result, 'stopReason', {
-    value: reason,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
 }
 
 /**
@@ -859,7 +657,7 @@ export async function streamChat(request: ChatStreamRequest): Promise<ChatStream
         // Nothing arrives until the whole answer, searches included, is written; the idle limit is
         // for a silent stream, so only the reader's stop ends this wait.
         clearTimeout(timer);
-        return await wholeAnswer(request, url, headers, { ...body, stream: false }, request.signal ?? new AbortController().signal, result, delta);
+        return await wholeAnswer(request, url, headers, { ...body, stream: false }, request.signal ?? new AbortController().signal, result, delta, modelRequest);
       }
       throw new Error(`model returned HTTP ${response.status}${reason ? `: ${reason}` : ''}`);
     }
@@ -892,173 +690,4 @@ export async function streamChat(request: ChatStreamRequest): Promise<ChatStream
   } finally {
     clearTimeout(timer);
   }
-}
-
-type Delta = (kind: 'text' | 'reasoning', text: unknown) => void;
-
-/** The non-streaming form of a chat request, read into the same result a stream fills. */
-async function wholeAnswer(request: ChatStreamRequest, url: URL, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, result: ChatStreamResult, delta: Delta): Promise<ChatStreamResult> {
-  const response = await modelRequest(url, { method: 'POST', headers: { ...headers, accept: 'application/json' }, body: JSON.stringify(body), signal }, request.fetchImpl);
-  if (!response.ok) {
-    const reason = errorOf(await response.text().catch(() => ''));
-    throw new Error(`model returned HTTP ${response.status}${reason ? `: ${reason}` : ''}`);
-  }
-  const answer = record(await response.json() as unknown);
-  if (typeof answer?.model === 'string') result.model = answer.model;
-  const usage = record(answer?.usage);
-  result.inputTokens = count(usage?.input_tokens);
-  result.outputTokens = count(usage?.output_tokens);
-  const cacheRead = count(usage?.cache_read_input_tokens) ?? count(record(usage?.input_tokens_details)?.cached_tokens);
-  if (cacheRead !== undefined) result.cacheReadTokens = cacheRead;
-  const cacheWrite = count(usage?.cache_creation_input_tokens);
-  if (cacheWrite !== undefined) result.cacheWriteTokens = cacheWrite;
-  if (request.protocol === 'anthropic') {
-    if (typeof answer?.stop_reason === 'string' && answer.stop_reason) setStopReason(result, answer.stop_reason);
-    for (const block of Array.isArray(answer?.content) ? answer.content : []) {
-      const part = record(block);
-      if (part?.type === 'thinking') delta('reasoning', part.thinking);
-      else if (part?.type === 'text') {
-        // An answer that searched is several text blocks, between the tool's own blocks.
-        if (result.text && !result.text.endsWith('\n')) delta('text', '\n\n');
-        delta('text', part.text);
-      }
-    }
-  } else {
-    if (typeof answer?.status === 'string' && answer.status) setStopReason(result, answer.status);
-    for (const item of Array.isArray(answer?.output) ? answer.output : []) {
-      const entry = record(item);
-      if (entry?.type === 'reasoning') for (const part of Array.isArray(entry.summary) ? entry.summary : []) delta('reasoning', record(part)?.text);
-      if (entry?.type === 'message') for (const part of Array.isArray(entry.content) ? entry.content : []) delta('text', record(part)?.text);
-    }
-  }
-  result.cutOff = cutOff(request.protocol, answer);
-  return result;
-}
-const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-const count = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-
-function readAnthropic(type: string | undefined, value: Record<string, unknown>, result: ChatStreamResult, delta: Delta): void {
-  if (type === 'message_start') {
-    const message = record(value.message);
-    if (typeof message?.model === 'string') result.model = message.model;
-    const usage = record(message?.usage);
-    result.inputTokens = count(usage?.input_tokens) ?? result.inputTokens;
-    const cacheRead = count(usage?.cache_read_input_tokens);
-    if (cacheRead !== undefined) result.cacheReadTokens = cacheRead;
-    const cacheWrite = count(usage?.cache_creation_input_tokens);
-    if (cacheWrite !== undefined) result.cacheWriteTokens = cacheWrite;
-  } else if (type === 'content_block_start') {
-    // An answer that searched arrives as several text blocks, between the tool's own blocks.
-    if (record(value.content_block)?.type === 'text' && result.text && !result.text.endsWith('\n')) delta('text', '\n\n');
-  } else if (type === 'content_block_delta') {
-    const part = record(value.delta);
-    if (part?.type === 'text_delta') delta('text', part.text);
-    else if (part?.type === 'thinking_delta') delta('reasoning', part.thinking);
-  } else if (type === 'message_delta') {
-    const stopReason = record(value.delta)?.stop_reason;
-    if (stopReason === 'max_tokens') result.cutOff = true;
-    if (typeof stopReason === 'string' && stopReason) setStopReason(result, stopReason);
-    const usage = record(value.usage);
-    result.outputTokens = count(usage?.output_tokens) ?? result.outputTokens;
-    const cacheRead = count(usage?.cache_read_input_tokens);
-    if (cacheRead !== undefined) result.cacheReadTokens = cacheRead;
-    const cacheWrite = count(usage?.cache_creation_input_tokens);
-    if (cacheWrite !== undefined) result.cacheWriteTokens = cacheWrite;
-  }
-}
-
-function readChat(value: Record<string, unknown>, result: ChatStreamResult, delta: Delta): void {
-  if (typeof value.model === 'string') result.model = value.model;
-  const usage = record(value.usage);
-  if (usage) {
-    result.inputTokens = count(usage.prompt_tokens) ?? result.inputTokens;
-    result.outputTokens = count(usage.completion_tokens) ?? result.outputTokens;
-    result.reasoningTokens = count(record(usage.completion_tokens_details)?.reasoning_tokens) ?? result.reasoningTokens;
-    const cacheRead = count(record(usage.prompt_tokens_details)?.cached_tokens) ?? count(usage.prompt_cache_hit_tokens);
-    if (cacheRead !== undefined) result.cacheReadTokens = cacheRead;
-  }
-  const choice = record(Array.isArray(value.choices) ? value.choices[0] : undefined);
-  const part = record(choice?.delta);
-  // DeepSeek and the gateways copying it stream reasoning beside the answer.
-  delta('reasoning', part?.reasoning_content ?? part?.reasoning);
-  delta('text', part?.content);
-  delta('text', part?.refusal);
-  if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
-    setStopReason(result, choice.finish_reason);
-    if (choice.finish_reason === 'length') result.cutOff = true;
-  }
-}
-
-function readResponses(type: string | undefined, value: Record<string, unknown>, result: ChatStreamResult, delta: Delta): void {
-  if (type === 'response.output_text.delta' || type === 'response.refusal.delta') delta('text', value.delta);
-  else if (type === 'response.reasoning_summary_text.delta' || type === 'response.reasoning_text.delta') delta('reasoning', value.delta);
-  else if (type === 'response.completed' || type === 'response.incomplete') {
-    const response = record(value.response);
-    if (typeof response?.model === 'string') result.model = response.model;
-    const usage = record(response?.usage);
-    result.inputTokens = count(usage?.input_tokens) ?? result.inputTokens;
-    result.outputTokens = count(usage?.output_tokens) ?? result.outputTokens;
-    result.reasoningTokens = count(record(usage?.output_tokens_details)?.reasoning_tokens) ?? result.reasoningTokens;
-    const cacheRead = count(record(usage?.input_tokens_details)?.cached_tokens);
-    if (cacheRead !== undefined) result.cacheReadTokens = cacheRead;
-    const stopReason = typeof response?.status === 'string' && response.status
-      ? response.status
-      : (type === 'response.incomplete' ? 'incomplete' : 'completed');
-    setStopReason(result, stopReason);
-    if (type === 'response.incomplete') result.cutOff = true;
-  } else if (type === 'response.failed') {
-    const message = record(record(value.response)?.error)?.message;
-    throw new Error(typeof message === 'string' && message ? message.slice(0, 200) : 'model stream failed');
-  }
-}
-
-/** The events of a `text/event-stream` body; `touch` is called whenever bytes arrive. */
-async function* serverSentEvents(body: ReadableStream<Uint8Array>, touch: () => void): AsyncGenerator<{ event?: string; data: string }> {
-  const decoder = new TextDecoder();
-  let buffer = '';
-  const parse = (block: string) => {
-    let event: string | undefined;
-    const data: string[] = [];
-    for (const line of block.split(/\r?\n/)) {
-      if (line.startsWith('event:')) event = line.slice(6).trim();
-      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-    }
-    return data.length ? { ...(event ? { event } : {}), data: data.join('\n') } : undefined;
-  };
-  const reader = body.getReader();
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      touch();
-      buffer += decoder.decode(value, { stream: true });
-      let end: RegExpExecArray | null;
-      while ((end = /\r?\n\r?\n/.exec(buffer))) {
-        const parsed = parse(buffer.slice(0, end.index));
-        buffer = buffer.slice(end.index + end[0].length);
-        if (parsed) yield parsed;
-      }
-    }
-    const rest = parse(buffer + decoder.decode());
-    if (rest) yield rest;
-  } finally {
-    // A reader that stops early (`[DONE]`, an error event) still lets the connection go.
-    await reader.cancel().catch(() => undefined);
-  }
-}
-
-/** The gateway's own words for a refusal, such as a context length exceeded, kept short. */
-function errorOf(text: string): string | undefined {
-  try {
-    const body = JSON.parse(text) as { error?: { message?: unknown } | string; message?: unknown };
-    const message = typeof body.error === 'string' ? body.error : body.error?.message ?? body.message;
-    return typeof message === 'string' && message.trim() ? message.trim().slice(0, 200) : undefined;
-  } catch { return undefined; }
-}
-
-function cutOff(protocol: GatewayProtocol, body: unknown): boolean {
-  const value = body as Record<string, unknown> | undefined;
-  if (protocol === 'anthropic') return value?.stop_reason === 'max_tokens';
-  if (protocol === 'chat') return (Array.isArray(value?.choices) ? value.choices[0] as Record<string, unknown> | undefined : undefined)?.finish_reason === 'length';
-  return value?.status === 'incomplete';
 }

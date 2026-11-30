@@ -1,20 +1,38 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type { PluginAgentHost, PluginManifest } from '@riffet/plugin-api';
-import type { NativeRunInput, Run } from '../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET, STORAGE_BUDGET, type NativeRunInput, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
+import type { SecurityAudit } from './access/audit.js';
+import { RoutePatterns, routeAccess, type Capability } from './access/capabilities.js';
+import { grantsFor } from './access/grants.js';
+import { secureTransport, trustedNetworks } from './access/transport.js';
 import type { AgentTeamService } from './assistant/team.js';
+import type { Auth, AuthContext } from './auth.js';
 import { isNativeBackendId, type NativeBackendRegistry } from './backends/registry.js';
 import type { NativeBackendService } from './backends/service.js';
+import { quickChatProject } from './chat/quick-chat.js';
 import { sessionReferenceInputs } from './context-references/input.js';
+import type { SessionReferenceService } from './context-references/service.js';
+import { AgentSeats, councilProject } from './council/seats.js';
+import { CouncilService } from './council/service.js';
 import { AppError, requireString } from './errors.js';
+import { peerPath } from './links/forward.js';
+import type { LinkService } from './links/service.js';
+import { linkWebOfRequest } from './links/socket.js';
 import { agentMentionInputs } from './native/agent-mentions.js';
 import type { NativeDispatcher } from './native/dispatch.js';
 import { resolveNativeSessionInput } from './native/session-input.js';
+import type { OrchestrationService } from './orchestration/service.js';
 import type { SessionCommands } from './orchestration/session-commands.js';
 import type { NativeMessageBody } from './routes/deps.js';
+import { SERVER_FORWARD_ROUTE } from './routes/links.js';
+import type { SessionDeletion } from './session-deletion.js';
 import type { SettingsService } from './settings/index.js';
 import type { Store } from './store.js';
 import type { TranscriptIngest } from './sync/ingest.js';
 import type { TimelineService } from './timeline/service.js';
+import { assistantProject, type WorkItemService } from './work-items/index.js';
 import type { WorkspaceService } from './workspace/index.js';
 
 export function createActiveWorkbenchRunResolver(deps: {
@@ -221,4 +239,179 @@ export function createControlCapabilityTracker(backendRegistry: NativeBackendReg
     return () => { refreshListeners.delete(listener); };
   };
   return { capabilities, subscribeRefresh };
+}
+
+/** The client of the other server that sent a linked request, as that server reported it (`links/forward.ts`). */
+export function linkOrigin(headers: IncomingHttpHeaders): { origin?: string } {
+  const value = headers['x-riffet-link-origin'];
+  return typeof value === 'string' && value ? { origin: value.slice(0, 120) } : {};
+}
+
+export function createRequestAccessHelpers(deps: {
+  auth: Auth;
+  settings: SettingsService;
+  securityAudit: SecurityAudit;
+  routePatterns: RoutePatterns;
+  links: () => LinkService | undefined;
+  trustedNetworks?: string[];
+}) {
+  const { auth, settings, securityAudit, routePatterns, links } = deps;
+  const trusted = trustedNetworks(deps.trustedNetworks);
+  /** What the caller may do over the connection it came on (docs/TRANSPORT-SECURITY.md §4, §6). */
+  const accessOf = (request: FastifyRequest) => {
+    const context = auth.authenticate(request);
+    // A linked server's tunnel is TLS with pinned certificates (docs/SERVER-LINKS.md §6).
+    const secure = context.kind === 'link' || secureTransport(request, trusted);
+    return { secure, granted: grantsFor(context, secure, { allowInsecureChat: settings.getSettings().allowInsecureChat }) };
+  };
+  /** Who a request is, for the security record: the signed-in kind and name, and the address it came from. */
+  const securityActor = (request: FastifyRequest): SecurityActor => {
+    let context: AuthContext | undefined;
+    try { context = auth.authenticate(request); } catch { /* not signed in */ }
+    const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.ip);
+    const relayed = loopback ? String(request.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim() : undefined;
+    // A browser a linked server relayed from its own machine has no address here; the link names where it is.
+    const relayedWeb = linkWebOfRequest(request.raw);
+    const address = relayed || request.ip || (relayedWeb ? `link:${relayedWeb}` : undefined);
+    const id = context?.linkServerId ?? context?.deviceId;
+    const name = context?.linkServerId
+      ? links()?.list().find((link) => link.serverId === context.linkServerId)?.name
+      : context?.deviceId ? auth.device(context.deviceId)?.name : undefined;
+    return { ...(context ? { kind: context.kind } : {}), ...(id ? { id } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), secure: context?.kind === 'link' || secureTransport(request, trusted) };
+  };
+  /** [once] keys an event that repeats (a reconnecting terminal): it is recorded once per `SECURITY_AUDIT_BUDGET.repeatWindowMs`. */
+  const recordSecurity = (request: FastifyRequest, kind: SecurityEventKind, { once, ...fields }: { subject?: string; subjectId?: string; detail?: string; once?: string } = {}) => {
+    const actor = securityActor(request);
+    if (once) securityAudit.recordOnce(`${kind}|${actor.id ?? actor.address ?? ''}|${once}`, kind, actor, fields);
+    else securityAudit.record(kind, actor, fields);
+  };
+  /** A forwarded request needs what its target route needs on the linked server, which runs the same table. */
+  const requiredAccess = (request: FastifyRequest, route: string | undefined): Capability | 'public' => {
+    if (request.method === 'OPTIONS') return 'read';
+    if (route !== SERVER_FORWARD_ROUTE) return routeAccess(request.method, route);
+    const serverId = (request.params as { serverId?: string } | undefined)?.serverId;
+    const path = serverId ? peerPath(request.raw.url ?? '', serverId) : undefined;
+    return routeAccess(request.method, path ? routePatterns.match(request.method, path) : undefined);
+  };
+  const requireAccess = (request: FastifyRequest, route: string | undefined) => {
+    const required = requiredAccess(request, route);
+    if (required === 'public') return;
+    const { secure, granted } = accessOf(request);
+    if (granted.has(required)) return;
+    const actor = securityActor(request);
+    securityAudit.recordOnce(`${actor.address}|${actor.id ?? ''}|${request.method} ${route}`, 'access-denied', actor, { subject: `${request.method} ${route ?? request.url}`, detail: required });
+    if (!secure) throw new AppError('INSECURE_CONNECTION_READ_ONLY', 'This connection is not encrypted; on it this browser can only read', 403, undefined, { capability: required });
+    throw new AppError('CAPABILITY_REQUIRED', 'This device is not allowed to do this', 403, undefined, { capability: required });
+  };
+  return { accessOf, recordSecurity, requireAccess };
+}
+
+export function createCouncilService(deps: {
+  store: Store;
+  stateDir: string;
+  orchestration: OrchestrationService;
+  timeline: TimelineService;
+  nativeBackends: NativeBackendService;
+  dispatch: NativeDispatcher;
+  workItems: WorkItemService;
+  deletion: () => SessionDeletion | undefined;
+  log: FastifyBaseLogger;
+}): CouncilService {
+  const { store, stateDir, orchestration, timeline, nativeBackends, dispatch, workItems, deletion, log } = deps;
+  return new CouncilService({
+    db: store.db,
+    seats: new AgentSeats({
+      store,
+      orchestration,
+      timeline,
+      // A quick chat runs only in its own project; every other seat in the empty council one.
+      project: (backendId) => (backendId === 'chat' ? quickChatProject(store, stateDir) : councilProject(store, stateDir)),
+      // A seat speaks with nobody to answer it: what would need asking is refused, and it starts in the backend's
+      // plain mode, never the owner's saved one (a plan mode stops for approval, a quick-chat preset rewrites the brief).
+      launch: async (backendId, profileId) => {
+        const capabilities = await nativeBackends.catalog.capabilitiesFor(backendId, profileId).catch(() => undefined);
+        if (!capabilities) return {};
+        const approval = capabilities.supportsPermissionSelection && capabilities.permissions.some((item) => item.id === 'dontAsk') ? 'dontAsk' : undefined;
+        const mode = capabilities.supportsModeSelection ? capabilities.modes.find((item) => item.id === 'agent')?.id ?? capabilities.modes[0]?.id : undefined;
+        return { ...(approval ? { approval } : {}), ...(mode ? { mode } : {}) };
+      },
+      cancel: (sessionId, runId) => { dispatch.cancel(sessionId, runId); },
+      delete: async (sessionId) => {
+        const remover = deletion();
+        if (!remover) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
+        return await remover.delete(sessionId, [sessionId]);
+      },
+    }),
+    profileName: (backendId, profileId) => {
+      try { return nativeBackends.catalog.validateProfile(backendId, profileId).name; } catch { return undefined; }
+    },
+    log: (message, fields) => log.warn(fields, message),
+    exports: {
+      createWorkItem: (input) => {
+        const item = workItems.create({ title: input.title, description: input.body, ...(input.projectId ? { projectId: input.projectId } : {}) });
+        return item.id;
+      },
+      openSession: async (input) => {
+        const fallbackProject = input.projectId ?? store.listProjects().find((p) => !p.archivedAt && !p.system)?.id ?? assistantProject(store, stateDir).id;
+        const created = await orchestration.open({ projectId: fallbackProject, ...(input.backendId ? { backendId: input.backendId } : {}), ...(input.model ? { model: input.model } : {}), title: input.title }, input.prompt, () => {});
+        return created.id;
+      },
+    },
+  });
+}
+
+/** How often the journal drops superseded draft chunks and unreferenced blobs. */
+const JOURNAL_SWEEP_MS = 6 * 60 * 60_000;
+/** Attachments and exited terminals older than this, and unreferenced, are removed. */
+const RETENTION_MS = 30 * 24 * 60 * 60_000;
+const MAINTENANCE_DELAY_MS = 60_000;
+
+export function startAppMaintenance(deps: {
+  store: Store;
+  workspace: WorkspaceService;
+  deletion: SessionDeletion;
+  contextReferences: SessionReferenceService;
+  log: FastifyBaseLogger;
+}): () => void {
+  const { store, workspace, deletion, contextReferences, log } = deps;
+  const pruneOldExitedTerminals = () => {
+    const terminalCutoff = new Date(Date.now() - SERVER_BUDGET.exitedTerminalRetentionDays * 86_400_000).toISOString();
+    try { store.pruneExitedTerminals(terminalCutoff); } catch (error) { log.warn({ err: error }, 'terminal pruning failed'); }
+  };
+  // Low-priority housekeeping, once the server is up: old attachments nothing recent refers to,
+  // and exited terminal records nothing points at. Failures wait for the next start.
+  const maintenance = setTimeout(() => {
+    pruneOldExitedTerminals();
+    const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
+    let keep: Set<string>;
+    try { keep = store.referencedAttachmentIds(cutoff); } catch (error) { log.warn({ err: error }, 'attachment pruning failed'); return; }
+    void workspace.pruneAttachments({ olderThan: Date.now() - RETENTION_MS, keep }).catch((error) => log.warn({ err: error }, 'attachment pruning failed'));
+  }, MAINTENANCE_DELAY_MS);
+  maintenance.unref();
+  // The log's own housekeeping (superseded revisions, unreferenced blobs, cold archived trimming & incremental vacuum): once after start-up, then now and then.
+  const sweepJournal = () => {
+    pruneOldExitedTerminals();
+    void deletion.resumeCleanup();
+    void contextReferences.sweep().catch((error) => log.warn({ err: error }, 'context file pruning failed'));
+    try {
+      if (STORAGE_BUDGET.archivedTrimDays > 0) {
+        const archivedBefore = new Date(Date.now() - STORAGE_BUDGET.archivedTrimDays * 86_400_000).toISOString();
+        const archivedIds = store.archivedSessionsBefore(archivedBefore);
+        if (archivedIds.length) store.journal.trimArchivedToolBlobs(archivedIds);
+      }
+      const assistantCold = store.assistantMainForTrimming();
+      if (assistantCold) store.journal.trimArchivedToolBlobs([assistantCold.sessionId], { beforeAt: assistantCold.beforeAt });
+      store.journal.maintainAll();
+      store.reclaimSpace();
+    } catch (error) { log.warn({ err: error }, 'journal maintenance failed'); }
+  };
+  const journalSweep = setTimeout(sweepJournal, MAINTENANCE_DELAY_MS * 2);
+  journalSweep.unref();
+  const journalSweepEvery = setInterval(sweepJournal, JOURNAL_SWEEP_MS);
+  journalSweepEvery.unref();
+  return () => {
+    clearTimeout(maintenance);
+    clearTimeout(journalSweep);
+    clearInterval(journalSweepEvery);
+  };
 }

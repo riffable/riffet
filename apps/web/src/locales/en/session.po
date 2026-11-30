@@ -563,7 +563,7 @@ msgstr "Keep"
 
 #: src/app/session/Activities.tsx
 #: src/app/session/Attempts.tsx
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "停止"
 msgstr "Stop"
 
@@ -584,7 +584,7 @@ msgstr "Stop all"
 msgid "停止全部后台任务？"
 msgstr "Stop all background tasks?"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "停止后台任务"
 msgstr "Stop background tasks"
 
@@ -725,7 +725,7 @@ msgstr "Delete"
 msgid "删除…"
 msgstr "Delete…"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "加入队列"
 msgstr "Add to queue"
 
@@ -792,7 +792,7 @@ msgstr "Parameters, context & Wire"
 msgid "双击恢复默认宽度"
 msgstr "Double-click to reset the width"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "发送"
 msgstr "Send"
 
@@ -1141,16 +1141,16 @@ msgstr "Subagent is starting…"
 msgid "完成"
 msgstr "Done"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "定时发送"
 msgstr "Send later"
 
 #. placeholder {0}: formatWhen(scheduledAt.toISOString())
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "定时发送 ({0})"
 msgstr "Send later ({0})"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/useComposerSubmit.ts
 msgid "定时发送时间已过，请重新选择"
 msgstr "Scheduled send time has passed; pick a new time"
 
@@ -1425,7 +1425,7 @@ msgstr "Quote"
 msgid "引用于 {0}"
 msgstr "Referenced at {0}"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "引用会话"
 msgstr "Reference session"
 
@@ -1445,11 +1445,11 @@ msgstr "Archive"
 msgid "归档并删除 Worktree"
 msgstr "Archive and delete Worktree"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/useComposerSubmit.ts
 msgid "当前 Agent 无法读取会话引用"
 msgstr "This agent cannot read session references"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/useComposerSubmit.ts
 msgid "当前 Agent 无法调用其他 Agent"
 msgstr "This Agent cannot call other Agents"
 
@@ -1537,7 +1537,7 @@ msgstr "Open original session"
 msgid "打开终端"
 msgstr "Open terminal"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 #: src/app/session/ComposerPickers.tsx
 #: src/app/session/ToolsPicker.tsx
 msgid "技能与工具"
@@ -1568,7 +1568,7 @@ msgstr "Compare with another model"
 msgid "排队中"
 msgstr "Queueing"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "排队发送"
 msgstr "Queue to send"
 
@@ -2147,7 +2147,7 @@ msgstr "Mode"
 msgid "模式：{0}"
 msgstr "Mode: {0}"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "正在停止"
 msgstr "Stopping"
 
@@ -2236,11 +2236,11 @@ msgstr "Message navigation"
 msgid "添加"
 msgstr "Add"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "添加为附件"
 msgstr "Add as attachment"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "添加图片或文件"
 msgstr "Add image or file"
 
@@ -2248,7 +2248,7 @@ msgstr "Add image or file"
 msgid "添加备注…"
 msgstr "Add note…"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "添加附件"
 msgstr "Add attachment"
 
@@ -2545,7 +2545,7 @@ msgstr "Blue"
 msgid "补充"
 msgstr "Follow-up"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 #: src/app/session/ComposerDock.tsx
 msgid "补充到当前任务"
 msgstr "Add to current task"
@@ -2587,6 +2587,7 @@ msgid "语音识别插件未开启"
 msgstr "The speech recognition plugin is off"
 
 #: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 #: src/app/session/DictationBar.tsx
 msgid "语音输入"
 msgstr "Voice input"
@@ -2980,7 +2981,7 @@ msgstr "Pinned docs ({0}/{1})"
 msgid "钉住第 {0} 轮"
 msgstr "Pin turn {0}"
 
-#: src/app/session/Composer.tsx
+#: src/app/session/ComposerControls.tsx
 msgid "键盘"
 msgstr "Keyboard"
 

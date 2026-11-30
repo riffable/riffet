@@ -1,17 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { OUTPUT_BUDGET, SERVER_BUDGET, STORAGE_BUDGET, type NativeActivity, type NativeJob, type NativeWorkbenchEvent, type Run, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import { OUTPUT_BUDGET, SERVER_BUDGET, STORAGE_BUDGET, type NativeActivity, type NativeJob, type Run } from '../../../../packages/contracts/src/index.js';
 import { SYNC_BUDGET, type FileChange, type LaneFind, type SessionOutputDiff, type SessionOutputsSummary, type SyncLane, type TimelineChanges, type TimelinePage, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
-import { buildTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
-import { projectEvents } from '../../../../packages/timeline/src/projectEvents.js';
-import { rowContent, type RowContent } from '../../../../packages/timeline/src/rows.js';
 import { isLiveActivity } from '../journal/activity.js';
-import { blobSha256 } from '../journal/blob-store.js';
-import { eventLoopBusy } from '../loop-health.js';
-import { META_PREFIX, TOMBSTONE_KIND, laneKey, type Journal, type JournalAppend, type SessionBlobResult } from '../journal/journal.js';
+import { laneKey, type Journal, type JournalAppend, type SessionBlobResult } from '../journal/journal.js';
 import { hasTurnEnded, servingKey, turnMetaId } from '../journal/ingest.js';
-import { reclaimFreePages } from '../sqlite-storage.js';
-import { materializeRowImages, type BlobWriter } from './budget.js';
-import { generationOf, LaneFold, rowFrames, timelineRuns, type FoldContext, type FoldInputs, type ResetReason, type RowEntry, type TimelineChange } from './fold.js';
+import type { BlobWriter } from './budget.js';
+import { ColdTimelineSweeper } from './cold-sweep.js';
+import { TruncatedRowExpander } from './expand.js';
+import { generationOf, LaneFold, rowFrames, type FoldContext, type FoldInputs, type ResetReason, type RowEntry, type TimelineChange } from './fold.js';
 import { LaneFinder } from './find.js';
 import { aggregateSessionOutputs, OutputDiffCache, readSessionOutputDiff, summaryChangesToOutputs, type StoredRowOutput } from './outputs.js';
 import { rowOf, TimelineTables, type StoredSubagentSummary } from './tables.js';
@@ -96,20 +92,11 @@ interface Work { journal: boolean; runs: boolean; jobs: NativeJob[]; subagents: 
 const MAX_SUBAGENT_CHANGES = 200;
 const laneId = (sessionId: string, lane: SyncLane) => `${sessionId}\n${lane}`;
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, Math.floor(value)));
-const TERMINAL_RUNS = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const MAX_POS = Number.MAX_SAFE_INTEGER;
 /** Log rows a fold takes per turn of the event loop: a few tens of milliseconds of folding at most. */
 const STEP_ROWS = 1_000;
 /** Grace window after `journal.rebuild` (empty log) before folding, so re-import replaces the view atomically. */
 const REBUILD_SETTLE_MS = 500;
-/** Rows a cold drop deletes per transaction; the event loop is yielded between chunks. */
-const COLD_CHUNK_ROWS = 2_000;
-/** Rows of the job check read per turn of the event loop. */
-const COLD_SCAN_ROWS = 500;
-const COLD_FIRST_MS = 5 * 60_000;
-const COLD_EVERY_MS = 6 * 60 * 60_000;
-const COLD_RETRY_MS = 30_000;
-const RUNNING_STATES = new Set(['starting', 'running', 'waiting', 'cancelling']);
 
 export class TimelineService {
   private readonly tables: TimelineTables;
@@ -129,14 +116,8 @@ export class TimelineService {
   private immediate: ReturnType<typeof setImmediate> | undefined;
   private readonly offs: Array<() => void> = [];
   private closed = false;
-  private coldTimers: Array<ReturnType<typeof setTimeout>> = [];
-  private sweeping: Promise<number> | undefined;
-  private readonly coldWaits = new Map<ReturnType<typeof setTimeout>, () => void>();
-  /** Lanes of a cold drop whose rows are still being deleted. */
-  private readonly dropping = new Set<string>();
-  /** Bounded LRU of on-demand expanded truncated rows, keyed by `${sessionId}\n${hash}`. */
-  private readonly expandedCache = new Map<string, Buffer>();
-  private expandedCacheBytes = 0;
+  private readonly expander: TruncatedRowExpander;
+  private readonly coldSweeper: ColdTimelineSweeper;
   /** Bounded LRU of `(preHash, postHash)` exact net line-diff counts. */
   private readonly outputDiffCache: OutputDiffCache;
   /** Bounded LRU of aggregated session outputs, invalidated by `tables.revision(sessionId)`. */
@@ -149,18 +130,35 @@ export class TimelineService {
     const put = deps.putBlob ?? ((sessionId: string, bytes: Buffer, type: string) => deps.journal.putSessionBlob(sessionId, bytes, type));
     const release = deps.releaseBlobs ?? ((sessionId: string, hashes: string[]) => deps.journal.releaseSessionBlobs(sessionId, hashes));
     this.context = { journal: deps.journal, tables: this.tables, put, release, subagent: (sessionId, toolCallId) => this.summary(sessionId, toolCallId) };
+    this.expander = new TruncatedRowExpander({
+      journal: deps.journal,
+      tables: this.tables,
+      listRuns: id => deps.listRuns(id),
+      ...(deps.nativeChatId ? { nativeChatId: id => deps.nativeChatId!(id) } : {}),
+      ...(deps.expandedRowCacheEntries !== undefined ? { maxEntries: deps.expandedRowCacheEntries } : {}),
+      ...(deps.expandedRowCacheBytes !== undefined ? { maxBytes: deps.expandedRowCacheBytes } : {}),
+    });
+    this.coldSweeper = new ColdTimelineSweeper({
+      db: deps.db,
+      journal: deps.journal,
+      tables: this.tables,
+      listRuns: id => deps.listRuns(id),
+      ...(deps.deleted ? { deleted: id => deps.deleted!(id) } : {}),
+      ...(deps.activity ? { activity: id => deps.activity!(id) } : {}),
+      ...(deps.busy ? { busy: () => deps.busy!() } : {}),
+      ...(deps.coldSweep !== undefined ? { coldSweep: deps.coldSweep } : {}),
+      held: id => this.held(id),
+      clearExpandedFor: id => this.expander.clearFor(id),
+      subagentFileChanges: (sessionId, lane) => this.subagentFileChanges(sessionId, lane),
+      tableTx: fn => this.tableTx(fn),
+      releaseBlobs: (sessionId, hashes) => this.context.release(sessionId, hashes),
+      forgetMemory: id => this.forget(id, false),
+    });
     deps.journal.setFallbackBlobResolver((sessionId, hash) => this.expandTruncatedBlob(sessionId, hash));
     this.offs.push(deps.journal.onAppend(change => this.noteAppend(change)));
     // A lane not folded now takes up its runs and jobs when it is next opened (`LaneFold.open`).
     if (deps.onRunChanged) this.offs.push(deps.onRunChanged(run => { if (this.wanted(run.sessionId, 'main')) this.later(run.sessionId, 'main', work => { work.runs = true; }); }));
     if (deps.onJobChanged) this.offs.push(deps.onJobChanged((sessionId, job) => { if (this.wanted(sessionId, 'main')) this.later(sessionId, 'main', work => { work.jobs.push(job); }); }));
-    if (deps.coldSweep !== false) {
-      const { firstMs, everyMs } = deps.coldSweep ?? { firstMs: COLD_FIRST_MS, everyMs: COLD_EVERY_MS };
-      const run = () => { void this.sweepCold(); };
-      const first = setTimeout(run, firstMs), every = setInterval(run, everyMs);
-      first.unref(); every.unref();
-      this.coldTimers.push(first, every);
-    }
   }
 
   // ---- reads -------------------------------------------------------------------------------
@@ -403,88 +401,13 @@ export class TimelineService {
    * eliminating duplicate full-row copies in the `blobs` table. Backed by a bounded LRU cache.
    */
   expandTruncatedBlob(sessionId: string, hash: string): SessionBlobResult | undefined {
-    const cacheKey = `${sessionId}\n${hash}`;
-    const cached = this.expandedCache.get(cacheKey);
-    if (cached) {
-      this.expandedCache.delete(cacheKey);
-      this.expandedCache.set(cacheKey, cached);
-      return { size: cached.length, type: 'application/json', bytes: () => cached };
-    }
-    const stored = this.tables.truncatedRowByHash(sessionId, hash);
-    if (!stored) return undefined;
-    let preview: RowContent;
-    try { preview = JSON.parse(stored.payload) as RowContent; } catch { return undefined; }
-    const sourceIds = preview.event?.sourceIds;
-    if (!Array.isArray(sourceIds) || !sourceIds.length) return undefined;
-    const { key: journalKey } = servingKey(this.deps.journal, sessionId, stored.lane);
-    const seen = new Set<string>();
-    const events: WorkbenchEvent[] = [];
-    for (const nativeId of sourceIds) {
-      if (typeof nativeId !== 'string' || !nativeId || seen.has(nativeId)) continue;
-      seen.add(nativeId);
-      const entity = this.deps.journal.entity(journalKey, nativeId);
-      // Allow live draft entities (streaming long answers) while skipping tombstones and meta markers.
-      if (!entity || entity.kind === TOMBSTONE_KIND || entity.kind.startsWith(META_PREFIX)) continue;
-      const payload = entity.payload as Omit<NativeWorkbenchEvent, 'sequence' | 'sessionId'> | undefined;
-      if (!payload || typeof payload.type !== 'string' || !payload.data || typeof payload.data !== 'object') continue;
-      events.push({ ...payload, sessionId, sequence: entity.identity } as WorkbenchEvent);
-    }
-    if (!events.length) return undefined;
-    events.sort((a, b) => a.sequence - b.sequence);
-    const runs = stored.lane === 'main' && preview.kind === 'user' ? timelineRuns(this.deps.listRuns(sessionId)) : [];
-    const chatId = stored.lane === 'main' ? this.deps.nativeChatId?.(sessionId) : undefined;
-    const items = buildTimeline(projectEvents(events), runs, undefined, undefined, chatId);
-    const matched = items.find(item => item.key === stored.key) ?? (items.length === 1 && items[0]!.kind === preview.kind ? items[0] : undefined);
-    if (!matched) return undefined;
-    const rebuilt = { ...rowContent(matched, { pos: stored.pos, turn: stored.turn }), key: stored.key } as RowContent;
-    if (rebuilt.kind === 'tool' && preview.kind === 'tool') {
-      if (preview.subagent) rebuilt.subagent = preview.subagent;
-      if (preview.activity) rebuilt.activity = preview.activity;
-    }
-    const materialized = materializeRowImages(rebuilt, sessionId, (_sid, bytes) => blobSha256(bytes));
-    const buf = Buffer.from(JSON.stringify(materialized));
-    this.cacheExpanded(cacheKey, buf);
-    return { size: buf.length, type: 'application/json', bytes: () => buf };
-  }
-
-  private cacheExpanded(cacheKey: string, bytes: Buffer): void {
-    const maxEntries = this.deps.expandedRowCacheEntries ?? STORAGE_BUDGET.expandedRowCacheEntries;
-    const maxBytes = this.deps.expandedRowCacheBytes ?? STORAGE_BUDGET.expandedRowCacheBytes;
-    const existing = this.expandedCache.get(cacheKey);
-    if (existing) {
-      this.expandedCacheBytes -= existing.length;
-      this.expandedCache.delete(cacheKey);
-    }
-    if (bytes.length > maxBytes) return;
-    this.expandedCache.set(cacheKey, bytes);
-    this.expandedCacheBytes += bytes.length;
-    while (this.expandedCache.size > maxEntries || this.expandedCacheBytes > maxBytes) {
-      const oldest = this.expandedCache.keys().next().value;
-      if (oldest === undefined) break;
-      const evicted = this.expandedCache.get(oldest)!;
-      this.expandedCache.delete(oldest);
-      this.expandedCacheBytes -= evicted.length;
-    }
-  }
-
-  private clearExpandedFor(sessionId?: string): void {
-    if (!sessionId) {
-      this.expandedCache.clear();
-      this.expandedCacheBytes = 0;
-      return;
-    }
-    const prefix = `${sessionId}\n`;
-    for (const [key, bytes] of [...this.expandedCache]) {
-      if (!key.startsWith(prefix)) continue;
-      this.expandedCache.delete(key);
-      this.expandedCacheBytes -= bytes.length;
-    }
+    return this.expander.expand(sessionId, hash);
   }
 
   /** Forgets a session's rows (a deleted conversation), and the blobs they held. */
   drop(sessionId: string): void {
     this.forget(sessionId);
-    this.clearExpandedFor(sessionId);
+    this.expander.clearFor(sessionId);
     const cut = this.tableTx(() => {
       const refs = this.tables.truncatedBlobs(sessionId);
       this.tables.dropSession(sessionId);
@@ -507,190 +430,13 @@ export class TimelineService {
    * session whose rows carry one is not dropped; a refold could not bring it back.
    */
   sweepCold(now = Date.now(), maxBytes = STORAGE_BUDGET.timelineMaxBytes): Promise<number> {
-    if (this.sweeping) return this.sweeping;
-    const sweep = (async () => {
-      await Promise.resolve();
-      let dropped = 0, after = '';
-      try {
-        while (!this.closed) {
-          const [sessionId] = this.tables.foldedSessions(after, 1);
-          if (!sessionId) break;
-          after = sessionId;
-          while (!this.closed && (this.deps.busy ?? eventLoopBusy)()) await this.pause(COLD_RETRY_MS);
-          if (this.closed) break;
-          if (await this.dropIfCold(sessionId, now)) dropped++;
-          await new Promise<void>(resolve => setImmediate(resolve));
-        }
-        // Phase 2: enforce total byte quota on remaining folded rows (oldest idle sessions evicted first).
-        if (!this.closed && maxBytes > 0) {
-          dropped += await this.evictOverQuota(maxBytes);
-        }
-        if (dropped > 0 && !this.closed) reclaimFreePages(this.deps.db, { busy: this.deps.busy });
-      } catch (error) {
-        console.error('[timeline] cold sweep failed:', error);
-      }
-      return dropped;
-    })();
-    this.sweeping = sweep;
-    void sweep.finally(() => { if (this.sweeping === sweep) this.sweeping = undefined; });
-    return sweep;
-  }
-
-  /**
-   * Evicts the least recently active eligible sessions until `timeline_rows` falls within 80% of `maxBytes`.
-   * Measures sessions incrementally by PK prefix (yielding between batches and respecting `busy`) instead of
-   * scanning the entire `timeline_rows` table synchronously on the event loop.
-   */
-  private async evictOverQuota(maxBytes: number): Promise<number> {
-    const usages: Array<{ sessionId: string; bytes: number; at: number }> = [];
-    let total = 0;
-    let after = '';
-    while (!this.closed) {
-      while (!this.closed && (this.deps.busy ?? eventLoopBusy)()) await this.pause(COLD_RETRY_MS);
-      if (this.closed) return 0;
-      const batch = this.tables.foldedSessions(after, 16);
-      if (!batch.length) break;
-      for (const sessionId of batch) {
-        after = sessionId;
-        const bytes = this.tables.sessionBytes(sessionId);
-        if (bytes > 0) {
-          total += bytes;
-          usages.push({ sessionId, bytes, at: this.sessionLastActivityMs(sessionId) });
-        }
-      }
-      await new Promise<void>(resolve => setImmediate(resolve));
-    }
-    if (total <= maxBytes) return 0;
-    const target = Math.floor(maxBytes * 0.8);
-    usages.sort((a, b) => a.at - b.at);
-    let dropped = 0;
-    for (const candidate of usages) {
-      if (this.closed || total <= target) break;
-      while (!this.closed && (this.deps.busy ?? eventLoopBusy)()) await this.pause(COLD_RETRY_MS);
-      if (this.closed) break;
-      const completed = await this.dropIfCold(candidate.sessionId, 0, true);
-      const remaining = this.tables.sessionBytes(candidate.sessionId);
-      const actuallyFreed = Math.max(0, candidate.bytes - remaining);
-      total = Math.max(0, total - actuallyFreed);
-      if (completed) dropped += 1;
-      await new Promise<void>(resolve => setImmediate(resolve));
-    }
-    return dropped;
-  }
-
-  private sessionLastActivityMs(sessionId: string): number {
-    const activity = (this.deps.activity ?? ((id: string) => this.storedActivity(id)))(sessionId);
-    const heads = this.tables.lanesOf(sessionId);
-    return Math.max(
-      Date.parse(activity?.at ?? '') || 0,
-      Date.parse(this.deps.journal.peek(sessionId)?.updatedAt ?? '') || 0,
-      ...heads.map(head => Date.parse(head.updatedAt ?? '') || 0),
-    );
-  }
-
-  private pause(ms: number): Promise<void> {
-    return new Promise(resolve => {
-      const timer = setTimeout(() => { this.coldWaits.delete(timer); resolve(); }, ms);
-      timer.unref();
-      this.coldWaits.set(timer, resolve);
-    });
+    return this.coldSweeper.sweepCold(now, maxBytes);
   }
 
   private held(sessionId: string): boolean {
     const prefix = `${sessionId}\n`;
     for (const map of [this.hot, this.listeners, this.work, this.timers]) for (const id of map.keys()) if (id.startsWith(prefix)) return true;
     return false;
-  }
-
-  private async dropIfCold(sessionId: string, now: number, ignoreAge = false): Promise<boolean> {
-    if (this.held(sessionId) || this.deps.deleted?.(sessionId)) return false;
-    const heads = this.tables.lanesOf(sessionId);
-    if (!heads.length) return false;
-    // A lane still being imported is served from its scratch window; leave the session alone.
-    if (heads.some(head => head.scratch)) return false;
-    const activeHeads = heads.filter(head => head.headSeq > 0 || head.foldedThrough > 0 || (head.epoch > 0 && this.tables.hasRows(sessionId, head.lane)));
-    if (!activeHeads.length) return false;
-    const resumeOnly = activeHeads.every(head => head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0);
-    if (!resumeOnly) {
-      const activity = (this.deps.activity ?? ((id: string) => this.storedActivity(id)))(sessionId);
-      if (!activity || activity.running) return false;
-      if (!ignoreAge) {
-        // The newest sign of use: the session's activity, its log, and any lane's last fold.
-        const at = Math.max(
-          Date.parse(activity.at ?? '') || 0,
-          Date.parse(this.deps.journal.peek(sessionId)?.updatedAt ?? '') || 0,
-          ...heads.map(head => Date.parse(head.updatedAt ?? '') || 0),
-        );
-        if (!at || now - at < SERVER_BUDGET.coldTimelineDays * 86_400_000) return false;
-      }
-      if (this.deps.listRuns(sessionId).some(run => !TERMINAL_RUNS.has(run.state))) return false;
-      if (await this.hasJob(sessionId)) return false;
-      if (this.closed || this.held(sessionId)) return false;
-    }
-    this.clearExpandedFor(sessionId);
-    // Drop subagent lanes first (caching their summaries onto `timeline_heads.summary`), then the main lane.
-    const ordered = [...activeHeads.filter(h => h.lane !== 'main'), ...activeHeads.filter(h => h.lane === 'main')];
-    let interrupted = false;
-    for (const head of ordered) {
-      if (this.closed || this.held(sessionId)) { interrupted = true; break; }
-      const id = laneId(sessionId, head.lane);
-      this.dropping.add(id);
-      const resume = head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0 && this.tables.hasRows(sessionId, head.lane);
-      // Snapshot subagent summary before removing its rows so parent tool cards refold identically later.
-      let summary = head.summary;
-      if (head.lane !== 'main' && !resume && this.tables.hasRows(sessionId, head.lane)) {
-        summary = { rows: this.tables.countLive(sessionId, head.lane), changes: this.subagentFileChanges(sessionId, head.lane) };
-      }
-      const released = this.tables.truncatedBlobs(sessionId, head.lane);
-      let left = true;
-      this.tableTx(() => {
-        this.tables.clearTurns(sessionId, head.lane);
-        if (!resume) {
-          const epoch = head.epoch + 1;
-          this.tables.putHead({
-            ...head, epoch, generation: generationOf(head.journalGeneration ?? undefined, epoch),
-            headSeq: 0, foldedThrough: 0, journalSeq: 0, ...(summary ? { summary } : {}),
-          });
-        }
-        left = this.deleteChunk(sessionId, head.lane);
-      });
-      if (released.length) this.context.release(sessionId, released);
-      this.forget(sessionId, false);
-      while (left) {
-        await new Promise<void>(resolve => setImmediate(resolve));
-        if (this.closed || !this.dropping.has(id)) { interrupted = true; break; }
-        this.tableTx(() => { left = this.deleteChunk(sessionId, head.lane); });
-      }
-      this.dropping.delete(id);
-    }
-    return !interrupted;
-  }
-
-  /** Whether a tool row of the main lane carries a background job, read a bounded step at a time. */
-  private async hasJob(sessionId: string): Promise<boolean> {
-    let after = 'tool:';
-    for (;;) {
-      const step = this.tables.jobRowsAfter(sessionId, after, COLD_SCAN_ROWS);
-      if (step.found) return true;
-      if (step.last === undefined || this.closed) return false;
-      after = step.last;
-      await new Promise<void>(resolve => setImmediate(resolve));
-    }
-  }
-
-  /** Deletes a chunk of a lane's rows; whether rows may be left. */
-  private deleteChunk(sessionId: string, lane: SyncLane): boolean {
-    return this.tables.deleteRowsChunk(sessionId, lane, COLD_CHUNK_ROWS) === COLD_CHUNK_ROWS;
-  }
-
-  /** The default `activity`: the store's session record, which shares this database. */
-  private storedActivity(sessionId: string): { at?: string; running: boolean } | undefined {
-    try {
-      const row = this.deps.db.prepare("SELECT json_extract(json,'$.lastActivityAt') AS last, json_extract(json,'$.updatedAt') AS updated, json_extract(json,'$.state') AS state FROM sessions WHERE id=?").get(sessionId) as { last: string | null; updated: string | null; state: string | null } | undefined;
-      if (!row) return undefined;
-      const times = [row.last, row.updated].filter((value): value is string => typeof value === 'string').sort();
-      return { ...(times.length ? { at: times.at(-1)! } : {}), running: row.state !== null && RUNNING_STATES.has(row.state) };
-    } catch { return undefined; }
   }
 
   /** Lets go of everything held in memory for the session; `queued` also drops pending work. */
@@ -706,21 +452,21 @@ export class TimelineService {
     for (const id of [...this.summaries.keys()]) if (id.startsWith(`${sessionId}\n`)) { this.summaries.delete(id); this.staleSummaries.delete(id); }
     for (const id of [...this.laneFileChanges.keys()]) if (owned(id)) this.laneFileChanges.delete(id);
     this.outputsCache.delete(sessionId);
-    if (queued) for (const id of [...this.dropping]) if (owned(id)) this.dropping.delete(id);
+    if (queued) this.coldSweeper.forgetSession(sessionId);
   }
 
   /** Observability snapshot for `ServerCacheRegistry`. */
   cacheStats(): { count: number; bytes: number; limitBytes: number } {
     return {
-      count: this.hot.size + this.summaries.size + this.laneFileChanges.size + this.expandedCache.size + this.outputsCache.size + this.outputDiffCache.size,
-      bytes: this.expandedCacheBytes,
-      limitBytes: this.deps.expandedRowCacheBytes ?? STORAGE_BUDGET.expandedRowCacheBytes,
+      count: this.hot.size + this.summaries.size + this.laneFileChanges.size + this.expander.size + this.outputsCache.size + this.outputDiffCache.size,
+      bytes: this.expander.bytes,
+      limitBytes: this.expander.limitBytes,
     };
   }
 
   /** Drops idle hot lanes, cached subagent summaries, file-change digests, and expanded row payloads. */
   trimCaches(): void {
-    this.clearExpandedFor();
+    this.expander.clearFor();
     this.summaries.clear();
     this.staleSummaries.clear();
     this.laneFileChanges.clear();
@@ -735,10 +481,8 @@ export class TimelineService {
   close(): void {
     this.closed = true;
     this.deps.journal.setFallbackBlobResolver(undefined);
-    this.clearExpandedFor();
-    for (const timer of this.coldTimers.splice(0)) { clearTimeout(timer); clearInterval(timer); }
-    for (const [timer, resolve] of [...this.coldWaits]) { clearTimeout(timer); resolve(); }
-    this.coldWaits.clear();
+    this.expander.clearFor();
+    this.coldSweeper.close();
     for (const off of this.offs.splice(0)) off();
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
@@ -853,7 +597,7 @@ export class TimelineService {
   private flushLane(sessionId: string, lane: SyncLane, work: Work): boolean {
     const id = laneId(sessionId, lane);
     // A fold of the lane ends what is left of a cold drop of it: `LaneFold.attach` clears the leftover rows.
-    this.dropping.delete(id);
+    this.coldSweeper.cancelLane(id);
     let hot = this.hot.get(id);
     let caughtUp: boolean;
     const step = this.deps.stepRows ?? STEP_ROWS;
@@ -885,7 +629,7 @@ export class TimelineService {
     }
     const holdingReset = this.pendingResets.has(id);
     if (reset || (!holdingReset && (changes.length || outputsDirty))) {
-      this.clearExpandedFor(sessionId);
+      this.expander.clearFor(sessionId);
       if (reset || outputsDirty) this.outputsCache.delete(sessionId);
     }
     const listeners = this.listeners.get(id);
