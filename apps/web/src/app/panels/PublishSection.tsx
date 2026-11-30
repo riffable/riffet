@@ -9,11 +9,13 @@ import { Collapse } from '@/components/ui/collapse';
 import { Badge, Field, Input, Segmented, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type MergeOptions, type ProjectRecord } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { refreshGitStatus } from '../state/gitStatusStore';
+import { useServerAvailability } from '../state/serverAvailability';
 
 type PullState = { loading: boolean; pullRequest?: PullRequestInfo | null; unavailable?: string };
 /** How often checks still running are re-read while someone watches them. */
@@ -124,6 +126,7 @@ export function PublishSection({ project, status, sessionId, active, onError, on
     );
   }
 
+  const server = useServerAvailability({ objectId: project.id });
   const pr = pull.pullRequest ?? undefined;
   const noRemote = !branch.remotes.length;
   // Without an upstream git needs to be told where; `origin` or a lone remote is the obvious answer.
@@ -212,30 +215,44 @@ export function PublishSection({ project, status, sessionId, active, onError, on
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {branch.behind > 0 && <Button size="xs" disabled={Boolean(busy) && busy !== 'pull'} busy={busy === 'pull'} onClick={() => void pullBranch()}><IconArrowDown />Pull</Button>}
+            {branch.behind > 0 && (
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Button size="xs" disabled={server.offline || (Boolean(busy) && busy !== 'pull')} busy={busy === 'pull'} onClick={() => void pullBranch()}><IconArrowDown />Pull</Button>
+              </OfflineActionTip>
+            )}
             {!noRemote && (remoteChoice ? (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild><Button size="xs" disabled={Boolean(busy)} busy={busy === 'push'}><IconUpload /><Trans>Push to…</Trans></Button></DropdownMenuTrigger>
+                <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                  <DropdownMenuTrigger asChild><Button size="xs" disabled={server.offline || Boolean(busy)} busy={busy === 'push'}><IconUpload /><Trans>Push to…</Trans></Button></DropdownMenuTrigger>
+                </OfflineActionTip>
                 <DropdownMenuContent>
                   <DropdownMenuLabel><Trans>Remote</Trans></DropdownMenuLabel>
-                  {branch.remotes.map((remote) => <DropdownMenuItem key={remote} onSelect={() => void push(remote)}>{remote}</DropdownMenuItem>)}
+                  {branch.remotes.map((remote) => <DropdownMenuItem key={remote} disabled={server.offline} onSelect={() => void push(remote)}>{remote}</DropdownMenuItem>)}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <Button size="xs" disabled={(Boolean(busy) && busy !== 'push') || !branch.head || (Boolean(branch.upstream) && !branch.ahead)} busy={busy === 'push'} onClick={() => void push()}>
-                <IconUpload />{branch.upstream ? <Trans>Push</Trans> : <Trans>Publish Branch</Trans>}
-              </Button>
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Button size="xs" disabled={server.offline || (Boolean(busy) && busy !== 'push') || !branch.head || (Boolean(branch.upstream) && !branch.ahead)} busy={busy === 'push'} onClick={() => void push()}>
+                  <IconUpload />{branch.upstream ? <Trans>Push</Trans> : <Trans>Publish Branch</Trans>}
+                </Button>
+              </OfflineActionTip>
             ))}
             {!noRemote && !pull.unavailable && (pr ? (
               <Button size="xs" asChild><a href={pr.url} target="_blank" rel="noreferrer noopener"><IconExternalLink /><Trans>Open #{pr.number}</Trans></a></Button>
             ) : (
-              <Button size="xs" disabled={Boolean(busy) || pull.loading || !branch.head} onClick={() => setPrDialog(true)}><IconGitPullRequest /><Trans>Create PR</Trans></Button>
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Button size="xs" disabled={server.offline || Boolean(busy) || pull.loading || !branch.head} onClick={() => setPrDialog(true)}><IconGitPullRequest /><Trans>Create PR</Trans></Button>
+              </OfflineActionTip>
             ))}
             {project.worktree && (
-              <Button size="xs" disabled={Boolean(busy)} onClick={() => setMergeDialog(true)}><IconGitMerge /><Trans>Merge into {mergeTarget}</Trans></Button>
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Button size="xs" disabled={server.offline || Boolean(busy)} onClick={() => setMergeDialog(true)}><IconGitMerge /><Trans>Merge into {mergeTarget}</Trans></Button>
+              </OfflineActionTip>
             )}
             {!noRemote && !pull.unavailable && (
-              <Tip label={t`Refresh PR`}><Button size="icon-xs" variant="quiet" className="ml-auto" aria-label={t`Refresh PR`} busy={pull.loading} onClick={() => void refreshPull()}><IconRefreshCw /></Button></Tip>
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="ml-auto">
+                <Tip label={t`Refresh PR`} disabled={server.offline}><Button size="icon-xs" variant="quiet" className={server.offline ? undefined : 'ml-auto'} aria-label={t`Refresh PR`} disabled={server.offline} busy={pull.loading} onClick={() => void refreshPull()}><IconRefreshCw /></Button></Tip>
+              </OfflineActionTip>
             )}
           </div>
           {pull.unavailable && <p className="text-xs text-fg-4">{pull.unavailable}</p>}
@@ -271,8 +288,8 @@ export function PublishSection({ project, status, sessionId, active, onError, on
                 </>
               )}
               {failedCount > 0 && pr.state === 'OPEN' && (
-                <Tip label={sessionId ? t`Send the failed checks to this conversation` : t`Open a conversation first`}>
-                  <span className="self-start"><Button size="xs" variant="ghost" disabled={!sessionId || (Boolean(busy) && busy !== 'fix')} busy={busy === 'fix'} onClick={() => void fixChecks()}><IconSparkles /><Trans>Ask Agent to Fix</Trans></Button></span>
+                <Tip label={server.offline ? server.sendDisabledReason : sessionId ? t`Send the failed checks to this conversation` : t`Open a conversation first`}>
+                  <span className="self-start"><Button size="xs" variant="ghost" disabled={server.offline || !sessionId || (Boolean(busy) && busy !== 'fix')} busy={busy === 'fix'} onClick={() => void fixChecks()}><IconSparkles /><Trans>Ask Agent to Fix</Trans></Button></span>
                 </Tip>
               )}
             </div>

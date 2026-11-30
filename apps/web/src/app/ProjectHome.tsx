@@ -8,6 +8,7 @@ import { RunnerGame } from '@/components/runner/RunnerGame';
 import { closeRunner, useRunnerOpen } from '@/components/runner/store';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { FeedbackNotices, type FeedbackMessage } from '@/components/ui/feedback-notice';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { api, apiFor, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
@@ -27,6 +28,7 @@ import { useAgentModels } from './session/agentModels';
 import { DirectoryMenu } from './session/DirectoryMenu';
 import { AttemptsDialog, AttemptsHistory } from './session/Attempts';
 import { Composer, type ComposerProps } from './session/Composer';
+import { useServerAvailability } from './state/serverAvailability';
 import type { ModelProviderChoices } from './session/ModelPicker';
 import { modelUsageAliases, type Choice } from './session/model';
 import { useSlashCatalog } from './session/useSlashCatalog';
@@ -556,6 +558,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         variant="hero"
         autoFocus
         projectId={project?.id ?? ''}
+        serverId={activeServerId || undefined}
         referenceProjectId={referenceProjectId}
         referencesEnabled={!quickChat}
         // One composer and one draft across task/chat tabs; only task references are project-bound.
@@ -769,6 +772,7 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
   const quickChat = composer.backendId === 'chat';
   const label = useBackendLabel();
   const { project, backends, backendId, backend, busy, settings, references, onReferencesChange, onError } = composer;
+  const serverAvailability = useServerAvailability({ serverId: composer.serverId || undefined, objectId: project?.id });
   // An unread status is pending, not "no repository": a repository's tools do not dim while it is read.
   const noRepository = useGitStatus(project?.id)?.code === 'NOT_A_GIT_REPOSITORY';
   const [attemptsOpen, setAttemptsOpen] = useState(false);
@@ -825,9 +829,15 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
                 </>
               )}
               {project && !composer.member && !isAssistantProject(project) && <><details open={!mobile} className="group/tools mt-4 md:mt-8"><summary className="flex cursor-pointer list-none select-none items-center gap-1.5 py-3 text-sm text-fg-3 md:hidden [&::-webkit-details-marker]:hidden"><IconChevronRight className="size-3.5 shrink-0 text-fg-4 transition-transform duration-[var(--duration-base)] ease-[var(--ease-standard)] group-open/tools:rotate-90" /><Trans>CLI 与终端工具</Trans></summary><div className="grid gap-2 sm:grid-cols-3">
-                <QuickAction icon={<IconTerminal />} title={t`Shell 终端`} onClick={onOpenShell} />
-                <QuickAction icon={<IconColumns2 />} title={t`并行尝试`} note={t`各自在独立 Worktree`} disabled={busy || Boolean(project.system)} onClick={() => setAttemptsOpen(true)} />
-                <QuickAction icon={<IconHistory />} title={t`继续终端会话`} disabled={Boolean(project.system)} onClick={() => ui.openImportSession(project.id)} />
+                <OfflineActionTip offline={serverAvailability.offline} reason={serverAvailability.actionDisabledReason} className="w-full">
+                  <QuickAction icon={<IconTerminal />} title={t`Shell 终端`} disabled={serverAvailability.offline} onClick={onOpenShell} />
+                </OfflineActionTip>
+                <OfflineActionTip offline={serverAvailability.offline} reason={serverAvailability.actionDisabledReason} className="w-full">
+                  <QuickAction icon={<IconColumns2 />} title={t`并行尝试`} note={t`各自在独立 Worktree`} disabled={busy || Boolean(project.system) || serverAvailability.offline} onClick={() => setAttemptsOpen(true)} />
+                </OfflineActionTip>
+                <OfflineActionTip offline={serverAvailability.offline} reason={serverAvailability.actionDisabledReason} className="w-full">
+                  <QuickAction icon={<IconHistory />} title={t`继续终端会话`} disabled={Boolean(project.system) || serverAvailability.offline} onClick={() => ui.openImportSession(project.id)} />
+                </OfflineActionTip>
               </div></details>
               <AttemptsDialog open={attemptsOpen && !project.system} onOpenChange={setAttemptsOpen} projectId={project.id} directory={noRepository} backends={backends} backendId={backendId} onStarted={onAttemptsStarted} onError={onError}
                 references={references} onReferencesChange={onReferencesChange}

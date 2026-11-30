@@ -7,13 +7,17 @@ import { Collapse } from '@/components/ui/collapse';
 import { Badge, EmptyState, Segmented, Select } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { listRowClass, RowActions, rowConceal } from '@/components/ui/list-row';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { SearchField } from '@/components/ui/search-field';
 import { Tip } from '@/components/ui/tooltip';
 import { IconCheck, IconChevronDown, IconChevronRight, IconEye, IconList, IconListFilter, IconListTodo, IconMessageSquareText, IconPlay, IconPlus, IconSlash, IconSquareKanban } from '@/components/icons';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
+import { toast } from '@/lib/toast';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { cn, readStored, writeStored } from '@/lib/utils';
 import { PageScaffold } from '../PageScaffold';
+import { ServerAction } from '../ServerAvailability';
+import { useServerAvailability } from '../state/serverAvailability';
 import { useStores, useWorkItems } from '../state/stores';
 import { BOARD_STATUSES, WORK_ITEM_DRAG_TYPE, byAttention, byInbox, bySettled, DONE_SHOWN_MS, LIST_STATUSES, summarizeWorkItems, viewWorkItems, type WorkItemView } from './model';
 import { activateWorkItem, AssigneeMark, LiveMark, SectionHeading, StatusIcon, useAssigneeLabel, useStatusLabel, useSubmissionClue, WorkItemNumber } from './parts';
@@ -58,6 +62,7 @@ export interface WorkItemsPageProps {
 export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, onClose, onOpenSidebar, onExpandSidebar, onOpenSession, onStart }: WorkItemsPageProps) {
   const { t } = useLingui();
   const { workItems } = useStores();
+  const server = useServerAvailability();
   const items = useWorkItems((state) => state.items);
   useEffect(() => { workItems.ensureLoaded(); }, [workItems]);
   const statusLabel = useStatusLabel();
@@ -126,12 +131,14 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
 
   const open = (id: string) => setSelectedId((current) => current === id ? undefined : id);
   const start = async (item: WorkItem) => {
+    if (server.offline) { toast.error(server.actionDisabledReason); return false; }
     setStarting(item.id);
     try { return await onStart(item); } finally { setStarting(undefined); }
   };
   /** Moving a card to 进行中 that has never run starts it, as 开始 would. */
   const move = (entry: WorkItemView, status: WorkItemStatus) => {
     if (entry.item.status === status) return;
+    if (server.offline) { toast.error(server.actionDisabledReason); return; }
     if (status === 'doing' && entry.item.status === 'todo' && !entry.sessions.length && entry.item.assignee.kind === 'agent') { void start(entry.item); return; }
     void workItems.update(entry.item.id, { status });
   };
@@ -155,9 +162,13 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
       onOpenSidebar={onOpenSidebar}
       onExpandSidebar={onExpandSidebar}
       // A phone's top bar takes icons only (mobile.md §10.2), as 自动化's 新建 does.
-      actions={mobile
-        ? <Button size="icon-sm" variant="quiet" className="size-11" aria-label={t`新建任务`} onClick={() => setDraft(newDraft())}><IconPlus /></Button>
-        : <Button size="sm" variant="primary" onClick={() => setDraft(newDraft())}><IconPlus /><Trans>新建任务</Trans></Button>}
+      actions={(
+        <ServerAction>
+          {({ offline }) => mobile
+            ? <Button size="icon-sm" variant="quiet" className="size-11" aria-label={t`新建任务`} disabled={offline} onClick={() => setDraft(newDraft())}><IconPlus /></Button>
+            : <Button size="sm" variant="primary" disabled={offline} onClick={() => setDraft(newDraft())}><IconPlus /><Trans>新建任务</Trans></Button>}
+        </ServerAction>
+      )}
       pinned={selected && (
         <WorkItemPanel
           key={selected.item.id}
@@ -180,7 +191,9 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
           icon={<IconSquareKanban />}
           title={t`还没有任务`}
         >
-          <Button variant="secondary" onClick={() => setDraft(newDraft())}><IconPlus /><Trans>新建任务</Trans></Button>
+          <ServerAction>
+            {({ offline }) => <Button variant="secondary" disabled={offline} onClick={() => setDraft(newDraft())}><IconPlus /><Trans>新建任务</Trans></Button>}
+          </ServerAction>
         </EmptyState>
       ) : <>
         <div className="mb-4 flex min-w-0 flex-wrap items-center gap-2">
@@ -365,7 +378,13 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                       <StatusIcon status={status} />
                       <span className="text-sm font-medium text-fg">{statusLabel(status)}</span>
                       <span className="text-xs tabular-nums text-fg-4">{allColumn.length}</span>
-                      {status === 'todo' && <Tip label={t`新建任务`}><Button size="icon-xs" variant="quiet" className="ml-auto" aria-label={t`新建任务`} onClick={() => setDraft(newDraft())}><IconPlus /></Button></Tip>}
+                      {status === 'todo' && (
+                        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="ml-auto">
+                          <Tip label={t`新建任务`} disabled={server.offline}>
+                            <Button size="icon-xs" variant="quiet" className={server.offline ? undefined : 'ml-auto'} aria-label={t`新建任务`} disabled={server.offline} onClick={() => setDraft(newDraft())}><IconPlus /></Button>
+                          </Tip>
+                        </OfflineActionTip>
+                      )}
                     </div>
                     <div className="flex min-h-24 flex-col gap-2 pt-1">
                       {splitDoing ? <>
@@ -496,6 +515,7 @@ export function InboxRow({
   onDismiss: () => void;
 }) {
   const { t } = useLingui();
+  const server = useServerAvailability();
   const statusLabel = useStatusLabel();
   const { item, title, live, liveSession, watchDue, sessions } = entry;
   const stuck = live !== 'waiting' ? item.stuck : undefined;
@@ -539,12 +559,26 @@ export function InboxRow({
         )}
         {showPrimaryAction && (
           item.status === 'review'
-            ? <Tip label={t`完成`}><Button size="icon-xs" variant="secondary" aria-label={t`完成`} onClick={onDone}><IconCheck /></Button></Tip>
-            : <Tip label={t`恢复进行中`}><Button size="icon-xs" variant="secondary" aria-label={t`恢复进行中`} onClick={onResume}><IconPlay /></Button></Tip>
+            ? (
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Tip label={t`完成`} disabled={server.offline}>
+                  <Button size="icon-xs" variant="secondary" aria-label={t`完成`} disabled={server.offline} onClick={onDone}><IconCheck /></Button>
+                </Tip>
+              </OfflineActionTip>
+            )
+            : (
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Tip label={t`恢复进行中`} disabled={server.offline}>
+                  <Button size="icon-xs" variant="secondary" aria-label={t`恢复进行中`} disabled={server.offline} onClick={onResume}><IconPlay /></Button>
+                </Tip>
+              </OfflineActionTip>
+            )
         )}
-        <Tip label={t`无需关注`}>
-          <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} onClick={onDismiss}><IconSlash /></Button>
-        </Tip>
+        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+          <Tip label={t`无需关注`} disabled={server.offline}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
+          </Tip>
+        </OfflineActionTip>
       </AttentionRowEnd>
     </div>
   );
@@ -564,6 +598,7 @@ function WatchingRow({
   onDismiss: () => void;
 }) {
   const { t } = useLingui();
+  const server = useServerAvailability();
   const { item, title, live, watchDue } = entry;
   const [dragging, setDragging] = useState(false);
   const metaParts: string[] = [];
@@ -594,15 +629,21 @@ function WatchingRow({
       {projectName && <span className="hidden max-w-24 shrink-0 truncate text-xs text-fg-4 sm:inline">{projectName}</span>}
       <span className="min-w-0 flex-1 truncate">{title}</span>
       <AttentionRowEnd assignee={item.assignee} time={item.statusAt} tone={watchDue ? 'text-warning' : 'text-fg-3'} reason={meta}>
-        <Tip label={t`恢复进行中`}>
-          <Button size="icon-xs" variant="quiet" aria-label={t`恢复进行中`} onClick={onResume}><IconPlay /></Button>
-        </Tip>
-        <Tip label={t`完成`}>
-          <Button size="icon-xs" variant="quiet" aria-label={t`完成`} onClick={onDone}><IconCheck /></Button>
-        </Tip>
-        <Tip label={t`无需关注`}>
-          <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} onClick={onDismiss}><IconSlash /></Button>
-        </Tip>
+        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+          <Tip label={t`恢复进行中`} disabled={server.offline}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`恢复进行中`} disabled={server.offline} onClick={onResume}><IconPlay /></Button>
+          </Tip>
+        </OfflineActionTip>
+        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+          <Tip label={t`完成`} disabled={server.offline}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`完成`} disabled={server.offline} onClick={onDone}><IconCheck /></Button>
+          </Tip>
+        </OfflineActionTip>
+        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+          <Tip label={t`无需关注`} disabled={server.offline}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
+          </Tip>
+        </OfflineActionTip>
       </AttentionRowEnd>
     </div>
   );

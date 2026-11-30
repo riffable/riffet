@@ -31,6 +31,8 @@ import { useListWindow } from '@/lib/use-list-window';
 import { useDeletionLoading } from './SessionDeletion';
 import { useHeld } from './session/sessionLayout';
 import { useLists, useStores, useWorkItems } from './state/stores';
+import { useServerAvailability } from './state/serverAvailability';
+import { ServerAction } from './ServerAvailability';
 import { SIDEBAR_DESTINATION_META, WEB_SIDEBAR_DESTINATIONS, type WebSidebarDestination } from './sidebarDestinations';
 import { SidebarDestinationRows, sidebarNavRow } from './SidebarDestinationRows';
 import { useSidebarPinned, useTeamMemberOrder } from './useSidebarPinned';
@@ -262,6 +264,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   const taskStatus = useWorkItems((state) => session.workItemId ? state.summaries?.find((entry) => entry.id === session.workItemId)?.status : undefined);
   // Remote conversations carry a quiet link icon with 1 peer, or its short alias when 2+ peers exist.
   const server = useServerBadge(session.id);
+  const serverOffline = useServerAvailability({ objectId: session.id }).offline;
   const place = projectName;
   return (
     <ListRow
@@ -310,18 +313,18 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
         <span className={cn('col-start-1 row-start-1 text-2xs tabular-nums', rowConceal, mobile ? 'text-fg-3 opacity-70' : session.state === 'waiting' ? 'text-warning' : 'text-fg-4')}>{!mobile && session.state === 'waiting' ? t({ message: '待确认', context: 'workbench-session-pending' }) : time}</span>
         <span className={cn('col-start-1 row-start-1 z-10 flex shrink-0', rowReveal)}>
         <RowMenu label={t`会话操作`}>
-          <DropdownMenuItem onSelect={() => onAction(session, 'rename')}><IconPencilLine /><Trans>重命名</Trans></DropdownMenuItem>
-          {!hideTags && <DropdownMenuItem onSelect={() => onAction(session, 'tags')}><IconTag /><Trans>编辑标签</Trans></DropdownMenuItem>}
+          <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'rename')}><IconPencilLine /><Trans>重命名</Trans></DropdownMenuItem>
+          {!hideTags && <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'tags')}><IconTag /><Trans>编辑标签</Trans></DropdownMenuItem>}
           {!hideTags && (session.workItemId
             ? <TaskStatusSub workItemId={session.workItemId} />
-            : <DropdownMenuItem onSelect={() => onAction(session, 'work-item')}><IconSquareKanban /><Trans>转为任务</Trans></DropdownMenuItem>)}
-          <DropdownMenuItem onSelect={() => onAction(session, 'pin')}>{session.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}</DropdownMenuItem>
+            : <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'work-item')}><IconSquareKanban /><Trans>转为任务</Trans></DropdownMenuItem>)}
+          <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'pin')}>{session.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}</DropdownMenuItem>
           {tabsOn && !mobile && !session.archivedAt && (kept
             ? <DropdownMenuItem onSelect={() => tabs.close(session.id)}><IconX /><Trans>移出标签栏</Trans></DropdownMenuItem>
             : <DropdownMenuItem onSelect={() => tabs.add(session.id)}><IconPlus /><Trans>加入标签栏</Trans></DropdownMenuItem>)}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => onAction(session, 'archive')}>{session.archivedAt ? <><IconArchiveRestore /><Trans context="workbench-restore-session">恢复会话</Trans></> : <><IconArchive /><Trans>归档会话</Trans></>}</DropdownMenuItem>
-          {deletable && <DropdownMenuItem variant="danger" disabled={deleting} onSelect={() => onAction(session, 'delete')}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>}
+          <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'archive')}>{session.archivedAt ? <><IconArchiveRestore /><Trans context="workbench-restore-session">恢复会话</Trans></> : <><IconArchive /><Trans>归档会话</Trans></>}</DropdownMenuItem>
+          {deletable && <DropdownMenuItem variant="danger" disabled={deleting || serverOffline} onSelect={() => onAction(session, 'delete')}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>}
         </RowMenu>
         </span>
       </span>
@@ -641,8 +644,19 @@ export function Sidebar(props: Props) {
     const view = mainViewMap.get(id)!;
     return { icon: viewIcon(view), label: view.title, open: () => props.onOpenMainView?.(view.id), active: props.activeMainViewId === view.id, trailing: undefined };
   };
+  const { lists } = useStores();
   const offlineBanner = props.stale?.mode === 'offline' && (
-    <Notice tone="warning" className="mx-2 mb-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs">{offlineLabel(props.stale.savedAt)}</Notice>
+    <Notice
+      tone="warning"
+      className="mx-2 mb-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+      action={
+        <Button size="xs" variant="quiet" className="h-5 shrink-0 px-1.5 text-warning hover:bg-warning/15 hover:text-warning" onClick={() => lists.retryConnection()}>
+          <Trans>重试</Trans>
+        </Button>
+      }
+    >
+      {offlineLabel(props.stale.savedAt)}
+    </Notice>
   );
   // A network blip folds the banner away; it keeps its text until it has.
   const heldOfflineBanner = useHeld(offlineBanner);
@@ -704,11 +718,15 @@ export function Sidebar(props: Props) {
               </button>
               {props.onCreateMember && (
                 <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover/team:opacity-100 focus-within:opacity-100 no-hover:opacity-100">
-                  <Tip label={t`新建成员`}>
-                    <button type="button" aria-label={t`新建成员`} onClick={props.onCreateMember} className="grid size-6 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg">
-                      <IconPlus className="size-3.5" />
-                    </button>
-                  </Tip>
+                  <ServerAction>
+                    {({ offline }) => (
+                      <Tip label={t`新建成员`} disabled={offline}>
+                        <button type="button" aria-label={t`新建成员`} disabled={offline} onClick={props.onCreateMember} className="grid size-6 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg disabled:opacity-50">
+                          <IconPlus className="size-3.5" />
+                        </button>
+                      </Tip>
+                    )}
+                  </ServerAction>
                 </div>
               )}
             </div>

@@ -303,6 +303,7 @@ function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
       <FeedbackNotice scope={`${parent.id}:${draft.id}`} message={!uncertain && error} tone="danger" className="mb-2" />
       <Composer
         projectId={parent.projectId}
+        serverObjectId={parent.id}
         draftKey={`discussion:${draft.id}`}
         disabled={sending || uncertain}
         autoFocus={active}
@@ -433,6 +434,9 @@ function DiscussionConversation({ session, initialRun, active, enterBehavior, on
       <FeedbackNotice scope={session.id} message={error} tone="danger" />
       <Composer
         projectId={session.projectId}
+        serverObjectId={session.id}
+        serverOffline={native.statusKnown && !native.connected}
+        onRetryConnection={native.retryConnection}
         draftKey={session.id}
         autoFocus={active}
         embedded

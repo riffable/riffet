@@ -48,6 +48,16 @@ msgstr "Auto-deny in {0}"
 msgid "{0} 条排队消息"
 msgstr "{0, plural, one {# queued message} other {# queued messages}}"
 
+#. placeholder {0}: offline.serverName
+#: src/app/session/nativeRunCommands.ts
+msgid "{0} 离线，请稍后重试"
+msgstr "{0} is offline. Try again later."
+
+#. placeholder {0}: offline.serverName
+#: src/app/session/nativeRunCommands.ts
+msgid "{0} 离线，重连后可发送"
+msgstr "{0} is offline. Reconnect to send."
+
 #. placeholder {0}: formatTime(expiresAt)
 #: src/app/session/NativeInteractionCard.tsx
 msgid "{0} 自动拒绝"
@@ -1937,6 +1947,14 @@ msgstr "The server is out of date"
 #: src/app/session/nativeRunCommands.ts
 msgid "服务器版本过旧，请更新后重试"
 msgstr "Update the server before trying again"
+
+#: src/app/session/nativeRunCommands.ts
+msgid "服务器离线，请稍后重试"
+msgstr "Server is offline. Try again later."
+
+#: src/app/session/nativeRunCommands.ts
+msgid "服务器离线，重连后可发送"
+msgstr "Server is offline. Reconnect to send."
 
 #: src/app/session/ToolsPicker.tsx
 msgid "未允许"

@@ -13,6 +13,8 @@ import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, formatDateTime, newId } from '@/lib/utils';
 import { PageScaffold } from '../PageScaffold';
+import { ServerAction } from '../ServerAvailability';
+import { useServerAvailability } from '../state/serverAvailability';
 import { automationKind, describeTrigger, formatWhen } from './automation';
 import { AutomationEditor, type AutomationEditorState } from './AutomationEditor';
 import { QuickCreate } from './QuickCreate';
@@ -179,18 +181,19 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
     const where = item.followUp ? sessionById.get(item.followUp.sessionId)?.title : projectName(item.projectId);
     return [trigger ? describeTrigger(trigger) : undefined, where].filter(Boolean).join(' · ');
   };
+  const serverOffline = useServerAvailability().offline;
   const menu = (item: Automation) => (
     <RowMenu label={t`${item.name} 的操作`}>
       {item.followUp ? <>
         {hasSession(item.followUp.sessionId) && <DropdownMenuItem onSelect={() => onOpenSession(item.followUp!.sessionId)}><IconArrowLeft className="rotate-180" /><Trans>打开会话</Trans></DropdownMenuItem>}
-        <DropdownMenuItem variant="danger" onSelect={() => void remove(item)}><IconX /><Trans context="tasks-cancel-action">取消</Trans></DropdownMenuItem>
+        <DropdownMenuItem variant="danger" disabled={serverOffline} onSelect={() => void remove(item)}><IconX /><Trans context="tasks-cancel-action">取消</Trans></DropdownMenuItem>
       </> : <>
-        <DropdownMenuItem disabled={Boolean(running)} onSelect={() => item.projectId ? void run(item) : setChoosing(item)}><IconPlay /><Trans>立即运行</Trans></DropdownMenuItem>
+        <DropdownMenuItem disabled={serverOffline || Boolean(running)} onSelect={() => item.projectId ? void run(item) : setChoosing(item)}><IconPlay /><Trans>立即运行</Trans></DropdownMenuItem>
         {hasSession(item.lastSessionId) && <DropdownMenuItem onSelect={() => onOpenSession(item.lastSessionId!)}><IconArrowLeft className="rotate-180" /><Trans>打开上次的会话</Trans></DropdownMenuItem>}
-        <DropdownMenuItem onSelect={() => setEditing({ automation: item })}><IconPencilLine /><Trans>编辑</Trans></DropdownMenuItem>
-        {!item.triggers.length && <DropdownMenuItem onSelect={() => setEditing({ automation: item, focus: 'when' })}><IconCalendarClock /><Trans>添加计划</Trans></DropdownMenuItem>}
+        <DropdownMenuItem disabled={serverOffline} onSelect={() => setEditing({ automation: item })}><IconPencilLine /><Trans>编辑</Trans></DropdownMenuItem>
+        {!item.triggers.length && <DropdownMenuItem disabled={serverOffline} onSelect={() => setEditing({ automation: item, focus: 'when' })}><IconCalendarClock /><Trans>添加计划</Trans></DropdownMenuItem>}
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="danger" onSelect={() => void remove(item)}><IconTrash2 /><Trans context="tasks-delete-action">删除</Trans></DropdownMenuItem>
+        <DropdownMenuItem variant="danger" disabled={serverOffline} onSelect={() => void remove(item)}><IconTrash2 /><Trans context="tasks-delete-action">删除</Trans></DropdownMenuItem>
       </>}
     </RowMenu>
   );
@@ -199,7 +202,7 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
     ? (hasSession(item.followUp.sessionId) ? () => onOpenSession(item.followUp!.sessionId) : undefined)
     : () => setEditing({ automation: item });
   const switchOf = (item: Automation) => (
-    <Switch checked={item.enabled} disabled={toggling.has(item.id)} onCheckedChange={(enabled) => void toggle(item, enabled)} aria-label={item.enabled ? t`暂停` : t`启用`} />
+    <Switch checked={item.enabled} disabled={serverOffline || toggling.has(item.id)} onCheckedChange={(enabled) => void toggle(item, enabled)} aria-label={item.enabled ? t`暂停` : t`启用`} />
   );
 
   const loading = !automations;
@@ -207,7 +210,15 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
   return (
     <PageScaffold
       title={<Trans>自动化</Trans>}
-      actions={<Tip label={t`新建`}><Button size="icon-sm" variant="quiet" className="max-md:size-11" aria-label={t`新建`} onClick={() => setEditing({ seed: { projectId: project?.id } })}><IconPlus /></Button></Tip>}
+      actions={(
+        <ServerAction>
+          {({ offline }) => (
+            <Tip label={t`新建`} disabled={offline}>
+              <Button size="icon-sm" variant="quiet" className="max-md:size-11" aria-label={t`新建`} disabled={offline} onClick={() => setEditing({ seed: { projectId: project?.id } })}><IconPlus /></Button>
+            </Tip>
+          )}
+        </ServerAction>
+      )}
       columnClassName="flex flex-col gap-8"
       sidebarCollapsed={sidebarCollapsed}
       onClose={onClose}
@@ -252,11 +263,15 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
               <div className={listClass}>
                 {manual.map((item) => (
                   <Row key={item.id} title={item.name} mark={agentMark(item)} sub={subOf(item)} onOpen={openOf(item)}>
-                    <Tip label={t`运行`}>
-                      <Button size="icon-sm" variant="quiet" className="max-md:size-11" aria-label={t`运行`} disabled={Boolean(running)} busy={running === item.id} onClick={() => item.projectId ? void run(item) : setChoosing(item)}>
-                        <IconPlay />
-                      </Button>
-                    </Tip>
+                    <ServerAction>
+                      {({ offline }) => (
+                        <Tip label={t`运行`} disabled={offline}>
+                          <Button size="icon-sm" variant="quiet" className="max-md:size-11" aria-label={t`运行`} disabled={offline || Boolean(running)} busy={running === item.id} onClick={() => item.projectId ? void run(item) : setChoosing(item)}>
+                            <IconPlay />
+                          </Button>
+                        </Tip>
+                      )}
+                    </ServerAction>
                     {menu(item)}
                   </Row>
                 ))}

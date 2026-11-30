@@ -21,6 +21,8 @@ import { useGitStatus, watchGitStatus } from './state/gitStatusStore';
 import { SessionInfo } from './SessionInfo';
 import { AssistantInstructions, useAssistantSetup } from './work-items/AssistantSetup';
 import { useCatalog, useLists, useNav } from './state/stores';
+import { useServerAvailability } from './state/serverAvailability';
+import { OfflineStatusPill } from '@/components/ui/server-state';
 import type { ContextUsage } from './session/model';
 import { TabChromeContext } from './tabs/chrome';
 import { useShortcutHint } from './shortcuts';
@@ -172,16 +174,18 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
   // Shared with the changes panel. A turn ending or the panel opening is when the count most likely moved.
   useEffect(() => (projectId && !ownDirectory ? watchGitStatus(projectId, true) : undefined), [projectId, ownDirectory, session?.id, session?.state, panelTab]);
 
+  const availability = useServerAvailability({ objectId: session?.id ?? project?.id });
+  const showHeaderOffline = availability.offline && status === undefined && (sidebarCollapsed || mobile || availability.peerOffline);
   const sessionActions: HeaderAction[] = session ? [
-    ...(onRename ? [{ id: 'rename', icon: <IconPencilLine />, label: t`重命名`, onSelect: onRename }] : []),
-    ...(onEditTags ? [{ id: 'tags', icon: <IconTag />, label: t`编辑标签`, onSelect: onEditTags }] : []),
-    ...(onTogglePin ? [{ id: 'pin', icon: session.pinnedAt ? <IconPinOff /> : <IconPin />, label: session.pinnedAt ? t`取消置顶` : t`置顶会话`, onSelect: onTogglePin }] : []),
+    ...(onRename ? [{ id: 'rename', icon: <IconPencilLine />, label: t`重命名`, disabled: availability.offline, onSelect: onRename }] : []),
+    ...(onEditTags ? [{ id: 'tags', icon: <IconTag />, label: t`编辑标签`, disabled: availability.offline, onSelect: onEditTags }] : []),
+    ...(onTogglePin ? [{ id: 'pin', icon: session.pinnedAt ? <IconPinOff /> : <IconPin />, label: session.pinnedAt ? t`取消置顶` : t`置顶会话`, disabled: availability.offline, onSelect: onTogglePin }] : []),
   ] : [];
   const archiveAction: HeaderAction | undefined = session && onToggleArchive
-    ? { id: 'archive', icon: session.archivedAt ? <IconArchiveRestore /> : <IconArchive />, label: session.archivedAt ? t({ message: '恢复会话', context: 'workbench-restore-session' }) : t`归档会话`, onSelect: onToggleArchive }
+    ? { id: 'archive', icon: session.archivedAt ? <IconArchiveRestore /> : <IconArchive />, label: session.archivedAt ? t({ message: '恢复会话', context: 'workbench-restore-session' }) : t`归档会话`, disabled: availability.offline, onSelect: onToggleArchive }
     : undefined;
   const deleteAction: HeaderAction | undefined = session && onDelete
-    ? { id: 'delete', icon: <IconTrash2 />, label: t`删除…`, onSelect: onDelete, disabled: Boolean(deleteDisabled), danger: true }
+    ? { id: 'delete', icon: <IconTrash2 />, label: t`删除…`, onSelect: onDelete, disabled: Boolean(deleteDisabled) || availability.offline, danger: true }
     : undefined;
   // Where to go (changes, files, terminal) lives in 会话信息; this menu is only what can be done to the session.
   const desktopGroups: HeaderAction[][] = [menu, sessionActions, [...(archiveAction ? [archiveAction] : []), ...(deleteAction ? [deleteAction] : [])]].filter((group) => group.length > 0);
@@ -228,6 +232,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
     <div className="flex shrink-0 items-center justify-self-end gap-0.5">
       {/* Alerts arrive with the session's data; each fades in where it lands instead of popping into the row. */}
       {views && <>{views}<span aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-line-strong" /></>}
+      {showHeaderOffline && <OfflineStatusPill label={availability.label} onRetry={availability.retry} />}
       {alerts && <HeaderAlerts key={alertsKey}>{alerts}</HeaderAlerts>}
       {member && onOpenMemberConfig && (
         <Tip label={t`成员设置`}>
@@ -334,12 +339,13 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
               {/* Inside this button a status pill stays a badge: the phone keeps its own row for the
                   action in the conversation, or the sheet this opens lists it. */}
               {status && <span className="flex shrink-0" role="status"><StatusPillActions.Provider value={false}>{status}</StatusPillActions.Provider></span>}
+              {showHeaderOffline && <span className="flex shrink-0" role="status"><StatusPillActions.Provider value={false}><OfflineStatusPill label={availability.label} onRetry={availability.retry} /></StatusPillActions.Provider></span>}
             </button>
           )}
           {isAssistantMain && !mobile && <span className="min-w-0 truncate font-medium text-fg">{title}</span>}
           {session && !mobile && !isAssistantMain && (
             <>
-              <button type="button" onClick={onRename} disabled={!onRename} className="-mx-1 min-w-0 truncate rounded-md px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" title={title} aria-label={t`重命名会话`}>
+              <button type="button" onClick={onRename} disabled={!onRename || availability.offline} className="-mx-1 min-w-0 truncate rounded-md px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" title={availability.offline ? availability.actionDisabledReason : title} aria-label={t`重命名会话`}>
                 {title}
               </button>
               {worktreeBadge}

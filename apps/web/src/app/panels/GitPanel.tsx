@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { EmptyState, Input, Segmented, Spinner, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type ProjectRecord } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
@@ -21,6 +22,7 @@ import { PublishSection } from './PublishSection';
 import { WorktreeSection } from './WorktreeSection';
 import { isComposingKey } from '../session/composerKeyboard';
 import { refreshGitStatus, useGitStatus, watchGitStatus } from '../state/gitStatusStore';
+import { useServerAvailability } from '../state/serverAvailability';
 
 const staged = (entry: GitEntry) => entry.index !== ' ' && entry.index !== '?';
 const unstaged = (entry: GitEntry) => entry.worktree !== ' ' || entry.index === '?';
@@ -204,14 +206,17 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
   const stagedCount = useMemo(() => status?.entries.filter(staged).length ?? 0, [status]);
   const unstagedCount = useMemo(() => status?.entries.filter(unstaged).length ?? 0, [status]);
 
+  const server = useServerAvailability({ objectId: projectId });
+  const actionBusy = busy || server.offline;
   const run = async (task: () => Promise<unknown>, failure: string) => {
+    if (server.offline) { onError(server.actionDisabledReason); return false; }
     setBusy(true);
     try { await task(); return true; }
     catch (error) { onError(errorMessage(error, failure)); return false; }
     finally { setBusy(false); }
   };
 
-  const canCommit = Boolean(message.trim()) && stagedCount > 0 && !busy;
+  const canCommit = Boolean(message.trim()) && stagedCount > 0 && !actionBusy;
   const commit = () => {
     if (!canCommit) return;
     void run(async () => { await api.commit(projectId, message.trim()); setMessage(''); toast.success(t`Committed`); await refreshStatus(); }, t`Commit failed`);
@@ -327,7 +332,9 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 px-3 py-2">
         <Segmented size="xs" className="max-md:[&_button]:h-8 max-md:[&_button]:px-3 max-md:[&_button]:text-sm" value={tab} onChange={setTab} ariaLabel={t`Git view`} options={[{ value: 'changes', label: t`Changes` }, ...(status ? [{ value: 'history' as const, label: t`History` }] : []), { value: 'checkpoints', label: t`Checkpoints` }, ...(!project.system ? [{ value: 'worktrees' as const, label: t`Worktrees` }] : [])]} />
-        {(tab === 'changes' || tab === 'history') && <Tip label={t`Refresh`}><Button size="icon-xs" variant="quiet" className="ml-auto max-md:size-10" aria-label={t`Refresh`} onClick={() => void refreshStatus()}><IconRefreshCw /></Button></Tip>}
+        {server.offline
+          ? <OfflineStatusPill label={server.label} onRetry={server.retry} className="ml-auto" />
+          : (tab === 'changes' || tab === 'history') && <Tip label={t`Refresh`}><Button size="icon-xs" variant="quiet" className="ml-auto max-md:size-10" aria-label={t`Refresh`} onClick={() => void refreshStatus()}><IconRefreshCw /></Button></Tip>}
       </div>
 
       {tab === 'changes' && (
@@ -341,8 +348,12 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
                 {(turn || comparable) && <Segmented size="xs" className="shrink-0" value={shownScope} onChange={setScope} ariaLabel={t`Compare with`} options={[{ value: 'working', label: 'Uncommitted' }, ...(turn ? [{ value: 'turn' as const, label: t`This Turn` }] : []), ...(comparable ? [{ value: 'branch' as const, label: t`Branch` }] : [])]} />}
                 {shownScope === 'working' && status.entries.length > 0 && (
                   <>
-                    <Button size="xs" variant="ghost" className="ml-auto shrink-0" disabled={!unstagedCount || busy} onClick={() => void run(async () => { await api.stage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't stage`)}><Trans>Stage All</Trans></Button>
-                    <Button size="xs" variant="ghost" className="shrink-0" disabled={!stagedCount || busy} onClick={() => void run(async () => { await api.unstage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't unstage`)}><Trans>Unstage All</Trans></Button>
+                    <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="ml-auto shrink-0">
+                      <Button size="xs" variant="ghost" className={cn('shrink-0', !server.offline && 'ml-auto')} disabled={!unstagedCount || actionBusy} onClick={() => void run(async () => { await api.stage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't stage`)}><Trans>Stage All</Trans></Button>
+                    </OfflineActionTip>
+                    <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="shrink-0">
+                      <Button size="xs" variant="ghost" className="shrink-0" disabled={!stagedCount || actionBusy} onClick={() => void run(async () => { await api.unstage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't unstage`)}><Trans>Unstage All</Trans></Button>
+                    </OfflineActionTip>
                   </>
                 )}
               </div>
@@ -361,9 +372,9 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
                     {directory && <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{directory}</span>}
                   </button>
                   <span className="flex shrink-0 items-center opacity-0 transition-opacity pointer-events-none group-hover/git:opacity-100 group-hover/git:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto no-hover:opacity-100 no-hover:pointer-events-auto">
-                    {unstaged(entry) && <Tip label={t`Discard`}><Button size="icon-xs" variant="quiet" className="no-hover:size-10" aria-label={t`Discard`} disabled={busy} onClick={() => discardFile(entry)}><IconUndo2 /></Button></Tip>}
-                    {unstaged(entry) && <Tip label={t`Stage`}><Button size="icon-xs" variant="quiet" className="no-hover:size-10" aria-label={t`Stage`} disabled={busy} onClick={() => void run(async () => { await api.stage(projectId, [entry.path]); await refreshStatus(); }, t`Couldn't stage`)}><IconPlus /></Button></Tip>}
-                    {staged(entry) && <Tip label={t`Unstage`}><Button size="icon-xs" variant="quiet" className="no-hover:size-10" aria-label={t`Unstage`} disabled={busy} onClick={() => void run(async () => { await api.unstage(projectId, [entry.path]); await refreshStatus(); }, t`Couldn't unstage`)}><IconMinus /></Button></Tip>}
+                    {unstaged(entry) && <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}><Tip label={t`Discard`} disabled={server.offline}><Button size="icon-xs" variant="quiet" className="no-hover:size-10" aria-label={t`Discard`} disabled={actionBusy} onClick={() => discardFile(entry)}><IconUndo2 /></Button></Tip></OfflineActionTip>}
+                    {unstaged(entry) && <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}><Tip label={t`Stage`} disabled={server.offline}><Button size="icon-xs" variant="quiet" className="no-hover:size-10" aria-label={t`Stage`} disabled={actionBusy} onClick={() => void run(async () => { await api.stage(projectId, [entry.path]); await refreshStatus(); }, t`Couldn't stage`)}><IconPlus /></Button></Tip></OfflineActionTip>}
+                    {staged(entry) && <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}><Tip label={t`Unstage`} disabled={server.offline}><Button size="icon-xs" variant="quiet" className="no-hover:size-10" aria-label={t`Unstage`} disabled={actionBusy} onClick={() => void run(async () => { await api.unstage(projectId, [entry.path]); await refreshStatus(); }, t`Couldn't unstage`)}><IconMinus /></Button></Tip></OfflineActionTip>}
                   </span>
                   {(entry.added || entry.removed) ? <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">{entry.added ? <span className="text-success">+{entry.added}</span> : null}{entry.removed ? <span className="text-danger">−{entry.removed}</span> : null}</span> : null}
                   {reviews.some((comment) => comment.path === entry.path) && <IconMessageSquareText className="size-3 shrink-0 text-accent" aria-label={t`Has comments`} />}
@@ -404,8 +415,8 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
                   <IconChevronRight className={cn('size-3 text-fg-4 transition-transform', reviewOpen && 'rotate-90')} />
                 </button>
                 <Button size="xs" variant="quiet" className="ml-auto" disabled={busy} onClick={clearReviews}><Trans>Clear</Trans></Button>
-                <Tip label={sessionId ? t`Send as one message to this conversation` : t`Open a conversation first`}>
-                  <span><Button size="xs" variant="primary" disabled={!sessionId || busy} onClick={sendReviews}><IconSend /><Trans>Send to Agent</Trans></Button></span>
+                <Tip label={server.offline ? server.sendDisabledReason : sessionId ? t`Send as one message to this conversation` : t`Open a conversation first`}>
+                  <span><Button size="xs" variant="primary" disabled={!sessionId || actionBusy} onClick={sendReviews}><IconSend /><Trans>Send to Agent</Trans></Button></span>
                 </Tip>
               </div>
               <Collapse open={reviewOpen}>
@@ -427,9 +438,11 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
             <div className="flex shrink-0 flex-col gap-2 edge-t p-3">
               <Textarea className="min-h-16 text-sm" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t`Commit message (⌘↵)`} aria-label={t`Commit message`}
                 onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isComposingKey(event.nativeEvent)) { event.preventDefault(); commit(); } }} />
-              <Button variant="primary" size="sm" className="max-md:h-11" disabled={!canCommit} onClick={commit}>
-                <IconGitCommitHorizontal />{stagedCount ? plural(stagedCount, { 1: 'Commit # File', other: 'Commit # Files' }) : t({ message: 'Commit', context: 'panels-commit-action' })}
-              </Button>
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="w-full">
+                <Button variant="primary" size="sm" className="w-full max-md:h-11" disabled={!canCommit} onClick={commit}>
+                  <IconGitCommitHorizontal />{stagedCount ? plural(stagedCount, { 1: 'Commit # File', other: 'Commit # Files' }) : t({ message: 'Commit', context: 'panels-commit-action' })}
+                </Button>
+              </OfflineActionTip>
             </div>
           )}
         </>
@@ -439,7 +452,9 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex shrink-0 gap-2 px-3 pb-2">
             <Input value={checkpointTitle} onChange={(event) => setCheckpointTitle(event.target.value)} placeholder={t`Checkpoint name (optional)`} />
-            <Button size="md" disabled={busy} onClick={() => void run(async () => { await api.createCheckpoint(projectId, { ...(sessionId ? { sessionId } : {}), ...(checkpointTitle.trim() ? { title: checkpointTitle.trim() } : {}) }); setCheckpointTitle(''); toast.success(t`Checkpoint saved`); await refreshCheckpoints(); }, t`Couldn't create the checkpoint`)}><IconSave /><Trans>Save</Trans></Button>
+            <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+              <Button size="md" disabled={actionBusy} onClick={() => void run(async () => { await api.createCheckpoint(projectId, { ...(sessionId ? { sessionId } : {}), ...(checkpointTitle.trim() ? { title: checkpointTitle.trim() } : {}) }); setCheckpointTitle(''); toast.success(t`Checkpoint saved`); await refreshCheckpoints(); }, t`Couldn't create the checkpoint`)}><IconSave /><Trans>Save</Trans></Button>
+            </OfflineActionTip>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             {!checkpoints && <div className="flex justify-center py-10"><Spinner /></div>}
@@ -453,7 +468,9 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
                       <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 transition-transform', list && 'rotate-90')} />
                       <span className="min-w-0 truncate text-sm font-medium text-fg">{checkpoint.title}</span>
                     </button>
-                    <Button size="xs" variant="ghost" className="opacity-0 group-hover/cp:opacity-100 no-hover:h-10 no-hover:opacity-100" disabled={busy} onClick={() => void restore(checkpoint)}><IconRotateCcw /><Trans>Restore</Trans></Button>
+                    <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                      <Button size="xs" variant="ghost" className="opacity-0 group-hover/cp:opacity-100 no-hover:h-10 no-hover:opacity-100" disabled={actionBusy} onClick={() => void restore(checkpoint)}><IconRotateCcw /><Trans>Restore</Trans></Button>
+                    </OfflineActionTip>
                   </div>
                   <span className="pl-5 text-xs text-fg-3">{gitDateTime(checkpoint.createdAt)} · {checkpoint.excluded.length ? `${plural(checkpoint.files, { 1: '# file', other: '# files' })} · ${t`${checkpoint.excluded.length} excluded`}` : plural(checkpoint.files, { 1: '# file', other: '# files' })}</span>
                   {list && (

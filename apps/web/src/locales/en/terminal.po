@@ -376,10 +376,6 @@ msgid "更多操作"
 msgstr "More actions"
 
 #: src/app/terminal/NativeSession.tsx
-msgid "服务器离线，重连后可发送"
-msgstr "Server is offline. Reconnect to send."
-
-#: src/app/terminal/NativeSession.tsx
 msgid "未命名会话"
 msgstr "Untitled session"
 

@@ -556,9 +556,25 @@ msgstr "暖紫玫瑰调，低饱和的纸感配色。"
 msgid "暖象牙底与黏土橙。"
 msgstr "暖象牙底与黏土橙。"
 
+#: src/lib/errors.ts
+msgid "服务器正在启动，请稍后重试"
+msgstr "服务器正在启动，请稍后重试"
+
+#: src/lib/errors.ts
+msgid "服务器正在重启，请稍后重试"
+msgstr "服务器正在重启，请稍后重试"
+
 #: src/lib/api.ts
 msgid "服务器版本过旧，请更新后重试"
 msgstr "服务器版本过旧，请更新后重试"
+
+#: src/components/ui/server-state.tsx
+msgid "服务器离线"
+msgstr "服务器离线"
+
+#: src/lib/errors.ts
+msgid "服务器离线，请稍后重试"
+msgstr "服务器离线，请稍后重试"
 
 #: src/lib/theme-library.ts
 msgid "服务器返回的主题库无法读取"
@@ -869,6 +885,10 @@ msgstr "重新加载"
 #: src/components/ErrorBoundary.tsx
 msgid "重试"
 msgstr "重试"
+
+#: src/components/ui/server-state.tsx
+msgid "重试连接"
+msgstr "重试连接"
 
 #: src/lib/theme-role-labels.ts
 msgid "青"

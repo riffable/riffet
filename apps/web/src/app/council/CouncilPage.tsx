@@ -13,6 +13,7 @@ import { confirmDialog } from '@/lib/dialogs';
 import { PageScaffold } from '../PageScaffold';
 import { Composer } from '../session/Composer';
 import { useCouncil, useNav, useSettings, useStores } from '../state/stores';
+import { useServerAvailability } from '../state/serverAvailability';
 import { CouncilAside, CouncilOverviewMenu } from './CouncilAside';
 import { CouncilExportDialog, defaultExportBody } from './CouncilExportDialog';
 import { CouncilLaunch } from './CouncilLaunch';
@@ -199,14 +200,19 @@ export function CouncilPage({
     if (missingId) forget(missingId);
   }, [forget, missingId]);
 
+  const server = useServerAvailability();
   const run = useCallback(async <T,>(action: () => Promise<T>, failure: string): Promise<T | undefined> => {
+    if (server.offline) {
+      toast.error(server.actionDisabledReason);
+      return undefined;
+    }
     try {
       return await action();
     } catch (error) {
       toast.error(errorMessage(error, failure));
       return undefined;
     }
-  }, []);
+  }, [server.offline, server.actionDisabledReason]);
 
   const create = async (request: CouncilCreateRequest): Promise<boolean> => {
     const navigationRevision = nav.getNavigationRevision();

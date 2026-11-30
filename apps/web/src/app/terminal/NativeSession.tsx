@@ -7,6 +7,7 @@ import { DEFAULT_AGENT_MEMBER_ID, type AssistantRunSummary, type Attachment, typ
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Spinner, StatusDot, StatusPill } from '@/components/ui/controls';
 import { FeedbackNotice, FeedbackNotices, type FeedbackMessage } from '@/components/ui/feedback-notice';
+import { OfflineStatusPill } from '@/components/ui/server-state';
 import { Collapse } from '@/components/ui/collapse';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
@@ -65,6 +66,7 @@ import { AttemptStrip } from '../session/Attempts';
 import { shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 import { MessageCommandsContext } from '../session/messageCommands';
 import { useCatalog, useLists, useStores } from '../state/stores';
+import { useServerAvailability } from '../state/serverAvailability';
 import { AgentCallsProvider } from '../session/agentCalls';
 import type { AgentMentionSource } from '../session/agentMentions';
 import type { CallSenderInfo } from '../session/Timeline';
@@ -486,6 +488,13 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const phase = native.status.phase;
   const connectionState = native.status.connection?.state;
   const connectionNotice = connectionNoticeState(connectionState, native.connected, native.statusKnown);
+  const transportOffline = Boolean(connectionNotice && connectionNotice !== 'conflict');
+  const serverAvailability = useServerAvailability({
+    objectId: session.id,
+    transportOffline,
+    onRetry: native.retryConnection,
+  });
+  const serverOffline = serverAvailability.offline;
   const interaction = native.status.interaction;
   const recognizedInteraction = Boolean(interaction && interaction.actions.length > 0);
   const nativeRunInProgress = native.runs.some((run) => Boolean(run.native) && (run.state === 'queued' || run.state === 'running'));
@@ -739,8 +748,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   // flight. A running turn deliberately is not one of them — the backends record a mid-turn switch and
   // apply it at the next idle moment, so the control stays live and the change lands with the next
   // turn. Leaving it `disabled` is what made a phone tap do nothing and drop the keyboard.
-  const pickersBlocked = archived;
-  const pickerBlocked = pickerBlockReason({
+  const pickersBlocked = archived || serverOffline;
+  const pickerBlocked = serverOffline ? serverAvailability.actionDisabledReason : pickerBlockReason({
     archived,
     catalogUnavailable: catalogLoading || Boolean(catalogError) || catalog.length === 0,
     switching: false,
@@ -759,7 +768,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     } catch (error) { onError(errorMessage(error)); }
     finally { setRestartingBackend(false); }
   }, [session.id, session.nativeRuntime, restartingBackend, onSessionChanged, onTerminalChanged, native.retryConnection, onError, t]);
-  const reopenDisabled = archived || held || reopening || repairingNativeModel || nativeModelCatalogUnavailable;
+  const reopenDisabled = archived || serverOffline || held || reopening || repairingNativeModel || nativeModelCatalogUnavailable;
   const reopen = useCallback(async () => {
     if (!needsNativeNormalization || !correctedNativeSelection) {
       onReopen();
@@ -783,6 +792,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
    * cannot drop turns, so the confirmation says so rather than implying a full undo.
    */
   const turnAction = useCallback(async (action: TurnAction, runId: string) => {
+    if (serverOffline) { onError(serverAvailability.actionDisabledReason); return; }
     if (action === 'fork') {
       try { onLaunched?.(await api.forkSession(session.id, { clientSessionId: newId(), commandId: newId(), runId })); }
       catch (error) { onError(errorMessage(error, t`无法另开会话`)); }
@@ -810,7 +820,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     } catch (error) {
       onError(errorMessage(error, t`无法回退代码`));
     }
-  }, [session.id, working, onLaunched, onError]);
+  }, [session.id, working, serverOffline, serverAvailability.actionDisabledReason, onLaunched, onError]);
 
   const terminalPane = (className: string, actions?: ReactNode, leading?: ReactNode) => terminal
     ? <Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-fg-3"><Spinner /><Trans>正在加载终端…</Trans></div>}><TerminalView key={terminal.id} terminal={terminal} active showTitle={false} autoFocus={!mobileViewport} onChanged={onTerminalChanged} onError={onError} className={className} actions={actions} leading={leading} /></Suspense>
@@ -985,6 +995,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const retryFailedTurn = useCallback(async (runId: string) => {
     const run = latest.current.native.runs.find((item) => item.id === runId);
     if (!run?.native?.input.text.trim() || latest.current.native.sending || latest.current.native.interrupting) return;
+    if (serverOffline) { onError(serverAvailability.sendDisabledReason); return; }
     try {
       const attachments = await Promise.all((run.native.input.attachmentIds ?? []).map((id) => api.attachmentMetadata(id)));
       if (!recipientAlive.current) return;
@@ -997,7 +1008,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     } catch (error) {
       if (recipientAlive.current) onError(errorMessage(error, t`无法重新发送消息`));
     }
-  }, [submit, onError, t]);
+  }, [serverOffline, serverAvailability.sendDisabledReason, submit, onError, t]);
   const openProviderSettings = useCallback(() => {
     void stores.nav.navigate(() => {
       if (session.backendProfileId) {
@@ -1064,13 +1075,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       });
     });
   }, [followUps.cancel, findSession]);
-  const followUpEditable = !archived && !held;
-  const followUpList = useMemo(() => followUps.items.length ? <FollowUpList items={followUps.items} onCancel={(id) => void followUps.cancel(id)} onEdit={followUpEditable ? editFollowUp : undefined} onReschedule={followUpEditable ? followUps.reschedule : undefined} /> : undefined, [followUps.items, followUps.cancel, followUpEditable, editFollowUp, followUps.reschedule]);
+  const followUpEditable = !archived && !held && !serverOffline;
+  const followUpList = useMemo(() => followUps.items.length ? <FollowUpList items={followUps.items} onCancel={serverOffline ? () => {} : (id) => void followUps.cancel(id)} onEdit={followUpEditable ? editFollowUp : undefined} onReschedule={followUpEditable ? followUps.reschedule : undefined} /> : undefined, [followUps.items, followUps.cancel, followUpEditable, serverOffline, editFollowUp, followUps.reschedule]);
   const sendLater = useCallback(async (prompt: string, attachments: Attachment[], context: PromptContextReference[], at: Date) => {
+    if (serverOffline) { onError(serverAvailability.sendDisabledReason); return false; }
     const ok = await scheduleFollowUp(session.id, prompt, attachments, context, at);
     if (ok) void followUps.refresh();
     return ok;
-  }, [session.id, followUps.refresh]);
+  }, [session.id, followUps.refresh, serverOffline, serverAvailability.sendDisabledReason, onError]);
   const dock = useMemo(() => (
     <ComposerDock
       planInAside={layout.plan === 'aside'}
@@ -1078,6 +1090,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       todos={todoEntries}
       runs={dockRuns}
       running={working}
+      offline={serverOffline}
       unconfirmed={queueUnconfirmed}
       onRevealUnconfirmed={unconfirmedRunId ? revealUnconfirmed : undefined}
       pending={queuedPending}
@@ -1098,7 +1111,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         </div>
       ) : undefined}
     />
-    ), [assistant, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
+    ), [assistant, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, serverOffline, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
   // Without the backend's permissions there is no name to show, only an id.
   const approvalSummary = useMemo(() => (backendCapabilities?.permissions.length ? <ApprovalSummary mode={approval} options={backendCapabilities.permissions} /> : undefined), [approval, backendCapabilities]);
   const approvalPicker = useMemo(() => (backendCapabilities?.permissions.length ? (
@@ -1150,10 +1163,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   // foreground phase once the native control stream has answered, including an explicit idle.
   // An accepted first message can be preparing before the CLI reports a live phase.
   const headerStatus = archived ? ''
-    : connectionNotice === 'failed' || connectionNotice === 'conflict' ? `connection:${connectionNotice}`
+    : connectionNotice === 'conflict' ? 'connection:conflict'
+    : serverOffline ? 'server-offline'
     : starting || sendingInitial ? 'starting'
     : !native.statusKnown ? busy ? 'busy' : 'connecting'
-    : connectionNotice ? `connection:${connectionNotice}`
     : recognizedInteraction ? 'interaction' : unknownAttention ? 'attention' : busy ? 'busy' : !silentConfigBoot && phase === 'offline' ? 'offline' : '';
   // Opening a session waits on its status for a moment; until that wait has lasted, the header reads
   // the session list's state, as the transcript does, instead of a spinner the answer then removes.
@@ -1161,7 +1174,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   // Session tabs show the busy/starting/connecting spinners on the tab itself and the header has no status
   // slot there, so what the reader can act on moves into the alerts.
   const tabbed = Boolean(tabChrome) && !mobileViewport;
-  const tabbedAlert = tabbed && (headerStatus === 'attention' || headerStatus === 'offline' || headerStatus.startsWith('connection:') && connectionNotice !== 'reconnecting');
+  const tabbedAlert = tabbed && (headerStatus === 'attention' || headerStatus === 'offline' || headerStatus === 'server-offline' || headerStatus.startsWith('connection:'));
   const runtimeAlert = () => {
     if (runtimeProgressShown) return <span role="status" className="flex items-center gap-1.5 px-1 text-xs text-fg-3"><Spinner />{runtimeActionPending ? undefined : localizedText(runtimeNotice?.label)}</span>;
     if (!runtimeNotice) return undefined;
@@ -1183,7 +1196,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       {run && actionLabel && <Button size="xs" variant="quiet" disabled={disabled} onClick={run}>{actionLabel}</Button>}
     </>;
   };
-  const statusSlot = () => headerStatus.startsWith('connection:')
+  const statusSlot = () => headerStatus === 'server-offline'
+    ? <OfflineStatusPill label={serverAvailability.label} onRetry={serverAvailability.retry} />
+    : headerStatus.startsWith('connection:')
     // Progress is a spinner beside the title, its words in the tooltip; what needs attention keeps its badge.
     ? connectionNotice === 'reconnecting'
       ? <span role="status" aria-label={t`正在重新连接`} title={t`正在重新连接`} className="flex"><Spinner className="size-3" /></span>
@@ -1237,10 +1252,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     ),
     status: statusSlot(),
     menu: [
-      ...(!archived && working && backendCapabilities?.supportsInterrupt ? [{ id: 'stop-task', icon: <IconSquare />, label: native.interrupting ? t`正在停止` : t`停止任务`, disabled: native.interrupting || !native.connected, onSelect: stop }] : []),
+      ...(!archived && working && backendCapabilities?.supportsInterrupt ? [{ id: 'stop-task', icon: <IconSquare />, label: native.interrupting ? t`正在停止` : t`停止任务`, disabled: serverOffline || native.interrupting || !native.connected, onSelect: stop }] : []),
       ...(native.status.profilePending && !archived ? [{
         id: 'apply-profile', icon: <IconRotateCw />, label: t`重启并应用`,
-        hint: t`新配置将在后端重启后生效`, disabled: restartingBackend,
+        hint: t`新配置将在后端重启后生效`, disabled: serverOffline || restartingBackend,
         onSelect: () => void restartBackend(),
       }] : []),
       // On a desktop the views are tabs under the title.
@@ -1250,7 +1265,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         label: view === 'chat' ? t`切换终端视图` : t`切换对话视图`,
         onSelect: () => latest.current.switchNativeView(),
       }] : []),
-      { id: 'share', icon: <IconSquareArrowOutUpRight />, label: t`分享会话…`, onSelect: () => setDialog('share') },
+      { id: 'share', icon: <IconSquareArrowOutUpRight />, label: t`分享会话…`, disabled: serverOffline, onSelect: () => setDialog('share') },
       { id: 'pdf', icon: <IconFileText />, label: t`导出为 PDF…`, onSelect: () => setDialog('pdf') },
       ...(!archived && !live && !starting && !sendingInitial && native.statusKnown ? [{
         id: 'resume', icon: <IconRotateCw />, label: t({ message: '恢复会话', context: 'terminal-resume-session' }),
@@ -1260,16 +1275,16 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         const label = localizedText(action.label);
         return label ? [{
           id: `runtime:${action.id}`, icon: <IconPuzzle />, label, hint: localizedText(action.hint),
-          disabled: action.disabled || !runtimeActionsEnabled, onSelect: () => void runRuntimeAction(action),
+          disabled: serverOffline || action.disabled || !runtimeActionsEnabled, onSelect: () => void runRuntimeAction(action),
         }] : [];
       }),
       // Either would start another conversation in the 助理's directory, which has one (docs/ASSISTANT.md §3).
       ...(archived || assistant ? [] : [
-        ...(session.handedOffTo ? [] : [{ id: 'handoff', icon: <IconArrowRightLeft />, label: t`交接会话…`, onSelect: () => setDialog('handoff') }]),
-        { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, onSelect: () => setDialog('automation') },
+        ...(session.handedOffTo ? [] : [{ id: 'handoff', icon: <IconArrowRightLeft />, label: t`交接会话…`, disabled: serverOffline, onSelect: () => setDialog('handoff') }]),
+        { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, headerStatus, tabbedAlert, connectingLong, connectionNotice, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
   const dialogs = (
     <>
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
@@ -1374,12 +1389,15 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         {steerUnavailable && <div className="flex items-center gap-3 px-1 text-xs text-fg-3"><span><Trans>当前任务暂不接受补充</Trans></span><button type="button" className="underline underline-offset-2" onClick={() => setQueueOverride(runningTargetKey)}><Trans>加入队列</Trans></button></div>}
     </> : undefined,
     projectId: session.projectId,
+    serverObjectId: session.id,
+    serverOffline: transportOffline,
+    onRetryConnection: native.retryConnection,
     draftKey: session.id,
     enterBehavior: enterBehavior,
     mobileSettingsPrefix: approvalSummary,
     mobileSettingsLabel: cleanLabel(catalog.find((item) => item.value === parseSelection(backendSelection(backendId, catalog, session.model)).model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
     disabled: archived,
-    submitDisabled: held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
+    submitDisabled: serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     placeholder: archived ? t`会话已归档` : busy ? submitIntent === 'steer' ? t`补充当前任务…` : t`输入下一条消息…` : t`输入消息…`,
     pickersDisabled: pickersBlocked,
     ...(pickerBlocked ? { pickersBlockedReason: pickerBlocked } : {}),
@@ -1535,7 +1553,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             setRestoreDraft({ text: draft.text, attachments: draft.attachments, context: draft.context, onPersisted: draft.onPersisted, nonce: Date.now() });
           }}
           retryableFailedRunId={retryableFailedRunId}
-          retryFailedTurnBlockedReason={connectionNotice && connectionNotice !== 'conflict' ? t`服务器离线，重连后可发送` : undefined}
+          retryFailedTurnBlockedReason={serverOffline ? serverAvailability.sendDisabledReason : undefined}
           onRetryFailedTurn={retryFailedTurn}
           onOpenProviderSettings={!remoteSession ? openProviderSettings : undefined}
           onTurnAction={archived || assistant ? undefined : turnAction}
@@ -1566,7 +1584,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
                 key={`${session.id}:${interaction.id}`}
                 sessionId={session.id}
                 interaction={interaction}
-                connected={native.connected}
+                connected={native.connected && !serverOffline}
                 onRespond={respondInteraction}
                 onSync={native.syncInteraction}
                 onOpenTerminal={supportsTerminal ? () => { autoOpened.current = false; setDrawer(true); } : undefined}

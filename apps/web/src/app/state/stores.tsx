@@ -84,6 +84,11 @@ export function useStores(): WorkbenchStores {
   return stores;
 }
 
+/** Like `useStores`, but returns `undefined` outside a workbench provider (e.g. isolated specimens or unit tests). */
+export function useOptionalStores(): WorkbenchStores | undefined {
+  return useContext(StoresContext);
+}
+
 export const useLists = <S,>(selector: (state: ServerListsState) => S, isEqual?: (a: S, b: S) => boolean): S => useStore(useStores().lists, selector, isEqual);
 export const useNav = <S,>(selector: (state: NavState) => S, isEqual?: (a: S, b: S) => boolean): S => useStore(useStores().nav, selector, isEqual);
 export const useUi = <S,>(selector: (state: UiState) => S, isEqual?: (a: S, b: S) => boolean): S => useStore(useStores().ui, selector, isEqual);

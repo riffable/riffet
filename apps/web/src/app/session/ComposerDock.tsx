@@ -184,9 +184,10 @@ function useLeavingRows(runs: Run[]): { run: Run; leaving: boolean }[] {
   return rows;
 }
 
-export function QueueDock({ runs, running, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
+export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
   runs: Run[];
   running: boolean;
+  offline?: boolean;
   /** An earlier message whose delivery is unconfirmed holds the queue; it is settled on that message. */
   unconfirmed?: boolean;
   /** Scroll to that message, where it is checked. */
@@ -221,7 +222,7 @@ export function QueueDock({ runs, running, unconfirmed, onRevealUnconfirmed, pen
   if (!runs.length) return null;
   const visible = !expandable || open;
   const row = (run: Run, showLead: boolean) => {
-    const blocked = pending?.(run.id) ?? false;
+    const blocked = Boolean(offline) || (pending?.(run.id) ?? false);
     const attachments = run.native?.input.attachmentIds.slice(0, 3) ?? [];
     const listed = inboxActions?.get(run.id);
     // A listed action is the server's decision, so the local phase guess does not disable it.
@@ -287,13 +288,14 @@ export function QueueDock({ runs, running, unconfirmed, onRevealUnconfirmed, pen
 }
 
 /** Everything rendered above the composer card, in dock order: the goal, the todos, then the queue. */
-export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
+export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
   /** The session's side column lists the goal and todos whenever it is on screen, so these stand down then. */
   planInAside?: boolean;
   goal?: SessionGoal;
   todos?: Record<string, unknown>[];
   runs?: Run[];
   running: boolean;
+  offline?: boolean;
   unconfirmed?: boolean;
   onRevealUnconfirmed?: () => void;
   pending?: (runId: string) => boolean;
@@ -332,7 +334,7 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
       <Collapse open={Boolean(showGoal)}>{heldGoal && <div className="pb-1.5"><GoalDock goal={heldGoal} /></div>}</Collapse>
       <Collapse open={Boolean(showTodos)}>{heldTodos && <div className="pb-1.5"><TodoDock entries={heldTodos} running={running} /></div>}</Collapse>
       <Collapse open={Boolean(followUps)}>{heldFollowUps && <div className="pb-1.5">{heldFollowUps}</div>}</Collapse>
-      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={onSendQueuedNow} onSteer={onSteerQueued} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
+      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} offline={offline} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={onSendQueuedNow} onSteer={onSteerQueued} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
     </div>
   );
 });

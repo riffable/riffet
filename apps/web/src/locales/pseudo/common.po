@@ -556,8 +556,24 @@ msgstr ""
 msgid "暖象牙底与黏土橙。"
 msgstr ""
 
+#: src/lib/errors.ts
+msgid "服务器正在启动，请稍后重试"
+msgstr ""
+
+#: src/lib/errors.ts
+msgid "服务器正在重启，请稍后重试"
+msgstr ""
+
 #: src/lib/api.ts
 msgid "服务器版本过旧，请更新后重试"
+msgstr ""
+
+#: src/components/ui/server-state.tsx
+msgid "服务器离线"
+msgstr ""
+
+#: src/lib/errors.ts
+msgid "服务器离线，请稍后重试"
 msgstr ""
 
 #: src/lib/theme-library.ts
@@ -868,6 +884,10 @@ msgstr ""
 #: src/components/ContentPreview.tsx
 #: src/components/ErrorBoundary.tsx
 msgid "重试"
+msgstr ""
+
+#: src/components/ui/server-state.tsx
+msgid "重试连接"
 msgstr ""
 
 #: src/lib/theme-role-labels.ts

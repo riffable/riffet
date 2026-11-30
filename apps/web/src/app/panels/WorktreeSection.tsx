@@ -5,6 +5,7 @@ import { IconChevronRight, IconCopy, IconEllipsis, IconGitBranch, IconPlus, Icon
 import { Button } from '@/components/ui/button';
 import { EmptyState, Input, Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, type ProjectRecord } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
@@ -12,6 +13,7 @@ import { copyWithToast } from '@/lib/files';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage } from '@/lib/utils';
 import { useLists } from '../state/stores';
+import { useServerAvailability } from '../state/serverAvailability';
 
 const trimSlash = (path: string) => path.replace(/\/+$/, '');
 
@@ -23,6 +25,7 @@ export function WorktreeSection({ project, active, onError, onOpenWorktree }: {
   onOpenWorktree?: (path: string) => void;
 }) {
   const { t } = useLingui();
+  const server = useServerAvailability({ objectId: project.id });
   const [worktrees, setWorktrees] = useState<WorktreeInfo[]>();
   const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -140,7 +143,7 @@ export function WorktreeSection({ project, active, onError, onOpenWorktree }: {
           <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`More`} className="mr-1 mt-1.5 shrink-0 max-md:size-10" disabled={busy}><IconEllipsis /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => void copyWithToast(worktree.path, t`Path copied`)}><IconCopy /><Trans>Copy Path</Trans></DropdownMenuItem>
-            {!worktree.bare && !current && <DropdownMenuItem variant="danger" onSelect={() => void remove(worktree)}><IconTrash2 /><Trans>Remove Worktree</Trans></DropdownMenuItem>}
+            {!worktree.bare && !current && <DropdownMenuItem variant="danger" disabled={server.offline} onSelect={() => void remove(worktree)}><IconTrash2 /><Trans>Remove Worktree</Trans></DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -167,16 +170,22 @@ export function WorktreeSection({ project, active, onError, onOpenWorktree }: {
           <IconSearch aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-4" />
           <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t`Search worktrees`} aria-label={t`Search worktrees`} className="pl-8 max-md:h-10" />
         </div>
-        <Tip label={creating ? t`Close` : t`New Worktree`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={creating ? t`Close` : t`New Worktree`} aria-expanded={creating} onClick={() => setCreating((value) => !value)}>{creating ? <IconX /> : <IconPlus />}</Button></Tip>
+        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+          <Tip label={creating ? t`Close` : t`New Worktree`} disabled={server.offline}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={creating ? t`Close` : t`New Worktree`} aria-expanded={creating} disabled={server.offline && !creating} onClick={() => setCreating((value) => !value)}>{creating ? <IconX /> : <IconPlus />}</Button></Tip>
+        </OfflineActionTip>
         {/* motion-loop: refresh in flight */}
-        <Tip label={t`Refresh`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`Refresh`} disabled={refreshing || busy} onClick={() => void refresh()}><IconRefreshCw className={cn(refreshing && 'animate-spin')} /></Button></Tip>
+        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+          <Tip label={t`Refresh`} disabled={server.offline}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`Refresh`} disabled={server.offline || refreshing || busy} onClick={() => void refresh()}><IconRefreshCw className={cn(refreshing && 'animate-spin')} /></Button></Tip>
+        </OfflineActionTip>
       </div>
       {creating && (
-        <form className="flex shrink-0 flex-col gap-2 px-3 pb-2" onSubmit={(event) => { event.preventDefault(); void create(); }}>
+        <form className="flex shrink-0 flex-col gap-2 px-3 pb-2" onSubmit={(event) => { event.preventDefault(); if (!server.offline) void create(); }}>
           <Input autoFocus value={branch} onChange={(event) => setBranch(event.target.value)} placeholder={t`New branch name`} aria-label={t`New branch name`} disabled={busy} />
           <div className="flex gap-2">
             <Input value={base} onChange={(event) => setBase(event.target.value)} placeholder={t`Based on (optional)`} aria-label={t`Based on (optional)`} disabled={busy} />
-            <Button type="submit" disabled={!branch.trim()} busy={busy}><IconPlus /><Trans>Create</Trans></Button>
+            <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+              <Button type="submit" disabled={server.offline || !branch.trim()} busy={busy}><IconPlus /><Trans>Create</Trans></Button>
+            </OfflineActionTip>
           </div>
         </form>
       )}

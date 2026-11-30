@@ -4,9 +4,11 @@ import { IconCheck, IconEye, IconMessageSquareText, IconSlash } from '@/componen
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/controls';
 import { RowActions, rowConceal } from '@/components/ui/list-row';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { relativeTime } from '@/lib/i18n/format';
 import { cn } from '@/lib/utils';
+import { useServerAvailability } from '../state/serverAvailability';
 import { WORK_ITEM_DRAG_TYPE, type WorkItemView } from './model';
 import { activateWorkItem, AssigneeMark, currentVerification, LiveMark, StatusIcon, useSubmissionClue, useVerificationLabel, WorkItemNumber } from './parts';
 
@@ -27,6 +29,7 @@ export function WorkItemCard({
   onDismiss: () => void;
 }) {
   const { t } = useLingui();
+  const server = useServerAvailability();
   const { item, sessions, title, live, latestFailed } = entry;
   const [dragging, setDragging] = useState(false);
   const closed = item.status === 'done' || item.status === 'cancelled';
@@ -87,16 +90,22 @@ export function WorkItemCard({
             )}
             {!closed && <>
               {item.status !== 'watching' && (
-                <Tip label={t`转入观测`}>
-                  <Button size="icon-xs" variant="quiet" aria-label={t`转入观测`} onClick={onWatch}><IconEye /></Button>
-                </Tip>
+                <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                  <Tip label={t`转入观测`} disabled={server.offline}>
+                    <Button size="icon-xs" variant="quiet" aria-label={t`转入观测`} disabled={server.offline} onClick={onWatch}><IconEye /></Button>
+                  </Tip>
+                </OfflineActionTip>
               )}
-              <Tip label={t`完成`}>
-                <Button size="icon-xs" variant="quiet" aria-label={t`完成`} onClick={onDone}><IconCheck /></Button>
-              </Tip>
-              <Tip label={t`无需关注`}>
-                <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} onClick={onDismiss}><IconSlash /></Button>
-              </Tip>
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Tip label={t`完成`} disabled={server.offline}>
+                  <Button size="icon-xs" variant="quiet" aria-label={t`完成`} disabled={server.offline} onClick={onDone}><IconCheck /></Button>
+                </Tip>
+              </OfflineActionTip>
+              <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                <Tip label={t`无需关注`} disabled={server.offline}>
+                  <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
+                </Tip>
+              </OfflineActionTip>
             </>}
           </RowActions>}
         </span>

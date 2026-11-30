@@ -12,6 +12,7 @@ import type {
 import { MODEL_CHAT_BUDGET, MODEL_CHAT_DEFAULT_CONFIG } from '@contracts';
 import type { HeaderSlots } from '@/app/Header';
 import type { CustomPanelChrome } from '@/app/WorkbenchPanels';
+import { useServerAvailability } from '@/app/state/serverAvailability';
 import { useStores } from '@/app/state/stores';
 import { ShareSessionContext, shareModelName, type ShareSession } from '@/app/marks/ShareImage';
 import { Composer } from '@/app/session/Composer';
@@ -219,11 +220,13 @@ export function ModelChatSession({
     return primaryModel ? [primaryModel] : undefined;
   }, [compareModels, primaryModel]);
 
+  const server = useServerAvailability({ objectId: session.id });
   const handleSubmit = useCallback(async (
     prompt: string,
     attachments: Attachment[],
   ): Promise<boolean> => {
     if (archived) return false;
+    if (server.offline) { onError(server.sendDisabledReason); return false; }
     const trimmed = prompt.trim();
     if (!trimmed && attachments.length === 0) return false;
     const attachmentIds = attachments.map((item) => item.id).filter(Boolean);
@@ -234,48 +237,53 @@ export function ModelChatSession({
       ...(attachmentIds.length ? { attachmentIds } : {}),
     });
     return Boolean(result);
-  }, [archived, controller, snapshot?.activeLeafId, effectiveSendModels]);
+  }, [archived, server.offline, server.sendDisabledReason, onError, controller, snapshot?.activeLeafId, effectiveSendModels]);
 
   const handleForkUser = useCallback(async (userNode: ModelChatUserNode, nextText: string) => {
     if (archived) return;
+    if (server.offline) { onError(server.sendDisabledReason); return; }
     await controller.send({
       text: nextText,
       ...(userNode.parentId ? { parentId: userNode.parentId } : {}),
       editedFrom: userNode.id,
       ...(effectiveSendModels ? { models: effectiveSendModels } : {}),
     });
-  }, [archived, controller, effectiveSendModels]);
+  }, [archived, server.offline, server.sendDisabledReason, onError, controller, effectiveSendModels]);
 
   const handleRegenerate = useCallback(async (userNode: ModelChatUserNode, modelSelection?: string) => {
     if (archived) return;
+    if (server.offline) { onError(server.sendDisabledReason); return; }
     const model = modelSelection || primaryModel;
     await controller.send({
       text: userNode.text,
       rerunUserId: userNode.id,
       ...(model ? { models: [model] } : {}),
     });
-  }, [archived, controller, primaryModel]);
+  }, [archived, server.offline, server.sendDisabledReason, onError, controller, primaryModel]);
 
   const handleCompareWithModel = useCallback(async (turn: ModelChatTurnView, modelSelection: string) => {
     if (archived) return;
+    if (server.offline) { onError(server.sendDisabledReason); return; }
     await controller.send({
       text: turn.userNode.text,
       rerunUserId: turn.userNode.id,
       models: [modelSelection],
     });
-  }, [archived, controller]);
+  }, [archived, server.offline, server.sendDisabledReason, onError, controller]);
 
   const handleSelectBranch = useCallback((leafId: string) => {
     void controller.selectBranch(leafId);
   }, [controller.selectBranch]);
 
   const handleStopAssistant = useCallback((assistantId: string) => {
+    if (server.offline) { onError(server.actionDisabledReason); return; }
     void controller.stop(assistantId);
-  }, [controller.stop]);
+  }, [server.offline, server.actionDisabledReason, onError, controller.stop]);
 
   const handleStopAll = useCallback(() => {
+    if (server.offline) { onError(server.actionDisabledReason); return; }
     void controller.stop();
-  }, [controller.stop]);
+  }, [server.offline, server.actionDisabledReason, onError, controller.stop]);
 
   const handleSetTurnFlags = useCallback((userId: string, flags: { pinned?: boolean; muted?: boolean }) => {
     void controller.setTurnFlags(userId, flags);
@@ -568,6 +576,7 @@ export function ModelChatSession({
       <ContentColumn outside className="relative flex flex-col gap-2 pb-3 md:pb-5">
         <Composer
           projectId={session.projectId}
+          serverObjectId={session.id}
           draftKey={`model-chat:${session.id}`}
           disabled={archived}
           submitDisabled={running || archived}

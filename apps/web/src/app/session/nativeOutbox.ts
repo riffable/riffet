@@ -1,5 +1,5 @@
 import { PENDING_ROW_POS, type Run, type Session, type TimelineRow } from '@contracts';
-import { HttpError, listNativeSendRequests, removeNativeSendRequest, type NativeMessageInput, type NativeSendOutboxEntry } from '@/lib/api';
+import { HttpError, listNativeSendRequests, removeNativeSendRequest, SERVER_UNAVAILABLE_CODES, type NativeMessageInput, type NativeSendOutboxEntry } from '@/lib/api';
 import { updateRuns, type NativeSessionStore, type NativeSessionTracking } from './nativeSessionStore';
 
 /*
@@ -190,6 +190,7 @@ export function snapshotWithLocalOutbox(session: Session, snapshot: Run[], seed?
 }
 
 export function isUncertainRequest(error: unknown): boolean {
+  if (error instanceof HttpError && error.code && SERVER_UNAVAILABLE_CODES.has(error.code)) return false;
   return !(error instanceof HttpError) || error.status === 0 || error.status >= 500
     // Interrupt-and-send can await the original stop before there is a Run to return. This 409
     // does not reject the message: its original command and stop target still own the submission.

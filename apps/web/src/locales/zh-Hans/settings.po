@@ -500,6 +500,10 @@ msgstr "JSON 格式无法解析"
 msgid "Kotlin 字段已经补上，按原来的要求继续做 Mac 部分"
 msgstr "Kotlin 字段已经补上，按原来的要求继续做 Mac 部分"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "Mac Studio 离线"
+msgstr "Mac Studio 离线"
+
 #: src/app/design/mac/PlatformChapter.tsx
 msgid "Mac 不手写这些值：改源文件，运行生成器，再用 --check 确认生成物最新。"
 msgstr "Mac 不手写这些值：改源文件，运行生成器，再用 --check 确认生成物最新。"
@@ -808,10 +812,6 @@ msgstr "上次释放 {0} · {1} → {2} · 用时 {3}"
 #: src/app/settings/StorageSection.tsx
 msgid "上次释放未完成（{0}）：{1}"
 msgstr "上次释放未完成（{0}）：{1}"
-
-#: src/app/design/surfaces/SessionChapter.tsx
-msgid "上游服务暂时不可用，请稍后重试"
-msgstr "上游服务暂时不可用，请稍后重试"
 
 #: src/app/settings/TitleRulesSection.tsx
 msgid "上移"
@@ -1570,6 +1570,10 @@ msgstr "侧栏与面板"
 #: src/app/design/mac/StylesChapter.tsx
 msgid "侧栏分组间距"
 msgstr "侧栏分组间距"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "侧栏常驻状态：保留缓存列表，原地重试连接"
+msgstr "侧栏常驻状态：保留缓存列表，原地重试连接"
 
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "侧栏按钮 · 标题"
@@ -2711,6 +2715,7 @@ msgid "发起会话交接时生成"
 msgstr "发起会话交接时生成"
 
 #: src/app/design/foundations/ContentChapter.tsx
+#: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/KeyboardChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/PreferencesSections.tsx
@@ -5765,6 +5770,10 @@ msgstr "新建"
 msgid "新建主题"
 msgstr "新建主题"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "新建任务"
+msgstr "新建任务"
+
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
 msgid "新建会话"
@@ -6382,6 +6391,14 @@ msgstr "服务器没有返回状态数据。"
 msgid "服务器目录，仅影响新建的会话。"
 msgstr "服务器目录，仅影响新建的会话。"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务器离线"
+msgstr "服务器离线"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务器离线，重连后可发送"
+msgstr "服务器离线，重连后可发送"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "服务器进程"
 msgstr "服务器进程"
@@ -6391,6 +6408,14 @@ msgstr "服务器进程"
 #: src/app/settings/VoiceInputSection.tsx
 msgid "服务地址"
 msgstr "服务地址"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务离线"
+msgstr "服务离线"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务端写操作按钮：统一禁用，悬停说明离线原因"
+msgstr "服务端写操作按钮：统一禁用，悬停说明离线原因"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "服务端裁决。多数冲突是同一字段的覆盖，最后写入胜出加冲突提示就够用，换来简单的数据模型和权限检查。"
@@ -7193,6 +7218,10 @@ msgstr "测速类型"
 msgid "浏览…"
 msgstr "浏览…"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "浏览与草稿照常可用，服务端操作统一阻断并原地提供重试。"
+msgstr "浏览与草稿照常可用，服务端操作统一阻断并原地提供重试。"
+
 #: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
@@ -7868,6 +7897,10 @@ msgstr "离开页面"
 #: src/app/settings/LinksSection.tsx
 msgid "离线"
 msgstr "离线"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "离线 · 显示刚刚保存的列表"
+msgstr "离线 · 显示刚刚保存的列表"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "离线时 Web 端还能用吗？"
@@ -10252,6 +10285,10 @@ msgstr "页头"
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "页头 52 · 内容列居中"
 msgstr "页头 52 · 内容列居中"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "页头、会话头与输入框工具行：不添行，悬停切换重试"
+msgstr "页头、会话头与输入框工具行：不添行，悬停切换重试"
 
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "页头、单一滚动区、内容列档位"

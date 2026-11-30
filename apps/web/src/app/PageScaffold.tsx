@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { cn } from '@/lib/utils';
 import { ExpandSidebarButton } from './ExpandSidebarButton';
+import { ServerOfflinePill } from './ServerAvailability';
 
 /** The content column's tiers (docs/design/system/patterns.md §1.2). `none` hands the scroller to the page. */
 const COLUMNS = {
@@ -44,7 +45,10 @@ export function PageHeader({ title, meta, actions, divided, mobileBack, sidebarC
       {sidebarCollapsed && <ExpandSidebarButton onClick={onExpandSidebar} />}
       <h1 className="min-w-0 truncate text-sm font-medium text-fg">{title}</h1>
       {meta}
-      {actions && <div className="ml-auto flex min-w-0 items-center gap-1">{actions}</div>}
+      <div className="ml-auto flex min-w-0 items-center gap-1">
+        <ServerOfflinePill className={sidebarCollapsed ? undefined : 'md:hidden'} />
+        {actions}
+      </div>
     </header>
   );
 }

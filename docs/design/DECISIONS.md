@@ -1182,6 +1182,14 @@
 - **否决**：引入整套第三方高饱和彩色图标包（包体大、硬编码色值破坏 Riffet 12 套主题和谐度）；把按钮与主导航图标也改成双色填充（工具栏仍需极简克制的 Lucide 线框）。
 - **规则**：[CODE-STUDIO.md](../CODE-STUDIO.md)；代码 `apps/web/src/app/panels/fileIcons.tsx`、`apps/web/src/app/panels/fileVisuals.tsx`、`apps/web/src/app/panels/FileTree.tsx`、`apps/web/src/plugins/CodeFile.tsx`、`packages/plugin-web/src/index.ts`、`plugins/riffet/code-studio/web/TreePane.tsx`、`plugins/riffet/code-studio/web/CodeStudio.tsx`。
 
+## 2026-11-30 · 服务离线时保持可读可写草稿，统一阻断服务端操作
+
+- **决定**：入口服务重启或断开、或当前对象所属的互联对端离线时，客户端不锁整页：已加载内容可读，输入框正文照常编辑并保留草稿；所有需要目标服务器参与的操作（发送消息、停止/重试/排队控制、上传附件、模型/权限等服务端选择器、会话改名/归档/删除、审批回答、任务与自动化等写操作）统一前置阻断，在发出请求前拦截，不把离线发送写进本地 outbox 产生「暂时无法确认是否已发送」。状态呈现遵循「不添行、不用整宽色带」：侧栏保留 `Notice tone="warning"` 并附原地重试；侧栏收起、手机端或对端离线时，页头/会话头尾部显示 `StatusPill tone="warning"`（「服务器离线」或「{服务器名} 离线」，悬停/聚焦切换「重试连接」）；输入框工具行发送键左侧原地显示同款 `StatusPill`，发送键禁用并在 `Tip` 写明「服务器离线，重连后可发送」；其余服务端操作按钮禁用并在 `Tip` 统一写明离线原因。
+- **原因**：服务重启期间列表流断开不会立即触发轮询，输入框和业务按钮也不检查离线状态，导致侧栏已标离线时仍能点发送，进而在转录中留下「暂时无法确认是否已发送」的异常气泡；各页面也缺少统一的离线样式和一键重试入口。
+- **否决**：全页加半透明遮罩或整宽顶部红色/黄色色带（打断阅读且已被 2026-11-13 决定否决）；在输入框上方另起一行离线提示条（与 2026-11-28「短暂状态不给卡片添行」冲突，会导致重连前后界面跳动两次）；离线时禁用文本框（阻止用户趁重启间隙继续写草稿）。
+- **范围**：Web 先落地统一规范、组件与主要入口；Mac 与移动端按 W 类逐步对齐。
+- **规则**：[模式](system/patterns.md) §5.4「服务离线」；[界面](system/surfaces.md) §1.8；代码 `apps/web/src/app/state/serverAvailability.ts`、`apps/web/src/components/ui/server-state.tsx`、`apps/web/src/app/ServerAvailability.tsx`、`apps/web/src/app/session/Composer.tsx`。
+
 ## 2026-11-30 · 后端接口异常统一可读呈现、重试期提前提示并支持就地重试
 
 - **决定**：模型或 Agent 上游接口失败时，不再把原始英文报错（如 `workspace routing discovery failed`、`fetch failed`、`ECONNRESET`、`429`/`502`/`503`）直接作为主标题展示。共享层（`packages/timeline/src/failures.ts#classifyFailure`）识别网络/代理不可达、上游服务不可用、限流/额度、鉴权失败、模型/端点不可用与安全策略拦截六类故障（已有中文人工说明的错误原样保留）；Web 端（`failurePresentation.ts`）映射为本地化结论与一句排查提示，把原始诊断折叠在「查看原始错误」里供展开与复制。会话中的失败记录（`StatusRow tone="danger"`）改用行内 `Notice tone="danger"` 卡片承载，最新失败回合与模型对话提供就地「重试」（复用原消息、附件与引用，服务离线时随离线规范禁用），鉴权与端点类失败提供「提供商设置」直达对应 Agent 与提供商。Codex 重试中发出的 `error`（`willRetry: true`）通知作为临时警告浮条透出，一旦恢复输出或回合结束自动收起，避免接口不通时静默转圈。

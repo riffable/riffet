@@ -504,10 +504,48 @@ async function responsePayload(response: Response): Promise<unknown> {
   return contentType.includes('application/json') ? response.json() : response.text();
 }
 
+export interface ServerReachabilityEvent {
+  /** The linked server id, or undefined for the entry server. */
+  serverId?: string;
+  reachable: boolean;
+}
+
+const reachabilityListeners = new Set<(event: ServerReachabilityEvent) => void>();
+
+/**
+ * Notifies listeners whenever a request proves a server reachable or unreachable, so list stores
+ * flip to offline or recover without waiting for the next background poll.
+ */
+export function subscribeServerReachability(listener: (event: ServerReachabilityEvent) => void): () => void {
+  reachabilityListeners.add(listener);
+  return () => { reachabilityListeners.delete(listener); };
+}
+
+function emitServerReachability(event: ServerReachabilityEvent): void {
+  for (const listener of reachabilityListeners) listener(event);
+}
+
+const LINKED_API_PATH = /^\/api\/servers\/([^/?#]+)\//;
+
+function routedServerId(path: string): string | undefined {
+  const match = LINKED_API_PATH.exec(path);
+  return match ? decodeURIComponent(match[1]!) : undefined;
+}
+
+/** Codes the server returns before accepting work because it or a linked peer is stopping, starting, or offline. */
+export const SERVER_UNAVAILABLE_CODES = new Set([
+  'DISPATCH_STOPPED',
+  'SERVICE_STARTING',
+  'SERVICE_CLOSED',
+  'TERMINAL_SERVICE_CLOSED',
+  'LINK_OFFLINE',
+]);
+
 /** Shared authentication and errors for JSON requests and streamed responses. */
 export async function requestResponse(path: string, init: RequestInit = {}): Promise<Response> {
   // Before anything is awaited, so a request inside `withServer` is addressed to that server.
   path = serverPath(path);
+  const targetServerId = routedServerId(path);
   const headers = new Headers(init.headers);
   // The web has the quick-chat and pi surfaces, so every read asks the server to include them.
   headers.set(CLIENT_FEATURES_HEADER, CLIENT_FEATURES);
@@ -527,26 +565,42 @@ export async function requestResponse(path: string, init: RequestInit = {}): Pro
   } catch (error) {
     // A timed read that went quiet is a lost connection; only the caller's own abort is passed through.
     if (init.signal?.aborted && !expired.has(init.signal)) throw error;
+    emitServerReachability({ reachable: false });
     throw new HttpError(0, error instanceof Error ? error.message : 'Network request failed');
   }
   if (!response.ok && !(response.status === 304 && headers.has('If-None-Match'))) {
     const payload = await responsePayload(response);
     const apiError = payload as ApiError | undefined;
-    if (response.status === 401 && apiError?.error?.code === 'UNAUTHENTICATED') unauthenticatedHandler?.();
-    if (response.status === 410 && apiError?.error?.code === 'SESSION_DELETED') {
+    const code = apiError?.error?.code;
+    if (response.status === 401 && code === 'UNAUTHENTICATED') unauthenticatedHandler?.();
+    if (response.status === 410 && code === 'SESSION_DELETED') {
       // Only the id the server names: a fork or handoff of a live source may fail on a deleted new id.
-      const details: unknown = apiError.error.details;
+      const details: unknown = apiError?.error?.details;
       const named = typeof details === 'object' && details !== null ? (details as { sessionId?: unknown }).sessionId : undefined;
       if (typeof named === 'string' && named) sessionDeletedHandler?.(named);
+    }
+    if (code === 'LINK_OFFLINE' && targetServerId) {
+      emitServerReachability({ reachable: true });
+      emitServerReachability({ serverId: targetServerId, reachable: false });
+    } else if (code && SERVER_UNAVAILABLE_CODES.has(code)) {
+      if (targetServerId) emitServerReachability({ reachable: true });
+      emitServerReachability({ ...(targetServerId ? { serverId: targetServerId } : {}), reachable: false });
+    } else if (!code && (response.status === 502 || response.status === 503 || response.status === 504)) {
+      emitServerReachability({ ...(targetServerId ? { serverId: targetServerId } : {}), reachable: false });
+    } else {
+      emitServerReachability({ reachable: true });
+      if (targetServerId) emitServerReachability({ serverId: targetServerId, reachable: true });
     }
     throw new HttpError(
       response.status,
       apiError?.error?.message ?? (typeof payload === 'string' ? payload : response.statusText),
-      apiError?.error?.code,
+      code,
       apiError?.error?.details,
       apiError?.error?.params,
     );
   }
+  emitServerReachability({ reachable: true });
+  if (targetServerId) emitServerReachability({ serverId: targetServerId, reachable: true });
   return response;
 }
 

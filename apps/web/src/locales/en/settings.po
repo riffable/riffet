@@ -500,6 +500,10 @@ msgstr "Invalid JSON"
 msgid "Kotlin 字段已经补上，按原来的要求继续做 Mac 部分"
 msgstr "The Kotlin fields are in. Continue with the Mac part as briefed."
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "Mac Studio 离线"
+msgstr "Mac Studio offline"
+
 #: src/app/design/mac/PlatformChapter.tsx
 msgid "Mac 不手写这些值：改源文件，运行生成器，再用 --check 确认生成物最新。"
 msgstr "Mac does not hand-write these values: edit the source, run the generator, then confirm the output is current with --check."
@@ -808,10 +812,6 @@ msgstr "Last freed up {0} · {1} → {2} · took {3}"
 #: src/app/settings/StorageSection.tsx
 msgid "上次释放未完成（{0}）：{1}"
 msgstr "The last attempt to free up space did not finish ({0}): {1}"
-
-#: src/app/design/surfaces/SessionChapter.tsx
-msgid "上游服务暂时不可用，请稍后重试"
-msgstr "The upstream service is temporarily unavailable, try again later"
 
 #: src/app/settings/TitleRulesSection.tsx
 msgid "上移"
@@ -1570,6 +1570,10 @@ msgstr "Sidebar and panels"
 #: src/app/design/mac/StylesChapter.tsx
 msgid "侧栏分组间距"
 msgstr "Sidebar group spacing"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "侧栏常驻状态：保留缓存列表，原地重试连接"
+msgstr "Sidebar standing notice: keep cached lists and retry in place"
 
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "侧栏按钮 · 标题"
@@ -2711,6 +2715,7 @@ msgid "发起会话交接时生成"
 msgstr "Runs when creating a handoff draft"
 
 #: src/app/design/foundations/ContentChapter.tsx
+#: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/KeyboardChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/PreferencesSections.tsx
@@ -5765,6 +5770,10 @@ msgstr "New"
 msgid "新建主题"
 msgstr "New theme"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "新建任务"
+msgstr "New task"
+
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
 msgid "新建会话"
@@ -6382,6 +6391,14 @@ msgstr "The server returned no status data."
 msgid "服务器目录，仅影响新建的会话。"
 msgstr "A directory on the server; applies to new conversations only."
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务器离线"
+msgstr "Server offline"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务器离线，重连后可发送"
+msgstr "Server is offline. Reconnect to send."
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "服务器进程"
 msgstr "Server processes"
@@ -6391,6 +6408,14 @@ msgstr "Server processes"
 #: src/app/settings/VoiceInputSection.tsx
 msgid "服务地址"
 msgstr "Service address"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务离线"
+msgstr "Server offline"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "服务端写操作按钮：统一禁用，悬停说明离线原因"
+msgstr "Server mutation buttons: uniformly disabled with an offline reason tooltip"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "服务端裁决。多数冲突是同一字段的覆盖，最后写入胜出加冲突提示就够用，换来简单的数据模型和权限检查。"
@@ -7193,6 +7218,10 @@ msgstr "Benchmark preset"
 msgid "浏览…"
 msgstr "Browse…"
 
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "浏览与草稿照常可用，服务端操作统一阻断并原地提供重试。"
+msgstr "Reading and draft editing stay available; server actions are blocked consistently with in-place reconnect."
+
 #: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
@@ -7868,6 +7897,10 @@ msgstr "Leaving a page"
 #: src/app/settings/LinksSection.tsx
 msgid "离线"
 msgstr "Offline"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "离线 · 显示刚刚保存的列表"
+msgstr "Offline · Showing the list saved just now"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "离线时 Web 端还能用吗？"
@@ -10252,6 +10285,10 @@ msgstr "Page header"
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "页头 52 · 内容列居中"
 msgstr "Page header 52 · centered content column"
+
+#: src/app/design/patterns/FeedbackChapter.tsx
+msgid "页头、会话头与输入框工具行：不添行，悬停切换重试"
+msgstr "Page header, session header, and composer toolbar: no extra row; hover switches to reconnect"
 
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "页头、单一滚动区、内容列档位"

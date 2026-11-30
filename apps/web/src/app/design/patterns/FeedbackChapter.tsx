@@ -1,8 +1,9 @@
 import { useLingui } from '@lingui/react/macro';
-import { IconCircleAlert, IconCopy, IconRefreshCw, IconSmartphone } from '@/components/icons';
+import { IconArrowUp, IconCircleAlert, IconCopy, IconPlus, IconRefreshCw, IconSmartphone } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Field, Input } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
+import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/lib/toast';
 import { FailureDetails } from '../../session/FailureDetails';
@@ -90,6 +91,37 @@ function KeepSize() {
   );
 }
 
+function ServerOffline() {
+  const { t } = useLingui();
+  return (
+    <Frame className="grid grid-cols-3 gap-x-6 gap-y-8 p-8 max-md:grid-cols-1 max-md:p-4">
+      <Cell name="OfflineStatusPill" where={t`页头、会话头与输入框工具行：不添行，悬停切换重试`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <OfflineStatusPill onRetry={() => undefined} />
+          <OfflineStatusPill label={t`Mac Studio 离线`} onRetry={() => undefined} />
+        </div>
+      </Cell>
+      <Cell name="OfflineActionTip" where={t`服务端写操作按钮：统一禁用，悬停说明离线原因`}>
+        <div className="flex items-center gap-2">
+          <OfflineActionTip offline reason={t`服务器离线`}>
+            <Button size="sm" disabled><IconPlus />{t`新建任务`}</Button>
+          </OfflineActionTip>
+          <OfflineActionTip offline reason={t`服务器离线，重连后可发送`}>
+            <Button size="icon-sm" className="rounded-full" disabled aria-label={t`发送`}><IconArrowUp /></Button>
+          </OfflineActionTip>
+        </div>
+      </Cell>
+      <Cell name="Notice (offline)" where={t`侧栏常驻状态：保留缓存列表，原地重试连接`}>
+        <div className="w-full">
+          <Notice tone="warning" className="items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs" action={<Button size="xs" variant="quiet" onClick={() => undefined}>{t`重试`}</Button>}>
+            {t`离线 · 显示刚刚保存的列表`}
+          </Notice>
+        </div>
+      </Cell>
+    </Frame>
+  );
+}
+
 export function FeedbackChapter() {
   const { t } = useLingui();
   return (
@@ -105,6 +137,9 @@ export function FeedbackChapter() {
       </Plate>
       <Plate number={4} title={t`保持尺寸`} note={t`加载前后，控件占的位置不变。`}>
         <KeepSize />
+      </Plate>
+      <Plate number={5} title={t`服务离线`} note={t`浏览与草稿照常可用，服务端操作统一阻断并原地提供重试。`}>
+        <ServerOffline />
       </Plate>
     </Chapter>
   );

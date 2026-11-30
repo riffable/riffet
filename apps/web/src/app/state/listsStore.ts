@@ -1,7 +1,7 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { SYNC_BUDGET, type AgentMember, type ClientAccess, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkItemSummary } from '@contracts';
-import { apiFor, etagRevision, isUnreachable, listsStreamUrl, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
+import { apiFor, etagRevision, isUnreachable, listsStreamUrl, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
 import { entryListCache, type ListCache } from '@/lib/list-cache';
 import { emitPluginData } from '@/lib/plugin-data-events';
 import { reconcileById, sameRecord } from '@/lib/reconcile';
@@ -118,6 +118,7 @@ export function createListsStore(deps: ListsDeps) {
   /** The project revision the held projects were read at, when known. */
   let projectsVersion: number | undefined;
   let pendingBootstrap: { result: Promise<Bootstrap>; supersededBy?: Promise<Bootstrap> } | undefined;
+  let reconnectNow: (() => void) | undefined;
   /** The `ETag` each list was last applied with. Absent means the server sent none, so every poll reads in full. */
   const etags: { sessions?: string; terminals?: string } = {};
   /** The state the list last reported per conversation, so a transition can be told from a re-read. */
@@ -201,6 +202,10 @@ export function createListsStore(deps: ListsDeps) {
   };
 
   const actions = {
+    retryConnection() {
+      if (reconnectNow) reconnectNow();
+      else deps.handlers.reload();
+    },
     upsertProject(project: ProjectRecord) {
       projectsGeneration += 1;
       mutate((current) => ({ projects: reconcileById(current.projects, current.projects.some((item) => item.id === project.id) ? current.projects.map((item) => item.id === project.id ? project : item) : [...current.projects, project]) }));
@@ -652,11 +657,12 @@ export function createListsStore(deps: ListsDeps) {
       const events: Record<string, (event: Event) => void> = linked ? { changed } : {
         changed, task, owner, team: refreshTeam, integrations: announcePlugins, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, servers: announceServers, security: announceSecurity,
       };
-      const retry = () => {
+      const retry = (probeNow = false) => {
         pushed = false;
         window.clearTimeout(stableTimer);
         closeStream?.();
         closeStream = undefined;
+        if (probeNow && active && document.visibilityState === 'visible') readSessions();
         if (active) retryTimer = window.setTimeout(connect, reconnectDelay(++retries));
       };
       const connect = () => {
@@ -674,7 +680,7 @@ export function createListsStore(deps: ListsDeps) {
               // A proxy may block upgrades. Keep its SSE stream until a later
               // foreground activity or a reconnect can try WebSocket again.
               if (!established) nextSocketAttempt = Date.now() + PUSHED_POLL_MS;
-              retry();
+              retry(established);
             };
             const handshakeTimer = window.setTimeout(disconnected, SYNC_BUDGET.pingMs);
             closeStream = () => {
@@ -705,10 +711,32 @@ export function createListsStore(deps: ListsDeps) {
         closeStream = () => { source.onerror = null; source.close(); };
         source.onopen = streamOpened;
         source.onerror = () => {
+          const wasPushed = pushed;
           pushed = false;
-          if (active && source.readyState === EventSource.CLOSED) retry();
+          if (active && source.readyState === EventSource.CLOSED) retry(wasPushed);
+          else if (wasPushed && active && document.visibilityState === 'visible') readSessions();
         };
         for (const [type, listener] of Object.entries(events)) source.addEventListener(type, listener);
+      };
+      const stopReachability = subscribeServerReachability((event) => {
+        if (!active || event.serverId !== deps.server) return;
+        if (!event.reachable) {
+          if (store.get().status !== 'offline') store.set({ status: 'offline' });
+          return;
+        }
+        if (store.get().status === 'offline') readSessions();
+      });
+      reconnectNow = () => {
+        if (!active) return;
+        retries = 0;
+        lastRefresh = 0;
+        window.clearTimeout(retryTimer);
+        closeStream?.();
+        closeStream = undefined;
+        pushed = false;
+        connect();
+        readSessions();
+        readTerminals();
       };
       if (pendingBootstrap) void pendingBootstrap.result.then(connect, connect);
       else connect();
@@ -737,7 +765,7 @@ export function createListsStore(deps: ListsDeps) {
       window.addEventListener('online', onOnline);
       document.addEventListener('visibilitychange', onVisibility);
       return () => {
-        active = false; closeStream?.(); window.clearTimeout(retryTimer); window.clearTimeout(stableTimer); window.clearTimeout(reconnectedTimer); window.clearTimeout(saveTimer); window.clearInterval(timer);
+        active = false; reconnectNow = undefined; stopReachability(); closeStream?.(); window.clearTimeout(retryTimer); window.clearTimeout(stableTimer); window.clearTimeout(reconnectedTimer); window.clearTimeout(saveTimer); window.clearInterval(timer);
         window.removeEventListener('focus', refresh); window.removeEventListener('online', onOnline);
         document.removeEventListener('visibilitychange', onVisibility);
       };

@@ -19,4 +19,12 @@ describe('server error text', () => {
       expect(errorMessage(new HttpError(403, 'Read-only: 由 DSH 管理', 'EXTENSION_READ_ONLY', undefined, { subject: 'reason', reason: '由 DSH 管理' }))).toBe('由 DSH 管理');
     } finally { await activateLocale('zh-Hans'); }
   });
+
+  it('localizes unreachable network and server restart errors', () => {
+    expect(errorMessage(new HttpError(0, 'Failed to fetch'))).toBe('服务器离线，请稍后重试');
+    expect(errorMessage(new HttpError(503, 'Service Unavailable'))).toBe('服务器离线，请稍后重试');
+    expect(errorMessage(new HttpError(503, 'The workbench is starting', 'SERVICE_STARTING'))).toBe('服务器正在启动，请稍后重试');
+    expect(errorMessage(new HttpError(503, 'The workbench is shutting down', 'SERVICE_CLOSED'))).toBe('服务器正在重启，请稍后重试');
+    expect(errorMessage(new DOMException('The server did not answer in time', 'TimeoutError'))).toBe('服务器离线，请稍后重试');
+  });
 });

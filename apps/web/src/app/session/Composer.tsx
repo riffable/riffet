@@ -7,6 +7,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
+import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { isAgentReference, isSessionReference, type PromptContextReference } from '@/lib/api';
 import { usePlugins } from '@/lib/plugins';
@@ -16,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { formatWhen } from '../automations/automation';
 import { SendLaterMenu } from '../automations/SendLater';
 import { useLists, useSettings } from '../state/stores';
+import { useServerAvailability } from '../state/serverAvailability';
 import { ComposerMentionLayer, isInlineReference } from './agentMentions';
 import { useComposerAtomicMentions } from './useComposerAtomicMentions';
 import { ComposerAttachments } from './ComposerAttachments';
@@ -57,7 +59,15 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // A browser on an unencrypted connection may only read (docs/TRANSPORT-SECURITY.md §4).
   const readOnly = useLists((state) => Boolean(state.access && !state.access.capabilities.includes('chat')));
   const { projectId, referenceProjectId = projectId, referencesEnabled = true, variant = 'dock', draftKey, references, onReferencesChange, persistReferences = true, running, commands = NO_COMMANDS, onError, fileMentions = true, sessionMentions = false } = props;
+  const server = useServerAvailability({
+    serverId: props.serverId,
+    objectId: props.serverObjectId ?? (projectId || undefined),
+    transportOffline: props.serverOffline,
+    onRetry: props.onRetryConnection,
+  });
+  const serverOffline = server.offline;
   const disabled = props.disabled || readOnly;
+  const serverActionDisabled = disabled || serverOffline;
   const visibleReferences = referencesEnabled ? references : [];
   const storageKey = draftKey ? `riffet.draft.${draftKey}` : '';
   const draftWarningId = useId();
@@ -147,7 +157,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     projectId,
     initialAttachments: () => readDraft(storageKey).attachments,
     initialPendingUploads: () => readDraft(storageKey).pendingUploads ?? [],
-    disabled,
+    disabled: serverActionDisabled,
     attachmentsAllowed: props.attachmentsAllowed,
     draftGenerationRef,
     fileInputRef,
@@ -501,7 +511,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
   const windowDragging = useComposerWindowDrop({
     cardRef,
-    disabled,
+    disabled: serverActionDisabled,
     windowDrop: props.windowDrop,
     attachmentsAllowed: props.attachmentsAllowed,
     projectId,
@@ -510,13 +520,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   });
 
   // Not while dictating: the result still to come rewrites the draft, and would bring back what was just sent.
-  const sendLaterDisabled = disabled || props.submitDisabled || submitting || uploading || dictating;
+  const sendLaterDisabled = serverActionDisabled || props.submitDisabled || submitting || uploading || dictating;
   const canSubmit = Boolean(text.trim()) && !sendLaterDisabled;
   const submit = async (later?: Date) => {
     const body = textRef.current;
     const prompt = joinQuotes(quotesRef.current, body);
     const targetLater = later ?? scheduledAt ?? undefined;
-    if (!body.trim() || disabled || props.submitDisabled || submittingRef.current || pendingUploadsRef.current.length > 0 || dictating) return;
+    if (!body.trim() || serverActionDisabled || props.submitDisabled || submittingRef.current || pendingUploadsRef.current.length > 0 || dictating) return;
     if (targetLater && !props.onSendLater) return;
     if (targetLater && targetLater.getTime() <= Date.now()) {
       onError(t`定时发送时间已过，请重新选择`);
@@ -618,9 +628,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
    * and its menu reads left to right from it (agent, provider, model). Inside a session the agent is
    * fixed, so the button only tunes the model and stays by the send button.
    */
+  const effectivePickersDisabled = Boolean(props.pickersDisabled || serverOffline);
+  const effectivePickersBlockedReason = serverOffline ? server.actionDisabledReason : props.pickersBlockedReason;
+  const effectiveCompactDisabled = Boolean(props.compactDisabled || serverOffline);
+  const effectiveStopDisabled = Boolean(props.stopDisabled || serverOffline);
   const modelLeadsRow = !isMobile && Boolean(props.modelLeading);
   const renderModelPicker = () => (!isMobile && props.modelTrigger) ? props.modelTrigger : props.onModelChange ? (
-    <ModelPicker align={isMobile || modelLeadsRow ? 'start' : 'end'} models={props.models ?? []} value={props.model} params={props.modelParams} onChange={props.onModelChange} onParamChange={props.onModelParamChange} disabled={disabled || props.pickersDisabled} loading={props.modelsLoading} error={props.modelsError} onRetry={props.onRetryModels} side={hero && !fullscreen ? 'bottom' : 'top'} inlineParams={isMobile} loadUsage={props.loadModelUsage} refreshCatalog={props.refreshCatalog} usageScopeKey={props.usageScopeKey} providers={props.providers} activeProviderId={props.activeProviderId} onPreviewProvider={props.onPreviewModelProvider} onSelectProvider={props.onSelectModelProvider} onOpenChange={props.onModelPickerOpenChange} leading={props.modelLeading} sourceLabel={props.modelSourceLabel} />
+    <ModelPicker align={isMobile || modelLeadsRow ? 'start' : 'end'} models={props.models ?? []} value={props.model} params={props.modelParams} onChange={props.onModelChange} onParamChange={props.onModelParamChange} disabled={disabled || effectivePickersDisabled} loading={props.modelsLoading} error={props.modelsError} onRetry={props.onRetryModels} side={hero && !fullscreen ? 'bottom' : 'top'} inlineParams={isMobile} loadUsage={props.loadModelUsage} refreshCatalog={props.refreshCatalog} usageScopeKey={props.usageScopeKey} providers={props.providers} activeProviderId={props.activeProviderId} onPreviewProvider={props.onPreviewModelProvider} onSelectProvider={props.onSelectModelProvider} onOpenChange={props.onModelPickerOpenChange} leading={props.modelLeading} sourceLabel={props.modelSourceLabel} />
   ) : null;
   const hasDesktopModelPicker = Boolean(props.modelTrigger || props.onModelChange);
   const fullscreenToggle = !isMobile && fullscreenOffered && (text.trim() || fullscreen) ? (
@@ -746,9 +760,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             dragging && 'border-accent! ring-3 ring-accent/15',
             disabled && 'opacity-70',
           )}
-          onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); if (!disabled) setDragging(true); } }}
+          onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); if (!serverActionDisabled) setDragging(true); } }}
           onDragLeave={() => setDragging(false)}
-          onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); setDragging(false); void ingestFiles(event.dataTransfer.files); } }}
+          onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); setDragging(false); if (!serverActionDisabled) void ingestFiles(event.dataTransfer.files); } }}
         >
           {/* Slides like the textarea and the dock above, so a draft handed back grows the stack in one motion. */}
           <Collapse open={Boolean(stripContent)} className={cn(compact && 'hidden')}><div inert={!stripContent}>{heldStrip}</div></Collapse>
@@ -785,7 +799,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               onBlur={() => { atomicMentions.onBlurReset(); scheduleBlurClose(); }}
               onPaste={(event) => {
                 const pasted = clipboardFiles(event.clipboardData);
-                if (!pasted.length || disabled || props.attachmentsAllowed === false) return;
+                if (!pasted.length || serverActionDisabled || props.attachmentsAllowed === false) return;
                 // Native text insertion preserves the selection and undo history for mixed pastes.
                 if (!event.clipboardData.getData('text/plain')) event.preventDefault();
                 void ingestFiles(pasted);
@@ -838,11 +852,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {/* Skills and tools live in the + menu on a pointer device rather than as a button of their
                 own on the row; the phone's settings sheet keeps its own section for them. */}
             <div className={cn('flex shrink-0 items-center empty:hidden', compact && 'hidden')}>
-            {(attachable || toolsInMenu) && <>{attachable && <input ref={fileInputRef} className="sr-only" type="file" multiple tabIndex={-1} disabled={disabled} onChange={(event) => { const replaceKey = reselectUploadKeyRef.current; reselectUploadKeyRef.current = undefined; void ingestFiles(event.target.files, replaceKey); event.target.value = ''; }} />}
+            {(attachable || toolsInMenu) && <>{attachable && <input ref={fileInputRef} className="sr-only" type="file" multiple tabIndex={-1} disabled={serverActionDisabled} onChange={(event) => { const replaceKey = reselectUploadKeyRef.current; reselectUploadKeyRef.current = undefined; void ingestFiles(event.target.files, replaceKey); event.target.value = ''; }} />}
             {sessionMentions || toolsInMenu ? <DropdownMenu>
-              <DropdownMenuTrigger aria-label={attachable ? t`添加附件` : t`技能与工具`} disabled={disabled || (uploading && !toolsInMenu)} className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}><IconPlus className="size-[18px]" /></DropdownMenuTrigger>
+              <DropdownMenuTrigger aria-label={attachable ? t`添加附件` : t`技能与工具`} disabled={disabled || (serverOffline && !sessionMentions) || (uploading && !toolsInMenu)} className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}><IconPlus className="size-[18px]" /></DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start">
-                {attachable && <DropdownMenuItem disabled={uploading} onSelect={() => fileInputRef.current?.click()}><IconPaperclip /><Trans>添加图片或文件</Trans></DropdownMenuItem>}
+                {attachable && <DropdownMenuItem disabled={uploading || serverOffline} onSelect={() => fileInputRef.current?.click()}><IconPaperclip /><Trans>添加图片或文件</Trans></DropdownMenuItem>}
                 {sessionMentions && (
                   <DropdownMenuItem onSelect={() => { const caret = textareaRef.current?.selectionStart ?? textRef.current.length; const prefix = caret > 0 && !/\s/.test(textRef.current[caret - 1]!) ? ' @' : '@'; updateText(textRef.current.slice(0, caret) + prefix + textRef.current.slice(caret)); setTrigger({ type: 'mention', query: '', start: caret + prefix.length - 1 }); requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(caret + prefix.length, caret + prefix.length); }); }}><IconAtSign /><Trans>引用会话</Trans></DropdownMenuItem>
                 )}
@@ -851,25 +865,29 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   <ToolsPickerInMenu.Provider value>{props.toolsPicker}</ToolsPickerInMenu.Provider>
                 </>}
               </DropdownMenuContent>
-            </DropdownMenu> : <Tip label={t`添加图片或文件`}>
-              <button type="button" aria-label={t`添加附件`} disabled={disabled || uploading} onClick={() => fileInputRef.current?.click()} className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}>
-                <IconPlus className="size-[18px]" />
-              </button>
-            </Tip>}</>}
+            </DropdownMenu> : <OfflineActionTip offline={serverOffline} reason={server.actionDisabledReason} side="top">
+              <Tip label={t`添加图片或文件`} disabled={serverOffline}>
+                <button type="button" aria-label={t`添加附件`} disabled={serverActionDisabled || uploading} onClick={() => fileInputRef.current?.click()} className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}>
+                  <IconPlus className="size-[18px]" />
+                </button>
+              </Tip>
+            </OfflineActionTip>}</>}
             {touchVoice && !compact && (
-              <button type="button" aria-label={voice ? t`键盘` : t`语音输入`} disabled={disabled} onClick={() => setVoiceMode(!voice)}
+              <button type="button" aria-label={voice ? t`键盘` : t`语音输入`} disabled={disabled || server.entryOffline} onClick={() => setVoiceMode(!voice)}
                 className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50', toggleEntrance)}>
                 {voice ? <IconKeyboard className="size-[18px]" /> : <IconMic className="size-[18px]" />}
               </button>
             )}
             </div>
             {holdInFooter && holdBar(false, 'flex-1')}
-            {voiceInput && !touchVoice && !compact && <Tip label={t`语音输入`}>
-              <button type="button" aria-label={t`语音输入`} disabled={disabled} onClick={() => void dictation.start()}
-                className={cn('grid size-11 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', toggleEntrance)}>
-                <IconMic className="size-[18px]" />
-              </button>
-            </Tip>}
+            {voiceInput && !touchVoice && !compact && <OfflineActionTip offline={server.entryOffline} reason={server.actionDisabledReason} side="top">
+              <Tip label={t`语音输入`} disabled={server.entryOffline}>
+                <button type="button" aria-label={t`语音输入`} disabled={disabled || server.entryOffline} onClick={() => void dictation.start()}
+                  className={cn('grid size-11 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', toggleEntrance)}>
+                  <IconMic className="size-[18px]" />
+                </button>
+              </Tip>
+            </OfflineActionTip>}
             {props.onSendLater && !compact && (
               <SendLaterMenu
                 disabled={sendLaterDisabled}
@@ -892,8 +910,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               holdInFooter={holdInFooter}
               toggleEntrance={toggleEntrance}
               disabled={disabled}
-              pickersDisabled={props.pickersDisabled}
-              pickersBlockedReason={props.pickersBlockedReason}
+              pickersDisabled={effectivePickersDisabled}
+              pickersBlockedReason={effectivePickersBlockedReason}
               modelsIssue={modelsIssue}
               modelsLoading={props.modelsLoading}
               settingsSummary={settingsSummary}
@@ -901,7 +919,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               usage={props.usage}
               onCompact={props.onCompact}
               compacting={props.compacting}
-              compactDisabled={props.compactDisabled}
+              compactDisabled={effectiveCompactDisabled}
               toolbar={props.toolbar}
               toolsPicker={props.toolsPicker}
               startPickers={props.startPickers}
@@ -923,21 +941,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               stranded from the model while the send button sat right against it.
             */}
             <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 md:flex-nowrap">
-              {!isMobile && props.usage && <span className="hidden md:inline-flex"><ContextMeter usage={props.usage} onCompact={props.onCompact} compacting={props.compacting} compactDisabled={props.compactDisabled} /></span>}
+              {serverOffline && !compact && <OfflineStatusPill label={server.label} onRetry={server.retry} />}
+              {!isMobile && props.usage && <span className="hidden md:inline-flex"><ContextMeter usage={props.usage} onCompact={props.onCompact} compacting={props.compacting} compactDisabled={effectiveCompactDisabled} /></span>}
               {!isMobile && props.startPickers && <span className="hidden min-w-0 md:inline-flex">{props.startPickers}</span>}
               {!isMobile && !modelLeadsRow && hasDesktopModelPicker && <span className="hidden min-w-0 md:inline-flex">{renderModelPicker()}</span>}
               {!isMobile && props.endPickers && <span className="hidden min-w-0 md:inline-flex">{props.endPickers}</span>}
               {modelLeadsRow && fullscreenToggle}
-              {(!compact || showStop) && (
-                <Tip
-                  label={showStop ? props.stopping ? t`正在停止` : running ? t`停止` : t`停止后台任务` : scheduledAt ? t`定时发送 (${formatWhen(scheduledAt.toISOString())})` : props.submitIntent === 'steer' ? t`补充到当前任务` : running ? t`加入队列` : t`发送`}
-                  kbd={showStop ? undefined : primaryEnterHint(keyBehavior)}
-                >
+              {(!compact || showStop) && (() => {
+                const actionButton = (
                   <button
                     type="button"
                     aria-label={showStop ? props.stopping ? t`正在停止` : running ? t`停止` : t`停止后台任务` : scheduledAt ? t`定时发送` : props.submitIntent === 'steer' ? t`补充到当前任务` : running ? t`排队发送` : t`发送`}
                     aria-busy={showStop && props.stopping || undefined}
-                    disabled={showStop ? props.stopping || props.stopDisabled || submitting : !canSubmit}
+                    disabled={showStop ? props.stopping || effectiveStopDisabled || submitting : !canSubmit}
                     onClick={showStop ? props.onStop : () => void submit()}
                     className={cn(
                       // The phone's circle is 36 like iOS; the tap area reaches 44 around it.
@@ -947,8 +963,23 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   >
                     {showStop ? props.stopping ? <Spinner className="size-4 text-current" /> : <IconSquare className="size-3 fill-current" /> : submitting ? <Spinner className="size-4 text-current" /> : <IconArrowUp className="size-4" strokeWidth={2.4} />}
                   </button>
-                </Tip>
-              )}
+                );
+                if (serverOffline) {
+                  return (
+                    <OfflineActionTip offline reason={showStop ? server.actionDisabledReason : server.sendDisabledReason} side="top">
+                      {actionButton}
+                    </OfflineActionTip>
+                  );
+                }
+                return (
+                  <Tip
+                    label={showStop ? props.stopping ? t`正在停止` : running ? t`停止` : t`停止后台任务` : scheduledAt ? t`定时发送 (${formatWhen(scheduledAt.toISOString())})` : props.submitIntent === 'steer' ? t`补充到当前任务` : running ? t`加入队列` : t`发送`}
+                    kbd={showStop ? undefined : primaryEnterHint(keyBehavior)}
+                  >
+                    {actionButton}
+                  </Tip>
+                );
+              })()}
             </div>
           </div>
         </div>

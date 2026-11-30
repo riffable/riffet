@@ -5,6 +5,7 @@ import type { GitCommit, GitCommitDetail, GitRefLabel, GitRefs, GitStatus } from
 import { Button } from '@/components/ui/button';
 import { EmptyState, Segmented, Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type ProjectRecord } from '@/lib/api';
 import { promptDialog } from '@/lib/dialogs';
@@ -13,6 +14,7 @@ import { gitDateTime, gitTimeAgo } from './gitFormat';
 import { toast } from '@/lib/toast';
 import { basename, cn, errorMessage } from '@/lib/utils';
 import { layoutGraph, type GraphRow } from './gitGraph';
+import { useServerAvailability } from '../state/serverAvailability';
 
 const LANE = 12;
 const ROW = 28;
@@ -77,6 +79,7 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
 }) {
   const { t } = useLingui();
   const projectId = project.id;
+  const server = useServerAvailability({ objectId: projectId });
   const [all, setAll] = useState(false);
   const [refs, setRefs] = useState<GitRefs>();
   const [log, setLog] = useState<{ key: string; commits: GitCommit[]; more: boolean }>();
@@ -160,13 +163,15 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
     <div className="git-graph flex min-h-0 flex-1 flex-col">
       <div className="flex h-8 shrink-0 items-center gap-1 px-2.5 pb-1">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" disabled={!refs || Boolean(busy)} className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-fg-2 hover:bg-hover disabled:opacity-50">
-              {busy === 'switch' ? <Spinner className="size-3.5" /> : <IconGitBranch className="size-3.5 shrink-0 text-fg-3" />}
-              <span className="min-w-0 truncate font-mono">{refs ? refs.head ?? 'HEAD' : status?.branch ?? '…'}</span>
-              <IconChevronDown className="size-3 shrink-0 text-fg-4" />
-            </button>
-          </DropdownMenuTrigger>
+          <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" disabled={server.offline || !refs || Boolean(busy)} className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-fg-2 hover:bg-hover disabled:opacity-50">
+                {busy === 'switch' ? <Spinner className="size-3.5" /> : <IconGitBranch className="size-3.5 shrink-0 text-fg-3" />}
+                <span className="min-w-0 truncate font-mono">{refs ? refs.head ?? 'HEAD' : status?.branch ?? '…'}</span>
+                <IconChevronDown className="size-3 shrink-0 text-fg-4" />
+              </button>
+            </DropdownMenuTrigger>
+          </OfflineActionTip>
           <DropdownMenuContent className="max-h-96 max-w-80 overflow-y-auto">
             <DropdownMenuRadioGroup value={refs?.head ?? ''} onValueChange={(name) => { if (name !== refs?.head) void act('switch', () => api.gitSwitch(projectId, { branch: name }), t`Couldn't switch branches`); }}>
               {refs?.branches.map((branch) => (
@@ -192,7 +197,9 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
           </DropdownMenuContent>
         </DropdownMenu>
         <Segmented size="xs" className="ml-auto" value={all ? 'all' : 'head'} onChange={(value) => setAll(value === 'all')} ariaLabel={t`History scope`} options={[{ value: 'head', label: t`Current` }, { value: 'all', label: t`All` }]} />
-        <Tip label="Fetch"><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label="Fetch" disabled={Boolean(busy) && busy !== 'fetch'} busy={busy === 'fetch'} onClick={() => void act('fetch', () => api.gitFetch(projectId), t`Fetch failed`)}><IconDownload /></Button></Tip>
+        <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+          <Tip label="Fetch" disabled={server.offline}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label="Fetch" disabled={server.offline || (Boolean(busy) && busy !== 'fetch')} busy={busy === 'fetch'} onClick={() => void act('fetch', () => api.gitFetch(projectId), t`Fetch failed`)}><IconDownload /></Button></Tip>
+        </OfflineActionTip>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
@@ -220,7 +227,9 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
         <div className="flex max-h-[55%] shrink-0 flex-col edge-t">
           <div className="flex items-start gap-2 px-3 pt-2.5">
             <p className="min-w-0 flex-1 text-sm font-medium text-fg">{detail?.subject ?? log?.commits.find((commit) => commit.hash === selected)?.subject}</p>
-            <Tip label={t`New Branch from Here`}><Button size="icon-xs" variant="quiet" aria-label={t`New Branch from Here`} disabled={Boolean(busy)} onClick={() => void createBranch(selected)}><IconGitBranch /></Button></Tip>
+            <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+              <Tip label={t`New Branch from Here`} disabled={server.offline}><Button size="icon-xs" variant="quiet" aria-label={t`New Branch from Here`} disabled={server.offline || Boolean(busy)} onClick={() => void createBranch(selected)}><IconGitBranch /></Button></Tip>
+            </OfflineActionTip>
             <Button size="icon-xs" variant="quiet" aria-label={t`Close`} onClick={() => setSelected(undefined)}><IconX /></Button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-2">

@@ -556,9 +556,25 @@ msgstr "Warm rose-purple in muted, paper-like tones."
 msgid "暖象牙底与黏土橙。"
 msgstr "Warm ivory with clay orange."
 
+#: src/lib/errors.ts
+msgid "服务器正在启动，请稍后重试"
+msgstr "Server is starting. Try again shortly."
+
+#: src/lib/errors.ts
+msgid "服务器正在重启，请稍后重试"
+msgstr "Server is restarting. Try again shortly."
+
 #: src/lib/api.ts
 msgid "服务器版本过旧，请更新后重试"
 msgstr "Update the server before trying again"
+
+#: src/components/ui/server-state.tsx
+msgid "服务器离线"
+msgstr "Server offline"
+
+#: src/lib/errors.ts
+msgid "服务器离线，请稍后重试"
+msgstr "Server is offline. Try again later."
 
 #: src/lib/theme-library.ts
 msgid "服务器返回的主题库无法读取"
@@ -869,6 +885,10 @@ msgstr "Reload"
 #: src/components/ErrorBoundary.tsx
 msgid "重试"
 msgstr "Retry"
+
+#: src/components/ui/server-state.tsx
+msgid "重试连接"
+msgstr "Retry connection"
 
 #: src/lib/theme-role-labels.ts
 msgid "青"

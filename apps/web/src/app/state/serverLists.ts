@@ -185,6 +185,14 @@ export function createServerLists(deps: ListsDeps) {
     upsertTeamMember: entry.upsertTeamMember,
     removeTeamMember: entry.removeTeamMember,
     fail: entry.fail,
+    retryConnection(serverId?: string) {
+      if (serverId) {
+        linked.get(serverId)?.store.retryConnection();
+        refreshServers();
+      } else {
+        entry.retryConnection();
+      }
+    },
     onChanged: entry.onChanged,
     onTask: entry.onTask,
     onPlugins: entry.onPlugins,

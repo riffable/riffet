@@ -46,6 +46,16 @@ msgstr "{0} connected"
 msgid "{0} 未登录"
 msgstr "{0} not signed in"
 
+#. placeholder {0}: snapshot.serverName
+#: src/app/state/serverAvailability.ts
+msgid "{0} 离线"
+msgstr "{0} offline"
+
+#. placeholder {0}: snapshot.serverName
+#: src/app/state/serverAvailability.ts
+msgid "{0} 离线，重连后可发送"
+msgstr "{0} is offline. Reconnect to send."
+
 #. placeholder {0}: label(failure.backendId)
 #: src/app/ImportSessionDialog.tsx
 msgid "{0} 读取失败"
@@ -2117,6 +2127,14 @@ msgstr "Server"
 msgid "服务器版本不兼容"
 msgstr "The server version is incompatible"
 
+#: src/app/state/serverAvailability.ts
+msgid "服务器离线"
+msgstr "Server offline"
+
+#: src/app/state/serverAvailability.ts
+msgid "服务器离线，重连后可发送"
+msgstr "Server is offline. Reconnect to send."
+
 #: src/app/Sidebar.tsx
 msgid "服务器范围"
 msgstr "Server scope"
@@ -3138,6 +3156,7 @@ msgstr "Reload"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
 #: src/app/plugins/PluginTasksBlock.tsx
+#: src/app/Sidebar.tsx
 #: src/app/Workbench.tsx
 #: src/plugins/CodeFile.tsx
 msgid "重试"

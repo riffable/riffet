@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { SearchField } from '@/components/ui/search-field';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Notice } from '@/components/ui/notice';
+import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconEllipsis, IconEye, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
 import { api } from '@/lib/api';
@@ -20,6 +21,7 @@ import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { useStores } from '../state/stores';
+import { useServerAvailability } from '../state/serverAvailability';
 import { Markdown } from '../session/Markdown';
 import { isComposingKey } from '../session/composerKeyboard';
 import { liveOf, type WorkItemView } from './model';
@@ -677,23 +679,25 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
 }) {
   const agent = item.assignee.kind === 'agent';
   const closed = item.status === 'done' || item.status === 'cancelled';
+  const server = useServerAvailability();
+  const wrap = (node: ReactNode) => <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>{node}</OfflineActionTip>;
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2">
-      {item.status === 'todo' && agent && <Button size="sm" variant="primary" busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>}
-      {item.status === 'watching' && <Button size="sm" variant="primary" onClick={onResume}><IconPlay /><Trans>恢复进行中</Trans></Button>}
+      {item.status === 'todo' && agent && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
+      {item.status === 'watching' && wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onResume}><IconPlay /><Trans>恢复进行中</Trans></Button>)}
       {item.status === 'review' && <>
-        <Button size="sm" variant="primary" onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>
-        {hasSessions && <Button size="sm" variant="secondary" onClick={onRework}><IconRotateCcw /><Trans>返工</Trans></Button>}
+        {wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
+        {hasSessions && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onRework}><IconRotateCcw /><Trans>返工</Trans></Button>)}
       </>}
-      {item.status === 'doing' && <Button size="sm" variant="secondary" onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>}
-      {item.status === 'watching' && <Button size="sm" variant="secondary" onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>}
-      {!closed && item.status !== 'watching' && (
-        <Button size="sm" variant={item.status === 'doing' ? 'secondary' : 'ghost'} onClick={onWatch}><IconEye /><Trans>观测中</Trans></Button>
+      {item.status === 'doing' && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
+      {item.status === 'watching' && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
+      {!closed && item.status !== 'watching' && wrap(
+        <Button size="sm" variant={item.status === 'doing' ? 'secondary' : 'ghost'} disabled={server.offline} onClick={onWatch}><IconEye /><Trans>观测中</Trans></Button>,
       )}
-      {!closed && <Button size="sm" variant="ghost" onClick={onDismiss}><IconSlash /><Trans>无需关注</Trans></Button>}
-      {closed && <Button size="sm" variant="secondary" onClick={onResume}><IconRotateCcw /><Trans>重新打开</Trans></Button>}
-      {(item.status === 'doing' || item.status === 'review' || item.status === 'watching') && agent && (
-        <Button size="sm" variant="ghost" busy={starting} onClick={onStart}><IconPlus /><Trans>再开一个会话</Trans></Button>
+      {!closed && wrap(<Button size="sm" variant="ghost" disabled={server.offline} onClick={onDismiss}><IconSlash /><Trans>无需关注</Trans></Button>)}
+      {closed && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onResume}><IconRotateCcw /><Trans>重新打开</Trans></Button>)}
+      {(item.status === 'doing' || item.status === 'review' || item.status === 'watching') && agent && wrap(
+        <Button size="sm" variant="ghost" disabled={server.offline} busy={starting} onClick={onStart}><IconPlus /><Trans>再开一个会话</Trans></Button>,
       )}
     </div>
   );
@@ -702,6 +706,7 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
 /** Status changes, conversations attached and comments, oldest first, with the comment box under them. */
 function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
   const { t } = useLingui();
+  const server = useServerAvailability();
   const statusLabel = useStatusLabel();
   const [events, setEvents] = useState<WorkItemEvent[]>();
   const [text, setText] = useState('');
@@ -716,6 +721,7 @@ function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
   const send = async () => {
     const body = text.trim();
     if (!body || sending) return;
+    if (server.offline) { toast.error(server.sendDisabledReason); return; }
     setSending(true);
     try {
       const event = await api.commentWorkItem(item.id, { id: newId(), text: body });
@@ -762,7 +768,9 @@ function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
           className="block field-sizing-content max-h-30 min-h-13 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-base text-fg outline-none placeholder:text-fg-4"
         />
         <div className="flex justify-end px-2 pb-2">
-          <Button size="icon-sm" variant="primary" className="rounded-full" aria-label={t`发表评论`} disabled={!text.trim()} busy={sending} onClick={() => void send()}><IconArrowUp /></Button>
+          <OfflineActionTip offline={server.offline} reason={server.sendDisabledReason}>
+            <Button size="icon-sm" variant="primary" className="rounded-full" aria-label={t`发表评论`} disabled={server.offline || !text.trim()} busy={sending} onClick={() => void send()}><IconArrowUp /></Button>
+          </OfflineActionTip>
         </div>
       </div>
     </section>

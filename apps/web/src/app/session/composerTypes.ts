@@ -9,6 +9,14 @@ import type { ModelProviderChoices } from './ModelPicker';
 
 export interface ComposerProps {
   projectId: string;
+  /** Target server id when creating work on a specific server (otherwise inferred from `serverObjectId` / `projectId`). */
+  serverId?: string;
+  /** Work object id (e.g. session id) whose server reachability guards sending and server controls. */
+  serverObjectId?: string;
+  /** Additional transport-level offline signal (e.g. a live session whose sync stream lost connection). */
+  serverOffline?: boolean;
+  /** Extra reconnect callback invoked alongside list store reconnection when the offline pill is clicked. */
+  onRetryConnection?: () => void;
   variant?: 'dock' | 'hero';
   /** A chat already inside a floating surface needs no second floating-card shadow. */
   embedded?: boolean;

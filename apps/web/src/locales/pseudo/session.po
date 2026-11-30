@@ -48,6 +48,16 @@ msgstr ""
 msgid "{0} 条排队消息"
 msgstr ""
 
+#. placeholder {0}: offline.serverName
+#: src/app/session/nativeRunCommands.ts
+msgid "{0} 离线，请稍后重试"
+msgstr ""
+
+#. placeholder {0}: offline.serverName
+#: src/app/session/nativeRunCommands.ts
+msgid "{0} 离线，重连后可发送"
+msgstr ""
+
 #. placeholder {0}: formatTime(expiresAt)
 #: src/app/session/NativeInteractionCard.tsx
 msgid "{0} 自动拒绝"
@@ -1936,6 +1946,14 @@ msgstr ""
 
 #: src/app/session/nativeRunCommands.ts
 msgid "服务器版本过旧，请更新后重试"
+msgstr ""
+
+#: src/app/session/nativeRunCommands.ts
+msgid "服务器离线，请稍后重试"
+msgstr ""
+
+#: src/app/session/nativeRunCommands.ts
+msgid "服务器离线，重连后可发送"
 msgstr ""
 
 #: src/app/session/ToolsPicker.tsx

@@ -10,6 +10,8 @@ import { inQueue, nativeTaskOutcome } from './delivery';
 import { canRestoreUnsentRun } from './model';
 import { isUncertainRequest, mergeRun, optimisticRun, settleQueuedSource, snapshotWithLocalOutbox } from './nativeOutbox';
 import { setRunActionPending, updateRuns, type NativeSessionLatest, type NativeSessionStore, type NativeSessionTracking } from './nativeSessionStore';
+import { readServerAvailability } from '../state/serverAvailability';
+import { useOptionalStores } from '../state/stores';
 
 interface NativeRunCommandOptions {
   session: Session;
@@ -32,7 +34,21 @@ const steerQueuedNotice = () => i18n._(msg`未能补充到当前任务，已排�
  * drops its answer once the view has moved to another conversation.
  */
 export function useNativeRunCommands({ session, store, tracking, latest, control }: NativeRunCommandOptions) {
+  const stores = useOptionalStores();
   const [recoveries, setRecoveries] = useState<Record<string, NativeRunRecovery>>({});
+  const isOfflineNow = useCallback(() => {
+    const serverState = stores ? readServerAvailability(stores.lists.get(), { objectId: session.id }) : undefined;
+    if (serverState?.offline) return serverState;
+    const { connected, statusKnown } = store.get();
+    if (statusKnown && !connected) return { offline: true, entryOffline: false, peerOffline: false };
+    return undefined;
+  }, [stores, session.id, store]);
+  const offlineSendMessage = (offline: { serverName?: string }) => offline.serverName
+    ? i18n._(msg`${offline.serverName} 离线，重连后可发送`)
+    : i18n._(msg`服务器离线，重连后可发送`);
+  const offlineActionMessage = (offline: { serverName?: string }) => offline.serverName
+    ? i18n._(msg`${offline.serverName} 离线，请稍后重试`)
+    : i18n._(msg`服务器离线，请稍后重试`);
   const updateRun = useCallback((run: Run) => {
     if (tracking.sessionId !== session.id || run.sessionId !== session.id) return;
     updateRuns(store, tracking, (current) => mergeRun(current, run));
@@ -41,6 +57,11 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
   const submitPrompt = useCallback(async (text: string, attachments: Attachment[], references: PromptContextReference[], steerTarget?: NativeTurnTarget & { ownerRunId?: string }, sourceRun?: Run, onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection) => {
     const prompt = text.trim();
     if (!prompt || tracking.sendInFlight || store.get().interrupting || store.get().runs.some((run) => run.native?.delivery === 'uncertain' && run.native.stage === 'http_unknown') || tracking.sessionId !== session.id) return false;
+    const offline = isOfflineNow();
+    if (offline) {
+      latest.current.onError(offlineSendMessage(offline));
+      return false;
+    }
     const { connected, status } = store.get();
     if (steerTarget && (!connected || status.connection?.state && status.connection.state !== 'connected' || status.phase !== 'busy' || status.interaction || store.get().runs.some(run => run.native?.delivery === 'uncertain' && !run.native.queueReleasedAt))) { latest.current.onError(i18n._(msg`暂时无法补充当前任务，输入已保留`)); return false; }
     if (sourceRun && (!inQueue(sourceRun, control.current) || listNativeSendRequests(session.id).some(entry => entry.sourceRunId === sourceRun.id && !entry.invalidReason))) return false;
@@ -105,7 +126,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       tracking.sendInFlight = false;
       if (tracking.sessionId === session.id) store.set({ sending: false });
     }
-  }, [session, store, tracking, latest]);
+  }, [session, store, tracking, latest, isOfflineNow]);
 
   useEffect(() => {
     let active = true;
@@ -180,6 +201,8 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
 
   const retryNativeRun = useCallback(async (run: Run, requestWorkbenchConnection?: RequestWorkbenchConnection) => {
     if (run.native?.stage !== 'http_unknown' || run.native.delivery !== 'uncertain' || store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return;
+    const offline = isOfflineNow();
+    if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     const entry = listNativeSendRequests(session.id).find((item) => item.body.commandId === run.commandId);
     if (!entry) { latest.current.onError(i18n._(msg`发送记录缺失，无法重试`)); return; }
     if (entry.invalidReason) { latest.current.onError(entry.invalidReason); return; }
@@ -220,10 +243,12 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     } finally {
       if (tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
-  }, [session, store, tracking, latest]);
+  }, [session, store, tracking, latest, isOfflineNow]);
 
   const cancelNativeRun = useCallback(async (run: Run): Promise<boolean> => {
     if (hasPendingQueuedSteer(run.id) || store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return false;
+    const offline = isOfflineNow();
+    if (offline) { latest.current.onError(offlineActionMessage(offline)); return false; }
     setRunActionPending(store, run.id, true);
     try {
       const updated = await api.cancelNativeRun(session.id, run.id);
@@ -236,10 +261,12 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     } finally {
       if (tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
-  }, [session.id, store, tracking, latest, updateRun, hasPendingQueuedSteer]);
+  }, [session.id, store, tracking, latest, updateRun, hasPendingQueuedSteer, isOfflineNow]);
 
   const recoverNativeRun = useCallback(async (run: Run) => {
     if (run.sessionId !== session.id || !run.native || !canRestoreUnsentRun(run) || store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return;
+    const offline = isOfflineNow();
+    if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     setRunActionPending(store, run.id, true);
     try {
       const entry = listNativeSendRequests(session.id).find(item => item.body.commandId === run.commandId);
@@ -278,10 +305,12 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     } finally {
       if (tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
-  }, [session.id, store, tracking, latest, cancelNativeRun, hasPendingQueuedSteer, updateRun]);
+  }, [session.id, store, tracking, latest, cancelNativeRun, hasPendingQueuedSteer, updateRun, isOfflineNow]);
 
   const checkNativeRun = useCallback(async (run: Run) => {
     if (store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return;
+    const offline = isOfflineNow();
+    if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     setRunActionPending(store, run.id, true);
     try {
       const catalog = await api.sessionCatalog(session.id);
@@ -312,11 +341,13 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     } finally {
       if (tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
-  }, [session.id, store, tracking, latest, updateRun]);
+  }, [session.id, store, tracking, latest, updateRun, isOfflineNow]);
 
   const continueNativeRun = useCallback(async (run: Run) => {
     const recovery = recoveries[run.id];
     if (!recovery?.canContinue || store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return;
+    const offline = isOfflineNow();
+    if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     setRunActionPending(store, run.id, true);
     try {
       updateRun(await api.resolveNativeRun(session.id, run.id, recovery.queuedRunIds));
@@ -326,7 +357,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     } finally {
       if (tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
-  }, [session.id, store, tracking, latest, updateRun, recoveries]);
+  }, [session.id, store, tracking, latest, updateRun, recoveries, isOfflineNow]);
 
   const stopTarget = async (requireTargeted = true): Promise<NativeStopRequest> => {
     const catalog = await api.sessionCatalog(session.id);
@@ -346,6 +377,8 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
 
   const cancel = useCallback(async () => {
     if (tracking.sendInFlight || store.get().interrupting || tracking.sessionId !== session.id) return;
+    const offline = isOfflineNow();
+    if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     store.set({ interrupting: true });
     const key = `riffet.stop.${session.id}`;
     try {
@@ -375,7 +408,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       if (tracking.sessionId === session.id) latest.current.onError(errorMessage(error, i18n._(msg({ message: '无法停止', context: 'session-stop-failed' }))));
     }
     finally { if (tracking.sessionId === session.id) { store.set({ interrupting: false }); } }
-  }, [session, store, tracking, latest, updateRun]);
+  }, [session, store, tracking, latest, updateRun, isOfflineNow]);
   useEffect(() => onSessionCommand(session.id, (command) => { if (command === 'stop') void cancel(); }), [session.id, cancel]);
 
   return { send, steer, steerQueued, hasPendingQueuedSteer, sendQueuedNow, retryNativeRun, cancelNativeRun, recoverNativeRun, checkNativeRun, continueNativeRun, recoveries, keys, cancel };

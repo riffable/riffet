@@ -8,6 +8,7 @@ import { ContentPreview } from '@/components/ContentPreview';
 import { EmptyState, Segmented, Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { OfflineActionTip, OfflineStatusPill } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { textOf } from '@/lib/errors';
@@ -34,6 +35,7 @@ import { HexView, TailView } from './ByteViews';
 import { useDraftPaths, useDraftsGuard } from './fileDrafts';
 import { useFileEditing } from './useFileEditing';
 import { useFileOperations } from './useFileOperations';
+import { useServerAvailability } from '../state/serverAvailability';
 import { Notice } from '@/components/ui/notice';
 import { useLists, useStores, useUi } from '../state/stores';
 import { quoteIntoComposer } from '../session/composerQuotes';
@@ -115,6 +117,7 @@ const modifier = (event: { metaKey: boolean; ctrlKey: boolean }) => (isApplePlat
  * a visit to another view; while another view shows, it draws nothing.
  */
 export function FilesPanel({ project, sessionId, previewTarget, shown, wide = false, headerSlot, show, onReference, onError, onClose }: SidebarBodyProps) {
+  const server = useServerAvailability({ objectId: project.id });
   const { t } = useLingui();
   const { ui } = useStores();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
@@ -735,10 +738,12 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   /** Creating a file or a folder in [folder], where the server writes files. */
   const newMenu = (folder: string) => fileWrites && (
     <DropdownMenu>
-      <Tip label={t`新建`}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`新建`}><IconPlus /></Button></DropdownMenuTrigger></Tip>
+      <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+        <Tip label={t`新建`} disabled={server.offline}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`新建`} disabled={server.offline}><IconPlus /></Button></DropdownMenuTrigger></Tip>
+      </OfflineActionTip>
       <DropdownMenuContent align="end" className="min-w-40">
-        <DropdownMenuItem onSelect={() => void operations.create('file', folder)}><IconFilePlus /><Trans>新建文件</Trans></DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void operations.create('directory', folder)}><IconFolderPlus /><Trans>新建文件夹</Trans></DropdownMenuItem>
+        <DropdownMenuItem disabled={server.offline} onSelect={() => void operations.create('file', folder)}><IconFilePlus /><Trans>新建文件</Trans></DropdownMenuItem>
+        <DropdownMenuItem disabled={server.offline} onSelect={() => void operations.create('directory', folder)}><IconFolderPlus /><Trans>新建文件夹</Trans></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -748,6 +753,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     <div className={cn('flex min-h-0 flex-1 flex-col', usages && 'hidden')}>
       <div className="flex h-9 shrink-0 items-center gap-1 pl-3 pr-1.5">
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg-2">{project.name}</span>
+        {server.offline && <OfflineStatusPill label={server.label} onRetry={server.retry} />}
         {newMenu('')}
         <Tip label={t`定位当前文件`}><Button size="icon-xs" variant="quiet" aria-label={t`定位当前文件`} disabled={!previewFilePath} onClick={locate}><IconTarget /></Button></Tip>
       </div>
@@ -774,9 +780,11 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         <div className="flex shrink-0 items-center">
           {navigating && <Spinner className="mx-1.5" />}
           {edit.editing && edit.dirty && (
-            <Tip label={edit.conflict ? t`覆盖保存` : t`保存`} {...(edit.conflict ? {} : { kbd: shortcutLabel('S') })}>
-              <Button size="xs" variant="primary" className="mx-1 max-md:h-10" busy={edit.saving} onClick={() => void edit.save(edit.conflict)}>{edit.conflict ? <Trans>覆盖保存</Trans> : <Trans>保存</Trans>}</Button>
-            </Tip>
+            <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+              <Tip label={edit.conflict ? t`覆盖保存` : t`保存`} {...(edit.conflict ? {} : { kbd: shortcutLabel('S') })} disabled={server.offline}>
+                <Button size="xs" variant="primary" className="mx-1 max-md:h-10" disabled={server.offline} busy={edit.saving} onClick={() => void edit.save(edit.conflict)}>{edit.conflict ? <Trans>覆盖保存</Trans> : <Trans>保存</Trans>}</Button>
+              </Tip>
+            </OfflineActionTip>
           )}
           {edit.editable && viewAs === undefined && (
             <Tip label={edit.editing ? t`结束编辑` : t`编辑`}>
@@ -894,7 +902,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
           <Suspense fallback={previewFallback}><CodeView
             preview={preview} text={edit.text} editing={edit.editing} original={edit.original}
             target={jump?.path === preview.path ? jump : undefined} onReference={onReference} onSymbol={onSymbol} onTopLine={(line) => topLines.current.set(preview.path, line)}
-            onChange={edit.change} onSave={() => void edit.save()} onEscape={edit.escape}
+            onChange={edit.change} onSave={() => { if (server.offline) { onError(server.actionDisabledReason); return; } void edit.save(); }} onEscape={edit.escape}
           /></Suspense>
           {preview.truncated && (
             <div className="flex shrink-0 items-center gap-2 edge-t px-4 py-1.5 text-xs text-fg-3">
