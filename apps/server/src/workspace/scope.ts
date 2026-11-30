@@ -126,6 +126,29 @@ async function readableArtifactRoot(artifactStateDir: string | undefined, real: 
   return undefined;
 }
 
+const WORKTREE_PROJECT_HASH = /^[0-9a-f]{24}$/;
+
+/**
+ * A managed git worktree directory when `root` is one: `<stateDir>/worktrees/<24-hex>/<branch>`,
+ * where `<stateDir>` is one of [deniedRoots] (`git/worktrees.ts#createWorktree`). Unlike the state
+ * files around it, a worktree is a normal repository checkout of the user's project, so reads and
+ * writes inside it follow project policy (with `.git` and symlink escapes still refused).
+ */
+export async function worktreeProjectRoot(root: string, deniedRoots: readonly string[]): Promise<string | undefined> {
+  const real = await realpath(root).catch(() => undefined);
+  if (!real) return undefined;
+  const branchDir = path.basename(real);
+  const projectHashDir = path.dirname(real);
+  const projectHash = path.basename(projectHashDir);
+  const worktreesDir = path.dirname(projectHashDir);
+  if (!branchDir || branchDir === '.' || branchDir === '..' || !WORKTREE_PROJECT_HASH.test(projectHash) || path.basename(worktreesDir) !== 'worktrees') return undefined;
+  const container = path.dirname(worktreesDir);
+  for (const candidate of deniedRoots) {
+    if (await realpath(candidate).catch(() => path.resolve(candidate)) === container) return real;
+  }
+  return undefined;
+}
+
 /**
  * A team member's own directory when `root` is one: `<stateDir>/team/<memberId>/`, or `<stateDir>/assistant/` for the
  * default member (`assistant/team.ts#memberDir`), where `<stateDir>` is one of [deniedRoots]. It is a personal or global
@@ -146,10 +169,19 @@ export async function memberProjectRoot(root: string, deniedRoots: readonly stri
 }
 
 /**
- * [byName] also refuses any `.env` or key file by its name; a project's own copies are left readable.
- * [memberRoot] (from `memberProjectRoot`) lifts the denial of the state directories around it for paths inside it.
+ * A readable project root that intentionally lives under `<stateDir>`: a team member directory or
+ * a managed git worktree. Paths inside it are judged by project policy without opening sibling
+ * state directories or credentials.
  */
-export async function isSecretPath(real: string, deniedRoots: readonly string[] = [], byName = true, harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = [], memberRoot?: string): Promise<boolean> {
+export async function stateProjectRoot(root: string, deniedRoots: readonly string[]): Promise<string | undefined> {
+  return await memberProjectRoot(root, deniedRoots) ?? await worktreeProjectRoot(root, deniedRoots);
+}
+
+/**
+ * [byName] also refuses any `.env` or key file by its name; a project's own copies are left readable.
+ * [allowedProjectRoot] (from `stateProjectRoot` or `worktreeProjectRoot`) lifts the denial of the state directories around it for paths inside it.
+ */
+export async function isSecretPath(real: string, deniedRoots: readonly string[] = [], byName = true, harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = [], allowedProjectRoot?: string): Promise<boolean> {
   if (byName && SECRET_NAME.test(path.basename(real))) return true;
   const home = homedir();
   // Only real objects in configured stores qualify. Native path components avoid treating a
@@ -173,7 +205,7 @@ export async function isSecretPath(real: string, deniedRoots: readonly string[] 
   for (const candidate of [...deniedRoots, ...SECRET_HOME_DIRECTORIES.map(item => path.join(home, item))]) {
     const resolved = await realpath(candidate).catch(() => candidate);
     if (!isWithin(resolved, real)) continue;
-    if (memberRoot && isWithin(memberRoot, real) && isWithin(resolved, memberRoot) && resolved !== memberRoot) continue;
+    if (allowedProjectRoot && isWithin(allowedProjectRoot, real) && isWithin(resolved, allowedProjectRoot) && resolved !== allowedProjectRoot) continue;
     if ((harnessImage || generatedImage) && !deniedRoots.includes(candidate) && configContainers.has(candidate)) continue;
     if (artifact?.kind === 'state' && (resolved === artifact.root || (stateContainers.has(candidate) && isWithin(resolved, artifact.root)))) continue;
     if (artifact?.kind === 'trae' && !deniedRoots.includes(candidate) && resolved === artifact.root) continue;
@@ -216,7 +248,7 @@ export async function resolveReadablePath(root: string, input: string, allowOuts
   const target = await resolveScopedPath(root, expanded);
   // A project rooted at the home directory (or above the state directory) holds the same stores.
   const real = await realpath(target).catch(() => target);
-  if (await isSecretPath(real, deniedRoots, false, harnessImageHomes, artifactStateDir, generatedImageHomes, await memberProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+  if (await isSecretPath(real, deniedRoots, false, harnessImageHomes, artifactStateDir, generatedImageHomes, await stateProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
   // Trusted-store reads must use the canonical path whose credential policy was checked.
   if (harnessImageHomes.length || generatedImageHomes.length || (artifactStateDir && await readableArtifactRoot(artifactStateDir, real, homedir()))) return real;
   return target;

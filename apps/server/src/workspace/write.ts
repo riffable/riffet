@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { FileDeletion, FileVersion } from '../../../../packages/contracts/src/index.js';
 import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
-import { isSecretPath, projectRoot, resolveScopedPath, toProjectRelative, type ProjectRef } from './scope.js';
+import { isSecretPath, projectRoot, resolveScopedPath, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
 
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -22,7 +22,7 @@ export async function resolveWritablePath(root: string, input: string, deniedRoo
   const real = await realTarget(target);
   const realRoot = await realpath(root).catch(() => root);
   if (gitPart(relative) || gitPart(path.relative(realRoot, real).split(path.sep).join('/'))) throw new AppError('PATH_DENIED', 'Git\'s own files are not changed through the workbench', 403);
-  if (await isSecretPath(real, deniedRoots, false)) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be changed through the workbench', 403);
+  if (await isSecretPath(real, deniedRoots, false, [], undefined, [], await worktreeProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be changed through the workbench', 403);
   return { target, relative };
 }
 

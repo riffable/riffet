@@ -227,4 +227,45 @@ describe('Agent session artifact reads', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('reads and writes a managed git worktree inside stateDir without opening sibling worktrees or state', async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'riffet-worktree-project-')));
+    testHome.value = root;
+    try {
+      const stateDir = path.join(root, '.local', 'share', 'riffet');
+      const projectHash = '0123456789abcdef01234567';
+      const worktree = path.join(stateDir, 'worktrees', projectHash, 'riffet-plugin-sandbox');
+      const otherWorktree = path.join(stateDir, 'worktrees', projectHash, 'riffet-other-branch');
+      const token = path.join(stateDir, 'access-token');
+      await Promise.all([
+        mkdir(path.join(worktree, 'docs'), { recursive: true }),
+        mkdir(otherWorktree, { recursive: true }),
+      ]);
+      await Promise.all([
+        writeFile(path.join(worktree, 'CHANGELOG.zh-CN.md'), '# Changelog\n'),
+        writeFile(path.join(worktree, 'docs', 'demo.html'), '<h1>Demo</h1>\n'),
+        writeFile(path.join(worktree, '.git'), 'gitdir: /tmp/fake\n'),
+        writeFile(path.join(otherWorktree, 'secret.md'), '# Other\n'),
+        writeFile(token, 'secret'),
+      ]);
+      await symlink(token, path.join(worktree, 'token.md'));
+      const workspace = new WorkspaceService({ stateDir });
+
+      const preview = await workspace.preview(worktree, 'CHANGELOG.zh-CN.md');
+      expect(preview).toMatchObject({ path: 'CHANGELOG.zh-CN.md', content: '# Changelog\n', editable: true });
+      await expect(workspace.siteFile(worktree, path.join(worktree, 'docs'), 'demo.html')).resolves.toMatchObject({ name: 'demo.html' });
+      await expect(workspace.writes.save(worktree, { path: 'CHANGELOG.zh-CN.md', content: '# Updated\n', expectedHash: preview.hash })).resolves.toMatchObject({ path: 'CHANGELOG.zh-CN.md' });
+
+      // `.git`, symlink escapes, sibling worktrees, state files, and reading from stateDir remain denied.
+      await expect(workspace.writes.save(worktree, { path: '.git', content: 'tampered', expectedHash: '0'.repeat(64) })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      await expect(workspace.preview(worktree, 'token.md')).rejects.toMatchObject({ code: 'PATH_OUTSIDE_PROJECT' });
+      await expect(workspace.preview(worktree, path.join(otherWorktree, 'secret.md'), { allowOutside: true })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      await expect(workspace.preview(worktree, token, { allowOutside: true })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      await expect(workspace.preview(stateDir, `worktrees/${projectHash}/riffet-plugin-sandbox/CHANGELOG.zh-CN.md`)).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      await expect(workspace.preview(path.join(stateDir, 'worktrees', projectHash), 'riffet-plugin-sandbox/CHANGELOG.zh-CN.md')).rejects.toMatchObject({ code: 'PATH_DENIED' });
+    } finally {
+      testHome.value = undefined;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

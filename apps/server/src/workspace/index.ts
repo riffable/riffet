@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream';
 import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
-import { expandHomePath, projectRoot, isSecretPath, isWithin, memberProjectRoot, resolveReadablePath, resolveScopedPath, toProjectRelative, type ProjectRef } from './scope.js';
+import { expandHomePath, projectRoot, isSecretPath, isWithin, resolveReadablePath, resolveScopedPath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
@@ -551,7 +551,7 @@ export class WorkspaceService {
     const inside = isWithin(root, target);
     // What `write.ts#FileWrites.save` accepts: the whole file, UTF-8, inside the project, outside `.git` and writable under state/secret policy.
     const editable = inside && !binary && data.byteLength <= MAX_PREVIEW_BYTES && !path.split('/').includes('.git') && editableText(data) !== undefined
-      && !(await isSecretPath(await realpath(target).catch(() => target), [this.stateDir], false));
+      && !(await isSecretPath(await realpath(target).catch(() => target), [this.stateDir], false, [], undefined, [], await worktreeProjectRoot(root, [this.stateDir])));
     return {
       // Outside files keep their absolute path: there is no project-relative form for them,
       // and the UI echoes this value back when referencing a line or opening the editor.
@@ -628,7 +628,7 @@ export class WorkspaceService {
     const file = await this.rawFile(project, target, options);
     const real = await realpath(file.path);
     if (!isWithin(await realpath(root), real)) throw missing();
-    if (await isSecretPath(real, [this.stateDir], true, [], this.stateDir, [], await memberProjectRoot(await projectRoot(project), [this.stateDir]))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+    if (await isSecretPath(real, [this.stateDir], true, [], this.stateDir, [], await stateProjectRoot(await projectRoot(project), [this.stateDir]))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
     return { ...file, ...siteFileType(file.name, file) };
   }
 
