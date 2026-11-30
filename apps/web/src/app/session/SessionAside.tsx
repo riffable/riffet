@@ -1,13 +1,17 @@
 import { memo, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { AssistantRunSummary, NativeActivity, NativeJob, SessionGoal, SessionOutputsSummary } from '@contracts';
+import type { AssistantRunSummary, NativeActivity, NativeJob, Session, SessionGoal, SessionOutputsSummary } from '@contracts';
 import { IconCheck, IconInfo } from '@/components/icons';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
+import { backendLabel, sessionBackend } from '@/lib/backends';
+import { isActiveSession, sessionActivityAt } from '@/lib/session-order';
+import { cn, relativeTime } from '@/lib/utils';
 import { FileDiffDialog } from '../panels/FileDiffDialog';
 import { FileIcon } from '../panels/fileVisuals';
+import { useLists } from '../state/stores';
 import { BackgroundTaskItem } from './Activities';
+import { CallSessionIcon, callSessionStatus, sortCalledSessions, useCallStatusLabel } from './agentCalls';
 import { goalStatusLabel, todoEntries, todoSettled, type TodoEntry } from './ComposerDock';
 import { AsideMemberRuns } from './MemberBackgroundRuns';
 import type { TimelineItem } from './model';
@@ -92,6 +96,86 @@ function jobElapsed(job: NativeJob): string | undefined {
 }
 
 const WORK_LIMIT = 5;
+
+/** Other Agents called from this conversation (`agent_call`, docs/AGENT-CALLS.md §6). */
+const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Session[]; onOpenSession?: (sessionId: string) => void }) {
+  const { t } = useLingui();
+  const statusLabel = useCallStatusLabel();
+  const teamMembers = useLists((state) => state.teamMembers);
+  const [expanded, setExpanded] = useState(false);
+  const ordered = useMemo(() => sortCalledSessions(calls), [calls]);
+  if (ordered.length === 0) return null;
+  const active = ordered.filter(isActiveSession).length;
+  const shown = expanded ? ordered : ordered.slice(0, Math.max(active, WORK_LIMIT));
+  const hidden = ordered.length - shown.length;
+  return (
+    <Section title={t({ message: '调用', context: 'session-origin' })} meta={active > 0 ? t`${active} 进行中` : ordered.length}>
+      <ul className="flex flex-col">
+        {shown.map((call) => {
+          const status = callSessionStatus(call);
+          const isActive = isActiveSession(call);
+          const member = call.agentMemberId ? teamMembers.find((item) => item.id === call.agentMemberId) : undefined;
+          const actorName = member?.name ?? backendLabel(sessionBackend(call));
+          const title = (call.displayTitle ?? call.title) || actorName;
+          const label = statusLabel(status);
+          const time = relativeTime(sessionActivityAt(call));
+          const body = (
+            <>
+              <span className="flex h-5 shrink-0 items-center">
+                <span className="grid size-3.5 place-items-center">
+                  <CallSessionIcon call={call} member={member} />
+                </span>
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2">
+                  <span className={cn('min-w-0 flex-1 truncate text-sm', isActive ? 'text-fg' : 'text-fg-2')}>{title}</span>
+                  <span className="shrink-0 text-2xs tabular-nums text-fg-4">{time}</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-2xs text-fg-4">
+                  {label && (
+                    <span className={cn('shrink-0', status === 'waiting' && 'text-warning', status === 'failed' && 'text-danger')}>
+                      {label}
+                    </span>
+                  )}
+                  <span className="min-w-0 truncate">{label ? `· ${actorName}` : actorName}</span>
+                </span>
+              </span>
+            </>
+          );
+          return (
+            <li key={call.id}>
+              {onOpenSession ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenSession(call.id)}
+                  className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className="flex w-full min-w-0 items-start gap-2.5 px-2 py-1">{body}</div>
+              )}
+            </li>
+          );
+        })}
+        {hidden > 0 && (
+          <li>
+            <button type="button" onClick={() => setExpanded(true)} className={cn(foldButton, 'pl-8')}>
+              <Trans>还有 {hidden} 个调用</Trans>
+            </button>
+          </li>
+        )}
+        {expanded && ordered.length > WORK_LIMIT && (
+          <li>
+            <button type="button" onClick={() => setExpanded(false)} className={cn(foldButton, 'pl-8')}>
+              <Trans>收起</Trans>
+            </button>
+          </li>
+        )}
+      </ul>
+    </Section>
+  );
+});
 
 /** Subagents and background tasks, the work running beside the conversation rather than in it, each in its own section. */
 const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackground, briefs, root }: { subagentStore: SubagentStore; jobStore: NativeJobStore; tasks: readonly NativeActivity[]; reportedBackground: number; briefs?: ReadonlyMap<string, SubagentBrief>; root?: string }) {
@@ -228,7 +312,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
  * on screen is `useSessionLayout`'s call, never its contents': an empty column stays a column.
  */
 /** Streamed frames only reach `Outputs`: the plan and the work list keep their memo while the timeline moves. */
-export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, memberRuns, onOpenSession, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
+export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, calledSessions, memberRuns, onOpenSession, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
   projectId: string;
   sessionId?: string;
   outlineRef: Ref<HTMLDivElement>;
@@ -239,6 +323,7 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
   backgroundTasks: readonly NativeActivity[];
   reportedBackground: number;
   subagentBriefs?: ReadonlyMap<string, SubagentBrief>;
+  calledSessions?: readonly Session[];
   memberRuns?: readonly AssistantRunSummary[];
   onOpenSession?: (sessionId: string) => void;
   onInspectRun?: (run: AssistantRunSummary) => void;
@@ -260,6 +345,7 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
     <aside aria-label={t`会话概览`} className={cn('flex w-[248px] shrink-0 flex-col gap-7 overflow-y-auto pt-3.5 pr-4 pb-6 pl-1 scrollbar-none', !switchedIn && 'animate-in fade-in-0 duration-[var(--duration-slow)] ease-[var(--ease-decelerate)]')}>
       {(goal || entries.length > 0) && <Plan goal={goal} todos={entries} />}
       <div ref={outlineRef} className="contents" />
+      {calledSessions && calledSessions.length > 0 && <Calls calls={calledSessions} onOpenSession={onOpenSession} />}
       {memberRuns && memberRuns.length > 0 && <AsideMemberRuns runs={memberRuns} onOpenSession={onOpenSession} onInspectRun={onInspectRun} />}
       <Work subagentStore={subagentStore} jobStore={jobStore} tasks={backgroundTasks} reportedBackground={reportedBackground} briefs={subagentBriefs} root={root} />
       {outputs && <Outputs key={sessionId ?? projectId} projectId={projectId} sessionId={sessionId} syncOutputs={syncOutputs} timeline={timeline} timelineVersion={timelineVersion} root={root} onOpenPath={onOpenPath} onOpenOutputDiff={onOpenOutputDiff} />}

@@ -1,11 +1,12 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AGENT_CALL_BUDGET, catalogEntry, catalogParams, parseSelection, type AgentCall, type NativeBackendId } from '@contracts';
+import { AGENT_CALL_BUDGET, catalogEntry, catalogParams, parseSelection, type AgentCall, type AgentMember, type NativeBackendId, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { Spinner } from '@/components/ui/controls';
+import { Spinner, StatusDot } from '@/components/ui/controls';
 import { api } from '@/lib/api';
-import { backendLabel } from '@/lib/backends';
+import { backendLabel, sessionBackend } from '@/lib/backends';
 import { cachedCatalog } from '@/lib/catalog-cache';
+import { isActiveSession, isWaitingSession, sessionActivityAt } from '@/lib/session-order';
 import { cleanLabel, isRecord, str } from '@/lib/utils';
 import { RowOutcome } from './Activities';
 import { useLists } from '../state/stores';
@@ -150,3 +151,42 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
     </div>
   );
 });
+
+export type CallSessionStatus = 'waiting' | 'running' | 'failed' | 'idle';
+
+export function callSessionStatus(call: Pick<Session, 'state'>): CallSessionStatus {
+  if (isWaitingSession(call)) return 'waiting';
+  if (isActiveSession(call)) return 'running';
+  if (call.state === 'failed') return 'failed';
+  return 'idle';
+}
+
+/** Waiting calls first, then running ones, then the rest by newest activity. */
+export function sortCalledSessions(calls: readonly Session[]): Session[] {
+  return [...calls].sort((left, right) => {
+    const waitingDiff = Number(isWaitingSession(right)) - Number(isWaitingSession(left));
+    if (waitingDiff !== 0) return waitingDiff;
+    const activeDiff = Number(isActiveSession(right)) - Number(isActiveSession(left));
+    if (activeDiff !== 0) return activeDiff;
+    return (Date.parse(sessionActivityAt(right)) || 0) - (Date.parse(sessionActivityAt(left)) || 0)
+      || (Date.parse(right.createdAt) || 0) - (Date.parse(left.createdAt) || 0);
+  });
+}
+
+export function useCallStatusLabel() {
+  const { t } = useLingui();
+  return useCallback((status: CallSessionStatus): string | undefined => {
+    if (status === 'waiting') return t`等你确认`;
+    if (status === 'running') return t`运行中`;
+    if (status === 'failed') return t`失败`;
+    return undefined;
+  }, [t]);
+}
+
+export function CallSessionIcon({ call, member, size = 14 }: { call: Session; member?: AgentMember; size?: number }) {
+  const status = callSessionStatus(call);
+  if (status === 'running') return <Spinner className="size-3.5 text-fg-3" />;
+  if (status === 'waiting') return <StatusDot tone="warning" />;
+  if (status === 'failed') return <StatusDot tone="danger" />;
+  return member ? <MemberAvatar member={member} size={size} /> : <AgentLogo backend={sessionBackend(call)} size={size} />;
+}

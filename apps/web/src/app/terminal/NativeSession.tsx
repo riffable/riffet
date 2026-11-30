@@ -22,6 +22,7 @@ import { HAN } from '@/lib/errors';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { useOverlayState } from '@/lib/overlay-navigation';
 import { backendSelection, hasNativeTerminal, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { isActiveSession } from '@/lib/session-order';
 import { useWakeLock } from '@/lib/wake-lock';
 import type { HeaderSlots } from '../Header';
 import { ApprovalPicker, ApprovalSummary } from '../session/ApprovalPicker';
@@ -674,6 +675,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const stores = useStores();
   const projectName = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.name);
   const calledSessions = useLists((state) => state.sessions.filter((item) => item.origin?.kind === 'call' && item.origin.sessionId === session.id && !item.archivedAt), sameIds);
+  const hasActiveCalls = useMemo(() => calledSessions.some(isActiveSession), [calledSessions]);
   const shareSession = useMemo<ShareSession>(() => ({
     title: session.title || t`未命名会话`, backendId, ...(projectName ? { projectName } : {}),
     turnBefore: (at) => {
@@ -1330,7 +1332,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       </>
     ),
     alertsKey,
-    infoBadge: runningSubagents > 0 || (native.status.activity?.background ?? 0) > 0 || activeMemberRuns || Boolean(infoNotice),
+    infoBadge: runningSubagents > 0 || (native.status.activity?.background ?? 0) > 0 || activeMemberRuns || hasActiveCalls || Boolean(infoNotice),
     info: (
       <ImageSourceContext.Provider value={imageSource}>
       {infoNotice && <section className="edge-t p-1.5"><p className="flex gap-2 px-2.5 py-1.5 text-xs text-fg-2"><IconInfo className="mt-px size-3.5 shrink-0 text-fg-3" /><span className="min-w-0 break-words">{infoNotice}</span></p></section>}
@@ -1385,7 +1387,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, hasActiveCalls, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
   const dialogs = (
     <>
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
@@ -1791,6 +1793,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             backgroundTasks={backgroundActivities}
             reportedBackground={native.status.activity?.background ?? 0}
             subagentBriefs={subagentBriefs}
+            calledSessions={calledSessions}
             memberRuns={memberRuns}
             onOpenSession={onOpenSession}
             onInspectRun={setInspectedMemberRun}

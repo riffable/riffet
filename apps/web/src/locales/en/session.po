@@ -73,6 +73,7 @@ msgid "{active} 运行"
 msgstr "{active} running"
 
 #: src/app/session/MemberBackgroundRuns.tsx
+#: src/app/session/SessionAside.tsx
 msgid "{active} 进行中"
 msgstr "{active} running"
 
@@ -1100,6 +1101,7 @@ msgid "多模型并排对比 · {0} 路回答"
 msgstr "{0, plural, one {Side-by-side compare · # response} other {Side-by-side compare · # responses}}"
 
 #: src/app/session/Activities.tsx
+#: src/app/session/agentCalls.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/MemberBackgroundRuns.tsx
 #: src/app/session/SubagentSession.tsx
@@ -2635,6 +2637,11 @@ msgstr "Select the file again"
 msgid "读取图片失败"
 msgstr "Couldn't read the image"
 
+#: src/app/session/SessionAside.tsx
+msgctxt "session-origin"
+msgid "调用"
+msgstr "Call"
+
 #: src/app/session/agentCalls.tsx
 msgid "调用 Agent"
 msgstr "Call an Agent"
@@ -2712,6 +2719,7 @@ msgid "输出过大，只显示末尾"
 msgstr "Output is too large; showing the end only"
 
 #: src/app/model-chat/ModelChatSession.tsx
+#: src/app/session/agentCalls.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/MemberBackgroundRuns.tsx
 #: src/app/session/SubagentSession.tsx
@@ -2753,6 +2761,10 @@ msgstr "{0, plural, one {# more file} other {# more files}}"
 #: src/app/session/SessionAside.tsx
 msgid "还有 {hidden} 个已结束"
 msgstr "{hidden} more finished"
+
+#: src/app/session/SessionAside.tsx
+msgid "还有 {hidden} 个调用"
+msgstr "{hidden, plural, one {# more call} other {# more calls}}"
 
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "还有 {hidden} 条记录"

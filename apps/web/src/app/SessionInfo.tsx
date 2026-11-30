@@ -10,17 +10,18 @@ import { ListRow, listRowClass, rowReveal } from '@/components/ui/list-row';
 import { AgentLogo } from '@/components/AgentLogo';
 import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, sessionBackend } from '@/lib/backends';
+import { agentMarkStyle, backendLabel, sessionBackend } from '@/lib/backends';
 import { copyText } from '@/lib/files';
 import { useFeedbackPulse } from '@/lib/feedback';
-import { sessionActivityAt } from '@/lib/session-order';
+import { isActiveSession, sessionActivityAt } from '@/lib/session-order';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { cn, formatDateTime, relativeTime, tildePath, timeAgo } from '@/lib/utils';
 import { isSessionDeleted } from '@/lib/session-deletion';
+import { CallSessionIcon, callSessionStatus, sortCalledSessions, useCallStatusLabel } from './session/agentCalls';
 import { compactTokens } from './session/Composer';
 import { runHasInspectableDetail, runIsActive, runStatusTone, runTimestamp, useRunStateLabel } from './session/MemberBackgroundRuns';
 import type { ContextUsage } from './session/model';
-import { useStores, useWorkItems } from './state/stores';
+import { useLists, useStores, useWorkItems } from './state/stores';
 import { useServerBadge } from './useServerLabel';
 import type { AssistantSetupState } from './work-items/AssistantSetup';
 import { useStatusLabel } from './work-items/parts';
@@ -363,20 +364,30 @@ export function SessionMemberRuns({ runs, onOpen, onInspect }: { runs: readonly 
 /** The conversations this one's Agent called (docs/AGENT-CALLS.md §6): the sidebar leaves them out while this one is listed. */
 export function SessionCalls({ calls, onOpen }: { calls: readonly Session[]; onOpen: (id: string) => void }) {
   const { t } = useLingui();
+  const statusLabel = useCallStatusLabel();
+  const teamMembers = useLists((state) => state.teamMembers);
   const [expanded, setExpanded] = useState(false);
   if (calls.length === 0) return null;
-  const sorted = [...calls].sort((left, right) => Date.parse(sessionActivityAt(right)) - Date.parse(sessionActivityAt(left)));
-  const shown = expanded ? sorted : sorted.slice(0, 3);
+  const active = calls.filter(isActiveSession).length;
+  const sorted = sortCalledSessions(calls);
+  const shown = expanded ? sorted : sorted.slice(0, Math.max(active, 3));
   return (
-    <InfoSection title={t({ message: '调用', context: 'session-origin' })} summary={calls.length}>
+    <InfoSection title={t({ message: '调用', context: 'session-origin' })} summary={active > 0 ? t`${active} 进行中` : calls.length}>
       <ul>
-        {shown.map((call) => (
-          <li key={call.id}>
-            <ListRow data-closes-overlay onClick={() => onOpen(call.id)} className="text-fg" leading={<AgentLogo backend={sessionBackend(call)} size={14} />} meta={relativeTime(sessionActivityAt(call))}>
-              {call.title}
-            </ListRow>
-          </li>
-        ))}
+        {shown.map((call) => {
+          const member = call.agentMemberId ? teamMembers.find((item) => item.id === call.agentMemberId) : undefined;
+          const actorName = member?.name ?? backendLabel(sessionBackend(call));
+          const label = statusLabel(callSessionStatus(call));
+          const time = relativeTime(sessionActivityAt(call));
+          const meta = label ? `${label} · ${time}` : time;
+          return (
+            <li key={call.id}>
+              <ListRow data-closes-overlay onClick={() => onOpen(call.id)} className="text-fg" leading={<CallSessionIcon call={call} member={member} />} meta={meta}>
+                {(call.displayTitle ?? call.title) || actorName}
+              </ListRow>
+            </li>
+          );
+        })}
       </ul>
       {sorted.length > shown.length && <InfoMore hidden={sorted.length - shown.length} onClick={() => setExpanded(true)} />}
     </InfoSection>
