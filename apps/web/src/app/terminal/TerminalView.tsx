@@ -99,6 +99,8 @@ interface Props {
   showTitle?: boolean;
   /** Leave the touch keyboard closed until the user interacts with the terminal surface. */
   autoFocus?: boolean;
+  /** Leave room at the bottom center for floating view-switcher dots. */
+  floatingDots?: boolean;
   className?: string;
   /** Extra toolbar buttons, rendered before the built-in ones. */
   actions?: ReactNode;
@@ -112,7 +114,7 @@ interface Props {
  */
 type LeaseMessage = 'checking' | 'control' | 'other-device' | 'readonly' | 'takeover' | 'requesting' | { text: string };
 
-export function TerminalView({ terminal, active, onChanged, onClose, onError, toolbar = true, showTitle = true, autoFocus = true, className, actions, leading }: Props) {  const { t } = useLingui();
+export function TerminalView({ terminal, active, onChanged, onClose, onError, toolbar = true, showTitle = true, autoFocus = true, floatingDots = false, className, actions, leading }: Props) {  const { t } = useLingui();
   // Key names are UI labels for the on-screen keyboard; the key data stays exactly as xterm expects.
   const space = t`空格`;
   const up = t`上`;
@@ -233,6 +235,9 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
   const activeRef = useRef(active);
   activeRef.current = active;
   const [atBottom, setAtBottom] = useState(true);
+  const [verticalSlackShift, setVerticalSlackShift] = useState(0);
+  const verticalPaddingRef = useRef(terminalPaddingVertical);
+  verticalPaddingRef.current = terminalPaddingVertical;
   /** Typed input and pastes waiting for control, in the order they were made. */
   const pendingInputRef = useRef<Array<{ paste: boolean; data: string }>>([]);
   const claimingRef = useRef(false);
@@ -381,6 +386,15 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
         const remote = remoteSizeRef.current;
         if (term.cols !== remote.cols || term.rows !== remote.rows) term.resize(remote.cols, remote.rows);
       }
+      // FitAddon floors to whole rows; split the leftover vertical slack between top and bottom
+      // while keeping (paddingTop + paddingBottom) constant so host height and row count stay put.
+      const hostHeight = hostRef.current.clientHeight;
+      const core = term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { height?: number } } } } } };
+      const cellHeight = core._core?._renderService?.dimensions?.css?.cell?.height ?? 0;
+      const nextShift = controlRef.current && cellHeight > 0 && hostHeight > 0
+        ? Math.min(verticalPaddingRef.current, Math.floor(Math.max(0, hostHeight - term.rows * cellHeight) / 2))
+        : 0;
+      setVerticalSlackShift((prev) => (prev === nextShift ? prev : nextShift));
       const { cols, rows } = term;
       const lastSize = lastResizeRef.current;
       if (cols > 0 && rows > 0 && controlRef.current && (!lastSize || lastSize.cols !== cols || lastSize.rows !== rows)) {
@@ -666,6 +680,10 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     terminalFontWeight, terminalFontWeightBold, terminalCursorStyle, terminalCursorBlink,
     terminalMacOptionIsMeta, terminalScrollOnInput,
   ]);
+
+  useEffect(() => {
+    fitCallbackRef.current();
+  }, [terminalPaddingHorizontal, terminalPaddingVertical]);
 
   /** Switch between WebGL and DOM renderers live without tearing down the terminal or socket. */
   useEffect(() => {
@@ -1048,6 +1066,7 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
   const displayTitle = terminal.paneTitle || terminal.foregroundCommand || terminal.title;
   const tone = connection === 'connected' ? 'success' : connection === 'closed' ? 'idle' : 'warning';
   const connectionLabel = { connecting: t`连接中`, connected: t`已连接`, reconnecting: t`重连中`, closed: t`已退出` }[connection];
+  const appliedVerticalShift = Math.min(terminalPaddingVertical, verticalSlackShift);
 
   return (
     <section
@@ -1101,7 +1120,17 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
           </div>
         </div>
       )}
-      <div className={cn('relative min-h-0 flex-1 transition-shadow duration-150', bellFlash && 'ring-2 ring-inset ring-accent')} style={{ backgroundColor: palette.background, color: palette.foreground, padding: `${terminalPaddingVertical}px ${terminalPaddingHorizontal}px` }}>
+      <div
+        className={cn('relative min-h-0 flex-1 transition-shadow duration-150', bellFlash && 'ring-2 ring-inset ring-accent')}
+        style={{
+          backgroundColor: palette.background,
+          color: palette.foreground,
+          paddingTop: `${terminalPaddingVertical + appliedVerticalShift}px`,
+          paddingBottom: `${terminalPaddingVertical - appliedVerticalShift}px`,
+          paddingLeft: `${terminalPaddingHorizontal}px`,
+          paddingRight: `${terminalPaddingHorizontal}px`,
+        }}
+      >
         {searchOpen && (
           <TerminalSearchBar
             query={searchQuery}
@@ -1148,7 +1177,14 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
           </span>
         )}
         {!atBottom && (
-          <button type="button" onClick={backToLive} className="absolute bottom-3 left-1/2 inline-flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-elevated px-3.5 text-xs text-fg-2 shadow-md">
+          <button
+            type="button"
+            onClick={backToLive}
+            className={cn(
+              'absolute left-1/2 z-10 inline-flex h-7 no-hover:h-11 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-elevated/95 px-3 text-xs font-medium text-fg-2 shadow-soft backdrop-blur transition-colors hover:text-fg',
+              floatingDots ? 'bottom-7' : 'bottom-3',
+            )}
+          >
             <IconArrowDown className="size-3.5" /><Trans>回到实时</Trans>
           </button>
         )}

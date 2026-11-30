@@ -99,8 +99,8 @@ export const MAX_TERMINAL_LETTER_SPACING = 6;
 export const MIN_TERMINAL_SCROLL_SENSITIVITY = 0.5;
 export const MAX_TERMINAL_SCROLL_SENSITIVITY = 3.0;
 export const defaultDisplaySettings: DisplaySettings = {
-  textSize: 'standard', density: 'standard', terminalFontFamily: '', terminalFontSize: 12.5,
-  terminalPaddingHorizontal: 24, terminalPaddingVertical: 16,
+  textSize: 'standard', density: 'standard',   terminalFontFamily: '', terminalFontSize: 12.5,
+  terminalPaddingHorizontal: 24, terminalPaddingVertical: 8,
   terminalCursorStyle: 'block', terminalCursorBlink: true, terminalLineHeight: 1.3,
   terminalLetterSpacing: 0, terminalFontWeight: '400', terminalFontWeightBold: '700',
   terminalCopyOnSelect: false, terminalRightClick: 'menu',
