@@ -75,7 +75,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'connection', label: msg`连接与访问`, group: 'access', icon: IconLaptop, keywords: 'connection access auth token lan share 令牌 局域网 登录 分享' }, // i18n-ignore
   { id: 'shares', label: msg`会话分享`, group: 'access', icon: IconSquareArrowOutUpRight, parent: 'connection', keywords: 'shares publish link 分享 链接' }, // i18n-ignore
   { id: 'devices', label: msg`设备管理`, group: 'access', icon: IconSmartphone, keywords: 'devices phone pair qr revoke 手机 配对 二维码 撤销' }, // i18n-ignore
-  { id: 'links', label: msg`互联`, group: 'access', icon: IconLink, keywords: 'links multi server ssh devbox peer 多服务器 链接串' }, // i18n-ignore
+  { id: 'links', label: msg`多机互联`, group: 'access', icon: IconLink, keywords: 'links multi server ssh devbox peer 多服务器 链接串' }, // i18n-ignore
   { id: 'service', label: msg`服务管理`, group: 'server', icon: IconServer, keywords: 'service monitor cpu memory process restart reclaim 内存 进程 监控 重启 回收' }, // i18n-ignore
   { id: 'storage', label: msg`存储空间`, group: 'server', icon: IconDatabase, keywords: 'storage disk cache cleanup snapshot 磁盘 清理 缓存 快照' }, // i18n-ignore
   { id: 'backup', label: msg`备份与恢复`, group: 'server', icon: IconHardDriveDownload, keywords: 'backup restore export import 导出 导入 迁移' }, // i18n-ignore

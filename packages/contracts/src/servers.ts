@@ -17,7 +17,7 @@ export interface ServerPlatform {
   arch: string;
 }
 
-/** This server's own identity as shown in 设置 › 互联 (`GET /api/links`). */
+/** This server's own identity as shown in 设置 › 多机互联 (`GET /api/links`). */
 export interface LinkSelfInfo {
   serverId: string;
   name: string;

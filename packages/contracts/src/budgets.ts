@@ -668,7 +668,7 @@ export const LINK_BUDGET = {
   execOutputBytes: 256 * 1024,
   /** Concurrent remote commands / interactive shells allowed on one server at once. */
   execConcurrent: 8,
-  /** 设置 › 互联 rereads the links this often while it is open, to show a tunnel coming up or dropping. */
+  /** 设置 › 多机互联 rereads the links this often while it is open, to show a tunnel coming up or dropping. */
   settingsPollMs: 5_000,
   /**
    * On opening the workbench, how long the lists wait for a linked server of which nothing is kept yet, so a link to

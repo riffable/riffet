@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { LINK_BUDGET, type LinkAuditEntry, type LinkInfo, type LinkInviteResult, type LinkSelfInfo, type LinkUpdateRequest } from '@contracts';
-import { IconArrowLeft, IconArrowRight, IconChevronRight, IconCircleAlert, IconExternalLink, IconLaptop, IconLink, IconPencilLine, IconRefreshCw, IconServer, IconTerminal } from '@/components/icons';
+import { IconCircleAlert, IconEllipsis, IconExternalLink, IconHistory, IconPencilLine, IconRefreshCw, IconTerminal, IconUnlink } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Collapse } from '@/components/ui/collapse';
 import { CopyButton } from '@/components/ui/copy-button';
 import { EmptyState, Field, Input, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
 import { hostInfo } from '@/lib/platform';
@@ -16,7 +17,7 @@ import { formatServerPlatform } from '../useServerLabel';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
 
 /**
- * 设置 › 互联 (docs/SERVER-LINKS.md §10): the servers linked with this one. Connection direction and permission
+ * 设置 › 多机互联 (docs/SERVER-LINKS.md §10): the servers linked with this one. Connection direction and permission
  * direction are independent: whichever machine can reach the other opens the tunnel, and each server decides
  * whether the other may operate it. The other server's own settings are changed in its own web app.
  */
@@ -31,6 +32,7 @@ export function LinksSection() {
   const [revision, setRevision] = useState(0);
   const [dialog, setDialog] = useState<'ssh' | 'invite' | 'join'>();
   const [editing, setEditing] = useState<LinkInfo>();
+  const [auditing, setAuditing] = useState<LinkInfo>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,44 +65,27 @@ export function LinksSection() {
   return <div className="flex flex-col gap-6">
     <FeedbackNotice scope="links" message={actionError || error} tone="danger" />
     {self && <SelfServerGroup self={self} busy={busy === 'self'} onSave={(name) => void run('self', () => api.updateSelfLinkName(name), t`无法保存服务器名称`)} />}
-    {links.length === 0 && (
-      <EmptyState
-        icon={<IconLink />}
-        title={t`没有互联的服务器`}
-        description={t`由能连通对方的一台发起连接，连上后双向共用隧道，各自控制是否允许对方操作本机`}
-      />
-    )}
     {links.map((link) => <LinkGroup key={link.serverId} link={link} busy={busy === link.serverId}
       onInbound={(inbound) => void run(link.serverId, () => api.updateLink(link.serverId, { inbound }), t`无法保存`)}
       onEdit={() => setEditing(link)}
+      onAudit={() => setAuditing(link)}
       onRemove={() => void remove(link)} />)}
-    <SettingsGroup
-      title={t`添加互联`}
-      note={<Trans>连接方向只取决于网络可达性；想在 A 机器里选 B 机器的目录，只需在 B 开启「允许 A 操作这台电脑」</Trans>}
-    >
-      <SettingsRow
-        title={t`经 SSH 互联`}
-        description={t`无需开放端口；在能 SSH 到对方的机器运行（例如 Mac 连 devbox）`}
-      >
+    <SettingsGroup title={t`添加服务器`}>
+      <SettingsRow title={t`经 SSH 互联`} description={t`无需开放端口；在能 SSH 到对方的机器上运行`}>
         <Button size="sm" onClick={() => setDialog('ssh')}><IconTerminal /><Trans>生成命令</Trans></Button>
       </SettingsRow>
-      <SettingsRow
-        title={t`生成链接串`}
-        description={t`在本机可被对方直连时使用（如 devbox），由另一台粘贴后双向可用`}
-      >
-        <Button size="sm" onClick={() => setDialog('invite')}><Trans>生成链接串</Trans></Button>
+      <SettingsRow title={t`生成链接串`} description={t`本机能被对方直接访问时使用`}>
+        <Button size="sm" onClick={() => setDialog('invite')}><Trans context="link-invite">生成</Trans></Button>
       </SettingsRow>
-      <SettingsRow
-        title={t`粘贴链接串`}
-        description={t`在无法被直连的机器上使用（如 Mac），主动连向生成链接串的一方`}
-      >
-        <Button size="sm" onClick={() => setDialog('join')}><Trans>粘贴链接串</Trans></Button>
+      <SettingsRow title={t`粘贴链接串`} description={t`对方生成链接串后，在这里粘贴`}>
+        <Button size="sm" onClick={() => setDialog('join')}><Trans context="link-join">粘贴</Trans></Button>
       </SettingsRow>
     </SettingsGroup>
     <SshLinkDialog open={dialog === 'ssh'} onOpenChange={(open) => setDialog(open ? 'ssh' : undefined)} />
     <InviteDialog open={dialog === 'invite'} onOpenChange={(open) => setDialog(open ? 'invite' : undefined)} />
     <JoinDialog open={dialog === 'join'} onOpenChange={(open) => setDialog(open ? 'join' : undefined)} onJoined={refresh} />
     <EditLinkDialog link={editing} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSaved={refresh} />
+    <LinkAuditDialog link={auditing} onOpenChange={(open) => { if (!open) setAuditing(undefined); }} />
   </div>;
 }
 
@@ -118,11 +103,8 @@ function SelfServerGroup({ self, busy, onSave }: { self: LinkSelfInfo; busy: boo
     onSave(trimmed);
   };
 
-  return <SettingsGroup title={t`这台服务器`}>
-    <SettingsRow
-      title={t`名称`}
-      description={platform ? t`互联时向对端展示 · ${platform}` : t`互联时向对端展示`}
-    >
+  return <SettingsGroup>
+    <SettingsRow title={t`本机名称`} description={platform || undefined}>
       {editing ? (
         <div className="flex items-center gap-1.5">
           <Input
@@ -150,115 +132,108 @@ function SelfServerGroup({ self, busy, onSave }: { self: LinkSelfInfo; busy: boo
   </SettingsGroup>;
 }
 
-/** Shows the two independent permission directions across one tunnel so users can tell at a glance why a peer cannot be operated. */
-function LinkDirectionSummary({ link }: { link: LinkInfo }) {
+/**
+ * One linked server: its state, then the two permission directions as two rows. Only the inbound one is
+ * this server's to change; the outbound one is the peer's switch, so it shows where to turn it on.
+ */
+function LinkGroup({ link, busy, onInbound, onEdit, onAudit, onRemove }: { link: LinkInfo; busy: boolean; onInbound: (inbound: boolean) => void; onEdit: () => void; onAudit: () => void; onRemove: () => void }) {
   const { t } = useLingui();
-  return <div className="my-1 rounded-lg bg-subtle/60 px-3 py-2.5">
-    <div className="flex items-center gap-3 max-sm:flex-col max-sm:items-stretch">
-      <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-fg">
-        <IconLaptop className="size-3.5 text-fg-3" />
-        <span><Trans>这台电脑</Trans></span>
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 border-l border-line pl-3 max-sm:border-l-0 max-sm:border-t max-sm:pl-0 max-sm:pt-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <IconArrowRight className={cn('size-3.5 shrink-0', link.outbound ? 'text-success' : 'text-fg-4')} />
-          <span className={cn(link.outbound ? 'text-fg-2' : 'text-fg-3')}>
-            {link.outbound ? t`可浏览 ${link.name} 的目录并新建会话` : t`暂不能操作 ${link.name}`}
-          </span>
-          {!link.outbound && (
-            <span className="text-fg-4">
-              {link.webUrl
-                ? <>· <a href={link.webUrl} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">{t`前往 ${link.name} 开启`}</a></>
-                : t`· 需在 ${link.name} 的「设置 › 互联」开启`}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <IconArrowLeft className={cn('size-3.5 shrink-0', link.inbound ? 'text-success' : 'text-fg-4')} />
-          <span className={cn(link.inbound ? 'text-fg-2' : 'text-fg-3')}>
-            {link.inbound ? t`${link.name} 可浏览本机目录并新建会话` : t`${link.name} 不能操作这台电脑`}
-          </span>
-        </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-fg max-sm:hidden">
-        <IconServer className="size-3.5 text-fg-3" />
-        <span className="max-w-32 truncate">{link.name}</span>
-      </div>
-    </div>
-  </div>;
-}
-
-function LinkGroup({ link, busy, onInbound, onEdit, onRemove }: { link: LinkInfo; busy: boolean; onInbound: (inbound: boolean) => void; onEdit: () => void; onRemove: () => void }) {
-  const { t } = useLingui();
-  const [auditOpen, setAuditOpen] = useState(false);
-  const [audit, setAudit] = useState<LinkAuditEntry[]>();
-  useEffect(() => {
-    if (!auditOpen) return;
-    const controller = new AbortController();
-    api.linkAudit(link.serverId, controller.signal).then(({ entries }) => setAudit(entries)).catch(() => { if (!controller.signal.aborted) setAudit([]); });
-    return () => controller.abort();
-  }, [auditOpen, link.serverId]);
-
-  const state = link.state === 'online' ? t`在线` : link.state === 'connecting' ? t`连接中` : link.state === 'removed' ? t`${link.name} 已断开互联` : t`离线`;
+  const removed = link.state === 'removed';
+  const state = link.state === 'online' ? t`在线` : link.state === 'connecting' ? t`连接中` : removed ? t`${link.name} 已断开互联` : t`离线`;
   const platform = formatServerPlatform(link.platform);
   const status = [
     state,
     link.alias,
     platform,
     link.version ?? '',
-    link.state !== 'online' && link.state !== 'removed' && link.lastError ? link.lastError : '',
+    link.state !== 'online' && !removed && link.lastError ? link.lastError : '',
   ].filter(Boolean).join(' · ');
   // The relayed port is on this server's machine, so only a browser there can open it; it is encrypted up to the peer.
   const webUrl = (hostInfo().local && link.localWebUrl) || link.webUrl;
 
-  return <SettingsGroup title={link.name}>
-    <div className="flex items-center gap-3 py-3.5 max-md:flex-col max-md:items-stretch max-md:py-3">
+  const actions = <div className="flex items-center gap-0.5">
+    {webUrl && <Tip label={t`打开 ${link.name} 的网页`}>
+      <Button size="icon-sm" variant="quiet" asChild><a href={webUrl} target="_blank" rel="noreferrer" aria-label={t`打开 ${link.name} 的网页`}><IconExternalLink /></a></Button>
+    </Tip>}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={busy} aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {!removed && <DropdownMenuItem onSelect={onEdit}><IconPencilLine /><Trans>编辑</Trans></DropdownMenuItem>}
+        {!removed && <DropdownMenuItem onSelect={onAudit}><IconHistory /><Trans>操作记录</Trans></DropdownMenuItem>}
+        {!removed && <DropdownMenuSeparator />}
+        <DropdownMenuItem variant="danger" onSelect={onRemove}><IconUnlink />{removed ? <Trans>移除</Trans> : <Trans>断开</Trans>}</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </div>;
+
+  return <SettingsGroup title={link.name} action={actions}>
+    <div className="flex items-center gap-6 py-3.5 max-md:flex-col max-md:items-stretch max-md:gap-2 max-md:py-3">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex items-center gap-1.5 text-xs text-fg-3">{link.state === 'online' && <StatusDot tone="success" />}<span className="truncate">{status}</span></span>
-        {link.note && <span className="truncate text-xs text-fg-2">{link.note}</span>}
+        <span className="flex items-center gap-1.5 text-sm text-fg-2">{link.state === 'online' && <StatusDot tone="success" />}<span className="truncate">{status}</span></span>
+        {link.note && <span className="truncate text-xs text-fg-3">{link.note}</span>}
         {link.address && <span className="truncate font-mono text-xs text-fg-4">{link.transport === 'ssh' ? `ssh ${link.address}` : link.address}</span>}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {link.state !== 'removed' && <Button size="sm" variant="ghost" disabled={busy} onClick={onEdit}><IconPencilLine /><Trans>编辑</Trans></Button>}
-        {webUrl && <Button size="sm" variant="ghost" asChild><a href={webUrl} target="_blank" rel="noreferrer"><IconExternalLink /><Trans>打开 {link.name} 的网页</Trans></a></Button>}
-        <Button size="sm" variant="danger-ghost" className="max-md:min-h-11" disabled={busy} onClick={onRemove}>{link.state === 'removed' ? <Trans>移除</Trans> : <Trans>断开</Trans>}</Button>
-      </div>
+      {!removed && <Tip label={t`与 ${link.name} 上显示的相同才可信`}>
+        <span tabIndex={0} className="shrink-0 rounded-md text-xs text-fg-3 outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          <Trans>比对码</Trans> <span className="font-mono tabular-nums text-fg-2">{link.verificationCode}</span>
+        </span>
+      </Tip>}
     </div>
-    {link.state !== 'removed' && <div className="pb-2"><LinkDirectionSummary link={link} /></div>}
-    {link.state !== 'removed' && <SettingsRow title={t`比对码`} description={t`${link.name} 上显示的应与此相同，不同就断开`}>
-      <span className="font-mono text-sm tabular-nums text-fg">{link.verificationCode}</span>
+    {!removed && <SettingsRow
+      title={t`本机操作 ${link.name}`}
+      description={link.outbound ? t`可浏览对方目录并新建会话` : t`需在 ${link.name} 上开启`}
+    >
+      {link.outbound
+        ? <span className="text-sm text-fg-3"><Trans>已允许</Trans></span>
+        : link.webUrl
+          ? <Button size="sm" variant="ghost" asChild><a href={link.webUrl} target="_blank" rel="noreferrer"><IconExternalLink /><Trans>前往开启</Trans></a></Button>
+          : <span className="text-sm text-fg-3"><Trans>未允许</Trans></span>}
     </SettingsRow>}
-    {link.state !== 'removed' && <SettingsRow title={t`允许 ${link.name} 操作这台电脑`} description={t`开启后对方可浏览本机目录并新建会话；${link.name} 被他人控制时也会波及这台电脑`}>
-      <Switch checked={link.inbound} disabled={busy} onCheckedChange={onInbound} aria-label={t`允许 ${link.name} 操作这台电脑`} />
+    {!removed && <SettingsRow
+      title={t`${link.name} 操作本机`}
+      description={t`可浏览本机目录并新建会话；${link.name} 被他人控制时也会波及本机`}
+    >
+      <Switch checked={link.inbound} disabled={busy} onCheckedChange={onInbound} aria-label={t`允许 ${link.name} 操作本机`} />
     </SettingsRow>}
-    {link.state !== 'removed' && <div className="flex flex-col py-2">
-      <button type="button" aria-expanded={auditOpen} onClick={() => setAuditOpen((open) => !open)}
-        className="-mx-1 flex h-8 items-center gap-1 self-start rounded-md px-1 text-xs font-medium text-fg-3 outline-none hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus">
-        <IconChevronRight className={cn('size-3.5 transition-transform', auditOpen && 'rotate-90')} />
-        <Trans>{link.name} 在这台电脑上的操作</Trans>
-      </button>
-      <Collapse open={auditOpen}>
-        {audit === undefined ? <div className="flex justify-center py-3"><Spinner /></div>
-          : audit.length === 0 ? <p className="py-2 text-xs text-fg-3"><Trans>没有记录</Trans></p>
-            : <ul className="flex flex-col gap-1 py-2">{audit.map((entry, index) => <li key={`${entry.at}-${index}`} className="flex items-baseline gap-2 text-xs">
+  </SettingsGroup>;
+}
+
+function LinkAuditDialog({ link, onOpenChange }: { link?: LinkInfo; onOpenChange: (open: boolean) => void }) {
+  const [audit, setAudit] = useState<LinkAuditEntry[]>();
+  const serverId = link?.serverId;
+  useEffect(() => {
+    setAudit(undefined);
+    if (!serverId) return;
+    const controller = new AbortController();
+    api.linkAudit(serverId, controller.signal).then(({ entries }) => setAudit(entries)).catch(() => { if (!controller.signal.aborted) setAudit([]); });
+    return () => controller.abort();
+  }, [serverId]);
+
+  return <Dialog open={Boolean(link)} onOpenChange={onOpenChange}>
+    <DialogContent size="content">
+      <DialogHeader><DialogTitle><Trans>{link?.name} 在本机的操作</Trans></DialogTitle></DialogHeader>
+      <DialogBody>
+        {audit === undefined ? <div className="flex justify-center py-6"><Spinner /></div>
+          : audit.length === 0 ? <p className="py-6 text-center text-sm text-fg-3"><Trans>没有记录</Trans></p>
+            : <ul className="flex flex-col gap-1.5">{audit.map((entry, index) => <li key={`${entry.at}-${index}`} className="flex items-baseline gap-2 text-xs">
               <span className="w-14 shrink-0 font-mono text-fg-3">{entry.method}</span>
               <span className={cn('min-w-0 flex-1 truncate font-mono', entry.status >= 400 ? 'text-danger' : 'text-fg-2')}>{entry.path}</span>
               {entry.origin && <span className="shrink-0 truncate text-fg-3">{entry.origin}</span>}
               <span className="shrink-0 text-fg-4">{timeAgo(entry.at)}</span>
             </li>)}</ul>}
-      </Collapse>
-    </div>}
-  </SettingsGroup>;
+      </DialogBody>
+    </DialogContent>
+  </Dialog>;
 }
 
 function InboundChoice({ inbound, onChange }: { inbound: boolean; onChange: (inbound: boolean) => void }) {
   const { t } = useLingui();
   return <label className="flex items-start justify-between gap-4">
     <span className="flex flex-col gap-0.5">
-      <span className="text-sm font-medium text-fg"><Trans>允许对方操作这台电脑</Trans></span>
-      <span className="text-xs text-fg-3"><Trans>开启后对方可浏览本机目录并新建会话；对方被他人控制时也会波及这台电脑</Trans></span>
+      <span className="text-sm font-medium text-fg"><Trans>允许对方操作本机</Trans></span>
+      <span className="text-xs text-fg-3"><Trans>可浏览本机目录并新建会话；对方被他人控制时也会波及本机</Trans></span>
     </span>
-    <Switch checked={inbound} onCheckedChange={onChange} aria-label={t`允许对方操作这台电脑`} />
+    <Switch checked={inbound} onCheckedChange={onChange} aria-label={t`允许对方操作本机`} />
   </label>;
 }
 
@@ -347,7 +322,7 @@ function InviteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
           <Input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="http://192.0.2.20:4337" className="font-mono" autoFocus />
         </Field>}
         {!invite && <InboundChoice inbound={inbound} onChange={setInbound} />}
-        {invite && <Field label={t`链接串`} hint={t`在另一台服务器的「设置 › 互联 › 粘贴链接串」中填入（5 分钟内有效，仅一次）。如需在这台电脑选择对方目录，记得在对方粘贴时开启授权开关`}>
+        {invite && <Field label={t`链接串`} hint={t`在另一台的「设置 › 多机互联 › 粘贴链接串」填入，5 分钟内有效，只能用一次`}>
           <div className="flex items-start gap-1">
             <Textarea readOnly value={invite.link} className="min-h-24 font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
             <CopyButton text={invite.link} />

@@ -29,11 +29,6 @@ msgstr ", docks at the bottom of the conversation, drag the top edge to resize"
 msgid "，含内边距"
 msgstr ", with padding"
 
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "· 需在 {0} 的「设置 › 互联」开启"
-msgstr "· Turn on in {0}'s Settings › Linked servers"
-
 #: src/app/settings/ThemeEditor.tsx
 msgid "“{name}”会从所有设备上移除，正在使用它的设备会回到 Riffet。"
 msgstr "\"{name}\" will be removed from all devices. Devices using it will return to Riffet."
@@ -75,16 +70,6 @@ msgstr "{0} CLI login"
 msgid "{0} 上下文长度"
 msgstr "{0} context length"
 
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "{0} 上显示的应与此相同，不同就断开"
-msgstr "{0} should show the same code; if it doesn't, disconnect"
-
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "{0} 不能操作这台电脑"
-msgstr "{0} cannot operate this computer"
-
 #. placeholder {0}: counts.get(rule.id) ?? 0
 #: src/app/settings/TitleRulesSection.tsx
 msgid "{0} 个会话"
@@ -124,20 +109,15 @@ msgstr "{0} min ago"
 msgid "{0} 到窗口宽 − {1}"
 msgstr "{0} to window width − {1}"
 
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "{0} 可浏览本机目录并新建会话"
-msgstr "{0} can browse directories and start sessions here"
-
 #. placeholder {0}: formatElapsed(left)
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "{0} 后停止"
 msgstr "Stops in {0}"
 
-#. placeholder {0}: link.name
+#. placeholder {0}: link?.name
 #: src/app/settings/LinksSection.tsx
-msgid "{0} 在这台电脑上的操作"
-msgstr "What {0} did on this computer"
+msgid "{0} 在本机的操作"
+msgstr "Activity from {0} on this server"
 
 #. placeholder {0}: minutes / 60
 #: src/app/settings/PreferencesSections.tsx
@@ -149,6 +129,11 @@ msgstr "{0, plural, one {# hour} other {# hours}}"
 #: src/app/settings/LinksSection.tsx
 msgid "{0} 已断开互联"
 msgstr "{0} ended the link"
+
+#. placeholder {0}: link.name
+#: src/app/settings/LinksSection.tsx
+msgid "{0} 操作本机"
+msgstr "{0} can operate this server"
 
 #. placeholder {0}: settings.titleRules.length
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -925,6 +910,11 @@ msgstr "Unlimited"
 
 #. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
+msgid "与 {0} 上显示的相同才可信"
+msgstr "Trust the link only if {0} shows the same code"
+
+#. placeholder {0}: link.name
+#: src/app/settings/LinksSection.tsx
 msgid "与 {0} 断开互联？"
 msgstr "End the link with {0}?"
 
@@ -1158,17 +1148,8 @@ msgid "二维码"
 msgstr "QR code"
 
 #: src/app/settings/LinksSection.tsx
-#: src/app/settings/settingsSections.ts
 msgid "互联"
 msgstr "Server links"
-
-#: src/app/settings/LinksSection.tsx
-msgid "互联时向对端展示"
-msgstr "Shown to linked servers"
-
-#: src/app/settings/LinksSection.tsx
-msgid "互联时向对端展示 · {platform}"
-msgstr "Shown to linked servers · {platform}"
 
 #: src/app/settings/TitleRulesSection.tsx
 msgid "互联的服务器"
@@ -1767,8 +1748,8 @@ msgstr "Allow"
 
 #. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
-msgid "允许 {0} 操作这台电脑"
-msgstr "Let {0} operate this computer"
+msgid "允许 {0} 操作本机"
+msgstr "Allow {0} to operate this server"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "允许 {subject} 操作这台电脑"
@@ -1783,8 +1764,8 @@ msgid "允许一次"
 msgstr "Allow once"
 
 #: src/app/settings/LinksSection.tsx
-msgid "允许对方操作这台电脑"
-msgstr "Let the other server operate this computer"
+msgid "允许对方操作本机"
+msgstr "Allow the other server to operate this one"
 
 #: src/app/settings/DevicesSection.tsx
 msgid "允许对话"
@@ -2450,10 +2431,9 @@ msgstr "Refresh quota"
 msgid "前一个命令已占用"
 msgstr "Already taken by the previous command"
 
-#. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
-msgid "前往 {0} 开启"
-msgstr "Turn on in {0}"
+msgid "前往开启"
+msgstr "Turn on there"
 
 #. placeholder {0}: formatNumber(status.quota.remaining)
 #. placeholder {0}: formatQuotaAmount(status.dailyQuota.remaining)
@@ -2910,10 +2890,18 @@ msgstr "Recoverable"
 msgid "可收起的大标题"
 msgstr "Collapsing large title"
 
+#: src/app/settings/LinksSection.tsx
+msgid "可浏览对方目录并新建会话"
+msgstr "Can browse its folders and start sessions"
+
 #. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
-msgid "可浏览 {0} 的目录并新建会话"
-msgstr "Can browse directories and start sessions on {0}"
+msgid "可浏览本机目录并新建会话；{0} 被他人控制时也会波及本机"
+msgstr "Can browse folders here and start sessions. If someone takes over {0}, this server is exposed too"
+
+#: src/app/settings/LinksSection.tsx
+msgid "可浏览本机目录并新建会话；对方被他人控制时也会波及本机"
+msgstr "Can browse folders here and start sessions. If someone takes over the other server, this one is exposed too"
 
 #: src/app/settings/SupportSections.tsx
 msgid "可用"
@@ -3050,7 +3038,6 @@ msgstr "Two states of the same colour differ by filled and hollow; the pulse mar
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/foundations/AccessibilityChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
-#: src/app/settings/LinksSection.tsx
 #: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ProfileSection.tsx
 #: src/app/settings/ThemeEditor.tsx
@@ -3380,8 +3367,8 @@ msgid "在几种选择控件之间怎么选"
 msgstr "How to choose among several selection controls"
 
 #: src/app/settings/LinksSection.tsx
-msgid "在另一台服务器的「设置 › 互联 › 粘贴链接串」中填入（5 分钟内有效，仅一次）。如需在这台电脑选择对方目录，记得在对方粘贴时开启授权开关"
-msgstr "Paste this in the other server's Settings › Linked servers › Paste link string (valid once for 5 minutes). Turn on the permission switch there if you want to browse its directories from here"
+msgid "在另一台的「设置 › 多机互联 › 粘贴链接串」填入，5 分钟内有效，只能用一次"
+msgstr "Paste it on the other server in Settings › Server links › Paste link string. Valid for 5 minutes, once"
 
 #: src/app/design/overview/SystemChapter.tsx
 msgid "在哪里找"
@@ -3394,10 +3381,6 @@ msgstr "Appears here after you pair by scanning the QR code on your phone."
 #: src/app/settings/ChannelsSection.tsx
 msgid "在插件中启用机器人通道后可添加"
 msgstr "Enable a bot channel plugin to add one"
-
-#: src/app/settings/LinksSection.tsx
-msgid "在无法被直连的机器上使用（如 Mac），主动连向生成链接串的一方"
-msgstr "Use on a machine that cannot be reached directly (e.g. Mac) to connect to the server that generated the link string"
 
 #: src/app/settings/StorageSection.tsx
 msgid "在服务下次启动时进行，期间服务不可用"
@@ -3418,10 +3401,6 @@ msgstr "Run the restore command on the server computer, specifying the backup fo
 #: src/app/settings/PreferencesSections.tsx
 msgid "在服务器电脑上运行。"
 msgstr "Runs on the server computer."
-
-#: src/app/settings/LinksSection.tsx
-msgid "在本机可被对方直连时使用（如 devbox），由另一台粘贴后双向可用"
-msgstr "Use when the other server can reach this machine directly (e.g. devbox); works both ways once linked"
 
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "在浏览器中打开"
@@ -3579,6 +3558,10 @@ msgstr "Appearance"
 #: src/app/settings/TitleRulesSection.tsx
 msgid "多个标签用逗号分隔"
 msgstr "Separate multiple tags with commas"
+
+#: src/app/settings/settingsSections.ts
+msgid "多机互联"
+msgstr "Server links"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "多视角"
@@ -3845,6 +3828,10 @@ msgstr "The key stays on this server"
 #: src/app/design/android/OverlayChapter.tsx
 msgid "对一项内容执行操作"
 msgstr "Act on an item"
+
+#: src/app/settings/LinksSection.tsx
+msgid "对方生成链接串后，在这里粘贴"
+msgstr "Paste a link generated on the other server"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "对方的质询要先正面回答。"
@@ -4181,6 +4168,10 @@ msgstr "Stopped"
 #: src/app/settings/ChannelsSection.tsx
 msgid "已停用"
 msgstr "Disabled"
+
+#: src/app/settings/LinksSection.tsx
+msgid "已允许"
+msgstr "Allowed"
 
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "已关思考"
@@ -4543,15 +4534,6 @@ msgstr "Switch"
 #: src/app/settings/UpdateSection.tsx
 msgid "开发版本"
 msgstr "Development version"
-
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "开启后对方可浏览本机目录并新建会话；{0} 被他人控制时也会波及这台电脑"
-msgstr "Lets {0} browse directories and start sessions here; if {0} is compromised, this computer is too"
-
-#: src/app/settings/LinksSection.tsx
-msgid "开启后对方可浏览本机目录并新建会话；对方被他人控制时也会波及这台电脑"
-msgstr "Lets the other server browse directories and start sessions here; if it is compromised, this computer is too"
 
 #: src/app/settings/AssistantSettingsSection.tsx
 msgid "开始任务前"
@@ -5488,6 +5470,10 @@ msgstr "Actions · appear on hover or focus"
 msgid "操作失败"
 msgstr "Operation failed"
 
+#: src/app/settings/LinksSection.tsx
+msgid "操作记录"
+msgstr "Activity"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "操作说明"
 msgstr "Instructions"
@@ -6128,8 +6114,8 @@ msgid "无障碍已开启"
 msgstr "Accessibility on"
 
 #: src/app/settings/LinksSection.tsx
-msgid "无需开放端口；在能 SSH 到对方的机器运行（例如 Mac 连 devbox）"
-msgstr "No exposed port needed; run on the machine that can SSH to the other (e.g. Mac to devbox)"
+msgid "无需开放端口；在能 SSH 到对方的机器上运行"
+msgstr "No open port needed. Run it on the machine that can SSH to the other one"
 
 #: src/app/design/patterns/FormsChapter.tsx
 msgid "无需确认"
@@ -6252,11 +6238,6 @@ msgstr "Sky"
 msgid "暂不支持选择"
 msgstr "Selection isn't supported yet"
 
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "暂不能操作 {0}"
-msgstr "Cannot operate {0} yet"
-
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "暂无数据"
 msgstr "No data"
@@ -6296,6 +6277,7 @@ msgstr "More"
 #: src/app/design/foundations/SpaceChapter.tsx
 #: src/app/design/patterns/ListsChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/LinksSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "更多操作"
 msgstr "More actions"
@@ -6433,6 +6415,10 @@ msgstr "No model downloaded"
 msgid "未保存的文件"
 msgstr "Unsaved files"
 
+#: src/app/settings/LinksSection.tsx
+msgid "未允许"
+msgstr "Not allowed"
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/ModelProbeDialog.tsx
@@ -6528,8 +6514,17 @@ msgid "本机"
 msgstr "This machine"
 
 #: src/app/settings/LinksSection.tsx
+msgid "本机名称"
+msgstr "Server name"
+
+#: src/app/settings/LinksSection.tsx
 msgid "本机唯一，用于多服务器标签与命令行寻址（小写字母、数字、. _ -）"
 msgstr "Unique on this server for labels and CLI targeting (lowercase letters, digits, . _ -)"
+
+#. placeholder {0}: link.name
+#: src/app/settings/LinksSection.tsx
+msgid "本机操作 {0}"
+msgstr "This server can operate {0}"
 
 #: src/app/design/patterns/FormsChapter.tsx
 msgid "本机服务器"
@@ -6542,6 +6537,10 @@ msgstr "Local models"
 #: src/app/settings/SupportSections.tsx
 msgid "本机环境"
 msgstr "This machine"
+
+#: src/app/settings/LinksSection.tsx
+msgid "本机能被对方直接访问时使用"
+msgstr "Use when the other server can reach this one directly"
 
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "术语"
@@ -7127,10 +7126,6 @@ msgstr "Sandbox"
 msgid "没有 Agent"
 msgstr "No Agent"
 
-#: src/app/settings/LinksSection.tsx
-msgid "没有互联的服务器"
-msgstr "No linked servers"
-
 #: src/app/design/foundations/IconChapter.tsx
 msgid "没有匹配的图标"
 msgstr "No matching icons"
@@ -7345,13 +7340,13 @@ msgstr "Add {onlyProvider} bot"
 msgid "添加 {platform} 机器人"
 msgstr "Add {platform} bot"
 
-#: src/app/settings/LinksSection.tsx
-msgid "添加互联"
-msgstr "Add a link"
-
 #: src/app/settings/PreferencesSections.tsx
 msgid "添加按键"
 msgstr "Add keys"
+
+#: src/app/settings/LinksSection.tsx
+msgid "添加服务器"
+msgstr "Add server"
 
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/ChannelsSection.tsx
@@ -7529,6 +7524,11 @@ msgstr "Amber"
 msgid "生成"
 msgstr "Generate"
 
+#: src/app/settings/LinksSection.tsx
+msgctxt "link-invite"
+msgid "生成"
+msgstr "Generate"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "生成 AGENTS.md"
 msgstr "Generate AGENTS.md"
@@ -7621,10 +7621,6 @@ msgstr "Link an account with a code made here, in a private chat only"
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "由 Codex 写入 ~/.codex/config.toml"
 msgstr "Written by Codex to ~/.codex/config.toml"
-
-#: src/app/settings/LinksSection.tsx
-msgid "由能连通对方的一台发起连接，连上后双向共用隧道，各自控制是否允许对方操作本机"
-msgstr "Initiated from whichever machine can reach the other; once linked, both directions share one tunnel and each controls inbound access"
 
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -8147,6 +8143,11 @@ msgstr "The type determines the skeleton and content column; pages of the same t
 #: src/app/settings/PreferencesSections.tsx
 msgid "粗体字重"
 msgstr "Bold font weight"
+
+#: src/app/settings/LinksSection.tsx
+msgctxt "link-join"
+msgid "粘贴"
+msgstr "Paste"
 
 #: src/app/settings/ThemeEditor.tsx
 msgid "粘贴 VS Code 主题 JSON / JSONC 内容，或选择文件导入。"
@@ -9568,14 +9569,6 @@ msgstr "The browser keeps this combination"
 msgid "这个聊天里的会话绑定一并忘记"
 msgstr "Its conversation bindings are forgotten too"
 
-#: src/app/settings/LinksSection.tsx
-msgid "这台服务器"
-msgstr "This server"
-
-#: src/app/settings/LinksSection.tsx
-msgid "这台电脑"
-msgstr "This computer"
-
 #: src/app/settings/DevicesSection.tsx
 msgid "这台设备"
 msgstr "This device"
@@ -9698,10 +9691,6 @@ msgstr "Connection failed"
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "连接已断开"
 msgstr "Disconnected"
-
-#: src/app/settings/LinksSection.tsx
-msgid "连接方向只取决于网络可达性；想在 A 机器里选 B 机器的目录，只需在 B 开启「允许 A 操作这台电脑」"
-msgstr "Connection direction only depends on network reachability; to pick folders on B from A, turn on \"Let A operate this computer\" on B"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "连续合并"
@@ -10216,6 +10205,11 @@ msgstr "Must be compatible with the DeepSeek API"
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "需兼容 OpenAI Responses API，地址要带 /v1"
 msgstr "Must be compatible with the OpenAI Responses API; include /v1 in the address"
+
+#. placeholder {0}: link.name
+#: src/app/settings/LinksSection.tsx
+msgid "需在 {0} 上开启"
+msgstr "Turn on in {0}"
 
 #: src/app/design/android/OverlayChapter.tsx
 msgid "需要"
