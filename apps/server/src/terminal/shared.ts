@@ -67,6 +67,8 @@ export interface TerminalCreateInput {
   launchSpec?: { command: string; args: string[]; env?: Record<string, string>; secretEnv?: Record<string, string>; cwd: string; launchMarker?: string };
   /** A live terminal of the session (same kind) is returned instead of launching another; concurrent creations of one session share one start. */
   reuseLive?: boolean;
+  /** True when the terminal is a companion view whose launch must not reset the linked session's state to starting. */
+  preserveSessionState?: boolean;
   /** Private temporary agent runtime, omitted from normal terminal lists. */
   warmup?: TerminalWarmupMetadata;
 }

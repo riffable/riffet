@@ -45,8 +45,6 @@ export interface SessionStateFacts {
   startError?: boolean;
 }
 
-const LIVE_STATES: ReadonlySet<SessionState> = new Set(['idle', 'running', 'waiting', 'cancelling']);
-
 /**
  * The single place that turns observations into `Session.state`; every writer reports facts and
  * persists the result. `failed` means a start/recovery failure and nothing else (a notice is not a
@@ -61,8 +59,9 @@ export function deriveSessionState(facts: SessionStateFacts): SessionState {
   if (phase === 'idle') return 'idle';
   if (current === 'failed') return 'failed';
   if (!terminalLive) return 'idle';
-  // A live terminal with no phase yet: a re-attach is not activity, so a state the screen monitor set stays.
-  return phase === undefined && !LIVE_STATES.has(current) ? 'running' : current;
+  // A live terminal with no provider phase is not activity: keep the already-derived state
+  // (including `starting` during CLI boot and `idle`/`interrupted` on re-attach).
+  return current;
 }
 
 /** The session patch for a derived state: `error` is only meaningful while the session is `failed`. */
@@ -171,7 +170,9 @@ export class NativeBackendService {
         }
         if (current.archivedAt) throw new AppError('ARCHIVED_SESSION', 'Restore this conversation before opening it', 409);
         return options.terminal.create(currentProject, {
-          sessionId: current.id, kind: spec.kind ?? 'native', title: spec.title ?? current.title, ...(spec.reuseLive ? { reuseLive: true } : {}),
+          sessionId: current.id, kind: spec.kind ?? 'native', title: spec.title ?? current.title,
+          ...(spec.reuseLive ? { reuseLive: true } : {}),
+          ...(spec.preserveSessionState ? { preserveSessionState: true } : {}),
           launchSpec: { command: spec.command, args: spec.args, env: spec.env, ...(spec.secretEnv ? { secretEnv: spec.secretEnv } : {}), cwd: spec.cwd, ...(spec.launchMarker ? { launchMarker: spec.launchMarker } : {}) },
         });
       },
@@ -561,6 +562,10 @@ export class NativeBackendService {
     const relaunch = resolved?.driver.relaunchForAppearance?.bind(resolved.driver);
     if (!relaunch) return false;
     await relaunch(this.host, session, resolved!.profile);
+    if (!resolved!.driver.traits?.ownsSessionObservation) {
+      try { this.watches.publishStatus(session.id, resolved!.driver, resolved!.profile); }
+      catch { /* session was deleted while relaunching */ }
+    }
     return true;
   }
   configure(session: Session, request: { model?: string; mode?: string; approval?: string; backendProfileId?: string }): Promise<Session> {

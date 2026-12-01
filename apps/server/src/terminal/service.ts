@@ -231,7 +231,9 @@ export class TerminalService {
         const linked = this.store.getSession(input.sessionId);
         this.store.updateSession(input.sessionId, {
           terminalId,
-          ...(isAgentTerminal(kind) ? sessionStatePatch(linked, deriveSessionState({ current: linked.state, phase: 'starting' })) : {}),
+          ...(isAgentTerminal(kind) && !input.preserveSessionState
+            ? sessionStatePatch(linked, deriveSessionState({ current: linked.state, phase: 'starting' }))
+            : {}),
         });
       }
       await this.streams.attach(info, currentProject);

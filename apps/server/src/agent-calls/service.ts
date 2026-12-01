@@ -662,12 +662,15 @@ export class AgentCallService {
     const session = this.owned(caller, callId);
     const turns = this.calls.turns(session.id);
     if (this.takenOver(session.id, turns)) throw new AppError('CALL_TAKEN_OVER', 'The user is now talking to this Agent directly; start another call instead', 409);
-    if (this.active(session.id)) {
+    const unfinished = this.unfinishedRuns(session.id);
+    if (ACTIVE.has(session.state) || unfinished.length > 0) {
       const last = turns.at(-1);
-      if (last && this.ended(last.runId)) {
-        throw new AppError('CALL_BUSY', 'This conversation is busy or has an unconfirmed message; check its delivery status or start a new call', 409);
-      }
-      throw new AppError('CALL_BUSY', 'This call is still working; agent_wait for it or agent_stop it first', 409);
+      const message = last && !this.ended(last.runId) ? 'This call is still working; agent_wait for it or agent_stop it first'
+        : unfinished.some(run => run.native?.delivery === 'uncertain') ? 'This conversation has an unconfirmed message; check its delivery status or start a new call'
+        : unfinished.length > 0 ? 'This conversation is busy with another run; wait for it to finish or start a new call'
+        : session.state === 'waiting' ? 'This conversation is waiting for user input; wait for it to settle or start a new call'
+        : 'This conversation is busy; wait for it to become idle or start a new call';
+      throw new AppError('CALL_BUSY', message, 409);
     }
     if (turns.length >= AGENT_CALL_BUDGET.turnsPerCall) throw new AppError('CALL_TURN_LIMIT', `A call takes at most ${AGENT_CALL_BUDGET.turnsPerCall} turns; start another call`, 429);
     this.requireCallSlot(caller.id);
@@ -752,10 +755,12 @@ export class AgentCallService {
     }
   }
 
+  private unfinishedRuns(sessionId: string): Run[] { return this.deps.store.listUnfinishedNativeRuns(sessionId).filter(run => !run.native?.queueReleasedAt); }
+
   private active(sessionId: string): boolean {
     let session: Session;
     try { session = this.deps.store.getSession(sessionId); } catch { return false; }
-    return ACTIVE.has(session.state) || this.deps.store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt);
+    return ACTIVE.has(session.state) || this.unfinishedRuns(sessionId).length > 0;
   }
 
   // ---- Waiting -------------------------------------------------------------------------------

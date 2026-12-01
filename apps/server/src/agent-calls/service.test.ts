@@ -645,4 +645,40 @@ describe('AgentCallService', () => {
     expect(h.store.getRun(interrupted.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'uncertain' } });
     expect(h.store.listRuns(calls[0]!.call)).toHaveLength(1);
   });
+
+  it('distinguishes unconfirmed delivery from busy session state on follow-up and allows resuming a cancelled idle call', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'first turn', wait: 0 });
+    const first = h.store.listRuns(call)[0]!;
+    h.start(first);
+    await expect(h.service.agentStop(caller, { call })).resolves.toMatchObject({ state: 'cancelled' });
+
+    // Busy/waiting session state with no unconfirmed run must not blame an unconfirmed message.
+    h.store.updateSession(call, { state: 'running' });
+    await expect(h.service.agentCall(caller, { call, prompt: 'retry', wait: 0 })).rejects.toMatchObject({
+      code: 'CALL_BUSY',
+      message: expect.not.stringContaining('unconfirmed'),
+    });
+    h.store.updateSession(call, { state: 'waiting' });
+    await expect(h.service.agentCall(caller, { call, prompt: 'retry', wait: 0 })).rejects.toMatchObject({
+      code: 'CALL_BUSY',
+      message: expect.stringContaining('waiting for user input'),
+    });
+
+    // Once idle, a cancelled call can be followed up.
+    h.store.updateSession(call, { state: 'idle' });
+    const resumed = await h.service.agentCall(caller, { call, prompt: 'continue', wait: 0 });
+    expect(resumed).toMatchObject({ call, state: 'working' });
+    expect(h.store.listRuns(call)).toHaveLength(2);
+
+    // An unconfirmed message still reports the delivery-status reason even when the session is idle.
+    const second = h.store.listRuns(call)[1]!;
+    h.store.transitionNativeRun(second.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    h.store.updateSession(call, { state: 'idle' });
+    await expect(h.service.agentCall(caller, { call, prompt: 'again', wait: 0 })).rejects.toMatchObject({
+      code: 'CALL_BUSY',
+      message: expect.stringContaining('unconfirmed message'),
+    });
+  });
 });

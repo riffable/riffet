@@ -271,6 +271,23 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     expect(reattached.store.getSession(reattached.session.id).error).toBeUndefined();
   });
 
+  it('keeps starting on default native terminal attach and preserves idle when preserveSessionState is set', async () => {
+    const { service, store, directory, terminal } = await shell();
+    const project = store.getProject(terminal.projectId);
+    const keepAlive = { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: directory };
+
+    const booting = store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude' });
+    const bootingTerm = await service.create(project, { kind: 'native', sessionId: booting.id, launchSpec: keepAlive });
+    cleanups.push(async () => { await service.stop(bootingTerm.id).catch(() => undefined); });
+    expect(store.getSession(booting.id).state).toBe('starting');
+
+    const companion = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+    expect(companion.state).toBe('idle');
+    const companionTerm = await service.create(project, { kind: 'native', sessionId: companion.id, preserveSessionState: true, launchSpec: keepAlive });
+    cleanups.push(async () => { await service.stop(companionTerm.id).catch(() => undefined); });
+    expect(store.getSession(companion.id).state).toBe('idle');
+  });
+
   it('seeds a fresh grid and the pane\'s own paste mode before deltas without losing background cells or continued SGR', async () => {
     const { service, terminal } = await shell();
     const red = 'A'.repeat(160);

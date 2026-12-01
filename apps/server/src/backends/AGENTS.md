@@ -53,3 +53,4 @@ verify:
 - Pi 重启后终端仍在、运行却无法继续观察时，检查 `PI_TRAITS.survivesRestart`、`../session-identity.ts#restartObservation` 和会话保存的启动标记。终端回执只认扩展记录的 commandId 与原生 user entry。
 - 重启后 tmux 里的插件 Agent 退出、回合记为「CLI 在回复过程中退出」（`runtime_exit`）：看该会话 CLI 自己的日志在停服那一刻是否收到挂断（agy 的 `--log-file` 里是 `Terminal gone`），再查停服路径上是谁调用了插件的 `stop` 或 `host.terminals.stop`。
 - 模型列表陈旧或为空：`catalog.ts#BackendCatalog` 的缓存先返回旧值再后台刷新，失败时保留上一次读到的值；先确认探测本身能跑通。
+- 空闲原生会话拉起或重建附着 TUI 后状态卡在 `running` / `starting`：`service.ts#deriveSessionState` 在仅有 `terminalLive: true` 而无 provider `phase` 时必须保持已有状态，不能把 `starting` / `interrupted` 推成 `running`；不持有会话阶段的伴随 TUI（如 Codex/TRAE 经 `CodexTerminal.ensureTui` 启动的远程 TUI）需带 `preserveSessionState: true`，且 `relaunchForAppearance` 在重建后经 `publishStatus` 对账真实 phase。

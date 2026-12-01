@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
-import { NativeBackendService } from './service.js';
+import { NativeBackendService, deriveSessionState } from './service.js';
 import type { NativeBackendDriver, NativeBackendTraits, NativeControlMessage } from './types.js';
 import { CodexBackendAdapter } from './codex/index.js';
 import { codexFlavor, traexFlavor } from './codex/flavors.js';
@@ -303,6 +303,24 @@ describe('NativeBackendService provider watch lifecycle', () => {
     status.phase = 'idle';
     emit({ type: 'status', status });
     expect(service.host.getSession('session').state).toBe('idle');
+  });
+
+  it('does not promote starting or interrupted sessions to running on terminal attach alone', () => {
+    expect(deriveSessionState({ current: 'starting', terminalLive: true })).toBe('starting');
+    expect(deriveSessionState({ current: 'interrupted', terminalLive: true })).toBe('interrupted');
+    expect(deriveSessionState({ current: 'idle', terminalLive: true })).toBe('idle');
+    expect(deriveSessionState({ current: 'waiting', terminalLive: true })).toBe('waiting');
+    expect(deriveSessionState({ current: 'failed', terminalLive: true })).toBe('failed');
+    expect(deriveSessionState({ current: 'starting', terminalLive: false })).toBe('idle');
+    expect(deriveSessionState({ current: 'running', terminalLive: false })).toBe('idle');
+    expect(deriveSessionState({ current: 'starting', terminalLive: false, startError: true })).toBe('failed');
+  });
+
+  it('reconciles session state to the driver phase after relaunchForAppearance', async () => {
+    const h = harness('codex');
+    h.driver.relaunchForAppearance = async () => { h.patch({ state: 'starting' }); };
+    await expect(h.service.relaunchForAppearance(h.service.host.getSession('session'))).resolves.toBe(true);
+    expect(h.service.host.getSession('session').state).toBe('idle');
   });
 });
 

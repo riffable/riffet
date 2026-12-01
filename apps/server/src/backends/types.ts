@@ -59,6 +59,8 @@ export interface NativePtyLaunchSpec {
   kind?: 'native' | 'cursor';
   /** A live terminal of the session is returned instead of launching another; concurrent launches share one start. */
   reuseLive?: boolean;
+  /** True for a companion TUI whose lifecycle does not own the session's phase (e.g. an app-server remote TUI). */
+  preserveSessionState?: boolean;
 }
 
 /** How many earlier provider sessions a conversation keeps readable (`Session.previousNativeSessionIds`). */

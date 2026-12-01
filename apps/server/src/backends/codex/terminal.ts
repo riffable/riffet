@@ -155,7 +155,7 @@ export class CodexTerminal {
     }
     const spec = await this.tuiLaunchSpec();
     if (!spec) return undefined;
-    const terminal = await host.launchPty(this.ctx.session(), this.ctx.project, spec);
+    const terminal = await host.launchPty(this.ctx.session(), this.ctx.project, { ...spec, preserveSessionState: true });
     this.terminalId = terminal.id;
     this.checkedAt = 0;
     return terminal.id;
