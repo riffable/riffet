@@ -119,7 +119,8 @@ function attentionCursor(raw: string | undefined): AttentionKey | undefined {
   } catch { throw invalid('Use nextCursor from the previous workbench.attention result'); }
 }
 
-function waitingView(interaction: NativeInteraction | undefined) {
+function waitingView(interaction: NativeInteraction | undefined, action?: NativeStatus['requiredAction']) {
+  if (action && !interaction) return { kind: 'required_action' as const, ...action };
   if (!interaction) return { kind: 'unknown' as const };
   const { id, kind, title, message, expiresAt, requestId } = interaction;
   return { id, kind, title: clip(title), ...(message ? { message: clip(message) } : {}), ...(expiresAt ? { expiresAt } : {}), ...(requestId ? { requestId } : {}) };
@@ -241,7 +242,7 @@ export class AssistantBoard {
     let status: NativeStatus | undefined;
     try { status = this.deps.runtimeStatus?.(session.id); } catch { /* the saved waiting state is still known */ }
     if (status?.interaction && (!status.interaction.expiresAt || Date.parse(status.interaction.expiresAt) > Date.now())) return waitingView(status.interaction);
-    if (needsYou(session) || status?.phase === 'attention') return waitingView(undefined);
+    if (needsYou(session) || status?.phase === 'attention') return waitingView(undefined, status?.requiredAction);
     return undefined;
   }
 

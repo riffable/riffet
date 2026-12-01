@@ -2,6 +2,8 @@ Runs Cursor Agent (`cursor-agent`) sessions in Riffet. The CLI runs in the conve
 
 ## Before you start
 
+When Cursor CLI requires sign-in, Riffet keeps queued messages in the conversation. Open the terminal to sign in. Riffet resumes sending when the Cursor prompt returns.
+
 - Install the Cursor CLI on the server and sign in, or add a gateway with an API key under Model Providers.
 - CLI Management shows the CLI version, path, account and models it found.
 

@@ -270,7 +270,7 @@ internal data class StoreState(
     fun withInteraction(next: NativeInteraction?): StoreState {
         val phase = when {
             next != null -> NativeStatusPhase.ATTENTION
-            status?.interaction != null && status.phase == NativeStatusPhase.ATTENTION ->
+            status?.interaction != null && status.phase == NativeStatusPhase.ATTENTION && status.requiredAction == null ->
                 if (runs.any { it.state == RunState.RUNNING }) NativeStatusPhase.BUSY else NativeStatusPhase.IDLE
             else -> status?.phase ?: NativeStatusPhase.IDLE
         }

@@ -39,6 +39,8 @@ co-change:
 
 ## 外部行为
 
+- 收到 Agent 的待操作原因后，按会话的终端能力或所在服务器给出处理入口。由读者决定何时打开终端。结构化审批仍在原有卡片处理，模型直连失败的配置入口放在该分支的失败行。
+
 - 展开会话中的 Claude `Read` 图片时，`TimelineTools.tsx#ToolImage` 通过原会话读取当次工具返回的图片。子 Agent 转录沿用原会话的图片来源，分享页使用分享包中的图片。
 
 - 工作台返回会话时，`TranscriptView.tsx#TranscriptView` 按本次访问的行 ID 和视口偏移恢复阅读位置，从调用行离开时优先恢复那一行。复用 `useTranscriptScroll.ts#useTranscriptScroll` 和已有的分页定位。过程分组可按已挂载的行或虚拟列表位置定位。恢复后的目标继续作为阅读锚点，直到用户接管滚动，避免延迟展开的过程块移动调用行。访问记录只保留可序列化的坐标。
@@ -54,5 +56,5 @@ co-change:
 - 回合结束正文上跳：先看 `readingAnchor.ts#decideProcessFold`、`TurnProcess.tsx#TurnProcess`（`deferredFold` / `instantFold`）与 `useTranscriptScroll.ts#useTranscriptScroll`（`data-transcript-following` 是否同步），再用 `pnpm replay:transcript` 复现；若仅在完整 `Workbench`（带顶栏且有 `empty:hidden` `FeedbackNotice` 子节点）出现，检查 `readingAnchor.ts#captureReadingAnchor` 对非布局节点的二分跳过是否破坏单调性。
 - 切换草稿到正式回答时视口跳动：检查 `TranscriptView.tsx#TranscriptView` 的 `data-row-slot` 分配与 `readingAnchor.ts#readingAnchorTop` 的文本引用回退。
 - 正文里的行内代码文件名点不开：看 `fileAccess.ts#codeFileMention` 的字符集，文件名可能含中文等非 ASCII 字符，不能用 `\w`；移动端与 Mac 共用 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt` 的同一条规则，两处一起改。
-- 正文里的相对路径 Markdown 链接点开跳新标签页报 404：检查 `Markdown.tsx#MarkdownLink` 是否把 `!files?.open` 合并进外链分支，以及宿主是否给会话传了 `onOpenPath` 且 `useSidebarViews.ts` 允许对应项目的 `files` 视图。
+- 正文里的相对路径 Markdown 链接点开跳新标签页报 404：检查 `Markdown.tsx#MarkdownLink` 是否把 `!files?.open` 合并进外链分支，以及宿主是否给会话传了 `onOpenPath` 且 `apps/web/src/app/panels/useSidebarViews.ts` 允许对应项目的 `files` 视图。
 - 折叠某工具或过程块后底部露出空白或回弹：确认转录区末尾未被任何撑高节点占位，再检查 `useTranscriptScroll.ts#useTranscriptScroll` 的 `hold` 生命周期与 `Collapse` 结束收拢状态。

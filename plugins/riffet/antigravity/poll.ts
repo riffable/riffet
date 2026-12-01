@@ -1,6 +1,7 @@
 import { runProcess } from '@riffet/plugin-api/kit';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { agyToolPermission } from './config.js';
+import { emptyComposer, onboardingScreen } from './composer.js';
 import { queueConfiguration } from './config-queue.js';
 import { launchProfile, nativeModels } from './models.js';
 import { AGY_ID, agyRecord, applyAgyUpdate, type AgyRecord } from './protocol.js';
@@ -28,8 +29,7 @@ import { mapLiveSnapshot } from './transcript.js';
 
 type Session = NonNullable<ReturnType<AgentHost['view']['session']>>;
 
-async function connect(runtime: Runtime): Promise<AgyRpc> {
-  const pid = await owned(runtime);
+async function connect(runtime: Runtime, pid: number): Promise<AgyRpc> {
   const result = await runProcess('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], {
     cwd: runtime.context.project.cwd,
     timeoutMs: 3000,
@@ -78,6 +78,7 @@ async function pollFailed(hub: Hub, runtime: Runtime): Promise<void> {
   const exited = terminal?.state === 'exited';
   if (exited) await endOpenTurns(runtime);
   if (!exited && (runtime.ownershipMisses ?? 0) >= OWNERSHIP_MISSES) runtime.failure = OWNERSHIP_FAILED;
+  if (!exited && !runtime.failure && runtime.status.requiredAction?.reason === 'setup') return;
   runtime.status = runtime.failure
     ? { phase: 'offline', notice: runtime.failure, noticeLevel: 'error', connection: { state: 'failed', message: runtime.failure } }
     : {
@@ -264,8 +265,25 @@ async function adoptObservedConfig(runtime: Runtime, session: Session, status: A
 
 export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (runtime.stopped || runtime.cancelling) return;
-  if (!runtime.rpc) runtime.rpc = await connect(runtime);
-  if (!runtime.verifiedAt || Date.now() - runtime.verifiedAt > 5000) await owned(runtime);
+  const waitingForSetup = runtime.status.requiredAction?.reason === 'setup';
+  const pid = !runtime.rpc || !runtime.verifiedAt || Date.now() - runtime.verifiedAt > 5000 ? await owned(runtime) : undefined;
+  if (!runtime.rpc || runtime.status.phase === 'starting' || waitingForSetup) {
+    const screen = await runtime.host.terminals.screen(runtime.launch.terminalId).catch(() => undefined);
+    if (runtime.stopped || hub.closed || runtime.cancelling) return;
+    if (!emptyComposer(screen) && (waitingForSetup || onboardingScreen(screen))) {
+      // A blank redraw or another wizard page does not change what the queue is waiting for.
+      if (!waitingForSetup) {
+        runtime.status = { phase: 'attention', requiredAction: { reason: 'setup', target: 'terminal' } };
+        changed(hub, runtime);
+      }
+      return;
+    }
+    if (waitingForSetup) {
+      runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
+      changed(hub, runtime);
+    }
+  }
+  if (!runtime.rpc) runtime.rpc = await connect(runtime, pid ?? await owned(runtime));
   const status = await nativeStatus(runtime);
   if (runtime.stopped || hub.closed || runtime.cancelling) return;
   if (!status) {

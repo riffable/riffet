@@ -7,6 +7,7 @@ import type {
   NativeRunInput, NativeStatus, Project, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
+import { redactSensitiveText } from '../../auxiliary/gateway.js';
 import { ActivityLedger, withActivity } from '../../journal/activity.js';
 import { firstHumanMessage, firstMessageTitlePatch, providerTitlePatch } from '../../session-title.js';
 import { childHasExited, waitForExit } from '../shared/child-process.js';
@@ -440,7 +441,19 @@ export class DroidRuntime {
       await this.stop(state, state.proc);
     }
     if (state.proc && !state.proc.exited) return state.proc;
-    state.starting ??= this.launch(state, desired ?? desiredSettings(state.profile, state.session)).finally(() => { state.starting = undefined; });
+    if (!state.starting) {
+      state.startupError = undefined;
+      state.starting = this.launch(state, desired ?? desiredSettings(state.profile, state.session))
+        .catch(error => {
+          state.startupError = error instanceof Error ? error : new Error(errorMessage(error));
+          throw error;
+        })
+        .finally(() => {
+          state.starting = undefined;
+          this.emitStatus(state);
+        });
+      this.emitStatus(state);
+    }
     return await state.starting;
   }
 
@@ -521,7 +534,12 @@ export class DroidRuntime {
       if (error instanceof AppError) throw error;
       const detail = proc.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 400);
       const code = error instanceof DroidRpcError ? error.code : undefined;
-      if (code === DROID_RPC_ERRORS.unauthorized) throw new AppError('NATIVE_AUTH_REQUIRED', 'Droid is not signed in. Run `droid` once in a terminal to sign in, or set an API key on this profile.', 401);
+      if (code === DROID_RPC_ERRORS.unauthorized) {
+        if (str(state.profile.config.apiKey) || str(process.env.FACTORY_API_KEY)) {
+          throw new AppError('NATIVE_AUTH_REQUIRED', 'Droid rejected its Factory API key. Check the credentials for this provider.', 401, { reason: 'configuration' });
+        }
+        throw new AppError('NATIVE_AUTH_REQUIRED', 'Droid is not signed in. Run `droid` once in a terminal to sign in, or set an API key on this profile.', 401);
+      }
       if (code === DROID_RPC_ERRORS.notFound) throw new AppError('NATIVE_SESSION_NOT_FOUND', 'Droid no longer has this session.', 404);
       throw new AppError('NATIVE_START_FAILED', `Droid could not start: ${errorMessage(error)}${detail ? ` (${detail})` : ''}`, 503);
     } finally {
@@ -529,7 +547,6 @@ export class DroidRuntime {
     }
     state.loaded = true;
     state.failure = undefined;
-    this.emitStatus(state);
     if (desired.compactionTokenLimit === undefined) void refreshDroidContext(state);
     return proc;
   }
@@ -681,14 +698,23 @@ export class DroidRuntime {
       ? 'attention'
       : state.turnActive || (state.proc && BUSY_STATES.has(state.working))
         ? 'busy'
-        : state.failure ? 'offline' : 'idle', 'protocol');
+        : state.starting ? 'starting' : state.failure || state.startupError ? 'offline' : 'idle', 'protocol');
     const approval = droidAutonomy(session.approval);
+    const startupError = phase === 'offline' ? state.startupError : undefined;
     return withActivity({
       phase,
       ...(session.model ?? str(state.profile.config.defaultModel) ? { model: session.model ?? str(state.profile.config.defaultModel) } : {}),
       approval,
       permission: approval,
       ...(interaction ? { interaction } : {}),
+      ...(startupError ? {
+        connection: { state: 'failed' as const, message: redactSensitiveText(startupError.message) },
+      } : {}),
+      ...(startupError instanceof AppError && startupError.code === 'NATIVE_AUTH_REQUIRED'
+        ? { requiredAction: {
+            reason: (startupError.details as { reason?: unknown } | undefined)?.reason === 'configuration' ? 'configuration' as const : 'login' as const,
+            target: 'provider' as const,
+          } } : {}),
       ...(state.failure && (phase === 'offline' || phase === 'attention') ? { notice: state.failure, noticeLevel: 'error' } : {}),
     }, state.activities.list());
   }

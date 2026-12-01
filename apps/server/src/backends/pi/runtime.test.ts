@@ -292,11 +292,13 @@ describe('Pi terminal runtime', () => {
     const opened = await h.runtime.open(h.session, h.project, h.profile);
     expect(opened.terminalId).toBe('terminal-1');
     await until(() => h.runtime.status(h.session).phase === 'attention');
+    expect(h.runtime.status(h.session).requiredAction).toEqual({ reason: 'trust', target: 'terminal' });
     await expect(send(h)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
     expect(h.terminal.prompts).toEqual([]);
 
     h.terminal.acceptTrust();
     await until(() => h.runtime.status(h.session).phase === 'idle');
+    expect(h.runtime.status(h.session).requiredAction).toBeUndefined();
     await send(h);
     expect(h.terminal.prompts).toEqual(['hello']);
   });

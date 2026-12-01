@@ -350,6 +350,7 @@ export const StatusRow = memo(function StatusRow({
   retryDisabled,
   retryBlockedReason,
   onOpenProviderSettings,
+  providerSettingsRequired,
 }: {
   tone: 'danger' | 'muted';
   text: string;
@@ -360,6 +361,7 @@ export const StatusRow = memo(function StatusRow({
   retryDisabled?: boolean;
   retryBlockedReason?: string;
   onOpenProviderSettings?: () => void;
+  providerSettingsRequired?: 'local' | 'remote';
 }) {
   const { t } = useLingui();
   const [detailOpen, setDetailOpen] = useRemembered(`failure:${detail ?? text}`, false);
@@ -382,8 +384,9 @@ export const StatusRow = memo(function StatusRow({
   const presented = presentFailure(text, detail);
   const showProviderSettings = Boolean(
     onOpenProviderSettings
-    && (presented.kind === 'auth' || presented.kind === 'endpoint_not_found'),
+    && (providerSettingsRequired || presented.kind === 'auth' || presented.kind === 'endpoint_not_found'),
   );
+  const hint = providerSettingsRequired === 'remote' ? t`请在会话所属服务器的 Web 设置中继续。` : presented.hint;
   const handleRetry = () => {
     if (!onRetry || retrying || retryDisabled || retryBlockedReason) return;
     const result = onRetry();
@@ -432,9 +435,9 @@ export const StatusRow = memo(function StatusRow({
           <p className="min-w-0 select-text break-words text-sm font-medium text-fg [overflow-wrap:anywhere]">
             {presented.title}
           </p>
-          {presented.hint && (
+          {hint && (
             <p className="min-w-0 select-text break-words text-xs text-fg-2 [overflow-wrap:anywhere]">
-              {presented.hint}
+              {hint}
             </p>
           )}
           {presented.detail && (

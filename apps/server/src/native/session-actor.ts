@@ -630,7 +630,7 @@ export class SessionActor {
           const session = this.store.getSession(sessionId);
           if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', 'This conversation is archived', 409);
           const status = this.native.status(sessionId), target = status.activeTurn;
-          if (status.interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the pending confirmation first', 409);
+          if (status.interaction || (status.phase === 'attention' && status.requiredAction)) throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the pending action first', 409);
           if (!target || session.nativeSessionId !== current.native!.nativeSessionId || target.nativeSessionId !== current.native!.nativeSessionId || target.turnId !== current.native!.nativeTurnId) {
             throw new AppError('STEER_TARGET_CHANGED', 'The target turn ended or changed; the steer message was not sent', 409);
           }
@@ -702,6 +702,15 @@ export class SessionActor {
       const idle = idleForRecovery(message.status);
       if (message.recheckDelivery || (idle && !this.lastStatusIdle)) this.lastReleaseProbe = undefined;
       this.lastStatusIdle = idle;
+      // A startup can first look busy and then reveal a setup prompt. Time spent waiting for
+      // the user must not expire the first retry when the CLI reconnects after that prompt.
+      if (message.status.phase === 'attention' && message.status.requiredAction) {
+        for (const run of this.store.listUnfinishedNativeRuns(sessionId)) {
+          if (run.native?.delivery !== 'queued' || run.native.timings?.blockedAt === undefined) continue;
+          const { blockedAt: _blockedAt, ...timings } = run.native.timings;
+          this.store.transitionNativeRun(run.id, ['queued'], { timings });
+        }
+      }
     }
     applyObservation(this.obsDeps, sessionId, message);
   }

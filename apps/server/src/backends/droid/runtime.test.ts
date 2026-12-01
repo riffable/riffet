@@ -66,7 +66,7 @@ describe('Droid models', () => {
 });
 
 /** A fake CLI exercises only the external protocol and process overlay, never a real Droid session. */
-async function harness(confirmBudget = true, backgroundChild = false, contextReplies?: Array<{ result: Record<string, unknown>; delayMs?: number }>, protocol: { settingsAck?: 'missing' | 'mismatch' | 'timeout'; mismatchedSettings?: Record<string, string>; initialModel?: string; driftModel?: string; routedModel?: string; holdSettingsModel?: string; holdTurnEnd?: boolean; sideChatToolAllowed?: boolean } = {}) {
+async function harness(confirmBudget = true, backgroundChild = false, contextReplies?: Array<{ result: Record<string, unknown>; delayMs?: number }>, protocol: { settingsAck?: 'missing' | 'mismatch' | 'timeout'; mismatchedSettings?: Record<string, string>; initialModel?: string; driftModel?: string; routedModel?: string; holdSettingsModel?: string; holdTurnEnd?: boolean; sideChatToolAllowed?: boolean; unauthorized?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'riffet-droid-test-'));
   const executable = join(directory, 'droid');
   const callsFile = join(directory, 'calls.jsonl');
@@ -97,7 +97,13 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   let result={};
   if(request.method==='droid.list_tools') result={tools:[{id:'read-cli',currentlyAllowed:protocol.sideChatToolAllowed===true}]};
   if(request.method==='droid.list_models') result={models:[{id:'builtin',isCustom:false},{id:'custom:tiny',isCustom:true},{id:'auto',isCustom:false,kind:'router'}]};
-  if(request.method==='droid.initialize_session') {settings={...settings,...request.params,...(protocol.initialModel?{modelId:protocol.initialModel}:{})};result={sessionId:'riffet-fake-droid-budget',settings};}
+  if(request.method==='droid.initialize_session') {
+    if (protocol.unauthorized) {
+      send({type:'response',id:request.id,error:{code:-32001,message:'Unauthorized'}});
+      return;
+    }
+    settings={...settings,...request.params,...(protocol.initialModel?{modelId:protocol.initialModel}:{})};result={sessionId:'riffet-fake-droid-budget',settings};
+  }
   if(request.method==='droid.load_session') result={sessionId:request.params.sessionId,settings};
   if(request.method==='droid.update_session_settings') {
     if(request.params.modelId===protocol.holdSettingsModel && protocol.holdSettingsModel) {
@@ -205,6 +211,18 @@ it('withholds a side-chat question when Droid still offers a tool', async () => 
 });
 
 describe('Droid context budget protocol', () => {
+  it.each([['login', undefined], ['configuration', 'fixture-factory-key']] as const)('offers provider settings for %s when Droid rejects startup authorization before dispatch', async (reason, apiKey) => {
+    const h = await harness(true, false, undefined, { unauthorized: true });
+    vi.stubEnv('FACTORY_API_KEY', apiKey);
+    try {
+      await expect(h.send()).rejects.toMatchObject({ code: 'NATIVE_AUTH_REQUIRED' });
+      expect(h.dispatches).toEqual([]);
+      expect(h.runtime.status(h.session)).toMatchObject({
+        phase: 'offline', connection: { state: 'failed' }, requiredAction: { reason, target: 'provider' },
+      });
+    } finally { vi.unstubAllEnvs(); await h.close(); }
+  });
+
   it('keeps a replacement turn and its deferred settings when the previous turn ends late', async () => {
     const h = await harness(true, false, [], { holdTurnEnd: true });
     try {

@@ -12,6 +12,8 @@
 
 ### 工作台
 
+- Agent 等待首次设置、登录或信任确认时，会话会说明原因并提供处理入口。待发消息可以取消，Agent 就绪后继续发送。Antigravity 团队成员可复用已完成的首次设置。
+
 - agy 重启后，即使历史记录缺少旧回合的结束信息，已完成的会话也能保持空闲，下一条消息可以正常发送。
 - Agent 设置新增「默认工作模式」（仅对支持多工作模式的 Agent 展示），并将设置页与会话菜单的命名统一为「工作模式 / 权限模式」；未手动配置时，各 Agent 默认采用不含全部放行档的最宽松档位（如 Antigravity 的 Auto + Sandbox、Claude 的 Auto mode、Cursor / TRAE CLI 的 Auto review、Droid 的 Auto (Medium)）（Web、Mac、Android、iPhone）。
 - 降低 Web 长时间使用的内存占用：关闭子 Agent 面板、侧边聊天、桌面右侧面板或分享预览后会释放正文与重视图；行内图片按显示分辨率加载，查看原图与识别文字仍保留原图；隐藏的终端会释放 WebGL 上下文；Trace 改为按需分页加载；页面在后台空闲一段时间后自动回收可重建缓存（Web）。

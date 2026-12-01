@@ -1,7 +1,6 @@
-import { copyFile, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runtimeSettings as dshRuntimeSettings } from '../../../apps/server/src/backends/dsh/settings.js';
-import { agyStandingDir } from '../../../plugins/riffet/antigravity/standing.js';
 import type { BackendTier, BuiltinCliBackendId } from '../manifest.js';
 import {
   DEFAULT_CLAUDE_TOOLS,
@@ -74,8 +73,6 @@ export interface BackendCompatSpec {
   };
   /** Optional isolated CLI home initialization (e.g. Claude onboarding, Codex config.toml, Droid BYOK). */
   prepareCliHome?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; model: string; executable?: string; prevExecutable?: string }): Promise<void>;
-  /** Seed a mock standing member’s separate CLI home before its first submission. */
-  prepareMemberHome?(sandbox: CompatSandbox, projectCwd: string): Promise<void>;
   /** Extra process env vars applied while running TCK for this backend. */
   extraEnv?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; live: boolean }): Record<string, string>;
   /** Builds the `POST /api/backends/:id/profiles` payload for isolated TCK runs. */
@@ -562,12 +559,6 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
       await writeFile(join(cache, 'onboarding.json'), JSON.stringify({
         onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false,
       }), { mode: 0o600 });
-    },
-    async prepareMemberHome(sandbox, projectCwd) {
-      const root = agyStandingDir(join(sandbox.stateDir, 'plugin-data', 'riffet.antigravity'), { memoryDir: join(projectCwd, 'memory') });
-      const cachePath = join('antigravity-cli', 'cache');
-      await mkdir(join(root, cachePath), { recursive: true, mode: 0o700 });
-      await copyFile(join(sandbox.cliHome, 'antigravity', cachePath, 'onboarding.json'), join(root, cachePath, 'onboarding.json'));
     },
     buildProfilePayload({ mockHub, sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-antigravity';

@@ -177,6 +177,10 @@ msgstr "“{title}” needs you in the terminal"
 msgid "「{title}」需要你在网页中选择"
 msgstr "“{title}” needs your choice on the web page"
 
+#: src/app/session/useSessionSync.ts
+msgid "「{title}」需要你处理"
+msgstr "“{title}” needs your attention"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 附加的图片"
 msgstr "Images attached by the agent"
@@ -2677,6 +2681,10 @@ msgstr "Voice input"
 #: src/app/session/DictationBar.tsx
 msgid "语音输入已关闭"
 msgstr "Voice input is off"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "请在会话所属服务器的 Web 设置中继续。"
+msgstr "Continue in the Web settings for this conversation’s server."
 
 #: src/app/session/failurePresentation.ts
 msgid "请检查当前提供商的登录状态或 API 密钥"

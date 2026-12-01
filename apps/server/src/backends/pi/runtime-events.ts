@@ -189,6 +189,9 @@ export function piStatus(state: PiConversation): NativeStatus {
   const activeTurnId = activeTurn ? state.activeRunId ?? activeTurn.turnId : pendingRun;
   return withActivity({
     phase,
+    ...(state.terminalAttention ? {
+      requiredAction: { reason: state.terminalAttention.type === 'project_trust' ? 'trust' as const : 'terminal' as const, target: 'terminal' as const },
+    } : {}),
     ...(model ? { model } : {}),
     ...(activeTurn ? { activeTurn } : {}),
     ...(activeTurnId ? { activeTurnId } : {}),

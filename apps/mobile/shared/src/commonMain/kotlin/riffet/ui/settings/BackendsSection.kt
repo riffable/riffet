@@ -176,10 +176,11 @@ internal fun BackendProfilesPage(controller: SettingsController, backend: Native
 
 /** Agent configuration and the provider directory share one horizontal Agent navigation row. */
 @Composable
-internal fun BackendSettingsPage(controller: SettingsController, onBack: () -> Unit, agentSettings: Boolean, onEdit: (NativeBackendId, String) -> Unit, onAdd: (NativeBackendId) -> Unit) {
+internal fun BackendSettingsPage(controller: SettingsController, onBack: () -> Unit, agentSettings: Boolean, onEdit: (NativeBackendId, String) -> Unit, onAdd: (NativeBackendId) -> Unit, initialBackend: NativeBackendId? = null) {
     val state by controller.state.collectAsState()
-    var backendName by rememberSaveable(controller) { mutableStateOf((state.settings?.defaultBackendId?.takeIf { it in backendOrder } ?: backendOrder.first()).name) }
-    var backendChosen by rememberSaveable(controller) { mutableStateOf(state.settings != null) }
+    val preferred = initialBackend ?: state.settings?.defaultBackendId
+    var backendName by rememberSaveable(controller) { mutableStateOf((preferred?.takeIf { it in backendOrder } ?: backendOrder.first()).name) }
+    var backendChosen by rememberSaveable(controller) { mutableStateOf(initialBackend != null || state.settings != null) }
     val backend = NativeBackendId.valueOf(backendName)
     LaunchedEffect(state.settings?.defaultBackendId) {
         if (!backendChosen && state.settings != null) {

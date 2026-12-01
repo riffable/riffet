@@ -92,6 +92,7 @@ export interface ModelChatTranscriptProps {
   onStopAssistant: (assistantId: string) => void;
   onSetTurnFlags: (userId: string, flags: { pinned?: boolean; muted?: boolean }) => void;
   onOpenInspector: (tab: InspectorTab, wireAssistantId?: string) => void;
+  providerSettings?: 'remote' | ((modelSelection?: string) => void);
 }
 
 function toUserAttachments(node: ModelChatUserNode): UserAttachment[] {
@@ -193,6 +194,7 @@ const CompareCard = memo(function CompareCard({
   onStop,
   onOpenWire,
   onRetry,
+  providerSettings,
 }: {
   answer: ModelChatBranchAnswer;
   selected: boolean;
@@ -203,6 +205,7 @@ const CompareCard = memo(function CompareCard({
   onStop: () => void;
   onOpenWire: () => void;
   onRetry?: () => void;
+  providerSettings: ModelChatTranscriptProps['providerSettings'];
 }) {
   const { t } = useLingui();
   const ttft = formatTtft(answer.metrics?.ttftMs);
@@ -300,6 +303,8 @@ const CompareCard = memo(function CompareCard({
             tone="danger"
             text={answer.error}
             onRetry={onRetry}
+            providerSettingsRequired={answer.node?.requiredAction?.target === 'provider' ? (providerSettings === 'remote' ? 'remote' : 'local') : undefined}
+            onOpenProviderSettings={typeof providerSettings === 'function' ? () => providerSettings(answer.modelSelection) : undefined}
           />
         )}
       </div>
@@ -338,6 +343,7 @@ const TurnRow = memo(function TurnRow({
   onStopAssistant,
   onSetTurnFlags,
   onOpenInspector,
+  providerSettings,
 }: {
   turn: ModelChatTurnView;
   nodes: readonly ModelChatNode[];
@@ -355,6 +361,7 @@ const TurnRow = memo(function TurnRow({
   onStopAssistant: (assistantId: string) => void;
   onSetTurnFlags: (userId: string, flags: { pinned?: boolean; muted?: boolean }) => void;
   onOpenInspector: (tab: InspectorTab, wireAssistantId?: string) => void;
+  providerSettings: ModelChatTranscriptProps['providerSettings'];
 }) {
   const { t } = useLingui();
   const [editingUser, setEditingUser] = useState(false);
@@ -706,6 +713,7 @@ const TurnRow = memo(function TurnRow({
                 selected={activeAnswer?.id === answer.id}
                 modelLabel={resolveModelLabel(answer.modelSelection ?? answer.model, models)}
                 connected={connected}
+                providerSettings={providerSettings}
                 readOnly={readOnly}
                 onSelectAndCollapse={() => {
                   onSelectBranch(latestLeafOf(answer.id, nodes));
@@ -782,6 +790,8 @@ const TurnRow = memo(function TurnRow({
               tone="danger"
               text={activeAnswer.error}
               onRetry={!readOnly && !running ? () => onRegenerate(turn.userNode, activeAnswer.modelSelection ?? activeAnswer.model) : undefined}
+              providerSettingsRequired={activeAnswer.node?.requiredAction?.target === 'provider' ? (providerSettings === 'remote' ? 'remote' : 'local') : undefined}
+              onOpenProviderSettings={typeof providerSettings === 'function' ? () => providerSettings(activeAnswer.modelSelection) : undefined}
             />
           )}
         </div>
@@ -811,6 +821,7 @@ export function ModelChatTranscript({
   onStopAssistant,
   onSetTurnFlags,
   onOpenInspector,
+  providerSettings,
 }: ModelChatTranscriptProps) {
   const { t } = useLingui();
   const frameRef = useRef<HTMLDivElement>(null);
@@ -899,6 +910,7 @@ export function ModelChatTranscript({
                       nodes={nodes}
                       models={models}
                       connected={connected}
+                      providerSettings={providerSettings}
                       readOnly={readOnly}
                       running={running}
                       compareExpanded={turn.compareGroupId ? !collapsedGroups[turn.compareGroupId] : false}

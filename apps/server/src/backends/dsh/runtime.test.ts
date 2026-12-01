@@ -247,3 +247,21 @@ describe('DSH attempt usage', () => {
     return runtime.dispose(session.id);
   });
 });
+
+it('reports unavailable DSH installation before any prompt can run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-unavailable-'));
+  const session = { id: 'dsh-unavailable', projectId: 'project-dsh', kind: 'native', title: 'DSH', tags: [], state: 'idle', mode: 'agent', createdAt: '', updatedAt: '' } as Session;
+  const project = { id: session.projectId, name: 'Project', cwd: dir, createdAt: '', updatedAt: '' } as Project;
+  const profile: NativeBackendProfileConfig = { id: 'local', backendId: 'dsh', name: 'DSH', config: { configDir: dir, sourceDir: join(dir, 'unbuilt') } };
+  const host = { getSession: () => session, emit: vi.fn(), updateSession: (_id: string, patch: Partial<Session>) => Object.assign(session, patch) } as unknown as NativeBackendHost;
+  const runtime = new DshProfileRuntime(profile, host);
+  try {
+    await expect(runtime.open(session, project, profile)).rejects.toMatchObject({ code: 'DSH_RUNTIME_UNAVAILABLE' });
+    expect(runtime.status(session)).toMatchObject({
+      phase: 'offline', connection: { state: 'failed' }, requiredAction: { reason: 'configuration', target: 'settings' },
+    });
+  } finally {
+    await runtime.dispose(session.id);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

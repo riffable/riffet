@@ -368,6 +368,12 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
   const targets = stopTargets(deps.store, sessionId, stop, targetRunId);
   // Runs under the session lock.
   const attempt = async (): Promise<Run | undefined> => {
+    if (submit || promotedRunId) {
+      const status = deps.native.status(sessionId);
+      if (status.phase === 'attention' && status.requiredAction) {
+        throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the pending action before sending', 409);
+      }
+    }
     if (stop) {
       assertStopTarget(deps, sessionId, stop, targetRunId);
       const session = deps.store.getSession(sessionId);

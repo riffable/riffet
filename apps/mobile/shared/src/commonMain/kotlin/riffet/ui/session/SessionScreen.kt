@@ -257,6 +257,8 @@ fun SessionScreen(
     onOpenSubagent: ((SubagentTarget) -> Unit)? = null,
     /** Opens the session's terminal; used by interaction cards that must be answered there. */
     onOpenTerminal: ((terminalId: String) -> Unit)? = null,
+    /** Opens settings on the server that owns the conversation. */
+    onOpenAgentSettings: ((launchOnly: Boolean) -> Unit)? = null,
     /** A message to scroll to once, e.g. the search hit this screen was opened for. */
     focus: TimelineFocusTarget? = null,
     /** The store's transcript presenter; the workbench keeps one so reopening a session draws at once. */
@@ -597,6 +599,10 @@ fun SessionScreen(
     } else {
         null
     }
+    val hasRequiredAction = current.archivedAt == null && status?.requiredAction?.let {
+        L10n.requiredActionTitle(it.reason, it.target, "") != null
+    } == true
+    val interactionCard = interaction?.takeUnless { hasRequiredAction && it.actions.isEmpty() }
     val connectionMessage = status?.connection?.takeIf { it.state == "failed" || it.state == "conflict" }?.let {
         it.message ?: stringResource(Res.string.session_connection_failed)
     }
@@ -715,7 +721,8 @@ fun SessionScreen(
                         )
                         if (LocalInterfaceStyle.current.components.navigation.pageBarLine && !materialBackdropEnabled) HorizontalDivider(color = colors.line)
 
-                        WaitingStrip(session = current, status = status, scope = store to current.id, visible = feedbackVisible, cardShown = interaction != null)
+                        WaitingStrip(session = current, status = status, scope = store to current.id, visible = feedbackVisible,
+                            cardShown = interactionCard != null, onOpenAgentSettings = onOpenAgentSettings, onSync = store::retry)
 
                         androidx.compose.runtime.key(store, current.id) {
                             Reveal(persistentBanners.takeIf { it.isNotEmpty() }, onEnteredChanged = { persistentEntered = it }) { banners ->
@@ -767,7 +774,7 @@ fun SessionScreen(
                         }
                         // The agent's question or approval, rendered as controls on the conversation rather than
                         // sent to the terminal. Above the composer because answering is what unblocks the run.
-                        Reveal(interaction) { pending ->
+                        Reveal(interactionCard) { pending ->
                             InteractionCard(
                                 interaction = pending,
                                 connected = connection is RiffetConnectionState.Live ||
@@ -1292,18 +1299,44 @@ private fun ResumeChip(resuming: Boolean, enabled: Boolean, onClick: () -> Unit)
  * only for a wait the app cannot answer, with the way to the terminal.
  */
 @Composable
-private fun WaitingStrip(session: Session, status: NativeStatus?, scope: Any, visible: Boolean, cardShown: Boolean) {
+private fun WaitingStrip(
+    session: Session,
+    status: NativeStatus?,
+    scope: Any,
+    visible: Boolean,
+    cardShown: Boolean,
+    onOpenAgentSettings: ((Boolean) -> Unit)?,
+    onSync: () -> Unit,
+) {
+    val requiredAction = status?.requiredAction?.takeIf { session.archivedAt == null && !cardShown }
+    val requiredLabel = requiredAction?.let {
+        L10n.requiredActionTitle(it.reason, it.target, riffet.ui.settings.backendLabel(session.backendId ?: NativeBackendId.CURSOR))
+    }
+    val startupLabel = status?.notice?.takeIf { status.phase == NativeStatusPhase.STARTING && status.noticeLevel == "info" && it.isNotBlank() }?.let(L10n::startupNotice)
+    val label = requiredLabel ?: startupLabel
     // Live status wins over the session snapshot, which can still say WAITING after an answer.
-    val waiting = !cardShown && (status?.let { it.phase == NativeStatusPhase.ATTENTION }
-        ?: (session.state == SessionState.WAITING))
+    val waiting = session.archivedAt == null && !cardShown && (label != null ||
+        (status?.let { it.phase == NativeStatusPhase.ATTENTION } ?: (session.state == SessionState.WAITING)))
     val interaction = status?.interaction
+    val terminal = LocalTerminalOpen.current
+    val openTerminal = terminal.takeIf {
+        if (requiredLabel != null) requiredAction.target == "terminal" && status.phase != NativeStatusPhase.OFFLINE
+        else status != null && interaction == null
+    }
+    val openSettings = onOpenAgentSettings?.takeIf { requiredLabel != null && (requiredAction.target == "settings" || requiredAction.target == "provider") }
+    val agentSettings = requiredAction?.target == "settings"
+    val action = when {
+        openTerminal != null -> (if (label == null) stringResource(Res.string.timeline_interaction_answer_in_terminal) else L10n.openTerminalLabel()) to openTerminal
+        openSettings != null -> L10n.requiredSettingsLabel(agentSettings) to { openSettings(agentSettings) }
+        startupLabel != null -> L10n.startupSyncLabel() to onSync
+        else -> null
+    }
     // The heading already says the agent is waiting; the line under it only carries the question.
-    val text = interaction?.message?.takeIf { it.isNotBlank() }
-        ?: interaction?.title?.takeIf { it.isNotBlank() }
-    // With no question to draw, the terminal is where the agent is waiting.
-    val openTerminal = if (status != null && interaction == null) LocalTerminalOpen.current else null
-    val key = "waiting:${interaction?.id.orEmpty()}:${text.orEmpty()}"
-    val source = if (waiting) listOf(FeedbackValue(key, WaitingContent(text))) else emptyList()
+    val text = if (requiredLabel != null) {
+        L10n.requiredActionDetail(requiredAction.target, action != null, status.phase == NativeStatusPhase.ATTENTION && status.queue?.next != null)
+    } else interaction?.message?.takeIf { it.isNotBlank() } ?: interaction?.title?.takeIf { it.isNotBlank() }
+    val key = "waiting:${requiredAction?.reason ?: interaction?.id.orEmpty()}"
+    val source = if (waiting) listOf(FeedbackValue(key, WaitingContent(label, text))) else emptyList()
     val entries = rememberFeedback(scope, source, visible)
     var entered by remember(scope) { mutableStateOf(false) }
     androidx.compose.runtime.key(scope) {
@@ -1312,7 +1345,7 @@ private fun WaitingStrip(session: Session, status: NativeStatus?, scope: Any, vi
                 retained.forEach { entry ->
                     val current = entry.current && waiting && entry.key == key
                     FeedbackVisible(entry, entered) {
-                        WaitingRow(entry.value.text, openTerminal.takeIf { current }, current)
+                        WaitingRow(entry.value, action.takeIf { current }, current)
                     }
                 }
             }
@@ -1320,10 +1353,10 @@ private fun WaitingStrip(session: Session, status: NativeStatus?, scope: Any, vi
     }
 }
 
-private data class WaitingContent(val text: String?)
+private data class WaitingContent(val label: String?, val text: String?)
 
 @Composable
-private fun WaitingRow(text: String?, openTerminal: (() -> Unit)?, current: Boolean) {
+private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>?, current: Boolean) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     Row(
@@ -1336,10 +1369,10 @@ private fun WaitingRow(text: String?, openTerminal: (() -> Unit)?, current: Bool
         Icon(if (current) RiffetIcons.Warning else RiffetIcons.Info, contentDescription = null, tint = if (current) colors.warning else colors.fg3, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
-            if (current) Text(text = stringResource(Res.string.session_waiting_for_you), style = typography.label, color = colors.warning)
-            if (text != null) {
+            if (current || content.label != null) Text(text = content.label ?: stringResource(Res.string.session_waiting_for_you), style = typography.label, color = if (current) colors.warning else colors.fg3)
+            if (content.text != null) {
                 Text(
-                    text = text,
+                    text = content.text,
                     style = typography.bodySmall,
                     color = colors.fg2,
                     maxLines = 3,
@@ -1347,16 +1380,16 @@ private fun WaitingRow(text: String?, openTerminal: (() -> Unit)?, current: Bool
                 )
             }
         }
-        if (openTerminal != null) {
+        if (action != null) {
             Text(
-                text = stringResource(Res.string.timeline_interaction_answer_in_terminal),
+                text = action.first,
                 style = typography.label,
                 color = colors.accent,
                 modifier = Modifier
                     .padding(start = 8.dp)
                     .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .clickable(role = Role.Button, onClick = openTerminal)
+                    .clickable(role = Role.Button, onClick = action.second)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }

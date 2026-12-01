@@ -492,7 +492,10 @@ export class NativeService {
       const screen = await this.leaveSubview(control, initialScreen);
       const interaction = await this.port.dialogs.current(session.id);
       if (interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection first', 409);
-      if (!screen || parseScreen(screen).phase !== 'idle') throw new AppError('CLI_BUSY', 'The CLI is not idle yet; the message stays queued', 409);
+      if (!screen || parseScreen(screen).phase !== 'idle') {
+        this.assertNotWaitingForLogin(session.id, info, screen);
+        throw new AppError('CLI_BUSY', 'The CLI is not idle yet; the message stays queued', 409);
+      }
       if (turnControls(screen).followUps) throw new AppError('CLI_BUSY', 'The CLI still has a queued follow-up; the message stays queued', 409);
       const current = this.port.getSession(session.id);
       this.refreshTurnIdentity(current);
@@ -1046,6 +1049,7 @@ export class NativeService {
       const parsed = screen === undefined ? undefined : parseScreen(screen);
       // The subagent view is left by whoever writes, under the interaction lease.
       if (parsed && (parsed.phase === 'idle' || parsed.phase === 'busy' || parsed.subview)) return;
+      this.assertNotWaitingForLogin(sessionId, info, screen);
       if (Date.now() > deadline) throw new AppError('CLI_NEEDS_ATTENTION', 'The CLI is not ready, or the screen is not a recognized web interaction; check the conversation status or the terminal. The message was not sent', 409);
       await new Promise<void>((done) => {
         const timer = setTimeout(finish, 300);
@@ -1053,6 +1057,14 @@ export class NativeService {
         wake = finish;
       });
     } } finally { unsubscribe?.(); }
+  }
+
+  private assertNotWaitingForLogin(sessionId: string, terminal: { id: string; epoch: number }, screen: string | undefined): void {
+    const boot = this.watches.get(sessionId)?.booting;
+    if ((boot?.terminalId === terminal.id && boot.epoch === terminal.epoch && boot.login)
+      || (screen !== undefined && cursorLoginPrompt(screen))) {
+      throw new AppError('CLI_INTERACTION_REQUIRED', 'Complete Cursor CLI sign-in in its terminal. The message is still queued.', 409);
+    }
   }
 
   /** Closes the session's watch and drops transient observation state so in-flight polls cannot write back. */
@@ -1244,6 +1256,7 @@ export class NativeService {
       const info = this.port.findTerminal(session.terminalId);
       if (info && info.state !== 'exited') {
         if (watch.booting?.terminalId !== info.id || watch.booting.epoch !== info.epoch) {
+          watch.booted = undefined;
           watch.booting = { terminalId: info.id, epoch: info.epoch, since: Date.now() };
         }
         const bootingSince = watch.booting.since;
@@ -1283,7 +1296,11 @@ export class NativeService {
             }
             // The resume picker is shown instead of the footer on purpose; everything else footer-less is boot.
             const booting = !readyFooter && !subview && watch.booted !== info.id && !(session.resumePicker && !session.nativeSessionId);
-            const login = booting && cursorLoginPrompt(screen);
+            // After the login splash, the TUI can wait for browser authentication or redraw. Only
+            // a real prompt, a recognized dialog or a new terminal may close this wait.
+            if (booting && cursorLoginPrompt(screen)) watch.booting.login = true;
+            if (readyFooter || subview || interaction) watch.booting.login = false;
+            const login = booting && watch.booting.login;
             if (login) {
               stalled = true;
               if (configBoot) this.configBootTerminals.delete(session.id);
@@ -1315,7 +1332,7 @@ export class NativeService {
               && this.storeAwaitsReply(session, watch.chat);
             const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
               && (protocolOpen || (!outcomeKnown && (liveStreaming || storeWorking)));
-            let phase: NativeStatus['phase'] = interaction ? 'attention'
+            let phase: NativeStatus['phase'] = interaction || login ? 'attention'
               : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: this.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
               : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
             if (phase !== 'attention' || interaction || booting) watch.unrecognized = undefined;
@@ -1332,8 +1349,7 @@ export class NativeService {
                 console.warn(`[riffet] ${session.id}: Cursor pane shows no prompt bar and no known dialog; its last lines:\n${paneTail(screen)}`);
               }
             }
-            if (login && !interaction) startupNotice = 'Cursor CLI 需要登录，请在终端中完成登录。登录后会自动恢复。';
-            else if (booting && stalled && !interaction) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
+            if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
             else if (currentError && phase === 'idle') {
               startupNotice = `Cursor CLI 报错，上一轮已中断：${currentError}。发送「继续」可以让它接着做。`;
               startupNoticeLevel = 'error';
@@ -1347,13 +1363,14 @@ export class NativeService {
             status = {
               ...parsed, phase: cursorTurns.report(watch, phase, interaction ? 'screen' : hiddenTurn ? 'transcript' : 'screen'),
               ...(interaction ? { interaction } : {}),
+              ...(login && !interaction ? { requiredAction: { reason: 'login', target: 'terminal' } } : {}),
               ...(model ? { model } : {}),
               ...(permission ? { permission } : {}),
               ...(approval ? { approval } : {}),
             };
             if (effectiveFooter && !subview && effectiveParsedPhase === 'idle' && status.phase === 'idle'
               && watch.chat === chat && chat?.rootId === root) idlePane = { terminalId: info.id, error: currentError, outcomeKnown };
-          } else if (this.port.dialogs.isResponding(info.id) && watch.status.interaction) {
+          } else if (watch.booting.login || (this.port.dialogs.isResponding(info.id) && watch.status.interaction)) {
             status = { ...watch.status, phase: cursorTurns.report(watch, 'attention', 'screen') };
           } else {
             if (stalled) this.configBootTerminals.delete(session.id);

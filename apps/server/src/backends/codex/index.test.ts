@@ -1058,6 +1058,20 @@ describe('Codex native protocol controls', () => {
     } finally { await h.adapter.close(h.host); }
   });
 
+  it.each([codexFlavor, traexFlavor])('offers login after a structured $label authorization failure', async flavor => {
+    const h = makeHarness({ flavor });
+    try {
+      await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      await h.send('cmd-unauthorized');
+      h.transport!.finishTurn('turn-1', 'failed', { error: { message: 'Unauthorized', codexErrorInfo: 'unauthorized' } });
+      const status = () => h.adapter.status(h.host, h.session);
+      expect(status().requiredAction).toEqual({ reason: 'login', target: 'provider' });
+      expect(status().notice).toContain(`${flavor.command} login`);
+      h.transport!.emitNativeNotification('turn/started', { threadId: 'native-thread', turn: { id: 'turn-2', status: 'inProgress', items: [] } });
+      expect(status().requiredAction).toBeUndefined();
+    } finally { await h.adapter.close(h.host); }
+  });
+
   it('keeps thread errors separate from history and clears only the recovered diagnostic', async () => {
     const h = makeHarness();
     try {

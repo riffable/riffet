@@ -552,9 +552,9 @@ export class CursorBackend implements AgentBackend {
       supportsPermissionSelection: true, supportsTerminal: true, requiresLiveTerminal: true, supportsPrewarm: true,
       supportsSteer: steers,
       supportsSessionReferences: true,
-      // cursor-agent takes a positional [prompt...], so a brand-new session's first message can
-      // ride on the launch argv instead of being pasted into a TUI that is still booting.
-      supportsInitialPromptArgs: true,
+      // Start without a positional prompt so a login or trust screen can hold the first message.
+      // Only the ready composer may take the message after the dispatch fence.
+      supportsInitialPromptArgs: false,
       slashCommands: CURSOR_COMMANDS,
       compactCommand: 'summarize',
     };
@@ -693,7 +693,7 @@ export class CursorBackend implements AgentBackend {
   /**
    * Starts a fresh topic in the standing member's main conversation (docs/ASSISTANT.md §5.5):
    * archives the current chat id into `previousNativeSessionIds`, stops the old CLI process, and clears
-   * `nativeSessionId` so the next user message opens a fresh Cursor chat with `<riffet-member>` seeded on argv.
+   * `nativeSessionId` so the next user message seeds the fresh Cursor chat with `<riffet-member>`.
    */
   private async newTopic(host: AgentHost, request: AgentSendRequest): Promise<AgentDelivery> {
     if (request.input.attachmentIds.length || request.input.context.length || request.input.references?.length) {

@@ -26,6 +26,16 @@ export const composerText = (screen: string | undefined): string => {
 const EMPTY_COMPOSER = /^[─━]{8,}\r?\n[ \t]*>[ \t]*(?:[A-Z][A-Za-z-]* mode: [^\n]* \(shift\+tab to cycle\)[ \t]*)?\r?\n[─━]{8,}[ \t]*$/m;
 export const emptyComposer = (screen: string | undefined) => Boolean(screen && EMPTY_COMPOSER.test(screen));
 
+/** agy 1.5.18 shows these before starting its local protocol. The footer can be below a short viewport. */
+export function onboardingScreen(screen: string | undefined): boolean {
+  if (!screen) return false;
+  const theme = /^Welcome to Antigravity CLI![ \t\r]*$/m.test(screen) && /^Choose your color scheme:/m.test(screen)
+    && /^[ \t]+(?:>[ \t]+)?terminal[ \t]*(?:│|\r?$)/m.test(screen);
+  const terms = /^Terms of Service & Data Use[ \t\r]*$/m.test(screen)
+    && /^[ \t]+(?:> )?\[[ x]\] Yes, I agree to help improve Antigravity CLI\b/m.test(screen);
+  return theme || terms;
+}
+
 const compact = (value: string) => value.replace(/\s/g, '');
 
 /**

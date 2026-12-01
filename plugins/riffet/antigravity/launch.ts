@@ -5,7 +5,7 @@ import { AGENT_CALL_BUDGET } from '@contracts';
 import type { AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
 import { prepareBridge, readJson, writeJson } from './bridge.js';
 import { sha } from './composer.js';
-import { agyLaunchConfig, agyProfileEnvironment, agySelection, parseAgyProfile, prepareAgySession, type PreparedAgySession } from './config.js';
+import { agyLaunchConfig, agyProfileEnvironment, agySelection, agySessionLayout, parseAgyProfile, prepareAgySession, type PreparedAgySession } from './config.js';
 import { attach } from './lifecycle.js';
 import { mcpConfigPath, mcpServerName } from './mcp-scope.js';
 import { agyLaunchModel, nativeModels } from './models.js';
@@ -46,6 +46,19 @@ async function writeMcpConfig(host: AgentHost, sessionId: string, paths: Prepare
   await writeJson(mcpPath, { ...mcpConfig, mcpServers: servers });
 }
 
+function canInheritMemberOnboarding(hub: Hub, host: AgentHost, context: AgentContext, memberRoot: string, sourceDir: string): boolean {
+  const memberId = context.session.agentMemberId ?? context.project.agentMemberId;
+  return !host.view.sessions().some(session => {
+    if (session.projectId !== context.project.id && (
+      !memberId || (session.agentMemberId ?? host.view.project(session.projectId)?.agentMemberId) !== memberId
+    )) return false;
+    const layout = agySessionLayout(hub.stateDir, session.id);
+    if (layout?.geminiDir !== memberRoot) return false;
+    return (session.backendProfileId ?? 'default') !== context.profile.id || layout.sourceDir !== sourceDir
+      || Boolean(session.terminalId && host.view.terminal(session.terminalId)?.state !== 'exited');
+  });
+}
+
 async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promise<AgentOpenResult> {
   if (hub.closed) throw host.error('AGENT_BACKEND_CLOSED', 'Antigravity is disabled', 409);
   let runtime = await attach(hub, host, context);
@@ -76,7 +89,6 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
         stateDir: hub.stateDir,
         cwd: context.project.cwd,
         launch: standing,
-        sourceDir: profile.sourceDir,
         isBackgroundRun: Boolean(standing.allow),
       })
     : undefined;
@@ -87,7 +99,10 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
     sessionId: context.session.id,
     projectCwd: context.project.cwd,
     profile,
-    ...(preparedStanding ? { geminiDirOverride: preparedStanding.standingDir } : {}),
+    ...(preparedStanding ? {
+      geminiDirOverride: preparedStanding.standingDir,
+      canInheritMemberOnboarding: () => canInheritMemberOnboarding(hub, host, context, preparedStanding.standingDir, profile.sourceDir),
+    } : {}),
     model: context.session.model,
     ...(model.custom ? { customModel: model.custom } : {}),
     mode: context.session.mode,

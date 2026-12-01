@@ -42,7 +42,15 @@ msgid "{height} 像素"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
+msgid "Agent 启动时间较长。"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
 msgid "Agent 正在运行，等它停下后再回退代码"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "Agent 设置"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -227,6 +235,10 @@ msgid "存为自动化…"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
+msgid "完成后会自动发送排队的消息。"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
 msgid "导出为 PDF…"
 msgstr ""
 
@@ -303,6 +315,10 @@ msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
 msgid "接管"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "提供商设置"
 msgstr ""
 
 #: src/app/terminal/TerminalDock.tsx
@@ -514,6 +530,14 @@ msgid "补充当前任务…"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
+msgid "请在会话所属服务器的 Web 设置中继续。"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "请在运行 Agent 的电脑上继续。"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
 msgstr ""
 
@@ -616,6 +640,22 @@ msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
 msgid "附件正在上传"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要完成 {backendLabel} 首次设置"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要检查 {backendLabel} 的配置"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要登录 {backendLabel}"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要确认工作区信任"
 msgstr ""
 
 #: src/app/terminal/TerminalDock.tsx

@@ -4,7 +4,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { NativeBackendId, NativeInteraction, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { NativeBackendId, NativeInteraction, NativeStatus, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { launchSource, modelSourceOf, resolveSource, sourceEndpoint } from '../shared/model-source.js';
 import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cli-resolve.js';
@@ -310,20 +310,37 @@ export function screenDialogEndorsed(dialog: NativeInteraction, evidence: Screen
 /** Only the owner of a recognized card can publish its id or answer it. */
 export type ClaudeScreenState =
   | { kind: 'dialog'; interaction: NativeInteraction }
-  | { kind: 'shared' | 'terminal' | 'composer' | 'unknown' };
+  | { kind: 'terminal'; requiredAction: NonNullable<NativeStatus['requiredAction']> }
+  | { kind: 'shared' | 'composer' | 'unknown' };
 
 export function inspectClaudeScreen(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue = false): ClaudeScreenState {
+  // Startup pages have no composer. A transcript can quote the entire page above a live prompt.
+  const lines = screen.trimEnd().split(/\r?\n/);
+  const composer = claudeComposerBounds(lines) || /^[❯>]$/.test(lines.at(-1)?.trim() ?? '');
+  if (!composer && /^\s*Let's get started\.\s*$/m.test(screen)
+    && /^\s*To change this later, run \/theme\s*$/m.test(screen)
+    && /^\s*(?:❯\s*)?(?:✔\s*)?Auto \(match terminal\)\s*$/m.test(screen)
+    && /^\s*Syntax theme: [^\n]+\(ctrl\+t to disable\)\s*$/m.test(screen)) {
+    return { kind: 'terminal', requiredAction: { reason: 'setup', target: 'terminal' } };
+  }
+  if (!composer && /^\s*Welcome to Claude Code v[\d.]+\s*$/m.test(screen)
+    && /^\s*Select login method:\s*$/m.test(screen)
+    && /^\s*(?:❯\s*)?1\. Claude account with subscription\b/m.test(screen)
+    && /^\s*(?:❯\s*)?2\. Anthropic Console account\b/m.test(screen)) {
+    return { kind: 'terminal', requiredAction: { reason: 'login', target: 'terminal' } };
+  }
   const shared = parseDialog(screen, terminal);
   const dialog = shared?.interaction ?? claudeOwnedScreenInteraction(screen, terminal);
   if (dialog && endorsed(dialog)) return shared ? { kind: 'shared' } : { kind: 'dialog', interaction: dialog };
   if (!dialog) {
     const blocker = claudeTerminalBlocker(screen);
-    if (blocker && !(blocker === 'question' && questionHookDue)) return { kind: 'terminal' };
+    if (blocker && !(blocker === 'question' && questionHookDue)) {
+      return { kind: 'terminal', requiredAction: { reason: 'terminal', target: 'terminal' } };
+    }
   }
   // A rule followed by a focused numbered option also looks like the start of a box.
   // Dispatch and dialog completion require both edges, or a bare prompt at the end of the pane.
-  const lines = screen.trimEnd().split(/\r?\n/);
-  return { kind: claudeComposerBounds(lines) || /^[❯>]$/.test(lines.at(-1)?.trim() ?? '') ? 'composer' : 'unknown' };
+  return { kind: composer ? 'composer' : 'unknown' };
 }
 
 /**

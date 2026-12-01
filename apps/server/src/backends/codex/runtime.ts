@@ -103,6 +103,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
   private facts: {
     link: 'starting' | 'offline' | 'quiet' | 'working';
     connection?: NativeStatus['connection']; history?: NativeStatus['history']; approval?: string; model?: string;
+    requiredAction?: NativeStatus['requiredAction'];
     notice?: { text: string; level: NativeStatus['noticeLevel']; source: 'thread' | 'transient' | 'other' };
   } = { link: 'starting', connection: { state: 'reconnecting' }, history: { state: 'loading' } };
   private threadError = false;
@@ -717,6 +718,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       phase: facts.link === 'starting' || facts.link === 'offline' ? facts.link : this.livePhase(facts.link === 'working'),
       ...(facts.model ? { model: facts.model } : {}),
       ...(facts.notice ? { notice: facts.notice.text, noticeLevel: facts.notice.level } : {}),
+      ...(facts.requiredAction ? { requiredAction: facts.requiredAction } : {}),
       ...(this.interaction ? { interaction: this.interaction } : {}),
       ...(facts.connection ? { connection: facts.connection } : {}),
       ...(facts.history ? { history: facts.history } : {}),
@@ -804,7 +806,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
     this.drafts.clear();
     this.activities.lost();
     this.log.feedLost();
-    this.refreshStatus({ link: 'offline', model: undefined, connection: { state: 'failed', message: safeProviderError(error, this.profileConfig) } });
+    this.refreshStatus({ link: 'offline', model: undefined, requiredAction: undefined, connection: { state: 'failed', message: safeProviderError(error, this.profileConfig) } });
     // A socket disconnect does not prove the child exited. Keep its handle so a
     // subsequent reopen or service shutdown can dispose it before starting another writer.
   }

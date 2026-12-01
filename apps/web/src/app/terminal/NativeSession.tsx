@@ -3,7 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
 import { IconInfo, IconPlay, IconSleep, IconSquare, IconSquareArrowOutUpRight, IconArrowRightLeft, IconPuzzle, IconBookmarkPlus, IconFileText, IconGitFork, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, type AssistantRunSummary, type Attachment, type AttemptGroup, type Automation, type DiscussionSource, type InboxAction, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type NativeRuntimeAction, type Run, type Session, type SessionControlSnapshot, type TerminalInfo, type ToolGroupId } from '@contracts';
+import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, type AssistantRunSummary, type Attachment, type AttemptGroup, type Automation, type DiscussionSource, type InboxAction, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type NativeRuntimeAction, type Run, type Session, type SessionControlSnapshot, type TerminalInfo, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Spinner, StatusDot, StatusPill } from '@/components/ui/controls';
 import { FeedbackNotice, FeedbackNotices, type FeedbackMessage } from '@/components/ui/feedback-notice';
@@ -508,24 +508,37 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const phase = native.status.phase;
   const connectionState = native.status.connection?.state;
   const connectionNotice = connectionNoticeState(connectionState, native.connected, native.statusKnown);
-  const transportOffline = Boolean(connectionNotice && connectionNotice !== 'conflict');
+  const awaitingRequiredAction = phase === 'attention' && Boolean(native.status.requiredAction);
+  const transportOffline = Boolean(connectionNotice && connectionNotice !== 'conflict') && (!awaitingRequiredAction || !native.connected);
   const serverAvailability = useServerAvailability({
     objectId: session.id,
     transportOffline,
     onRetry: native.retryConnection,
   });
   const serverOffline = serverAvailability.offline;
+  const backendId = sessionBackend(session);
+  const labelOf = useBackendLabel();
+  const backendLabel = labelOf(backendId);
   const interaction = native.status.interaction;
   const recognizedInteraction = Boolean(interaction && interaction.actions.length > 0);
+  const requiredAction = !session.archivedAt && !recognizedInteraction ? native.status.requiredAction : undefined;
+  const requiredActionLabel = requiredAction?.reason === 'setup' ? t`需要完成 ${backendLabel} 首次设置`
+    : requiredAction?.reason === 'login' ? t`需要登录 ${backendLabel}`
+    : requiredAction?.reason === 'trust' ? t`需要确认工作区信任`
+    : requiredAction?.reason === 'configuration' ? t`需要检查 ${backendLabel} 的配置`
+    : requiredAction?.reason === 'terminal' ? t`等待终端操作`
+    : undefined;
+  const knownRequiredAction = requiredActionLabel && requiredAction
+    && ['terminal', 'settings', 'provider', 'interaction'].includes(requiredAction.target) ? requiredAction : undefined;
+  const requiredSettings = knownRequiredAction?.target === 'settings' || knownRequiredAction?.target === 'provider';
+  const providerFailureOwnedByAction = requiredSettings && native.connected && connectionState === 'failed';
+  const requiredActionDiagnostic = providerFailureOwnedByAction ? native.status.connection?.message : undefined;
   const nativeRunInProgress = native.runs.some((run) => Boolean(run.native) && (run.state === 'queued' || run.state === 'running'));
   const silentConfigBoot = (configRelaunching || switchingConfig || switchingModel)
     && !nativeRunInProgress
     && !native.sending
     && !interaction;
-  const unknownAttention = !silentConfigBoot && phase === 'attention' && !recognizedInteraction;
-  const backendId = sessionBackend(session);
-  const labelOf = useBackendLabel();
-  const backendLabel = labelOf(backendId);
+  const unknownAttention = !silentConfigBoot && phase === 'attention' && !recognizedInteraction && !knownRequiredAction;
   const profiles = backends.find((entry) => entry.backendId === backendId)?.profiles ?? [];
   // A legacy conversation without a binding must not be labelled with a newly chosen default.
   const providerLabel = (session.backendProfileId
@@ -942,10 +955,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const feedbackScope = `${location.origin}:${session.projectId ?? ''}:${session.id}`;
   const banners: FeedbackMessage[] = [];
   const displayedNotices = new Set(historyNotice ? [historyNotice] : []);
+  if (requiredActionDiagnostic) displayedNotices.add(requiredActionDiagnostic);
   if (native.statusKnown && !archived) {
     // Where the header's pill already offers the one action, a row here only repeats it; the row
     // stays for a detail the pill cannot hold, and on a phone, whose header pill is not a button.
-    if (connectionNotice === 'failed' || connectionNotice === 'conflict') {
+    if ((connectionNotice === 'failed' && !providerFailureOwnedByAction) || connectionNotice === 'conflict') {
       const connectionCopy = connectionNotice === 'conflict' ? t`连接冲突` : t`连接已断开`;
       const connectionDetail = native.status.connection?.message;
       if ((connectionNotice === 'conflict' || connectionDetail || mobileViewport) && (!historyNotice || historyNotice !== connectionDetail)) {
@@ -959,14 +973,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       if (failureNotice) displayedNotices.add(failureNotice);
     }
   }
-  // An info-level notice is progress or a fact, not a problem: it is read in the header's info, as
-  // the title's spinner carries the wait, and only warnings and errors become banners.
-  const infoNotice = native.status.noticeLevel === 'info' ? native.status.notice : undefined;
+  // During startup an info notice can explain a long wait. Other info goes in the header's info.
+  const startupNotice = phase === 'starting' && !archived && native.status.noticeLevel === 'info' ? native.status.notice : undefined;
+  const infoNotice = !startupNotice && native.status.noticeLevel === 'info' ? native.status.notice : undefined;
   // Session feedback belongs outside the transcript. Keep suppressing mirrors from older backends
   // only when the detailed reason is already visible in its connection or history owner.
   const sessionNotices = [
     { text: failureNotice, tone: 'danger' as const },
-    { text: infoNotice ? undefined : native.status.notice, tone: native.status.noticeLevel === 'error' ? 'danger' as const : 'warning' as const },
+    { text: native.status.noticeLevel === 'info' ? undefined : native.status.notice, tone: native.status.noticeLevel === 'error' ? 'danger' as const : 'warning' as const },
   ].filter((notice): notice is typeof notice & { text: string } => {
     if (!notice.text || displayedNotices.has(notice.text)) return false;
     displayedNotices.add(notice.text);
@@ -1132,8 +1146,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     || !native.connected || Boolean(connectionState && connectionState !== 'connected')
     || native.sending || native.interrupting || native.hasUnknownSubmission;
   const { sending, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer } = native;
-  const queuedPending = useCallback((runId: string) => archived || !native.connected || Boolean(connectionState && connectionState !== 'connected') || starting || sending || interrupting || hasUnknownSubmission || runActionIds.has(runId) || hasPendingQueuedSteer(runId) || handingBack?.run.id === runId,
-    [archived, native.connected, connectionState, starting, sending, interrupting, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer, handingBack]);
+  const queuedPending = useCallback((runId: string) => archived || !native.connected || Boolean(!awaitingRequiredAction && connectionState && connectionState !== 'connected') || starting || sending || interrupting || hasUnknownSubmission || runActionIds.has(runId) || hasPendingQueuedSteer(runId) || handingBack?.run.id === runId,
+    [archived, native.connected, awaitingRequiredAction, connectionState, starting, sending, interrupting, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer, handingBack]);
   const steerDisabled = !native.connected || Boolean(connectionState && connectionState !== 'connected') || switchingConfig || switchingModel
     || (native.control ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission
       : phase !== 'busy' || Boolean(interaction) || native.hasUncertainSubmission);
@@ -1231,6 +1245,18 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const [extensionsOffValue, changeExtensionsOff] = useSessionPick(session, 'extensionsOff', NO_EXTENSIONS_OFF, onSessionChanged, onError);
   const pluginToolRows = usePluginToolGroups(toolGroupsValue).rows.length;
   const remoteSession = Boolean(serverOfObject(session.id));
+  const openRequiredAction = knownRequiredAction?.target === 'terminal' && supportsTerminal && terminalLive && !drawer
+    ? { label: t`打开终端`, run: () => { setSubagentStack([]); autoOpened.current = false; setDrawer(true); } }
+    : requiredSettings && !remoteSession
+      ? knownRequiredAction.target === 'provider'
+        ? { label: t`提供商设置`, run: openProviderSettings }
+        : { label: t`Agent 设置`, run: () => void stores.nav.navigate(() => { stores.nav.openSettings('backends'); stores.ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }) }
+      : undefined;
+  const requiredActionDetail = requiredSettings && remoteSession ? t`请在会话所属服务器的 Web 设置中继续。`
+    : knownRequiredAction?.target === 'terminal' && !supportsTerminal ? t`请在运行 Agent 的电脑上继续。`
+    : phase === 'attention' && Boolean(native.status.queue?.next || native.control?.inbox.some(entry => entry.placement === 'queued'))
+      ? t`完成后会自动发送排队的消息。`
+      : undefined;
   const linkableServersOffered = useLinkableServers(toolGroupsValue, !archived && !remoteSession).offered;
   const phonesOffered = (useControllablePhones(toolGroupsValue).offered || pluginToolRows > 0 || linkableServersOffered) && offersRiffetTools(backendCapabilities);
   const extensionToggles = session.projectId ? offersExtensionToggles(backendCapabilities) : undefined;
@@ -1270,7 +1296,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const headerStatus = archived ? ''
     : connectionNotice === 'conflict' ? 'connection:conflict'
     : showHeaderServerOffline ? 'server-offline'
-    : connectionNotice && !serverAvailability.entryOffline && !serverAvailability.peerOffline ? `connection:${connectionNotice}`
+    : connectionNotice && !providerFailureOwnedByAction && !serverAvailability.entryOffline && !serverAvailability.peerOffline ? `connection:${connectionNotice}`
+    : knownRequiredAction ? ''
     : starting || sendingInitial ? 'starting'
     : !native.statusKnown ? busy ? 'busy' : 'connecting'
     : recognizedInteraction ? 'interaction' : unknownAttention ? 'attention' : busy ? 'busy' : !silentConfigBoot && phase === 'offline' ? 'offline' : '';
@@ -1699,7 +1726,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           )}
         >
           {/* The parent card stays with its hidden transcript, preserving its draft and submission. */}
-          {interaction && (
+          {interaction && (!knownRequiredAction || recognizedInteraction) && (
             <div data-pending-confirmation>
               <NativeInteractionCard
                 key={`${session.id}:${interaction.id}`}
@@ -1768,6 +1795,17 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       )}
 
       <ContentColumn outside className={cn('relative flex flex-col gap-2 pb-3 md:pb-5', dots && !composerFullscreen && 'md:pb-1', subagentOpen && 'hidden')}>
+        <FeedbackNotice scope={feedbackScope} tone="warning"
+          message={knownRequiredAction && requiredActionLabel}
+          renderMessage={message => <>
+            {requiredActionDiagnostic ? <FailureDetails text={message.text} detail={requiredActionDiagnostic} /> : message.text}
+            {requiredActionDetail && <div>{requiredActionDetail}</div>}
+          </>}
+          action={() => openRequiredAction && <Button size="xs" variant="secondary" disabled={serverAvailability.entryOffline || serverAvailability.peerOffline} onClick={openRequiredAction.run}>{openRequiredAction.label}</Button>} />
+        <FeedbackNotice scope={feedbackScope} message={startupNotice === NATIVE_STARTUP_SLOW_NOTICE ? t`Agent 启动时间较长。` : startupNotice}
+          action={() => supportsTerminal && terminalLive
+            ? !drawer && <Button size="xs" variant="secondary" onClick={() => { autoOpened.current = false; setDrawer(true); }}><Trans>打开终端</Trans></Button>
+            : <Button size="xs" variant="secondary" onClick={native.retryConnection}><Trans>重试连接</Trans></Button>} />
         <FeedbackNotices scope={feedbackScope} messages={standingNotices} recovered={native.connected && !connectionNotice && live}
           renderMessage={message => <FailureDetails text={message.text} detail={message.detail} />}
           action={message => message.id.startsWith('connection:')

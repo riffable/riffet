@@ -16,6 +16,7 @@ import {
 import {
   acceptsPart,
   complete,
+  GatewayHttpError,
   gatewayProtocol,
   redactSensitiveText,
   streamChat,
@@ -203,6 +204,7 @@ export async function runChatModelAnswer(
 ): Promise<void> {
   const startedAt = Date.now();
   let result: ChatStreamResult | undefined, status: ChatTurnStatus = 'completed', error: string | undefined;
+  let requiredAction: NativeStatus['requiredAction'];
   let system: string | undefined;
   let messages: Array<{ role: 'user' | 'assistant'; content: string; parts?: ChatPart[] }>;
   let dropped = 0;
@@ -239,8 +241,11 @@ export async function runChatModelAnswer(
   let savedWire: ModelChatWireRecord | undefined;
 
   try {
-    if (!model) throw new Error('No model is available; add a profile with an API endpoint first');
+    if (!model) throw new AppError('MODEL_PROVIDER_NOT_CONFIGURED', 'No model is available. Add a model provider with an API endpoint.', 409);
     const authStartedAt = Date.now();
+    if (!isDiscussion && !inherited && !deps.gatewayProfiles(model.backendId).some(profile => profile.id === model.profileId)) {
+      throw new AppError('MODEL_PROVIDER_NOT_CONFIGURED', 'This model provider is no longer configured. Check the model provider settings.', 409);
+    }
     endpoint = inherited?.endpoint ?? await auxiliaryEndpoint(model, deps.gatewayProfiles, live.abort.signal);
     authMs = Math.max(0, Date.now() - authStartedAt);
     requestStartedAt = Date.now();
@@ -311,7 +316,13 @@ export async function runChatModelAnswer(
     if (live.abort.signal.aborted) status = 'cancelled';
     else {
       status = 'failed';
-      error = redactSensitiveText(failure instanceof Error ? failure.message : 'The model could not answer');
+      if (failure instanceof GatewayHttpError && (failure.status === 401 || failure.status === 403)) {
+        error = 'The model provider refused access. Check the credentials and permissions for this model.';
+        requiredAction = { reason: 'configuration', target: 'provider' };
+      } else {
+        if (failure instanceof AppError && failure.code === 'MODEL_PROVIDER_NOT_CONFIGURED') requiredAction = { reason: 'configuration', target: 'provider' };
+        error = redactSensitiveText(failure instanceof Error ? failure.message : 'The model could not answer');
+      }
     }
   }
   // An answer the output budget stopped reads as whole but is not; it stays, marked as what it is.
@@ -367,6 +378,7 @@ export async function runChatModelAnswer(
       ...(reasoning ? { reasoning } : {}),
       status,
       ...(error ? { error } : {}),
+      ...(requiredAction ? { requiredAction } : {}),
       ...(result?.model ?? model?.model ? { model: result?.model ?? model!.model } : {}),
       ...(live.modelSelection ? { modelSelection: live.modelSelection } : {}),
       ...(dropped ? { dropped } : {}),

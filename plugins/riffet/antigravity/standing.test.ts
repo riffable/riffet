@@ -22,7 +22,6 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'riffet-agy-standing-'));
   roots.push(root);
   const stateDir = join(root, 'state');
-  const sourceDir = join(root, 'user-gemini');
   const memberDir = join(root, 'members', 'researcher');
   const memoryDir = join(memberDir, 'memory');
   const skillsDir = join(memberDir, 'skills');
@@ -32,7 +31,6 @@ async function fixture() {
   await mkdir(join(skillsDir, 'briefing'), { recursive: true });
   await mkdir(join(packDir, 'skills', 'fetch-doc'), { recursive: true });
   await mkdir(repoDir, { recursive: true });
-  await mkdir(sourceDir, { recursive: true });
 
   const agentsFile = join(memberDir, 'AGENTS.md');
   const userFile = join(root, 'USER.md');
@@ -68,7 +66,7 @@ async function fixture() {
     instructionFiles: [agentsFile, userFile, memoryFile],
     skillsDir,
   };
-  return { root, stateDir, sourceDir, memberDir, repoDir, packDir, agentsFile, userFile, launch };
+  return { root, stateDir, memberDir, repoDir, packDir, agentsFile, userFile, launch };
 }
 
 describe('Antigravity standing team member isolation', () => {
@@ -91,7 +89,6 @@ describe('Antigravity standing team member isolation', () => {
       stateDir: f.stateDir,
       cwd: f.repoDir,
       launch: f.launch,
-      sourceDir: f.sourceDir,
       isBackgroundRun: false,
     });
 
@@ -106,7 +103,6 @@ describe('Antigravity standing team member isolation', () => {
       stateDir: f.stateDir,
       cwd: f.memberDir,
       launch: f.launch,
-      sourceDir: f.sourceDir,
     });
     const sameCwdRules = await readFile(join(sameCwd.standingDir, 'config', 'rules', 'riffet-member.md'), 'utf8');
     expect(sameCwdRules).not.toContain('You are the Researcher member.');

@@ -659,7 +659,7 @@ export async function streamChat(request: ChatStreamRequest): Promise<ChatStream
         clearTimeout(timer);
         return await wholeAnswer(request, url, headers, { ...body, stream: false }, request.signal ?? new AbortController().signal, result, delta, modelRequest);
       }
-      throw new Error(`model returned HTTP ${response.status}${reason ? `: ${reason}` : ''}`);
+      throw new GatewayHttpError(response.status, `model returned HTTP ${response.status}${reason ? `: ${reason}` : ''}`);
     }
     if (!response.body) throw new Error('model returned no stream');
     let finished = false;

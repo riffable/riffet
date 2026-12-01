@@ -281,8 +281,11 @@ export class ClaudeSends {
     // queue for another round of preparation. One that is not ready in time is refused as before.
     if (this.deps.state().process === 'starting') {
       const process = () => this.deps.state().process;
-      await this.deps.waitUntil(() => this.deps.disposed() || process() !== 'starting', STARTING_SEND_WAIT_MS);
-      if (this.deps.disposed() || this.deps.terminalId() !== terminalId || process() !== 'alive') throw new AppError('CLI_BUSY', 'Claude Code is still starting', 409);
+      await this.deps.waitUntil(() => this.deps.disposed() || process() !== 'starting' || this.deps.status().phase === 'attention', STARTING_SEND_WAIT_MS);
+      if (this.deps.disposed() || this.deps.terminalId() !== terminalId
+        || (process() !== 'alive' && this.deps.status().phase !== 'attention')) {
+        throw new AppError('CLI_BUSY', 'Claude Code is still starting', 409);
+      }
     }
     if (this.deps.status().phase === 'attention') throw new AppError('CLI_INTERACTION_REQUIRED', 'Resolve the pending Claude interaction before sending another message', 409);
     if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);

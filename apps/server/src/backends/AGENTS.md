@@ -33,6 +33,8 @@ verify:
 
 ## 外部行为
 
+- Pi 的项目初次信任报告待操作，终端确认后恢复原队列。Droid 启动时收到 RPC 未授权会保留发送失败与提供商入口。DeepSeek Harness 的可执行文件或版本检查失败显示 Agent 设置入口。模型对话的 HTTP 401/403 随失败回答保留提供商入口。
+
 - DSH 和 Droid 的斜杠技能分别来自原生 `runtime/skills` 和 `droid.list_skills`。首次读取 DSH 目录时也要初始化 profile。DSH 的用户技能在 `DSH_HOME/skills` 和共享 agents home 下，profile 子目录只放配置。Droid 同时读取 `.factory/skills`、`.agents/skills` 和 `.agent/skills`。
 
 - Pi 1.7 的斜杠菜单把技能列为命令 `/skill:name`。同名技能先取当前项目的 `.pi/skills`，再沿父目录找 `.agents/skills`（含最近的 Git 根），最后找 profile 的 `skills` 和用户的 `~/.agents/skills`。

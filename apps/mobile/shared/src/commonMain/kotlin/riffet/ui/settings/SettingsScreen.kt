@@ -89,6 +89,34 @@ private sealed interface SettingsPageRoute {
     data object PairDevice : SettingsPageRoute
 }
 
+@Composable
+internal fun AgentRecoverySettings(
+    api: RiffetApi,
+    session: riffet.contracts.Session,
+    agentSettings: Boolean,
+    onBack: () -> Unit,
+    onSettingsSaved: (riffet.contracts.AppSettings) -> Unit,
+    onProfilesChanged: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val controller = remember(api, session.projectId) { SettingsController(api, scope, session.projectId, onSettingsSaved, onProfilesChanged) }
+    val section = if (agentSettings) SettingsSection.BACKENDS else SettingsSection.PROVIDERS
+    val pages = remember { PageStack<SettingsPageRoute>(SettingsPageRoute.Section(section)) }
+    PageHost(pages) { route, back ->
+        when (route) {
+            is SettingsPageRoute.Section -> BackendSettingsPage(
+                controller, onBack, agentSettings,
+                onEdit = { backend, id -> pages.push(SettingsPageRoute.Profile(backend, id, launchOnly = agentSettings)) },
+                onAdd = { backend -> pages.push(SettingsPageRoute.Add(backend)) },
+                initialBackend = session.backendId,
+            )
+            is SettingsPageRoute.Profile -> BackendProfilePage(controller, route.backend, route.id, back, onDeleted = { pages.pop() }, launchOnly = route.launchOnly)
+            is SettingsPageRoute.Add -> AddProfilePage(controller, route.backend, back, onCreated = { pages.pop() })
+            else -> Unit
+        }
+    }
+}
+
 /** Local preferences remain usable when server settings fail to load. Each visit retains its state. */
 @Composable
 internal fun SettingsScreen(

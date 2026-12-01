@@ -10,6 +10,7 @@ export interface AgySnapshot {
   fullyIdle?: boolean;
 }
 export const AGY_PROTOCOL_VERSION = '1.5.6';
+export const AGY_TESTED_VERSION = '1.5.18';
 export const AGY_STEER_MIN_VERSION = '1.5.18';
 export const AGY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const AGY_STEP_LIMIT = 100_000;

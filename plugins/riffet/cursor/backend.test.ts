@@ -39,6 +39,12 @@ function harness(configure: NativeService['configure'] = async (current, patch) 
   return { backend, host, order, nativeConfigure };
 }
 
+it('keeps the first Cursor message out of launch arguments', async () => {
+  const { backend, host } = harness();
+  const profile = { ...context.profile, config: { executable: '/missing/test-cursor' } };
+  expect(await backend.capabilities(host, profile)).toMatchObject({ supportsInitialPromptArgs: false });
+});
+
 describe('CursorBackend.configure', () => {
   it('holds the session lock across the switch, like the other backends do', async () => {
     const { backend, host, order, nativeConfigure } = harness();

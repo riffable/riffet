@@ -320,7 +320,7 @@ describe('Model Chat routes and tree engine', () => {
       });
       expect(tooManyModels.statusCode).toBe(400);
 
-      // Parallel compare: model 1 succeeds, model 2 fails with HTTP 500 independently.
+      // Parallel compare: model 1 succeeds, model 2 reports its own provider's access failure.
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
         const href = String(url);
         const body = JSON.parse(String(init?.body)) as { model: string };
@@ -333,7 +333,7 @@ describe('Model Chat routes and tree engine', () => {
           ]);
         }
         if (body.model === 'm2') {
-          return new Response(JSON.stringify({ error: { message: 'upstream overloaded' } }), { status: 500 });
+          return new Response(JSON.stringify({ error: { message: 'Unauthorized' } }), { status: 401 });
         }
         return sseResponse([
           'data: {"model":"m1","choices":[{"delta":{"content":"DSH answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3}}\n\n',
@@ -361,7 +361,8 @@ describe('Model Chat routes and tree engine', () => {
         const aClaude = tree.nodes.find(n => n.id === assistantIds[0])!;
         const aFail = tree.nodes.find(n => n.id === assistantIds[1])!;
         expect(aClaude).toMatchObject({ kind: 'assistant', text: 'Claude answer', status: 'completed', hasWire: true });
-        expect(aFail).toMatchObject({ kind: 'assistant', status: 'failed' });
+        expect(aFail).toMatchObject({ kind: 'assistant', status: 'failed', requiredAction: { reason: 'configuration', target: 'provider' } });
+        expect(aClaude.kind === 'assistant' && aClaude.requiredAction).toBeUndefined();
         expect(aClaude.kind === 'assistant' && aFail.kind === 'assistant' && aClaude.compareGroupId && aClaude.compareGroupId === aFail.compareGroupId).toBe(true);
 
         // Inspect Wire: strictly redacted (no secret keys leaked).

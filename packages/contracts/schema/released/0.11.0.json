@@ -3627,6 +3627,36 @@
               "status": {
                 "type": "object",
                 "properties": {
+                  "requiredAction": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "setup",
+                          "login",
+                          "trust",
+                          "configuration",
+                          "terminal"
+                        ],
+                        "open": true
+                      },
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "terminal",
+                          "settings",
+                          "provider",
+                          "interaction"
+                        ],
+                        "open": true
+                      }
+                    },
+                    "required": [
+                      "reason",
+                      "target"
+                    ]
+                  },
                   "profilePending": {
                     "type": "boolean"
                   },
@@ -5135,6 +5165,36 @@
               "control": {
                 "type": "object",
                 "properties": {
+                  "requiredAction": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "setup",
+                          "login",
+                          "trust",
+                          "configuration",
+                          "terminal"
+                        ],
+                        "open": true
+                      },
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "terminal",
+                          "settings",
+                          "provider",
+                          "interaction"
+                        ],
+                        "open": true
+                      }
+                    },
+                    "required": [
+                      "reason",
+                      "target"
+                    ]
+                  },
                   "revision": {
                     "type": "number"
                   },
@@ -9379,6 +9439,36 @@
               "status": {
                 "type": "object",
                 "properties": {
+                  "requiredAction": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "setup",
+                          "login",
+                          "trust",
+                          "configuration",
+                          "terminal"
+                        ],
+                        "open": true
+                      },
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "terminal",
+                          "settings",
+                          "provider",
+                          "interaction"
+                        ],
+                        "open": true
+                      }
+                    },
+                    "required": [
+                      "reason",
+                      "target"
+                    ]
+                  },
                   "profilePending": {
                     "type": "boolean"
                   },
@@ -12079,6 +12169,36 @@
               "control": {
                 "type": "object",
                 "properties": {
+                  "requiredAction": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "setup",
+                          "login",
+                          "trust",
+                          "configuration",
+                          "terminal"
+                        ],
+                        "open": true
+                      },
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "terminal",
+                          "settings",
+                          "provider",
+                          "interaction"
+                        ],
+                        "open": true
+                      }
+                    },
+                    "required": [
+                      "reason",
+                      "target"
+                    ]
+                  },
                   "revision": {
                     "type": "number"
                   },

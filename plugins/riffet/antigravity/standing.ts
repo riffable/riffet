@@ -427,7 +427,6 @@ export function prepareStandingGeminiDir(options: {
   stateDir: string;
   cwd: string;
   launch: AgentStandingLaunch;
-  sourceDir: string;
   isBackgroundRun?: boolean;
 }): PreparedStandingGeminiDir {
   const rawStandingDir = agyStandingDir(options.stateDir, options.launch);

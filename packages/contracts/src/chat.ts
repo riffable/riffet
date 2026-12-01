@@ -8,6 +8,8 @@
  * orchestration, multi-model parallel compare, and redacted Wire inspection.
  */
 
+import type { NativeStatus } from './native.js';
+
 export type ModelChatProtocol = 'anthropic' | 'chat' | 'responses';
 
 export type ModelChatEffort = 'default' | 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'adaptive';
@@ -125,6 +127,7 @@ export type ModelChatNode =
       reasoning?: string;
       status: ModelChatTurnStatus;
       error?: string;
+      requiredAction?: NonNullable<NativeStatus['requiredAction']>;
       model?: string;
       modelSelection?: string;
       dropped?: number;

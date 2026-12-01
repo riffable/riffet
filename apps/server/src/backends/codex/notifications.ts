@@ -23,6 +23,7 @@ import { isCodexQuestionTool } from './question-history.js';
 import { isCodexToolItem, projectCompletedTool, projectStartedTool } from './transcript.js';
 import { userMessageText } from './project-item.js';
 import { safeProviderError, safeTurnError } from './errors.js';
+import { usesOwnProvider } from './flavors.js';
 import type { RpcItem, RpcThread, RpcTurn } from './types.js';
 import { asArray, asRecord, finiteToken, str, toIso } from './util.js';
 
@@ -69,6 +70,7 @@ export interface CodexNotificationsContext {
   refreshStatus(change: {
     link?: 'quiet' | 'working'; model?: string;
     notice?: { text: string; level: NativeStatus['noticeLevel']; source: 'transient' | 'other' } | undefined;
+    requiredAction?: NativeStatus['requiredAction'];
   }): void;
 }
 
@@ -182,7 +184,7 @@ export class CodexNotifications {
     }
     this.transientNotice = undefined;
     this.transientKind = undefined;
-    ctx.refreshStatus({ link: 'working', notice: undefined });
+    ctx.refreshStatus({ link: 'working', notice: undefined, requiredAction: undefined });
     ctx.log.forward(method, params);
   }
 
@@ -254,7 +256,15 @@ export class CodexNotifications {
     }
     // An interrupted item may never be committed; the reset below drops whatever it streamed.
     if (turnId) ctx.drafts.dropTurn(turnId);
-    ctx.refreshStatus({ link: ctx.turns.dispatchCommandId ? 'working' : 'quiet', notice: undefined });
+    const rejectedCredentials = asRecord(turn?.error)?.codexErrorInfo === 'unauthorized';
+    const ownProvider = rejectedCredentials && usesOwnProvider(ctx.profileConfig);
+    ctx.refreshStatus({
+      link: ctx.turns.dispatchCommandId ? 'working' : 'quiet',
+      notice: rejectedCredentials && !ownProvider ? {
+        text: `Run ${ctx.flavor.command} login on the server, then retry.`, level: 'warning', source: 'other',
+      } : undefined,
+      requiredAction: rejectedCredentials ? { reason: ownProvider ? 'configuration' : 'login', target: 'provider' } : undefined,
+    });
     if (ctx.terminal.appearancePending && ctx.status().phase === 'idle') {
       // This handler can inherit the async scope of a locked operation; queue behind it instead.
       const relaunch = () => ctx.terminal.relaunchTuiForAppearance();

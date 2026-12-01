@@ -125,6 +125,8 @@ export interface DroidConversation {
   activeTurn?: string;
   /** Set when Droid exited in the middle of a turn; cleared by the next start. */
   failure?: string;
+  /** The last startup failure. Cleared when another start is attempted. */
+  startupError?: Error;
   status: NativeStatus;
   /** Highest message `seq` Droid has written; the next message continues after it. */
   lastSeq?: number;

@@ -185,7 +185,10 @@ export class ClaudeTerminalBinding {
       const session = this.deps.host.getSession(this.deps.session().id);
       if (!session.terminalId) {
         if (this.startTask) this.deps.dispatchSignal({ type: 'process', process: 'starting' });
-        else this.deps.dispatchSignal({ type: 'process', process: 'exited' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined });
+        else {
+          this.deps.setScreenAttention(false);
+          this.deps.dispatchSignal({ type: 'process', process: 'exited' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined, requiredAction: undefined });
+        }
         return;
       }
       const observedSession = this.terminalId && (this.started || this.startTask)
@@ -223,10 +226,13 @@ export class ClaudeTerminalBinding {
       }
       const interaction = held || (!screen && inspected.process !== 'exited') ? this.deps.status().interaction
         : screen?.kind === 'dialog' ? screen.interaction : keepInteraction ? this.deps.status().interaction : undefined;
+      const requiredAction = held || inspected.process === 'exited' ? undefined
+        : screen?.kind === 'terminal' ? screen.requiredAction
+          : !screen || screen.kind === 'unknown' ? this.deps.status().requiredAction : undefined;
       if (inspected.process === 'alive') this.terminalExitNotice = undefined;
       const exitNotice = inspected.process === 'exited' && inspected.terminal?.id === this.terminalExitNotice?.terminalId
         ? this.terminalExitNotice?.message : undefined;
-      const status: NativeStatus = { ...this.deps.status(), notice: inspected.notice ?? exitNotice, noticeLevel: inspected.notice ? 'warning' : exitNotice ? 'error' : undefined, interaction, model: this.deps.status().model ?? this.deps.session().model };
+      const status: NativeStatus = { ...this.deps.status(), notice: inspected.notice ?? exitNotice, noticeLevel: inspected.notice ? 'warning' : exitNotice ? 'error' : undefined, interaction, requiredAction, model: this.deps.status().model ?? this.deps.session().model };
       if (inspected.process === 'unknown') {
         // Neither proof of life nor of exit: the transcript's state stands, with a notice.
         if (this.deps.state().process === 'starting') this.deps.dispatchSignal({ type: 'process', process: 'alive' }, status);

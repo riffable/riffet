@@ -3,6 +3,8 @@ import type {
   NativeWorkbenchEvent, Session, SessionState,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { NATIVE_STARTUP_SLOW_NOTICE } from '../../../../packages/contracts/src/native.js';
 import { activityOfEvent, summarizeActivities } from '../journal/activity.js';
 import type { JournalFeed } from '../journal/feed.js';
 import { OutputRateTracker } from '../metrics/output-rate.js';
@@ -33,6 +35,7 @@ export interface BackendWatch {
   controlListeners: Set<(message: ControlMessage) => void>;
   unsubscribe: () => void;
   releaseTimer?: NodeJS.Timeout;
+  startupNotice?: NodeJS.Timeout | 'elapsed';
 }
 
 export const listened = (watch: BackendWatch): boolean => watch.controlListeners.size > 0;
@@ -158,7 +161,11 @@ export class WatchHub {
     };
     this.watches.set(session.id, watch);
     try {
-      watch.unsubscribe = driver.subscribe(this.deps.host(), session, profile, message => this.broadcast(session.id, message));
+      const unsubscribe = driver.subscribe(this.deps.host(), session, profile, message => this.broadcast(session.id, message));
+      watch.unsubscribe = () => {
+        if (watch.startupNotice && watch.startupNotice !== 'elapsed') clearTimeout(watch.startupNotice);
+        unsubscribe();
+      };
     } catch (error) {
       this.watches.delete(session.id);
       throw error;
@@ -410,7 +417,7 @@ export class WatchHub {
   }
 
   withOutputRate(sessionId: string, status: NativeStatus, session?: Session): NativeStatus {
-    const decorated = this.withJournalActivity(sessionId, status);
+    const decorated = this.withJournalActivity(sessionId, this.withStartupNotice(sessionId, status));
     const entry = this.outputRates.get(sessionId);
     if (!entry) return { ...decorated, outputRate: EMPTY_OUTPUT_RATE };
     if (entry.binding !== this.outputRateBinding(sessionId, session)) {
@@ -418,6 +425,25 @@ export class WatchHub {
       return { ...decorated, outputRate: EMPTY_OUTPUT_RATE };
     }
     return { ...decorated, outputRate: entry.tracker.sample() };
+  }
+
+  private withStartupNotice(sessionId: string, status: NativeStatus): NativeStatus {
+    const watch = this.watches.get(sessionId);
+    if (!watch) return status;
+    if (status.phase !== 'starting' || status.connection?.state === 'failed' || status.connection?.state === 'conflict') {
+      if (watch.startupNotice && watch.startupNotice !== 'elapsed') clearTimeout(watch.startupNotice);
+      watch.startupNotice = undefined;
+    } else if (!watch.startupNotice) {
+      watch.startupNotice = setTimeout(() => {
+        if (this.watches.get(sessionId) !== watch || this.deps.isClosed()) return;
+        watch.startupNotice = 'elapsed';
+        try { this.publishStatus(sessionId, watch.driver, watch.profile); } catch { /* Session or provider removed. */ }
+      }, SERVER_BUDGET.agentStartupNoticeMs);
+      watch.startupNotice.unref();
+    } else if (watch.startupNotice === 'elapsed' && !status.notice && !status.requiredAction && !status.interaction) {
+      return { ...status, notice: NATIVE_STARTUP_SLOW_NOTICE, noticeLevel: 'info' };
+    }
+    return status;
   }
 
   private withJournalActivity(sessionId: string, status: NativeStatus): NativeStatus {

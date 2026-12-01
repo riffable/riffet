@@ -133,6 +133,7 @@ import riffet.ui.sessionlist.SessionList
 import riffet.ui.sessionlist.visibleGroups
 import riffet.ui.settings.OwnerController
 import riffet.ui.settings.SettingsScreen
+import riffet.ui.settings.AgentRecoverySettings
 import riffet.ui.settings.LocalSettingsScreen
 import riffet.ui.onboarding.LocalSetupActions
 import riffet.ui.onboarding.OnboardingFlow
@@ -714,6 +715,14 @@ fun RiffetApp(
                                     is RiffetPage.Terminal -> if (api != null) TerminalScreen(
                                         api = api, terminalId = page.target.id, title = page.target.title, onBack = back,
                                     )
+                                    is RiffetPage.AgentSettings -> if (api != null) AgentRecoverySettings(
+                                        api = api,
+                                        session = page.session,
+                                        agentSettings = page.launchOnly,
+                                        onBack = back,
+                                        onSettingsSaved = store::applySavedSettings,
+                                        onProfilesChanged = store::invalidateBackendCatalog,
+                                    )
                                 }
                                 }
                             }
@@ -1065,6 +1074,9 @@ internal fun Workbench(
                     onOpenSession = openSession,
                     onOpenSubagent = { target -> navigation.subagent = target },
                     onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
+                    onOpenAgentSettings = if (api != null && open.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(open.id)) ({
+                        launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(open, launchOnly))
+                    }) else null,
                     onOpenFile = { path, line ->
                         navigation.fileTarget = FileTarget(path, line)
                         navigation.panel = ProjectPanel.FILES
@@ -1316,6 +1328,9 @@ internal fun Workbench(
                                                             onOpenSession = openSession,
                                                             onOpenSubagent = { target -> navigation.subagent = target },
                                                             onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, assistantMain.title) },
+                                                            onOpenAgentSettings = if (api != null && assistantMain.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(assistantMain.id)) ({
+                                                                launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(assistantMain, launchOnly))
+                                                            }) else null,
                                                             focus = navigation.focus
                                                                 ?.takeIf { it.sessionId == assistantMain.id }
                                                                 ?.let { TimelineFocusTarget(it.sequence, it.token) },
@@ -1482,6 +1497,7 @@ internal sealed interface RiffetPage {
     data class Panel(val panel: ProjectPanel, val file: FileTarget? = null) : RiffetPage
     data class Subagent(val target: SubagentTarget) : RiffetPage
     data class Terminal(val target: TerminalTarget) : RiffetPage
+    data class AgentSettings(val session: Session, val launchOnly: Boolean) : RiffetPage
 }
 
 /** What the 团队 tab shows over the tabs. */

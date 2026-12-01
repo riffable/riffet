@@ -13,7 +13,7 @@ final class ConfigurationSelectionTests: XCTestCase {
             models: [ModelInfo(value: "model-one", name: "Model One", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil)], defaultModel: "model-one", needsLogin: nil, agentId: nil, continuations: [])
     }
     private func status(approval: String? = nil, permission: String? = nil) -> NativeStatus {
-        NativeStatus(phase: .idle, profilePending: nil, model: nil, permission: permission, approval: approval, transcript: nil, notice: nil, noticeLevel: nil, interaction: nil, outputRate: nil, activeTurnId: nil, activeTurn: nil, connection: nil, history: nil, activity: nil, runtimeControl: nil, queue: nil)
+        NativeStatus(phase: .idle, profilePending: nil, model: nil, permission: permission, approval: approval, transcript: nil, notice: nil, noticeLevel: nil, interaction: nil, outputRate: nil, activeTurnId: nil, activeTurn: nil, connection: nil, history: nil, activity: nil, runtimeControl: nil, queue: nil, requiredAction: nil)
     }
     func testCreationDefaultsMatchTheDisplayedModeAndValidSavedPermission() {
         func resolve(_ draft: NewSessionDraft = NewSessionDraft(profileId: nil, model: nil, mode: nil, approval: nil), approval: String? = nil) -> NewSessionChoice {

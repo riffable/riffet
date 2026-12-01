@@ -56,8 +56,11 @@ export function rememberDshTurnCommand(state: DshConversation, turn: number, com
 export function dshTurnFailureMessage(settings: DshRuntimeSettings, data: Record<string, unknown>, profile: NativeBackendProfileConfig): string | undefined {
   const reason = asRecord(data.reason);
   const nativeError = asRecord(reason?.error);
-  let message = nonEmpty(nativeError?.message) ?? nonEmpty(nativeError?.code);
-  if (!message) return undefined;
+  const message = nonEmpty(nativeError?.message) ?? nonEmpty(nativeError?.code);
+  return message === undefined ? undefined : safeDshFailureMessage(settings, profile, message);
+}
+
+export function safeDshFailureMessage(settings: DshRuntimeSettings, profile: NativeBackendProfileConfig, message: string): string {
   if (settings.apiKey) message = message.split(settings.apiKey).join('[REDACTED]');
   for (const [key, value] of Object.entries(profile.config)) {
     if (/(?:secret|token|password|credential|api[_-]?key)/i.test(key) && typeof value === 'string' && value) message = message.split(value).join('[REDACTED]');

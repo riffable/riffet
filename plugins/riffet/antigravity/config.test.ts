@@ -1,11 +1,12 @@
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agyProfileEnvironment, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile, prepareAgySession } from './config.js';
 import { agyLaunchModel, parseAgyModels } from './models.js';
 const roots: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
 async function fixture() {
@@ -184,5 +185,84 @@ describe('Antigravity launch configuration', () => {
     }
     const launches = await readdir(join(prepared.root, 'launches'));
     expect(launches.length).toBeLessThanOrEqual(8);
+  });
+  it('inherits completed setup for a fresh or untouched member cache under the same profile', async () => {
+    vi.stubEnv('AGY_ADC_AUTH', undefined);
+    const f = await fixture();
+    const executable = join(f.root, 'agy');
+    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    const cache = join('antigravity-cli', 'cache', 'onboarding.json');
+    const done = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
+    const untouched = { onboardingComplete: false, consumerOnboardingComplete: false, enterpriseOnboardingComplete: false };
+    const partial = { ...untouched, consumerOnboardingComplete: true };
+    const future = { ...untouched, termsVersion: 2 };
+    await f.put(cache, done);
+    for (const [sessionId, initial, eligible, expected] of [
+      ['fresh', undefined, true, done],
+      ['untouched', untouched, true, done],
+      ['completed', done, true, done],
+      ['partial', partial, true, partial],
+      ['future', future, true, future],
+      ['other-profile', untouched, false, untouched],
+    ] as const) {
+      const geminiDirOverride = join(f.input().stateDir, 'standing', sessionId);
+      const target = join(geminiDirOverride, cache);
+      await mkdir(dirname(target), { recursive: true });
+      if (initial) await writeFile(target, JSON.stringify(initial));
+      const canInheritMemberOnboarding = vi.fn(() => eligible);
+      await prepareAgySession({
+        ...f.input(), sessionId, geminiDirOverride, canInheritMemberOnboarding,
+        profile: parseAgyProfile({ executable, sourceDir: f.source }),
+      });
+      expect(JSON.parse(await readFile(target, 'utf8'))).toEqual(expected);
+      expect(canInheritMemberOnboarding).toHaveBeenCalledTimes(initial === undefined || initial === untouched ? 1 : 0);
+    }
+    expect(JSON.parse(await readFile(join(f.source, cache), 'utf8'))).toEqual(done);
+
+    // A native Google Cloud selection belongs to its own configuration root.
+    await f.put('antigravity-cli/settings.json', { gcp: { projectId: 'another-project' } });
+    const geminiDirOverride = join(f.input().stateDir, 'standing', 'keyring-member');
+    const canInheritMemberOnboarding = vi.fn(() => true);
+    await prepareAgySession({
+      ...f.input(), sessionId: 'keyring-member', geminiDirOverride, canInheritMemberOnboarding,
+      profile: parseAgyProfile({ executable, sourceDir: f.source }),
+    });
+    await expect(readFile(join(geminiDirOverride, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(canInheritMemberOnboarding).not.toHaveBeenCalled();
+  });
+
+  it('finishes onboarding inheritance once before preparing concurrent topics of the same member', async () => {
+    const f = await fixture();
+    const executable = join(f.root, 'agy');
+    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    const cache = join('antigravity-cli', 'cache', 'onboarding.json');
+    const done = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
+    const geminiDirOverride = join(f.input().stateDir, 'standing', 'member');
+    await mkdir(geminiDirOverride, { recursive: true });
+    await f.put(cache, done);
+    const canInheritMemberOnboarding = vi.fn(() => true);
+    const input = {
+      ...f.input(), geminiDirOverride, canInheritMemberOnboarding,
+      profile: parseAgyProfile({ executable, sourceDir: f.source, apiKey: 'test-key' }),
+    };
+    await Promise.all([
+      prepareAgySession({ ...input, sessionId: 'topic-1' }),
+      prepareAgySession({ ...input, sessionId: 'topic-2' }),
+    ]);
+    expect(JSON.parse(await readFile(join(geminiDirOverride, cache), 'utf8'))).toEqual(done);
+    expect(canInheritMemberOnboarding).toHaveBeenCalledTimes(1);
+    await writeFile(executable, '#!/bin/sh\nprintf "1.5.17\\n"\n', { mode: 0o700 });
+    const olderRoot = join(f.input().stateDir, 'standing', 'older-member');
+    await mkdir(olderRoot);
+    await prepareAgySession({ ...input, sessionId: 'older-topic', geminiDirOverride: olderRoot });
+    await expect(readFile(join(olderRoot, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    const externalRoot = join(f.root, 'other-native-root');
+    const linkedRoot = join(f.input().stateDir, 'standing', 'linked');
+    await mkdir(externalRoot);
+    await symlink(externalRoot, linkedRoot);
+    await prepareAgySession({ ...input, sessionId: 'linked-topic', geminiDirOverride: linkedRoot });
+    await expect(readFile(join(externalRoot, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(canInheritMemberOnboarding).toHaveBeenCalledTimes(1);
   });
 });

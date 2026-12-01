@@ -79,4 +79,5 @@ data class SessionControlSnapshot(
     val approval: String? = null,
     val profilePending: Boolean? = null,
     val transcript: String? = null,
+    val requiredAction: NativeRequiredAction? = null,
 )

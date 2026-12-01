@@ -79,6 +79,7 @@ fun conversationStatus(
         (!live && session.state == SessionState.STARTING) || (!live && preparing)
     val recognizedInteraction = interaction?.actions?.isNotEmpty() == true
     val unknownAttention = phase == NativeStatusPhase.ATTENTION && !recognizedInteraction
+    val hasRequiredAction = status?.requiredAction?.let { L10n.requiredActionTitle(it.reason, it.target, "") != null } == true
     // The provider's own connection state first, as on the web; then this client's stream. A stream
     // that has failed outranks the provider's last "reconnecting": that report can no longer change.
     val provider = status?.connection?.state
@@ -90,6 +91,7 @@ fun conversationStatus(
     }
     val badge = when {
         archived -> null
+        hasRequiredAction && !recognizedInteraction -> null
         connectionNotice != null -> when (connectionNotice) {
             ConnectionNotice.CONFLICT -> SessionBadge(L10n.uiText("badge.connectionConflict"), warning = true, loading = false)
             ConnectionNotice.FAILED -> SessionBadge(L10n.uiText("badge.connectionFailed"), warning = true, loading = false)

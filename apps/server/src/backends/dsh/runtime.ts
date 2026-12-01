@@ -29,7 +29,7 @@ import { BRIDGE_PROTOCOL, peerHandlers, listenForBridge, waitForBridge, provisio
 import { dshTurns, statusFor, interactionRequestId } from './transcript.js';
 import {
   configuredDshModelFallback, dshStatusFromResponse, dshTurnFailureMessage, IDLE_PUMP_INTERVAL_MS, IDLE_STOP_MS, notifyListeners,
-  PUMP_INTERVAL_MS, STARTUP_TIMEOUT_MS, type DshObserver,
+  PUMP_INTERVAL_MS, safeDshFailureMessage, STARTUP_TIMEOUT_MS, type DshObserver,
 } from './runtime-shared.js';
 import {
   cacheDshEvents, handleDshAgentStatus, handleDshAssistantStream, handleDshSessionEvent, pollDshConversation,
@@ -199,7 +199,10 @@ export class DshProfileRuntime {
     if (currentSession !== session) this.host.emit(session.id, { type: 'session', session: currentSession });
     const state = this.conversation(currentSession, project, profile);
     state.session = currentSession;
-    await this.ensureStarted(true);
+    if (!this.peer) {
+      state.status = { phase: dshTurns.report(state, 'starting') };
+      this.emitStatus(state);
+    }
     const current = toDshSelection(currentSession.model, DEFAULT_PROVIDER, this.settings.defaultModel);
     const permission = dshPermission(currentSession.approval);
     const response = await this.request<{ status?: 'busy' | 'idle'; model?: string; approval?: string; permission?: string }>('session/open', {
@@ -209,7 +212,10 @@ export class DshProfileRuntime {
       selection: current,
       permission,
       approval: DSH_PERMISSIONS[permission],
-    }, 30_000);
+    }, 30_000).catch(error => {
+      if (!state.active) this.markOffline(state, error);
+      throw error;
+    });
     state.active = true;
     state.status = this.statusFromResponse(state, response);
     state.historyTotal = 0;
@@ -680,7 +686,9 @@ export class DshProfileRuntime {
   }
 
   private emitStatus(state: DshConversation): void {
-    state.status = statusFor(state, state.interaction ? 'attention' : state.status.phase);
+    const { connection, requiredAction, notice, noticeLevel } = state.status;
+    const status = statusFor(state, state.interaction ? 'attention' : state.status.phase);
+    state.status = status.phase === 'offline' ? { ...status, connection, requiredAction, notice, noticeLevel } : status;
     notifyListeners(state, { type: 'status', status: state.status });
     if (state.pump && (state.pumpDelay ?? 0) > this.pumpDelay(state)) this.schedulePump(state);
     this.scheduleIdleStop();
@@ -817,7 +825,6 @@ export class DshProfileRuntime {
         item.running = false;
         notifyListeners(state, { type: 'subagent', toolCallId: item.toolCallId, agentId: item.childId, running: false });
       }
-      this.markOffline(state, error);
       for (const pending of state.interactionRequests.values()) {
         clearTimeout(pending.timer);
         pending.reject(error);
@@ -825,12 +832,19 @@ export class DshProfileRuntime {
       state.interactionRequests.clear();
       state.interactionQueue.length = 0;
       state.interaction = undefined;
+      this.markOffline(state, error);
     }
     void cleanup.catch(() => undefined).then(() => this.endCrashedTurns(open, at, error.message));
   }
 
   private markOffline(state: DshConversation, error: unknown): void {
-    state.status = { phase: dshTurns.report(state, 'offline'), noticeLevel: 'error', notice: error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240) };
+    const notice = safeDshFailureMessage(this.settings, state.profile, error instanceof Error ? error.message : String(error)).slice(0, 240);
+    state.status = {
+      phase: dshTurns.report(state, 'offline'), noticeLevel: 'error', notice,
+      connection: { state: 'failed', message: notice },
+      ...(error instanceof AppError && error.code === 'DSH_RUNTIME_UNAVAILABLE'
+        ? { requiredAction: { reason: 'configuration', target: 'settings' } } : {}),
+    };
     this.emitStatus(state);
   }
 

@@ -1749,7 +1749,6 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           name: 'Compat new topic', scope: { kind: 'personal' }, sessionMode: 'continuous',
           target: { backendId: ctx.spec.id, profileId: ctx.profileId, model: ctx.model },
         });
-        if (!ctx.live) await ctx.spec.prepareMemberHome?.(ctx.sandbox, ctx.server.services.store.getProject(member.projectId).cwd);
         const created = await ctx.server.call<{ session: Session; run: Run }>('POST', '/api/sessions', {
           projectId: member.projectId, agentMemberId: member.id, backendId: ctx.spec.id,
           backendProfileId: ctx.profileId, model: ctx.model, kind: 'native', clientSessionId: randomUUID(),

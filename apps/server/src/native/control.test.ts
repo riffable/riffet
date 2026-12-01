@@ -85,6 +85,23 @@ describe('buildSessionControlSnapshot', () => {
     expect(snapshot.capabilities.canSendNow).toBe(false);
   });
 
+  it('keeps an unsent message editable and cancellable while the CLI is showing setup', () => {
+    const run = queued('first');
+    const requiredAction = { reason: 'setup', target: 'terminal' } as const;
+    const snapshot = snap({ status: { phase: 'attention', requiredAction },
+      queue: { next: run.id, held: { reason: 'attention' } }, runs: [run] });
+    expect(snapshot.requiredAction).toEqual(requiredAction);
+    expect(snapshot.activeTurn).toBeNull();
+    expect(snapshot.inbox[0]).toMatchObject({ placement: 'queued', actions: ['edit', 'cancel'] });
+    expect(snapshot.capabilities.canSendNow).toBe(false);
+
+    const duringTurn = snap({ status: { ...running, phase: 'attention', requiredAction },
+      queue: { next: run.id, held: { reason: 'attention' } }, runs: [run] });
+    expect(duringTurn.activeTurn?.canStop).toBe(true);
+    expect(duringTurn.capabilities.canSendNow).toBe(false);
+    expect(duringTurn.inbox[0]?.actions).toEqual(['edit', 'cancel']);
+  });
+
   it('keeps uncertain and restorable failed deliveries inline (placement sending), never in the queue dock', () => {
     const uncertain: Run = {
       ...queued('run-u'),

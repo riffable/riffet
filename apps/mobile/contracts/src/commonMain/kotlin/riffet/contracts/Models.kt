@@ -716,7 +716,11 @@ data class NativeStatus(
     val runtimeControl: NativeRuntimeControl? = null,
     /** Where the queued messages stand; sync stream only. Absent on older servers. */
     val queue: NativeQueue? = null,
+    val requiredAction: NativeRequiredAction? = null,
 )
+
+@Serializable
+data class NativeRequiredAction(val reason: String, val target: String)
 
 /**
  * The server's answer to "what starts next, and why not yet": [next] is the queued run that starts

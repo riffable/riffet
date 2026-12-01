@@ -98,6 +98,18 @@ describe('assistant background runs', () => {
     expect(session.projectId).toBe(assistantProject(first.store, stateDir).id);
     expect(session.approval).toBe('dontAsk');
 
+    // A launch prompt can arrive before the first dispatch. It must keep the task reachable
+    // while its owner is away, with one link to the waiting conversation across sweeps.
+    first.store.updateSession(sessionId, { state: 'waiting' });
+    await runs.sweep();
+    await runs.sweep();
+    expect(runs.get(run.id)).toMatchObject({ state: 'running', setupWaitAt: expect.any(Number) });
+    expect(first.store.getSession(sessionId).archivedAt).toBeUndefined();
+    expect(first.notices.list(sessionId)).toHaveLength(1);
+    first.store.updateSession(sessionId, { state: 'idle' });
+    await runs.sweep();
+    expect(runs.get(run.id)?.setupWaitAt).toBeUndefined();
+
     // A main conversation for the note to reach, opened as a client opens it.
     const status = await first.app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
     const headers = { host: '127.0.0.1:4317', cookie: String(status.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': (status.json() as { csrfToken: string }).csrfToken };

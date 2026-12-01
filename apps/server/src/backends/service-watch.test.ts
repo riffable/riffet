@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
+import { NATIVE_STARTUP_SLOW_NOTICE, SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { NativeBackendService, deriveSessionState } from './service.js';
 import type { NativeBackendDriver, NativeBackendTraits, NativeControlMessage } from './types.js';
 import { CodexBackendAdapter } from './codex/index.js';
@@ -81,6 +82,20 @@ function listen(service: NativeBackendService) {
 }
 
 describe('NativeBackendService provider watch lifecycle', () => {
+  it('reports a slow startup without creating a user action and clears it on readiness', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const reader = listen(h.service);
+    h.status.phase = 'starting';
+    h.emit({ type: 'status', status: h.status });
+    await vi.advanceTimersByTimeAsync(SERVER_BUDGET.agentStartupNoticeMs);
+    expect(reader.messages.at(-1)).toMatchObject({ type: 'status', status: { phase: 'starting', notice: NATIVE_STARTUP_SLOW_NOTICE } });
+    expect(h.service.status('session').requiredAction).toBeUndefined();
+    h.status.phase = 'idle';
+    h.emit({ type: 'status', status: h.status });
+    expect(h.service.status('session').notice).toBeUndefined();
+    reader.unsubscribe();
+  });
   it('reports provider status failures as connection diagnostics and withdraws them on recovery', () => {
     const h = harness();
     const control = h.service.watchControl('session', () => undefined);

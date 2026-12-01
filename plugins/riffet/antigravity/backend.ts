@@ -27,7 +27,7 @@ import { attach } from './lifecycle.js';
 import { open, RIFFET_MCP_TIMEOUT_SECONDS } from './launch.js';
 import { capabilities, extensionLayout } from './metadata.js';
 import { listModels } from './models.js';
-import { AGY_STEER_MIN_VERSION, agyConversationId, agyRecord, composerInput, type AgyRecord } from './protocol.js';
+import { AGY_PROTOCOL_VERSION, AGY_STEER_MIN_VERSION, AGY_TESTED_VERSION, agyConversationId, agyRecord, composerInput, type AgyRecord } from './protocol.js';
 import { interaction, respond } from './respond.js';
 import { detach, idle, loadContext, nativeStatus, sessionRoot, waiting, type Hub } from './runtime.js';
 import { send } from './send.js';
@@ -57,7 +57,7 @@ export class AntigravityBackend implements AgentBackend {
   readonly id = 'antigravity' as const;
   readonly label = 'Antigravity';
   readonly protocolVersion = AGENT_PROTOCOL_VERSION;
-  readonly cliVersions = { minimum: '1.5.6', testedThrough: '1.5.18' };
+  readonly cliVersions = { minimum: AGY_PROTOCOL_VERSION, testedThrough: AGY_TESTED_VERSION };
   readonly readOnlyHistory = true;
   readonly traits = {
     survivesRestart: true,

@@ -42,8 +42,16 @@ msgid "{height} 像素"
 msgstr "{height} pixels"
 
 #: src/app/terminal/NativeSession.tsx
+msgid "Agent 启动时间较长。"
+msgstr "Agent startup is taking longer than usual."
+
+#: src/app/terminal/NativeSession.tsx
 msgid "Agent 正在运行，等它停下后再回退代码"
 msgstr "The agent is running; wait for it to stop before rewinding the code"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "Agent 设置"
+msgstr "Agent settings"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "上"
@@ -227,6 +235,10 @@ msgid "存为自动化…"
 msgstr "Save as automation…"
 
 #: src/app/terminal/NativeSession.tsx
+msgid "完成后会自动发送排队的消息。"
+msgstr "Queued messages will send automatically when you finish."
+
+#: src/app/terminal/NativeSession.tsx
 msgid "导出为 PDF…"
 msgstr "Export as PDF…"
 
@@ -304,6 +316,10 @@ msgstr "Open terminal"
 #: src/app/terminal/TerminalView.tsx
 msgid "接管"
 msgstr "Take over"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "提供商设置"
+msgstr "Provider settings"
 
 #: src/app/terminal/TerminalDock.tsx
 msgid "收起"
@@ -514,6 +530,14 @@ msgid "补充当前任务…"
 msgstr "Add to current task…"
 
 #: src/app/terminal/NativeSession.tsx
+msgid "请在会话所属服务器的 Web 设置中继续。"
+msgstr "Continue in the Web settings for this conversation’s server."
+
+#: src/app/terminal/NativeSession.tsx
+msgid "请在运行 Agent 的电脑上继续。"
+msgstr "Continue on the computer running the agent."
+
+#: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
 msgstr "Open the terminal to continue."
 
@@ -617,6 +641,22 @@ msgstr "Attachment"
 #: src/app/terminal/TerminalView.tsx
 msgid "附件正在上传"
 msgstr "Uploading attachments"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要完成 {backendLabel} 首次设置"
+msgstr "Complete {backendLabel} setup"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要检查 {backendLabel} 的配置"
+msgstr "Check the {backendLabel} configuration"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要登录 {backendLabel}"
+msgstr "Sign in to {backendLabel}"
+
+#: src/app/terminal/NativeSession.tsx
+msgid "需要确认工作区信任"
+msgstr "Confirm workspace trust"
 
 #: src/app/terminal/TerminalDock.tsx
 msgid "默认 Shell"

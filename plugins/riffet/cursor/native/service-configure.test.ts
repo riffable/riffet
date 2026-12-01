@@ -703,6 +703,34 @@ describe('NativeService offline and terminal exit races', () => {
   const runUpdateStatus = (service: NativeService, watch: Watch, session: AgentSessionView) =>
     (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
 
+  it('waits for the Cursor prompt across login pages without starting a send', async () => {
+    const watch = new Watch('session-1');
+    const session = fakeSession({ state: 'starting' });
+    const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1', 1)] });
+    const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent' });
+    services.push(service);
+    try {
+      host.terminals.screen = async () => 'Cursor Agent\nPress any key to log in...';
+      await runUpdateStatus(service, watch, session);
+      expect(watch.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'login', target: 'terminal' } });
+      const fence = vi.fn();
+      await expect(service.deliver(session, 'First message', fence)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+      // The screen can change between its ordinary read and the locked capture.
+      host.terminals.screen = async () => idleScreen;
+      host.control = { screen: async () => 'Cursor Agent\nPress any key to log in...', keys: vi.fn(), paste: vi.fn() };
+      await expect(service.deliver(session, 'First message', fence)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+      expect(fence).not.toHaveBeenCalled();
+      expect(host.control.paste).not.toHaveBeenCalled();
+      host.terminals.screen = async () => 'Waiting for browser sign-in…';
+      await runUpdateStatus(service, watch, session);
+      expect(watch.status.requiredAction).toEqual({ reason: 'login', target: 'terminal' });
+      host.terminals.screen = async () => idleScreen;
+      await runUpdateStatus(service, watch, session);
+      expect(watch.status.phase).toBe('idle');
+      expect(watch.status.requiredAction).toBeUndefined();
+    } finally { watch.close(); }
+  });
+
   it('does not write waiting or attention when the terminal exits or changes epoch during an in-flight screen read', async () => {
     vi.useFakeTimers();
     const watch = new Watch('session-1');

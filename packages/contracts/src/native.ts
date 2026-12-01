@@ -2,6 +2,9 @@ import type { NativeTurnTarget, OutputRate, RunMetrics, StepMetrics, WorkbenchEv
 import type { Session } from './session.js';
 import type { TextRef } from './settings.js';
 
+/** Fallback notice for a slow startup when a provider has no more specific diagnostic. */
+export const NATIVE_STARTUP_SLOW_NOTICE = 'Agent startup is taking longer than usual.';
+
 /** A provider-reported context meter. `size` is a window unless `limitKind` identifies a budget. */
 export interface NativeContext {
   used: number;
@@ -101,6 +104,13 @@ export interface NativeStatus {
   /** Activities in progress, independent of the main turn: whether it is compacting, and how many background tasks run. */
   activity?: { compacting: boolean; background: number };
   phase: 'offline' | 'starting' | 'busy' | 'idle' | 'attention';
+  /** What the user can resolve. Report with attention while delivery waits, or with a failed
+   * connection to explain recovery. Clear it when the underlying condition ends. Older providers
+   * can still report attention without a reason. Only advertise a target the provider supports. */
+  requiredAction?: {
+    reason: 'setup' | 'login' | 'trust' | 'configuration' | 'terminal';
+    target: 'terminal' | 'settings' | 'provider' | 'interaction';
+  };
   /** The active turn's event runId: an app Run id, or a provider turn id for autonomous work. */
   activeTurnId?: string;
   /** Exact provider identity for steering; absent when an active turn cannot be verified. */

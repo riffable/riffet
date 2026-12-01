@@ -49,6 +49,7 @@ struct ConversationView: View {
     @State private var catalogLoading = false
     @State private var sendingScroll = 0
     @State private var terminal = false
+    @State private var requiredSettings: String?
     @State private var terminalResume = false
     /// A reopen is in flight; `restarting` when it is 「重启并应用」 rather than a plain resume.
     @State private var resuming = false
@@ -146,7 +147,13 @@ struct ConversationView: View {
         return keys.count == 1 && entry.marksFindWords ? found.value : ConversationFindHighlight(needle: "", nth: 0, request: found.value.request)
     }
     private var supportsTerminal: Bool { catalog?.capabilities.supportsTerminal?.boolValue ?? ((session?.backendId ?? .cursor) == .cursor) }
-    private var interactionVersion: String { workbench.interaction.map { $0.id + "|" + $0.revision } ?? "" }
+    private var liveInteraction: NativeInteraction? {
+        guard let interaction = workbench.interaction else { return nil }
+        if interaction.actions.isEmpty, let action = workbench.status?.requiredAction,
+           L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: "") != nil { return nil }
+        return interaction
+    }
+    private var interactionVersion: String { liveInteraction.map { $0.id + "|" + $0.revision } ?? "" }
     /// The catalog the page can draw now: the one cached from an earlier visit first, the fresh read after it.
     private var catalog: NativeBackendCatalogEntry? {
         SessionCatalogCache.entries[catalogCacheKey] ?? loadedCatalog.flatMap { $0.key == catalogCacheKey ? $0.entry : nil }
@@ -155,7 +162,7 @@ struct ConversationView: View {
     private var catalogKey: String { "\(sessionID)|\(session?.backendId?.name ?? "")|\(session?.backendProfileId ?? "")|\(workbench.list.backendRevision)" }
     private var connectionStatus: ConversationStatus? {
         session.map { conversationStatus(session: $0, status: workbench.status, connection: workbench.connection,
-            runs: workbench.runs, interaction: workbench.interaction, reopening: resuming, supportsTerminal: supportsTerminal,
+            runs: workbench.runs, interaction: liveInteraction, reopening: resuming, supportsTerminal: supportsTerminal,
             requiresLiveTerminal: catalog?.capabilities.requiresLiveTerminal?.boolValue == true) }
     }
     private var needsResume: Bool {
@@ -223,7 +230,26 @@ struct ConversationView: View {
                 result.append(.init(id: "past." + value.key, severity: 4, kind: .info, message: value.text, entry: entry))
             }
         }
-        if workbench.interaction == nil && workbench.status?.phase == .attention {
+        if let current = session, current.archivedAt == nil, liveInteraction == nil,
+           let required = workbench.status?.requiredAction,
+           let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? managementBackendName(current.backendId ?? .cursor, workbench)) {
+            let canOpenTerminal = required.target == "terminal" && supportsTerminal && current.terminalId != nil && workbench.status?.phase != .offline
+            let canOpenSettings = (required.target == "settings" || required.target == "provider")
+                && workbench.serverOf(current.id).isEmpty && managementBackends.contains(current.backendId ?? .cursor)
+            let queued = workbench.status?.phase == .attention
+                && (workbench.status?.queue?.next != nil || workbench.control?.inbox.contains { $0.placement == "queued" } == true)
+            let detail = L10n.shared.requiredActionDetail(target: required.target, canOpen: canOpenTerminal || canOpenSettings, hasQueuedMessages: queued)
+            result.append(.init(id: "requiredAction", severity: 85, kind: .warning, title: detail == nil ? nil : title,
+                                message: detail ?? title,
+                                actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : canOpenSettings ? L10n.shared.requiredSettingsLabel(agentSettings: required.target == "settings") : nil,
+                                action: canOpenTerminal ? { terminal = true } : canOpenSettings ? { requiredSettings = required.target } : nil))
+        } else if let current = session, current.archivedAt == nil, workbench.status?.phase == .starting,
+                  workbench.status?.noticeLevel == "info", let notice = workbench.status?.notice, !notice.isEmpty {
+            let canOpenTerminal = supportsTerminal && current.terminalId != nil
+            result.append(.init(id: "slowStartup", severity: 45, kind: .info, message: L10n.shared.startupNotice(text: notice),
+                                actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : String(localized: "重新同步", bundle: .riffet),
+                                action: canOpenTerminal ? { terminal = true } : { workbench.store.retry() }))
+        } else if liveInteraction == nil && workbench.status?.phase == .attention {
             result.append(.init(id: "attention", severity: 60, kind: .warning, title: String(localized: "Agent 正在等待操作", bundle: .riffet),
                                 message: supportsTerminal ? String(localized: "这个交互需要在原生终端里继续。", bundle: .riffet) : String(localized: "正在同步可处理的交互。若持续等待，可重试同步或到电脑查看。", bundle: .riffet),
                                 actionTitle: supportsTerminal ? String(localized: "打开终端", bundle: .riffet) : String(localized: "重新同步", bundle: .riffet),
@@ -271,7 +297,7 @@ struct ConversationView: View {
     /// The waiting question, to be docked: the live one, or the one whose answer is still being confirmed.
     private var dockedInteraction: NativeInteraction? {
         let records = ledger.records(for: ledgerKey)
-        if let live = workbench.interaction {
+        if let live = liveInteraction {
             guard let record = records.first(where: { $0.id == live.id }) else { return live }
             return record.waiting ? record.interaction : nil
         }
@@ -372,7 +398,7 @@ struct ConversationView: View {
         .onChange(of: interactionVersion) { _, _ in
             observeInteraction()
             // The question is docked against the input; the transcript just stays at its end.
-            if workbench.interaction != nil && focusApproval && !didFocusApproval && !userScrolled {
+            if liveInteraction != nil && focusApproval && !didFocusApproval && !userScrolled {
                 followsTail = true; scrollRequest = .init(target: nil, anchor: .bottom); didFocusApproval = true
             }
         }
@@ -399,6 +425,9 @@ struct ConversationView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { composer(session, draft: draft) }
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $terminal) { TerminalPage(workbench: workbench, projectID: session.projectId, sessionID: session.id, terminalID: session.terminalId).id(session.id) }
+        .navigationDestination(item: $requiredSettings) { target in
+            NativeProvidersView(workbench: workbench, agentSettings: target == "settings", initialBackend: session.backendId)
+        }
         .sheet(isPresented: $information, onDismiss: { afterDetails?(); afterDetails = nil }) {
             ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus, supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
                                 find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { terminal = true }, rename: { renameTitle = session.title; renaming = true },
@@ -691,7 +720,7 @@ struct ConversationView: View {
     /// `nearTop` is false for a long transcript read at its bottom; a short one keeps paging until it fills the screen.
     private var wantsOlder: Bool { ready && nearTop && nearTopFirstKey == rows.first?.key && workbench.history?.hasMore == true && !workbench.loadingHistory && workbench.historyError == nil }
     @ViewBuilder private func interactionRecord(_ record: ConversationInteractionLedger.Record, session: Session) -> some View {
-        if record.waiting, workbench.interaction?.id == record.id || InteractionDrafts.shared.hasPendingSubmission(for: "\(workbench.baseURL.absoluteString):\(sessionID):\(record.id)") {
+        if record.waiting, liveInteraction?.id == record.id || InteractionDrafts.shared.hasPendingSubmission(for: "\(workbench.baseURL.absoluteString):\(sessionID):\(record.id)") {
             InteractionCardView(workbench: workbench, interaction: record.interaction, sessionID: sessionID,
                                 openTerminal: supportsTerminal ? { terminal = true } : nil,
                                 onSubmitted: { ledger.submitted($0, interaction: record.interaction, for: ledgerKey) })
@@ -704,7 +733,7 @@ struct ConversationView: View {
     }
     private func observeInteraction() {
         guard ready else { return }
-        ledger.observe(workbench.interaction, for: ledgerKey, after: rows.last?.key, authoritative: workbench.connection is RiffetConnectionStateLive)
+        ledger.observe(liveInteraction, for: ledgerKey, after: rows.last?.key, authoritative: workbench.connection is RiffetConnectionStateLive)
     }
     private func composer(_ session: Session, draft: MessageDraft) -> some View {
         VStack(spacing: 0) {

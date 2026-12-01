@@ -262,6 +262,8 @@ Claude 后端连续两次在启动后 30 秒内退出时，放弃 `--resume`，�
 
 ### 7.1 运行与结果
 
+后台任务的首条消息因已识别的 Agent 启动设置或登录而待发时，任务保留在原会话，收件箱给出该会话的入口。运行时长扣除等待设置的时间。原生权限策略仍适用于开始执行后的工具调用。
+
 - 一次后台运行是 `assistant_runs` 表里的一行（`assistant/runs.ts`）加一条会话。会话的 `origin` 是 `{ kind: 'assistant', job, assistantRunId }`，用助理的 Agent、Provider 和模型启动（服务端按 §4 的规则自己选，与客户端同一个 `assistantChoice`，在 `packages/contracts/src/assistant-choice.ts`），同样带 §4 的启动参数。第一条消息是这次运行的简报（`prompts/assistant-run.<job>.md` 加上服务端填的数据）。
 - 每行有去重键：同一个任务的跟进、同一条委托的同一次变化、同一晚的整理，只开一次。同时在跑的后台运行有上限（`ASSISTANT_BUDGET`），超出的排队；任意 24 小时内开始的次数也有上限（§7.6），超出的排到窗口让出名额。
 - 排队的运行轮到时再确认一次还要不要开：开关已关、跟进的会话已经又动了或换了一次停下、委托已结束的，不开，按 `silent` 结束。

@@ -9,6 +9,7 @@ import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { localRedactions } from '../../../../../scripts/terminal-fixture-guards.js';
 import { screenMarkdown } from './live/markdown.js';
 import { readScreenTurn } from './live/screen.js';
+import { inspectClaudeScreen } from './launch.js';
 import { claudeScreenInteraction, claudeTerminalBlocker, parseClaudeScreenQuestion } from './screen-dialog.js';
 
 /**
@@ -37,6 +38,17 @@ const atComposer = (screen: string) => {
 };
 
 const expectations: Record<string, (screen: string, version: string) => void> = {
+  'initial-theme': screen => {
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toEqual({
+      kind: 'terminal', requiredAction: { reason: 'setup', target: 'terminal' },
+    });
+    expect(inspectClaudeScreen(`${screen.trimEnd()}\n❯`, terminal, () => false)).toEqual({ kind: 'composer' });
+  },
+  'initial-login': screen => {
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toEqual({
+      kind: 'terminal', requiredAction: { reason: 'login', target: 'terminal' },
+    });
+  },
   'composer-idle': screen => {
     atComposer(screen);
     expect(claudeScreenBusy(screen)).toBe(false);

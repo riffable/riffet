@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseSelection } from '@contracts';
 import type { AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
-import { AppError, resolveCliExecutable } from '@riffet/plugin-api/kit';
+import { AppError, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
 import { agyRecord } from './protocol.js';
 
 export interface AgyProfile {
@@ -215,6 +215,52 @@ async function write(path: string, value: unknown): Promise<void> {
     await rm(temporary, { force: true });
   }
 }
+
+const ONBOARDING_FIELDS = ['onboardingComplete', 'consumerOnboardingComplete', 'enterpriseOnboardingComplete'] as const;
+// The CLI compatibility range also covers versions whose onboarding was not recorded.
+const ONBOARDING_CACHE_VERSION = '1.5.18';
+
+function knownOnboarding(value: Record<string, unknown> | undefined): value is Record<(typeof ONBOARDING_FIELDS)[number], boolean> {
+  return Boolean(value && Object.keys(value).length === ONBOARDING_FIELDS.length
+    && ONBOARDING_FIELDS.every(key => typeof value[key] === 'boolean'));
+}
+
+async function usesLocalKeyring(geminiDir: string): Promise<boolean> {
+  const settings = await json(join(geminiDir, 'antigravity-cli', 'settings.json'));
+  const config = await json(join(geminiDir, 'config', 'config.json'));
+  return settings?.modelProvider !== 'gemini' && settings?.gcp === undefined
+    && (!agyRecord(config?.userSettings) || config.userSettings.enableAdc !== true);
+}
+
+/** The cache records completion. agy saves the data-sharing choice with the signed-in account. */
+async function inheritOnboarding(profile: AgyProfile, geminiDir: string, cwd: string, canInherit: () => boolean): Promise<void> {
+  const sourceDir = await realpath(profile.sourceDir);
+  if (geminiDir === sourceDir) return;
+  const file = join('antigravity-cli', 'cache', 'onboarding.json');
+  for (const dir of [join(geminiDir, 'antigravity-cli'), join(geminiDir, 'antigravity-cli', 'cache')]) {
+    const state = await stat(dir);
+    if (state && !state.isDirectory()) return;
+  }
+  const target = join(geminiDir, file);
+  const initial = await json(target);
+  if (initial && (!knownOnboarding(initial) || ONBOARDING_FIELDS.some(key => initial[key]))) return;
+  const source = join(sourceDir, file);
+  if (dirname(source) !== await realpath(dirname(source))) return;
+  const owner = await json(source);
+  if (!knownOnboarding(owner) || !owner.onboardingComplete
+    || owner.consumerOnboardingComplete === owner.enterpriseOnboardingComplete) return;
+  // Google sign-in is shared only through the native keyring. A profile key is passed explicitly and has no account session.
+  if (!profile.hasApiKey && (
+    process.env.AGY_ADC_AUTH === 'true' || !await usesLocalKeyring(profile.sourceDir) || !await usesLocalKeyring(geminiDir)
+  )) return;
+  const result = await runProcess(profile.executable, ['--version'], { cwd, timeoutMs: 5000, maxOutputBytes: 4096 });
+  if (result.code !== 0 || parseVersion(result.stdout)?.text !== ONBOARDING_CACHE_VERSION) return;
+  // Another launch or agy itself can have finished setup while the version check was running.
+  const current = await json(target);
+  if (current && (!knownOnboarding(current) || ONBOARDING_FIELDS.some(key => current[key]))) return;
+  if (!canInherit()) return;
+  await write(target, owner);
+}
 /** The reader's own custom models stay; the launch's model is added under its id unless they already define it. */
 function withCustomModel(value: unknown, id: string): Record<string, unknown> {
   const config = agyRecord(value) ? value : {};
@@ -265,6 +311,8 @@ export interface PrepareAgySessionInput {
   profile: AgyProfile;
   /** Isolated `--gemini_dir` override (used for standing team members). */
   geminiDirOverride?: string;
+  /** Check that the member's existing launches use the same profile and none can be editing the cache. */
+  canInheritMemberOnboarding?: () => boolean;
   model?: string;
   /** A gateway model id agy does not know by itself, registered for this launch only. */
   customModel?: string;
@@ -289,7 +337,7 @@ export function agySessionPaths(stateDir: string, sessionId: string, launchId = 
  * Where a session's native conversation lives, read from its `initialized.json`: the provider's data root for
  * layout 2, the private `native/` copy for layout 1. A session that never launched has neither.
  */
-export function agySessionGeminiDir(stateDir: string, sessionId: string): string | undefined {
+export function agySessionLayout(stateDir: string, sessionId: string): { geminiDir: string; sourceDir?: string } | undefined {
   if (!SESSION_ID.test(sessionId)) throw new Error('Invalid Antigravity session identity');
   const root = join(absolute(stateDir, 'stateDir'), 'sessions', sessionId);
   let marker: unknown;
@@ -299,8 +347,13 @@ export function agySessionGeminiDir(stateDir: string, sessionId: string): string
     return undefined;
   }
   if (!agyRecord(marker)) return undefined;
-  if (marker.version === 1) return join(root, 'native');
-  return marker.version === 2 && typeof marker.geminiDir === 'string' && isAbsolute(marker.geminiDir) ? marker.geminiDir : undefined;
+  const geminiDir = marker.version === 1 ? join(root, 'native')
+    : marker.version === 2 && typeof marker.geminiDir === 'string' && isAbsolute(marker.geminiDir) ? marker.geminiDir : undefined;
+  if (geminiDir) return { geminiDir, ...(typeof marker.sourceDir === 'string' ? { sourceDir: marker.sourceDir } : {}) };
+}
+
+export function agySessionGeminiDir(stateDir: string, sessionId: string): string | undefined {
+  return agySessionLayout(stateDir, sessionId)?.geminiDir;
 }
 /** The user's own agy settings, which may be a managed dotfile link; unreadable ones are agy's to report, not ours. */
 async function userSettings(path: string): Promise<Record<string, unknown> | undefined> {
@@ -338,8 +391,9 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   agySelection(input.model);
   // Resolve the trusted host-provided state root; session-owned descendants must never be links.
   await privateDirectory(state);
+  const stateRoot = await realpath(state);
   const launchId = randomUUID();
-  const base = agySessionPaths(await realpath(state), input.sessionId, launchId);
+  const base = agySessionPaths(stateRoot, input.sessionId, launchId);
   const { root } = base;
   if (contained(project, root)) throw new Error('Antigravity private state must be outside the project workspace');
   await privateDirectory(dirname(root));
@@ -364,6 +418,11 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
     if (await stat(join(root, 'native'))) throw new Error('Antigravity private state initialization is incomplete');
     // History goes where the CLI keeps it (or the standing member's isolated root when overridden).
     await write(marker, { version: 2, projectCwd: project, sourceDir, geminiDir: targetGeminiDir });
+  }
+  if (!legacy && input.geminiDirOverride && input.canInheritMemberOnboarding
+    && dirname(geminiDir) === join(stateRoot, 'standing')) {
+    // Unavailable or unknown cache data is left to the native setup flow.
+    await inheritOnboarding(input.profile, geminiDir, project, input.canInheritMemberOnboarding).catch(() => undefined);
   }
   await privateDirectory(bridgeDir);
   const launchesDir = join(root, 'launches');
@@ -424,9 +483,13 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   return { root, geminiDir, bridgeDir, settingsPath, logPath, ...(trustAdded ? { trustAdded } : {}) };
 }
 export async function prepareAgySession(input: PrepareAgySessionInput): Promise<PreparedAgySession> {
-  const key = join(resolve(input.stateDir), 'sessions', input.sessionId);
+  // Standing conversations share one native cache. Finish seeding it before another topic
+  // can start agy against that directory.
+  const key = input.geminiDirOverride
+    ? await realpath(input.geminiDirOverride).catch(() => resolve(input.geminiDirOverride!))
+    : join(resolve(input.stateDir), 'sessions', input.sessionId);
   const existing = preparing.get(key);
-  const result = existing ? existing.then(() => prepare(input)) : prepare(input);
+  const result = existing ? existing.catch(() => undefined).then(() => prepare(input)) : prepare(input);
   preparing.set(key, result);
   try {
     return await result;

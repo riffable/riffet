@@ -1954,6 +1954,33 @@ describe('Claude status while a turn runs', () => {
     expect(h.adapter.status(h.host, h.getSession()).connection).toBeUndefined();
   });
 
+  it('holds the send across Claude startup screens until the composer returns', async () => {
+    const h = await makeHarness();
+    await h.open();
+    const terminalId = h.getSession().terminalId!;
+    const theme = await readFile(new URL('./fixtures/screens/2.1.332/initial-theme.txt', import.meta.url), 'utf8');
+    const login = await readFile(new URL('./fixtures/screens/2.1.332/initial-login.txt', import.meta.url), 'utf8');
+    h.terminals.screens.set(terminalId, theme);
+    const status = () => h.adapter.status(h.host, h.getSession());
+    await waitFor(() => status().requiredAction?.reason === 'setup' ? true : undefined);
+    const commitDispatchFence = vi.fn();
+    await expect(h.adapter.send(h.host, {
+      session: h.getSession(), project: h.host.getProject(h.getSession().projectId), profile: h.profile,
+      commandId: 'command-first', runId: 'run-first',
+      input: { text: 'First message', attachmentIds: [], context: [] },
+      config: { mode: 'agent' },
+      commitDispatchFence,
+    })).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    expect(commitDispatchFence).not.toHaveBeenCalled();
+    expect(h.control.pastes).toEqual([]);
+    h.terminals.screens.set(terminalId, login);
+    await waitFor(() => status().requiredAction?.reason === 'login' ? true : undefined);
+    expect(status().phase).toBe('attention');
+    h.terminals.screens.set(terminalId, IDLE_SCREEN);
+    await waitFor(() => status().phase === 'idle' ? true : undefined);
+    expect(status().requiredAction).toBeUndefined();
+  });
+
   it('claims the pending send from a hook prompt wrapped in pasted_content', async () => {
     const h = await makeHarness();
     await h.open();

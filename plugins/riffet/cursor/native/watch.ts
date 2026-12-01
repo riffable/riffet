@@ -94,7 +94,7 @@ export class Watch {
   idleTurn: { nativeSessionId: string; terminalId: string; rootId: string; activeTurnId?: string; error?: string; since: number } | undefined;
   /** Terminal whose CLI has drawn its footer at least once; before that it is still booting. */
   booted: string | undefined;
-  booting: { terminalId: string; epoch: number; since: number } | undefined;
+  booting: { terminalId: string; epoch: number; since: number; login?: boolean } | undefined;
   /**
    * Since when the booted pane has shown neither its prompt bar nor a dialog we know, and whether
    * that pane was logged. A redraw passes through such frames, so only a lasting one is attention.

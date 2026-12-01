@@ -7,6 +7,7 @@ import {
   type ModelChatNode,
   type ModelChatPinnedDoc,
   type ModelChatTokenBreakdown,
+  type NativeStatus,
   type NativeWorkbenchEvent,
 } from '../../../../../packages/contracts/src/index.js';
 import type { ChatMessage, ChatPart } from '../../auxiliary/gateway.js';
@@ -36,6 +37,7 @@ export type ChatRecord =
       reasoning?: string;
       status: ChatTurnStatus;
       error?: string;
+      requiredAction?: NativeStatus['requiredAction'];
       model?: string;
       modelSelection?: string;
       dropped?: number;
@@ -314,6 +316,7 @@ export function buildChatTree(
         ...(record.reasoning !== undefined ? { reasoning: record.reasoning } : {}),
         status: record.status,
         ...(record.error !== undefined ? { error: record.error } : {}),
+        ...(record.requiredAction ? { requiredAction: record.requiredAction } : {}),
         ...(record.model !== undefined ? { model: record.model } : {}),
         ...(record.modelSelection !== undefined ? { modelSelection: record.modelSelection } : {}),
         ...(record.dropped !== undefined ? { dropped: record.dropped } : {}),
@@ -491,6 +494,7 @@ function nodeToTurnRecord(node: ChatTreeNode, wireRefById?: ReadonlyMap<string, 
     ...(node.reasoning !== undefined ? { reasoning: node.reasoning } : {}),
     status: node.status,
     ...(node.error !== undefined ? { error: node.error } : {}),
+    ...(node.requiredAction ? { requiredAction: node.requiredAction } : {}),
     ...(node.model !== undefined ? { model: node.model } : {}),
     ...(node.modelSelection !== undefined ? { modelSelection: node.modelSelection } : {}),
     ...(node.dropped !== undefined ? { dropped: node.dropped } : {}),

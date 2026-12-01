@@ -154,10 +154,13 @@ export class ClaudeScreenWatch {
   }
 
   /** Publish what owns the keyboard. A shared card gets its public id from TerminalDialogObserver. */
-  private publishScreen(blocked: boolean, interaction?: NativeInteraction): void {
+  private publishScreen(blocked: boolean, screen?: ClaudeScreenState): void {
     if (this.screenHeld()) return;
     this.deps.setScreenAttention(blocked);
-    this.deps.setStatus({ ...this.deps.status(), interaction });
+    const status = this.deps.status();
+    const requiredAction = screen?.kind === 'terminal' ? screen.requiredAction
+      : blocked && (!screen || screen.kind === 'unknown') ? status.requiredAction : undefined;
+    this.deps.setStatus({ ...status, requiredAction, interaction: screen?.kind === 'dialog' ? screen.interaction : undefined });
   }
 
   /** The locked capture can reveal an obstacle before the next poll. Hold dispatch until the composer returns. */
@@ -165,7 +168,7 @@ export class ClaudeScreenWatch {
     if (this.screenHeld()) return true;
     const current = this.inspect(screen, terminal);
     if (current.kind === 'composer' || (current.kind === 'unknown' && !screen.trim())) return false;
-    this.publishScreen(true, current.kind === 'dialog' ? current.interaction : undefined);
+    this.publishScreen(true, current);
     return true;
   }
 
@@ -179,7 +182,7 @@ export class ClaudeScreenWatch {
     const current = this.inspect(screen, terminal);
     const interaction = current.kind === 'dialog' ? current.interaction : undefined;
     // Polling releases the gate when the prompt returns. A single inter-page frame can also contain a composer.
-    if (current.kind !== 'composer') this.publishScreen(true, interaction);
+    if (current.kind !== 'composer') this.publishScreen(true, current);
     if (interaction) return { status: 'advanced', interaction };
     // The observer will publish its own card. A terminal-only page has no receipt we can verify.
     if (current.kind === 'composer' || current.kind === 'shared') return { status: 'completed' };
@@ -288,7 +291,7 @@ export class ClaudeScreenWatch {
         surface = this.inspect(screen, terminal);
       }
       if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
-        if (!this.deps.stops.interrupting) this.publishScreen(true, surface.kind === 'dialog' ? surface.interaction : undefined);
+        if (!this.deps.stops.interrupting) this.publishScreen(true, surface);
         return;
       }
       if (surface.kind === 'unknown' && this.deps.screenAttention()) {
@@ -302,14 +305,16 @@ export class ClaudeScreenWatch {
       // not expect) would sit on `starting` for good: `send()` refuses it, and the cold-terminal
       // refresh stops once the launch is done. A drawn input box ends the wait.
       if (this.deps.state().process === 'starting' && this.deps.binding.started && surface.kind === 'composer') {
-        this.deps.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined, interaction: undefined });
+        this.deps.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined, interaction: undefined, requiredAction: undefined });
         return;
       }
       const recheckDelivery = pending?.state === 'waiting' && !terminal.ownerId && releaseScreenReady(screen);
       if (recheckDelivery) this.releaseScreen = { ...pending, state: 'notified' };
       if (cleared || recheckDelivery) {
         const status = this.deps.status();
-        this.deps.setStatus(cleared && isClaudeScreenInteraction(status.interaction) ? { ...status, interaction: undefined } : status, recheckDelivery);
+        this.deps.setStatus(cleared
+          ? { ...status, requiredAction: undefined, ...(isClaudeScreenInteraction(status.interaction) ? { interaction: undefined } : {}) }
+          : status, recheckDelivery);
       }
     })();
     this.screenDialogTask = task;

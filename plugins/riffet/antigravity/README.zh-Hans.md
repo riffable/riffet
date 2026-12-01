@@ -4,6 +4,7 @@
 
 - 在服务器上安装 Antigravity CLI（`agy`）并登录。使用 Google 登录的提供商沿用 CLI 自己的登录与配置。
 - 也可以在「模型提供商」里添加 Antigravity 提供商，填写 Gemini 协议的服务地址和 API Key。Key 保存在服务器上，只通过环境变量交给 CLI。
+- 会话显示「需要完成 Antigravity 首次设置」时，从会话打开终端完成设置。对话就绪后，Riffet 会发送待发消息。
 
 ## 配置
 

@@ -184,18 +184,21 @@ export class ExecutionAdapter {
     if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting', 409);
     if (argvPrompt === undefined && this.store.getRun(runId).native?.delivery !== 'preparing') return { settled: false };
     session = this.store.getSession(run.sessionId);
-    if (!params.now && argvPrompt === undefined) {
+    const liveStatus = argvPrompt === undefined ? params.readStatus(session.id) : undefined;
+    if (liveStatus?.phase === 'attention' && liveStatus.requiredAction) {
+      throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the pending action first', 409);
+    }
+    if (!params.now && liveStatus) {
       // Reconnecting an offline backend can reveal a turn or prompt already running on the CLI;
       // re-apply the live status gates from `lane.ts` before writing so a fresh message never
       // steers an active turn.
-      const liveStatus = params.readStatus(session.id);
-      if (liveStatus?.phase === 'attention' || liveStatus?.interaction) {
+      if (liveStatus.phase === 'attention' || liveStatus.interaction) {
         throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the pending confirmation first', 409);
       }
-      if (liveStatus?.phase === 'busy') {
+      if (liveStatus.phase === 'busy') {
         throw new AppError('CLI_BUSY', 'A turn is already running', 409);
       }
-      if (liveStatus && (liveStatus.activeTurn || liveStatus.activity?.background || liveStatus.activity?.compacting)
+      if ((liveStatus.activeTurn || liveStatus.activity?.background || liveStatus.activity?.compacting)
         && this.store.listUnfinishedNativeRuns(session.id).some(item => item.native?.queueReleasedAt)) {
         throw new AppError('CLI_BUSY', 'Finish active or background work first', 409);
       }

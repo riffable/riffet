@@ -28,11 +28,11 @@ struct NativeProvidersView: View {
     @State private var editing: ProfileEditTarget?
     @State private var gateway = false
     @State private var capabilities: NativeBackendCapabilities?
-    init(workbench: Workbench, agentSettings: Bool = false) {
+    init(workbench: Workbench, agentSettings: Bool = false, initialBackend: NativeBackendId? = nil) {
         self.workbench = workbench
         self.agentSettings = agentSettings
         // Opens on the agent new tasks use: the one the reader most likely came to adjust.
-        let preferred = workbench.settings?.defaultBackendId
+        let preferred = initialBackend ?? workbench.settings?.defaultBackendId
         _backend = State(initialValue: preferred.flatMap { managementBackends.contains($0) ? $0 : nil } ?? .cursor)
     }
     private var currentCapabilities: NativeBackendCapabilities? { capabilities?.backendId == backend ? capabilities : nil }

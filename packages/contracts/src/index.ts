@@ -41,6 +41,7 @@ export * from './budgets.js';
 export type * from './servers.js';
 export type * from './security.js';
 export type * from './native.js';
+export { NATIVE_STARTUP_SLOW_NOTICE } from './native.js';
 export type * from './workspace.js';
 export { isOcrRasterMime } from './workspace.js';
 export type * from './git.js';

@@ -91,6 +91,9 @@ export async function required(hub: Hub, host: AgentHost, context: AgentContext)
   const runtime = await attach(hub, host, context);
   if (!runtime) throw host.error('AGY_NOT_RUNNING', 'Open the Antigravity terminal first', 409);
   await refresh(hub, runtime);
+  if (runtime.status.requiredAction?.reason === 'setup') {
+    throw host.error('CLI_INTERACTION_REQUIRED', 'Complete Antigravity first-time setup in the terminal', 409);
+  }
   const native = await nativeStatus(runtime);
   const id = host.view.session(context.session.id)?.nativeSessionId;
   // A relaunched agy reports its conversation only once it is up: until then it is not ready, not another conversation.

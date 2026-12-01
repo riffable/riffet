@@ -173,7 +173,13 @@ export const NativeQueueSchema = z.object({
   }).optional(),
 });
 
+const NativeRequiredActionSchema = z.object({
+  reason: z.enum(['setup', 'login', 'trust', 'configuration', 'terminal']).meta({ open: true }),
+  target: z.enum(['terminal', 'settings', 'provider', 'interaction']).meta({ open: true }),
+});
+
 export const NativeStatusSchema = z.object({
+  requiredAction: NativeRequiredActionSchema.optional(),
   profilePending: z.boolean().optional(),
   runtimeControl: NativeRuntimeControlSchema.optional(),
   activity: z.object({ compacting: z.boolean(), background: z.number() }).optional(),
@@ -351,6 +357,7 @@ export const InboxEntrySchema = z.object({
 });
 
 export const SessionControlSnapshotSchema = z.object({
+  requiredAction: NativeRequiredActionSchema.optional(),
   revision: z.number(),
   runtime: ControlRuntimeSchema,
   activeTurn: ActiveTurnStateSchema.nullable(),

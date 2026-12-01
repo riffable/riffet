@@ -177,6 +177,10 @@ msgstr ""
 msgid "「{title}」需要你在网页中选择"
 msgstr ""
 
+#: src/app/session/useSessionSync.ts
+msgid "「{title}」需要你处理"
+msgstr ""
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 附加的图片"
 msgstr ""
@@ -2676,6 +2680,10 @@ msgstr ""
 
 #: src/app/session/DictationBar.tsx
 msgid "语音输入已关闭"
+msgstr ""
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "请在会话所属服务器的 Web 设置中继续。"
 msgstr ""
 
 #: src/app/session/failurePresentation.ts

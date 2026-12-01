@@ -5557,6 +5557,11 @@
       "futureField": 4
     },
     "status": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal",
+        "futureField": 4
+      },
       "profilePending": true,
       "runtimeControl": {
         "owner": "text",
@@ -5971,6 +5976,11 @@
     },
     "catchingUp": true,
     "control": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal",
+        "futureField": 4
+      },
       "revision": 1,
       "runtime": "offline",
       "activeTurn": {
@@ -6395,6 +6405,11 @@
   "SyncFrame#$=branch5": {
     "type": "status",
     "status": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal",
+        "futureField": 4
+      },
       "profilePending": true,
       "runtimeControl": {
         "owner": "text",
@@ -7127,6 +7142,11 @@
   "SyncFrame#$=branch15": {
     "type": "control",
     "control": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal",
+        "futureField": 4
+      },
       "revision": 1,
       "runtime": "offline",
       "activeTurn": {
@@ -9782,6 +9802,10 @@
       "updatedAt": "text"
     },
     "status": {
+      "requiredAction": {
+        "reason": "future-value",
+        "target": "future-value"
+      },
       "profilePending": true,
       "runtimeControl": {
         "owner": "text",
@@ -10151,6 +10175,10 @@
     },
     "catchingUp": true,
     "control": {
+      "requiredAction": {
+        "reason": "future-value",
+        "target": "future-value"
+      },
       "revision": 1,
       "runtime": "future-value",
       "activeTurn": {

@@ -87,6 +87,8 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 
 ## Agent 协议
 
+驱动从协议事件或当前终端画面识别出启动向导、登录、工作区信任时，通过 `AgentStatus` 上报 `phase: 'attention'` 与 `requiredAction`。例如 `{ reason: 'setup', target: 'terminal' }` 会让工作台保留待发消息，提供本会话的终端入口。目标也可用 `interaction`（已有交互卡）、`settings`（Agent 设置）或 `provider`（模型提供商）。驱动报告目标前要核对其可用性，只有确认就绪才清除等待。已经失败的请求可随失败状态给出修复入口。未提供原因的旧版插件继续显示通用状态。
+
 `AgentBackend` 与 `AgentHost`（`packages/plugin-api/src/agent.ts`，经 `@riffet/plugin-api/experimental/agent` 导入，`AGENT_PROTOCOL_VERSION` 为 1，实验性，只做可加性变更）。Cursor 是第一个用它实现的官方插件（`plugins/riffet/cursor/`）；核心里没有 Cursor 的代码，只留兼容身份（`session-identity.ts`、`cursor-cli.json`、`AppSettings.cursorCli`、`/api/cursor/*`）。除上表的探测、会话、发送、历史外：
 
 - 同步读 `host.view`：本 Agent 的会话、项目、终端、首条消息与某一轮的 run。`updateSession`、`setNativeSessionId`、`recordActivity` 在调用返回时即对 `view` 可见，promise 只报告失败。

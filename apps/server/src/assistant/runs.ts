@@ -36,6 +36,9 @@ export interface AssistantRun {
   /** When its conversation was opened: what the daily limit counts. */
   startedAt?: string;
   endedAt?: string;
+  /** Time spent waiting for the owner to finish starting the Agent does not consume its run budget. */
+  setupWaitAt?: number;
+  setupWaitMs?: number;
 }
 
 export interface AssistantRunMemberTarget {
@@ -342,7 +345,7 @@ export class AssistantRuns {
   /** Follows the runs' conversations: one that stops ends its run. Returns the way to stop. */
   watch(): () => void {
     const off = this.deps.store.onSessionState((session, from) => {
-      if (!AssistantRuns.isRun(session) || ACTIVE.has(session.state)) return;
+      if (!AssistantRuns.isRun(session) || (ACTIVE.has(session.state) && from !== 'waiting')) return;
       if (!ACTIVE.has(from) && from !== 'waiting' && session.state !== 'waiting') return;
       // Never inside the write that made the change: ending a run archives its conversation.
       setImmediate(() => { void this.finish(session.id); });
@@ -356,11 +359,14 @@ export class AssistantRuns {
   }
 
   private async finish(sessionId: string): Promise<void> {
-    const run = this.bySession(sessionId);
+    let run = this.bySession(sessionId);
     if (!run || run.state !== 'running' || this.finishing.has(run.id)) return;
     let session: Session | undefined;
     try { session = this.deps.store.getSession(sessionId); } catch { session = undefined; }
-    if (session && !this.settled(session)) return;
+    if (session) {
+      run = this.trackSetupWait(run, session);
+      if (run.setupWaitAt !== undefined || !this.settled(session)) return;
+    }
     this.finishing.add(run.id);
     try {
       // A run that never reported has nothing to say; one that stopped on a question it may not ask, or on an
@@ -371,6 +377,25 @@ export class AssistantRuns {
     } finally { this.finishing.delete(run.id); }
     await this.prune();
     void this.pump();
+  }
+
+  /** Retain the same conversation and queued input across a setup prompt, including after a restart. */
+  private trackSetupWait(run: AssistantRun, session: Session): AssistantRun {
+    // The background task's first input is still on our side of the send fence. Its CLI
+    // therefore needs the owner before the job can run. Both facts survive a server restart.
+    const delivery = session.state === 'waiting'
+      ? this.deps.store.findRunByCommand(session.id, `assistant-run-${run.id}`)?.native?.delivery : undefined;
+    const waiting = delivery === 'queued' || delivery === 'preparing';
+    if (waiting === (run.setupWaitAt !== undefined)) return run;
+    const now = Date.now();
+    const updated = waiting ? { ...run, setupWaitAt: now } : {
+      ...run, setupWaitAt: undefined, setupWaitMs: (run.setupWaitMs ?? 0) + Math.max(0, now - run.setupWaitAt!),
+    };
+    this.deps.store.transaction(() => {
+      this.write(updated);
+      if (waiting) this.deps.notice(session.id, '后台任务正在等待你处理 Agent 的启动设置。');
+    });
+    return updated;
   }
 
   /**
@@ -389,7 +414,10 @@ export class AssistantRuns {
    * whose push did not go out is pushed, and a run going far too long is ended.
    */
   async sweep(): Promise<void> {
-    for (const run of this.inState('running')) {
+    for (const { id } of this.inState('running')) {
+      // Finishing an earlier conversation yields; the next job may have reported or ended since.
+      const run = this.get(id);
+      if (run?.state !== 'running') continue;
       if (!run.sessionId) { this.fail(run.id, 'Never started'); continue; }
       let session: Session | undefined;
       try { session = this.deps.store.getSession(run.sessionId); } catch { session = undefined; }
@@ -398,8 +426,10 @@ export class AssistantRuns {
         if (Date.now() - Date.parse(run.createdAt) > 60_000) { this.write({ ...run, state: 'queued' }); }
         continue;
       }
+      const current = this.trackSetupWait(run, session);
+      if (current.setupWaitAt !== undefined) continue;
       if (this.settled(session)) await this.finish(run.sessionId);
-      else if (Date.now() - Date.parse(session.createdAt) > RUN_LIMIT_MS) {
+      else if (Date.now() - Date.parse(session.createdAt) - (current.setupWaitMs ?? 0) > RUN_LIMIT_MS) {
         this.fail(run.id, 'Took too long');
         try { await this.deps.archive(run.sessionId); } catch { /* the next sweep */ }
       }

@@ -499,6 +499,33 @@ describe('NativeDispatcher durable delivery', () => {
     expect(backend.sendCount).toBe(0);
   });
 
+  it('resumes only uncancelled inputs after restarting during first-time setup', async () => {
+    const { store, project, workspace } = setup();
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'dsh', mode: 'agent' });
+    const first = store.acceptNativeRun(session.id, 'cancel-during-setup', input('cancel me'), config, 0);
+    const second = store.acceptNativeRun(session.id, 'keep-during-setup', input('send once'), config, 0);
+    const backend = new FakeProtocolBackend(store);
+    backend.currentStatus = { phase: 'attention', requiredAction: { reason: 'setup', target: 'terminal' } };
+    let send = dispatcher(store, backend, new FakeRuntime(), workspace);
+    try {
+      send.kick();
+      await pause();
+      expect(send.queue(session.id, backend.currentStatus).held?.reason).toBe('attention');
+      expect(store.getRun(first.id).native?.attempt).toBe(0);
+      send.cancel(session.id, first.id);
+      await send.close();
+      send = dispatcher(store, backend, new FakeRuntime(), workspace);
+      send.kick();
+      await pause();
+      expect(backend.sendCount).toBe(0);
+      backend.currentStatus = { phase: 'idle' };
+      send.kick();
+      await until(() => store.getRun(second.id).state === 'completed', 'resumed after setup');
+      expect(backend.sendCount).toBe(1);
+      expect(store.getRun(first.id).state).toBe('cancelled');
+    } finally { await send.close(); store.close(); }
+  });
+
   it.each(['idle', 'wrong-chat'] as const)('keeps an unconfirmed RPC write fenced when %s cannot prove it is live', async (scenario) => {
     const { store, project, workspace } = setup();
     const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'dsh', nativeSessionId: 'dsh-chat', mode: 'agent' });

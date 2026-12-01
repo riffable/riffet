@@ -44,6 +44,45 @@ function snapshot(steps: AgyRecord[] = []): AgySnapshot {
   return { conversationId, trajectoryId, steps, executors: [], status: 'CASCADE_RUN_STATUS_IDLE' };
 }
 
+it('blocks dispatch throughout the recorded Antigravity setup flow before the local protocol is ready', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const readyRpc = f.runtime.rpc;
+  f.runtime.rpc = undefined;
+  f.runtime.status = { phase: 'starting' };
+  const readScreen = (name: string) => readFile(new URL(`./fixtures/screens/1.5.18/onboarding-${name}.txt`, import.meta.url), 'utf8');
+  const screen = vi.fn(async () => '');
+  f.host.terminals.screen = screen;
+  const { required: realRequired } = await vi.importActual<typeof import('./lifecycle.js')>('./lifecycle.js');
+  const setup = { phase: 'attention', requiredAction: { reason: 'setup', target: 'terminal' } };
+  for (const [name, text] of [['theme', await readScreen('theme')], ['redraw', ''], ['terms', await readScreen('terms')]] as const) {
+    screen.mockResolvedValue(text);
+    await poll(h, f.runtime);
+    expect(f.runtime.status, name).toMatchObject(setup);
+  }
+  vi.mocked(required).mockImplementationOnce(realRequired);
+  await expect(f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+    input: { text: 'First prompt', attachmentIds: [], context: [] },
+  })).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+  expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
+  expect(f.host.terminals.interact).not.toHaveBeenCalled();
+
+  // Once the composer and the protocol are up, the already queued message can be admitted.
+  screen.mockResolvedValue('─────────────\n>\n─────────────');
+  f.runtime.rpc = readyRpc;
+  await f.status({ conversation_id: conversationId, agent_state: 'initializing' });
+  await poll(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('starting');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  await poll(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+});
+
 it('binds synchronous hooks to the right execution when the next prompt repeats the previous text', () => {
   const original = user(conversationId, 0, 'repeat');
   original.metadata.source = 'CORTEX_STEP_SOURCE_USER_EXPLICIT';

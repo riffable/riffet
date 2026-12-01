@@ -86,7 +86,7 @@ struct ConversationView: View {
         .sessionOrchestration(orchestrator, workbench: workbench, session: session)
         .onDisappear { composer.flushDraft() }
         .onChange(of: covered) { _, covered in
-            if covered { composer.flushDraft() } else { autoOpen(state.unknownAttention, state: state) }
+            if covered { composer.flushDraft() } else { autoOpen(state.autoOpenAttention, state: state) }
         }
         // Again once the connection is live: a load attempted before the server answered found nothing.
         .task(id: catalogKey) {
@@ -99,7 +99,7 @@ struct ConversationView: View {
             guard request.isCurrent, isCurrentSession, loaded !== slash else { return }
             slash = loaded
         }
-        .onChange(of: state.unknownAttention) { _, attention in autoOpen(attention, state: state) }
+        .onChange(of: state.autoOpenAttention) { _, attention in autoOpen(attention, state: state) }
         .onChange(of: state.recognizedInteraction) { _, recognized in
             if recognized, workbench.terminalDock.automatic { workbench.terminalDock.hide() }
         }
@@ -151,9 +151,10 @@ struct ConversationView: View {
         let missingBar = providerMissing && session.archivedAt == nil && session.handedOffTo == nil
         let notices = readingNotices(state)
         let status = catalogStatus
+        let attentionText = requiredActionText(state)
         let layout = ChatLayout(
             banner: shownBanner, providerMissing: missingBar,
-            unknownAttention: state.unknownAttention, catalogStatus: status, notices: notices
+            attentionText: attentionText, catalogStatus: status, notices: notices
         )
         // Whether the column fits is decided by width alone.
         let asideAllowed = DisplayPreferences.shared.sessionOverview && !quickChat && !fullscreen && !workbench.showsCanvas
@@ -272,18 +273,25 @@ struct ConversationView: View {
                         .transition(ComposerMotion.insert)
                     }
                     .id("\(feedbackScope)|provider-missing")
-                    if let interaction = workbench.interaction {
+                    if let interaction = workbench.interaction, state.requiredAction == nil || !interaction.actions.isEmpty {
                         InteractionCardView(workbench: workbench, interaction: interaction, openTerminal: state.supportsTerminal ? { openDrawer() } : nil)
                             .id(interaction.id)
                             .transition(ComposerMotion.insert)
                     }
-                    FeedbackRegion(value: state.unknownAttention && state.supportsTerminal ? String(localized: "\(state.label) 正在等待操作。\(String(localized: "请打开终端继续。"))") : nil, active: feedbackActive) { text, live in
-                        NoticeBar(tone: live ? .warning : .neutral, symbol: "sparkles", text: text) {
-                            if live && state.supportsTerminal {
+                    FeedbackRegion(value: requiredActionText(state), active: feedbackActive) { text, live in
+                        NoticeBar(tone: live && state.startupNotice == nil ? .warning : .neutral, symbol: "sparkles", text: text) {
+                            if live, canOpenRequiredSettings(state) {
+                                Button("在 Web 中打开") {
+                                    guard canOpenRequiredSettings(self.state) else { return }
+                                    WebHandoff.open(.settings(section: self.state.requiredAction?.target == "provider" ? "providers" : "backends"), in: workbench)
+                                }.buttonStyle(ChipButtonStyle())
+                            } else if live && canOpenRequiredTerminal(state) {
                                 Button("打开终端") {
-                                    guard self.state.unknownAttention else { return }
+                                    guard canOpenRequiredTerminal(self.state) else { return }
                                     openDrawer()
                                 }.buttonStyle(ChipButtonStyle())
+                            } else if live && state.startupNotice != nil {
+                                Button("重试连接") { workbench.store.retry() }.buttonStyle(ChipButtonStyle())
                             }
                         }
                         .transition(ComposerMotion.insert)
@@ -442,7 +450,8 @@ struct ConversationView: View {
 
     private func readingNotices(_ state: ConversationState) -> ReadingNotices {
         var notices = ReadingNotices(history: state.historyWarning)
-        if let notice = state.notice, state.noticeLevel != "info" {
+        if let notice = state.notice, state.noticeLevel != "info", notice != state.historyWarning,
+           state.requiredAction == nil || notice != workbench.status?.connection?.message {
             notices.native = notice
             notices.nativeError = state.noticeLevel == "error"
         }
@@ -589,6 +598,31 @@ struct ConversationView: View {
         workbench.terminalDock.showAgentTerminal(session)
     }
 
+    private func canOpenRequiredSettings(_ state: ConversationState) -> Bool {
+        guard let target = state.requiredAction?.target, target == "settings" || target == "provider" else { return false }
+        return !workbench.isRemoteSession(session) && WebHandoff.isAvailable(workbench)
+    }
+
+    private func canOpenRequiredTerminal(_ state: ConversationState) -> Bool {
+        guard state.supportsTerminal else { return false }
+        if let action = state.requiredAction { return action.target == "terminal" && session.terminalId != nil && state.live }
+        if state.startupNotice != nil { return session.terminalId != nil && state.live }
+        return state.unknownAttention
+    }
+
+    private func requiredActionText(_ state: ConversationState) -> String? {
+        if let action = state.requiredAction, let title = state.requiredActionTitle {
+            let queued = workbench.status?.phase == .attention
+                && (workbench.status?.queue?.next != nil || workbench.control?.inbox.contains { $0.placement == "queued" } == true)
+            let detail = L10n.shared.requiredActionDetail(target: action.target, canOpen: canOpenRequiredSettings(state) || canOpenRequiredTerminal(state), hasQueuedMessages: queued)
+            return detail.map { title + "\n" + $0 } ?? title
+        }
+        if state.unknownAttention && state.supportsTerminal {
+            return String(localized: "\(state.label) 正在等待操作。\(String(localized: "请打开终端继续。"))")
+        }
+        return state.startupNotice
+    }
+
     /// An interaction the card cannot render opens the terminal after a moment, once per
     /// conversation; it closes again when the attention clears (`NativeSession.tsx`).
     private func autoOpen(_ attention: Bool, state: ConversationState) {
@@ -686,6 +720,9 @@ struct ConversationState {
     let notice: String?
     let noticeLevel: String?
     let historyWarning: String?
+    let requiredAction: NativeRequiredAction?
+    let requiredActionTitle: String?
+    let startupNotice: String?
     /// A send owns what its launch did: its row shows the failure, so the page does not say it again
     /// (`NativeSession.tsx`'s `sendOwnsLaunch`; one place per failure, DECISIONS 2026-11-12).
     let sendOwnsLaunch: Bool
@@ -697,6 +734,7 @@ struct ConversationState {
     var archived: Bool { status.archived }
     var recognizedInteraction: Bool { status.recognizedInteraction }
     var unknownAttention: Bool { status.unknownAttention }
+    var autoOpenAttention: Bool { unknownAttention && requiredAction == nil }
     var connectionNotice: ConnectionNotice? { status.connectionNotice }
     var needsResume: Bool { statusKnown && !live && !archived && !starting && !syncing && connectionNotice == nil }
     /// The header's status badge (`NativeSession.tsx`'s `status` slot).
@@ -709,6 +747,19 @@ struct ConversationState {
         // Until the catalog arrives, a conversation that already has a terminal has one.
         supportsTerminal = capabilities.map { $0.supportsTerminal?.boolValue ?? ($0.interactionTransport == .terminal || $0.interactionTransport == .both) } ?? (session.terminalId != nil)
         let native = workbench.status
+        if session.archivedAt == nil, native?.phase == .starting, native?.noticeLevel == "info", let notice = native?.notice, !notice.isEmpty {
+            startupNotice = L10n.shared.startupNotice(text: notice)
+        } else {
+            startupNotice = nil
+        }
+        if let action = native?.requiredAction, session.archivedAt == nil, workbench.interaction?.actions.isEmpty != false,
+           let title = L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: label) {
+            requiredAction = action
+            requiredActionTitle = title
+        } else {
+            requiredAction = nil
+            requiredActionTitle = nil
+        }
         let status = conversationStatus(
             session: session, status: native, connection: workbench.connection, runs: workbench.runs,
             interaction: workbench.interaction, reopening: workbench.reopening, supportsTerminal: supportsTerminal,
@@ -750,7 +801,7 @@ struct ConversationState {
 private struct ChatLayout: Equatable {
     let banner: ConversationView.Banner?
     let providerMissing: Bool
-    let unknownAttention: Bool
+    let attentionText: String?
     let catalogStatus: ConversationView.CatalogStatus?
     let notices: ConversationView.ReadingNotices
 }

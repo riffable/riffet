@@ -50,6 +50,34 @@ object L10n {
         }
     }
 
+    fun requiredActionTitle(reason: String, target: String, agent: String): String? {
+        if (target != "terminal" && target != "settings" && target != "provider" && target != "interaction") return null
+        return when (reason) {
+            "setup" -> uiText("requiredAction.setup", agent)
+            "login" -> uiText("requiredAction.login", agent)
+            "trust" -> uiText("requiredAction.trust")
+            "configuration" -> uiText("requiredAction.configuration", agent)
+            "terminal" -> uiText("badge.waitingTerminal")
+            else -> null
+        }
+    }
+
+    fun requiredActionDetail(target: String, canOpen: Boolean, hasQueuedMessages: Boolean): String? = when {
+        !canOpen && (target == "settings" || target == "provider") -> uiText("requiredAction.webSettings")
+        !canOpen && target == "terminal" -> uiText("requiredAction.agentComputer")
+        hasQueuedMessages -> uiText("requiredAction.queued")
+        else -> null
+    }
+
+    fun openTerminalLabel(): String = uiText("requiredAction.openTerminal")
+
+    fun requiredSettingsLabel(agentSettings: Boolean): String =
+        uiText(if (agentSettings) "requiredAction.agentSettings" else "requiredAction.providerSettings")
+
+    fun startupSyncLabel(): String = uiText("startup.check")
+
+    fun startupNotice(text: String): String = if (text == "Agent startup is taking longer than usual.") uiText("startup.slow") else text
+
     /**
      * The text the server's error [code] names (`i18n/errors`, generated into [ErrorText]), filled
      * from [params]; null for a code without one. `{message}` in a text is [message].

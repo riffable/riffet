@@ -9,7 +9,7 @@ import type {
   NativeBackendCatalogEntry,
   Session,
 } from '@contracts';
-import { MODEL_CHAT_BUDGET, MODEL_CHAT_DEFAULT_CONFIG } from '@contracts';
+import { isNativeBackendId, MODEL_CHAT_BUDGET, MODEL_CHAT_DEFAULT_CONFIG } from '@contracts';
 import type { HeaderSlots } from '@/app/Header';
 import type { CustomPanelChrome } from '@/app/WorkbenchPanels';
 import { useServerAvailability } from '@/app/state/serverAvailability';
@@ -42,6 +42,7 @@ import { Notice } from '@/components/ui/notice';
 import { Tip } from '@/components/ui/tooltip';
 import { api, type PromptContextReference } from '@/lib/api';
 import { parseSelection } from '@/lib/models';
+import { serverOfObject } from '@/lib/server-routing';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
 import { ModelChatInspector } from './ModelChatInspector';
 import { ModelChatTranscript, type InspectorTab } from './ModelChatTranscript';
@@ -97,7 +98,7 @@ export function ModelChatSession({
   panelChrome,
 }: ModelChatSessionProps) {
   const { t } = useLingui();
-  const { ui } = useStores();
+  const { nav, ui } = useStores();
   const controller = useModelChat(session.id, onError);
   const { snapshot, loading, connected, loadError } = controller;
   const archived = Boolean(session.archivedAt);
@@ -227,6 +228,15 @@ export function ModelChatSession({
   }, [compareModels, primaryModel]);
 
   const server = useServerAvailability({ objectId: session.id });
+  const openProviderSettings = useCallback((selection?: string) => {
+    const [backendId, profileId] = /^([^:]+):([^:]+):.+$/.exec(parseSelection(selection).model)?.slice(1) ?? [];
+    void nav.navigate(() => {
+      if (isNativeBackendId(backendId) && profileId) ui.setProviderTarget({ kind: 'edit', backendId, profileId });
+      else ui.clearProviderTarget();
+      nav.openSettings('providers');
+      ui.setMobileSidebar(false);
+    }, { keepUnderlying: true, history: 'push' });
+  }, [nav, ui]);
   const handleSubmit = useCallback(async (
     prompt: string,
     attachments: Attachment[],
@@ -575,6 +585,7 @@ export function ModelChatSession({
                 onStopAssistant={handleStopAssistant}
                 onSetTurnFlags={handleSetTurnFlags}
                 onOpenInspector={openInspector}
+                providerSettings={archived ? undefined : serverOfObject(session.id) ? 'remote' : openProviderSettings}
               />
             )}
           </MessageCommandsContext.Provider>

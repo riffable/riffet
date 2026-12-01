@@ -259,6 +259,8 @@ export const SERVER_BUDGET = {
   deliveryReleaseMaxRetries: 2,
   /** A starting server that logs nothing new for this long is reported as stuck by the launching CLI, which leaves it running. */
   startupStallMs: 60_000,
+  /** Time in the starting phase before the conversation reports a slow Agent launch. */
+  agentStartupNoticeMs: 60_000,
   /** Server crash reports (`diagnostics/crash-*.json`) retained on disk. */
   crashReportsKept: 20,
   /** Unhandled-rejection records kept in `diagnostics/unhandled-rejections.jsonl`. */

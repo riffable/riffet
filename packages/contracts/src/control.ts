@@ -68,6 +68,7 @@ export interface SessionControlSnapshot {
   connection?: NativeStatus['connection'];
   history?: NativeStatus['history'];
   runtimeControl?: NativeStatus['runtimeControl'];
+  requiredAction?: NativeStatus['requiredAction'];
   notice?: string;
   noticeLevel?: 'info' | 'warning' | 'error';
   model?: string;

@@ -4992,6 +4992,10 @@
       "updatedAt": "text"
     },
     "status": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal"
+      },
       "profilePending": true,
       "runtimeControl": {
         "owner": "text",
@@ -5361,6 +5365,10 @@
     },
     "catchingUp": true,
     "control": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal"
+      },
       "revision": 1,
       "runtime": "offline",
       "activeTurn": {
@@ -5741,6 +5749,10 @@
   "SyncFrame#$=branch5": {
     "type": "status",
     "status": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal"
+      },
       "profilePending": true,
       "runtimeControl": {
         "owner": "text",
@@ -6392,6 +6404,10 @@
   "SyncFrame#$=branch15": {
     "type": "control",
     "control": {
+      "requiredAction": {
+        "reason": "setup",
+        "target": "terminal"
+      },
       "revision": 1,
       "runtime": "offline",
       "activeTurn": {

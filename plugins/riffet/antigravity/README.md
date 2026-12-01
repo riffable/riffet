@@ -4,6 +4,7 @@ Runs Antigravity (`agy`) sessions in Riffet. One `agy` terminal UI runs per conv
 
 - Install the Antigravity CLI (`agy`) on the server and sign in with it. A provider that uses Google sign-in follows the CLI's own login and configuration.
 - Alternatively, add an Antigravity provider with a Gemini-protocol endpoint and API key under Model providers. The API key is kept on the server and passed to the CLI only through its environment.
+- If Antigravity asks for first-time setup, open the terminal from the conversation and follow the CLI's steps. Riffet sends your queued message when the conversation is ready.
 
 ## Configuration
 

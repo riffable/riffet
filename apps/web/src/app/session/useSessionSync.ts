@@ -309,7 +309,8 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       previousPhase = phase;
       if (!before || before === phase || phase !== 'attention') return;
       const title = latest.current.title;
-      notify(status.interaction ? t`「${title}」需要你在网页中选择` : t`「${title}」需要你在终端里操作`);
+      notify(status.requiredAction ? t`「${title}」需要你处理`
+        : status.interaction ? t`「${title}」需要你在网页中选择` : t`「${title}」需要你在终端里操作`);
     };
     const setRuns = (list: Run[]) => {
       tracking.runsRevision += 1;
