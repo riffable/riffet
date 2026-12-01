@@ -76,7 +76,7 @@
 
 `TileGrid` 按自己的宽度排列：一列，512 起两列，768 起三列，间距 12。卡片 `rounded-xl`、`border-line`、底 `bg-elevated`、内边距 16，平面无阴影。从上到下：40 见方的标志（`rounded-xl bg-muted`）与标题（`text-sm font-medium fg`，可跟一枚 `Badge`）、`meta` 一行（`text-xs fg-3`）；说明 `text-xs fg-2`，最多两行；页脚在底部对齐，左边是 `facts`（14 的图标，`fg-4`，每个带 `Tip`），右边是 `actions`。
 
-`row`：放在 `SettingsGroup` 卡片里，组名是卡片上方的 `text-xs fg-3`，行与行之间是卡片的分隔线。行像 `SettingsLinkRow` 一样伸到卡片两边，悬停铺满整行 `bg-hover`，内边距 16 × 10（窄屏 12），高约 56。多组用 `TileColumns` 排：一列，768 起两栏，每栏按高度依次填充，组间距 24。从左到右：32 见方的标志（`rounded-lg bg-muted`，图标 18）；标题（`text-sm font-medium fg`，可跟 `Badge`）与一行说明（`text-xs fg-3`，截断）；行尾 `actions`，按[列表行的尾部操作](../patterns.md)处理：常态下的控件（如已启用插件的开关）加 `rowReveal`，悬停、键盘进入或触屏时才出现；要用户注意的控件（停用后的开关、「更新」）常驻。没有 `meta` 和 `facts`：版本、来源、权限放在详情里。要提醒的状态替换说明那一行，`warning` 或 `danger` 色。
+`row`：放在 `SettingsGroup` 卡片里，组名是卡片上方的 `text-xs fg-3`，行与行之间是卡片的分隔线。行像 `SettingsLinkRow` 一样伸到卡片两边，悬停铺满整行 `bg-hover`，内边距 16 × 10（窄屏 12），高约 56。多组用 `TileColumns` 排：一列，768 起两栏，每栏按高度依次填充，组间距 24。从左到右：32 见方的标志（`rounded-lg bg-muted`，图标 18）；标题（`text-sm font-medium fg`，可跟 `Badge`）与一行说明（`text-xs fg-3`，截断）；行尾 `actions`，按[列表行的尾部操作](../patterns.md)处理：常态下的控件（如已启用插件的开关）包一层 `rowReveal`（加在外层，不加在控件上：控件禁用时自己的 `opacity-50` 会盖过隐藏），悬停、键盘进入或触屏时才出现；要用户注意的控件（停用后的开关、「更新」）常驻。没有 `meta` 和 `facts`：版本、来源、权限放在详情里。要提醒的状态替换说明那一行，`warning` 或 `danger` 色。
 
 标志用对象自己的图标（Agent 标志、视图图标）；没有时用名称的第一个字，不在同组每行重复同一个通用图标（[插件界面](../plugins.md) §5）。
 

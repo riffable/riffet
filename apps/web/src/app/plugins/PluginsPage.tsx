@@ -183,12 +183,22 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const updateOf = (p: PluginDescriptor) => { const entry = p.source === 'installed' ? offers.get(p.id) : undefined; return entry && originOf(p) === entry.sourceId ? entry : undefined; };
   const visible = (list ?? []).filter(p => (p === selected && (dirty || working)) || (!query || (label(p) + ' ' + p.id + ' ' + p.vendor).toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (scope === 'updates' ? Boolean(updateOf(p)) : scope === 'attention' ? attention(p) : true));
   const changed = async () => { await reloadPlugins(); if (alive.current) setReachable(true); await syncAppearance(); };
+  const failed = (e: unknown) => { if (alive.current) { if (!(e instanceof HttpError)) setReachable(false); setError(errorMessage(e, t({ message: '操作失败' }))); } };
   const run = async (action: () => Promise<unknown>) => {
     if (operation.current || customBusy) return;
     operation.current = true; setBusy(true); setError('');
     try { await action(); await changed(); }
-    catch (e) { if (alive.current) { if (!(e instanceof HttpError)) setReachable(false); setError(errorMessage(e, t({ message: '操作失败' }))); } }
+    catch (e) { failed(e); }
     finally { operation.current = false; if (alive.current) setBusy(false); }
+  };
+  // A row's switch is that plugin's own change: it waits on its row alone, not on the page (the server orders changes per plugin).
+  const [switching, setSwitching] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const switchPlugin = async (plugin: PluginDescriptor, enabled: boolean) => {
+    const key = keyOf(plugin);
+    setSwitching(current => new Map(current).set(key, enabled)); setError('');
+    try { replacePlugin(await api.updatePlugin(plugin.id, { enablement: enabled ? 'on' : 'off' })); await changed(); }
+    catch (e) { failed(e); }
+    finally { if (alive.current) setSwitching(current => { const next = new Map(current); next.delete(key); return next; }); }
   };
   const select = (p: PluginDescriptor, tab: PluginDetailTab = 'overview', state = listState) => nav.navigate(() => {
     setDiagnostics([]);
@@ -494,6 +504,8 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const installedTile = (plugin: PluginDescriptor) => {
     const offer = updateOf(plugin);
     const trouble = attention(plugin);
+    const pending = switching.get(keyOf(plugin));
+    const on = pending ?? plugin.enabled;
     return <Tile
       key={keyOf(plugin)}
       layout="row"
@@ -503,10 +515,10 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       actions={<>
         {offer && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable} onClick={() => installFromMarket(offer)}><Trans>更新</Trans></Button>}
         {/* On is the usual state: its switch shows on hover, focus or touch. A plugin that is off keeps its switch in sight. */}
-        {!plugin.rejected && <Switch className={plugin.enabled ? rowReveal : undefined} checked={plugin.enabled} disabled={working || dirty || !reachable || Boolean(plugin.stopping)} aria-label={label(plugin) + ' · ' + status(plugin)} onCheckedChange={enabled => void update({ enablement: enabled ? 'on' : 'off' }, plugin)} />}
+        {!plugin.rejected && <span className={cn('flex', on && rowReveal)}><Switch checked={on} disabled={pending !== undefined || working || dirty || !reachable || Boolean(plugin.stopping)} aria-label={label(plugin) + ' · ' + status(plugin)} onCheckedChange={enabled => void switchPlugin(plugin, enabled)} /></span>}
       </>}
       disabled={working}
-      inactive={!plugin.enabled}
+      inactive={!on}
       onOpen={() => void select(plugin, hasPage(plugin) ? 'page' : 'overview')}
     />;
   };

@@ -10,7 +10,8 @@ export const listRowClass = 'group/row flex min-h-8 w-full min-w-0 items-center 
 /**
  * Trailing actions that wait for the row: shown while the pointer is on it, the keyboard is inside
  * it or one of their menus is open, and always on a touch screen. Hidden, they keep their place and
- * take no clicks. Put it on an element inside a `ListRow` (or any `group/row`).
+ * take no clicks. Put it on a wrapper inside a `ListRow` (or any `group/row`), not on the control: a disabled control's
+ * own `disabled:opacity-50` outranks `opacity-0` and would show it.
  */
 export const rowReveal = 'opacity-0 pointer-events-none transition-opacity group-hover/row:opacity-100 group-hover/row:pointer-events-auto group-focus-visible/row:opacity-100 group-focus-visible/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[[data-state=open]]/row:opacity-100 group-has-[[data-state=open]]/row:pointer-events-auto no-hover:opacity-100 no-hover:pointer-events-auto';
 

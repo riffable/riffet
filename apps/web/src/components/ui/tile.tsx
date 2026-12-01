@@ -22,7 +22,7 @@ export function Tile({ layout = 'card', media, title, badge, meta, description, 
   description?: ReactNode;
   /** Small icons or words at the start of the footer; give each its own tooltip. Cards only. */
   facts?: ReactNode;
-  /** The tile's controls: at the end of a card's footer, at the end of a row. A row is `group/row`, so a control that only matters on demand can wear `rowReveal`. */
+  /** The tile's controls: at the end of a card's footer, at the end of a row. A row is `group/row`, so a control that only matters on demand can sit in a `rowReveal` wrapper. */
   actions?: ReactNode;
   onOpen(): void;
   disabled?: boolean;
