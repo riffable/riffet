@@ -717,7 +717,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       phase: this.turnPhase(requested.phase),
       ...(turnId ? { activeTurnId: this.turns.turnRun(turnId)?.runId ?? turnId } : {}),
       ...(turnId && this.connection.attached && this.transport?.isOnline && !this.connection.bindingScopeMismatch && !this.connection.endpointBlocked &&
-        facts.connection?.state === 'connected' && requested.phase === 'busy' && !this.currentInteraction && this.nativeSessionId
+        facts.connection?.state === 'connected' && this.nativeSessionId
         && supportsSteerVersion(this.transport.serverUserAgent, this.flavor.id)
         ? { activeTurn: { nativeSessionId: this.nativeSessionId, turnId, ...(this.turns.turnRun(turnId)?.runId ? { ownerRunId: this.turns.turnRun(turnId)!.runId } : {}) } } : {}),
       ...(control ? { runtimeControl: control } : {}),

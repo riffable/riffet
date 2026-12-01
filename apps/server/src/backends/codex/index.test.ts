@@ -2292,6 +2292,7 @@ describe('Codex native protocol controls', () => {
     });
     await h.send('cmd-approval');
     const interaction = await waitFor(() => h.adapter.interaction(h.host, h.session));
+    expect(h.adapter.status(h.host, h.session)).toMatchObject({ phase: 'attention', activeTurn: { nativeSessionId: 'native-thread', turnId: 'turn-1' } });
     // A TUI scan that cannot verify its endpoint blocks new writes, never the reply to a request this
     // socket holds; the answer reports completed once the provider says the request is resolved.
     h.setTerminalEndpoint(undefined);

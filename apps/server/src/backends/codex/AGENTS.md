@@ -39,6 +39,8 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 ## 外部行为
 
+- App Server 等待审批时，状态继续发布同一回合的原生 `activeTurn.turnId`，供停止请求使用。审批期间的引导仍由 `dispatch.ts#foregroundTarget` 拒绝。
+
 - reasoning 是旁白还是思考看内容，不看字段（`drafts.ts#reasoningChannel`）：OpenAI 的 summary 每段以粗体标题开头，算旁白平铺；兼容 Responses 的网关会把别家模型（DeepSeek）的原始思维链放进 `summary_text`，没有标题，按思考折叠。
 - App Server JSON-RPC：入口是 `runtime.ts#onNotification` 和 `runtime.ts#onServerRequest`。录制数据按 CLI 版本存放在 `fixtures/app-server/` 下，场景见 `recording.ts#CODEX_SCENARIOS`；TRAE CLI（`traex`）录制 answer 与 command，放在 `fixtures/traex/`，不含 hook，用 `pnpm record traex <场景>`。
 - Codex 0.172.0 和 TRAE CLI 0.217.0 的录制使用真实 CLI 和回环模型服务。Codex 场景包括命令、审批、中断和 App Server 重连，TRAE 包括回复和 Bash。两者都用新版继续过上一版本写入的线程，历史条目 id 保留。
