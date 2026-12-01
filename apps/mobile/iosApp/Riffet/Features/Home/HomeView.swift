@@ -366,8 +366,10 @@ struct SessionHomeView: View {
         let selfServerID = workbench.list.selfServerId
         let objectServers = workbench.list.objectServers
         let needle = trimmedQuery
+        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: workbench.list.sessions, openSessionId: openSessionID)
         return order.sorted(workbench.list).filter {
             !isTeamSession($0, memberProjects) &&
+            !unlisted.contains($0.id) &&
             ($0.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers)) &&
             ($0.projectId == chats ? withChats : filter != .quickChat) &&
             (($0.archivedAt != nil || liveProjectMap[$0.projectId] == nil) == (filter == .archived)) &&

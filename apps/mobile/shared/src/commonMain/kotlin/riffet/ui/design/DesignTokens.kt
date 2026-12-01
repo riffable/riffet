@@ -29,6 +29,8 @@ internal class DesignMetrics internal constructor(private val values: Map<String
     /** A filled button is at least this wide, about 1.8 times its height. */
     val buttonMinWidth: Dp get() = controlHeight * 1.5f
     val inlineControlHeight: Dp get() = (controlHeight - 16.dp).coerceAtLeast(28.dp)
+    /** A chip's drawn and layout height (foundations.md §4, Material's 32); Compose expands touch hits to [controlHeight] without adding layout space. */
+    val chipHeight: Dp get() = inlineControlHeight
     val controlInset: Dp get() = values.getValue("controlInset").toFloat().dp
     val groupRadius: Dp get() = values.getValue("groupRadius").toFloat().dp
     val menuRadius: Dp get() = values.getValue("menuRadius").toFloat().dp

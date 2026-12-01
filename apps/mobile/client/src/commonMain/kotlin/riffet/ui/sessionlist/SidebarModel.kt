@@ -286,6 +286,23 @@ fun isUnread(session: Session): Boolean {
 fun isDoneUnseen(session: Session): Boolean =
     (session.state == SessionState.IDLE || session.state == SessionState.FAILED || session.state == SessionState.INTERRUPTED) && isUnread(session)
 
+/** Origins whose conversations live elsewhere: the 个人助理, 议会 and 讨论 open their own. */
+private val UNLISTED_ORIGINS = setOf("assistant", "council", "discussion")
+
+/**
+ * Conversations the task lists leave out, as the web sidebar's `selectSidebarSessions` does: those
+ * of [UNLISTED_ORIGINS], and those an Agent call opened (`origin.kind == "call"`) while the caller is
+ * live, which are reached from the caller unless [openSessionId] is one of them.
+ */
+fun unlistedSessionIds(sessions: List<Session>, openSessionId: String?): Set<String> {
+    val live = sessions.filter { it.archivedAt == null }.mapTo(HashSet()) { it.id }
+    return sessions.filter { session ->
+        val origin = session.origin ?: return@filter false
+        origin.kind in UNLISTED_ORIGINS ||
+            (origin.kind == "call" && session.id != openSessionId && origin.sessionId != null && origin.sessionId in live)
+    }.mapTo(HashSet()) { it.id }
+}
+
 /** The project's newest conversation activity; a project with no visible sessions ranks last. */
 private fun newestActivity(group: ProjectGroup): Long =
     group.sessions.maxOfOrNull { instant(activityAt(it)) } ?: Long.MIN_VALUE

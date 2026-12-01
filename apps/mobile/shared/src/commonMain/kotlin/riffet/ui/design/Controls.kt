@@ -288,15 +288,24 @@ internal fun ChipRow(
     selected: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(horizontal = LocalInterfaceStyle.current.metrics.groupInset),
+    contentPadding: PaddingValues = PaddingValues(
+        horizontal = LocalInterfaceStyle.current.metrics.groupInset,
+        vertical = LocalInterfaceStyle.current.metrics.controlInset / 2,
+    ),
     /** Scrolls with the chips ahead of them, e.g. a [ChipButton] that opens a picker. */
     leading: (@Composable () -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     if (LocalInterfaceStyle.current.components.controls.chips == ComponentBackend.MATERIAL) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides metrics.controlHeight) {
-            Row(modifier.riffetHorizontalScroll(rememberScrollState()).padding(contentPadding), horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
+        // Keep the 32dp layout height so chip rows do not add 8dp of dead space above and below;
+        // Compose still expands touch hit-testing to ViewConfiguration.minimumTouchTargetSize (48dp).
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Row(
+                modifier.riffetHorizontalScroll(rememberScrollState()).padding(contentPadding),
+                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 leading?.invoke()
                 items.forEach { item ->
                     FilterChip(selected = selected == item.key, onClick = { onSelect(item.key) }, label = {
@@ -342,20 +351,22 @@ internal fun ChipRow(
                     .layout { measurable, constraints ->
                         val currentX = if (placed && (xAnim.isRunning || lastSelected != selected)) xAnim.value.dp else target.first
                         val currentW = if (placed && (wAnim.isRunning || lastSelected != selected)) wAnim.value.dp else target.second
-                        val pillH = metrics.segmentedHeight.roundToPx().coerceAtLeast(0)
+                        val pillH = constraints.maxHeight.coerceAtLeast(0)
                         val placeable = measurable.measure(Constraints.fixed(currentW.roundToPx().coerceAtLeast(0), pillH))
-                        val y = ((metrics.controlHeight - metrics.segmentedHeight) / 2).coerceAtLeast(0.dp).roundToPx()
-                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(currentX.roundToPx(), y) }
+                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(currentX.roundToPx(), 0) }
                     }
                     .riffetMaterial(MaterialRole.CONTROL, RoundedCornerShape(metrics.controlRadius), s.selected),
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2))) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             leading?.invoke()
             // Where unselected filters are bare text, the leading picker is a filled chip like the selected one; a short
             // rule says it is a different control, not a second selection.
             if (leading != null && LocalInterfaceStyle.current.components.controls.bareChips) {
-                Box(Modifier.height(metrics.controlHeight), contentAlignment = Alignment.Center) {
+                Box(Modifier.height(metrics.chipHeight), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(metrics.hairlineWidth).height(metrics.smallIconSize).background(s.hairline))
                 }
             }
@@ -371,14 +382,12 @@ internal fun ChipRow(
                         .onPlaced { coordinates ->
                             bounds[item.key] = with(density) { coordinates.positionInParentX().toDp() to coordinates.size.width.toDp() }
                         }
-                        .height(metrics.controlHeight)
+                        .heightIn(min = metrics.chipHeight)
                         .clip(RoundedCornerShape(metrics.controlRadius))
-                        .drawBehind {
-                            drawRoundRect(fill, topLeft = Offset(0f, ((metrics.controlHeight - metrics.segmentedHeight) / 2).coerceAtLeast(0.dp).toPx()), size = Size(size.width, metrics.segmentedHeight.toPx()), cornerRadius = CornerRadius(metrics.controlRadius.toPx()))
-                        }
+                        .drawBehind { drawRect(fill) }
                         .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, RoundedCornerShape(metrics.controlRadius)) else Modifier)
                         .selectable(on, interactionSource = source, indication = LocalIndication.current, role = Role.Tab) { onSelect(item.key) }
-                        .padding(horizontal = metrics.rowPadding),
+                        .padding(horizontal = metrics.controlInset * 5 / 6),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2)),
                 ) {
@@ -433,18 +442,12 @@ internal fun IconChipButton(
     val fill by animateColorAsState(if (active) s.selected else s.press, motion.effects(), label = "icon-chip-fill")
     Box(
         modifier = Modifier
-            .height(metrics.controlHeight)
+            .widthIn(min = metrics.chipHeight)
+            .heightIn(min = metrics.chipHeight)
             .clip(RoundedCornerShape(metrics.controlRadius))
-            .drawBehind {
-                drawRoundRect(
-                    fill,
-                    topLeft = Offset(0f, ((metrics.controlHeight - metrics.segmentedHeight) / 2).coerceAtLeast(0.dp).toPx()),
-                    size = Size(size.width, metrics.segmentedHeight.toPx()),
-                    cornerRadius = CornerRadius(metrics.controlRadius.toPx()),
-                )
-            }
+            .drawBehind { drawRect(fill) }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = metrics.controlInset),
+            .padding(horizontal = metrics.controlInset * 2 / 3),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(glyph))
@@ -477,11 +480,13 @@ private fun ChipFrame(
     val motion = LocalRiffetMotion.current
     val glyph = metrics.smallIconSize * 0.85f
     if (LocalInterfaceStyle.current.components.controls.chips == ComponentBackend.MATERIAL) {
-        FilterChip(selected = selected, onClick = onClick, enabled = enabled,
-            label = { Text(label, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp)) },
-            leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, tint = if (enabled) leadingTint ?: LocalContentColor.current else LocalContentColor.current, modifier = Modifier.size(glyph)) } },
-            trailingIcon = trailingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(glyph)) } },
-            shape = RoundedCornerShape(metrics.controlRadius))
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            FilterChip(selected = selected, onClick = onClick, enabled = enabled,
+                label = { Text(label, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp)) },
+                leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, tint = if (enabled) leadingTint ?: LocalContentColor.current else LocalContentColor.current, modifier = Modifier.size(glyph)) } },
+                trailingIcon = trailingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(glyph)) } },
+                shape = RoundedCornerShape(metrics.controlRadius))
+        }
         return
     }
     val colors = LocalRiffetColors.current
@@ -494,13 +499,11 @@ private fun ChipFrame(
     val fill by animateColorAsState(if (selected) s.selected else s.press, motion.effects(), label = "chip-fill")
     Row(
         Modifier
-            .height(metrics.controlHeight)
+            .heightIn(min = metrics.chipHeight)
             .clip(RoundedCornerShape(metrics.controlRadius))
-            .drawBehind {
-                drawRoundRect(fill, topLeft = Offset(0f, ((metrics.controlHeight - metrics.segmentedHeight) / 2).coerceAtLeast(0.dp).toPx()), size = Size(size.width, metrics.segmentedHeight.toPx()), cornerRadius = CornerRadius(metrics.controlRadius.toPx()))
-            }
+            .drawBehind { drawRect(fill) }
             .combinedClickable(enabled = enabled, role = role, onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = metrics.rowPadding * 3 / 4),
+            .padding(horizontal = metrics.controlInset * 5 / 6),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
     ) {

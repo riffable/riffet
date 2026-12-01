@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The task list now matches the Web sidebar: it leaves out conversations opened by the personal assistant, councils and discussions. Conversations opened by an Agent call are reached from the calling conversation and return to the list once the caller is archived. Filter, menu, and toggle chips on Android are now 32dp tall (Android, iPhone).
 - Opening Riffet for the first time in a browser with nothing cached (a new device, or after clearing site data) no longer shows a render error (Web).
 - The plugins page groups plugins by where they show up (Agents, Model providers, Pages, Side panels, Conversations, Sharing, Bots, Appearance, Background), one row each with its own mark; version and source move to the details, and clicking a row opens its settings (Web).
 - Plugin full-page views now show a compact plugin-management icon at the far right of the header, and Code Studio adds an IDE-style project task bar beside it (run/build/sync controls, configuration picker, stop button, and tool-window shortcuts) that stays in sync with the right pane, keeps one steady width across Structure and tool tabs, hides task views whose provider offers no actions, and labels first-run task confirmation dialogs with the project name instead of `.` (Web).

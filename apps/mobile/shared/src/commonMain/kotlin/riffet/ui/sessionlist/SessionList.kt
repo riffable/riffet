@@ -332,10 +332,12 @@ fun SessionList(
     val dayStart = localDayStart(now)
     val environment = rememberResourceEnvironment()
     val scopedSessions = remember(list.sessions, list.selfServerId, list.objectServers, effectiveServerScope, effectiveServerPeerId, selectedSessionId) {
-        if (effectiveServerScope == ServerScopeKind.ALL) list.sessions
-        else list.sessions.filter { session ->
-            session.id == selectedSessionId ||
-                inServerScope(session, effectiveServerScope, effectiveServerPeerId, list.selfServerId, list.objectServers)
+        val unlisted = unlistedSessionIds(list.sessions, selectedSessionId)
+        list.sessions.filter { session ->
+            session.id !in unlisted && (
+                session.id == selectedSessionId || effectiveServerScope == ServerScopeKind.ALL ||
+                    inServerScope(session, effectiveServerScope, effectiveServerPeerId, list.selfServerId, list.objectServers)
+                )
         }
     }
     val keptOpen = selectedSessionId.takeIf { filter == SessionFilter.UNREAD }
@@ -394,23 +396,28 @@ fun SessionList(
     // The rows of the list: browse shows the layout's groups or bands, results the same rows
     // narrowed by the query with the matching messages last.
     val listBody: LazyListScope.(SessionListContent, List<IndexHit>) -> Unit = { body, messageHits ->
+        var firstSection = true
         if (body.waiting.isNotEmpty()) {
-            item(key = "section:waiting", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_waiting), listItemMotion()) }
+            val first = firstSection; firstSection = false
+            item(key = "section:waiting", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_waiting), listItemMotion(), first = first) }
             sessionRows(body.waiting, null)
         }
         if (body.pinned.isNotEmpty()) {
-            item(key = "section:pinned", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_pinned), listItemMotion()) }
+            val first = firstSection; firstSection = false
+            item(key = "section:pinned", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_pinned), listItemMotion(), first = first) }
             sessionRows(body.pinned, null)
         }
         if (layout == SidebarLayout.TIME) {
             // No project rows and no collapse state, exactly like the web's time layout.
             body.buckets.forEach { bucket ->
+                val first = firstSection; firstSection = false
                 // A translated band label must not replace the lazy item's identity.
-                item(key = "bucket:${timeBucketKey(bucket.sessions.first(), dayStart)}", contentType = ITEM_SECTION) { TimeBucketLabel(bucket, dayStart, listItemMotion()) }
+                item(key = "bucket:${timeBucketKey(bucket.sessions.first(), dayStart)}", contentType = ITEM_SECTION) { TimeBucketLabel(bucket, dayStart, listItemMotion(), first = first) }
                 sessionRows(bucket.sessions, null)
             }
         } else {
             body.groups.forEach { group ->
+                val first = firstSection; firstSection = false
                 val open = if (group.forceOpen) group.project.id !in filterCollapsed else group.project.id !in collapsed
                 val canPin = group.project.system == null && group.project.id != PROJECTLESS_GROUP_ID
                 item(key = "project:${group.project.id}", contentType = ITEM_PROJECT) {
@@ -437,6 +444,7 @@ fun SessionList(
                             }
                         }) else null,
                         onNewSession = if (group.project.system == "task-workspace") null else ({ onNewSession(group.project) }),
+                        first = first,
                         modifier = listItemMotion(),
                     )
                 }
@@ -484,8 +492,9 @@ fun SessionList(
             }
         }
         if (messageHits.isNotEmpty()) {
+            val first = firstSection; firstSection = false
             item(key = "section:hits", contentType = ITEM_SECTION) {
-                SectionLabel(stringResource(Res.string.session_messages_count, if (messageHits.size >= SEARCH_SHOWN) "${messageHits.size}+" else "${messageHits.size}"), listItemMotion())
+                SectionLabel(stringResource(Res.string.session_messages_count, if (messageHits.size >= SEARCH_SHOWN) "${messageHits.size}+" else "${messageHits.size}"), listItemMotion(), first = first)
             }
             items(messageHits, key = { hit -> "hit:${hit.sessionId}:${hit.sequence}" }, contentType = { ITEM_HIT }) { hit ->
                 MessageHitRow(
@@ -625,13 +634,12 @@ fun SessionList(
                                         active = serverScopeLabel != null,
                                         onClick = { serverScopeSheet = true },
                                     )
-                                    Spacer(Modifier.width(6.dp))
                                 }
                                 ChipButton(label = scopeName ?: stringResource(Res.string.session_projects), active = scopeName != null,
                                     icon = RiffetIcons.Folder, onClick = { scopeSheet = true })
                             },
                             contentPadding = PaddingValues(start = designMetrics.pageInset, end = designMetrics.pageInset,
-                                top = designMetrics.controlInset, bottom = designMetrics.controlInset / 2),
+                                top = designMetrics.controlInset / 2, bottom = designMetrics.controlInset / 2),
                         )
                     }
                     when {
@@ -826,7 +834,7 @@ private fun LayoutChoice(label: String, selected: Boolean, onSelect: () -> Unit)
  * with `SidebarModel.timeBucketLabel`.
  */
 @Composable
-internal fun TimeBucketLabel(bucket: TimeBucket, dayStartMillis: Long, modifier: Modifier = Modifier) {
+internal fun TimeBucketLabel(bucket: TimeBucket, dayStartMillis: Long, modifier: Modifier = Modifier, first: Boolean = false) {
     val session = bucket.sessions.firstOrNull() ?: return
     val text = when {
         session.pinnedAt != null -> stringResource(Res.string.session_band_pinned)
@@ -845,13 +853,14 @@ internal fun TimeBucketLabel(bucket: TimeBucket, dayStartMillis: Long, modifier:
             }
         }
     }
-    SectionLabel(text, modifier)
+    SectionLabel(text, modifier, first = first)
 }
 
 /** A list subheader: the time bands, 待处理, 置顶 and the message hits. */
 @Composable
-private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+private fun SectionLabel(text: String, modifier: Modifier = Modifier, first: Boolean = false) {
     val metrics = LocalInterfaceStyle.current.metrics
+    val top = if (first) metrics.controlInset / 2 else (metrics.sectionGap - metrics.controlInset / 6).coerceAtLeast(0.dp)
     Text(
         text = text,
         style = LocalRiffetTypography.current.footnote,
@@ -860,7 +869,7 @@ private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         fontWeight = if (LocalInterfaceStyle.current.components.lists.plainObjectMarks) FontWeight.Medium else null,
         modifier = modifier.fillMaxWidth().padding(start = if (LocalInterfaceStyle.current.components.lists.plainObjectMarks) metrics.pageInset else metrics.pageInset + metrics.controlInset / 3,
             end = metrics.pageInset + metrics.controlInset / 3,
-            top = (metrics.sectionGap - metrics.controlInset / 6).coerceAtLeast(0.dp), bottom = metrics.controlInset / 2),
+            top = top, bottom = metrics.controlInset / 2),
     )
 }
 
@@ -874,6 +883,7 @@ private fun ProjectHeader(
     onToggle: () -> Unit,
     onPin: ((Boolean) -> Unit)?,
     onNewSession: (() -> Unit)?,
+    first: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
@@ -917,7 +927,12 @@ private fun ProjectHeader(
                 // Plain: the name starts on the marks' edge and + ends on the times' edge.
                 .padding(start = if (plain) designMetrics.pageInset else designMetrics.pageInset + designMetrics.controlInset / 3,
                     end = if (plain) (designMetrics.pageInset - (designMetrics.controlHeight - designMetrics.smallIconSize) / 2).coerceAtLeast(0.dp) else designMetrics.controlInset,
-                    top = if (plain) designMetrics.sectionGap / 2 else designMetrics.controlInset),
+                    top = when {
+                        first && plain && onNewSession != null -> 0.dp
+                        first -> designMetrics.controlInset / 2
+                        plain -> designMetrics.sectionGap / 2
+                        else -> designMetrics.controlInset
+                    }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {

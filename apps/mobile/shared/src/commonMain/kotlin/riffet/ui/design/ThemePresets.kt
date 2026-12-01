@@ -35,6 +35,7 @@ private fun typographyDefaults(
     subhead: TextStyle = native.titleSmall,
     footnote: TextStyle = native.bodySmall,
     buttonSize: TextUnit = 14.sp,
+    buttonSmall: TextStyle = native.labelLarge.copy(fontSize = buttonSize),
     dialogTitle: TextStyle = native.headlineSmall,
     dialogBody: TextStyle = native.bodyMedium,
     /** Material's menu items are 14sp; a style may keep body size. */
@@ -45,7 +46,7 @@ private fun typographyDefaults(
     body = native.bodyLarge, bodySmall = native.bodyMedium, subhead = subhead,
     caption = native.bodySmall, label = native.labelLarge, headline = native.titleMedium,
     footnote = footnote, button = native.labelLarge.copy(fontSize = buttonSize),
-    buttonSmall = native.labelLarge.copy(fontSize = buttonSize), input = native.bodyLarge,
+    buttonSmall = buttonSmall, input = native.bodyLarge,
     segmented = native.labelLarge.copy(fontSize = buttonSize), menu = menu,
     dialogTitle = dialogTitle, dialogBody = dialogBody,
 ), mapSharedAliases)
@@ -107,6 +108,7 @@ private val RiffetPreset = ThemePreset(
     ),
     typography = typographyDefaults(RiffetStyleTypography, subhead = RiffetStyleTypography.titleSmall,
         footnote = RiffetStyleTypography.titleSmall, buttonSize = 15.sp,
+        buttonSmall = RiffetStyleTypography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp),
         dialogTitle = RiffetStyleTypography.headlineSmall, menu = RiffetStyleTypography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp)),
     motion = RiffetMotionTokens, motionEasing = StandardMotionEasing, mutedNativeContainer = false,
 )
