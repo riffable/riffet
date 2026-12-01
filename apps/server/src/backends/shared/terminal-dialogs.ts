@@ -1,7 +1,7 @@
 import type {
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { NativeInteractions, type NativeInteractionGuard } from '../../agent-host/interactions.js';
+import { NativeInteractions, type NativeInteractionGuard, type ScreenAnswerFollowup } from '../../agent-host/interactions.js';
 import type { TerminalService } from '../../terminal/service.js';
 
 /**
@@ -90,8 +90,8 @@ export class TerminalDialogObserver {
     return dialog;
   }
 
-  respond(session: Session, response: NativeInteractionResponse, guard?: NativeInteractionGuard): Promise<NativeInteractionResult> {
-    return this.interactions.respond(session, response, guard);
+  respond(session: Session, response: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
+    return this.interactions.respond(session, response, guard, followup);
   }
 
   /**

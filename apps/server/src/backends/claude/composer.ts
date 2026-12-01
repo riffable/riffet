@@ -127,7 +127,7 @@ export class ComposerDriver {
    * version the box may just be drawn differently, so Enter is pressed on the bound and `awaitReceipt`
    * judges what happened.
    */
-  async submitPaste(control: TerminalInteractionControl, text: string, before: string | undefined, boxVerified: boolean, pending: PendingSend): Promise<boolean> {
+  async submitPaste(control: TerminalInteractionControl, text: string, before: string | undefined, boxVerified: boolean, pending: PendingSend, canSubmit: (screen: string) => boolean): Promise<boolean> {
     let changed = false;
     let stopped: unknown;
     const shown = !text || await waitFor(async () => {
@@ -150,6 +150,9 @@ export class ComposerDriver {
       console.warn('[claude] paste not shown within the window; handing over to the receipt wait', { sessionId: this.deps.sessionId(), windowMs: SUBMIT_VISIBLE_TIMEOUT_MS });
       return false;
     }
+    // A modal can take the keyboard after paste, even when it leaves the filled composer on screen.
+    const screen = await control.screen();
+    if (!screen?.trim() || !canSubmit(screen)) return false;
     checkSendInterrupt(pending);
     pending.submittedAt = Date.now();
     await control.keys(['Enter']);
@@ -267,8 +270,11 @@ export class ComposerDriver {
    * so a dialog that moved on or a key that was lost never submits a different answer. Returns why
    * nothing was submitted, or nothing once Enter went out.
    */
-  async answerScreenQuestion(control: { screen(): Promise<string | undefined>; keys(keys: string[]): Promise<void>; paste(text: string, submit: boolean): Promise<void> }, { text, choice }: ScreenAnswer): Promise<string | undefined> {
-    const read = async () => parseClaudeScreenQuestion(await control.screen() ?? '');
+  async answerScreenQuestion(control: { screen(): Promise<string | undefined>; keys(keys: string[]): Promise<void>; paste(text: string, submit: boolean): Promise<void> }, { text, choice }: ScreenAnswer, stillCurrent: (frame: string) => boolean): Promise<string | undefined> {
+    const read = async () => {
+      const frame = await control.screen() ?? '';
+      return stillCurrent(frame) ? parseClaudeScreenQuestion(frame) : undefined;
+    };
     const question = await read();
     if (!question) return 'Claude Code’s question is no longer on screen. Nothing was submitted; sync the state.';
     const target = text ? question.options.length : choice;
@@ -293,6 +299,7 @@ export class ComposerDriver {
       }
       if (!typed) return 'Claude Code did not show the typed answer. Nothing was submitted; open the terminal or try again.';
     }
+    if ((await read())?.focus !== target) return 'The Claude Code question changed before submission. Open the terminal to continue.';
     await control.keys(['Enter']);
     return undefined;
   }

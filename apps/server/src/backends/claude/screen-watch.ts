@@ -1,4 +1,4 @@
-import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, NativeTurnTarget, Run, Session } from '../../../../../packages/contracts/src/index.js';
+import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, NativeTurnTarget, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
@@ -7,9 +7,8 @@ import { claudeAgentRows, claudeComposerText, claudeComposerVisible, claudeFoote
 import { ClaudeTranscript } from './history.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
-import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
-import { pause, screenDialogEndorsed } from './launch.js';
+import { inspectClaudeScreen, pause, screenDialogEndorsed, type ClaudeScreenState } from './launch.js';
 import { ComposerDriver, FOOTER_KEY_MS, type ScreenAnswer } from './composer.js';
 import { ClaudeInteractions } from './interactions.js';
 import { ClaudeSends } from './sends.js';
@@ -110,7 +109,7 @@ export class ClaudeScreenWatch {
   schedulePolling(): void {
     if (this.deps.disposed() || !this.deps.monitorStarted()) return;
     const quiet = this.deps.state().mainTurn.kind === 'idle' && this.deps.state().background.length === 0 && this.deps.state().cliQueue.length === 0;
-    const dormant = this.dormancy.dormant(this.deps.listeners.size > 0 || !quiet || !!this.deps.sends.activeWebTurn || !!this.deps.nativeTurn() || !!this.deps.sends.pendingSend || this.deps.sends.queuedSends.length > 0 || this.deps.interactions.hasPending());
+    const dormant = this.dormancy.dormant(this.deps.listeners.size > 0 || !quiet || !!this.deps.sends.activeWebTurn || !!this.deps.nativeTurn() || !!this.deps.sends.pendingSend || this.deps.sends.queuedSends.length > 0 || this.deps.interactions.hasPending() || this.deps.screenAttention());
     const changed = dormant !== this.pollDormant;
     const waking = this.pollDormant === true && !dormant;
     this.pollDormant = dormant;
@@ -137,13 +136,55 @@ export class ClaudeScreenWatch {
     if (waking) { void this.deps.reads.refreshTranscript().catch(() => undefined); void this.refreshScreenState(); }
   }
 
-  /** Whether a dialog the screen shows is one this CLI is known to wait on (see `screenDialogEndorsed`). */
-  endorsesDialog(dialog: NativeInteraction): boolean {
+  private hasQuestionHookDue(): boolean {
     const now = Date.now();
     for (const [toolUseId, at] of this.questionHooksDue) if (now - at >= QUESTION_HOOK_GRACE_MS) this.questionHooksDue.delete(toolUseId);
+    return this.questionHooksDue.size > 0;
+  }
+
+  /** Whether a dialog the screen shows is one this CLI is known to wait on (see `screenDialogEndorsed`). */
+  endorsesDialog(dialog: NativeInteraction): boolean {
     return screenDialogEndorsed(dialog, {
-      held: this.deps.interactions.hasPending(), turnOpen: this.deps.state().mainTurn.kind !== 'idle', open: this.deps.transcript.openToolUses(), questionHookDue: this.questionHooksDue.size > 0,
+      held: this.deps.interactions.hasPending(), turnOpen: this.deps.state().mainTurn.kind !== 'idle', open: this.deps.transcript.openToolUses(), questionHookDue: this.hasQuestionHookDue(),
     });
+  }
+
+  inspect(screen: string, terminal: TerminalInfo): ClaudeScreenState {
+    return inspectClaudeScreen(screen, terminal, dialog => this.endorsesDialog(dialog), this.hasQuestionHookDue());
+  }
+
+  /** Publish what owns the keyboard. A shared card gets its public id from TerminalDialogObserver. */
+  private publishScreen(blocked: boolean, interaction?: NativeInteraction): void {
+    if (this.screenHeld()) return;
+    this.deps.setScreenAttention(blocked);
+    this.deps.setStatus({ ...this.deps.status(), interaction });
+  }
+
+  /** The locked capture can reveal an obstacle before the next poll. Hold dispatch until the composer returns. */
+  blocksSend(screen: string, terminal: TerminalInfo): boolean {
+    if (this.screenHeld()) return true;
+    const current = this.inspect(screen, terminal);
+    if (current.kind === 'composer' || (current.kind === 'unknown' && !screen.trim())) return false;
+    this.publishScreen(true, current.kind === 'dialog' ? current.interaction : undefined);
+    return true;
+  }
+
+  /** Follow a committed key through a redraw. Only the shared observer can return a shared card's public id. */
+  afterScreenAnswer(screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined {
+    if (this.deps.disposed() || this.deps.binding.terminalId !== terminal.id || this.deps.binding.terminalExited) return;
+    if (this.screenHeld()) {
+      const interaction = this.deps.status().interaction;
+      return interaction ? { status: 'advanced', interaction } : undefined;
+    }
+    const current = this.inspect(screen, terminal);
+    const interaction = current.kind === 'dialog' ? current.interaction : undefined;
+    // Polling releases the gate when the prompt returns. A single inter-page frame can also contain a composer.
+    if (current.kind !== 'composer') this.publishScreen(true, interaction);
+    if (interaction) return { status: 'advanced', interaction };
+    // The observer will publish its own card. A terminal-only page has no receipt we can verify.
+    if (current.kind === 'composer' || current.kind === 'shared') return { status: 'completed' };
+    if (current.kind === 'terminal') return { status: 'uncertain', message: 'Continue in the Claude Code terminal.' };
+    return undefined;
   }
 
   /**
@@ -198,7 +239,7 @@ export class ClaudeScreenWatch {
         this.releaseScreen = { runId: run.id, terminalId, epoch: terminal.epoch, state: 'waiting' };
       } else if (previous.state === 'notified') this.releaseScreen = { ...previous, state: 'waiting_after_notification' };
     }
-    if (!releaseScreenReady(screen)) return false;
+    if (!screen || !releaseScreenReady(screen) || this.inspect(screen, terminal).kind !== 'composer') return false;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited' || checked.kind !== 'native'
       || checked.sessionId !== current.id || checked.projectId !== current.projectId
@@ -233,27 +274,26 @@ export class ClaudeScreenWatch {
       // After a wake, only a fresh failure seen by this poll can re-arm it. If the probe's read
       // repeatedly fails while polling succeeds, the dispatcher's retry budget still runs out.
       if (!screen && pending?.state === 'waiting_after_notification') this.releaseScreen = { ...pending, state: 'waiting' };
-      if (screen === undefined) return;
+      if (!screen?.trim()) return;
       void this.convergeBackground(screen).catch(() => undefined);
-      const drawn = claudeScreenInteraction(screen, terminal);
-      // A dialog the shared terminal observer lifts and answers (see `claudeScreenInteraction`): the
-      // session waits on it, and the card comes from the observer alone.
-      const shape = drawn ? undefined : parseDialog(screen, terminal);
       const delivered = this.deps.interactions.delivered();
-      if ((drawn || shape) && delivered.length) {
+      let surface = delivered.length ? inspectClaudeScreen(screen, terminal, () => true) : this.inspect(screen, terminal);
+      const blocking = surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal';
+      if (blocking && delivered.length) {
         // The dialog drawn while the hook was held may take a moment to close; past that it is the CLI asking
         // again, which the delivered answer can no longer settle and only the screen can answer.
         if (delivered.some(item => Date.now() - item.candidate!.deliveredAt < REPROMPT_SETTLE_MS)) return;
         for (const item of delivered) this.deps.interactions.confirmProviderInteraction(item, 'Claude Code asked again in its terminal dialog.', 'uncertain');
+        // A held request can endorse a generic menu. Check again after withdrawing that request.
+        surface = this.inspect(screen, terminal);
       }
-      const interaction = drawn && this.endorsesDialog(drawn) ? drawn : undefined;
-      const observed = shape !== undefined && this.endorsesDialog(shape.interaction);
-      // The dialog a stop is closing (its request refused, the stop key pressed) is not asked again while the stop
-      // waits; if the stop fails, the next look after it shows the dialog that stayed.
-      if ((interaction || observed) && this.deps.stops.interrupting) return;
-      if (interaction || observed) {
-        this.deps.setScreenAttention(true);
-        this.deps.setStatus({ ...this.deps.status(), interaction: interaction ?? (isClaudeScreenInteraction(this.deps.status().interaction) ? undefined : this.deps.status().interaction) });
+      if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
+        if (!this.deps.stops.interrupting) this.publishScreen(true, surface.kind === 'dialog' ? surface.interaction : undefined);
+        return;
+      }
+      if (surface.kind === 'unknown' && this.deps.screenAttention()) {
+        // Withdraw the old card during a redraw, but keep the dispatch gate closed.
+        this.publishScreen(true);
         return;
       }
       const cleared = this.deps.screenAttention();
@@ -261,7 +301,7 @@ export class ClaudeScreenWatch {
       // A launched Claude whose SessionStart hook never came (it is lost, late, or of a source we did
       // not expect) would sit on `starting` for good: `send()` refuses it, and the cold-terminal
       // refresh stops once the launch is done. A drawn input box ends the wait.
-      if (this.deps.state().process === 'starting' && this.deps.binding.started && claudeComposerVisible(screen)) {
+      if (this.deps.state().process === 'starting' && this.deps.binding.started && surface.kind === 'composer') {
         this.deps.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined, interaction: undefined });
         return;
       }
@@ -345,7 +385,7 @@ export class ClaudeScreenWatch {
       const terminal = await this.deps.host.terminal.get(terminalId);
       const initialScreen = await control.screen() ?? '';
       const current = claudeScreenInteraction(initialScreen, terminal);
-      if (current?.id !== response.interactionId || current.revision !== response.revision) {
+      if (current?.id !== response.interactionId || current.revision !== response.revision || !this.endorsesDialog(current)) {
         throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s notice changed. Sync the current request before answering.', 409);
       }
       if (this.deps.interactions.hasPending() || this.deps.status().interaction?.transport === 'protocol') {
@@ -366,45 +406,40 @@ export class ClaudeScreenWatch {
       }
       // A form's Enter acts on its focused row (a toggle flips), so Continue is pressed on its own row. Moving
       // the cursor answers nothing; the fence below is still written before the one key that does.
-      let pressed = current;
+      const stillCurrent = (frame: string) => !this.deps.interactions.hasPending() && this.endorsesDialog(current)
+        && claudeScreenInteraction(frame, terminal)?.id === current.id;
       if (!answer && response.action === 'continue') {
-        let screen = await control.screen() ?? '';
+        let screen = initialScreen;
         for (let step = 0; step < CONFIRM_ROW_STEPS; step++) {
           const row = parseClaudeScreenDialog(screen)?.confirmRow;
           if (row === undefined || row === 'focused') break;
           await control.keys([row === 'below' ? 'Down' : 'Up']);
           await pause(FOOTER_KEY_MS);
           screen = await control.screen() ?? '';
+          if (!stillCurrent(screen)) throw new AppError('NATIVE_INTERACTION_STALE', 'The Claude Code form changed while moving to Continue.', 409);
         }
         const row = parseClaudeScreenDialog(screen)?.confirmRow;
-        const moved = claudeScreenInteraction(screen, terminal);
-        if ((row !== undefined && row !== 'focused') || !moved) {
-          throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s Continue row could not be focused. Sync the current request or open the terminal.', 409);
-        }
-        pressed = moved;
+        if (row !== undefined && row !== 'focused') throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s Continue row could not be focused.', 409);
       }
       // The terminal write can succeed before its acknowledgement or the following read fails.
       // Persist the fence first so retrying this request can never press the key twice.
       this.deps.interactions.saveResponse(response, fingerprint, { status: 'uncertain', message: 'Claude Code has not yet confirmed the notice response.' });
       try {
         if (answer) {
-          const failure = await this.deps.composer.answerScreenQuestion(control, answer);
+          const failure = await this.deps.composer.answerScreenQuestion(control, answer, stillCurrent);
           if (failure) return { status: 'uncertain', message: failure } satisfies NativeInteractionResult;
         } else await control.keys([key!]);
+        let settled = 0;
         for (let attempt = 0; attempt < 50; attempt++) {
           await new Promise(resolvePause => setTimeout(resolvePause, 60));
           const screen = await control.screen();
-          if (screen === undefined) continue;
-          const next = claudeScreenInteraction(screen, terminal);
-          if (next?.id === pressed.id) continue;
-          if (next) {
-            this.deps.setScreenAttention(true);
-            this.deps.setStatus({ ...this.deps.status(), interaction: next });
-            return { status: 'advanced', interaction: next } satisfies NativeInteractionResult;
-          }
-          this.deps.setScreenAttention(false);
-          if (isClaudeScreenInteraction(this.deps.status().interaction)) this.deps.setStatus({ ...this.deps.status(), interaction: undefined });
-          return { status: 'completed' } satisfies NativeInteractionResult;
+          if (screen === undefined || claudeScreenInteraction(screen, terminal)?.id === current.id) { settled = 0; continue; }
+          const result = this.afterScreenAnswer(screen, terminal);
+          if (result?.status === 'completed') {
+            if (++settled < 5) continue;
+            if (this.inspect(screen, terminal).kind === 'composer') this.publishScreen(false);
+          } else settled = 0;
+          if (result) return result;
         }
         return { status: 'uncertain', message: 'Claude Code has not closed the notice yet. Sync the state or open the terminal.' } satisfies NativeInteractionResult;
       } catch {

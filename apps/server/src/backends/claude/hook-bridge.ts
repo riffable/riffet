@@ -196,7 +196,7 @@ export class ClaudeHookBridge {
       // A frame that reaches the route itself is newer than one still waiting for the wake.
       this.pendingStatus.delete(sessionId);
     }
-    return route ? await route(payload, deliveryId, signal) : {};
+    return route && !signal.aborted ? await route(payload, deliveryId, signal) : {};
   }
 
   /** Asks for the conversation's runtime and waits (briefly) until its route exists. */
@@ -207,10 +207,25 @@ export class ClaudeHookBridge {
     if (!asking) {
       asking = (async () => {
         const deadline = Date.now() + WAKE_WAIT_MS;
-        let ours = false;
-        try { ours = await Promise.race([this.wake!(sessionId), new Promise<boolean>(resolve => setTimeout(() => resolve(false), WAKE_WAIT_MS).unref?.())]); }
-        catch { ours = false; }
-        if (!ours) { this.foreign.set(sessionId, Date.now()); if (this.foreign.size > 256) this.foreign.delete(this.foreign.keys().next().value!); return false; }
+        let timeout: NodeJS.Timeout | undefined;
+        let ours: boolean | undefined;
+        try {
+          ours = await Promise.race([this.wake!(sessionId), new Promise<undefined>(resolve => {
+            timeout = setTimeout(() => resolve(undefined), WAKE_WAIT_MS);
+            timeout.unref?.();
+          })]);
+        } catch {
+          return false;
+        } finally {
+          clearTimeout(timeout);
+        }
+        // Only a completed negative lookup establishes ownership. A slow or failed wake can succeed next time.
+        if (ours === false) {
+          this.foreign.set(sessionId, Date.now());
+          if (this.foreign.size > 256) this.foreign.delete(this.foreign.keys().next().value!);
+          return false;
+        }
+        if (!ours) return this.routes.has(sessionId);
         while (!this.routes.has(sessionId) && Date.now() < deadline && !this.closed) await new Promise(resolve => setTimeout(resolve, 40));
         return this.routes.has(sessionId);
       })().finally(() => { this.waking.delete(sessionId); });

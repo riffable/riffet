@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NativeHookServer } from './hook-server.js';
@@ -80,6 +82,35 @@ describe('native hook loopback transport', () => {
     }
     await write({}, 0o644);
     expect((await invoke(['8000', '--descriptor', descriptor], payload)).stdout).toBe('');
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a replacement permission bridge and does not repeat a delivered hook after disconnect', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'riffet-hook-restart-')); cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const descriptor = join(root, 'claude-hook.json');
+    const write = (target: { url: string; token: string }) =>
+      writeFile(descriptor, JSON.stringify({ ...target, pid: process.pid, heartbeatAt: Date.now() }), { mode: 0o600 });
+    const handler = vi.fn(async () => ({ decision: 'served' }));
+    const successor = new NativeHookServer(handler); cleanups.push(() => successor.close());
+    const target = await successor.start();
+    const args = ['4000', '--descriptor', descriptor];
+    const payload = { hook_event_name: 'PermissionRequest', session_id: 'session' };
+
+    const waiting = invoke(args, payload);
+    await delay(300);
+    await write(target);
+    expect(await waiting).toEqual({ code: 0, stdout: '{"decision":"served"}\n', stderr: '' });
+
+    const disconnected = createServer(req => {
+      req.once('end', () => { void write(target).finally(() => req.destroy()); });
+      req.resume();
+    });
+    cleanups.push(() => new Promise<void>(resolve => disconnected.close(() => resolve())));
+    await new Promise<void>(resolve => disconnected.listen(0, '127.0.0.1', resolve));
+    const address = disconnected.address();
+    if (!address || typeof address === 'string') throw new Error('No test hook endpoint');
+    await write({ url: `http://127.0.0.1:${address.port}`, token: 'test' });
+    expect(await invoke(args, payload)).toEqual({ code: 0, stdout: '', stderr: '' });
     expect(handler).toHaveBeenCalledTimes(1);
   });
 });

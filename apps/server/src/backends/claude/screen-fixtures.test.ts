@@ -9,7 +9,7 @@ import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { localRedactions } from '../../../../../scripts/terminal-fixture-guards.js';
 import { screenMarkdown } from './live/markdown.js';
 import { readScreenTurn } from './live/screen.js';
-import { claudeScreenInteraction, parseClaudeScreenQuestion } from './screen-dialog.js';
+import { claudeScreenInteraction, claudeTerminalBlocker, parseClaudeScreenQuestion } from './screen-dialog.js';
 
 /**
  * Real Claude Code screens, one directory per version (`scripts/probe-claude-e2e.ts --capture`). Every reader the
@@ -99,6 +99,32 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
     expect(claudeComposerVisible(screen)).toBe(false);
     expect(parseClaudeScreenQuestion(screen)?.options.length).toBeGreaterThanOrEqual(2);
     expect(claudeScreenInteraction(screen, terminal)).toMatchObject({ kind: 'question', transport: 'terminal' });
+  },
+  'question-multi': screen => {
+    expect(claudeTerminalBlocker(screen)).toBe('question');
+    expect(parseDialog(screen, terminal)).toBeUndefined();
+    expect(claudeScreenInteraction(screen, terminal)).toBeUndefined();
+    // The same recording's Submit tab has no key hint. It remains a native question until closed.
+    const review = `${screen.slice(0, screen.indexOf('Which colors should we include?'))}Review your answers\n\n⚠ Some questions are unanswered\n\n❯ 1. Submit answers\n  2. Cancel`;
+    expect(claudeTerminalBlocker(review)).toBe('question');
+    expect(claudeScreenInteraction(review, terminal)).toBeUndefined();
+  },
+  'auto-mode-setup-existing': screen => {
+    const original = parseDialog(screen, terminal);
+    expect(original?.interaction).toMatchObject({
+      kind: 'confirmation',
+      title: 'You already have auto-mode entries — add to them, or start fresh?',
+      actions: [
+        { id: 'option:option-0', label: '1. Add to them (keeps your existing entries)' },
+        { id: 'option:option-1', label: '2. Start fresh (replaces the environment section)' },
+        { id: 'option:option-2', label: '3. Cancel' },
+      ],
+    });
+    const ascii = `> /auto-mode-setup\n${screen.slice(screen.indexOf('▔')).replace(/▔/g, '─').replace('❯ 1.', '> 1.')}`;
+    const moved = ascii.replace('> 1.', '  1.').replace('  2.', '> 2.');
+    expect(parseDialog(moved, terminal)).toMatchObject({ focus: 1, interaction: { id: original?.interaction.id, revision: original?.interaction.revision } });
+    expect(parseDialog(ascii.replace('    3. Cancel\n', ''), terminal)).toBeUndefined();
+    expect(parseDialog(`${ascii}\n${'─'.repeat(100)}\n❯ pending draft\n${'─'.repeat(100)}`, terminal)).toBeUndefined();
   },
   'background-list': screen => {
     expect(claudeComposerText(screen)).toBeUndefined();

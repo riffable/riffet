@@ -163,7 +163,7 @@ interface ParentProgress {
   turnState: ClaudeSessionState;
   parents: Map<string, string>;
   meter: ClaudeStepMeter;
-  /** Calls the conversation's own thread has made and not had answered yet, in order. */
+  /** Unanswered main-thread calls of the current turn of this native session. */
   openCalls: Map<string, OpenToolUse>;
   aiTitle?: string;
   customTitle?: string;
@@ -445,14 +445,18 @@ export class ClaudeTranscript {
       };
       try {
         for (const { index, value } of newRows) {
-          const rowSignals = claudeRowSignals(value, progress.parents, activeTurnOf(progress.turnState.mainTurn)?.promptId);
+          const active = activeTurnOf(progress.turnState.mainTurn);
+          const rowSignals = claudeRowSignals(value, progress.parents, active?.promptId);
           signals.push(...rowSignals);
           if (value.type === 'user' && typeof value.uuid === 'string') userIds.add(value.uuid);
           if (value.type === 'ai-title' && typeof value.aiTitle === 'string') progress.aiTitle = value.aiTitle;
           if (value.type === 'custom-title' && typeof value.customTitle === 'string') progress.customTitle = value.customTitle;
           const goalChange = claudeGoalChange(progress.goal, value);
           if (goalChange !== undefined) progress.goal = goalChange ?? undefined;
-          trackOpenToolUses(progress.openCalls, value);
+          if (index > (preceding?.count ?? 0) && active) {
+            const rowPromptId = promptIdOf(value) ?? (typeof value.parentUuid === 'string' ? progress.parents.get(value.parentUuid) : undefined);
+            if (rowPromptId === undefined || rowPromptId === active.promptId) trackOpenToolUses(progress.openCalls, value);
+          }
           const events = mapRow(value, index, this.session, progress.state, this.hooks);
           progress.meter.add(value, events);
           for (const event of events) {
@@ -467,6 +471,7 @@ export class ClaudeTranscript {
           for (const signal of rowSignals) {
             const transition = reduce(progress.turnState, signal);
             progress.turnState = transition.state;
+            if (transition.started || transition.ended) progress.openCalls.clear();
             const ended = transition.ended;
             if (!ended?.promptId || !['stop', 'duration', 'interrupted', 'stop_failure'].includes(ended.reason)) continue;
             placeInjected();
@@ -843,11 +848,14 @@ export class ClaudeTranscript {
   }
 
   /**
-   * Calls the conversation's own thread has made and not had answered yet. Whatever the CLI draws that
-   * waits on a person (a permission, a question, a plan) belongs to one of them.
+   * Calls the current main turn has made and not had answered yet. They can identify a live hook or
+   * screen dialog when the input agrees. A turn identified by a hook must also match the reader's turn.
    */
-  openToolUses(): OpenToolUse[] {
-    return [...(this.progress?.openCalls.values() ?? [])];
+  openToolUses(promptId?: string): OpenToolUse[] {
+    const progress = this.progress;
+    if (this.state !== 'ok' || !progress) return [];
+    if (promptId !== undefined && activeTurnOf(progress.turnState.mainTurn)?.promptId !== promptId) return [];
+    return [...progress.openCalls.values()];
   }
 
   /**

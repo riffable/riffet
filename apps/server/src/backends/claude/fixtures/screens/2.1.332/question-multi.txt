@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Sonnet 4.6 · API Usage Billing
+ ▝▝   ▝▝   ~/project
+
+
+❯ Ask me to choose sample options.
+
+⏺ Please choose the options for the sample.
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Colors  ☐ Size  ☐ Finish  ✔ Submit  →
+
+Which colors should we include?
+
+❯ 1. [ ] Red
+         The red option.
+  2. [ ] Blue
+         The blue option.
+  3. [ ] Green
+         The green option.
+  4. [ ] Yellow
+         The yellow option.
+  5. [ ] Type something
+     Next
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

@@ -45,6 +45,8 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 被后一条 prompt 顶掉的回合（`superseded`，没见到它的 Stop）是推断不是结束（T8）：`runtime.ts#onTurnEnded` 不为它报 Run 终态，交给核心的空闲收敛记「结果未确认」。注意转写读取在读到下一条 prompt 行时仍会给上一回合写 `completed`（`lane-read.ts#open`），日志的 G3 要求非末尾回合都有结束行，这一路经 `DispatchFeed` 仍会结算 Run，要去掉得先改日志约束。
 ## 外部行为
 
+- 原生多题或多选提问在终端作答，状态为 `attention`。自动模式邀请里的 Yes 由 Claude 自己推进到 `/auto-mode-setup`；已有配置的三项选择经共享终端交互逐页作答。冷重接、轮询和发送前用 `launch.ts#inspectClaudeScreen` 判断键盘归属；上一张卡消失或捕获失败时，仍等下一页或输入框。在输入框缺失时发消息也会挂起派发，恢复后由状态变化唤醒队列。
+
 - Riffet 的 `--mcp-config` 给 HTTP 和 stdio 连接都写入毫秒级 `timeout`。Claude Code 也用它抬高 HTTP 首字节和工具空闲超时的下限。
 - `/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。交接时先从旧转写认领回执，再让旧 ID 下仍未认领的 `uncertain` 消息让出队列。下一条消息等 hook 确认后写入同一终端。新转写可能还没创建，替换后的读取器要接收 hook 里的路径。
 - 屏幕：输入框、页脚 agent 列表与任务入口见 `apps/server/src/adapters/cli/claude-code.ts#claudeComposer`，对话框见 `screen-dialog.ts`。各版本录制在 `fixtures/screens/`，测试 `screen-fixtures.test.ts`。打开页脚的任务入口时，2.1.332 只有一项任务会直接显示详情页，多项才打开列表。
@@ -54,7 +56,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - `Read` 结果的图片取自该次调用在转写中的字节，原路径留在工具记录。路径图片只记引用，已内联的小图沿用原数据。`image-snapshots.ts#readClaudeImage` 经所属会话的日志核对引用后按行偏移读取。打开以前导入的会话时，`transcript-source.ts#repairReadImages` 给已有结果补引用，保留原有回合和日志代次。
 - hook（UserPromptSubmit、Stop、StopFailure、PermissionRequest、PreToolUse、PreCompact 等）：入口 `hook-bridge.ts#ClaudeHookBridge`，改变回合状态的 hook 在会话未就绪时要等其运行时拉起。录制与转写同在 `fixtures/transcript-hooks/<版本>`，重录方式同上。
 - 权限对话框先在屏幕上读出（`claude-screen:` 卡），PermissionRequest hook 随后到达并取代它；此时回答屏幕卡返回 `NATIVE_INTERACTION_STALE`，客户端等协议卡到达后再答，自动化脚本要等 `transport === 'protocol'`。
-- 状态描述文件由 `hook-cli.mjs` 每次 hook 时重读，所以比服务活得更久的 CLI 能找到重启后的服务。
+- `PermissionRequest` 缺少 `tool_use_id` 时，提问先追平转写，再处理 hook 的回合信号。缺少对应的 `PreToolUse` 时，只接回当前主回合中输入完全相同且唯一未闭合的 `AskUserQuestion`。启动时在转写服务就绪后、等待插件和任务恢复前注册 hook 的会话唤醒回调。 描述文件的重连规则见共享后端模块。
 - 流在输出中途断开时（`isApiErrorMessage`、`truncatedAfterOutput: true`，2.1.322 的 `API Error: Connection lost mid-response`），CLI 只写这条错误行，已经画到屏幕上的正文不进转写。错误在屏幕上是回答下面单独的一个 `⏺` 块（`fixtures/transcript-hooks/2.1.322/stop-failure.jsonl`），会接替草稿的 id，所以要记住它接替的那一块；StopFailure hook 先于错误行到达。草稿若按普通的回合结束收回，这段回答会从时间线上消失，阅读中的视图也会落在空白处。
 - 子 agent 的后台任务（例如 Bash 超时后被转入后台）完成时，CLI 也会在主转写里写一条 `queue-operation` enqueue/remove，`<tool-use-id>` 指向子 agent 的调用，随后由子 agent 取走。主会话既没发起也没挂着这个调用的报告不建活动（`activity.ts#notified`），否则它会作为孤立的一行出现在主时间线末尾。
 - CLI 重启后会补报上一进程遗留的后台任务：先写 `queue-operation` enqueue/dequeue，再写一条 `queueTranscriptOnly: true` 的 task-notification 行，这一行不开回合；回执扫描（`transcript-source.ts#suffixPrompts`）照样消耗队列项，且通知只配对通知、消息只配对消息，否则后续消息会停在「等待上一条消息确认」。多行粘贴经 `<pasted_content id="xxxx">` 包裹前，CLI 会把正文里的 `<pasted_content` / `</pasted_content` 转义为 `<\pasted_content` / `<\/pasted_content`：`rows.ts#stripPastedContent` 单趟按相同 `id` 配对解包并在块内逆转义，所有文本回执比对经 `rows.ts#claudeSamePrompt` 走 `samePromptText`（`lane-read.ts` 的队列哈希也经 `claudePromptKey` 归一化并兼容旧 cursor），已写 `queueReleasedAt` 的旧 Run 不再参与无标文本认领；`screen-watch.ts#canReleaseAfterLaterTurn` 仅在栅栏后存在独立归属且有显式 `turn_duration`/`stop_hook_summary` 结束的已完成回合且终端空闲无接管时自动释放旧 `uncertain` 队列锁。

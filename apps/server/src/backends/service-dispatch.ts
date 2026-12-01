@@ -250,7 +250,7 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
         if (backendIdOf(latest) !== selected.driver.id || latest.backendProfileId !== before.backendProfileId) return false;
         if (selected.driver.status(deps.host, latest, selected.profile).interaction) return false;
         return selected.driver.endorsesScreenDialog?.(deps.host, latest, observed) ?? true;
-      });
+      }, driver.afterScreenAnswer?.bind(driver, current));
     }
     return driver.respond(deps.host, current, profile, response);
   });

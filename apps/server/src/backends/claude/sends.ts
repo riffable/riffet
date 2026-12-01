@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import type { NativeInteraction, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
+import type { NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { materializeNativeInput } from '../attachments.js';
 import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
@@ -7,8 +7,6 @@ import { claudeComposer, claudeComposerHoldsPrompt, claudeComposerVisible, claud
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { ClaudeTranscript } from './history.js';
 import { claudePromptKey, claudeSamePrompt, stripPastedContent } from './rows.js';
-import { claudeScreenInteraction } from './screen-dialog.js';
-import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { type ClaudeSessionState, type Transition } from './session-state.js';
 import { string, backendId, asRecord, pause } from './launch.js';
 import { ComposerDriver, FOOTER_KEY_MS, checkSendInterrupt, type PendingSend } from './composer.js';
@@ -118,7 +116,7 @@ export interface ClaudeSendsDeps {
   status(): NativeStatus;
   terminalId(): string | undefined;
   assertExpectedStop(stop: NativeStopRequest, terminalId: string, allowEnded?: boolean, stopping?: NativeTurnTarget): Promise<void>;
-  endorsesDialog(dialog: NativeInteraction): boolean;
+  blocksSend(screen: string, terminal: TerminalInfo): boolean;
   noteActivity(): void;
   ownPublishedTurn(promptId: string | undefined, runId: string): void;
   refreshTranscript(follow?: boolean): Promise<void>;
@@ -321,9 +319,9 @@ export class ClaudeSends {
         const info = await this.deps.host.terminal.get(terminalId);
         // A menu can appear between polls while leaving the input box drawn. Refuse before the
         // dispatch fence so the message stays queued and no paste or Enter answers the menu.
-        const dialog = screen === undefined ? undefined
-          : claudeScreenInteraction(screen, info) ?? parseDialog(screen, info)?.interaction;
-        if (dialog && this.deps.endorsesDialog(dialog)) throw new AppError('CLI_INTERACTION_REQUIRED', 'Resolve the pending Claude interaction before sending another message', 409);
+        if (screen !== undefined && this.deps.blocksSend(screen, info)) {
+          throw new AppError('CLI_INTERACTION_REQUIRED', 'Claude Code is not at its input prompt; check its terminal', 409);
+        }
         // The box has to be there to type into; whether a turn runs is not read from it.
         if (!claudeComposerVisible(screen)) throw new AppError('CLI_BUSY', 'Claude Code is not at its input prompt', 409);
         // A reader who opened a background agent's view leaves the composer talking to that agent; the
@@ -367,7 +365,8 @@ export class ClaudeSends {
         });
         pending.fenced = true;
         await control.paste(text, false);
-        const pressed = await this.deps.composer.submitPaste(control, text, composerBefore, !untested, pending);
+        const pressed = await this.deps.composer.submitPaste(control, text, composerBefore, !untested, pending, frame => !this.deps.blocksSend(frame, info));
+        if (isSlashCommand && !pressed) throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code has not confirmed the command was submitted.', 409);
         if (!isSlashCommand) await this.awaitReceipt(pending, control, text, composerBefore, !pressed);
       });
       if (text.trim() === '/clear') {
@@ -440,8 +439,7 @@ export class ClaudeSends {
         // A menu can be drawn over a box that still shows the paste; Enter would answer it. `send()` refuses the same before pasting.
         const terminalId = this.deps.terminalId();
         const info = terminalId ? await this.deps.host.terminal.get(terminalId).catch(() => undefined) : undefined;
-        const dialog = info ? claudeScreenInteraction(screen, info) ?? parseDialog(screen, info)?.interaction : undefined;
-        if (!info || (dialog && this.deps.endorsesDialog(dialog))) continue;
+        if (!info || this.deps.blocksSend(screen, info)) continue;
         checkSendInterrupt(pending);
         resends += 1;
         pending.submittedAt = Date.now();

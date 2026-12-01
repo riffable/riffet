@@ -290,6 +290,8 @@ function parseDecisionSurface(screen: string, terminal: TerminalIdentity, lines:
   const titleIndex = run.findLastIndex(line => line.endsWith('?'));
   if (titleIndex < 0 || run[titleIndex]!.length > 200) return;
   const title = run[titleIndex]!;
+  // The wizard has its own frame and exact choices. An older preview must not make it a permission card.
+  if (title === AUTO_MODE_EXISTING) return;
 
   // Whatever precedes the question is the preview of the operation being approved. Binary writes
   // preview only a path, and the CLI puts that above the rule, so pick it up from there too.
@@ -338,7 +340,40 @@ export function parseCursorApprovalHistory(screen: string, history: string, term
  * permission title, these bound which hint-closed surfaces can become actionable cards.
  */
 const COMMAND_PERMISSION_TITLE = /^Would you like to run the following command\?$/;
-const HINTED_TITLES = /^(?:Accessing workspace:|Managed settings require approval|Trust gateway|Hooks need review|Implement this plan\.?|Choose what happens to the current task\.?|Review hooks$|Ready to code\?|Claude wants to exit plan mode|Exit plan mode\?|Review plan$|Teach auto mode about your environment\?$|Update available\b)/;
+const HINTED_TITLES = /^(?:Accessing workspace:|Managed settings require approval|Trust gateway|Hooks need review|Implement this plan\.?|Choose what happens to the current task\.?|Review hooks$|Ready to code\?|Claude wants to exit plan mode|Exit plan mode\?|Review plan$|Update available\b)/;
+const AUTO_MODE_INVITATION = 'Teach auto mode about your environment?';
+const AUTO_MODE_EXISTING = 'You already have auto-mode entries — add to them, or start fresh?';
+const AUTO_MODE_OPTIONS = [
+  '1. Add to them (keeps your existing entries)',
+  '2. Start fresh (replaces the environment section)',
+  '3. Cancel',
+];
+const AUTO_MODE_HINT = 'Enter to confirm · Esc to cancel';
+
+function knownSelectTitle(text: string): boolean {
+  return COMMAND_PERMISSION_TITLE.test(text) || HINTED_TITLES.test(text) || text === AUTO_MODE_INVITATION || text === AUTO_MODE_EXISTING;
+}
+
+/** Keep the submitted slash command and other history out of the menu's focus and identity. */
+function autoModePanel(lines: string[]): string[] | undefined {
+  const rule = (line: string) => horizontalRule(line) || /^\s*▔{20,}\s*$/.test(line);
+  const bottomPanel = lines.findLastIndex(rule);
+  if (bottomPanel >= 0) {
+    const panel = lines.slice(bottomPanel + 1);
+    if (textLine(panel.find(line => textLine(line)) ?? '') === AUTO_MODE_EXISTING) {
+      // On terminals without the prompt glyph Claude uses `>` for the focused numbered option.
+      return panel.map(line => line.replace(/^(\s*)>(?=\s+\d+\.\s)/, '$1❯'));
+    }
+  }
+  // Claude can keep the composer drawn underneath the invitation while the menu owns the keys.
+  const composer = claudeComposerBounds(lines);
+  if (!composer) return;
+  const visible = lines.slice(0, composer.top);
+  const boundary = visible.findLastIndex(rule);
+  if (boundary < 0) return;
+  const panel = visible.slice(boundary + 1);
+  if (textLine(panel.find(line => textLine(line)) ?? '') === AUTO_MODE_INVITATION) return panel;
+}
 
 /**
  * The surfaces that ask the reader to approve a plan and leave plan mode. Claude Code titles the
@@ -369,17 +404,7 @@ function selectHint(line: string): boolean {
  * glyph is what makes them safe to lift. Everything below the hint stays untouched, which is what
  * keeps transcript text that merely quotes option labels from being mistaken for a live dialog.
  */
-function parseHintedSelect(screen: string, terminal: TerminalIdentity, lines: string[]): DialogScreen | undefined {
-  // Claude keeps its input box below the auto-mode invitation, even while the menu owns the keys.
-  // Read only that ruled panel: the composer and earlier turns can carry their own focus glyphs.
-  // Other transcript content above a composer is not a live dialog just because it quotes key hints.
-  const composer = claudeComposerBounds(lines);
-  if (composer) {
-    const above = lines.slice(0, composer.top);
-    const boundary = above.findLastIndex(horizontalRule);
-    const panel = above.slice(boundary + 1);
-    if (boundary >= 0 && panel.find(line => textLine(line))?.trim() === 'Teach auto mode about your environment?') lines = panel;
-  }
+function parseHintedSelect(screen: string, terminal: TerminalIdentity, lines: string[], scoped = false): DialogScreen | undefined {
   let hint = lines.length - 1;
   while (hint >= 0 && !textLine(lines[hint]!)) hint--;
   if (hint < 0 || !selectHint(lines[hint]!) || !onlyBlankLines(lines, hint + 1)) return;
@@ -426,7 +451,7 @@ function parseHintedSelect(screen: string, terminal: TerminalIdentity, lines: st
   for (let index = start - 1; index >= 0; index--) {
     const raw = lines[index]!;
     const text = textLine(raw);
-    if (COMMAND_PERMISSION_TITLE.test(text) || HINTED_TITLES.test(text)) { titleIndex = index; break; }
+    if (knownSelectTitle(text)) { titleIndex = index; break; }
     // Only the currently visible candidate may supply its title. Completed dialogs, separators,
     // new input turns and unknown standalone questions are not command/plan context to walk across.
     // Quoted command questions and labelled Thread/Reason details remain ordinary body text; a bare
@@ -443,6 +468,8 @@ function parseHintedSelect(screen: string, terminal: TerminalIdentity, lines: st
   if (titleIndex < 0) return;
   const title = textLine(lines[titleIndex]!);
   if (title.length > 200) return;
+  if (title === AUTO_MODE_EXISTING && (!scoped || textLine(lines[hint]!) !== AUTO_MODE_HINT
+    || parsed.rows.length !== AUTO_MODE_OPTIONS.length || parsed.rows.some((row, index) => row.label !== AUTO_MODE_OPTIONS[index]))) return;
   const commandPermission = COMMAND_PERMISSION_TITLE.test(title);
   // This exact TRAE surface has four numbered choices. A clipped three-row repaint must not turn
   // into an actionable subset (in particular, one without its reject choice).
@@ -530,7 +557,7 @@ function parseModal(screen: string, terminal: TerminalIdentity, lines: string[])
 const MODAL_TITLES = /^(?:Workspace Trust Required|MCP Server Approval Required|Suggested Plan)$/;
 export function isKnownBlockingTitle(title: string): boolean {
   const text = title.replace(/^(?:⚠️?\s*)/, '').trim();
-  return COMMAND_PERMISSION_TITLE.test(text) || HINTED_TITLES.test(text) || PLAN_TITLES.test(text) || MODAL_TITLES.test(text);
+  return knownSelectTitle(text) || PLAN_TITLES.test(text) || MODAL_TITLES.test(text);
 }
 
 /**
@@ -540,10 +567,13 @@ export function isKnownBlockingTitle(title: string): boolean {
  *
  * Order matters: the rule-and-question shape is tried before the hint-closed shape, so Cursor's
  * decision surfaces keep their richer title/message extraction. `parseHintedSelect` runs last and
- * only claims screens that end on a CLI key hint, which no transcript does.
+ * only claims screens that end on a CLI key hint. The ruled auto-mode panels are already scoped
+ * to their own title, so they can use the select parser directly without borrowing a preview.
  */
 export function parseChoiceDialog(screen: string, terminal: TerminalIdentity): DialogScreen | undefined {
   const lines = linesOf(screen);
+  const panel = autoModePanel(lines);
+  if (panel) return parseHintedSelect(screen, terminal, panel, true);
   const plan = parsePlan(screen, terminal, lines);
   // A plan the strict parser turned down was truncated on screen. Approving a plan nobody can
   // finish reading is worse than answering it in the terminal, so the shape parser stays out.

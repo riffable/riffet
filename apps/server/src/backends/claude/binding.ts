@@ -216,8 +216,13 @@ export class ClaudeTerminalBinding {
       // and outranks the dialog the CLI draws for that same request, which it alone can answer (see `refreshScreenState`).
       const held = this.deps.interactions.hasPending() || this.deps.status().interaction?.transport === 'protocol';
       const keepInteraction = held || (this.deps.status().interaction !== undefined && !isClaudeScreenInteraction(this.deps.status().interaction));
-      this.deps.setScreenAttention(!held && (inspected.interaction !== undefined || inspected.observed === true));
-      const interaction = held ? this.deps.status().interaction : inspected.interaction ?? (keepInteraction ? this.deps.status().interaction : undefined);
+      const screen = inspected.screen;
+      // A failed capture or an incomplete redraw cannot release a terminal that was waiting.
+      if (held || inspected.process === 'exited' || (screen && screen.kind !== 'unknown')) {
+        this.deps.setScreenAttention(!held && inspected.process !== 'exited' && screen?.kind !== 'composer');
+      }
+      const interaction = held || (!screen && inspected.process !== 'exited') ? this.deps.status().interaction
+        : screen?.kind === 'dialog' ? screen.interaction : keepInteraction ? this.deps.status().interaction : undefined;
       if (inspected.process === 'alive') this.terminalExitNotice = undefined;
       const exitNotice = inspected.process === 'exited' && inspected.terminal?.id === this.terminalExitNotice?.terminalId
         ? this.terminalExitNotice?.message : undefined;

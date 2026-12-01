@@ -5,7 +5,7 @@ import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { randomUUID } from 'node:crypto';
 import { rm, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session } from '../../../../../packages/contracts/src/index.js';
+import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AGENT_CALL_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { activityId } from '../../journal/activity.js';
@@ -647,6 +647,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   }
 
   interaction(_host: NativeBackendHost, session: Session): NativeInteraction | undefined { return this.runtimes.get(session.id)?.status.interaction; }
+
+  afterScreenAnswer(session: Session, screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined {
+    return this.runtimes.get(session.id)?.afterScreenAnswer(screen, terminal);
+  }
 
   /** Without a running runtime only the screens that block the CLI by themselves are believed. */
   endorsesScreenDialog(_host: NativeBackendHost, session: Session, dialog: NativeInteraction): boolean {

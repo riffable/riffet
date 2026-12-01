@@ -27,6 +27,20 @@ describe('Claude hook bridge for a conversation with no runtime', () => {
     expect(asked).toEqual(['ours', 'theirs']);
   });
 
+  it('wakes a managed session on the next hook after a transient lookup failure', async () => {
+    const bridge = new ClaudeHookBridge();
+    let attempts = 0;
+    bridge.setWake(async sessionId => {
+      if (++attempts === 1) throw new Error('Startup interrupted the lookup');
+      bridge.register(sessionId, async () => ({ routed: true }));
+      return true;
+    });
+    const dispatch = dispatchOf(bridge);
+    const payload = { session_id: 'ours', hook_event_name: 'PermissionRequest' };
+    expect(await dispatch(payload)).toEqual({});
+    expect(await dispatch(payload)).toEqual({ routed: true });
+  });
+
   it('sends a session the CLI moved to (`/clear`) to the runtime of the conversation that launched it', async () => {
     const bridge = new ClaudeHookBridge();
     const unregister = bridge.register('before', async payload => ({ routed: payload.session_id }), 'conversation');

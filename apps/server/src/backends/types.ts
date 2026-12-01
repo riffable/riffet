@@ -732,6 +732,8 @@ export interface NativeBackendDriver {
    * A driver that leaves this out accepts every dialog the screen shows.
    */
   endorsesScreenDialog?(host: NativeBackendHost, session: Session, dialog: NativeInteraction): boolean;
+  /** Inspect a readable frame after a shared dialog was answered and disappeared. Undefined waits for the redraw. */
+  afterScreenAnswer?(session: Session, screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined;
   /** Evidence of the owning Riffet run, independent of whether the protocol accepts steering. */
   ownedForegroundTurn?(session: Session): (NativeTurnTarget & { ownerRunId: string }) | undefined;
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus;

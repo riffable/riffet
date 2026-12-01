@@ -10,7 +10,8 @@ import { launchSource, modelSourceOf, resolveSource, sourceEndpoint } from '../s
 import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cli-resolve.js';
 import { parseVersion, versionAtLeast, type CliVersion, type CliVersionRange } from '../shared/cli-version.js';
 import type { NativeBackendAvailability, NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
-import { claudeScreenInteraction, isClaudeScreenInteraction } from './screen-dialog.js';
+import { claudeOwnedScreenInteraction, claudeTerminalBlocker, isClaudeScreenInteraction } from './screen-dialog.js';
+import { claudeComposerBounds } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import type { ClaudeProcess } from './session-state.js';
@@ -266,10 +267,7 @@ interface SavedTerminalInspection {
   terminal?: TerminalInfo;
   /** `unknown` when the terminal could not be looked at: neither proof of life nor of exit. */
   process: ClaudeProcess | 'unknown';
-  /** A blocking dialog the CLI drew itself, from the screen. */
-  interaction?: NativeInteraction;
-  /** A dialog the shared terminal observer lifts and answers; the phase needs it, the card is its own. */
-  observed?: boolean;
+  screen?: ClaudeScreenState;
   notice?: string;
 }
 
@@ -309,6 +307,25 @@ export function screenDialogEndorsed(dialog: NativeInteraction, evidence: Screen
   return dialog.kind === 'question' ? evidence.open.some(call => call.name === 'AskUserQuestion') : evidence.open.length > 0;
 }
 
+/** Only the owner of a recognized card can publish its id or answer it. */
+export type ClaudeScreenState =
+  | { kind: 'dialog'; interaction: NativeInteraction }
+  | { kind: 'shared' | 'terminal' | 'composer' | 'unknown' };
+
+export function inspectClaudeScreen(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue = false): ClaudeScreenState {
+  const shared = parseDialog(screen, terminal);
+  const dialog = shared?.interaction ?? claudeOwnedScreenInteraction(screen, terminal);
+  if (dialog && endorsed(dialog)) return shared ? { kind: 'shared' } : { kind: 'dialog', interaction: dialog };
+  if (!dialog) {
+    const blocker = claudeTerminalBlocker(screen);
+    if (blocker && !(blocker === 'question' && questionHookDue)) return { kind: 'terminal' };
+  }
+  // A rule followed by a focused numbered option also looks like the start of a box.
+  // Dispatch and dialog completion require both edges, or a bare prompt at the end of the pane.
+  const lines = screen.trimEnd().split(/\r?\n/);
+  return { kind: claudeComposerBounds(lines) || /^[❯>]$/.test(lines.at(-1)?.trim() ?? '') ? 'composer' : 'unknown' };
+}
+
 /**
  * Look at a saved terminal without starting, restarting, or sending input to Claude. Whether the CLI
  * is alive is a fact about the terminal; what it is doing is not read here (that is the transcript's).
@@ -327,11 +344,8 @@ export async function inspectSavedTerminal(host: NativeBackendHost, session: Ses
   }
   if (terminal.state === 'exited') return { terminal, process: 'exited' };
   const screen = await host.terminal.screen(terminal.id).catch(() => undefined);
-  if (screen === undefined) return { terminal, process: 'alive' };
-  const interaction = claudeScreenInteraction(screen, terminal);
-  if (interaction && endorsed(interaction)) return { terminal, process: 'alive', interaction };
-  const observed = interaction ? undefined : parseDialog(screen, terminal);
-  return { terminal, process: 'alive', ...(observed && endorsed(observed.interaction) ? { observed: true } : {}) };
+  if (!screen?.trim()) return { terminal, process: 'alive' };
+  return { terminal, process: 'alive', screen: inspectClaudeScreen(screen, terminal, endorsed) };
 }
 
 export function permissionArgs(permission?: string): string[] {

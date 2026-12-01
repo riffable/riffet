@@ -11,6 +11,7 @@ type Control = Parameters<Parameters<TerminalService['withInteraction']>[1]>[0];
 export type DialogTerminal = Pick<TerminalService, 'get' | 'screen' | 'withInteraction'>;
 /** Re-evaluated at the mutation boundary; protocol/policy changes do not take the terminal lock. */
 export type NativeInteractionGuard = (interaction: NativeInteraction) => boolean | Promise<boolean>;
+export type ScreenAnswerFollowup = (screen: string, terminal: TerminalInfo) => NativeInteractionResult | undefined;
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 40));
 const stale = () => new AppError('NATIVE_INTERACTION_STALE', 'The CLI prompt changed; sync and try again', 409);
 
@@ -82,7 +83,7 @@ export class NativeInteractions {
     return (await this.read(await this.terminal.screen(info.id), info))?.interaction ?? null;
   }
 
-  respond(session: Session, input: NativeInteractionResponse, guard?: NativeInteractionGuard): Promise<NativeInteractionResult> {
+  respond(session: Session, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
     if (session.kind !== 'native' || !session.terminalId || session.archivedAt) throw new AppError('TERMINAL_NOT_RUNNING', 'This conversation has no running CLI', 409);
     if (!input || ![input.requestId, input.interactionId, input.revision, input.action].every(value => typeof value === 'string' && value.length > 0 && value.length <= 200)) throw new AppError('INVALID_INTERACTION', 'The interaction request is invalid', 400, undefined, { reason: 'request' });
     if (input.selectedIds !== undefined && (!Array.isArray(input.selectedIds) || input.selectedIds.length > 100 || input.selectedIds.some(value => typeof value !== 'string' || value.length > 100))) throw new AppError('INVALID_INTERACTION', 'The selected options are invalid', 400, undefined, { reason: 'selection' });
@@ -96,7 +97,7 @@ export class NativeInteractions {
       if (this.requests.size >= 256) throw new AppError('INTERACTION_BUSY', 'Too many interaction requests; try again shortly', 429);
     }
     const record = { payload, done: false, evictable: false, promise: Promise.resolve<NativeInteractionResult>({ status: 'uncertain' }) };
-    record.promise = this.execute(session.terminalId, input, guard).then(result => { record.evictable = result.status !== 'uncertain'; return result; }, error => {
+    record.promise = this.execute(session.terminalId, input, guard, followup).then(result => { record.evictable = result.status !== 'uncertain'; return result; }, error => {
       // `execute` only rejects before it starts mutating the TUI (busy, stale revision, invalid
       // action, etc.). Those failures are safe to retry with the same idempotency key; keeping
       // the rejected promise would make a transient TERMINAL_INTERACTION_BUSY permanent.
@@ -108,7 +109,7 @@ export class NativeInteractions {
     return record.promise;
   }
 
-  private async execute(terminalId: string, input: NativeInteractionResponse, guard?: NativeInteractionGuard): Promise<NativeInteractionResult> {
+  private async execute(terminalId: string, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
     return this.terminal.withInteraction(terminalId, async control => {
       this.active.add(terminalId);
       try {
@@ -197,21 +198,25 @@ export class NativeInteractions {
           const inOther = current.rows[current.focus]?.other;
           const key = input.action === 'previous' ? (inOther ? 'BTab' : 'Left') : input.action === 'next' ? (inOther ? 'Tab' : 'Right') : input.action === 'skip' ? 'Escape' : 'Enter';
           await write(() => control.keys([key]));
-          /**
-           * A blocking dialog that is gone for several consecutive reads is the CLI having taken the
-           * key. The footer test alone only ever holds for Cursor: Claude Code and Codex have no such
-           * status line, so every answer of theirs used to end as "not confirmed" even though the CLI
-           * had already moved on — which is what left an answered card on screen until the reader
-           * pressed 同步. Only *readable* panes count: a blank or unparsed frame is what a redraw
-           * looks like, and treating that as success would clear the card on no evidence at all.
-           */
+          // A driver can recognize its own next page and require a real prompt to close the dialog.
+          // Allow a few redraws: a wizard can briefly draw the composer between its pages.
           let gone = 0;
           for (let attempt = 0; attempt < 50; attempt++) {
             await pause();
             const screen = await control.screen();
             const next = await this.read(screen, info);
-            if (next && next.interaction.id !== identity) return { status: 'advanced', interaction: next.interaction };
+            if (next && next.interaction.id !== identity) {
+              if (!guard || await guard(next.interaction)) return { status: 'advanced', interaction: next.interaction };
+              return { status: 'uncertain' };
+            }
             if (!next && screen !== undefined) {
+              if (followup) {
+                const result = followup(screen, info);
+                if (result && result.status !== 'completed') return result;
+                gone = result ? gone + 1 : 0;
+                if (gone >= 5) return result!;
+                continue;
+              }
               if (cursorApproval) {
                 if (!hasCursorApprovalTitle(screen) && this.options.settledScreen?.(screen)) return { status: 'completed' };
                 continue;

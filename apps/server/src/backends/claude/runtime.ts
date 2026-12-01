@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../errors.js';
-import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session } from '../../../../../packages/contracts/src/index.js';
+import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { isLiveActivity, withActivity } from '../../journal/activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { isVerifiedCliVersion, type CliVersionRange } from '../shared/cli-version.js';
@@ -181,7 +181,7 @@ export class ClaudeSessionRuntime {
       status: () => this.status,
       terminalId: () => this.binding.terminalId,
       assertExpectedStop: (...args) => this.stops.assertExpectedStop(...args),
-      endorsesDialog: (...args) => this.watch.endorsesDialog(...args),
+      blocksSend: (...args) => this.watch.blocksSend(...args),
       noteActivity: (...args) => this.noteActivity(...args),
       ownPublishedTurn: (...args) => this.ownPublishedTurn(...args),
       refreshTranscript: (...args) => this.reads.refreshTranscript(...args),
@@ -720,6 +720,7 @@ export class ClaudeSessionRuntime {
   refreshTerminalStatus(force?: boolean): Promise<void> { return this.binding.refreshTerminalStatus(force); }
   canReleaseInput(run: Run): Promise<boolean> { return this.watch.canReleaseInput(run); }
   canReleaseAfterLaterTurn(run: Run): Promise<boolean> { return this.watch.canReleaseAfterLaterTurn(run); }
+  afterScreenAnswer(screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined { return this.watch.afterScreenAnswer(screen, terminal); }
   endorsesDialog(dialog: NativeInteraction): boolean { return this.watch.endorsesDialog(dialog); }
   /** The screen read in flight and the two reads the tests drive by hand. */
   get screenDialogTask(): Promise<void> | undefined { return this.watch.screenDialogTask; }

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeInteraction, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
@@ -41,7 +42,7 @@ function session(patch: Partial<Session> = {}): Session {
 
 interface Harness { service: NativeBackendService; emit: (message: NativeControlMessage) => void; driverResponds: NativeInteraction[]; terminalWrites: string[][]; attach: () => void; }
 
-function harness(options: { backendId?: 'claude' | 'cursor'; screenDialogs?: false; readScreen?(): void; screen?: string; protocolInteraction?: NativeInteraction; deferTerminal?: boolean; endorsed?: boolean; beforeOperation?: () => void; beforeControl?: () => void; afterKey?: (keys: string[]) => void; afterEnterScreen?: string } = {}): Harness {
+function harness(options: { backendId?: 'claude' | 'cursor'; screenDialogs?: false; readScreen?(): void; screen?: string; protocolInteraction?: NativeInteraction; deferTerminal?: boolean; endorsed?: boolean; beforeOperation?: () => void; beforeControl?: () => void; afterKey?: (keys: string[]) => void; afterEnterScreen?: string; afterScreenAnswer?: NativeBackendDriver['afterScreenAnswer'] } = {}): Harness {
   let current = session({ backendId: options.backendId ?? 'claude', ...(options.deferTerminal ? { terminalId: undefined } : {}) });
   const terminalWrites: string[][] = [];
   const driverResponds: NativeInteraction[] = [];
@@ -60,6 +61,7 @@ function harness(options: { backendId?: 'claude' | 'cursor'; screenDialogs?: fal
       : { phase: 'busy' as const }),
     interaction: () => options.protocolInteraction,
     endorsesScreenDialog: () => options.endorsed ?? true,
+    afterScreenAnswer: options.afterScreenAnswer,
     respond: async (_host: unknown, _session: Session, _profile: ProfileConfig, response: { interactionId: string }) => {
       driverResponds.push(response as unknown as NativeInteraction);
       return { status: 'completed' as const };
@@ -220,6 +222,28 @@ describe('terminal dialogs in the backend service', () => {
       expect(await service.respondInteraction(session(), { ...response, requestId: `midway-${supersededBy}`, action: 'option:option-1' })).toEqual(result);
       expect(terminalWrites).toEqual([['Down']]);
     }
+  });
+
+  it('waits across an unrecognized redraw and advances to the auto-mode wizard without repeating Yes', async () => {
+    const page = await readFile(new URL('./claude/fixtures/screens/2.1.332/auto-mode-setup-existing.txt', import.meta.url), 'utf8');
+    vi.useFakeTimers();
+    const options = {
+      screen: ['Teach auto mode about your environment?', '', ' ❯ 1. Yes', '   2. Not now', "   3. Don't show again",
+        '', 'Enter to confirm · Esc to cancel'].join('\n'),
+      afterEnterScreen: '> /auto-mode-setup', afterScreenAnswer: () => undefined,
+    };
+    const { service, terminalWrites } = build(options);
+    const invite = (await service.interaction(session()))!;
+    const response = { interactionId: invite.id, revision: invite.revision, requestId: 'setup', action: 'option:option-0' };
+    const answering = service.respondInteraction(session(), response);
+    await vi.advanceTimersByTimeAsync(400);
+    options.screen = page;
+    await vi.advanceTimersByTimeAsync(400);
+    const result = await answering;
+    expect(result).toMatchObject({ status: 'advanced', interaction: { title: 'You already have auto-mode entries — add to them, or start fresh?' } });
+    expect((await service.interaction(session()))?.id).toBe(result.interaction?.id);
+    expect(await service.respondInteraction(session(), response)).toEqual(result);
+    expect(terminalWrites).toEqual([['Enter']]);
   });
 
   it('replays a terminal receipt after its screen disappears without a second side effect', async () => {

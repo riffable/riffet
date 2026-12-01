@@ -142,7 +142,7 @@ export class ClaudeHookRoutes {
    * hook can itself open the turn it belongs to.
    */
   async handleHook(payload: Record<string, unknown>, deliveryId: string, signal: AbortSignal): Promise<HookReply> {
-    if (this.deps.disposed()) return {};
+    if (this.deps.disposed() || signal.aborted) return {};
     const event = string(payload.hook_event_name);
     // A status line frame is not a hook and carries no event name; it is the one place the CLI
     // states the context window (see `context.ts` and `statusline-cli.mjs`).
@@ -324,13 +324,19 @@ export class ClaudeHookRoutes {
 
   private async onPermissionRequest(hook: HookCall): Promise<HookReply> {
     const { payload, deliveryId, signal } = hook;
-    this.noteToolHook(hook);
     // A question is answered here, not in its PreToolUse hook: Claude Code writes the assistant rows in
     // front of a tool call (the text, the thinking, the call itself) only once every PreToolUse hook has
     // returned, so a hook held open for a person keeps all of them off the transcript for as long as the
     // person takes. By this hook the rows are down, and the dialog the CLI draws meanwhile is not lifted
     // while the card is up (see `refreshScreenState`).
-    if (payload.tool_name === 'AskUserQuestion') return await this.deps.interactions.awaitQuestion(payload, deliveryId, signal);
+    if (payload.tool_name === 'AskUserQuestion') {
+      // Take up older transcript rows before a hook with a newer prompt opens its turn.
+      await this.deps.reads.refreshTranscript().catch(() => undefined);
+      if (signal.aborted || this.deps.disposed()) return {};
+      this.noteToolHook(hook);
+      return await this.deps.interactions.awaitQuestion(payload, signal);
+    }
+    this.noteToolHook(hook);
     const decision = await this.deps.interactions.awaitPermission(payload, deliveryId, signal);
     await this.deps.interactions.observeDecision(payload, decision);
     return decision;
@@ -345,7 +351,7 @@ export class ClaudeHookRoutes {
     const toolName = string(payload.tool_name);
     if (toolId && toolName) {
       if (toolName === 'AskUserQuestion') this.deps.watch.questionAnnounced(toolId);
-      this.deps.interactions.announceToolUse(toolName, asRecord(payload.tool_input) ?? {}, toolId);
+      this.deps.interactions.announceToolUse(toolName, asRecord(payload.tool_input) ?? {}, toolId, payload);
     }
     // Noted before the edit as well: a command in another conversation that ends before this PostToolUse leaves the file alone.
     const editing = editedPath(payload, this.deps.project.cwd);

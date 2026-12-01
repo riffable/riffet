@@ -592,6 +592,23 @@ describe('Claude configure against a CLI this process did not launch', () => {
     const call = (input: Record<string, unknown>) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'ask-1', name: 'AskUserQuestion', input }], stop_reason: 'tool_use' } });
     const asked = { questions: [{ header: 'Check', question: 'Shall I verify the long session from the logs?', options: [{ label: 'Yes, verify' }, { label: 'Later' }] }] };
 
+    it('holds a reattached multi-question terminal at attention until its composer returns', async () => {
+      const screen = await readFile(new URL('./fixtures/screens/2.1.332/question-multi.txt', import.meta.url), 'utf8');
+      const h = await makeHarness({ screen });
+      await appendRows(h, humanRow('p-open'), call(asked));
+      await h.attachColdRuntime('attention');
+      expect(h.adapter.interaction(h.host, h.getSession())).toBeUndefined();
+      const terminalId = h.savedTerminalId;
+      h.terminals.screens.set(terminalId, 'Redrawing');
+      const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshTerminalStatus(force: boolean): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+      await runtime.refreshTerminalStatus(true);
+      expect(h.adapter.status(h.host, h.getSession()).phase).toBe('attention');
+      h.terminals.screens.set(terminalId, IDLE_SCREEN);
+      await runtime.refreshTerminalStatus(true);
+      expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
+      expect(h.control.keys).toEqual([]);
+    });
+
     it('shows nothing for a menu after a finished turn', async () => {
       const h = await makeHarness({ screen: menu });
       await appendRows(h, humanRow('p-done'), { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Shall I verify the long session from the logs?' }], stop_reason: 'end_turn' } }, durationRow());
@@ -1244,6 +1261,9 @@ describe('Claude protocol interaction acknowledgement', () => {
 
   it('answers Claude Code’s own question by moving its cursor, then presses Enter exactly once', async () => {
     const h = await start();
+    await appendRows(h, humanRow('p-scope'), { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'ask-scope',
+      name: 'AskUserQuestion', input: { questions: [{ question: 'Which scope?', options: [{ label: 'Small' }, { label: 'Large' }] }] } }] } });
+    await h.read();
     const rule = '─'.repeat(80);
     let focus = 1, typed: string | undefined, submitted = false;
     const row = (index: number, label: string) => `${focus === index ? '❯' : ' '} ${index}. ${label}`;
@@ -1540,6 +1560,54 @@ describe('Claude following the permission mode its own CLI reports', () => {
     expect(card).toMatchObject({ kind: 'question', requestId: 'ask-1' });
     await h.adapter.respond(h.host, h.getSession(), h.profile, { interactionId: card.id, revision: card.revision, requestId: 'web-1', action: 'answer', selectedIds: [card.options[1]!.id] });
     expect(await hook).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { ...toolInput, answers: { 'Continue?': 'No' } } } } });
+  });
+
+  it('recovers a live question from the current turn when its PreToolUse was lost', async () => {
+    const h = await makeHarness();
+    await startIdle(h);
+    const sessionId = h.getSession().nativeSessionId;
+    const options = [{ label: 'Alpha' }, { label: 'Beta' }];
+    const toolInput = { questions: [{ question: 'Which items?', options, multiSelect: true }, { question: 'Which comes first?', options }] };
+    const call = (id: string) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: toolInput }] } });
+    await appendRows(h, humanRow('p-old'));
+    await h.deliver({ hook_event_name: 'PreToolUse', session_id: sessionId, prompt_id: 'p-old', tool_name: 'AskUserQuestion', tool_use_id: 'old-question', tool_input: toolInput });
+    await appendRows(h, call('old-question'), durationRow(), humanRow('p-current'));
+    // PermissionRequest can arrive before Claude flushes the tool row and does not supply its id.
+    const hook = h.deliver({ hook_event_name: 'PermissionRequest', session_id: sessionId, prompt_id: 'p-current', tool_name: 'AskUserQuestion', tool_input: toolInput });
+    await appendRows(h, call('current-question'));
+    const card = await waitFor(() => h.adapter.interaction(h.host, h.getSession()));
+    expect(card).toMatchObject({ transport: 'protocol', requestId: 'current-question' });
+    const first = await h.adapter.respond(h.host, h.getSession(), h.profile, {
+      interactionId: card.id, revision: card.revision, requestId: 'web-1', action: 'answer', selectedIds: card.options.map(option => option.id),
+    });
+    expect(first.status).toBe('advanced');
+    const next = first.interaction!;
+    const answer = h.adapter.respond(h.host, h.getSession(), h.profile, {
+      interactionId: next.id, revision: next.revision, requestId: 'web-2', action: 'answer', selectedIds: [next.options[0]!.id],
+    });
+    const answered = { ...toolInput, answers: { 'Which items?': 'Alpha, Beta', 'Which comes first?': 'Alpha' } };
+    expect(await hook).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: answered } } });
+    await h.deliver({ hook_event_name: 'PostToolUse', session_id: sessionId, prompt_id: 'p-current', tool_name: 'AskUserQuestion', tool_use_id: 'current-question', tool_input: answered, tool_response: 'answered' });
+    expect((await answer).status).toBe('completed');
+  });
+
+  it('refuses an ambiguous question id and only matches announcements from the requesting agent', async () => {
+    const h = await makeHarness();
+    await startIdle(h);
+    const payload = {
+      session_id: h.getSession().nativeSessionId, tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question: 'Continue?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+    };
+    await h.deliver({ ...payload, hook_event_name: 'PreToolUse', tool_use_id: 'main-one' });
+    await h.deliver({ ...payload, hook_event_name: 'PreToolUse', tool_use_id: 'main-two' });
+    await h.deliver({ ...payload, hook_event_name: 'PreToolUse', tool_use_id: 'child-one', agent_id: 'child' });
+    expect(await h.deliver({ ...payload, hook_event_name: 'PermissionRequest' })).toEqual({});
+
+    await h.deliver({ ...payload, hook_event_name: 'PostToolUseFailure', tool_use_id: 'main-two' });
+    const hook = h.deliver({ ...payload, hook_event_name: 'PermissionRequest' });
+    expect(await waitFor(() => h.adapter.interaction(h.host, h.getSession()))).toMatchObject({ requestId: 'main-one' });
+    await h.deliver({ session_id: payload.session_id, hook_event_name: 'SessionEnd' });
+    expect(await hook).toEqual({});
   });
 
   it('keeps a permission request answerable for as long as the CLI waits, and leaves 延长 as a no-op', async () => {
@@ -2190,7 +2258,9 @@ describe('Claude sending while background work is tracked', () => {
     await expect(h.adapter.send(h.host, request(h, '别插队'))).rejects.toMatchObject({ code: 'CLI_BUSY' });
     await h.deliver({ hook_event_name: 'Stop', session_id: h.getSession().nativeSessionId, prompt_id: 'p-busy' });
     h.control.screens = [BARE_SCREEN];
-    await expect(h.adapter.send(h.host, request(h, '没有输入框'))).rejects.toThrow(/not at its input prompt/);
+    await expect(h.adapter.send(h.host, request(h, '没有输入框'))).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('attention');
+    expect(h.adapter.interaction(h.host, h.getSession())).toBeUndefined();
     expect(h.control.pastes).toEqual([]);
   });
 

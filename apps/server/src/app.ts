@@ -389,6 +389,8 @@ export async function createApp(options: AppOptions = {}) {
   // Codex one then logs its own draft chunks over the ones the transcript reads.
   const ingest=new TranscriptIngest({journal:store.journal,source:id=>nativeBackends.transcriptSource(id)});
   nativeBackends.attachIngest(ingest,journalFeed);
+  // Install the wake route before yielding to startup work, when the bridge can publish its descriptor.
+  claudeAdapter.setHookWake(nativeSessionId=>nativeBackends.wakeNativeSession('claude',nativeSessionId));
   // T1 (docs/TURN-LIFECYCLE.md): before the dispatcher resumes anything, so no fence is committed unrecorded.
   const stopJournalingInputs=journalSentInputs(store,ingest);
   // Evaluated only once the backends exist, since turning a plugin on refreshes their catalogs.
@@ -401,8 +403,6 @@ export async function createApp(options: AppOptions = {}) {
   options.onStartupPhase?.('services');
   // A plugin turned off, or switched to another version, while it had running tasks goes ahead once the last one ends.
   tasks.subscribe((event:{state:Parameters<typeof isOpen>[0]})=>{if(!isOpen(event.state))plugins.tasksChanged();});
-  // A Claude CLI that outlived the previous server posts hooks before any client opens its conversation: bring the conversation up for them.
-  claudeAdapter.setHookWake(nativeSessionId=>nativeBackends.wakeNativeSession('claude',nativeSessionId));
   const dispatchRuntime={withSession:<T>(id:string,operation:()=>Promise<T>,options?:{detached?:boolean})=>options?.detached?sessionLock.withDetachedSession(id,operation):sessionLock.withSession(id,operation),ensure:(session:import('../../../packages/contracts/src/index.js').Session,options?:{initialPrompt?:string;beforeSpawn?:()=>void|Promise<void>})=>nativeBackends.ensure(session,options)};
   // Every turn starts from a checkpoint of the project's uncommitted files, so it can be undone.
   // A project outside Git simply has none; checkpoint failure never fails the turn.

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { NativeInteraction, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { claudeComposerBounds } from '../../adapters/cli/claude-code.js';
+import { claudeBackgroundScreen, claudeComposerBounds } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 
 const ID_PREFIX = 'claude-screen:';
@@ -10,7 +10,7 @@ const AUTO_MODE_TITLE = "Auto mode can't check actions in this session";
 const AUTO_MODE_FOOTER = 'Enter to stay in auto mode · shift+Tab to leave for accept edits mode and stop · Esc to cancel';
 const RULE = /^\s*─{20,}\s*$/;
 /** A numbered list means Enter picks whichever row is highlighted, which a confirm button must not do blindly. */
-const NUMBERED_OPTION = /^\s*(?:[❯›]\s*)?\d+\.\s/;
+const NUMBERED_OPTION = /^\s*(?:[❯›>]\s*)?\d+\.\s/;
 /**
  * The same blind press without numbers: `Enter` on a list, tab or settings surface activates whatever
  * it has highlighted (`←/→ to switch · ↑/↓ to navigate · Enter to select · Esc to close`), which is
@@ -32,6 +32,11 @@ const FOCUS_MARK = /^\s*(?:❯|›|>)?\s*/;
 const QUESTION_FOOTER = /^Enter to select\s+·\s+↑\/↓ to navigate(?:\s+·\s+ctrl\+g to edit in Vim)?\s+·\s+Esc to cancel$/;
 const FREE_TEXT_LABEL = 'Type something.';
 const QUESTION_OPTION = /^(\s*)([❯›]\s*)?(\d+)\.\s+(.+)$/;
+const QUESTION_TABS = /^\s*←.*[□☐✓✔☑].*\bSubmit\b.*→\s*$/;
+const QUESTION_CHECKBOX = /^\s*(?:[❯›>]\s*)?\d+\.\s+\[[ xX✓✔]\]\s/;
+const QUESTION_CHAT = /^\s*(?:[❯›>]\s*)?\d+\.\s+Chat about this\s*$/;
+const BLOCKING_HINT = /^(?:Enter|Esc|Space|Tab|Shift\+Tab|Tab\/Arrow keys|ctrl\+g|↑\/↓|←\/→) to [\w]+(?:[ /-]+[\w]+)*$/i;
+const BLOCKING_RULE = /^\s*(?:─{20,}|▔{20,})\s*$/;
 
 const VERB_LABELS: Record<string, string> = { continue: '继续', confirm: '确认', accept: '接受', apply: '应用', cancel: '取消', exit: '退出', 'go back': '返回', skip: '跳过' };
 
@@ -225,6 +230,43 @@ export function isClaudeScreenInteraction(interaction: Pick<NativeInteraction, '
   return interaction?.id.startsWith(ID_PREFIX) === true;
 }
 
+function hasBlockingHints(line: string): boolean {
+  const hints = line.trim().split(/\s+·\s+/);
+  return hints.some(hint => /^(?:Enter|Space) to /i.test(hint)) && /^Esc to (?:cancel|close|go back)$/i.test(hints.at(-1) ?? '')
+    && hints.every(hint => BLOCKING_HINT.test(hint));
+}
+
+/** Foreground panels that own input but whose keyboard actions Riffet cannot reproduce safely. */
+export function claudeTerminalBlocker(screen: string): 'question' | 'modal' | undefined {
+  if (claudeBackgroundScreen(screen)) return undefined;
+  const lines = screen.trimEnd().split(/\r?\n/).slice(-MAX_BODY_LINES);
+  // The key hints must be the last content, taking precedence over an older composer above them.
+  // A narrow pane can wrap the footer once. Require both an action and a way out.
+  let footer = lines.length - 1;
+  let hasHints = hasBlockingHints(lines[footer]!);
+  if (!hasHints && footer > 0) {
+    footer--;
+    hasHints = hasBlockingHints(`${lines[footer]!.trim()} ${lines[footer + 1]!.trim()}`);
+  }
+  if (!hasHints) {
+    // The native Submit tab ends with a numbered list and no footer.
+    const rule = lines.findLastIndex(line => BLOCKING_RULE.test(line));
+    const review = lines.slice(rule + 1).filter(line => line.trim());
+    if (rule >= 0 && QUESTION_TABS.test(review[0] ?? '') && review[1]?.trim() === 'Review your answers'
+      && review.at(-2)?.replace(FOCUS_MARK, '') === '1. Submit answers' && review.at(-1)?.replace(FOCUS_MARK, '') === '2. Cancel'
+      && review.filter(line => FOCUS_ROW.test(line)).length === 1) return 'question';
+    return undefined;
+  }
+  const tail = lines.slice(0, footer);
+  // Tabbed pages and checkbox rows belong to the CLI's own AskUserQuestion wizard. Its chat row
+  // and navigation hints distinguish it from an option list printed in a reply.
+  const tabs = tail.findLastIndex(line => QUESTION_TABS.test(line));
+  const chat = QUESTION_CHAT.test(tail.findLast(line => line.trim()) ?? '');
+  if (chat && (tabs >= 0 || tail.some(line => QUESTION_CHECKBOX.test(line)))) return 'question';
+  const boundary = tail.findLastIndex(line => BLOCKING_RULE.test(line));
+  if (boundary >= 0 && tail.slice(boundary + 1).filter(line => FOCUS_ROW.test(line)).length === 1) return 'modal';
+}
+
 /**
  * A screen has one owner. A dialog the shared terminal parser recognizes (trust, choice lists) is
  * lifted and answered by `TerminalDialogObserver`; reading it here as well would give the same
@@ -232,6 +274,11 @@ export function isClaudeScreenInteraction(interaction: Pick<NativeInteraction, '
  */
 export function claudeScreenInteraction(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>): NativeInteraction | undefined {
   if (parseDialog(screen, terminal)) return undefined;
+  return claudeOwnedScreenInteraction(screen, terminal);
+}
+
+/** Caller has already checked the shared parser. */
+export function claudeOwnedScreenInteraction(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>): NativeInteraction | undefined {
   const question = parseClaudeScreenQuestion(screen);
   if (question) {
     const digest = createHash('sha256').update(`${terminal.id}\0question\0${question.body}`).digest('hex').slice(0, 24);
@@ -248,7 +295,9 @@ export function claudeScreenInteraction(screen: string, terminal: Pick<TerminalI
   if (!dialog) return undefined;
   // The terminal epoch moves whenever a browser takes control, so it is carried but kept out of the
   // identity; otherwise opening the terminal drawer would invalidate an answer in flight.
-  const digest = createHash('sha256').update(`${terminal.id}\0${JSON.stringify(dialog.actions)}\0${dialog.body}`).digest('hex').slice(0, 24);
+  // A form has a dedicated Continue row. Moving to it changes only the cursor, not the form being answered.
+  const body = dialog.confirmRow ? dialog.body.split('\n').map(line => line.replace(FOCUS_MARK, '')).join('\n') : dialog.body;
+  const digest = createHash('sha256').update(`${terminal.id}\0${JSON.stringify(dialog.actions)}\0${body}`).digest('hex').slice(0, 24);
   return {
     id: `${ID_PREFIX}${digest}`, revision: '1', transport: 'terminal', terminalId: terminal.id, epoch: terminal.epoch,
     kind: 'confirmation', title: 'Claude Code 需要确认', message: dialog.body, options: [],

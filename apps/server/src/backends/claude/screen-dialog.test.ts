@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog, parseClaudeScreenQuestion } from './screen-dialog.js';
+import { claudeScreenInteraction, claudeTerminalBlocker, isClaudeScreenInteraction, parseClaudeScreenDialog, parseClaudeScreenQuestion } from './screen-dialog.js';
 
 const rule = '─'.repeat(100);
 const billingNotice = [
@@ -267,5 +267,16 @@ describe('Claude Code screen dialogs', () => {
     const noRule = '  Something happened\n\n  Enter to continue · Esc to cancel\n';
     const idle = `${rule}\n> \n${rule}\n  ? for shortcuts\n`;
     for (const screen of [numbered, footerScrolledAway, noRule, idle]) expect(parseClaudeScreenDialog(screen)).toBeUndefined();
+  });
+
+  it('recognizes an unknown foreground panel without treating its focused option as an answer', () => {
+    const screen = [rule, 'Choose what to keep?', '', '> 1. Keep everything', '  2. Cancel', '', 'Enter to confirm · Esc to cancel'].join('\n');
+    const composer = [rule, '❯ pending draft', rule, '  ? for shortcuts'].join('\n');
+    expect(claudeTerminalBlocker(screen)).toBe('modal');
+    expect(claudeScreenInteraction(screen, { id: 'term-1', epoch: 3 })).toBeUndefined();
+    expect(claudeTerminalBlocker(`${screen}\n${composer}`)).toBeUndefined();
+    expect(claudeTerminalBlocker(`${composer}\n${screen}`)).toBe('modal');
+    expect(claudeTerminalBlocker(`${screen}\n⏺ Still working`)).toBeUndefined();
+    expect(claudeTerminalBlocker(screen.replace('> 1.', '  1.'))).toBeUndefined();
   });
 });
