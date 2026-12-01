@@ -1,12 +1,22 @@
 import { expect, it, vi } from 'vitest';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
+import * as configModule from './config.js';
+import { readProbe } from './flavors.js';
 import { streamTraeDiscussion } from './traex-discussion.js';
 
-it.each(['One answer.', 'Replacement'])('checks the /btw final answer %s and closes only the side subscriber', async final => {
-  const dispose = vi.fn(), detach = vi.fn(async () => {});
+it.each([
+  { final: 'One answer.', remoteAddress: 'unix:///route.sock' },
+  { final: 'Replacement', remoteAddress: 'unix:///route.sock' },
+  { final: 'One answer.', remoteAddress: undefined },
+])('checks the /btw final answer "$final" and releases its connection to $remoteAddress', async ({ final, remoteAddress }) => {
+  const dispose = vi.fn(async () => {}), detach = vi.fn(async () => {});
+  const probe = vi.spyOn(configModule, 'probeAppServer').mockResolvedValue(readProbe(
+    'traecli 0.217.0', 'Usage: traecli app-server --listen ws:// --ws-auth --ws-token-file', '',
+  ));
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const start: CodexAppServerFactory = async options => {
-    expect(options.remoteAddress).toBe('unix:///route.sock');
+    expect(options.remoteAddress).toBe(remoteAddress);
+    expect(options.listen).toBe(remoteAddress ? undefined : 'ws');
     return { dispose, detach, request: async (method: string, params: Record<string, unknown>) => {
       calls.push({ method, params });
       switch (method) {
@@ -30,7 +40,7 @@ it.each(['One answer.', 'Replacement'])('checks the /btw final answer %s and clo
     model: 'model[context=max,effort=high]', system: 'Frozen snapshot',
     messages: [{ role: 'user', content: 'Question?' }], signal: new AbortController().signal,
     idleTimeoutMs: 1000, maxOutputTokens: 100, onDelta: value => text.push(value),
-  }, 'unix:///route.sock');
+  }, remoteAddress).finally(() => probe.mockRestore());
   if (final === 'Replacement') await expect(turn).rejects.toThrow('inconsistent side chat output');
   else await turn;
   expect(calls).toContainEqual({ method: 'thread/start', params: expect.objectContaining({
@@ -38,8 +48,14 @@ it.each(['One answer.', 'Replacement'])('checks the /btw final answer %s and clo
     config: expect.objectContaining({ model_backend_variant: 'max', model_reasoning_effort: 'high', 'features.hooks': false, 'mcp_servers.workspace.enabled': false }),
   }) });
   expect(calls).toContainEqual({ method: 'turn/btw', params: expect.objectContaining({ model: 'model', effort: 'high', question: 'Question?', threadId: 'ephemeral' }) });
-  expect(calls.at(-1)).toEqual({ method: 'thread/unsubscribe', params: { threadId: 'ephemeral' } });
   expect(text.join('')).toBe(final === 'Replacement' ? 'One' : final);
-  expect(detach).toHaveBeenCalledOnce();
-  expect(dispose).not.toHaveBeenCalled();
+  if (remoteAddress) {
+    expect(calls.at(-1)).toEqual({ method: 'thread/unsubscribe', params: { threadId: 'ephemeral' } });
+    expect(detach).toHaveBeenCalledOnce();
+    expect(dispose).not.toHaveBeenCalled();
+  } else {
+    expect(calls.at(-1)?.method).toBe('turn/btw');
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(detach).not.toHaveBeenCalled();
+  }
 });

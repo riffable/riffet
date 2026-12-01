@@ -20,7 +20,7 @@ import type {
   NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativePrewarmRequest, NativePrewarmResult,
 } from '../types.js';
 import { WarmPool } from '@riffet/plugin-api/kit';
-import { sessionWarmKey, startCodexWarm, warmKey, type CodexWarm } from './launch.js';
+import { sessionWarmKey, startCodexWarm, startShortLivedServer, warmKey, type CodexWarm } from './launch.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
 import {
@@ -675,7 +675,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   private async withManagementTransport<T>(project: Project | undefined, profile: NativeBackendProfileConfig, action: (transport: CodexAppServerClient) => Promise<T>): Promise<T> {
     assertSupportedProfile(profile, this.flavor);
     // A management process has no conversation and needs no workspace trust override.
-    const transport = await this.startAppServer({
+    const transport = await startShortLivedServer(this.startAppServer, this.flavor, {
       executable: executableOf(profile, this.flavor), args: [],
       cwd: await queryDirectory(project, profile), env: { ...process.env, ...this.flavor.env({ configDir: profile.config.configDir }) },
       onNotification: () => undefined, onServerRequest: async () => { throw new Error('Management requires interactive authorization'); }, onExit: () => undefined,
@@ -689,7 +689,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     assertSupportedProfile(profile, this.flavor);
     const existing = session ? this.runtimes.get(session.id)?.transport : undefined;
     if (existing?.isOnline) return await read(existing);
-    const transport = await this.startAppServer({
+    const transport = await startShortLivedServer(this.startAppServer, this.flavor, {
       executable: executableOf(profile, this.flavor),
       args: [...this.flavor.args(profile.config), ...(project ? codexTrustArgs(project.cwd) : []), ...extraArgs],
       cwd: await queryDirectory(project, profile),

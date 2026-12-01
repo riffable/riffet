@@ -14,7 +14,7 @@ import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
 /** The traits the Cursor plugin declares (`plugins/riffet/cursor/backend.ts`): the dispatcher reads traits, never a backend id. */
 const CURSOR_TRAITS: NativeBackendTraits = { settlesSlashOnSubmit: true, untaggedEcho: true, ownsSessionObservation: true, resumesByNativeId: true, terminalName: 'Cursor' };
-const TRAITS: Record<string, NativeBackendTraits> = { cursor: CURSOR_TRAITS, claude: CLAUDE_TRAITS, codex: CODEX_TRAITS, dsh: DSH_TRAITS };
+const TRAITS: Record<string, NativeBackendTraits> = { cursor: CURSOR_TRAITS, claude: CLAUDE_TRAITS, codex: CODEX_TRAITS, traex: CODEX_TRAITS, dsh: DSH_TRAITS };
 
 const input = (text: string) => ({ text, attachmentIds: [], context: [] });
 const config = { model: 'gpt-5.6-luna', mode: 'agent' };
@@ -1079,6 +1079,38 @@ describe('NativeDispatcher durable delivery', () => {
     send.kick();
     await until(() => store.getRun(next.id).state === 'completed', 'the next message after the exited turn');
     expect(native.writes).toEqual([{ sessionId: session.id, text: '/clear' }]);
+  });
+
+  it.each([
+    { type: 'run_completed', state: 'completed', stage: 'completed' },
+    { type: 'run_cancelled', state: 'interrupted', stage: 'provider_cancelled' },
+  ] as const)('waits for a bound TRAE app-server to report $type after its companion terminal exits', ({ type, state, stage }) => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, {
+      backendId: 'traex', nativeSessionId: 'daemon-thread',
+      nativeRuntime: { address: 'ws://127.0.0.1:4242', fingerprint: 'daemon' },
+    });
+    const run = accept(session.id, 'daemon-restart', 'continue the task');
+    seedDeliveredRun(store, session, run.id, 'observed', { terminalState: 'exited', terminalKind: 'native' });
+    store.transitionNativeRun(run.id, ['observed'], {
+      backendId: 'traex', nativeSessionId: 'daemon-thread', nativeTurnId: 'daemon-turn',
+    });
+    store.recoverInterruptedRuns();
+    const native = new FakeNative(store);
+    native.initialStatus = { phase: 'offline' };
+    native.currentStatus = { phase: 'offline' };
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    cleanups.push(() => store.close(), () => send.close());
+
+    send.kick();
+    expect(store.getRun(run.id)).toMatchObject({ state: 'running', native: { delivery: 'observed', stage: 'executing' } });
+
+    native.emit(session.id, { type: 'events', events: [{
+      ...makeEvent(session.id, 1, type, ''), nativeTurnId: 'daemon-turn',
+      data: { nativeSessionId: 'daemon-thread', commandId: run.commandId },
+    }] });
+    expect(store.getRun(run.id)).toMatchObject({ state, native: { stage } });
+    expect(native.writes).toEqual([]);
   });
 
   it('still fences later messages when a run was written but never echoed before its terminal exited', () => {

@@ -15,6 +15,7 @@ import {
   exportRedactedDriftCandidate,
   extractCommittedVocabulary,
 } from '../scripts/cli-compat/drift.js';
+import { MockLlmHub } from '../scripts/cli-compat/mock-llm/index.js';
 import { BUILTIN_CLI_BACKENDS, TCK_SCENARIO_IDS } from '../scripts/cli-compat/manifest.js';
 import {
   assertIsolatedPath,
@@ -50,6 +51,7 @@ describe('compat sandbox isolation and fixtures', () => {
       AI_AGENT: '1',
       RIFFET_STATE_DIR: '/tmp/prod',
       RIFFET_DEV_PLUGINS: '/tmp/dev-plugin',
+      TRAE_HOME: '/tmp/trae-config',
       TRAECLI_HOME: '/tmp/trae',
       ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
       ANTHROPIC_API_KEY: 'test-key-1',
@@ -84,6 +86,38 @@ describe('compat sandbox isolation and fixtures', () => {
     expect(cleanedLive.CLAUDE_CONFIG_DIR).toBe('/tmp/claude-cfg');
     expect(cleanedLive.CODEX_HOME).toBe('/tmp/codex-home');
     expect(cleanedLive.SAFE_CUSTOM_VAR).toBe('keep-me');
+  });
+
+  it.runIf(process.platform === 'darwin')('launches TRAE probes with only sandbox credentials and writable state', async () => {
+    const sandbox = await createCompatSandbox({ backend: 'traex' });
+    const outside = mkdtempSync(join(tmpdir(), 'riffet-tck-outside-'));
+    const spec = BUILTIN_BACKEND_SPECS.traex;
+    const hub = new MockLlmHub();
+    try {
+      await hub.start();
+      const stub = join(sandbox.stubsDir, 'probe');
+      writeFileSync(stub, [
+        '#!/bin/sh',
+        'test -z "$OPENAI_API_KEY" && test "$TRAECLI_HOME" = "$TRAE_HOME/cli" || exit 1',
+        'touch "$TRAE_HOME/probe" || exit 2',
+        'if touch "$1/outside" 2>/dev/null; then exit 3; fi',
+        'cat "$TRAE_HOME/traecli.toml"',
+      ].join('\n'), { mode: 0o700 });
+      await spec.prepareCliHome!({ sandbox, mockHub: hub, model: spec.defaultModel, executable: stub });
+      const { payload } = spec.buildProfilePayload({ sandbox, mockHub: hub, model: spec.defaultModel, executable: stub, live: false });
+      expect(payload).not.toHaveProperty('apiEndpoint');
+      expect(payload).not.toHaveProperty('apiKey');
+      const config = execFileSync(String(payload.executable), [outside], {
+        env: { ...process.env, OPENAI_API_KEY: 'ambient-test-only' }, encoding: 'utf8',
+      });
+      expect(config).toContain(`base_url = "${hub.url}/v1"`);
+      expect(existsSync(join(String(payload.configDir), 'probe'))).toBe(true);
+      expect(existsSync(join(outside, 'outside'))).toBe(false);
+    } finally {
+      await sandbox.cleanup();
+      await hub.close();
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('creates an isolated git project with PNG, skill, subagent, and hanging stub, then cleans up', async () => {
@@ -130,7 +164,8 @@ describe('backend compat specs', () => {
     expect(BUILTIN_BACKEND_SPECS.antigravity.requiresPlugin).toBe('riffet.antigravity');
     expect(BUILTIN_BACKEND_SPECS.cursor.requiresPlugin).toBe('riffet.cursor');
     expect(BUILTIN_BACKEND_SPECS.cursor.tier).toBe('C');
-    expect(BUILTIN_BACKEND_SPECS.traex.tier).toBe('B');
+    expect(BUILTIN_BACKEND_SPECS.traex.tier).toBe('A');
+    expect(BUILTIN_BACKEND_SPECS.traex.toolMap.argProfile).toBe('traex');
 
     const external = createExternalPluginBackendSpec('acme.agent', {
       pluginDir: '/tmp/acme-plugin',

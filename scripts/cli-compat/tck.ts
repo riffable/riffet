@@ -41,7 +41,7 @@ import {
 import type { BackendCompatSpec } from './backends/adapters.js';
 import { collectObservedRawVocabulary, type VocabularySnapshot } from './drift.js';
 import type { BackendTier, CompatRunMode, ScenarioId, ScenarioStatus, ScenarioVerdict } from './manifest.js';
-import { currentTurnToolResults, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
+import { currentTurnToolResults, isRecord, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
 import {
   applyIsolatedProcessEnv,
   assertIsolatedPath,
@@ -432,6 +432,7 @@ export async function bootCompatServer(
   const services = await createApp({
     stateDir,
     auth: false,
+    sweepHostTmux: false,
     ...(options.cliPath ? { cliPath: options.cliPath } : {}),
   });
   await services.app.listen({ host: '127.0.0.1', port: 0 });
@@ -615,41 +616,58 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     title: 'Prewarm hit and cold-start miss on config change',
     requires: { mockLlm: true, traits: ['prewarm'] },
     async run(ctx) {
-      const claimId = `tck-warm-${randomUUID().slice(0, 8)}`;
-      const warmRes = await ctx.server.call<NativePrewarmResult>('POST', '/api/native/prewarm', {
+      const config = {
         projectId: ctx.projectId,
         backendId: ctx.spec.id,
         backendProfileId: ctx.profileId,
         ...(ctx.model ? { model: ctx.model } : {}),
-        claimId,
-      });
-
-      const { session } = await ctx.createSession({ title: 'TCK prewarm hit' });
-      const run1 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] prewarm-hit');
-
-      // Mismatched config (different approval) must silently cold-start without error.
-      const altApproval = ctx.spec.approvalModes?.ask;
-      const { session: missSession } = await ctx.createSession({
-        title: 'TCK prewarm miss',
-        ...(altApproval ? { approval: altApproval } : {}),
-      });
-      const run2 = await ctx.sendAndWait(missSession.id, '[TCK:basic-turn] prewarm-miss');
-
-      await ctx.server.callRaw('POST', '/api/native/prewarm/release', {
-        backendId: ctx.spec.id,
-        claimId,
-      });
-
-      const checks: Check[] = [
-        {
-          name: 'prewarm request accepted',
-          ok: warmRes.state === 'ready' || warmRes.state === 'preparing',
-          detail: warmRes,
-        },
-        { name: 'warm-claimed turn completed', ok: run1.state === 'completed', detail: run1.state },
-        { name: 'mismatched config cold-start turn completed', ok: run2.state === 'completed', detail: run2.state },
-      ];
-      return { ok: checks.every(c => c.ok), note: `prewarm=${warmRes.state}`, checks };
+      };
+      const claims = new Set<string>();
+      const prepare = async () => {
+        const ask = (claimId?: string) => ctx.server.call<NativePrewarmResult>('POST', '/api/native/prewarm', { ...config, claimId });
+        const first = await ask();
+        if (first.claimId) claims.add(first.claimId);
+        if (first.state === 'skipped') throw new Error(`Prewarm skipped: ${first.reason}`);
+        if (first.state === 'ready') return first;
+        return until(async () => {
+          const result = await ask(first.claimId);
+          return result.state === 'ready' && result.claimId === first.claimId && result;
+        }, { timeoutMs: ctx.timeoutMs, describe: () => 'the original prewarm lease to become ready' });
+      };
+      const servers = async () => {
+        if (ctx.live || ctx.spec.id !== 'traex') return [];
+        const dir = join(ctx.sandbox.cliHome, '.riffet', 'traex', 'endpoints');
+        return (await listWorkbenchAppServers([dir])).filter(server => server.tokenFile).map(server => server.address);
+      };
+      try {
+        const first = await prepare();
+        const beforeHit = await servers();
+        const { session } = await ctx.createSession({ title: 'TCK prewarm hit' });
+        const run1 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] prewarm-hit');
+        const second = await prepare();
+        const beforeMiss = await servers();
+        const { session: miss } = await ctx.createSession({ title: 'TCK prewarm miss', approval: ctx.spec.approvalModes?.ask });
+        const run2 = await ctx.sendAndWait(miss.id, '[TCK:basic-turn] prewarm-miss');
+        const checks: Check[] = [
+          { name: 'warm-claimed turn completed', ok: run1.state === 'completed', detail: run1.state },
+          { name: 'mismatched config cold-start turn completed', ok: run2.state === 'completed', detail: run2.state },
+        ];
+        if (!ctx.live && ctx.spec.id === 'traex') {
+          const hitAddress = ctx.server.services.store.getSession(session.id).nativeRuntime?.address;
+          const missAddress = ctx.server.services.store.getSession(miss.id).nativeRuntime?.address;
+          checks.push({ name: 'hit reused the ready app-server and miss started another', ok: Boolean(
+            hitAddress && beforeHit.includes(hitAddress) && missAddress && !beforeMiss.includes(missAddress),
+          ) });
+          const remaining = await prepare();
+          checks.push({ name: 'matching session consumed the first lease', ok: Boolean(first.claimId && second.claimId && first.claimId !== second.claimId) },
+            { name: 'different permission left the second lease ready', ok: remaining.claimId === second.claimId });
+        }
+        return { ok: checks.every(c => c.ok), checks };
+      } finally {
+        for (const claimId of claims) {
+          await ctx.server.call('POST', '/api/native/prewarm/release', { backendId: ctx.spec.id, claimId });
+        }
+      }
     },
   },
 
@@ -887,8 +905,15 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       // A new CLI conversation can legitimately bind its native identity with a reset.
       // Start measuring after the first turn is visible on this stream.
       if (!ctx.live) {
-        const setup = await ctx.sendAndWait(session.id, '[TCK:basic-turn] prepare parallel tools');
+        const setupPrompt = '[TCK:basic-turn] prepare parallel tools';
+        const setup = await ctx.sendAndWait(session.id, setupPrompt);
         if (setup.state !== 'completed') return { ok: false, checks: [{ name: 'parallel tool setup turn completed', ok: false, detail: setup.state }] };
+        if (ctx.spec.id === 'traex') {
+          const request = ctx.mockHub.requests(req => req.lastUserText === setupPrompt && req.toolNames.includes(ctx.spec.toolMap.bash)).at(-1);
+          if (isRecord(request?.raw) && request.raw.parallel_tool_calls === false) {
+            return { ok: true, status: 'not-applicable', note: 'TRAE Responses request disables parallel tool calls for this model', checks: [] };
+          }
+        }
         const baseline = await laneRows(ctx.server, session.id);
         await until(() => stream.generation() === baseline.generation && stream.head() >= baseline.headSeq, {
           timeoutMs: ctx.timeoutMs, describe: () => 'parallel tool setup turn to reach the stream',
@@ -1180,6 +1205,12 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           { name: 'primary run completed', ok: donePrimary.state === 'completed', detail: donePrimary.state },
           { name: 'steer run completed', ok: doneSteer.state === 'completed', detail: doneSteer.state },
           { name: 'steer payload reached model or timeline', ok: steerObserved, detail: { requests: newReqs.length } },
+          ...(ctx.spec.id === 'traex' ? [{
+            name: 'steer was delivered once on the targeted turn',
+            ok: donePrimary.native?.nativeTurnId === status.activeTurn!.turnId && doneSteer.native?.nativeTurnId === status.activeTurn!.turnId
+              && rows.rows.filter(row => row.kind === 'user' && !row.pending && row.text === '[TCK:steer-followup] pivot now').length === 1
+              && rows.rows.some(row => row.kind === 'assistant' && row.text.includes('TCK_STEER_APPLIED')),
+          }] : []),
         ];
         return { ok: checks.every(c => c.ok), checks };
       } finally {
@@ -1364,9 +1395,10 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       } finally {
         ctx.mockHub.gates.release('interrupt-during-tool');
       }
-      if (ctx.spec.id === 'claude') {
+      const shellMarker = ctx.spec.id === 'claude' || ctx.spec.id === 'traex';
+      if (shellMarker) {
         await until(() => existsSync(join(ctx.sandbox.projectDir, 'tck-tool-ready')), {
-          timeoutMs: ctx.timeoutMs, describe: () => 'Claude Bash fixture to start',
+          timeoutMs: ctx.timeoutMs, describe: () => 'Bash fixture to start',
         });
       } else {
         await sleep(800);
@@ -1378,7 +1410,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           ctx.buildStopRequest(session.id),
         );
       } finally {
-        if (ctx.spec.id === 'claude') await writeFile(join(ctx.sandbox.projectDir, 'tck-tool-release'), '');
+        if (shellMarker) await writeFile(join(ctx.sandbox.projectDir, 'tck-tool-release'), '');
       }
       const done1 = await ctx.waitForRun(run1.id);
       await ctx.waitForPhase(session.id, ['idle', 'offline']);
@@ -1458,7 +1490,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           && (Boolean(row.subagent) || row.event.data.kind === 'agent'),
       );
       const subChecks: Check[] = [];
-      if (!ctx.live && (ctx.spec.id === 'codex' || ctx.spec.id === 'antigravity')) {
+      if (!ctx.live && (ctx.spec.id === 'codex' || ctx.spec.id === 'traex' || ctx.spec.id === 'antigravity')) {
         const result = await until(async () => {
           for (const lane of childLanes) {
             const child = await laneRows(ctx.server, session.id, lane);
@@ -1777,10 +1809,14 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
       await ctx.server.call('POST', `/api/sessions/${encodeURIComponent(session.id)}/native/configure`, patch);
       const r2 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-config');
+      const applied = r2.native?.config;
 
       const checks: Check[] = [
         { name: 'turn before configure completed', ok: r1.state === 'completed', detail: r1.state },
         { name: 'turn after configure completed', ok: r2.state === 'completed', detail: { patch, state: r2.state } },
+        { name: 'post-configure turn used the requested settings',
+          ok: Boolean(applied && Object.entries(patch).every(([key, value]) => applied[key as keyof typeof applied] === value)),
+          detail: { patch, config: applied } },
       ];
       return { ok: checks.every(c => c.ok), note: `switched=${Object.keys(patch).join(',')}`, checks };
     },
@@ -1923,7 +1959,15 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           timeoutMs: ctx.timeoutMs, describe: () => 'delivery to be observed before restart',
         });
         const beforeRows = await laneRows(ctx.server, session.id);
+        const nativeSessionId = ctx.server.services.store.getSession(session.id).nativeSessionId;
+        const nativeTurnId = ctx.server.services.store.getRun(run1.id).native?.nativeTurnId;
         await ctx.rebootServer();
+        if (ctx.spec.id === 'traex') {
+          await until(() => {
+            const active = ctx.server.services.nativeBackends.status(session.id).activeTurn;
+            return Boolean(active && active.nativeSessionId === nativeSessionId && active.turnId === nativeTurnId);
+          }, { timeoutMs: ctx.timeoutMs, describe: () => 'the restarted server to observe the same active TRAE turn' });
+        }
         ctx.mockHub.gates.release('interrupt-mid-stream');
 
         const done1 = await ctx.waitForRun(run1.id);
@@ -1970,9 +2014,9 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const checks: Check[] = [];
       try {
         await ctx.mockHub.gates.waitUntilReached(marker, ctx.timeoutMs);
-        if (ctx.spec.id === 'codex') {
+        if (ctx.spec.id === 'codex' || ctx.spec.id === 'traex') {
           await until(() => ctx.server.services.store.getRun(run1.id).native?.delivery === 'observed', {
-            timeoutMs: ctx.timeoutMs, describe: () => 'Codex to bind the running turn before SIGKILL',
+            timeoutMs: ctx.timeoutMs, describe: () => 'app-server to bind the running turn before SIGKILL',
           });
         }
         const target = await findCliSignalTarget(ctx, session.id, previousPids);
@@ -2057,7 +2101,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         { name: 'retry turn completed after disconnect', ok: run2.state === 'completed', detail: { state: run2.state, run2Requests: run2Reqs.length } },
         {
           name: 'recovery answer delivered after disconnect',
-          ok: answer.includes('TCK_DISCONNECT_RECOVERED') || run2Reqs.length >= 1,
+          ok: answer.includes('TCK_DISCONNECT_RECOVERED') && run2Reqs.some(req => req.lastUserText.includes('[TCK:stream-disconnect] retry')),
           detail: answer.slice(0, 120),
         },
       ];
@@ -2072,14 +2116,19 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     requires: { mockLlm: true, mockLlmOnly: true },
     async run(ctx) {
       const { session } = await ctx.createSession({ title: 'TCK http-error-recovery' });
+      const firstRequest = ctx.mockHub.requests().length;
       const r429 = await ctx.sendAndWait(session.id, '[TCK:http-error-recovery] status=429');
       const r500 = await ctx.sendAndWait(session.id, '[TCK:http-error-recovery] status=500');
       const rOk = await ctx.sendAndWait(session.id, '[TCK:basic-turn] post-http-error');
 
       const checks: Check[] = [
+        ...[429, 500].map(status => ({
+          name: `mock received HTTP ${status} fault request`,
+          ok: ctx.mockHub.requests().slice(firstRequest).some(req => req.lastUserText.includes(`[TCK:http-error-recovery] status=${status}`)),
+        })),
         { name: '429 turn settled', ok: TERMINAL_RUN_STATES.has(r429.state), detail: r429.state },
         { name: '500 turn settled', ok: TERMINAL_RUN_STATES.has(r500.state), detail: r500.state },
-        { name: 'follow-up turn completed cleanly', ok: rOk.state === 'completed', detail: rOk.state },
+        { name: 'follow-up turn completed cleanly', ok: rOk.state === 'completed' && (await ctx.latestAssistantText(session.id)).includes('TCK_BASIC_OK'), detail: rOk.state },
       ];
       return { ok: checks.every(c => c.ok), checks };
     },
@@ -2110,6 +2159,11 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const beforeSession = ctx.server.services.store.getSession(session.id);
       const beforeRows = await laneRows(ctx.server, session.id);
 
+      // A durable app-server survives reboot. Close the old CLI before testing its successor.
+      if (ctx.spec.id === 'traex') {
+        await ctx.server.call('PATCH', `/api/sessions/${session.id}`, { archived: true });
+        await ctx.server.call('PATCH', `/api/sessions/${session.id}`, { archived: false });
+      }
       // Switch the profile executable to the candidate binary and reboot to force fresh process resume.
       const candidateBuilt = ctx.spec.buildProfilePayload({
         mockHub: ctx.mockHub,
@@ -2119,6 +2173,16 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         profileId: prevBuilt.profileId,
         live: ctx.live,
       });
+      let versions: string | undefined;
+      if (!ctx.live && ctx.spec.id === 'traex') {
+        const versionOf = async (executable: unknown) => {
+          const { stdout } = await execFileAsync(String(executable), ['--version'], { timeout: ctx.timeoutMs });
+          return parseVersion(stdout)?.text;
+        };
+        const [previous, candidate] = await Promise.all([versionOf(prevBuilt.payload.executable), versionOf(candidateBuilt.payload.executable)]);
+        if (!previous || !candidate || previous === candidate) throw new Error('Cross-version resume requires two distinct CLI versions');
+        versions = `${previous} to ${candidate}`;
+      }
       const { id: _ignored, ...patchBody } = candidateBuilt.payload;
       await ctx.server.call(
         'PATCH',
@@ -2142,9 +2206,14 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           ok: Boolean(beforeSession.nativeSessionId) && beforeSession.nativeSessionId === afterSession.nativeSessionId,
           detail: { before: beforeSession.nativeSessionId, after: afterSession.nativeSessionId },
         },
+        ...(ctx.spec.id === 'traex' ? [{
+          name: 'candidate resumed on a fresh app-server',
+          ok: Boolean(afterSession.nativeRuntime?.address && beforeSession.nativeRuntime?.address
+            && afterSession.nativeRuntime.address !== beforeSession.nativeRuntime.address),
+        }] : []),
         { name: 'prior timeline entry keys preserved', ok: preservedHistory, detail: { before: beforeRows.rows.length, after: afterRows.rows.length } },
       ];
-      return { ok: checks.every(c => c.ok), checks };
+      return { ok: checks.every(c => c.ok), note: versions, checks };
     },
   },
 
@@ -2199,6 +2268,9 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           detail: { toolsCount: observedTools.length, sample: observedTools.slice(0, 10) },
         },
       ];
+      if (ctx.spec.id === 'traex') {
+        checks.push({ name: 'Responses request advertised the Riffet MCP tools', ok: observedTools.includes('mcp__riffet__.read_context') });
+      }
       return { ok: checks.every(c => c.ok), note: `tools=${observedTools.length}`, checks };
     },
   },
@@ -2223,6 +2295,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       }
 
       const quoteText = assistantRow.text.slice(0, 60).trim() || 'TCK_BASIC_OK';
+      const firstRequest = ctx.mockHub.requests().length;
       const created = await ctx.server.call<{ session: Session; run: Run }>(
         'POST',
         `/api/sessions/${encodeURIComponent(session.id)}/discussions`,
@@ -2251,6 +2324,11 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
       const checks: Check[] = [
         { name: 'parent turn completed', ok: parentRun.state === 'completed', detail: parentRun.state },
+        ...(!ctx.live && ctx.spec.id === 'traex' ? [{
+          name: 'native side question received the frozen quote without tools',
+          ok: ctx.mockHub.requests().slice(firstRequest).some(req => req.toolNames.length === 0 && req.lastUserText.includes('[TCK:side-chat]')
+            && (req.system.includes(quoteText) || req.messages.some(message => message.text.includes(quoteText)))),
+        }] : []),
         { name: 'side-chat run completed', ok: discRun.state === 'completed', detail: discRun.error ?? discRun.state },
         {
           name: 'side-chat answer streamed',
@@ -2371,7 +2449,7 @@ async function findCliSignalTarget(ctx: TckContext, sessionId: string, previousP
     const credentialDirs = [
       join(ctx.sandbox.cliHome, ctx.spec.id),
       join(ctx.sandbox.cliHome, 'codex'),
-      join(ctx.sandbox.cliHome, 'traex'),
+      join(ctx.sandbox.cliHome, '.riffet', 'traex', 'endpoints'),
     ];
     const servers = await listWorkbenchAppServers(credentialDirs).catch(() => []);
     const matched = servers.find(s => s.address === runtimeAddress);
@@ -2691,12 +2769,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
   });
   const scriptsHandle = registerTckScripts(mockHub, { tools: spec.toolMap, projectDir: sandbox.projectDir }) as TckScriptsHandle;
 
-  const envOverrides: Record<string, string | undefined> = {
-    ...(spec.extraEnv?.({ sandbox, mockHub, live }) ?? {}),
-    ...(spec.pluginDir ? { RIFFET_DEV_PLUGINS: spec.pluginDir } : {}),
-  };
-  const restoreEnv = applyIsolatedProcessEnv(envOverrides, { live });
-
+  let restoreEnv: (() => void) | undefined;
   const results: ScenarioExecutionResult[] = [];
   let cliVersion: string | undefined;
   let server: CompatServer | undefined;
@@ -2706,8 +2779,14 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
   try {
     const chosenModel = options.model ?? (live ? undefined : spec.defaultModel);
     if (!live && spec.prepareCliHome) {
-      await spec.prepareCliHome({ sandbox, mockHub, model: chosenModel ?? spec.defaultModel });
+      await spec.prepareCliHome({ sandbox, mockHub, model: chosenModel ?? spec.defaultModel, executable: options.bin, prevExecutable: options.prevBin });
     }
+
+    const envOverrides: Record<string, string | undefined> = {
+      ...(spec.extraEnv?.({ sandbox, mockHub, live }) ?? {}),
+      ...(spec.pluginDir ? { RIFFET_DEV_PLUGINS: spec.pluginDir } : {}),
+    };
+    restoreEnv = applyIsolatedProcessEnv(envOverrides, { live });
 
     const builtProfile = spec.buildProfilePayload({
       mockHub,
@@ -2812,10 +2891,17 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
 
       const invariantChecks = await runGlobalInvariants(ctx);
 
+      // Each TRAE conversation owns a native process. Release it before starting the next scenario.
+      if (!live && spec.id === 'traex') {
+        for (const id of ctx.trackedSessions) {
+          const archived = await ctx.server.callRaw('PATCH', `/api/sessions/${encodeURIComponent(id)}`, { archived: true });
+          invariantChecks.push({ name: 'released scenario session', ok: archived.statusCode === 200, detail: archived.statusCode });
+        }
+      }
       const allChecks = [...output.checks, ...invariantChecks];
       const allOk = output.ok && invariantChecks.every(c => c.ok);
       const firstFailed = allChecks.find(c => !c.ok);
-      const verdict: ScenarioVerdict = output.status
+      const verdict: ScenarioVerdict = output.status && allOk
         ? { status: output.status, ...(output.note ? { note: output.note } : {}) }
         : allOk
           ? { status: 'pass', ...(output.note ? { note: output.note } : {}) }
@@ -2847,9 +2933,11 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
       scriptsHandle.unregister?.();
     }
     await mockHub.close().catch(() => undefined);
-    const cleanupResult = await sandbox.cleanup();
-    leakedTmux = cleanupResult.leakedTmux;
-    restoreEnv();
+    try {
+      leakedTmux = (await sandbox.cleanup()).leakedTmux;
+    } finally {
+      restoreEnv?.();
+    }
   }
 
   const summary: Record<ScenarioStatus, number> = {

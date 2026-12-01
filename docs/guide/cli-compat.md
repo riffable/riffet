@@ -120,8 +120,8 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 | 档位 | 后端 | 接入策略 |
 |---|---|---|
-| **A 档（全量假 LLM）** | Claude Code、Codex、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；大版本发版前另补 1～2 轮真实网关抽检 |
-| **B 档（混合模式）** | TRAE CLI（`traex`） | 探测、超时回收、App Server 握手与断连走本地桩；隔离配置可接本地 Responses 时升为 A 档，否则真实回合走最小抽检 |
+| **A 档（全量假 LLM）** | Claude Code、Codex、TRAE CLI（macOS）、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；大版本发版前另补 1～2 轮真实网关抽检 |
+| **B 档（混合模式）** | 当前无内置后端 | 本地验证探测与握手，真实回合需账号抽检 |
 | **C 档（存储 + 预加载 + 最小抽检）** | Cursor Agent | 不逆向私有协议；离线校验启动参数、预加载与 SQLite 读写，升级时配合 `--live` 跑最小真实账号抽检 |
 
 仓外插件无需在主仓注册任何代码：运行 `pnpm cli:compat run <plugin.agentId> --plugin-dir <插件目录>` 即可复用同一套 `MockLlmHub` 与 TCK 场景集。
@@ -171,6 +171,10 @@ pnpm cli:compat run <backend|all> [--scenario id1,id2]      # 沙盒 + 假 LLM �
 pnpm cli:compat run claude --bin /tmp/claude-new --prev-bin /usr/local/bin/claude --scenario cross-version-resume
 pnpm cli:compat run <backend> --write-manifest              # 将本次实测结果写回 compat-manifest.json
 ```
+
+在 macOS 上运行 `pnpm cli:compat run traex`。TCK 在临时 `$TRAE_HOME/traecli.toml` 配置 Responses provider，服务地址指向本次运行的 `127.0.0.1` 端口。CLI 的配置、会话、WS 令牌和 tmux socket 都存放在本次运行目录。TCK 关闭服务器的全机 tmux 扫描，结束时按本次运行的 socket 和令牌目录回收进程。探测、主进程、TUI 和工具子进程受同一份 Seatbelt 策略约束，出站 IP 仅限本机。当前其他系统缺少对应的进程隔离实现，启动时会报错。生产 profile 仍由 TRAE 自己管理认证和模型源。
+
+0.217.0 在这份自定义 provider 配置下的原生 `model/list` 返回空列表。测试按配置中的模型 ID 发起回合，配置切换用原生权限档位。模型请求声明 `parallel_tool_calls: false` 时，`tool-parallel-ooo` 记为 `not-applicable`，其他工具场景按次发出 `Read`、`Bash` 或 `Agent` 调用。审批覆盖 `read-only` 下的 Bash 提权与允许、拒绝、取消；普通工具回合使用 `danger-full-access`，CLI 外层的 Seatbelt 始终生效。跨版本续聊另需传入 `--prev-bin <旧版 traex>`，两个版本各有独立启动器，共用同一份沙盒会话数据。
 
 Droid 的 mock 配置把 BYOK、Factory API、遥测和 HTTP 代理指向回环地址。需要从操作系统限制所有子进程的出站 IP 时，macOS 上可这样复测。系统的 `/bin/ps` 用于只读核对进程归属。
 

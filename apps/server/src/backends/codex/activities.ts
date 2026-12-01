@@ -19,6 +19,10 @@ const LIVE_POLL_MS = 3_000;
 const STOP_CONFIRM_TRIES = 8;
 const STOP_CONFIRM_MS = 500;
 
+export function childActivityId(backend: CodexFlavor['id'], threadId: string, turnId: string): string {
+  return `${backend}:agent:${threadId}:${turnId}`;
+}
+
 /** An app-server built before an experimental method existed answers "method not found" / "unknown variant" / JSON-RPC -32601. */
 export function isMethodUnsupported(error: unknown): boolean {
   if ((error as { rpcCode?: unknown } | undefined)?.rpcCode === -32601) return true;
@@ -130,7 +134,7 @@ export class CodexActivities {
     this.ledger.restore(this.host.journal().activityEntities(this.host.sessionId).flatMap(entity => {
       const activity = activityOfEvent(entity.payload);
       if (!activity) return [];
-      if (activity.task?.kind === 'agent' && activity.id.startsWith('codex:agent:') && isLiveActivity(activity)) return [activity];
+      if (activity.task?.kind === 'agent' && activity.id.startsWith(`${this.host.flavor.id}:agent:`) && isLiveActivity(activity)) return [activity];
       if (activity.kind !== 'compaction' || !activity.id.startsWith(`${this.host.flavor.id}:compaction:`)) return [];
       if (entity.turnId) this.turnOf.set(activity.id, entity.turnId);
       return [activity];
@@ -248,13 +252,12 @@ export class CodexActivities {
 
   /** Each child turn is a separate stop target, including follow-ups on a reused thread. */
   noteChild(watch: CodexSubagentWatch): void {
-    if (this.host.flavor.id !== 'codex' || !this.host.transport()) return;
+    if (!this.host.transport()) return;
     const turnId = watch.lastTurnId;
-    const id = `codex:agent:${watch.childId}:${turnId}`;
-    const running = watch.running && !watch.awaiting && !!turnId;
+    const id = watch.running && !watch.awaiting && turnId ? childActivityId(this.host.flavor.id, watch.childId, turnId) : undefined;
     this.ledger.settleWhere(activity => activity.task?.kind === 'agent'
-      && activity.toolCallId === watch.toolCallId && (!running || activity.id !== id), 'completed');
-    if (running) this.ledger.apply({
+      && activity.toolCallId === watch.toolCallId && activity.id !== id, 'completed');
+    if (id) this.ledger.apply({
       id, kind: 'background_task', status: 'running', title: activityTitle(watch.taskTitle ?? watch.title ?? '', '子代理'),
       startedAt: new Date().toISOString(), toolCallId: watch.toolCallId, task: { kind: 'agent' }, stop: { via: 'protocol' },
     });

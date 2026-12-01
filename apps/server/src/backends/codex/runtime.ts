@@ -8,7 +8,7 @@ import { TurnTracker, turnPhaseOf } from '../shared/turn-tracker.js';
 import { AppError } from '../../errors.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage } from '../types.js';
 import { isLiveActivity, withActivity } from '../../journal/activity.js';
-import { CodexActivities } from './activities.js';
+import { childActivityId, CodexActivities } from './activities.js';
 import { CodexTurnMetering, CodexContextMeter, noteRequestWaitStart, noteRequestWaitEnd } from './metering.js';
 import { CodexTurns } from './turns.js';
 import { CodexConnection, type NativeRuntimeHooks } from './connection.js';
@@ -634,7 +634,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
     if (activity?.task?.kind === 'agent') {
       const watch = this.subagents.get(activity.toolCallId ?? '');
       const turnId = watch?.lastTurnId;
-      if (!turnId || !watch?.running || watch.awaiting || activityId !== `codex:agent:${watch.childId}:${turnId}`) {
+      if (!turnId || !watch?.running || watch.awaiting || activityId !== childActivityId(this.flavor.id, watch.childId, turnId)) {
         throw new AppError('ACTIVITY_ENDED', 'This child turn is no longer running', 409);
       }
       return this.activities.stop(activityId, () => this.interrupt(turnId, watch.childId));

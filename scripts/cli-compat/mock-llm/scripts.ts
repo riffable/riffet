@@ -8,16 +8,17 @@ import {
   routeByTag,
   type MockLlmHub,
 } from './hub.js';
-import type {
-  MockReplySpec,
-  MockRoute,
-  MockToolCallSpec,
-  NormalizedMessage,
-  NormalizedRequest,
-  NormalizedToolResult,
+import {
+  isRecord,
+  type MockReplySpec,
+  type MockRoute,
+  type MockToolCallSpec,
+  type NormalizedMessage,
+  type NormalizedRequest,
+  type NormalizedToolResult,
 } from './types.js';
 
-export type ToolArgProfile = 'claude' | 'codex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'generic';
+export type ToolArgProfile = 'claude' | 'codex' | 'traex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'generic';
 
 export interface TckToolMap {
   read: string;
@@ -44,6 +45,11 @@ export const DEFAULT_CODEX_TOOLS: TckToolMap = {
   subagent: 'spawn_agent',
   askUser: 'request_user_input',
   argProfile: 'codex',
+};
+
+export const DEFAULT_TRAEX_TOOLS: TckToolMap = {
+  ...DEFAULT_CLAUDE_TOOLS,
+  argProfile: 'traex',
 };
 
 export const DEFAULT_GENERIC_TOOLS: TckToolMap = {
@@ -159,7 +165,7 @@ function buildReadToolCall(
   if (profile === 'antigravity') {
     return { id, name: resolveToolName(req, tools.read), arguments: { Path: targetFile } };
   }
-  if (profile === 'claude' || profile === 'dsh' || profile === 'droid') {
+  if (profile === 'claude' || profile === 'traex' || profile === 'dsh' || profile === 'droid') {
     return {
       id,
       name: resolveToolName(req, tools.read),
@@ -191,8 +197,14 @@ function buildWriteToolCall(
       },
     };
   }
-  if (profile === 'antigravity') {
-    return buildBashToolCall(req, tools, profile, id, `printf 'hi\\n' > '${targetFile.replaceAll("'", "'\\''")}'`, { description: 'Write the approval fixture' });
+  if (profile === 'antigravity' || profile === 'traex') {
+    const command = `printf 'hi\\n' > '${targetFile.replaceAll("'", "'\\''")}'`;
+    const description = 'Write the approval fixture';
+    if (profile === 'traex') {
+      // Request native approval. The harness still runs inside the outer Seatbelt sandbox.
+      return { id, name: resolveToolName(req, tools.bash), arguments: { command, description, dangerouslyDisableSandbox: true } };
+    }
+    return buildBashToolCall(req, tools, profile, id, command, { description });
   }
   if (profile === 'claude' || profile === 'dsh' || profile === 'droid') {
     return {
@@ -230,7 +242,7 @@ function buildBashToolCall(
       arguments: { cmd, ...(extra.runInBackground ? { yield_time_ms: 250, tty: true } : {}) },
     };
   }
-  if (profile === 'claude' || profile === 'dsh') {
+  if (profile === 'claude' || profile === 'traex' || profile === 'dsh') {
     return {
       id,
       name,
@@ -278,11 +290,12 @@ export function registerTckScripts(
     ...options?.tools,
   };
   const argProfile = resolveArgProfile(tools, options?.tools);
+  const serialTraeTools = (req: NormalizedRequest) => argProfile === 'traex' && isRecord(req.raw) && req.raw.parallel_tool_calls === false;
   const workspaceFile = options?.workspaceFile ?? 'README.md';
   const approvalFile = options?.approvalFile ?? 'tck-approval-output.txt';
   const fixturePath = (request: NormalizedRequest, fallback: string) => {
     const file = extractArg(request.lastUserText, 'file', fallback);
-    return options?.projectDir && (argProfile === 'droid' || argProfile === 'dsh' || argProfile === 'antigravity' || argProfile === 'claude')
+    return options?.projectDir && (argProfile === 'droid' || argProfile === 'dsh' || argProfile === 'antigravity' || argProfile === 'claude' || argProfile === 'traex')
       ? resolve(options.projectDir, file) : file;
   };
   const gate = (name: string) => (options?.gatePrefix ? `${options.gatePrefix}:${name}` : name);
@@ -382,21 +395,17 @@ export function registerTckScripts(
 
     // 6. Read + streaming bash tool
     routeByTag('[TCK:tool-read-bash]', (req) => {
-      if (hasToolResultForCurrentTurn(req)) {
+      const results = currentTurnToolResults(req);
+      const serial = serialTraeTools(req);
+      if (results.length && (!serial || results.some(result => result.toolCallId.startsWith('tck_bash_')))) {
         return replyText(`TCK_TOOL_READ_BASH_DONE: ${summarizeToolResults(req)}`);
       }
       const target = fixturePath(req, workspaceFile);
-      return replyToolCall([
-        buildReadToolCall(req, tools, argProfile, `tck_read_${req.id}`, target),
-        buildBashToolCall(
-          req,
-          tools,
-          argProfile,
-          `tck_bash_${req.id}`,
-          'printf "tick-1\\n"; sleep 0.05; printf "tick-2\\n"',
-          { description: 'TCK streaming bash check' },
-        ),
-      ]);
+      const read = buildReadToolCall(req, tools, argProfile, `tck_read_${req.id}`, target);
+      if (serial && !results.length) return replyToolCall(read);
+      const bash = buildBashToolCall(req, tools, argProfile, `tck_bash_${req.id}`,
+        'printf "tick-1\\n"; sleep 0.05; printf "tick-2\\n"', { description: 'TCK streaming bash check' });
+      return replyToolCall(serial ? bash : [read, bash]);
     }),
 
     // 7. Parallel out-of-order tools
@@ -484,12 +493,13 @@ export function registerTckScripts(
         id: `tck_ask_${req.id}`,
         name: resolveToolName(req, tools.askUser),
         arguments: {
+          ...(argProfile === 'traex' ? { isBlocking: false } : {}),
           questions: [
             {
               ...(argProfile === 'antigravity' ? {} : { header: 'Environment' }),
               ...(argProfile === 'codex' || argProfile === 'dsh' ? { id: 'environment' } : {}),
               question: 'Which target environment should TCK deploy to?',
-              ...(argProfile === 'claude' || argProfile === 'droid' ? { multiSelect: false } : {}),
+              ...(argProfile === 'claude' || argProfile === 'traex' || argProfile === 'droid' ? { multiSelect: false } : {}),
               options: argProfile === 'antigravity' ? ['staging', 'canary'] : [
                 { label: 'staging', description: 'Staging environment' },
                 { label: 'canary', description: 'Canary rollout' },
@@ -567,7 +577,7 @@ export function registerTckScripts(
           tools,
           argProfile,
           `tck_int_tool_${req.id}`,
-          argProfile === 'claude' ? 'touch tck-tool-ready; until test -f tck-tool-release; do sleep 1; done' : 'sleep 30',
+          argProfile === 'claude' || argProfile === 'traex' ? 'touch tck-tool-ready; until test -f tck-tool-release; do sleep 1; done' : 'sleep 30',
           { description: 'TCK interruptible long command' },
         ),
         {
@@ -637,7 +647,10 @@ export function registerTckScripts(
         || req.lastUserText.includes('[TCK:bg-stop-multi]')
         || req.lastUserText.includes('[TCK:bg-shell-stop]'),
       handle: (req): MockReplySpec => {
-        if (hasToolResultForCurrentTurn(req)) {
+        const count = req.lastUserText.includes('[TCK:bg-stop-multi]') ? 2 : 1;
+        const serial = serialTraeTools(req);
+        const launched = currentTurnToolResults(req).length;
+        if (launched && (!serial || launched >= count)) {
           return replyText(`TCK_BG_STOP_DONE: ${summarizeToolResults(req)}`);
         }
         if (req.lastUserText.includes('[TCK:bg-shell-stop]')) {
@@ -652,9 +665,11 @@ export function registerTckScripts(
             ),
           );
         }
-        const count = req.lastUserText.includes('[TCK:bg-stop-multi]') ? 2 : 1;
-        const calls = Array.from({ length: count }, (_, idx) => subagentCall(req, tools, argProfile,
-          `tck_bg_agent_${req.id}_${idx + 1}`, `worker_${req.id}_${idx + 1}`, `[TCK:subagent-worker] bg=1 worker=${idx + 1}`, true));
+        const calls = Array.from({ length: serial ? 1 : count }, (_, idx) => {
+          const worker = launched + idx + 1;
+          return subagentCall(req, tools, argProfile, `tck_bg_agent_${req.id}_${worker}`,
+            `worker_${req.id}_${worker}`, `[TCK:subagent-worker] bg=1 worker=${worker}`, true);
+        });
         return replyToolCall(calls);
       },
     },

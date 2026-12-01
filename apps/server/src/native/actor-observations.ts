@@ -596,8 +596,10 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         && ownTurn(deps, current, target?.turnId, target?.nativeSessionId, target?.ownerRunId)) {
         deps.store.transitionNativeRun(run.id, ['input_sent', 'observed'], { timings: { ...current.native?.timings, busyAt: now() } });
       } else if (message.status.phase === 'offline' && ['dispatching', 'input_sent', 'observed'].includes(current.native?.delivery ?? '')) {
-        const mayBeRunning = deps.traits(deps.store.getSession(sessionId).backendId).offlineMayBeRunning;
-        const terminalExited = matchingTerminal(deps.store, current)?.state === 'exited';
+        const mayBeRunning = deps.traits(linkedSession.backendId).offlineMayBeRunning;
+        // A bound app-server owns the turn separately from its TUI. On restart the reader is
+        // initially offline even if only the TUI exited. The driver reports the app-server's end.
+        const terminalExited = terminal?.state === 'exited' && !(mayBeRunning && linkedSession.nativeRuntime);
         if (terminalExited) {
           if (current.native?.delivery === 'observed') {
             deps.store.transitionNativeRun(run.id, ['observed'], { delivery: 'cancelled', stage: 'runtime_exit', timings: { ...current.native.timings, interruptedAt: now() } }, { state: 'interrupted', error: 'CLI 在回复过程中退出，这条回复可能不完整。' });

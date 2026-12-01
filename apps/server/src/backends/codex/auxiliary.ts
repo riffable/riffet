@@ -6,6 +6,7 @@ import { assertSupportedProfile, executableOf, providerEnv } from './config.js';
 import { listModels } from './catalog.js';
 import { readConfiguredMcpNames } from './extensions.js';
 import type { CodexFlavor } from './flavors.js';
+import { startShortLivedServer } from './launch.js';
 import { asRecord, str } from './util.js';
 
 interface AuxiliaryContext {
@@ -103,7 +104,7 @@ export class CodexAuxiliary {
       timer = setTimeout(() => finish(new Error(`Codex did not complete within ${Math.round(options.timeoutMs / 1000)} s`)), options.timeoutMs);
       timer.unref?.();
     };
-    const transport = await this.ctx.startAppServer({
+    const transport = await startShortLivedServer(this.ctx.startAppServer, this.ctx.flavor, {
       executable: executableOf(profile, this.ctx.flavor),
       args: [...this.ctx.flavor.args(profile.config), '-c', 'check_for_update_on_startup=false'],
       cwd,

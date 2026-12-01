@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { CodexBackendAdapter } from './index.js';
-import { codexFlavor, traexFlavor } from './flavors.js';
+import * as configModule from './config.js';
+import { codexFlavor, readProbe, traexFlavor } from './flavors.js';
 import { mcpRuntimeEntries, readMcpRuntime } from './extensions.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 
@@ -43,7 +45,13 @@ describe('extension runtime observation', () => {
     const dispose = vi.fn();
     const start = vi.fn().mockResolvedValue({ request, dispose });
     const adapter = new CodexBackendAdapter(start, flavor);
-    expect(await adapter.extensions.skillStates!({} as NativeBackendHost, project, { id: 'read', backendId: flavor.id, name: 'Read', config })).toEqual([
+    const probe = vi.spyOn(configModule, 'probeAppServer').mockResolvedValue(readProbe(
+      'traecli 0.217.0', 'Usage: traecli app-server --listen ws:// --ws-auth --ws-token-file', '',
+    ));
+    const states = await adapter.extensions.skillStates!({} as NativeBackendHost, project, {
+      id: 'read', backendId: flavor.id, name: 'Read', config,
+    }).finally(() => probe.mockRestore());
+    expect(states).toEqual([
       { path: '/native/skill/../skill/SKILL.md', enabled: false }, { path: '/native/enabled/SKILL.md', enabled: true },
     ]);
     expect(request).toHaveBeenCalledExactlyOnceWith('skills/list', { cwds: [project?.cwd ?? homedir()], forceReload: true }, 15_000);
@@ -53,6 +61,10 @@ describe('extension runtime observation', () => {
     if (project) expect(spec.cwd).toBe(project.cwd); else expect(spec.cwd).toMatch(/[\\/]riffet[\\/]queries[\\/][0-9a-f]{24}$/);
     expect(spec.args).toEqual([]);
     expect(spec.env[homeKey]).toBe(config.configDir);
+    if (flavor.id === 'traex') {
+      expect(spec.listen).toBe('ws');
+      expect(spec.credentialDir).toBe(join(homedir(), '.riffet', 'traex', 'endpoints'));
+    } else expect(spec.listen).toBeUndefined();
     expect(JSON.stringify(spec)).not.toContain('profile-private-value');
     expect(JSON.stringify(spec)).not.toContain('https://gateway.example');
     await expect(spec.onServerRequest({ id: 1, method: 'requestApproval', params: {} })).rejects.toThrow('interactive authorization');

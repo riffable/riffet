@@ -49,6 +49,7 @@ export {
   DEFAULT_CLAUDE_TOOLS,
   DEFAULT_CODEX_TOOLS,
   DEFAULT_GENERIC_TOOLS,
+  DEFAULT_TRAEX_TOOLS,
   currentTurnToolResults,
   hasToolResultForCurrentTurn,
   registerTckScripts,

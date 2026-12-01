@@ -4,6 +4,7 @@ import { WebSocket } from 'ws';
 import {
   DEFAULT_CLAUDE_TOOLS,
   DEFAULT_CODEX_TOOLS,
+  DEFAULT_TRAEX_TOOLS,
   MockLlmHub,
   registerTckScripts,
   replyDisconnect,
@@ -951,6 +952,29 @@ describe('MockLlmHub core protocols and primitives', () => {
     expect(JSON.parse(piCalls[0].function.arguments)).toEqual({ path: 'README.md' });
     expect(piCalls[1].function.name).toBe('bash');
     expect(Object.keys(JSON.parse(piCalls[1].function.arguments))).toEqual(['command']);
+  });
+
+  it('uses the TRAE Bash tool for the approval fixture under Responses', async () => {
+    const hub = await startHub();
+    registerTckScripts(hub, { tools: DEFAULT_TRAEX_TOOLS, projectDir: '/tmp/compat workspace' });
+    const response = await fetch(`${hub.url}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-5-mock',
+        tools: [{ type: 'function', name: 'Bash' }],
+        input: '[TCK:approval-allow] file=out.txt',
+      }),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { output: Array<{ type: string; name: string; arguments: string }> };
+    const call = body.output.find(item => item.type === 'function_call');
+    expect(call?.name).toBe('Bash');
+    expect(JSON.parse(call!.arguments)).toEqual({
+      command: "printf 'hi\\n' > '/tmp/compat workspace/out.txt'",
+      description: 'Write the approval fixture',
+      dangerouslyDisableSandbox: true,
+    });
   });
 
   it('handles Responses incomplete, response.failed, HTTP previous_response_id, tool image, and clean WS fault history', async () => {

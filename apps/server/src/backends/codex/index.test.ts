@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -47,7 +48,7 @@ interface FakeAppServerState {
   ignoreNativeSettings?: boolean;
   turnSequence: number;
   turns: Array<Record<string, unknown>>;
-  turnsListError: string;
+  turnsListError: string | Error;
   turnsListAvailable: boolean;
   threadStatus: 'idle' | 'active' | 'systemError';
   legacyTurnsError?: string;
@@ -139,7 +140,7 @@ class FakeAppServer implements CodexAppServerClient {
   setTurnsListAvailable(available: boolean): void { this.state.turnsListAvailable = available; }
   setPagedTurns(failAscPage?: number): void { this.state.turnsListAvailable = true; this.state.pagedTurns = true; this.state.failAscPage = failAscPage; this.state.ascPages = 0; }
   setThreadStatus(status: 'idle' | 'active' | 'systemError'): void { this.state.threadStatus = status; }
-  setTurnsListError(message: string): void { this.state.turnsListError = message; }
+  setTurnsListError(error: string | Error): void { this.state.turnsListError = error; }
   setSteerAck(shape: 'turn' | 'turnId'): void { this.state.steerAck = shape; }
   setSteerError(message: string | undefined): void { this.state.steerError = message; }
   setContextUsage(usage: unknown): void { this.state.contextUsage = usage; }
@@ -200,7 +201,7 @@ class FakeAppServer implements CodexAppServerClient {
           const data = ordered.slice(start, start + limit).map(turn => args?.itemsView === 'notLoaded' ? { ...turn, items: [] } : turn);
           result = { data, nextCursor: start + limit < ordered.length ? String(start + limit) : null };
         } else if (this.state.turnsListAvailable) result = { data: [...turns].reverse(), nextCursor: null };
-        else throw new Error(this.state.turnsListError);
+        else throw typeof this.state.turnsListError === 'string' ? new Error(this.state.turnsListError) : this.state.turnsListError;
       } else if (method === 'thread/read') {
         const subagent = this.state.subagentThreads.get(String(args?.threadId));
         if (args?.includeTurns === true) {
@@ -773,6 +774,13 @@ describe('Codex thread names', () => {
 
 describe('Codex native protocol controls', () => {
   const unmaterializedHistory = 'thread native-thread is not materialized yet; thread/turns/list is unavailable before first user message';
+  const firstRollout = JSON.parse(readFileSync(new URL('./fixtures/traex/rpc/0.217.0/first-rollout-error.json', import.meta.url), 'utf8')) as {
+    request: { params: { threadId: string } };
+    response: { error: { message: string; code: number } };
+  };
+  const missingCurrentRollout = (threadId = firstRollout.request.params.threadId, rpcCode = firstRollout.response.error.code) => Object.assign(
+    new Error(firstRollout.response.error.message.replace(firstRollout.request.params.threadId, threadId)), { rpcError: true, rpcCode },
+  );
   const emptyHistory = 'failed to read thread: thread-store internal error: rollout at /tmp/rollout-native-thread.jsonl is empty';
   const emptyMetadata = 'failed to load thread history for thread native-thread: thread-store internal error: failed to read session metadata /tmp/rollout-native-thread.jsonl: rollout at /tmp/rollout-native-thread.jsonl is empty';
 
@@ -787,18 +795,20 @@ describe('Codex native protocol controls', () => {
       const runtime = await (h.adapter as unknown as { ensureRuntime(...args: unknown[]): Promise<CodexSessionRuntime> }).ensureRuntime(h.host, h.session, h.project, h.profile);
       expect(h.adapter.status(h.host, h.session).history?.state).toBe('ready');
       now += 120_000;
-      for (const error of [unmaterializedHistory, emptyHistory, emptyMetadata]) {
+      for (const error of [unmaterializedHistory, missingCurrentRollout(), emptyHistory, emptyMetadata]) {
         endpoint.setTurnsListError(error);
-        endpoint.setLegacyTurnsError(error);
+        endpoint.setLegacyTurnsError(typeof error === 'string' ? error : undefined);
         expect((await prime(h)).status.history?.state).toBe('ready');
         expect((await runtime.turnsPage({ threadId: 'native-thread', limit: 3, sortDirection: 'desc' }))?.data).toEqual([]);
       }
       await expect(runtime.turnsPage({ threadId: 'foreign-thread', limit: 3, sortDirection: 'desc' })).rejects.toThrow('failed to load thread history');
-      for (const error of ['permission denied', 'failed to read thread: thread-store internal error: failed to read session metadata for rollout /tmp/pending.jsonl']) {
+      for (const error of ['permission denied', 'failed to read thread: thread-store internal error: failed to read session metadata for rollout /tmp/pending.jsonl',
+        missingCurrentRollout('foreign-thread'), missingCurrentRollout('native-thread', -32603)]) {
+        const message = typeof error === 'string' ? error : error.message;
         endpoint.setTurnsListError(error);
-        endpoint.setLegacyTurnsError(error);
-        expect((await prime(h)).status.history).toMatchObject({ state: 'error', message: error });
-        await expect(runtime.turnsPage({ threadId: 'native-thread', limit: 3, sortDirection: 'desc' })).rejects.toThrow(error);
+        endpoint.setLegacyTurnsError(message);
+        expect((await prime(h)).status.history).toMatchObject({ state: 'error', message });
+        await expect(runtime.turnsPage({ threadId: 'native-thread', limit: 3, sortDirection: 'desc' })).rejects.toThrow(message);
       }
       // codex-cli 0.166 answers every read of a new thread after the first under this name.
       endpoint.setTurnsListError('list_turns is not supported yet');
@@ -824,12 +834,13 @@ describe('Codex native protocol controls', () => {
       else h.transport!.emitNativeNotification('turn/started', { threadId: 'native-thread', turn: { id: 'turn-1' } });
       expect((await prime(h)).status.history?.state).toBe('loading');
       expect(await runtime.turnsPage(request)).toBeUndefined();
+      endpoint.setTurnsListError(missingCurrentRollout());
       now += 30_000;
       h.transport!.emitNativeNotification('turn/started', { threadId: 'native-thread', turn: { id: 'turn-1' } });
       expect((await prime(h)).status.history?.state).toBe('loading');
       now += 30_001;
       expect((await prime(h)).status.history?.state).toBe('error');
-      await expect(runtime.turnsPage(request)).rejects.toThrow('is empty');
+      await expect(runtime.turnsPage(request)).rejects.toThrow('missing current rollout');
 
       endpoint.setTurnsListAvailable(true);
       endpoint.setTurns([{ id: 'turn-1', status: 'completed', items: [{ type: 'userMessage', id: 'user-first', content: [{ type: 'text', text: 'First message' }] }] }]);
@@ -841,7 +852,7 @@ describe('Codex native protocol controls', () => {
       endpoint.setTurnsListAvailable(false);
       h.transport!.emitNativeNotification('turn/started', { threadId: 'native-thread', turn: { id: 'turn-2' } });
       expect((await prime(h)).status.history?.state).toBe('error');
-      await expect(runtime.turnsPage(request)).rejects.toThrow('is empty');
+      await expect(runtime.turnsPage(request)).rejects.toThrow('missing current rollout');
     } finally { await h.adapter.close(h.host); }
   });
 
@@ -879,6 +890,9 @@ describe('Codex native protocol controls', () => {
       endpoint.setLegacyTurnsError(emptyMetadata);
       expect((await prime({ ...h, adapter: restarted })).status.history?.state).toBe('error');
       await expect(runtime.turnsPage(request)).rejects.toThrow('is empty');
+      endpoint.setTurnsListError(missingCurrentRollout());
+      expect((await prime({ ...h, adapter: restarted })).status.history?.state).toBe('error');
+      await expect(runtime.turnsPage(request)).rejects.toThrow('missing current rollout');
       endpoint.setTurnsListError('list_turns is not supported yet');
       endpoint.setLegacyTurnsError('list_turns is not supported yet');
       expect((await prime({ ...h, adapter: restarted })).status.history?.state).toBe('error');
@@ -2662,8 +2676,8 @@ describe('Codex reconnects', () => {
     } finally { unsubscribe(); await h.adapter.close(h.host); }
   });
 
-  it('rejects a stale activity stop after another turn starts on the same child', async () => {
-    const h = makeHarness();
+  it.each([codexFlavor, traexFlavor])('rejects a stale $id activity stop after another turn starts on the same child', async flavor => {
+    const h = makeHarness({ flavor });
     try {
       await h.send('child-owner');
       const transport = h.transport!;
@@ -2676,7 +2690,7 @@ describe('Codex reconnects', () => {
       childTurn('turn/completed', 'first');
       childTurn('turn/started', 'next');
       expect(h.adapter.status(h.host, h.session).activity?.background).toBe(1);
-      await expect(h.adapter.stopActivity(h.host, h.session, h.profile, 'codex:agent:child:first')).rejects.toMatchObject({ code: 'ACTIVITY_ENDED' });
+      await expect(h.adapter.stopActivity(h.host, h.session, h.profile, `${flavor.id}:agent:child:first`)).rejects.toMatchObject({ code: 'ACTIVITY_ENDED' });
       expect(transport.lastParams('turn/interrupt')).toBeUndefined();
     } finally { await h.adapter.close(h.host); }
   });

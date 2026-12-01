@@ -26,6 +26,7 @@ const SCRUBBED_ALWAYS_EXACT_ENV_KEYS = new Set([
 ]);
 
 const SCRUBBED_MOCK_ONLY_EXACT_ENV_KEYS = new Set([
+  'TRAE_HOME',
   'TRAECLI_HOME',
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_API_KEY',
@@ -163,7 +164,7 @@ export function productionRiffetStateDir(home = homedir()): string {
  * Absolute safety guard: throws immediately if `targetPath` points to or resides inside
  * `~/.local/share/riffet` (by raw or canonicalized path).
  */
-export function assertIsolatedPath(targetPath: string, home = homedir()): void {
+export function assertIsolatedPath(targetPath: string, home = userInfo().homedir): void {
   if (!targetPath || typeof targetPath !== 'string') {
     throw new Error('Sandbox path must be a non-empty string');
   }
@@ -319,7 +320,18 @@ async function initIsolatedGitProject(projectDir: string, skillDirectory: string
     ),
   ]);
 
-  const gitOpts = { cwd: projectDir, env: gitEnvironment(), stdio: 'pipe' as const };
+  const gitOpts = {
+    cwd: projectDir,
+    env: {
+      ...gitEnvironment(),
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_COUNT: '0',
+      GIT_CONFIG_PARAMETERS: undefined,
+      GIT_TEMPLATE_DIR: '',
+    },
+    stdio: 'pipe' as const,
+  };
   execFileSync('git', ['init', '-q'], gitOpts);
   execFileSync('git', ['add', '.'], gitOpts);
   execFileSync(
@@ -347,22 +359,11 @@ async function findLeakedTmuxForStateDir(stateDir: string): Promise<number[]> {
   if (process.platform === 'win32') return [];
   const stateCanonical = canonicalizePath(stateDir);
   const socketRaw = join(stateDir, 'tmux.sock');
-  const socketCanonical = canonicalizePath(socketRaw);
-  const servers = await listRiffetTmuxServers().catch(() => []);
-  const matched: number[] = [];
-  for (const server of servers) {
-    const srvSocket = canonicalizePath(server.socket);
-    const srvState = server.stateDir ? canonicalizePath(server.stateDir) : undefined;
-    if (
-      srvSocket === socketCanonical
-      || server.socket === socketRaw
-      || srvState === stateCanonical
-      || isSameOrInside(srvSocket, stateCanonical)
-    ) {
-      matched.push(server.pid);
-    }
-  }
-  return matched;
+  const servers = await listRiffetTmuxServers();
+  // createCompatSandbox gives the terminal a canonical stateDir. Compare its argv before
+  // doing any filesystem work so a test never inspects another instance's state or socket.
+  return servers.filter(server => server.socket === socketRaw || server.stateDir === stateCanonical
+    || isSameOrInside(server.socket, stateCanonical)).map(server => server.pid);
 }
 
 function terminateChild(child: ChildProcess): void {
@@ -406,10 +407,13 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
   const suffix = randomBytes(5).toString('hex');
   const persistentStateDir = Boolean(options.persistentStateDir);
   const keep = Boolean(options.keep);
+  // TRAE's isolated TMPDIR also holds the app-server's tagged Unix socket paths. macOS's
+  // default per-user TMPDIR can leave too little space in sockaddr_un for a nested sandbox.
+  const tempRoot = safeBackend === 'traex' && process.platform === 'darwin' ? '/tmp' : tmpdir();
 
   const root = persistentStateDir
     ? join(userInfo().homedir, '.cache', 'riffet-cli-compat', `${safeBackend}-${suffix}`)
-    : join(tmpdir(), `riffet-compat-${safeBackend}-${suffix}`);
+    : join(tempRoot, `riffet-compat-${safeBackend}-${suffix}`);
 
   assertIsolatedPath(root);
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -469,12 +473,13 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
         return { leakedTmux: remaining.length > 0 };
       }
       cleaned = true;
+      const cleanupErrors: unknown[] = [];
 
       for (let i = cleanupHooks.length - 1; i >= 0; i--) {
         try {
           await cleanupHooks[i]!();
-        } catch {
-          // continue running remaining cleanup steps
+        } catch (error) {
+          cleanupErrors.push(error);
         }
       }
 
@@ -511,8 +516,9 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
 
       if (!keep) {
         assertIsolatedPath(canonicalRoot);
-        await rm(canonicalRoot, { recursive: true, force: true }).catch(() => undefined);
+        await rm(canonicalRoot, { recursive: true, force: true });
       }
+      if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Failed to clean up compat sandbox services', { cause: cleanupErrors[0] });
 
       return { leakedTmux };
     },

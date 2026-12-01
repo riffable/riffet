@@ -1,0 +1,14 @@
+{
+  "request": {
+    "id": 7,
+    "method": "thread/turns/list",
+    "params": { "threadId": "native-thread", "limit": 3, "sortDirection": "desc", "itemsView": "full" }
+  },
+  "response": {
+    "id": 7,
+    "error": {
+      "message": "invalid paginated history lineage for native-thread: missing current rollout",
+      "code": -32600
+    }
+  }
+}

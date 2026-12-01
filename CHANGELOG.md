@@ -84,6 +84,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Restarting Riffet now keeps an active Codex or TRAE turn running when its attached terminal has closed and its app-server is still responding.
+- A newly opened TRAE CLI conversation can show an empty history while its first turn starts, without displaying a sync error.
+- In TRAE CLI conversations you can now stop a running child agent from its activity, including when several children are running.
 - Planned task cards above a team member or personal assistant composer now only show tasks created in that conversation instead of leaking to-do tasks planned in other conversations, and project-scoped team members now show their own planned task cards too (Web).
 - Cursor now keeps guidance pending while a tool such as AwaitShell polls internally, so the next matching tool call in the conversation can receive it. Cross-conversation sends also return the Run ID and whether a native receipt has arrived.
 - Session references now keep the saved conversation text when embedded images, tool output, or raw requests make the transcript large.

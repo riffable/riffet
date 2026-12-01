@@ -448,6 +448,7 @@ TRAE CLI 的 Max 是同一模型的后端变体，不是新模型，也不是 Co
 - **中断恢复**：仍在执行的最新回合可能在 rollout 尚未跟上时读成 `interrupted`。真实线程 active 时保留 busy；
   同目标的 interrupted 历史加上已验证 owner 的 idle / systemError 回读，才能恢复漏掉的中断完成并清理旧目标。
   快速结束先于 `turn/start` 回执时，回执只补归属，不恢复活动回合；下一条普通消息走新 `turn/start`。
+- **后台子 Agent**：活动用原生子线程 ID 和当前回合 ID 定位。停止指定活动调用该子线程的 `turn/interrupt`；子线程已结束或切换回合时返回 `ACTIVITY_ENDED`。0.217.0 已用本地 Responses provider 验证单个和多个后台子 Agent。
 - **后台终端**：官方 `CommandExecutionStatus` 包含 `backgrounded`。现场预览命令返回这个状态并带 `exitCode: 0`，
   该 0 是工具返回的合成值，不是进程退出。显式 backgrounded 加上一次列出即确认后台活动；普通 Codex completed
   且无 exitCode 的命令仍需第二次列出确认。只有真实终态命令的退出码，或终端从列表消失，才结束进程活动。

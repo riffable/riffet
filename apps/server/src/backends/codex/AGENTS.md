@@ -40,8 +40,9 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 ## 外部行为
 
 - Codex 和 TRAE 的 Riffet MCP 配置共用秒级 `tool_timeout_sec`，与后端上报的超时取同一预算。
-- Codex 子任务的停止目标是子线程和该次回合。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。
+- Codex 和 TRAE 的子任务活动按后端、子线程和该次回合生成停止目标。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。
 - App Server 进程组退出后，关闭仍连到该端点的会话 TUI，按原回合 ID 结算中断。仅 socket 断开时保留原回合，等待重连。
+- TRAE 的模型与技能目录、管理操作和独立侧边聊天复用鉴权回环 WebSocket。旧版没有该监听能力，或回环监听无法验证时，使用 Unix socket。侧边聊天借用主会话的连接时只断开自己的订阅。
 
 - App Server 等待审批时，状态继续发布同一回合的原生 `activeTurn.turnId`，供停止请求使用。审批期间的引导仍由 `dispatch.ts#foregroundTarget` 拒绝。
 
@@ -65,5 +66,6 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 - CLI 升级后首次探测超时：`config.ts#probeAppServer` 回收超时的启动器及同组子进程，再重试一次。能力和可用性查询共用进行中的探测。再次超时会单独报告，并释放按可执行文件缓存的探测结果。
 - 流式回答的最后一行轮流闪现片段：查该会话 `journal_events` 中 `kind='draft'` 的行。nativeId 以 `-draft:<n>` 结尾的是运行时写的片段，以 `:assistant` 结尾的是转写源写的累积版本；前者出现，说明有运行时在没有 `host.transcript` 的路径上被创建。
 - 回合正文缺失或回合不结束：`riffet logs --scope codex-history,codex-journal`，确认是否读到了定稿副本。
+- TRAE 0.217.0 的新线程可能返回 `missing current rollout`。只有 App Server 以 `-32600` 报告当前新建线程，且仍在首次落盘窗口内，才按待落盘处理。
 - 线程归属冲突、启动或恢复失败：`riffet logs --scope codex-recovery`。
 - 协议层的问题：`pnpm record codex <场景>` 在临时项目里复现，录制数据包含运行时与 CLI 之间的每一条消息。

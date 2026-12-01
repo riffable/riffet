@@ -6,11 +6,13 @@ import type { BackendTier, BuiltinCliBackendId } from '../manifest.js';
 import {
   DEFAULT_CLAUDE_TOOLS,
   DEFAULT_GENERIC_TOOLS,
+  DEFAULT_TRAEX_TOOLS,
   type MockLlmHub,
   type TckToolMap,
   type ToolArgProfile,
 } from '../mock-llm/index.js';
 import type { CompatSandbox } from '../sandbox.js';
+import { prepareTraexMock, traexMockEnv, traexMockExecutable } from './traex.js';
 
 export type BackendProtocol =
   | 'anthropic-messages'
@@ -71,7 +73,7 @@ export interface BackendCompatSpec {
     readonly auto?: string;
   };
   /** Optional isolated CLI home initialization (e.g. Claude onboarding, Codex config.toml, Droid BYOK). */
-  prepareCliHome?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; model: string }): Promise<void>;
+  prepareCliHome?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; model: string; executable?: string; prevExecutable?: string }): Promise<void>;
   /** Seed a mock standing member’s separate CLI home before its first submission. */
   prepareMemberHome?(sandbox: CompatSandbox, projectCwd: string): Promise<void>;
   /** Extra process env vars applied while running TCK for this backend. */
@@ -311,34 +313,43 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
   traex: {
     id: 'traex',
     label: 'TRAE CLI',
-    tier: 'B',
+    tier: 'A',
     protocol: 'openai-responses',
     defaultCommand: 'traex',
     executableEnvVar: 'TRAEX_CLI',
     defaultModel: 'gpt-5-mock',
-    toolMap: CODEX_TCK_TOOLS,
+    toolMap: DEFAULT_TRAEX_TOOLS,
     supportsRestartTakeover: true,
     supportsBackgroundTasks: true,
     supportsSubagents: true,
     // `read-only` forces approval for workspace writes (matching codex/recording.ts), while `danger-full-access` runs non-interactively.
     approvalModes: { ask: 'read-only', auto: 'danger-full-access' },
-    async prepareCliHome({ sandbox }) {
-      await mkdir(join(sandbox.cliHome, 'traex'), { recursive: true, mode: 0o700 });
+    prepareCliHome: prepareTraexMock,
+    extraEnv({ sandbox, live }) {
+      return live ? {} : traexMockEnv(sandbox);
     },
     buildProfilePayload({ sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-traex';
-      const execPath = resolvedExecutable({ defaultCommand: 'traex', executableEnvVar: 'TRAEX_CLI' }, executable);
-      // TRAE CLI uses its own account login and rejects custom apiEndpoint/apiKey in profile settings.
+      if (live) {
+        return {
+          profileId: id,
+          model,
+          payload: {
+            id,
+            name: 'Compat TRAE CLI (live)',
+            executable: resolvedExecutable({ defaultCommand: 'traex', executableEnvVar: 'TRAEX_CLI' }, executable),
+          },
+        };
+      }
       return {
         profileId: id,
         model,
-        liveOnly: !live,
-        note: 'TRAE CLI signs in with its own account; full turns require --live mode.',
         payload: {
           id,
-          name: live ? 'Compat TRAE CLI (live)' : 'Compat TRAE CLI (hybrid)',
-          executable: execPath,
-          ...(live ? {} : { configDir: join(sandbox.cliHome, 'traex') }),
+          name: 'Compat TRAE CLI (mock)',
+          executable: traexMockExecutable(sandbox, executable),
+          configDir: join(sandbox.cliHome, 'traex'),
+          defaultModel: model,
         },
       };
     },

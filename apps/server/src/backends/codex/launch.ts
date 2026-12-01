@@ -42,11 +42,26 @@ export async function conversationServerOptions(
  */
 export async function spawnConversationServer(start: CodexAppServerFactory, flavor: CodexFlavor, options: CodexAppServerOptions): Promise<{ transport: CodexAppServerClient; terminalUnavailable: boolean }> {
   const shared = flavor.terminalTransport(await probeAppServer(options.executable));
+  return spawnWithListener(start, options, shared === 'ws' ? 'ws' : 'unix');
+}
+
+/** TRAE's newer Unix listener writes to a fixed per-user directory. Use its private loopback
+ * listener for management and tools reads too, with Unix compatibility for older CLIs. */
+export async function startShortLivedServer(start: CodexAppServerFactory, flavor: CodexFlavor, options: CodexAppServerOptions): Promise<CodexAppServerClient> {
+  if (flavor.id !== 'traex' || options.remoteAddress) return start(options);
+  const { wsAuth } = await probeAppServer(options.executable);
+  const { transport } = await spawnWithListener(start, {
+    ...options, credentialDir: credentialDirFor(flavor),
+  }, wsAuth ? 'ws' : 'unix');
+  return transport;
+}
+
+async function spawnWithListener(start: CodexAppServerFactory, options: CodexAppServerOptions, listen: 'ws' | 'unix'): Promise<{ transport: CodexAppServerClient; terminalUnavailable: boolean }> {
   try {
-    return { transport: await start({ ...options, listen: shared === 'ws' ? 'ws' : 'unix' }), terminalUnavailable: false };
+    return { transport: await start({ ...options, listen }), terminalUnavailable: false };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code !== 'WS_AUTH_NOT_ENFORCED' && code !== 'WS_UNVERIFIED') throw error;
+    if (listen !== 'ws' || (code !== 'WS_AUTH_NOT_ENFORCED' && code !== 'WS_UNVERIFIED')) throw error;
     return { transport: await start({ ...options, listen: 'unix' }), terminalUnavailable: true };
   }
 }

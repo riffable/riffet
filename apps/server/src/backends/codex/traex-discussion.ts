@@ -12,7 +12,7 @@ import { assertSupportedProfile, credentialDirFor, executableOf, providerEnv } f
 import { safeProviderError } from './errors.js';
 import { readConfiguredMcpNames } from './extensions.js';
 import { traexFlavor } from './flavors.js';
-import { newThreadRequest } from './launch.js';
+import { newThreadRequest, startShortLivedServer } from './launch.js';
 import { str } from './util.js';
 
 /** TRAE's /btw sends a single model request with no tools. The ephemeral thread supplies only our frozen snapshot. */
@@ -33,7 +33,7 @@ export async function streamTraeDiscussion(start: CodexAppServerFactory, profile
   try {
     // mkdtemp yielded before the listener was installed. Do not start a new process for a cancelled turn.
     request.signal.throwIfAborted();
-    transport = await start({
+    transport = await startShortLivedServer(start, traexFlavor, {
       executable: executableOf(profile, traexFlavor), cwd, env: providerEnv(profile, traexFlavor),
       args: ['-c', 'check_for_update_on_startup=false', '-c', 'features.plugins=false', '-c', 'features.hooks=false'],
       ...(remoteAddress ? { remoteAddress, credentialDir: credentialDirFor(traexFlavor) } : {}),

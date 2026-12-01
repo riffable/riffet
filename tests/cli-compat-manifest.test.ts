@@ -9,6 +9,7 @@ import {
   parseVersion,
   type CliVersionRange,
 } from '@riffet/plugin-api/kit';
+import { BUILTIN_BACKEND_SPECS } from '../scripts/cli-compat/backends/index.js';
 import {
   BUILTIN_CLI_BACKENDS,
   TCK_SCENARIO_IDS,
@@ -78,6 +79,7 @@ describe('compat-manifest consistency', () => {
 
     expect(Object.keys(declared).sort()).toEqual([...BUILTIN_CLI_BACKENDS].sort());
     expect(TCK_SCENARIO_IDS).toHaveLength(40);
+    for (const id of BUILTIN_CLI_BACKENDS) expect(manifest.backends[id]?.tier).toBe(BUILTIN_BACKEND_SPECS[id].tier);
 
     const result = checkManifestConsistency(manifest, declared);
     expect(result.errors).toEqual([]);

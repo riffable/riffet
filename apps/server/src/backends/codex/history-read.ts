@@ -195,9 +195,16 @@ export class CodexHistoryReader {
   }
 
   isHistoryPending(threadId: string, error: unknown, materialization: CodexMaterialization): boolean {
-    if (!isUnmaterializedThreadError(error, threadId) && !isEmptyThreadRolloutError(error, threadId)) return false;
     // Classify against this request's starting evidence: a concurrent successful page may
     // have cleared the runtime's field before an older empty-rollout reply arrives.
+    const rpc = asRecord(error);
+    if (rpc?.rpcError === true && rpc.rpcCode === -32600
+      && rpc.message === `invalid paginated history lineage for ${threadId}: missing current rollout`) {
+      // TRAE 0.217 can return this before writing the first rollout. For an older thread,
+      // the same reply means an existing rollout is missing.
+      return this.isMaterializing(threadId, materialization);
+    }
+    if (!isUnmaterializedThreadError(error, threadId) && !isEmptyThreadRolloutError(error, threadId)) return false;
     if (materialization?.threadId === threadId) return this.isMaterializing(threadId, materialization);
     const watch = [...this.host.subagents().values()].find(candidate => candidate.childId === threadId);
     if (!watch || watch.loaded || !watch.running) return false;
