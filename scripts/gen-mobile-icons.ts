@@ -111,6 +111,7 @@ const ICONS: Record<string, string | Spec> = {
   Reply: 'reply',
   Search: 'search',
   Send: 'send-horizontal',
+  ServerOff: 'server-off',
   Settings: 'settings',
   SettingsFilled: { icon: 'settings', stroke: HEAVY },
   Shield: 'shield',
@@ -129,6 +130,7 @@ const ICONS: Record<string, string | Spec> = {
   User: 'user',
   Users: 'users',
   Warning: 'triangle-alert',
+  WifiOff: 'wifi-off',
   Wrench: 'wrench',
   Zap: 'zap',
 };

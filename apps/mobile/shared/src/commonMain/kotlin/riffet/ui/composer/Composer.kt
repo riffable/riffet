@@ -134,6 +134,7 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.state.SessionStore
+import riffet.ui.state.canSend
 import riffet.ui.state.inQueue
 import riffet.ui.state.queuedActions
 import riffet.ui.state.RiffetConnectionState
@@ -249,7 +250,9 @@ fun Composer(
     val uncertain by store.uncertain.collectAsState()
     val sendState by store.sendState.collectAsState()
     val connection by store.connection.collectAsState()
-    val connected = acceptsMessages && (connection is RiffetConnectionState.Live || connection is RiffetConnectionState.Connecting)
+    val connectionView by store.connectionView.collectAsState()
+    // Catching up still sends (an uncertain result is the outbox's); only a server known to be gone does not.
+    val connected = acceptsMessages && connectionView.canSend
 
     val drafts = LocalComposerDrafts.current
     val draft = remember(drafts, session.id) { drafts?.draftFor(session.id) ?: ComposerDraft() }

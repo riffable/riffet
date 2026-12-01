@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import riffet.shared.RiffetNetworkException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -164,6 +165,11 @@ class SessionStore(
     creationOutbox: NativeSessionCreationOutbox? = null,
     timelineCache: TimelineCache? = null,
     listCache: ListCache? = null,
+    /**
+     * Whether the server answers, moving its route when it answers elsewhere; the host passes
+     * [riffet.shared.RiffetConnection.reach]. Without one, the installed address is asked.
+     */
+    probe: (suspend () -> Boolean)? = null,
 ) {
 
     private val creations by lazy { creationOutbox ?: NativeSessionCreationOutbox(createLocalFiles(), api.baseUrl) }
@@ -186,6 +192,18 @@ class SessionStore(
     private val _unauthenticated = MutableStateFlow(false)
     val unauthenticated: StateFlow<Boolean> = _unauthenticated.asStateFlow()
 
+    /**
+     * The one judge of whether the server is there (docs/MOBILE.md「连接状态」). Streams and reads report
+     * to it; the host reports the network and the app's lifecycle.
+     */
+    val reachability: ServerReachability = ServerReachability(
+        scope,
+        probe ?: { api.answers() },
+        // An answer after a failure: the open stream and the list catch up now, not after their backoff. Dispatched,
+        // so a stream reporting itself live has recorded that before the wake looks at it.
+        onRecovered = { scope.launch { wake() } },
+    )
+
     private val lists = SessionLists(
         api = api,
         scope = scope,
@@ -196,8 +214,15 @@ class SessionStore(
         signedOut = ::signedOut,
         syncPrefetch = { sync },
         onRemoved = { removed(it) },
+        onReached = { reachability.reached() },
+        onUnreachable = { reachability.failed("list") },
     )
     val list: StateFlow<SessionListState> = lists.list
+
+    /** What the session list shows about its connection; see [listView]. */
+    val listConnection: StateFlow<ConnectionView> = Derived(reachability.state, lists.list) { reach, state ->
+        listView(reach, state, reachability.lastReachedAt)
+    }
 
     private val _removedSessions = MutableSharedFlow<List<String>>(extraBufferCapacity = 8)
 
@@ -266,6 +291,14 @@ class SessionStore(
     }
 
     val connection: StateFlow<RiffetConnectionState> = Projection(core.state) { it.connection }
+
+    /** What the open conversation shows about its connection; see [conversationView]. */
+    val connectionView: StateFlow<ConnectionView> = Derived(reachability.state, core.state) { reach, state ->
+        conversationView(reach, state.connection, state.cachedAt, reachability.lastReachedAt)
+    }
+
+    /** The streams were stopped on purpose ([pause]); [wake] dials them again. */
+    private var paused = false
 
     /**
      * The open session's live state as one atomic snapshot: [selected], [interaction], [queued],
@@ -338,8 +371,11 @@ class SessionStore(
             activityStamp = { id -> lists.list.value.sessions.firstOrNull { it.id == id }?.activityStamp() },
             deleted = { id -> lists.removeLocally(listOf(id)) },
             conversationChanged = { find.close() },
+            reached = { reachability.reached() },
+            failed = { reachability.failed("sync") },
         ),
     )
+
 
     /** Find within the open conversation (shared state machine); closes when another conversation opens. */
     val find: SessionFind = SessionFind(api, scope, sync)
@@ -462,7 +498,14 @@ class SessionStore(
      * conversations that moved are brought onto the device so a notification opens on content.
      */
     @Throws(Exception::class)
-    suspend fun pollSessions() = lists.pollSessions()
+    suspend fun pollSessions() {
+        try {
+            lists.pollSessions()
+        } catch (unreachable: RiffetNetworkException) {
+            reachability.failed("poll")
+            throw unreachable
+        }
+    }
 
     /**
      * The last thing the agent said in [session], for a notification. A conversation that is not
@@ -788,6 +831,16 @@ class SessionStore(
         sync.open(session.id, session)
     }
 
+    /**
+     * The reader's retry on a [ConnectionView]: the server is asked at every address now, and the
+     * open stream and the list are read again.
+     */
+    fun retryConnection() {
+        reachability.retryNow()
+        if (openSessionId != null) retry()
+        refresh()
+    }
+
     /** Re-opens the current session's stream, e.g. after [RiffetConnectionState.Failed]. */
     fun retry() {
         log("retry ${openSessionId}")
@@ -806,12 +859,15 @@ class SessionStore(
      * watchdog fires, so a live stream is redialled immediately when [networkChanged] is true.
      */
     fun wake(networkChanged: Boolean) {
-        log("wake connection=${core.value.connection} networkChanged=$networkChanged")
+        log("wake connection=${core.value.connection} networkChanged=$networkChanged paused=$paused")
         if (_unauthenticated.value) return
+        val wasPaused = paused
+        paused = false
         when (core.value.connection) {
             RiffetConnectionState.Reconnecting, is RiffetConnectionState.Failed -> retry()
             RiffetConnectionState.Live -> if (networkChanged) retry()
-            else -> Unit
+            RiffetConnectionState.Connecting -> if (wasPaused) retry()
+            RiffetConnectionState.Idle -> Unit
         }
         // Back in front after a while, or currently showing a load error: catch up the lists too.
         if (lists.list.value.error != null || platformNowMillis() - lists.refreshedAt > REFRESH_ON_WAKE_MILLIS) refresh()
@@ -842,10 +898,13 @@ class SessionStore(
     /** Suspend foreground streaming without discarding the visible transcript or its anchor. */
     fun pause() {
         flush()
+        paused = true
+        // Stopped on purpose, not lost: what is on screen is the last thing received, and coming back
+        // reads as catching up ([ConnectionView.Syncing]), never as a failure.
         core.update { state ->
             state.copy(
                 dial = state.dial + 1,
-                connection = if (state.sessionId != null && !_unauthenticated.value) RiffetConnectionState.Reconnecting else state.connection,
+                connection = if (state.sessionId != null && !_unauthenticated.value) RiffetConnectionState.Connecting else state.connection,
             )
         }
         sync.pause()

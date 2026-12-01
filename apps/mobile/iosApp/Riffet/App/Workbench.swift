@@ -37,6 +37,10 @@ final class Workbench {
     private(set) var interaction: NativeInteraction?
     private(set) var sendState = ComposerSendState(sending: false, interrupting: false, pendingRunIds: [], error: nil, notice: nil)
     private(set) var connection: RiffetConnectionState = RiffetConnectionStateIdle.shared
+    /// What the open conversation shows about its connection (docs/MOBILE.md「连接状态」).
+    private(set) var connectionView: ConnectionView = ConnectionViewCurrent.shared
+    /// What the task list shows about the server's connection.
+    private(set) var listConnection: ConnectionView = ConnectionViewSyncing.shared
     private(set) var context: NativeContext?
     private(set) var history: NativeHistoryState?
     private(set) var loadingHistory = false
@@ -122,6 +126,8 @@ final class Workbench {
         subscriptions.observe(store.interaction) { [weak self] in self?.interaction = $0 }
         subscriptions.observe(store.sendState) { [weak self] in self?.sendState = $0 }
         subscriptions.observe(store.connection) { [weak self] in self?.connection = $0 }
+        subscriptions.observe(store.connectionView) { [weak self] in self?.connectionView = $0 }
+        subscriptions.observe(store.listConnection) { [weak self] in self?.listConnection = $0 }
         subscriptions.observe(store.context) { [weak self] in self?.context = $0 }
         subscriptions.observe(store.history) { [weak self] in self?.history = $0 }
         subscriptions.observe(store.loadingHistory) { [weak self] in self?.loadingHistory = $0.boolValue }

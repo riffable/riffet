@@ -82,6 +82,10 @@ internal class SessionLists(
     private val syncPrefetch: () -> SyncPrefetch? = { null },
     /** Conversations the server deleted (here or on another device): their page, stream and device copy go. */
     private val onRemoved: (List<String>) -> Unit = {},
+    /** The entry server answered a read ([ServerReachability.reached]). */
+    private val onReached: () -> Unit = {},
+    /** A read of the entry server failed at the network level ([ServerReachability.failed]). */
+    private val onUnreachable: () -> Unit = {},
 ) {
 
     private class PeerList(
@@ -597,6 +601,7 @@ internal class SessionLists(
                 bootstrapSucceeded = true
                 refreshedAt = platformNowMillis()
                 lastConfirmedAt = refreshedAt
+                onReached()
                 val fresh = read > listApplied
                 if (fresh) listApplied = read
                 val freshProjects = projectRead == projectReads && projectRead > projectApplied && projectWritesAtStart == projectWrites
@@ -645,6 +650,7 @@ internal class SessionLists(
                 entryUnreachable = error is RiffetNetworkException
                 if (entryUnreachable && entryCachedAt == null) entryCachedAt = lastConfirmedAt
                 publishMerged()
+                if (entryUnreachable) onUnreachable()
             }
         }
         refreshJob = job
@@ -672,6 +678,7 @@ internal class SessionLists(
     /** Clears any stale offline/load error once a poll proves the entry server reachable again. */
     private fun noteEntryReachable() {
         lastConfirmedAt = platformNowMillis()
+        onReached()
         if (entryError != null || entryUnreachable || entryCachedAt != null) {
             val hadError = entryError != null
             entryError = null

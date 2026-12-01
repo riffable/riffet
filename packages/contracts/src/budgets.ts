@@ -118,6 +118,14 @@ export const WORKBENCH_APPEARANCE_BUDGET = {
 export const LIST_POLL_MS = { pushed: 30_000, fallback: 5_000, background: 30_000 } as const;
 
 /**
+ * Phone clients' server reachability (docs/MOBILE.md「连接状态」), milliseconds: how long after a start, a return to
+ * the front, a new network or a first failure a client keeps trying before it says offline; the wait between
+ * probes inside that window; how long a fresh proof makes a stream's failure that stream's own; and, once offline,
+ * the least time between two probes that the streams' failing redials ask for.
+ */
+export const REACHABILITY_MS = { settle: 6_000, settleRetry: 1_500, provenHold: 10_000, offlineRetry: 5_000 } as const;
+
+/**
  * The storage page's scan, milliseconds: how often the page reads while a scan runs, how old a finished
  * scan gets before opening the page starts another, and how long a failed scan waits before the page
  * starts one on its own again (rescanning by hand always starts one).

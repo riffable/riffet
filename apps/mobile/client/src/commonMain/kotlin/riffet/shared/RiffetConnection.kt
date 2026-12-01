@@ -14,12 +14,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.select
 import riffet.i18n.L10n
 import riffet.ui.timeline.platformNowMillis
 import kotlin.coroutines.CoroutineContext
 
 /** How long one pairing address may take to answer before the next in line is used. */
 private const val REACH_TIMEOUT_MILLIS = 4_000L
+
+/** How long a proven address waits for a preferred one still being answered (RFC 8305 §5 uses 250 ms). */
+private const val PREFERENCE_GRACE_MILLIS = 250L
 
 /** One installed connection; saved credentials remain bound to each service's origin. */
 class RiffetConnection(
@@ -184,44 +188,42 @@ class RiffetConnection(
     }
 
     /**
-     * The active server may have stopped answering where it is reached, e.g. its Mac joined another
-     * network. Nothing changes while it still answers there; otherwise [candidates] are looked for
-     * (discovered `scheme://host:port` addresses), and each, with the paired address itself, is asked
-     * to prove it holds this device's record before any request with the token goes there. The first
-     * that does becomes the route. Returns it, or null when none proved.
+     * Whether the active server answers, moving its route when it answers somewhere else, e.g. its
+     * Mac joined another network or a `.local` name resolved to an address this network cannot reach.
+     * The current route, the paired address and the QR's alternates are asked at once, and only when
+     * none answers are [candidates] (discovered `scheme://host:port` addresses) looked for and asked.
+     * Each must prove it holds this device's record before any request with the token goes there; see
+     * [firstProven] for which of several that do is kept. False when none proved.
      */
     @Throws(Exception::class)
-    suspend fun relocate(candidates: suspend () -> List<String>): String? {
+    suspend fun reach(candidates: suspend () -> List<String>): Boolean {
         val current = pairingChanges.withLock {
             val state = tokens.pairings()
             state.servers.firstOrNull { it.origin == state.activeOrigin }
-        } ?: return null
+        } ?: return false
         val reached = current.route ?: current.baseUrl
-        val reachedMdns = isMdnsHost(reached)
-        // A server that answers on a concrete address had another reason to fail the read.
-        // A `.local` route still prefers migrating to a concrete IP when one answers.
-        if (!reachedMdns && http.provesDevice(reached, current.token)) return null
         val scheme = Url(current.baseUrl).protocol.name
-        val allCandidates = (candidates().map { it.trim().trimEnd('/') } + current.alternates + current.baseUrl)
-            .distinct()
-            .filter { it != reached && runCatching { Url(it).protocol.name == scheme }.getOrDefault(false) }
-        val (mdnsCandidates, concreteCandidates) = allCandidates.partition(::isMdnsHost)
-        val found = concreteCandidates.firstOrNull { http.provesDevice(it, current.token) }
-            ?: (if (reachedMdns && http.provesDevice(reached, current.token)) null
-            else mdnsCandidates.firstOrNull { http.provesDevice(it, current.token) })
-            ?: return null
+        fun usable(urls: List<String>) = urls.map { it.trim().trimEnd('/') }.distinct()
+            .filter { runCatching { Url(it).protocol.name == scheme }.getOrDefault(false) }
+        val known = usable(listOf(reached, current.baseUrl) + current.alternates)
+        val prove: suspend (String) -> Boolean = { http.provesDevice(it, current.token) }
+        val found = firstProven(known, prove)
+            ?: firstProven(usable(candidates()) - known.toSet(), prove)
+            ?: return false
+        if (found == reached) return true
         val route = found.takeUnless { serverOrigin(it) == current.origin }
         pairingChanges.withLock {
             val state = tokens.pairings()
             // Re-paired or forgotten meanwhile: the proof was for a credential no longer saved.
-            if (state.servers.none { it.origin == current.origin && it.token == current.token }) return null
+            if (state.servers.none { it.origin == current.origin && it.token == current.token }) return false
             val next = state.copy(servers = state.servers.map { if (it.origin == current.origin) it.copy(route = route) else it })
             withContext(NonCancellable) {
                 tokens.savePairings(next.encoded())
                 next.applyRoutes()
             }
         }
-        return found
+        AppLog.log("reach", "route moved to $found")
+        return true
     }
 
     /**
@@ -366,6 +368,44 @@ class RiffetConnection(
     fun close() {
         background.cancel()
         http.close()
+    }
+}
+
+/**
+ * All of [urls] asked at once (RFC 8305's racing, by address rather than by IP): a concrete address
+ * is preferred over a `.local` name, then the given order. The first proof is held for
+ * [PREFERENCE_GRACE_MILLIS] so a preferred address still being answered can take its place; an
+ * address the network drops costs one timeout in total, not one each.
+ */
+internal suspend fun firstProven(urls: List<String>, prove: suspend (String) -> Boolean): String? {
+    if (urls.isEmpty()) return null
+    val ordered = urls.sortedBy { if (isMdnsHost(it)) 1 else 0 }
+    return coroutineScope {
+        val proofs = ordered.map { url -> async { prove(url) } }
+        suspend fun awaitAny(indices: List<Int>) = select<Unit> { indices.forEach { proofs[it].onAwait { } } }
+        suspend fun proven(): Int? = proofs.indices.firstOrNull { proofs[it].isCompleted && proofs[it].await() }
+        try {
+            // Until the first proof, or until every address has failed.
+            var best = proven()
+            while (best == null) {
+                val waiting = proofs.indices.filter { !proofs[it].isCompleted }
+                if (waiting.isEmpty()) return@coroutineScope null
+                awaitAny(waiting)
+                best = proven()
+            }
+            // A preferred address still being answered gets a moment to take its place.
+            withTimeoutOrNull(PREFERENCE_GRACE_MILLIS) {
+                while (true) {
+                    val waiting = (0 until best!!).filter { !proofs[it].isCompleted }
+                    if (waiting.isEmpty()) break
+                    awaitAny(waiting)
+                    best = proven()
+                }
+            }
+            ordered[best!!]
+        } finally {
+            proofs.forEach { it.cancel() }
+        }
     }
 }
 

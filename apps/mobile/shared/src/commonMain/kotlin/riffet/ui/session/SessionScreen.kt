@@ -129,8 +129,6 @@ import riffet.ui.state.SessionStore
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.RiffetConnectionState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import riffet.ui.sessionlist.relativeTimeLabel
-import riffet.ui.sessionlist.isJustNow
 import riffet.ui.timeline.prepareTranscriptMarkdown
 import riffet.ui.timeline.FileAccess
 import riffet.ui.timeline.TimelineFocusTarget
@@ -163,7 +161,6 @@ import riffet.ui.timeline.TimelineRhythm
 
 import riffet.ui.timeline.layoutTimeline
 import riffet.ui.timeline.platformNowMillis
-import riffet.ui.timeline.rememberTickingNow
 import riffet.ui.timeline.TimelineFollow
 import riffet.ui.timeline.animateScrollToItemNear
 import riffet.ui.timeline.TimelinePresenter
@@ -195,26 +192,20 @@ import riffet_mobile.shared.generated.resources.pickers_tools_title
 import riffet_mobile.shared.generated.resources.session_cancel
 import riffet_mobile.shared.generated.resources.session_history_sync_failed
 import riffet_mobile.shared.generated.resources.session_connection_failed
-import riffet_mobile.shared.generated.resources.session_connecting
-import riffet_mobile.shared.generated.resources.session_disconnected
 import riffet_mobile.shared.generated.resources.session_info_actions
 import riffet_mobile.shared.generated.resources.session_mark_failed
 import riffet_mobile.shared.generated.resources.session_mode
 import riffet_mobile.shared.generated.resources.session_model
 import riffet_mobile.shared.generated.resources.session_no_messages
 import riffet_mobile.shared.generated.resources.session_not_set
-import riffet_mobile.shared.generated.resources.session_offline_age
-import riffet_mobile.shared.generated.resources.session_offline_synced_now
 import riffet_mobile.shared.generated.resources.app_back
 import riffet_mobile.shared.generated.resources.assistant_title
 import riffet_mobile.shared.generated.resources.session_open_sidebar
 import riffet_mobile.shared.generated.resources.session_permission
-import riffet_mobile.shared.generated.resources.session_reconnecting
 import riffet_mobile.shared.generated.resources.session_rename_session
 import riffet_mobile.shared.generated.resources.session_retry
 import riffet_mobile.shared.generated.resources.session_save
 import riffet_mobile.shared.generated.resources.session_select_model
-import riffet_mobile.shared.generated.resources.session_syncing
 import riffet_mobile.shared.generated.resources.session_title
 import riffet_mobile.shared.generated.resources.session_turn_image
 import riffet_mobile.shared.generated.resources.session_turn_plan
@@ -289,6 +280,7 @@ fun SessionScreen(
     // A plain local, not `by`: a delegated property cannot be smart-cast, and the failure branch
     // below needs `connection.reason` after checking the type.
     val connection = store.connection.collectAsState().value
+    val connectionView = store.connectionView.collectAsState().value
     // The status frame carries the output rate, which changes on almost every frame; only the
     // working line reads it ([WorkingFooter]). Everything here sees the status without it, so a
     // rate frame leaves this screen alone.
@@ -710,12 +702,12 @@ fun SessionScreen(
                         if (findOpen) SessionFindBar(store.find, readingKey = readingPos) else SessionTopBar(
                             session = current,
                             connection = connection,
-                            cachedAt = cachedAt,
+                            connectionView = connectionView,
                             onBack = onBack,
                             onOpenMenu = onOpenMenu,
                             member = member,
                             onOpenDetails = onOpenDetails,
-                            onRetry = { store.retry() },
+                            onRetry = { store.retryConnection() },
                             onResume = resume,
                             resuming = resuming,
                             resumeEnabled = !restartingProfile && serverBadge?.offline != true,
@@ -1188,7 +1180,7 @@ fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfirm: (Stri
 private fun SessionTopBar(
     session: Session,
     connection: RiffetConnectionState,
-    cachedAt: Long?,
+    connectionView: riffet.ui.state.ConnectionView,
     onBack: () -> Unit,
     onOpenMenu: (() -> Unit)?,
     member: riffet.contracts.AgentMember?,
@@ -1250,7 +1242,7 @@ private fun SessionTopBar(
         if (onResume != null && connection !is RiffetConnectionState.Failed) {
             ResumeChip(resuming = resuming, enabled = resumeEnabled, onClick = onResume)
         } else {
-            ConnectionPill(connection = connection, cachedAt = cachedAt, onRetry = onRetry)
+            ConnectionIndicator(view = connectionView, onRetry = onRetry)
         }
         // Last in the bar: neither the title nor connection/resume controls can move this arrow.
         PageBarAction(
@@ -1286,63 +1278,6 @@ private fun ResumeChip(resuming: Boolean, enabled: Boolean, onClick: () -> Unit)
                 strokeWidth = 1.5.dp,
                 color = colors.fg3,
             )
-        }
-    }
-}
-
-/**
- * The connection state as one compact pill: a dot and, only when something is wrong or in progress,
- * a word. `Live` is the healthy steady state and stays icon-only so the title keeps the width.
- *
- * While the transcript is the device's stored copy ([cachedAt]) the word says so: it is being
- * brought up to date, or, without a connection, how old it is.
- */
-@Composable
-private fun ConnectionPill(connection: RiffetConnectionState, cachedAt: Long?, onRetry: () -> Unit) {
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    // Healthy is silent: the header's dot belongs to the session's state, not the socket's.
-    if (connection == RiffetConnectionState.Idle) return
-    if (connection == RiffetConnectionState.Live && cachedAt == null) return
-    // Refreshed every minute, so an hour offline does not keep saying 刚刚同步.
-    val now = rememberTickingNow(active = cachedAt != null, intervalMillis = 60_000L)
-    val offline = cachedAt?.let {
-        if (isJustNow(it, now)) stringResource(Res.string.session_offline_synced_now)
-        else stringResource(Res.string.session_offline_age, relativeTimeLabel(it, now))
-    }
-    val (tint, label) = when (connection) {
-        RiffetConnectionState.Idle -> colors.fg4 to ""
-        RiffetConnectionState.Connecting -> colors.accent to if (cachedAt != null) stringResource(Res.string.session_syncing) else stringResource(Res.string.session_connecting)
-        RiffetConnectionState.Live -> colors.accent to stringResource(Res.string.session_syncing)
-        RiffetConnectionState.Reconnecting -> colors.fg3 to (offline ?: stringResource(Res.string.session_reconnecting))
-        is RiffetConnectionState.Failed -> colors.danger to (offline ?: stringResource(Res.string.session_disconnected))
-    }
-    Row(
-        modifier = Modifier.padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(modifier = Modifier.size(7.dp).background(tint, CircleShape))
-        if (label.isNotEmpty()) {
-            Spacer(Modifier.width(5.dp))
-            Text(text = label, style = typography.caption, color = colors.fg3)
-        }
-        if (connection is RiffetConnectionState.Failed) {
-            Spacer(Modifier.width(4.dp))
-            // The word stays small; the touch target around it is 48dp.
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .clickable(role = Role.Button, onClick = onRetry),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(Res.string.session_retry),
-                    style = typography.label,
-                    color = colors.accent,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                )
-            }
         }
     }
 }

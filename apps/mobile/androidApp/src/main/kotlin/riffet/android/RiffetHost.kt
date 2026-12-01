@@ -46,7 +46,6 @@ import riffet.shared.NativeFeatures
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
-import riffet.shared.RiffetNetworkException
 import riffet.shared.clearLocalDnsCache
 import riffet.shared.createServerDiscovery
 import riffet.shared.createAppPreferences
@@ -120,8 +119,6 @@ object RiffetHost {
     private var pendingStop: Job? = null
 
     private val discovery by lazy { createServerDiscovery() }
-    private var relocating: Job? = null
-    private var relocateTriedAt = 0L
 
     /** Asks the poll loop for a read now instead of at the end of its interval; one sent mid-read is kept. */
     private val pokes = Channel<Unit>(Channel.CONFLATED)
@@ -206,6 +203,7 @@ object RiffetHost {
                     activeNetwork = null
                     networkLost = true
                     clearLocalDnsCache()
+                    _store.value?.reachability?.network(available = false)
                 }
             }
 
@@ -219,6 +217,7 @@ object RiffetHost {
                     if (!restored) return@launch
                     clearLocalDnsCache()
                     AppLog.log("app", "network restored")
+                    _store.value?.reachability?.network(available = true)
                     if (foreground) _store.value?.wake(networkChanged = true)
                     else networkChangedWhileAway = true
                     pokes.trySend(Unit)
@@ -235,8 +234,11 @@ object RiffetHost {
                     if (blocked) {
                         networkBlocked = true
                         if (!foreground && keepAlive) blockedInBackground = true
+                        // The system holds this app back (Doze); the network is there, so this is a pause, not 无网络.
+                        _store.value?.reachability?.paused()
                     } else if (networkBlocked) {
                         networkBlocked = false
+                        _store.value?.reachability?.resumed()
                         if (foreground) _store.value?.wake()
                         pokes.trySend(Unit)
                         RiffetDevice.kick()
@@ -255,6 +257,13 @@ object RiffetHost {
     /** Polls, notifies and describes progress for one store, for as long as it is installed. */
     private suspend fun watch(store: SessionStore) = coroutineScope {
         val origin = currentOrigin ?: return@coroutineScope
+        // The server answered again: the list and the device streams catch up now (the store redials its own).
+        launch {
+            store.reachability.recovered.collect {
+                pokes.trySend(Unit)
+                RiffetDevice.kick()
+            }
+        }
         connection.apiOrNull()?.takeIf { serverOrigin(it.baseUrl) == origin }?.let { api ->
             launch { RiffetDevice.watch(store, api, origin, marks, { foreground || keepAlive }) { id -> foreground && navigation.session?.id == id } }
         }
@@ -297,9 +306,8 @@ object RiffetHost {
             val visible = foreground
             if (visible || keepAlive) {
                 failures = try {
+                    // A failure is reported to the store's reachability, which looks for the server's address.
                     store.pollSessions()
-                    // Until the first full read succeeds, a failed one is reported in the list, not thrown.
-                    if (store.list.value.error != null && !store.unauthenticated.value && !networkLost) relocateSoon()
                     if (visible && cutOffPending) reportCutOff("reads failed in background")
                     0
                 } catch (cancellation: CancellationException) {
@@ -308,7 +316,6 @@ object RiffetHost {
                     // Unreachable for now; the next read tries again, later each time it fails.
                     AppLog.log("app", "poll failed ${error::class.simpleName}: ${error.message}")
                     if (!visible && keepAlive && !networkLost) backgroundFailures++
-                    if (error is RiffetNetworkException && !networkLost) relocateSoon()
                     if (visible) cutOffPending = false
                     failures + 1
                 }
@@ -331,30 +338,6 @@ object RiffetHost {
             withTimeoutOrNull(interval) { pokes.receive() }
         }
         AppLog.log("app", "polling stopped: device token rejected")
-    }
-
-    /**
-     * Reads fail with a network up: the Mac may have a new address (another network, a new lease).
-     * It is looked for on this network at most once a minute; [RiffetConnection.relocate] first checks
-     * that the current address really stopped answering.
-     */
-    private fun relocateSoon() {
-        val now = System.currentTimeMillis()
-        if (relocating?.isActive == true || now - relocateTriedAt < RELOCATE_INTERVAL_MILLIS) return
-        relocateTriedAt = now
-        relocating = scope.launch {
-            try {
-                val route = connection.relocate { discovery.discover().map { "http://${it.host}:${it.port}" } } ?: return@launch
-                AppLog.log("app", "server reached at $route")
-                _store.value?.wake()
-                pokes.trySend(Unit)
-                RiffetDevice.kick()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (failure: Throwable) {
-                AppLog.log("app", "relocate failed ${failure::class.simpleName}: ${failure.message}")
-            }
-        }
     }
 
     /**
@@ -459,7 +442,17 @@ object RiffetHost {
         cache = next
         currentOrigin = serverOrigin(api.baseUrl)
         marks = SessionMarks(api, child)
-        _store.value = SessionStore(api = api, scope = child, timelineCache = next, listCache = ListCache(createLocalFiles(), api.baseUrl))
+        val store = SessionStore(
+            api = api,
+            scope = child,
+            timelineCache = next,
+            listCache = ListCache(createLocalFiles(), api.baseUrl),
+            // Every known address at once, then the ones mDNS finds on this network.
+            probe = { connection.reach { discovery.discover().map { "http://${it.host}:${it.port}" } } },
+        )
+        if (networkLost) store.reachability.network(available = false)
+        if (networkBlocked) store.reachability.paused()
+        _store.value = store
     }
 
     fun uninstall() {
@@ -515,6 +508,7 @@ object RiffetHost {
         publishShortcuts()
         val networkChanged = networkChangedWhileAway
         networkChangedWhileAway = false
+        _store.value?.reachability?.resumed()
         _store.value?.wake(networkChanged = networkChanged)
         pokes.trySend(Unit)
         // A permission changed in system settings while away reaches the server's copy here.
@@ -559,8 +553,6 @@ object RiffetHost {
             }
         }
     }
-
-    private const val RELOCATE_INTERVAL_MILLIS = 60_000L
 
     /** How long the service stays after nothing is left to keep; see [syncKeepAlive]. */
     private const val STOP_GRACE_MILLIS = 15_000L

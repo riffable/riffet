@@ -103,12 +103,14 @@ class IOSHost {
             if (field == value) return
             field = value
             if (value) {
+                _store.value?.reachability?.resumed()
                 _store.value?.wake()
                 poke()
                 _store.value?.let { startPoll(it) }
             } else {
                 poll?.cancel()
                 poll = null
+                _store.value?.reachability?.paused()
                 _store.value?.pause()
             }
         }
@@ -232,7 +234,18 @@ class IOSHost {
         val created = SessionStore(
             api = api, scope = child, outboxStore = createIosOutboxStore(api.baseUrl),
             timelineCache = lanes, listCache = lists,
+            // Every known address of the server at once; the route moves to the one that answers.
+            probe = { next.reach { emptyList() } },
         )
+        if (pathLost) created.reachability.network(available = false)
+        if (!foreground) created.reachability.paused()
+        // The server answered again: the list stream and the poll catch up now (the store redials its own).
+        child.launch {
+            created.reachability.recovered.collect {
+                feed?.kick()
+                poke()
+            }
+        }
         presenter = TimelinePresenter(created, child)
         _store.value = created
         appearance.install(api) { !created.unauthenticated.value }
@@ -349,11 +362,22 @@ class IOSHost {
         }
     }
 
+    /** The device has no usable path (NWPathMonitor): what is on screen is the device's copy, without a network. */
+    fun networkLost() {
+        pathLost = true
+        _store.value?.reachability?.network(available = false)
+    }
+
+    /** No usable network path; see [networkLost]. */
+    private var pathLost = false
+
     /**
      * The device's network came back (NWPathMonitor): redial a stream that died with it and read the
      * list now rather than at the end of a backed-off interval.
      */
     fun networkRestored() {
+        pathLost = false
+        _store.value?.reachability?.network(available = true)
         if (!foreground) return
         AppLog.log("app", "network restored")
         _store.value?.wake()

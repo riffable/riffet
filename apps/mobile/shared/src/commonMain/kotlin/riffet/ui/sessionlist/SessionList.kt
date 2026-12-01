@@ -137,6 +137,7 @@ import riffet.ui.pickers.RiffetMenuText
 import riffet.ui.session.RenameSessionDialog
 import riffet.ui.session.backendName
 import riffet.ui.state.SessionStore
+import riffet.ui.state.ConnectionView
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
@@ -564,16 +565,25 @@ fun SessionList(
         )
 
         // The banner keeps its text while it collapses.
-        val showOffline = list.error != null && list.projects.isNotEmpty()
+        // Only a server known to be gone, or no network, makes the list offline (docs/MOBILE.md「连接状态」);
+        // a failed read inside the settle window is not news. A read the server refused is.
+        val listConnection by store.listConnection.collectAsState()
+        val gone = listConnection as? ConnectionView.Offline
+        val noNetwork = listConnection as? ConnectionView.NoNetwork
+        val refused = list.error != null && !list.unreachable
+        val showOffline = list.projects.isNotEmpty() && (gone != null || noNetwork != null || refused)
         // The lists still on screen are the device's copy; say how old, then why.
-        val savedAt = list.cachedAt
+        val savedAt = gone?.syncedAt ?: noNetwork?.syncedAt
         val offlineNow = rememberTickingNow(active = showOffline && savedAt != null, intervalMillis = 60_000L)
-        val offlineText = if (showOffline) {
-            savedAt?.let {
-                if (isJustNow(it, offlineNow)) stringResource(Res.string.session_offline_just_saved)
-                else stringResource(Res.string.session_offline_saved_age, relativeTimeLabel(it, offlineNow))
-            } ?: if (list.unreachable) stringResource(Res.string.session_server_unreachable) else list.error.orEmpty()
-        } else null
+        val offlineText = when {
+            !showOffline -> null
+            refused && gone == null && noNetwork == null -> list.error.orEmpty()
+            savedAt == null -> if (noNetwork != null) stringResource(Res.string.session_no_network) else stringResource(Res.string.session_server_unreachable)
+            noNetwork != null -> if (isJustNow(savedAt, offlineNow)) stringResource(Res.string.session_no_network_just_saved)
+                else stringResource(Res.string.session_no_network_saved_age, relativeTimeLabel(savedAt, offlineNow))
+            else -> if (isJustNow(savedAt, offlineNow)) stringResource(Res.string.session_offline_just_saved)
+                else stringResource(Res.string.session_offline_saved_age, relativeTimeLabel(savedAt, offlineNow))
+        }
         val offlineHeld = remember { Held("") }
         if (offlineText != null) offlineHeld.value = offlineText
         // The page's one notice (mobile.md §9.8): what the list on screen is, and a way to try again.
@@ -582,7 +592,7 @@ fun SessionList(
                 message = offlineHeld.value,
                 kind = NoticeKind.WARNING,
                 action = stringResource(Res.string.session_retry),
-                onAction = { store.refresh() },
+                onAction = { store.retryConnection() },
                 maxLines = 2,
                 modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
             )

@@ -1,11 +1,6 @@
 import SwiftUI
 import RiffetKit
 
-extension Workbench {
-    /// The phone has no connection to the server: reconnecting or given up. A stream still opening is not.
-    var offline: Bool { connection is RiffetConnectionStateReconnecting || connection is RiffetConnectionStateFailed }
-}
-
 /// The cards docked above the composer (mobile.md §9.1), top to bottom: the slash or @ menu, the queue, the
 /// todos, the goal, and the question or approval the agent waits on, which sits against the input. At most
 /// two cards at a time, the question first; each collapses to one line with its own control. The dock lives

@@ -1,6 +1,26 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "%@同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "synced %@"
+          }
+        }
+      }
+    },
+    "刚刚同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "synced just now"
+          }
+        }
+      }
+    },
     "团队" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Team" } }
@@ -21,6 +41,26 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Members" } }
       }
     },
+    "无网络" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No network"
+          }
+        }
+      }
+    },
+    "服务器离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server offline"
+          }
+        }
+      }
+    },
     "职责" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Role" } }
@@ -34,6 +74,16 @@
     "全局" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Global" } }
+      }
+    },
+    "连接已断开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnected"
+          }
+        }
       }
     },
     "连续对话" : {
@@ -750,21 +800,6 @@
     "待办" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "To-dos" } }
-      }
-    },
-    "已断开" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Disconnected" } }
-      }
-    },
-    "离线 %lld 分钟" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Offline for %lld min" } }
-      }
-    },
-    "与服务器的连接已断开" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connection to the server lost" } }
       }
     },
     "已恢复" : {
@@ -5261,16 +5296,6 @@
         }
       }
     },
-    "待重连" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reconnecting"
-          }
-        }
-      }
-    },
     "忘记服务器" : {
       "localizations" : {
         "en" : {
@@ -6693,16 +6718,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show source"
-          }
-        }
-      }
-    },
-    "显示设备缓存 · %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Showing device cache · %@"
           }
         }
       }

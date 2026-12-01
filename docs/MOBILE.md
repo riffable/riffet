@@ -91,15 +91,18 @@ iPhone 也经 SKIE 导出的 `RiffetKit` 复用 `:client`，并已配置 iosArm6
 
 - 服务端：`allowedHosts` 按需重读网卡（带短缓存），新 IP 不用重启服务就能通过 `checkOrigin`；
   mDNS 名 `<hostname>.local` 和 `--allow-host` 加入的 Tailscale 名一直有效。
-- 手机端：读取失败、网络又是通的时候（每分钟最多一次），在局域网里重新发现 `_riffet._tcp`，加上配对时
-  的原地址和 `alternates` 一起作为候选。每个候选先回答 `POST /api/devices/prove {device, nonce}`：服务端用这台设备记录里
+- 手机端：任何流或读取在网络层失败，都交给「连接状态」（见下文）检查，由它调用 `RiffetConnection.reach`：当前
+  `route`、配对地址和 `alternates` **同时**发出证明请求，都不通时才在局域网里重新发现 `_riffet._tcp` 并同样并行询问
+  （Android；iPhone 暂无发现，只试已知地址）。每个候选先回答 `POST /api/devices/prove {device, nonce}`：服务端用这台设备记录里
   保存的令牌哈希对 nonce 做 HMAC-SHA256。只有持有该记录的服务端答得出来，令牌本身不会发出去，伪造的
-  广播也拿不到令牌。当前地址仍能证明时，什么都不改。
+  广播也拿不到令牌。几个地址都证明通过时，具体 IP 优先于 `.local` 名，再按列表顺序；先通过的地址最多等
+  250 ms，让更优先的地址追上（RFC 8305 的做法），丢包的地址总共只花一次超时。
 - 证明通过的地址记成这个配对的 `route`。配对的源保持不变，令牌绑定、设备副本、草稿、通知和快捷方式
   都按源存放，所以都不受影响；只有发送时由 `ServerRouting` 改写 host 和 port（`ServerRoutes.kt`）。
   回到原网络后，原地址重新证明通过，`route` 随之清空。
 - 局域网不允许组播（常见于公司网络）时发现不到新候选，只能试 `alternates`；都不通时仍需重新扫码。
-  目前只有 Android 会自动换地址。
+- `.local` 名在 Android 上可能只解析出本网络不可达的 IPv6（含公网前缀，不只 `fe80::`），所以存下的 `.local` 路由
+  不能独占：每次检查都和配对的具体 IP 一起竞速。
 
 ### 为什么 Bearer 跳过 CSRF 是正确的
 
@@ -380,6 +383,30 @@ tab 里面推进去的页面（设置的各个分区）由 `PageHost` 报给 `Ta
 - 用 `client.sse(...)` 包在 `try/catch` 与指数退避循环里，不使用插件的自动重连。
 - 服务端每 15 秒发一个 `event: ping` 命名事件用来判定死流，客户端同样需要自己的静默超时。
 
+### 连接状态
+
+2026-12-01 起。此前列表流、通知流、会话流、列表轮询各自把连接状态直接画到界面：启动或回前台时第一次拨号
+失败就显示「离线」，几秒后才连上；iPhone 切后台主动停流也记成「重连中」。现在分三层：
+
+1. **流**（`SyncStream`、列表流）只报告自己：`Connecting` / `Live` / `Reconnecting`，照旧无限退避重拨。
+2. **服务器可达性**（`ServerReachability`，每个已装的 store 一份）是「服务器在不在」的唯一判定方。流 `Live`、
+   列表读取成功都报 `reached()`；流 `Reconnecting`、读取的网络错误报 `failed()`。一次失败只是开始检查：调用宿主
+   给的探测（`RiffetConnection.reach`，见「Mac 换地址」），通过就回到可达，并经 `recovered` 让所有流立即重拨、
+   列表立即重读，不等各自的退避。判为 `UNREACHABLE` 要同时满足：探测失败，且距启动、回前台、换网络或首次失败
+   已过 `REACHABILITY_MS.settle`（6 s）。离线后它不自己定时探测：各条流照旧按退避重拨，每次失败可以再要一次探测，
+   两次之间至少 `REACHABILITY_MS.offlineRetry`（5 s）；换网络、回前台、点「重试」立即探测。系统报告无网络时立即
+   `NO_NETWORK`；Android 被系统限制联网（Doze）算暂停，不算无网络。宿主报告生命周期：iPhone 切后台
+   `paused()`（停流期间的失败不算），回前台两端都 `resumed()`；探测刚通过后 10 s 内单条流的失败算它自己的，
+   不触发检查，避免反复重拨。取值在 `packages/contracts/src/budgets.ts` 的 `REACHABILITY_MS`。
+3. **展示**（`ConnectionView`）由前两层派生，不存：`Current` 不显示；`Syncing`（连接中、重连中、正在补齐本机副本）
+   顶栏小转圈，等 500 ms 才出现、出现后至少 600 ms；`NoNetwork` 是 `wifi-off` 图标；`Offline`（服务器离线）和
+   `Disconnected`（服务器在、这条会话流放弃了）是 `server-off` 图标，警示色。图标点开是菜单：一行「服务器离线 ·
+   X 前同步」，可重试时加「重试」（`SessionStore.retryConnection`：立即探测、重拨、重读）。iPhone 用
+   `wifi.slash` / `icloud.slash` 和系统 `Menu`。输入框只在 `NoNetwork` / `Offline` / `Disconnected` 时不能发送，
+   同步中照常发送，结果不确定时由发件箱处理。列表页的提示条只在离线、无网络或服务端拒绝读取时出现。
+
+排查看日志里的 `[reach]` 行：每次状态变化记一行 `旧 -> 新 (原因)`，换路由记 `route moved to …`。
+
 ### `reset` 不能无脑替换
 
 2026-10-09：App 与 Web 均支持 `reset.replaceFrom`（含该序号的权威尾部边界）。同一 `chatId` 与
@@ -412,9 +439,9 @@ App 仍显式请求 3 MiB 预算，并把**看过的会话全部存在本机**�
   日志修复，断掉的半行被丢弃。总量 256 MiB / 300 个会话，按最近访问淘汰。项目与会话列表存在 `list.json`。
   缓存是可丢弃的：读坏了就当没有。Android 放在 `noBackupFilesDir/riffet-cache`（不进云备份），
   桌面 JVM 放在 `~/.riffet-mobile/cache`；iOS 使用 Application Support 下的原子文件持久化并按服务器分区。
-- **先画本机副本，再连流**：打开会话时先读盘、立即渲染（顶栏显示「同步中」），然后才拨号。
-  服务端确认前，连不上时顶栏显示「离线 · X 前」；列表同理，启动时先显示存下的列表，取不到时提示
-  「离线 · 显示 X 前保存的列表」。
+- **先画本机副本，再连流**：打开会话时先读盘、立即渲染（顶栏转圈，见「连接状态」），然后才拨号。
+  只有判定服务器离线或无网络后，顶栏才换成图标，菜单里写「服务器离线 · X 前同步」；列表同理，启动时先显示
+  存下的列表，判定离线后提示「服务器离线 · 显示 X 前保存的列表」。
 - **从锚点续传**：每次拨号（含重连）都带上 `window=3 MiB` 和本机尾部 `generation` + `after=<nativeId>`。
   `generation` 一致且锚点之后的事件不超过 4 MiB 时，服务端的 `reset` 从锚点（含）开始，
   `history.cursor` 指向锚点之前；客户端按 `replaceFrom` 合并尾部，旧服务端回退 `continuedBy`。锚点认不出、代次不同或

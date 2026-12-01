@@ -110,6 +110,10 @@ internal class SyncHooks(
     val deleted: (String) -> Unit = {},
     /** A different conversation was opened, or the open one was dropped: find-in-conversation ends. */
     val conversationChanged: () -> Unit = {},
+    /** The stream is being served: the server is there ([ServerReachability.reached]). */
+    val reached: () -> Unit = {},
+    /** The stream lost its connection and is dialling again ([ServerReachability.failed]). */
+    val failed: () -> Unit = {},
 )
 
 /** What the list's background prefetch asks of the v3 device copy (see [SessionLists]). */
@@ -337,6 +341,11 @@ internal class SessionSync(
                     // A redial after an overflow is not a lost connection: the lane stays as it was until the new one is live.
                     val states = if (redial) stream.connection.dropWhile { it is StreamConnection.Connecting } else stream.connection
                     states.collect { state ->
+                        when (state) {
+                            is StreamConnection.Live -> hooks.reached()
+                            is StreamConnection.Reconnecting -> hooks.failed()
+                            is StreamConnection.Connecting -> Unit
+                        }
                         core.reduceDial(token) { current ->
                             val next = current.copy(
                                 connection = when (state) {

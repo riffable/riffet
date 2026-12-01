@@ -160,6 +160,8 @@ object RiffetIcons {
 
     /** A warning triangle; the "agent is blocked on you" strip. */
     val Warning: ImageVector get() = LucideIcons.Warning
+    val WifiOff: ImageVector get() = LucideIcons.WifiOff
+    val ServerOff: ImageVector get() = LucideIcons.ServerOff
 
     /** A failed run or a dead connection: a circle with an X. */
     val Error: ImageVector get() = LucideIcons.Error

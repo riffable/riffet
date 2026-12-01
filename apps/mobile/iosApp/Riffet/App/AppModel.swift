@@ -232,7 +232,7 @@ final class AppModel {
         await forgetServer(server)
     }
     private func networkChanged(usable: Bool) {
-        if !usable { networkLost = true; return }
+        if !usable { networkLost = true; host.networkLost(); return }
         guard networkLost else { return }
         networkLost = false
         host.networkRestored()

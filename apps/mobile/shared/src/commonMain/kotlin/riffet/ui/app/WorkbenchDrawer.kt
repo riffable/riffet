@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import riffet.ui.pickers.PickerOverlay
-import riffet.ui.state.RiffetConnectionState
+import riffet.ui.state.ConnectionView
 import riffet.ui.timeline.StatusDot
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.design.IconTile
@@ -68,7 +68,7 @@ internal fun WorkbenchDrawer(
     api: RiffetApi?,
     owner: OwnerController?,
     connection: RiffetConnection,
-    status: RiffetConnectionState,
+    status: ConnectionView,
     onClose: () -> Unit,
     onOwner: () -> Unit,
     /** A switched-to server, handed over like a fresh pairing. */
@@ -133,7 +133,7 @@ private fun DrawerHeader(controller: OwnerController?, onOwner: () -> Unit, onCl
 private fun ServerCard(
     api: RiffetApi?,
     connection: RiffetConnection,
-    status: RiffetConnectionState,
+    status: ConnectionView,
     onPaired: (RiffetApi) -> Unit,
     onRepair: (String) -> Unit,
     operationScope: CoroutineScope,
@@ -159,13 +159,14 @@ private fun ServerCard(
     val here = servers.firstOrNull { it.baseUrl == current }
     val others = servers.filter { it.baseUrl != current }.sortedByDescending { it.lastUsedAt }
 
+    // The server's state, not the open conversation's (docs/MOBILE.md「连接状态」).
     val (tint, label) = when (status) {
-        RiffetConnectionState.Idle -> null to null
         // Connected is the normal state and says nothing (mobile.md §1); only the exceptions do.
-        RiffetConnectionState.Live -> null to null
-        RiffetConnectionState.Connecting -> colors.fg3 to stringResource(Res.string.session_connecting)
-        RiffetConnectionState.Reconnecting -> colors.warning to stringResource(Res.string.session_reconnecting)
-        is RiffetConnectionState.Failed -> colors.danger to stringResource(Res.string.session_disconnected)
+        ConnectionView.Current -> null to null
+        ConnectionView.Syncing -> colors.fg3 to stringResource(Res.string.session_syncing)
+        is ConnectionView.NoNetwork -> colors.fg3 to stringResource(Res.string.session_no_network)
+        is ConnectionView.Offline -> colors.warning to stringResource(Res.string.session_offline)
+        is ConnectionView.Disconnected -> colors.danger to stringResource(Res.string.session_disconnected)
     }
     PaneSection {
         PaneRow(

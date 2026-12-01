@@ -21,10 +21,10 @@ const mapping: Record<string, string> = {
   MessageSquarePlus: 'ChatCircleText', MessageSquarePlusFilled: 'ChatCircleText', Monitor: 'Monitor', Moon: 'Moon',
   OctagonX: 'WarningOctagon', Palette: 'Palette', Pencil: 'PencilSimple', Pin: 'PushPin', PinOff: 'PushPinSlash', Plus: 'Plus',
   Pointer: 'Cursor', Puzzle: 'PuzzlePiece', Refresh: 'ArrowClockwise', Repeat: 'Repeat', Reply: 'ArrowBendUpLeft',
-  Search: 'MagnifyingGlass', Send: 'PaperPlaneRight', Settings: 'GearSix', SettingsFilled: 'GearSix', Shield: 'Shield',
+  Search: 'MagnifyingGlass', Send: 'PaperPlaneRight', ServerOff: 'CloudSlash', Settings: 'GearSix', SettingsFilled: 'GearSix', Shield: 'Shield',
   ShieldHalf: 'ShieldCheckered', Sliders: 'SlidersHorizontal', SquareTerminal: 'TerminalWindow', Star: 'Star', StarFilled: 'Star',
   Steer: 'ArrowBendUpRight', Stop: 'Square', Sun: 'Sun', Tag: 'Tag', Target: 'Target', Terminal: 'Terminal', Trash: 'Trash', User: 'User', Users: 'Users',
-  Warning: 'Warning', Wrench: 'Wrench', Zap: 'Lightning',
+  Warning: 'Warning', WifiOff: 'WifiSlash', Wrench: 'Wrench', Zap: 'Lightning',
 };
 /** SVG coordinates are kept at upstream precision, translated to a zero-origin viewport. */
 function translatePath(d: string, dx: number, dy: number): string {

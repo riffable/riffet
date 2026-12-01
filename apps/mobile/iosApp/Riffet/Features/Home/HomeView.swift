@@ -399,10 +399,17 @@ struct SessionHomeView: View {
         return !workbench.projects.contains { $0.id == scope }
     }
     private var availableTags: [String] { Set(workbench.list.sessions.flatMap(\.tags)).sorted() }
-    private var isConnected: Bool { workbench.serverReachable }
-    private var statusPending: Bool { !isConnected && workbench.list.error == nil }
-    private var connectionStatus: String {
-        workbench.list.error != nil ? String(localized: "待重连", bundle: .riffet) : String(localized: "同步中", bundle: .riffet)
+    /// Catching up, the server not known to be gone (docs/MOBILE.md「连接状态」).
+    private var statusPending: Bool { workbench.listConnection is ConnectionViewSyncing }
+    private var connectionStatus: String { String(localized: "同步中", bundle: .riffet) }
+    /// Only a server known to be gone, no network, or a read the server refused is worth a notice; a failed
+    /// read inside the settle window is not.
+    private var listFailure: String? {
+        if workbench.listConnection is ConnectionViewNoNetwork || workbench.listConnection is ConnectionViewOffline {
+            return ConnectionIndicator.words(workbench.listConnection)
+        }
+        guard let error = workbench.list.error, !workbench.list.unreachable else { return nil }
+        return AppModel.connectionMessage(error)
     }
 
     @ViewBuilder private var sessionList: some View {
@@ -516,13 +523,13 @@ struct SessionHomeView: View {
                 }
                 .buttonStyle(RiffetDimPressStyle()).padding(.horizontal, RiffetMetrics.pageInset)
             }
-            if let error = workbench.list.error { syncFailure(error) }
+            if let failure = listFailure { syncFailure(failure) }
         }
         .padding(.top, 12).padding(.bottom, 6)
     }
-    private func syncFailure(_ error: String) -> some View {
-        RiffetNotice(kind: .warning, title: String(localized: "无法同步会话", bundle: .riffet), message: AppModel.connectionMessage(error),
-                     actionTitle: String(localized: "重试", bundle: .riffet), action: { workbench.refresh() }, boxed: true)
+    private func syncFailure(_ message: String) -> some View {
+        RiffetNotice(kind: .warning, title: String(localized: "无法同步会话", bundle: .riffet), message: message,
+                     actionTitle: String(localized: "重试", bundle: .riffet), action: { workbench.store.retryConnection() }, boxed: true)
             .padding(.horizontal, RiffetMetrics.pageInset)
     }
     var body: some View {

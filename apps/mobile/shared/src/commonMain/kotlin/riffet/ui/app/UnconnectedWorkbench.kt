@@ -20,7 +20,6 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
 import riffet.ui.home.ProjectHomeUnconnected
 import riffet.ui.onboarding.NeedsServerState
-import riffet.ui.state.RiffetConnectionState
 import riffet.ui.theme.LocalRiffetPageMotion
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.assistant_tab
@@ -68,7 +67,7 @@ internal fun UnconnectedWorkbench(
                     api = null,
                     owner = null,
                     connection = connection,
-                    status = RiffetConnectionState.Idle,
+                    status = riffet.ui.state.ConnectionView.Current,
                     onClose = { navigation.drawerOpen = false },
                     onPaired = onPaired,
                     onOwner = {},

@@ -20,6 +20,9 @@ struct ConversationView: View {
     @State private var feedbackRowVisible = false
     @State private var feedbackDetail: ConversationFeedback.Entry?
     @State private var restored = false
+    /// The connection the bar shows: `workbench.connectionView` once it has held (`ConnectionIndicator.settle`).
+    @State private var shownConnection: ConnectionView = ConnectionViewCurrent.shared
+    @State private var spinnerSince = Date.distantPast
     @State private var scrollRequest: ConversationTranscriptList.Request?
     @State private var userScrolled = false
     @State private var nearBottom = true
@@ -34,7 +37,6 @@ struct ConversationView: View {
     /// The `/` or `@` token being typed; its menu docks above the composer.
     @State private var menu: ComposerMenuToken?
     /// Since when the phone has had no connection to the server; the title says how long.
-    @State private var offlineSince: Date?
     /// The pinned notice's height; the transcript starts below it.
     @State private var noticeHeight: CGFloat = 0
     /// The floating composer zone's height; the transcript ends above it. Not read by this body.
@@ -200,10 +202,6 @@ struct ConversationView: View {
         guard workbench.selected?.id == sessionID else { return [] }
         var result: [SessionNotice] = []
         let retryTitle = String(localized: "重试", bundle: .riffet)
-        if workbench.connection is RiffetConnectionStateFailed {
-            result.append(.init(id: "phone", severity: 90, kind: .error, message: String(localized: "与服务器的连接已断开", bundle: .riffet),
-                                actionTitle: retryTitle, action: { workbench.store.retry() }))
-        }
         let source = feedbackSource
         // The agent's connection failed and the server sent no words for it: the feedback below has nothing to show.
         if connectionStatus?.connectionNotice == .failed, !source.contains(where: { $0.key == "connection" }) {
@@ -252,10 +250,6 @@ struct ConversationView: View {
         if focusSequence != nil && !didFocusMessage, let focusError {
             result.append(.init(id: "focus", severity: 20, kind: .info, message: focusError))
         }
-        if let cached = workbench.cachedAt {
-            let when = Date(timeIntervalSince1970: Double(cached) / 1000).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))
-            result.append(.init(id: "cache", severity: 10, kind: .info, message: String(localized: "显示设备缓存 · \(when)", bundle: .riffet)))
-        }
         return result
     }
     private var pinnedNotice: SessionNotice? { sessionNotices.mostSevere }
@@ -266,14 +260,10 @@ struct ConversationView: View {
         let find = findState?.open == true ? findReach : 0
         return pinnedNotice == nil ? find : noticeTop + noticeHeight + RiffetMetrics.floatingGap
     }
-    /// What the title says beside the name: nothing while the connection is healthy.
+    /// What the title says under the name: nothing while healthy. The phone's own connection is the bar's
+    /// `ConnectionIndicator`, not words here.
     private func connectionCaption(at now: Date, serverBadge: ServerBadgeInfo? = nil) -> String? {
         if serverBadge?.offline == true { return serverBadge?.label }
-        if workbench.connection is RiffetConnectionStateFailed { return String(localized: "已断开", bundle: .riffet) }
-        if workbench.connection is RiffetConnectionStateReconnecting {
-            let minutes = Int(now.timeIntervalSince(offlineSince ?? now) / 60)
-            return minutes < 1 ? String(localized: "离线", bundle: .riffet) : String(localized: "离线 \(minutes) 分钟", bundle: .riffet)
-        }
         if connectionStatus?.badge?.loading == true { return connectionStatus?.badge?.text }
         if focusSequence != nil && !didFocusMessage && focusError == nil { return String(localized: "正在定位搜索结果…", bundle: .riffet) }
         return serverBadge?.label
@@ -311,8 +301,10 @@ struct ConversationView: View {
         .onDisappear { presence.shown = false; feedback.pause(); if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil } }
         .onChange(of: feedbackSource, initial: true) { _, _ in updateFeedback() }
         .onChange(of: feedbackVisible) { _, _ in updateFeedback() }
-        .onChange(of: workbench.offline, initial: true) { _, offline in offlineSince = offline ? (offlineSince ?? .now) : nil }
         .onChange(of: seenActivity, initial: true) { _, activity in if activity != nil { workbench.markSeen(sessionID) } }
+        .task(id: String(describing: workbench.connectionView)) {
+            await ConnectionIndicator.settle(shown: $shownConnection, next: workbench.connectionView, spinnerSince: $spinnerSince)
+        }
         .onChange(of: ledgerKey, initial: true) { _, _ in
             feedbackDetail = nil
             feedbackRowVisible = false
@@ -789,6 +781,11 @@ struct ConversationView: View {
                 Button { Task { await resume() } } label: {
                     ZStack { Text("恢复").opacity(resumingHere ? 0 : 1); if resumingHere { ProgressView().controlSize(.mini) } }
                 }.tint(palette.accent).disabled(resuming).accessibilityIdentifier("conversationResume")
+            }
+        }
+        if !resumes && !(shownConnection is ConnectionViewCurrent) {
+            ToolbarItem(placement: .topBarTrailing) {
+                ConnectionIndicator(view: shownConnection) { workbench.store.retryConnection() }
             }
         }
         if member != nil {

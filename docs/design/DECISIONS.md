@@ -1306,3 +1306,10 @@
 - **原因**：旧分组按实现方式归类：主题进了「工作台」，组名又和「研发工作台」插件撞名；「服务与分享」收了头像风格、翻译、模型路由和别的插件的扩展，成了杂物箱。按位置分组，组名是用户在别处见过的地方，组的集合也不随插件增多而增加。卡片约 530 × 200 只装名称、一行说明和开关，一屏六个；24 个全开的强调色开关散在三列网格里，成了页面最显眼的东西，而「开」是常态，几乎不带信息；标志按扩展点取通用图标，同组每张一样。
 - **否决**：按领域分组（开发、金融；组会随插件增多不断增加，那是商店发现用的分类）；平铺列表加位置筛选、每个插件可属于多类（插件多了以后没有结构，扫一眼找不到）；在清单里加 `category` 字段（插件可以给自己乱贴组，宿主规则也不再只有一张表）；单列宽行（看板档 1200 宽，名称与开关隔整页，11-17 否决过）；无容器的两栏散行（行在宽正文里飘着，组名与行同字号、层级弱，也和设置页不是一套写法）；开关的开启态改用中性色（`Switch` 是共用组件，会连带改掉设置里所有开关，问题也不在颜色而在数量）；开关全部悬停才出现、只靠停用变淡区分（全都启用时页面上没有可对比的东西，看不出哪些开着）；给启用的插件加状态点（24 个点又回到满屏标记）；关掉后立刻移到「已停用」（行从指针下跳走）；每组重复同一个通用图标作标志（[插件界面](system/plugins.md) §5）。
 - **规则**：[插件界面](system/plugins.md) §13；[导航](system/components/navigation.md)「Tile」；代码 `packages/contracts/src/plugins.ts`、`apps/server/src/plugins-host/market.ts`、`apps/web/src/components/ui/tile.tsx`、`apps/web/src/app/plugins/PluginMark.tsx`、`apps/web/src/app/plugins/PluginsPage.tsx`、`apps/web/src/app/plugins/PluginMarket.tsx`。
+
+## 2026-12-01 · 手机的连接状态改为顶栏一个图标位，离线要先确认
+
+- **决定**：Android 与 iPhone 会话页顶栏的连接状态不再是标题旁的文字胶囊（「离线 · 刚刚同步」「重连中」），改为标题右侧一个图标位：同步中是小转圈（不到 500 ms 不出现，出现后至少 600 ms）；无网络是 `wifi-off`；服务器离线、会话连接断开是 `server-off`，警示色。图标点开是菜单（Android `RiffetDropdownMenu`，iPhone 系统 `Menu`），一行状态与多久前同步，能重试时加「重试」。「离线」只在服务器可达性判定所有地址都连不上、且过了启动／回前台／换网络后的 6 秒宽限时出现；切后台主动停流不算失败；同步中照常可以发送。判定规则写在 [MOBILE.md](../MOBILE.md)「连接状态」。
+- **原因**：每条流第一次拨号失败就直接画成「离线」，启动和回前台时几乎必然闪一下离线，几秒后又连上，用户无法信任这个状态；顶栏宽度本来就紧，文字胶囊挤占标题。成熟客户端（Ably 的 `connecting → disconnected → suspended`、Telegram 区分 `WaitingForNetwork` 与 `Connecting`、Mattermost 后台主动关闭单独处理）都把「正在连」和「连不上」分开，并且只在持续失败后才升级。
+- **否决**：给文字胶囊加去抖但保留文字（仍占标题宽度）；点图标弹出锚定气泡或 Tooltip（[Android](system/android.md) §6 触屏不用 Popover 和提示气泡，改用已有的菜单）；同步中显示「同步中」文字（每次回前台都会出现）；判定离线只看系统网络（有网但 Mac 换了地址或睡眠时仍要提示）。
+- **规则**：[移动端](system/mobile.md) §9.1、§9.8；[iOS](system/ios.md) §4 菜单一条的例外；代码 `apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/ServerReachability.kt`、`ConnectionView.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/ConnectionIndicator.kt`、`apps/mobile/iosApp/Riffet/Features/Conversation/ConnectionIndicator.swift`。

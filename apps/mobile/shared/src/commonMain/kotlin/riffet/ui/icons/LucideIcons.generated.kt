@@ -41,7 +41,7 @@ private fun lucide(name: String, pathData: String, strokeWidth: Float = 1.25f, f
         )
         .build()
 
-/** Created on first use: a screen touches a handful of these, not all 83. */
+/** Created on first use: a screen touches a handful of these, not all 85. */
 internal object LucideIcons {
     /** lucide `archive`. */
     val Archive: ImageVector by lazy {
@@ -548,6 +548,14 @@ internal object LucideIcons {
         )
     }
 
+    /** lucide `server-off`. */
+    val ServerOff: ImageVector by lazy {
+        lucide(
+            "ServerOff",
+            "M7 2h13a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-5M10 10 2.5 2.5C2 2 2 2.5 2 5v3a2 2 0 0 0 2 2h6zM22 17v-1a2 2 0 0 0-2-2h-1M4 14a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16.5l1-.5.5.5-8-8H4zM6 18h.01M0 0m2 2 20 20",
+        )
+    }
+
     /** lucide `settings`. */
     val Settings: ImageVector by lazy {
         lucide(
@@ -692,6 +700,14 @@ internal object LucideIcons {
         lucide(
             "Warning",
             "M0 0m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01",
+        )
+    }
+
+    /** lucide `wifi-off`. */
+    val WifiOff: ImageVector by lazy {
+        lucide(
+            "WifiOff",
+            "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M0 0m2 2 20 20",
         )
     }
 

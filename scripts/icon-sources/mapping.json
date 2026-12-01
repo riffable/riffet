@@ -255,6 +255,10 @@
     "send",
     "send"
   ],
+  "ServerOff": [
+    "server-off",
+    "cloud_off"
+  ],
   "Settings": [
     "settings",
     "settings"
@@ -326,6 +330,10 @@
   "Warning": [
     "alert-triangle",
     "warning"
+  ],
+  "WifiOff": [
+    "wifi-off",
+    "wifi_off"
   ],
   "Wrench": [
     "tool",

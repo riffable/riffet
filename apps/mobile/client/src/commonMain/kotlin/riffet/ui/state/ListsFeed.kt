@@ -44,7 +44,14 @@ class ListsFeed(
         val stream = api.listsStream()
         session = stream
         launch {
-            stream.connection.collect { store.setListsPushed(it == StreamConnection.Live) }
+            stream.connection.collect { state ->
+                store.setListsPushed(state == StreamConnection.Live)
+                when (state) {
+                    StreamConnection.Live -> store.reachability.reached()
+                    is StreamConnection.Reconnecting -> store.reachability.failed("lists")
+                    StreamConnection.Connecting -> Unit
+                }
+            }
         }
         val peerWatcher = launch {
             store.list
