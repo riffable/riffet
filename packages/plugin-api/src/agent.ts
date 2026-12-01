@@ -102,7 +102,7 @@ export interface AgentAvailability {
 
 /**
  * How a backend's turns and sessions behave, read by the dispatcher in place of checking which backend
- * it is. Static; an absent field means no.
+ * it is. Static; flags default to false unless documented otherwise.
  */
 export interface AgentTraits {
   /**
@@ -130,6 +130,8 @@ export interface AgentTraits {
   detachedSubagents?: boolean;
   /** The plugin keeps session state, statistics and screen dialogs itself; only then may it write `state` and `error` of its sessions. */
   ownsSessionObservation?: boolean;
+  /** Set to false when the plugin handles prompts through its protocol, including during startup. Otherwise the host can watch terminal dialogs. */
+  screenDialogs?: false;
   /** `listModels` answers from a catalog the plugin caches itself. */
   cachesModels?: boolean;
   /** What messages call this CLI (`<name> CLI`, for one that exits at launch, say); "CLI" when unset. */
