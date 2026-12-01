@@ -664,7 +664,14 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       const validate = this.bindings.get(sessionId);
       if (!validate) return errorResult('NATIVE_BINDING_UNAVAILABLE', 'The native conversation binding is unavailable');
       try { await validate(raw._meta && typeof raw._meta === 'object' && !Array.isArray(raw._meta) ? raw._meta as Record<string, unknown> : {}); }
-      catch { return errorResult('NATIVE_BINDING_MISMATCH', 'This tool call does not belong to the active native conversation'); }
+      catch (error) {
+        console.warn('[riffet] native MCP binding rejected tool call', {
+          sessionId,
+          tool: typeof raw.name === 'string' ? raw.name : undefined,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        return errorResult('NATIVE_BINDING_MISMATCH', 'This tool call does not belong to the active native conversation');
+      }
     }
     // Native validation may await process/RPC evidence; re-read revocation and tool groups before dispatch.
     session = this.deps.store.getSession(sessionId);

@@ -602,6 +602,13 @@ it('checks per-call MCP namespace, root and workspace and fences the binding whe
   );
   await f.hook({ conversationId, workspacePaths: [f.cwd], cwd: '/outside' });
   await expect(validateMcp(hub(f.backend), f.runtime, metadata)).rejects.toThrow('workspace');
+  const extraDir = join(f.root, 'assistant-runtime');
+  await mkdir(extraDir, { recursive: true });
+  f.runtime.launch.args = ['--add-dir', f.bridgeDir, '--add-dir', extraDir];
+  await f.hook({ conversationId, workspacePaths: [extraDir, f.bridgeDir, f.cwd], cwd: extraDir });
+  await expect(validateMcp(hub(f.backend), f.runtime, metadata)).resolves.toBeUndefined();
+  await f.hook({ conversationId, workspacePaths: [extraDir], cwd: extraDir });
+  await expect(validateMcp(hub(f.backend), f.runtime, metadata)).rejects.toThrow('workspace');
   await f.hook({ conversationId, workspacePaths: [f.cwd], cwd: f.bridgeDir });
   await f.status({ conversation_id: '', agent_state: 'idle' });
   await poll(hub(f.backend), f.runtime);

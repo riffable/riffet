@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Antigravity team member conversations can now run Riffet tools (such as managing team members or calling other Agents) and accept mid-turn steering instead of rejecting tool calls with a native conversation mismatch error.
+
 - In Web Settings → Typography, choose a monospace font or enter the name of an installed font. File previews and conversation code use it with your selected syntax colors.
 
 - Web file previews highlight annotated code inside JavaScript and TypeScript raw templates. Clicking a file reference scrolls to its line in the Files panel or a split tab, including when the link uses an absolute path or a short file name.

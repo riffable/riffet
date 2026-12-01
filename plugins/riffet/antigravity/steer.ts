@@ -1,11 +1,10 @@
-import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { NativeTurnTarget, Run } from '@riffet/contracts';
 import type { AgentHost, AgentRunRef, AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
 import { DeferredSteerInputs, materializeNativeInput, slashTokens, versionAtLeast } from '@riffet/plugin-api/kit';
 import { isAgyHookProcess } from './steer-hooks.js';
 import { AGY_ID, AGY_STEER_MIN_VERSION, type AgyRecord, type AgySnapshot } from './protocol.js';
-import { nativeStatus, owned, waiting, type Hub, type Runtime } from './runtime.js';
+import { matchesLaunchWorkspace, nativeStatus, owned, waiting, type Hub, type Runtime } from './runtime.js';
 import { agyStepIdentity, mapLiveSnapshot, type AgySteerReceipts } from './transcript.js';
 
 const sameTarget = (a: NativeTurnTarget | undefined, b: NativeTurnTarget) => a?.nativeSessionId === b.nativeSessionId && a.turnId === b.turnId;
@@ -139,10 +138,7 @@ export async function claimAgySteer(hub: Hub, sessionId: string, nonce: string, 
       || !Number.isSafeInteger(payload.invocationNum) || payload.invocationNum < 0
       || typeof payload.artifactDirectoryPath !== 'string'
       || resolve(payload.artifactDirectoryPath) !== resolve(runtime.launch.geminiDir, 'antigravity-cli', 'brain', active.nativeSessionId)) return;
-    const cwd = runtime.context.project.cwd;
-    const project = [cwd, await realpath(cwd).catch(() => cwd)];
-    if (!Array.isArray(payload.workspacePaths) || !project.some(dir => payload.workspacePaths.includes(dir))
-      || ![runtime.launch.bridgeDir, ...project].includes(payload.cwd)) return;
+    if (!(await matchesLaunchWorkspace(runtime, payload))) return;
     if (!await isAgyHookProcess(payload.hookPid, await owned(runtime), signal)) return;
     const status = await nativeStatus(runtime);
     if (status?.conversation_id !== active.nativeSessionId || status.tool_confirmation_pending || unsupportedVersion(status)) return;

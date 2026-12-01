@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { NativeRuntimeNotice, NativeStatus } from '@contracts';
 import type { AgentConfigurePatch, AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
@@ -190,6 +191,39 @@ export async function nativeStatus(runtime: Runtime): Promise<AgyRecord | undefi
   if (record?.nonce !== runtime.launch.nonce || !(record.at >= runtime.launch.startedAt) || !agyRecord(record.payload)) return undefined;
   runtime.statusAt = record.at;
   return record.payload;
+}
+
+/** Absolute directories explicitly attached to this launch via `--add-dir`. */
+function launchAddedDirs(args: readonly unknown[]): string[] {
+  const dirs: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--add-dir' && typeof args[i + 1] === 'string') {
+      const dir = args[++i] as string;
+      if (isAbsolute(dir)) dirs.push(dir);
+    } else if (typeof arg === 'string' && arg.startsWith('--add-dir=')) {
+      const dir = arg.slice('--add-dir='.length);
+      if (isAbsolute(dir)) dirs.push(dir);
+    }
+  }
+  return dirs;
+}
+
+/**
+ * Verifies that a hook payload belongs to this session's workspace: `workspacePaths` must still include the
+ * project directory, and `cwd` must be the project directory, the bridge directory, or a directory explicitly
+ * attached to this launch via `--add-dir` (which agy may report as `cwd` when sorting workspace paths).
+ */
+export async function matchesLaunchWorkspace(runtime: Runtime, payload: AgyRecord | undefined): Promise<boolean> {
+  if (!Array.isArray(payload?.workspacePaths) || typeof payload.cwd !== 'string') return false;
+  const cwd = runtime.context.project.cwd;
+  const project = [cwd, await realpath(cwd).catch(() => cwd)];
+  if (!project.some(path => payload.workspacePaths.includes(path))) return false;
+  const added = Array.isArray(runtime.launch.args) ? launchAddedDirs(runtime.launch.args) : [];
+  const unique = [...new Set([runtime.launch.bridgeDir, ...project, ...added])];
+  if (unique.includes(payload.cwd)) return true;
+  const resolved = await Promise.all(unique.map(dir => realpath(dir).catch(() => dir)));
+  return resolved.includes(payload.cwd);
 }
 
 /**

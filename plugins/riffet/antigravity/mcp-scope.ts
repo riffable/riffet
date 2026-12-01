@@ -1,4 +1,3 @@
-import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
@@ -6,7 +5,7 @@ import { BRIDGE_PLUGIN, bridgePluginDir, readJson } from './bridge.js';
 import { composerText, emptyComposer, sha } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { AGY_ID, type AgyRecord } from './protocol.js';
-import { nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
+import { matchesLaunchWorkspace, nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
 import { readAgySnapshot } from './storage.js';
 import { mapAgySnapshot, mapLiveSnapshot } from './transcript.js';
 
@@ -135,16 +134,11 @@ export async function validateMcp(hub: Hub, runtime: Runtime, metadata: Record<s
     throw new Error('Antigravity parent scope is inconsistent');
   }
   const hook = await readJson(join(runtime.launch.root, 'bridge', `${id}.json`));
-  // agy may report the project by its resolved path when the project path goes through a symlink.
-  const cwd = runtime.context.project.cwd;
-  const project = [cwd, await realpath(cwd).catch(() => cwd)];
   if (
     hook?.nonce !== runtime.launch.nonce ||
     hook.at < runtime.launch.startedAt ||
     hook.payload?.conversationId !== id ||
-    !Array.isArray(hook.payload?.workspacePaths) ||
-    !project.some(path => hook.payload.workspacePaths.includes(path)) ||
-    ![runtime.launch.bridgeDir, ...project].includes(hook.payload?.cwd)
+    !(await matchesLaunchWorkspace(runtime, hook.payload))
   ) {
     throw new Error('Antigravity workspace identity is unavailable');
   }
