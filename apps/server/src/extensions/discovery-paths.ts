@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ExtensionCreateTarget, ExtensionKind, ExtensionScope } from '../../../../packages/contracts/src/extensions.js';
 import { AppError } from '../errors.js';
+import { PI_SKILL_DIRECTORIES } from '../backends/shared/skill-files.js';
 import { runtimeSettings as dshRuntimeSettings } from '../backends/dsh/settings.js';
 import { assertWithin, isWithin, projectRoot } from '../workspace/scope.js';
 import { MAX_CONFIG_DOCUMENT_BYTES, readConfigDocumentBytes, redactSensitiveText } from '../settings/config-documents.js';
@@ -242,7 +243,7 @@ export function markdownDirectories(ctx: ExtensionContext, source: Pick<SourceRo
   const { scope, role } = source;
   if (role === 'declared-shared-skills') return source.shared?.directories[kind] ?? [];
   if (role === 'codex-shared-skills') return kind === 'skill' ? ['.agents/skills'] : [];
-  if (role === 'pi-shared-skills') return kind === 'skill' ? ['.agents/skills'] : [];
+  if (role === 'pi-shared-skills') return kind === 'skill' ? [PI_SKILL_DIRECTORIES.shared] : [];
   if (role !== 'agent') return [];
   const standing = scope === 'project' ? standingCodexProject(ctx) : undefined;
   if (standing) return kind === 'skill' ? [standing.skill] : [];
@@ -266,8 +267,8 @@ export function markdownDirectories(ctx: ExtensionContext, source: Pick<SourceRo
       project: { skill: ['.trae/skills', '.agents/skills'], rule: ['.trae/rules'], command: [] },
     },
     pi: {
-      user: { skill: ['skills'], rule: [], command: ['prompts'] },
-      project: { skill: ['.pi/skills', '.agents/skills'], rule: [], command: ['.pi/prompts'] },
+      user: { skill: [PI_SKILL_DIRECTORIES.user], rule: [], command: ['prompts'] },
+      project: { skill: [PI_SKILL_DIRECTORIES.project, PI_SKILL_DIRECTORIES.shared], rule: [], command: ['.pi/prompts'] },
     },
   };
   return layouts[ctx.backendId]?.[scope][kind] ?? [];
@@ -300,8 +301,8 @@ export function createTargetList(ctx: ExtensionContext, source: SourceRoot): Ext
   ];
   if (ctx.layout) return ctx.layout.create[scope].map(target => ({ ...target, id: `${scope}:${target.id}`, scope, directory: target.directory === '.' ? '' : target.directory }));
   const skillDir: Partial<Record<ExtensionContext['backendId'], string>> = scope === 'project'
-    ? { codex: '.agents/skills', claude: '.claude/skills', droid: '.factory/skills', pi: '.pi/skills' }
-    : { codex: 'skills', claude: 'skills', droid: 'skills', traex: 'skills', pi: 'skills' };
+    ? { codex: '.agents/skills', claude: '.claude/skills', droid: '.factory/skills', pi: PI_SKILL_DIRECTORIES.project }
+    : { codex: 'skills', claude: 'skills', droid: 'skills', traex: 'skills', pi: PI_SKILL_DIRECTORIES.user };
   const ruleDir: Partial<Record<ExtensionContext['backendId'], string>> = {
     codex: scope === 'project' ? '.codex/rules' : 'rules',
     claude: scope === 'project' ? '.claude/rules' : 'rules',

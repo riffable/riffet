@@ -7,6 +7,7 @@ import { isCliMissing, resolveCliExecutable, shellFunctionInvocation } from '../
 import { scanCommandRoots, scanSkillRoots } from '../shared/skill-files.js';
 import type { NativeBackendAvailability, NativeBackendProfileConfig } from '../types.js';
 import { piAgentDir } from './history.js';
+import { piSkillRoots } from './skills.js';
 import { expandHome } from '../../environment.js';
 import { AppError } from '../../errors.js';
 import { nativeModelEffort, parseNativeModelSelection } from '../shared/model-selection.js';
@@ -273,7 +274,7 @@ export function piThinkingLevels(model: ModelInfo | undefined): string[] {
 export async function listPiSlashItems(profile: NativeBackendProfileConfig, cwd: string | undefined): Promise<NativeSlashItem[]> {
   const agent = piProfileAgentDir(profile);
   const [skills, commands] = await Promise.all([
-    scanSkillRoots([...(cwd ? [join(cwd, '.pi', 'skills')] : []), join(agent, 'skills')]),
+    piSkillRoots(agent, cwd).then(scanSkillRoots),
     scanCommandRoots([...(cwd ? [join(cwd, '.pi', 'prompts')] : []), join(agent, 'prompts')]),
   ]);
   return [

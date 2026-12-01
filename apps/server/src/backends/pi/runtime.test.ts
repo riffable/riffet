@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -8,7 +8,7 @@ import type { NativeBackendHost, NativeBackendProfileConfig, NativeDispatchBindi
 import type { PiTerminalBinding, PiTerminalConnection } from './binding.js';
 import { PiRuntime } from './runtime.js';
 import { PiBackendAdapter } from './index.js';
-import { rememberPiModels } from './models.js';
+import { listPiSlashItems, rememberPiModels } from './models.js';
 import { PiRpcError, PiRpcTransport } from './transport.js';
 
 type RecordValue = Record<string, unknown>;
@@ -246,6 +246,29 @@ async function send(h: Harness, text = 'hello', runId = 'run-1', commandId = 'co
   });
   return bound;
 }
+
+it('lists Pi skills from the nearest project first and stops at a worktree .git file', async () => {
+  const home = join(configDir, 'home');
+  const repo = join(configDir, 'repo');
+  const cwd = join(repo, 'subdir');
+  const agent = join(configDir, 'agent');
+  const profile: NativeBackendProfileConfig = { id: 'local', backendId: 'pi', name: 'pi', config: { configDir: agent } };
+  const add = async (root: string, name: string) => {
+    await mkdir(join(root, name), { recursive: true });
+    await writeFile(join(root, name, 'SKILL.md'), `---\nname: ${name}\ndescription: fixture\n---\n`);
+  };
+  vi.stubEnv('HOME', home);
+  await Promise.all([
+    add(join(repo, '.agents/skills'), 'parent'), add(join(cwd, '.agents/skills'), 'near'),
+    add(join(configDir, '.agents/skills'), 'outside'), add(join(home, '.agents/skills'), 'personal'),
+    add(join(agent, 'skills'), 'near'),
+  ]);
+  await writeFile(join(repo, '.git'), 'gitdir: elsewhere');
+  const items = await listPiSlashItems(profile, cwd);
+  expect(items.map(item => item.name)).toEqual(['skill:near', 'skill:parent', 'skill:personal']);
+  expect(items[0]).toMatchObject({ kind: 'command', path: join(cwd, '.agents/skills/near/SKILL.md') });
+  expect((await listPiSlashItems(profile, undefined)).map(item => item.name)).toEqual(['skill:near', 'skill:personal']);
+});
 
 it('pins ambiguous side-chat model names to the provider that served the parent', async () => {
   const adapter = new PiBackendAdapter();

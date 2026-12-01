@@ -82,6 +82,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Upgrading from the single-file storage layout no longer drops old conversation history when `journal.db` already exists but does not match it. Riffet checks the copy before removing the old tables, and if the check fails it stops with the reason in the log and keeps the old data.
 - A browser reaching the server at a Tailscale address (`100.64.0.0/10`) gets full access only when the connection actually arrives on this machine's Tailscale interface. On other networks that use the same range, it gets the same read-only access as any unencrypted connection. Use `--trust-network` for other encrypted networks.
 - Claude Code and DSH availability checks now finish within their timeout when the CLI stops responding.
+- Pi's slash menu now includes skills from project and personal `.agents/skills` directories.
 
 ## 0.11.0 - 2026-11-27
 

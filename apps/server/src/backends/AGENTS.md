@@ -33,6 +33,8 @@ verify:
 
 ## 外部行为
 
+- Pi 1.7 的斜杠菜单把技能列为命令 `/skill:name`。同名技能先取当前项目的 `.pi/skills`，再沿父目录找 `.agents/skills`（含最近的 Git 根），最后找 profile 的 `skills` 和用户的 `~/.agents/skills`。
+
 - 侧边聊天沿用主会话的 profile。直接跑 CLI 的驱动通过 `streamDiscussion` 执行无工具的独立文本请求；同一 profile 可连接多个提供方时，用 `discussionModelScope` 约束模型切换。
 
 - Agent 列表的 `cliMissing` 表示所有提供商都已确认找不到 CLI。`GET /api/backends?recheckMissing=1` 会重新探测缓存中缺失的 CLI，已安装的仍沿用正常的缓存时限。
