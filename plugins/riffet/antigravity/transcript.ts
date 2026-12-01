@@ -135,7 +135,8 @@ export function mapLiveSnapshot(snapshot: AgySnapshot, sessionId: string): Mappe
   return mapped;
 }
 export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = ''): MappedAgyTranscript {
-  const out: MappedAgyTranscript = { events: [], drafts: [], order: [], turns: [], children: [], usage: [], jobs: [], warnings: [] };
+    const out: MappedAgyTranscript = { events: [], drafts: [], order: [], turns: [], children: [], usage: [], jobs: [], warnings: [] };
+  const jobCandidates: Array<{ turnId?: string; settled: boolean; explicitBackground: boolean; job: NativeJob }> = [];
   const turns = new Map<string, MappedTurn>(),
     calls = new Set<string>(),
     ordered = new Set<string>();
@@ -358,27 +359,44 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = ''): MappedAgy
           });
         }
         const command = record(step.runCommand),
+          rawArgs = record(parseArguments(rawCall.argumentsJson)),
           genericArgs = record(record(step.generic).args),
           commandLine =
             text(command.commandLine) ??
-            (text(rawCall.name) === 'run_command' ? text(genericArgs.CommandLine ?? genericArgs.command) : undefined);
-        if (commandLine && (!settled(step) || command.blocking === false || text(command.commandId)))
-          out.jobs.push({
-            toolCallId: id,
-            ...(text(command.commandId) ? { id: command.commandId } : {}),
-            title: commandLine.slice(0, 120),
-            command: commandLine,
-            status: !settled(step)
-              ? 'running'
-              : command.blocking === false && command.exitCode === undefined
-              ? 'unknown'
-              : failed
-              ? 'failed'
-              : 'succeeded',
-            startedAt: at(md.startedAt, createdAt),
-            ...(typeof command.exitCode === 'number' ? { exitCode: command.exitCode } : {}),
-            ...(result ? { output: display(result) } : {}),
+            (text(rawCall.name) === 'run_command'
+              ? text(genericArgs.CommandLine ?? genericArgs.command) ?? text(rawArgs.CommandLine ?? rawArgs.command)
+              : undefined);
+        if (commandLine) {
+          const waitMs = number(
+            genericArgs.WaitMsBeforeAsync ??
+              genericArgs.waitMsBeforeAsync ??
+              rawArgs.WaitMsBeforeAsync ??
+              rawArgs.waitMsBeforeAsync,
+          );
+          const stepSettled = settled(step);
+          const explicitBackground = command.blocking === false || Boolean(text(command.commandId)) || waitMs === 0;
+          jobCandidates.push({
+            ...(turnId ? { turnId } : {}),
+            settled: stepSettled,
+            explicitBackground,
+            job: {
+              toolCallId: id,
+              ...(text(command.commandId) ? { id: command.commandId } : {}),
+              title: commandLine.slice(0, 120),
+              command: commandLine,
+              status: !stepSettled
+                ? 'running'
+                : command.blocking === false && command.exitCode === undefined
+                ? 'unknown'
+                : failed
+                ? 'failed'
+                : 'succeeded',
+              startedAt: at(md.startedAt, createdAt),
+              ...(typeof command.exitCode === 'number' ? { exitCode: command.exitCode } : {}),
+              ...(result ? { output: display(result) } : {}),
+            },
           });
+        }
       } else if (agyRecord(step.checkpoint)) {
         const summary = text(step.checkpoint.sessionSummary) ?? '';
         const activity = activityEvent(
@@ -450,6 +468,13 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = ''): MappedAgy
     if (text(executor.executionError)) turn.error = executor.executionError;
   });
   out.turns = [...turns.values()];
+  const cascadeIdle = snapshot.status === 'CASCADE_RUN_STATUS_IDLE' || snapshot.fullyIdle === true;
+  for (const candidate of jobCandidates) {
+    const turnEnded = Boolean(candidate.turnId && turns.get(candidate.turnId)?.status !== undefined);
+    if (candidate.explicitBackground || (!candidate.settled && (cascadeIdle || turnEnded))) {
+      out.jobs.push(candidate.job);
+    }
+  }
   return out;
 }
 
@@ -740,12 +765,15 @@ function compatibleStepType(persistedType: unknown, liveType: unknown): boolean 
 export class AntigravityTranscriptSource implements AgentTranscriptSource {
   private static readonly CACHE_LIMIT = 64;
   private static readonly CHILD_SIG_LIMIT = 128;
+  private static readonly JOB_TRACK_LIMIT = 512;
   private lastStatsId?: string;
+  private lastMainId?: string;
   private readonly cache = new Map<string, { signature: string; snapshot: AgySnapshot | undefined }>();
   private readonly childSignatures = new Map<
     string,
     { signature: string; laneGeneration: string; children: MappedAgyTranscript['children'] }
   >();
+  private readonly emittedJobs = new Map<string, Map<string, { job: NativeJob; signature: string }>>();
   constructor(private readonly options: AntigravityTranscriptOptions) {}
   identity(): string | undefined {
     const id = this.options.nativeId();
@@ -808,6 +836,11 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
       this.lastStatsId = id;
       this.stats(mapped);
     }
+    if (this.lastMainId && this.lastMainId !== snapshot.conversationId) {
+      this.retireJobs(this.lastMainId);
+    }
+    this.lastMainId = snapshot.conversationId;
+    this.emitJobs(snapshot.conversationId, mapped);
     const seen = new Set<string>([id]);
     await this.children(w, mapped, seen, signal);
     return { caughtUp: !signal.aborted };
@@ -825,6 +858,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
       this.lastStatsId = id;
       this.stats(mapped);
     }
+    this.emitJobs(snapshot.conversationId, mapped);
     return true;
   }
   /**
@@ -861,7 +895,63 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     if (!host) return;
     host.stats.observeEvents(this.options.sessionId, mapped.events);
     for (const item of mapped.usage) host.stats.recordUsage(this.options.sessionId, item.runId, item.usage);
-    for (const job of mapped.jobs) host.emit(this.options.sessionId, { type: 'job', job });
+  }
+  private retireJobs(conversationId: string): void {
+    const host = this.options.host;
+    const tracked = this.emittedJobs.get(conversationId);
+    if (!host || !tracked) return;
+    for (const [toolCallId, prev] of tracked) {
+      if (prev.job.status !== 'running') continue;
+      const terminal: NativeJob = { ...prev.job, status: 'unknown' };
+      host.emit(this.options.sessionId, { type: 'job', job: terminal });
+      tracked.set(toolCallId, { job: terminal, signature: JSON.stringify(terminal) });
+    }
+  }
+  private emitJobs(conversationId: string, mapped: MappedAgyTranscript): void {
+    const host = this.options.host;
+    if (!host) return;
+    let tracked = this.emittedJobs.get(conversationId);
+    if (!tracked && !mapped.jobs.length) return;
+    if (!tracked) {
+      if (this.emittedJobs.size >= AntigravityTranscriptSource.CACHE_LIMIT) {
+        const oldest = this.emittedJobs.keys().next().value;
+        if (oldest !== undefined) this.emittedJobs.delete(oldest);
+      }
+      tracked = new Map();
+      this.emittedJobs.set(conversationId, tracked);
+    }
+    const activeIds = new Set<string>();
+    for (const job of mapped.jobs) {
+      activeIds.add(job.toolCallId);
+      const signature = JSON.stringify(job);
+      const prev = tracked.get(job.toolCallId);
+      if (prev?.signature !== signature) {
+        host.emit(this.options.sessionId, { type: 'job', job });
+        tracked.set(job.toolCallId, { job, signature });
+      }
+    }
+    for (const [toolCallId, prev] of tracked) {
+      if (activeIds.has(toolCallId) || prev.job.status !== 'running') continue;
+      const resultId = `agy:tool:${toolCallId}:result`;
+      const settledEvent = mapped.events.find(event => event.nativeId === resultId);
+      if (settledEvent) {
+        const terminal: NativeJob = {
+          ...prev.job,
+          status: settledEvent.data.status === 'failed' ? 'failed' : 'succeeded',
+        };
+        host.emit(this.options.sessionId, { type: 'job', job: terminal });
+        tracked.set(toolCallId, { job: terminal, signature: JSON.stringify(terminal) });
+      } else if (!mapped.drafts.some(draft => draft.finalId === resultId)) {
+        const terminal: NativeJob = { ...prev.job, status: 'unknown' };
+        host.emit(this.options.sessionId, { type: 'job', job: terminal });
+        tracked.set(toolCallId, { job: terminal, signature: JSON.stringify(terminal) });
+      }
+    }
+    while (tracked.size > AntigravityTranscriptSource.JOB_TRACK_LIMIT) {
+      const settledKey = [...tracked.entries()].find(([, entry]) => entry.job.status !== 'running')?.[0];
+      if (!settledKey) break;
+      tracked.delete(settledKey);
+    }
   }
   private hasChangedDescendant(generation: string, children: MappedAgyTranscript['children'], seen: Set<string>): boolean {
     const geminiDir = this.options.geminiDir();
@@ -915,6 +1005,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
       if (changed || !prev) {
         this.stats({ ...data, usage: data.usage.map(u => ({ ...u, usage: { ...u.usage, agentKind: 'subagent' } })) });
       }
+      this.emitJobs(snapshot.conversationId, data);
       await this.children(lane, data, seen, signal);
     }
   }

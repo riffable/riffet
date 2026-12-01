@@ -660,3 +660,99 @@ it('filters readAgyHistory by selection, extracts modelInfo/turnModels, and resp
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('excludes blocking foreground run_command from jobs and settles emitted running jobs when finished or rewound', async () => {
+  const s: AgySnapshot = {
+    conversationId: cid,
+    trajectoryId: tid,
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    steps: [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: md('run-a', 0), userInput: { userResponse: 'Run' } },
+      {
+        type: 'CORTEX_STEP_TYPE_GENERIC',
+        status: 'CORTEX_STEP_STATUS_RUNNING',
+        metadata: {
+          ...md('run-a', 1),
+          toolCall: { id: 'fg-1', name: 'run_command', argumentsJson: '{"CommandLine":"rg foo","WaitMsBeforeAsync":5000}' },
+        },
+        generic: { args: { CommandLine: 'rg foo', WaitMsBeforeAsync: '5000' } },
+      },
+    ],
+    executors: [],
+  };
+  const emitted: Array<{ type: string; job?: any }> = [];
+  const host = {
+    stats: { observeEvents: () => {}, recordUsage: () => {} },
+    emit: (_id: string, msg: any) => {
+      if (msg.type === 'job') emitted.push(msg);
+    },
+  } as unknown as AgentHost;
+  const f = writer();
+  const reader = new AntigravityTranscriptSource({
+    sessionId: 'session',
+    nativeId: () => cid,
+    geminiDir: () => '/tmp/riffet-agy-nonexistent-unit-root',
+    live: () => s,
+    watch: () => () => {},
+    host,
+  });
+  const signal = new AbortController().signal;
+
+  // Blocking foreground run_command while turn is running must NOT emit a background job.
+  await reader.pull(f.w, signal);
+  expect(emitted).toEqual([]);
+
+  // Foreground settles cleanly without touching jobs.
+  s.steps[1].status = 'CORTEX_STEP_STATUS_DONE';
+  s.steps[1].generic.result = { result: 'matched' };
+  await reader.pull(f.w, signal);
+  expect(emitted).toEqual([]);
+
+  // Command exceeding wait timeout and outliving the turn surfaces as running, then settles when DONE even without blocking=false.
+  s.steps.push({
+    type: 'CORTEX_STEP_TYPE_GENERIC',
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    metadata: {
+      ...md('run-a', 2),
+      toolCall: { id: 'bg-detached', name: 'run_command', argumentsJson: '{"CommandLine":"sleep 30","WaitMsBeforeAsync":5000}' },
+    },
+    generic: { args: { CommandLine: 'sleep 30', WaitMsBeforeAsync: '5000' } },
+  });
+  s.status = 'CASCADE_RUN_STATUS_IDLE';
+  s.executors.push({ executionId: 'run-a', lastStepIdx: 2, terminationReason: 'EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL' });
+  await reader.pull(f.w, signal);
+  expect(emitted.map(m => [m.job.toolCallId, m.job.status])).toEqual([['bg-detached', 'running']]);
+
+  // Repeating an unchanged pull does not re-emit identical jobs.
+  await reader.pull(f.w, signal);
+  expect(emitted).toHaveLength(1);
+
+  // When the detached GENERIC command finishes, a terminal status must still be emitted.
+  s.steps[2].status = 'CORTEX_STEP_STATUS_DONE';
+  s.steps[2].generic.result = { result: 'done' };
+  await reader.pull(f.w, signal);
+  expect(emitted.map(m => [m.job.toolCallId, m.job.status])).toEqual([
+    ['bg-detached', 'running'],
+    ['bg-detached', 'succeeded'],
+  ]);
+
+  // Explicit WaitMsBeforeAsync=0 starts as running immediately and settles as unknown if rewound before finishing.
+  s.status = 'CASCADE_RUN_STATUS_RUNNING';
+  s.steps.push({
+    type: 'CORTEX_STEP_TYPE_GENERIC',
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    metadata: {
+      ...md('run-b', 3),
+      toolCall: { id: 'bg-zero', name: 'run_command', argumentsJson: '{"CommandLine":"tail -f a","WaitMsBeforeAsync":0}' },
+    },
+    generic: { args: { CommandLine: 'tail -f a', WaitMsBeforeAsync: '0' } },
+  });
+  await reader.pull(f.w, signal);
+  s.steps.splice(3, 1);
+  s.trajectoryId = '33333333-3333-3333-3333-333333333333';
+  await reader.pull(f.w, signal);
+  expect(emitted.slice(2).map(m => [m.job.toolCallId, m.job.status])).toEqual([
+    ['bg-zero', 'running'],
+    ['bg-zero', 'unknown'],
+  ]);
+});
