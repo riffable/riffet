@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   projectVisits: 'riffet.projectVisits',
   taskProject: 'riffet.taskProject.v1',
   session: 'riffet.selectedSessionId',
+  memberSessions: 'riffet.memberSessions.v1',
   sidebar: 'riffet.sidebarCollapsed',
   dock: 'riffet.dockHeight',
   sidebarWidth: 'riffet.sidebarWidth.v1',
@@ -89,6 +90,8 @@ export interface NavState {
   taskProjectId: string | null | undefined;
   /** Recent directory visits in this browser; quick chats do not replace the last task directory. */
   projectVisits: Record<string, number>;
+  /** Last opened interactive conversation per team member in this browser. */
+  memberSessions: Record<string, string>;
   sessionId: string;
   statsOpen: boolean;
   /** 独立收件箱页（`/inbox`）。 */
@@ -183,6 +186,18 @@ function readProjectVisits(): Record<string, number> {
   try {
     const value: unknown = JSON.parse(readStored(STORAGE_KEYS.projectVisits));
     return isRecord(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]) && entry[1] > 0)) : {};
+  } catch { return {}; }
+}
+
+function readMemberSessions(): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(readStored(STORAGE_KEYS.memberSessions));
+    if (!isRecord(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter((entry): entry is [string, string] => Boolean(entry[0]) && typeof entry[1] === 'string' && Boolean(entry[1]))
+        .slice(-WEB_NAVIGATION_BUDGET.maxVisitSnapshots),
+    );
   } catch { return {}; }
 }
 
@@ -368,6 +383,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
       catch { return undefined; }
     })(),
     projectVisits: readProjectVisits(),
+    memberSessions: readMemberSessions(),
     councilDiscussionId: readStored(STORAGE_KEYS.councilDiscussion) || null,
     councilAsideOpen: readStored(STORAGE_KEYS.councilAside) !== 'closed',
     councilExpandedSpeeches: new Set(),
@@ -662,6 +678,34 @@ export function createNavStore(cachedLists?: SelectionLists) {
       const projectVisits = Object.fromEntries(Object.entries({ ...get().projectVisits, [projectId]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 100));
       set({ projectVisits });
       writeStored(STORAGE_KEYS.projectVisits, JSON.stringify(projectVisits));
+    },
+    rememberMemberSession(memberId: string, sessionId: string) {
+      if (!memberId || !sessionId) return;
+      const current = get().memberSessions;
+      if (current[memberId] === sessionId) return;
+      const entries = Object.entries(current).filter(([id]) => id !== memberId);
+      entries.push([memberId, sessionId]);
+      const memberSessions = Object.fromEntries(entries.slice(-WEB_NAVIGATION_BUDGET.maxVisitSnapshots));
+      set({ memberSessions });
+      writeStored(STORAGE_KEYS.memberSessions, JSON.stringify(memberSessions));
+    },
+    forgetMemberSession(memberId: string) {
+      const current = get().memberSessions;
+      if (!(memberId in current)) return;
+      const entries = Object.entries(current).filter(([id]) => id !== memberId);
+      const memberSessions = Object.fromEntries(entries);
+      set({ memberSessions });
+      writeStored(STORAGE_KEYS.memberSessions, entries.length ? JSON.stringify(memberSessions) : undefined);
+    },
+    forgetMemberSessionsBySessionIds(sessionIds: Iterable<string>) {
+      const gone = new Set(sessionIds);
+      if (!gone.size) return;
+      const current = get().memberSessions;
+      const entries = Object.entries(current).filter(([, sessionId]) => !gone.has(sessionId));
+      if (entries.length === Object.keys(current).length) return;
+      const memberSessions = Object.fromEntries(entries);
+      set({ memberSessions });
+      writeStored(STORAGE_KEYS.memberSessions, entries.length ? JSON.stringify(memberSessions) : undefined);
     },
     /** Hands the link over once, or nothing when the reader has left where the page opened at it. */
     takeStartingLink(): StartingLink | undefined {

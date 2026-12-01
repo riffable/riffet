@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { isUnread, type AppSettings, type Session } from '@contracts';
 import { api, type PromptContextReference } from '@/lib/api';
+import { isMemberSession } from '@/lib/project-family';
 import { sessionActivityAt } from '@/lib/session-order';
 import { loadCachedLists } from '@/lib/list-cache';
 import { onSessionsDeleted } from '@/lib/session-deletion';
@@ -115,9 +116,14 @@ export function WorkbenchEffects() {
   useLayoutEffect(() => nav.attachHistory(), [nav]);
   // A conversation the server deleted (here or on another device) leaves the tabs, the selection and the lists.
   useEffect(() => {
-    return onSessionsDeleted((ids) => { tabs.retire(ids); lists.removeSessions(ids); });
-  }, [tabs, lists]);
+    return onSessionsDeleted((ids) => {
+      tabs.retire(ids);
+      lists.removeSessions(ids);
+      nav.forgetMemberSessionsBySessionIds(ids);
+    });
+  }, [tabs, lists, nav]);
   const projectId = useStore(nav, (state) => state.projectId);
+  const memberId = useStore(nav, (state) => state.memberId);
   const taskProjectId = useStore(nav, (state) => state.taskProjectId);
   const sessionId = useStore(nav, (state) => state.sessionId);
   const sidebarCollapsed = useStore(ui, (state) => state.sidebarCollapsed);
@@ -162,6 +168,19 @@ export function WorkbenchEffects() {
     const project = lists.get().projects.find((item) => item.id === projectId);
     if (project && !project.system && !project.archivedAt) nav.rememberProjectVisit(project.id);
   }, [loaded, projectId, sessionId, lists, nav]);
+  useEffect(() => {
+    if (!loaded || !memberId || !sessionId) return;
+    const sync = () => {
+      if (nav.get().memberSessions[memberId] === sessionId) return;
+      const { teamMembers, sessions } = lists.get();
+      const member = teamMembers.find((item) => item.id === memberId && !item.archivedAt);
+      if (!member) return;
+      const session = sessions.find((item) => item.id === sessionId);
+      if (session && isMemberSession(member, session)) nav.rememberMemberSession(member.id, session.id);
+    };
+    sync();
+    return lists.subscribe(sync);
+  }, [loaded, memberId, sessionId, lists, nav]);
   useEffect(() => { writeStored(STORAGE_KEYS.sidebar, sidebarCollapsed ? '1' : undefined); }, [sidebarCollapsed]);
   useEffect(() => {
     const timer = window.setTimeout(() => writeStored(STORAGE_KEYS.dock, String(dockHeight)), 200);

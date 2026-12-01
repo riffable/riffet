@@ -1,6 +1,6 @@
-import { isDoneUnseen, type Session } from '@contracts';
+import { isDoneUnseen, type AgentMember, type Session } from '@contracts';
 import type { ProjectRecord } from './api';
-import { isActiveSession, isWaitingSession, sessionActivityAt } from './session-order';
+import { isActiveSession, isWaitingSession, sessionActivityAt, sortSessionsByActivity } from './session-order';
 import { createTitleMatcher } from './title-search';
 
 export interface ProjectGroupSummary {
@@ -157,6 +157,46 @@ export const isAssistantProject = (project?: Pick<ProjectRecord, 'system'>): boo
 
 /** The 助理's one long-running conversation, once it has been started; it may name one since archived or deleted. */
 export const mainSessionIdOf = (project?: Pick<ProjectRecord, 'mainSessionId'>): string | undefined => project?.mainSessionId;
+
+/** Whether a session belongs to a team member's interactive conversation list (excluding archived sessions and background runs). */
+export function isMemberSession(member: AgentMember, item: Session): boolean {
+  return !item.archivedAt
+    && item.origin?.kind !== 'assistant'
+    && item.origin?.kind !== 'council'
+    && item.origin?.kind !== 'discussion'
+    && (
+      item.agentMemberId === member.id
+      || (member.scope.kind !== 'project' && !item.agentMemberId && item.origin?.kind !== 'call' && item.projectId === member.projectId)
+    );
+}
+
+/** Interactive conversations belonging to a team member (mirrors server `team.listSessions`, excluding background runs). */
+export function sessionsOfMember(member: AgentMember, sessions: readonly Session[]): Session[] {
+  return sessions.filter((item) => isMemberSession(member, item));
+}
+
+/**
+ * Picks the conversation to show when opening a team member: the last opened interactive session
+ * if still active, otherwise the mode default (`mainSessionId` for `continuous`, latest for `fresh`).
+ */
+export function resolveMemberLandingSession(
+  member: AgentMember,
+  sessions: readonly Session[],
+  options?: { rememberedSessionId?: string; fallbackMainSessionId?: string },
+): Session | undefined {
+  const owned = sessionsOfMember(member, sessions);
+  if (options?.rememberedSessionId) {
+    const remembered = owned.find((item) => item.id === options.rememberedSessionId);
+    if (remembered) return remembered;
+  }
+  if (member.sessionMode === 'continuous') {
+    const mainId = member.mainSessionId ?? options?.fallbackMainSessionId;
+    if (!mainId) return undefined;
+    return owned.find((item) => item.id === mainId)
+      ?? sessions.find((item) => item.id === mainId && !item.archivedAt);
+  }
+  return sortSessionsByActivity(owned)[0];
+}
 
 /** Everything a project picker, directory list or project group may show. */
 export const regularProjects = (projects: readonly ProjectRecord[]): ProjectRecord[] => projects.filter((project) => !project.system);

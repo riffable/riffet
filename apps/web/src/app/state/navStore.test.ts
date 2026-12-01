@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearNavigationVisits, createNavStore, NO_PAGE, STORAGE_KEYS } from './navStore';
+import { resolveMemberLandingSession } from '@/lib/project-family';
 import type { PageHistoryEntry } from '@/lib/overlay-navigation';
-import type { Session } from '@contracts';
+import type { AgentMember, Session } from '@contracts';
 
 const history = vi.hoisted(() => ({
   installHistory: vi.fn(),
@@ -157,6 +158,60 @@ describe('automatic navigation receipt', () => {
     const reloaded = createNavStore();
     reloaded.openSettings();
     expect(reloaded.get()).toMatchObject({ settingsOpen: true, settingsSection: 'service', settingsMobileDetail: false });
+  });
+
+  it('remembers and forgets the last opened interactive conversation per team member across reloads', () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('window', {
+      location: { pathname: '/', search: '', hash: '' },
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key),
+      },
+    });
+    const nav = createNavStore();
+    const baseline = nav.getNavigationRevision();
+    nav.rememberMemberSession('arch', 'topic-1');
+    nav.rememberMemberSession('qa', 'run-old');
+    expect(nav.getNavigationRevision()).toBe(baseline);
+    expect(createNavStore().get().memberSessions).toEqual({ arch: 'topic-1', qa: 'run-old' });
+
+    const continuousMember = { id: 'arch', projectId: 'proj-arch', scope: { kind: 'project', projectIds: ['proj-arch'] }, sessionMode: 'continuous', mainSessionId: 'main-1' } as AgentMember;
+    const freshMember = { id: 'qa', projectId: 'proj-qa', scope: { kind: 'project', projectIds: ['proj-qa'] }, sessionMode: 'fresh' } as AgentMember;
+    const makeSession = (id: string, extra: Partial<Session>): Session => ({
+      id,
+      projectId: 'proj-arch',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      ...extra,
+    } as Session);
+    const sessions = [
+      makeSession('main-1', { agentMemberId: 'arch', lastActivityAt: '2026-12-01T01:00:00.000Z' }),
+      makeSession('topic-1', { agentMemberId: 'arch', lastActivityAt: '2026-12-01T02:00:00.000Z' }),
+      makeSession('bg-1', { agentMemberId: 'arch', origin: { kind: 'assistant' }, lastActivityAt: '2026-12-01T03:00:00.000Z' }),
+      makeSession('run-old', { projectId: 'proj-qa', agentMemberId: 'qa', lastActivityAt: '2026-12-01T01:00:00.000Z' }),
+      makeSession('run-new', { projectId: 'proj-qa', agentMemberId: 'qa', lastActivityAt: '2026-12-01T03:00:00.000Z' }),
+    ];
+
+    expect(resolveMemberLandingSession(continuousMember, sessions, { rememberedSessionId: nav.get().memberSessions.arch })?.id).toBe('topic-1');
+    expect(resolveMemberLandingSession(freshMember, sessions, { rememberedSessionId: nav.get().memberSessions.qa })?.id).toBe('run-old');
+    // Archived, deleted, or background sessions fall back to the member's default landing session.
+    expect(resolveMemberLandingSession(continuousMember, sessions, { rememberedSessionId: 'bg-1' })?.id).toBe('main-1');
+    expect(resolveMemberLandingSession(continuousMember, sessions.map((item) => item.id === 'topic-1' ? { ...item, archivedAt: '2026-12-01T04:00:00.000Z' } : item), { rememberedSessionId: 'topic-1' })?.id).toBe('main-1');
+    expect(resolveMemberLandingSession(freshMember, sessions, { rememberedSessionId: 'deleted-run' })?.id).toBe('run-new');
+    const personalMember = { id: 'default', projectId: 'proj-personal', scope: { kind: 'personal' }, sessionMode: 'continuous' } as AgentMember;
+    const legacySessions = [
+      makeSession('legacy-main', { projectId: 'proj-personal' }),
+      makeSession('personal-topic', { projectId: 'proj-personal', agentMemberId: 'default' }),
+    ];
+    expect(resolveMemberLandingSession(personalMember, legacySessions, { fallbackMainSessionId: 'legacy-main' })?.id).toBe('legacy-main');
+    expect(resolveMemberLandingSession(personalMember, legacySessions, { rememberedSessionId: 'personal-topic', fallbackMainSessionId: 'legacy-main' })?.id).toBe('personal-topic');
+
+    nav.forgetMemberSessionsBySessionIds(['topic-1']);
+    expect(createNavStore().get().memberSessions).toEqual({ qa: 'run-old' });
+    nav.forgetMemberSession('qa');
+    expect(createNavStore().get().memberSessions).toEqual({});
   });
 });
 

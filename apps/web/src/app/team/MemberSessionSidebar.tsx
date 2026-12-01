@@ -8,22 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { sessionBackend } from '@/lib/backends';
+import { sessionsOfMember } from '@/lib/project-family';
 import { sortSessionsByActivity } from '@/lib/session-order';
 import { cn, relativeTime } from '@/lib/utils';
 import { SessionIndicator } from '../Sidebar';
 import { MemberAvatar } from './MemberAvatar';
 
-/** Interactive conversations belonging to a team member (mirrors server `team.listSessions`, excluding background runs). */
-export function sessionsOfMember(member: AgentMember, sessions: readonly Session[]): Session[] {
-  return sessions.filter((item) => !item.archivedAt
-    && item.origin?.kind !== 'assistant'
-    && item.origin?.kind !== 'council'
-    && item.origin?.kind !== 'discussion'
-    && (
-      item.agentMemberId === member.id
-      || (member.scope.kind !== 'project' && !item.agentMemberId && item.origin?.kind !== 'call' && item.projectId === member.projectId)
-    ));
-}
+export { sessionsOfMember };
 
 /** Attention badge for the collapsed member sessions button: only reflects other sessions needing attention. */
 export function memberSessionsBadge(sessions: readonly Session[], activeSessionId?: string): 'warning' | 'accent' | undefined {

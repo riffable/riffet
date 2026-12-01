@@ -21,7 +21,7 @@ import { toast } from '@/lib/toast';
 import { cn, errorMessage, writeStored } from '@/lib/utils';
 import { isShellTerminal, sessionBackend } from '@/lib/backends';
 import { parseSelection } from '@/lib/models';
-import { sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
+import { sessionActivityAt } from '@/lib/session-order';
 import { setThemeMode } from '@/lib/theme';
 import { setDisplaySettings, useDisplaySettings, type SettingsPresentation } from '@/lib/display-settings';
 import { useDocumentTitle } from '@/lib/document-title';
@@ -82,12 +82,12 @@ import { AppearanceBackdrop } from '@/components/appearance-backdrop';
 import { WorkbenchOverlays } from './WorkbenchOverlays';
 import { Onboarding } from './onboarding/Onboarding';
 import { useFirstRun } from './onboarding/useFirstRun';
-import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, sortProjectsByRecentUse } from '@/lib/project-family';
+import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sessionsOfMember, sortProjectsByRecentUse } from '@/lib/project-family';
 import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { MemberConfigDialog } from './team/MemberConfigDialog';
 import { InboxAlertDock, type InboxAlertItem } from './work-items/InboxAlertDock';
-import { MemberSessionSheet, MemberSessionSidebar, sessionsOfMember } from './team/MemberSessionSidebar';
+import { MemberSessionSheet, MemberSessionSidebar } from './team/MemberSessionSidebar';
 import { confirmDialog } from '@/lib/dialogs';
 const StatsPage = lazy(() => import('./stats/StatsPage').then((module) => ({ default: module.StatsPage })));
 const InboxPage = lazy(() => import('./work-items/InboxPage').then((module) => ({ default: module.InboxPage })));
@@ -567,17 +567,15 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       ui.set({ previewTarget: undefined });
     });
   };
-  /** Opens a standing team member: continuous mode lands on its live main conversation; fresh mode opens its latest conversation (or a clean composer if none). */
+  /** Opens a standing team member: restores its last opened interactive conversation if still active, otherwise falls back to main (`continuous`) or latest (`fresh`). */
   const openMember = useCallback((member: AgentMember) => {
     const memberProject = projects.find((item) => item.id === member.projectId);
-    const targetSession = member.sessionMode === 'continuous'
-      ? (() => {
-        const id = member.mainSessionId ?? mainSessionIdOf(memberProject);
-        return id ? sessions.find((item) => item.id === id && !item.archivedAt) : undefined;
-      })()
-      : sortSessionsByActivity(sessionsOfMember(member, sessions))[0];
+    const targetSession = resolveMemberLandingSession(member, sessions, {
+      rememberedSessionId: nav.get().memberSessions[member.id],
+      fallbackMainSessionId: mainSessionIdOf(memberProject),
+    });
     void nav.navigate(() => {
-      nav.set({ projectId: member.projectId, memberId: member.id, sessionId: targetSession?.id ?? '', ...NO_PAGE });
+      nav.set({ projectId: targetSession?.projectId ?? member.projectId, memberId: member.id, sessionId: targetSession?.id ?? '', ...NO_PAGE });
       ui.set({ previewTarget: undefined });
       ui.setMobileSidebar(false);
     });
@@ -603,6 +601,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       try {
         await api.deleteTeamMember(member.id);
         lists.removeTeamMember(member.id);
+        nav.forgetMemberSession(member.id);
         if (nav.get().memberId === member.id) newSession();
         toast.success(t`已删除「${member.name}」`);
       } catch (error) {
@@ -1908,6 +1907,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         onUpdated={(updated) => lists.upsertTeamMember(updated)}
         onDeleted={(id) => {
           lists.removeTeamMember(id);
+          nav.forgetMemberSession(id);
           if (nav.get().memberId === id) newSession();
         }}
       />
