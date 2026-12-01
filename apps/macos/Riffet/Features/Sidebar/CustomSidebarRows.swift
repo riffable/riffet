@@ -161,7 +161,8 @@ struct CustomSessionRow: View, Equatable {
     let selected: Bool
     /// The status of the task the conversation belongs to, drawn in the leading slot.
     let taskStatus: String?
-    /// The project name shown beside the title in the time layout, where projects share one list.
+    /// The project name in the time layout, where projects share one list. It comes up over the
+    /// title's end under the pointer, so the title keeps the whole row at rest and never reflows.
     var projectName: String? = nil
     /// The relative time at the trailing edge; 待确认 takes its place while the agent waits.
     let activity: String?
@@ -184,6 +185,7 @@ struct CustomSessionRow: View, Equatable {
     var body: some View {
         let activeSelection = selected && appearsActive
         let isHovered = hovering && hoverGate?.blocked != true
+        let place = projectName.flatMap { $0.isEmpty ? nil : $0 }
         Button(action: open) {
             HStack(spacing: Space.sm) {
                 SessionLeadingMark(session: session, unread: !selected && UnreadStore.shared.isUnread(session), taskStatus: taskStatus)
@@ -195,15 +197,22 @@ struct CustomSessionRow: View, Equatable {
                     .truncationMode(.tail)
                     .foregroundStyle(session.archivedAt != nil ? palette.fg3 : activeSelection || isHovered ? palette.fg : palette.fg2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let projectName, !projectName.isEmpty {
-                    MaxWidth(limit: style.layout.sidebarWidth * 0.3) {
-                        Text(projectName)
-                            .font(.riffet(size: S(style.text.label)))
-                            .foregroundStyle(palette.fg4)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                    .mask {
+                        // The title fades out under the project name; a hidden copy of the name sizes the gap, so nothing is measured.
+                        ZStack {
+                            HStack(spacing: 0) {
+                                Rectangle()
+                                if let place {
+                                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Space.lg)
+                                    placeLabel(place).hidden()
+                                }
+                            }
+                            Rectangle().opacity(isHovered ? 0 : 1)
+                        }
                     }
-                }
+                    .overlay(alignment: .trailing) {
+                        if let place { placeLabel(place).opacity(isHovered ? 1 : 0) }
+                    }
                 trailing
             }
             .padding(.horizontal, rowInset)
@@ -222,6 +231,17 @@ struct CustomSessionRow: View, Equatable {
             hover(entered && hoverGate?.blocked != true)
         }
         .contextMenu { SessionRowMenuItems(session: session, menu: menu) }
+    }
+
+    private func placeLabel(_ place: String) -> some View {
+        MaxWidth(limit: style.layout.sidebarWidth * 0.3) {
+            Text(place)
+                .font(.riffet(size: S(style.text.label)))
+                .foregroundStyle(palette.fg4)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.leading, Space.xs)
     }
 
     /// The time, or 待确认 while the agent waits for the reader.

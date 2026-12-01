@@ -804,6 +804,8 @@ struct SessionTitleView: View {
     @State private var renaming = false
     @State private var draft = ""
     @State private var showingNotice = false
+    /// The sleeping glyph turns into the play it leads to under the pointer, as on Web.
+    @State private var resumeHovered = false
 
     private var standing: Bool { workbench.isAssistantMain(session) }
 
@@ -914,11 +916,17 @@ struct SessionTitleView: View {
                 Text(badge.text).foregroundStyle(badge.warning ? palette.warning : palette.fg3).fadesIn()
             }
         } else if state.needsResume, session.agentID != AgentDirectory.quickChat, !workbench.providerMissing(for: session) {
+            // Not running and nothing asked of the reader (a message resumes it too): a quiet glyph, not a chip.
+            let disabled = workbench.reopening || (session.model != nil && workbench.catalogs.cached(for: session) == nil)
             Button { Task { _ = await workbench.reopen(session) } } label: {
-                Label("恢复会话", icon: "arrow.clockwise")
+                Image(icon: resumeHovered && !disabled ? "play.fill" : "zzz")
+                    .imageScale(resumeHovered && !disabled ? .small : .medium)
             }
-            .buttonStyle(ChipButtonStyle())
-            .disabled(workbench.reopening || (session.model != nil && workbench.catalogs.cached(for: session) == nil))
+            .buttonStyle(IconButtonStyle(size: 20))
+            .disabled(disabled)
+            .onHover { resumeHovered = $0 }
+            .help("恢复会话")
+            .accessibilityLabel("恢复会话")
             .fadesIn()
         } else if session.state == .running {
             Spinner(size: .mini).help("运行中").accessibilityLabel("运行中").fadesIn()

@@ -908,6 +908,10 @@ msgstr "不限"
 msgid "不限额"
 msgstr "不限额"
 
+#: src/app/design/components/ActionsChapter.tsx
+msgid "不需要处理的状态。"
+msgstr "不需要处理的状态。"
+
 #. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
 msgid "与 {0} 上显示的相同才可信"
@@ -3227,6 +3231,7 @@ msgstr "图中宽度按 1440 窗口的主区 {MAIN} 折算"
 
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/catalog.tsx
+#: src/app/design/components/ActionsChapter.tsx
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/settingsSections.ts
@@ -4677,6 +4682,10 @@ msgstr "待完成"
 msgid "待完成 {pending} 项"
 msgstr "待完成 {pending} 项"
 
+#: src/app/design/components/ActionsChapter.tsx
+msgid "待恢复"
+msgstr "待恢复"
+
 #: src/app/design/catalog.tsx
 msgid "徽标、状态点、按键、代码"
 msgstr "徽标、状态点、按键、代码"
@@ -4751,6 +4760,11 @@ msgstr "总耗时 {0}"
 #: src/app/design/overview/SystemChapter.tsx
 msgid "总览"
 msgstr "总览"
+
+#: src/app/design/components/ActionsChapter.tsx
+msgctxt "terminal-resume-session"
+msgid "恢复"
+msgstr "恢复"
 
 #: src/app/settings/SupportSections.tsx
 msgid "恢复备份"

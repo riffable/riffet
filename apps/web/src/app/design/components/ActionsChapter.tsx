@@ -1,5 +1,5 @@
 import { useLingui } from '@lingui/react/macro';
-import { IconArchive, IconEllipsis, IconFolder, IconGitCompare, IconPencilLine, IconPin, IconPlus, IconSettings2, IconTerminal } from '@/components/icons';
+import { IconArchive, IconEllipsis, IconFolder, IconGitCompare, IconPencilLine, IconPin, IconPlay, IconPlus, IconSettings2, IconSleep, IconTerminal } from '@/components/icons';
 import { ActionBar, ActionBarButton } from '@/components/ui/action-bar';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { StatusPill } from '@/components/ui/controls';
@@ -64,6 +64,9 @@ export function ActionsChapter() {
         </Specimen>
         <Specimen name={t`禁用`} prop="disabled">
           <StatusPill tone="danger" label={t`连接失败`} actionLabel={t`重试`} onAction={noop} disabled />
+        </Specimen>
+        <Specimen name={t`图标`} prop="icon" note={t`不需要处理的状态。`}>
+          <StatusPill label={t`待恢复`} actionLabel={t({ message: '恢复', context: 'terminal-resume-session' })} icon={<IconSleep />} actionIcon={<IconPlay className="size-3" />} onAction={noop} />
         </Specimen>
       </Family>
       <Family title="ActionBar">

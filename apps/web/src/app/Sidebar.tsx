@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -166,12 +166,12 @@ export function SessionIndicator({ session, mobile, selected, taskStatus }: { se
   // Finished while nobody looked; the open conversation is being read. A failure once read is shown
   // in the conversation itself, so the row drops its mark like any other read one.
   const unread = !selected && isDoneUnseen(session);
-  if (session.terminalHold) return <span role="img" aria-label={t`在终端中`} title={t`在终端中`} className="inline-flex text-fg-3"><IconSquareTerminal className="size-3.5" /></span>;
+  if (session.terminalHold) return <Tip label={t`在终端中`}><span role="img" aria-label={t`在终端中`} className="inline-flex text-fg-3"><IconSquareTerminal className="size-3.5" /></span></Tip>;
   if (running) {
     if (taskStatus) return <StatusIcon status={taskStatus} running />;
     return mobile
       ? <><Spinner className="size-3.5 text-fg-3" /><span className="sr-only">{t`运行中`}</span></>
-      : <span role="img" aria-label={t`运行中`} title={t`运行中`} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span>;
+      : <Tip label={t`运行中`}><span role="img" aria-label={t`运行中`} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span></Tip>;
   }
   if (session.state === 'waiting') {
     return mobile
@@ -190,7 +190,7 @@ function CouncilIndicator({ state, mobile, selected }: { state: CouncilAttention
   if (state === 'running') {
     return mobile
       ? <><Spinner className="size-3.5 text-fg-3" /><span className="sr-only">{t`运行中`}</span></>
-      : <span role="img" aria-label={t`运行中`} title={t`运行中`} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span>;
+      : <Tip label={t`运行中`}><span role="img" aria-label={t`运行中`} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span></Tip>;
   }
   // The page itself lists which one settled; on it the row needs no mark.
   if (selected) return null;
@@ -268,8 +268,10 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   const serverOffline = useServerAvailability({ objectId: session.id }).offline;
   const place = projectName;
   return (
+    <Tip side="right" label={`${label}${server ? ` · ${server.label}` : ''} · ${session.title}`}>
     <ListRow
-      title={`${label}${server ? ` · ${server.label}` : ''} · ${session.title}`}
+      onPointerEnter={place && !mobile ? measurePlace : undefined}
+      onFocus={place && !mobile ? measurePlace : undefined}
       onClick={(event) => {
         if (!mobile && event.altKey && !session.archivedAt) {
           workspace.openSession(session.id, { split: true, keep: true });
@@ -285,7 +287,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : 'px-2', session.archivedAt && 'opacity-60')}
       // Decoration, not controls: in `actions` a click on them would stay theirs and never open the row.
       trailing={<>
-      {marked && <span role="img" aria-label={t`已收藏`} title={t`已收藏`} className="inline-flex shrink-0 text-accent"><IconBookmarkFilled className="size-3.5" /></span>}
+      {marked && <Tip label={t`已收藏`}><span role="img" aria-label={t`已收藏`} className="inline-flex shrink-0 text-accent"><IconBookmarkFilled className="size-3.5" /></span></Tip>}
       {server && (
         <Tip label={server.label}>
           {server.multiPeer ? (
@@ -299,8 +301,8 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
           )}
         </Tip>
       )}
-      {/* Keep the project name steady in the time layout so hovering swaps only time ↔ ⋯ without shifting the title width. */}
-      {place && <span className="max-w-[34%] shrink-0 truncate text-2xs text-fg-4">{place}</span>}
+      {/* A phone has no hover to reveal it by, so there the project name stays in the row. */}
+      {place && mobile && <span className="max-w-[34%] shrink-0 truncate text-2xs text-fg-4">{place}</span>}
       </>}
       actions={<>
       {/* The time and the ⋯ button share one grid cell so the trigger keeps a stable box while
@@ -335,10 +337,29 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       </span>
       </>}
     >
-      {session.title}
+      {place && !mobile ? (
+        // The project name comes with ⋯ and lies over the title's end, which fades out under it:
+        // nothing moves, so the title keeps the whole row at rest and does not jump on hover.
+        <span className="relative block">
+          <span className={cn('block truncate', placeMask)}>{session.title}</span>
+          <span data-row-place className={cn('absolute inset-y-0 right-0 flex max-w-28 items-center pl-1 text-2xs text-fg-4', rowReveal)}>
+            <span className="truncate">{place}</span>
+          </span>
+        </span>
+      ) : session.title}
     </ListRow>
+    </Tip>
   );
 });
+
+/** Fades the title's end under the revealed project name, whose width `measurePlace` reads as the row is reached. */
+const placeMask = '[--place-fade:linear-gradient(to_left,transparent_var(--place-w,0px),#000_calc(var(--place-w,0px)+16px))] group-hover/row:[mask-image:var(--place-fade)] group-focus-visible/row:[mask-image:var(--place-fade)] group-has-[:focus-visible]/row:[mask-image:var(--place-fade)] group-has-[[data-state=open]]/row:[mask-image:var(--place-fade)]';
+
+/** Read on hover or focus rather than on mount, so a long list does no layout work for it. */
+function measurePlace(event: SyntheticEvent<HTMLElement>) {
+  const place = event.currentTarget.querySelector<HTMLElement>('[data-row-place]');
+  place?.parentElement?.style.setProperty('--place-w', `${place.offsetWidth}px`);
+}
 
 /** One project header row; checks its own server availability so offline write actions disable cleanly. */
 const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobile, summary, onToggle, onOpenProject, onNewSession, onProjectAction }: {

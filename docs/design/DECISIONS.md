@@ -1278,3 +1278,10 @@
 - **原因**：服务端已通过 `scope.ts#memberProjectRoot` 放行成员项目对自身目录的只读访问（凭据目录与写入仍拒绝）；此前 Web 侧不传 `onOpenPath` 且过滤掉 `files` 侧板，导致成员回复里引用 `files/*.md` 等交付文档的 Markdown 链接回退为裸相对 URL，点击跳新标签页并报 404。
 - **否决**：把成员会话里的本地文件链接静默降级为纯文本（成员交付文档无法直接点开预览，与普通会话体验割裂）；为成员目录放开文件写入接口（状态目录下仍保持只读）。
 - **规则**：[Riffet 助理](../ASSISTANT.md) §3.1；代码 `apps/web/src/app/session/Markdown.tsx`、`apps/web/src/app/Workbench.tsx`、`apps/web/src/app/panels/useSidebarViews.ts`、`apps/web/src/app/panels/FilesPanel.tsx`、`apps/web/src/app/panels/FileTabView.tsx`、`apps/macos/Riffet/App/Workbench.swift`。
+
+## 2026-12-01 · 侧栏时间视图的项目名随悬停出现；「待恢复」改为休眠图标
+
+- **决定**：Web 与 Mac 侧栏时间视图的会话行平时只显示标题和时间；指针悬停（Web 还有键盘聚焦或菜单打开）时，项目名出现在行尾（Web 与 `⋯` 一起），叠在标题末尾，标题在它下面渐隐。项目名不占行内位置，标题平时用满整行，悬停时不重排。手机没有悬停，仍在行内常显。替代 2026-11-30「侧栏列表头独立、项目按置顶与活跃排序、支持原地过滤」中「时间视图下会话行常驻弱化项目名」一句，那一句防的标题跳动这里同样不会发生。会话页头的「待恢复」改为休眠图标，悬停换成播放图标，点击恢复：Web 用自绘的 zzZ（Lucide 没有对应图标，`StatusPill` 的图标形），Mac 用 SF Symbols 的 `zzz` / `play.fill`；手机仍是标题栏的「恢复」按钮。
+- **原因**：同一项目的会话挤在一起时，每行重复同一个项目名，列表显得杂乱。待恢复不需要读者处理（直接发送也会恢复），文字徽标比旁边的运行中 spinner 重。
+- **否决**：悬停时把项目名插进行内（标题截断点随悬停移动，正是上一条决定要防的跳动）；给浮出的项目名铺一块不透明底色遮住标题（侧栏透出画布渐变和外观底图，底色对不上）；待恢复用月亮（读作深色模式）或暂停圆环（读作被人暂停）。
+- **规则**：[模式](system/patterns.md) §列表「侧栏」；[操作](system/components/actions.md) §StatusPill；代码 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/app/terminal/NativeSession.tsx`、`apps/web/src/components/ui/controls.tsx`、`apps/macos/Riffet/Features/Sidebar/CustomSidebarRows.swift`、`apps/macos/Riffet/Features/Workbench/WorkbenchView.swift`。

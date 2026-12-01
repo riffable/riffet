@@ -2,7 +2,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useL
 import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
-import { IconCirclePause, IconCirclePlay, IconInfo, IconSquare, IconSquareArrowOutUpRight, IconArrowRightLeft, IconPuzzle, IconBookmarkPlus, IconFileText, IconGitFork, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
+import { IconInfo, IconPlay, IconSleep, IconSquare, IconSquareArrowOutUpRight, IconArrowRightLeft, IconPuzzle, IconBookmarkPlus, IconFileText, IconGitFork, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, type AssistantRunSummary, type Attachment, type AttemptGroup, type Automation, type DiscussionSource, type InboxAction, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type NativeRuntimeAction, type Run, type Session, type SessionControlSnapshot, type TerminalInfo, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Spinner, StatusDot, StatusPill } from '@/components/ui/controls';
@@ -224,7 +224,7 @@ function NativeModelPicker({ session, catalog, continuations, profiles, provider
   };
 
   return (
-    <div className="flex min-w-0 items-end" title={disabled ? blockedReason : undefined}>
+    <Tip label={disabled ? blockedReason : undefined}><div className="flex min-w-0 items-end">
       <ModelPicker
         inlineParams={mobile}
         side="top"
@@ -243,7 +243,7 @@ function NativeModelPicker({ session, catalog, continuations, profiles, provider
         onChange={choose}
         onParamChange={(id, value) => { if (model) apply(catalogSelection(catalog, model, { ...selection.params, [id]: value }, id)); }}
       />
-    </div>
+    </div></Tip>
   );
 }
 
@@ -1288,7 +1288,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     }
     if (!label && !(run && actionLabel)) return undefined;
     return <>
-      {label && <span className="px-1 text-xs text-fg-3" title={runtimeNotice.detail}>{label}</span>}
+      {label && <Tip label={runtimeNotice.detail}><span className="px-1 text-xs text-fg-3">{label}</span></Tip>}
       {run && actionLabel && <Button size="xs" variant="quiet" disabled={disabled} onClick={run}>{actionLabel}</Button>}
     </>;
   };
@@ -1297,18 +1297,18 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     : headerStatus.startsWith('connection:')
     // Progress is a spinner beside the title, its words in the tooltip; what needs attention keeps its badge.
     ? connectionNotice === 'reconnecting'
-      ? <span role="status" aria-label={t`正在重新连接`} title={t`正在重新连接`} className="flex"><Spinner className="size-3" /></span>
+      ? <Tip label={t`正在重新连接`}><span role="status" aria-label={t`正在重新连接`} className="flex"><Spinner className="size-3" /></span></Tip>
       : connectionNotice === 'conflict' ? <Badge tone="warning">{t`连接冲突`}</Badge>
       : <StatusPill tone="warning" label={t`连接已断开`} actionLabel={t`重新连接`} onAction={native.retryConnection} />
     : headerStatus === 'interaction' ? <Badge tone="warning"><Trans context="terminal-awaiting-confirmation">等待确认</Trans></Badge>
     : headerStatus === 'attention' ? supportsTerminal && view === 'chat' && !drawer && terminalLive
       ? <StatusPill tone="warning" label={t`等待终端操作`} actionLabel={t`打开终端`} onAction={() => { setSubagentStack([]); autoOpened.current = false; setDrawer(true); }} />
       : <Badge tone="warning">{supportsTerminal ? t`等待终端操作` : t`等待交互`}</Badge>
-    : headerStatus === 'busy' ? <span role="status" aria-label={t`运行中`} title={t`运行中`} className="flex"><Spinner className="size-3 text-accent" /></span>
-    : headerStatus === 'starting' ? <span role="status" aria-label={t`启动中`} title={t`启动中`} className="flex"><Spinner className="size-3" /></span>
-    : headerStatus === 'connecting' ? connectingLong ? <span role="status" aria-label={t`连接中`} title={t`连接中`} className="flex"><Spinner className="size-3" /></span> : undefined
-    : headerStatus === 'offline' ? held ? <Badge><Trans>在终端中</Trans></Badge> : live ? <span role="img" aria-label={t`待恢复`} title={t`待恢复`} className="flex text-fg-3"><IconCirclePause className="size-3.5" /></span>
-      : <StatusPill label={t`待恢复`} actionLabel={t({ message: '恢复', context: 'terminal-resume-session' })} icon={<IconCirclePause />} actionIcon={<IconCirclePlay />} title={pickerBlocked} disabled={reopenDisabled} busy={repairingNativeModel} onAction={() => void reopen()} />
+    : headerStatus === 'busy' ? <Tip label={t`运行中`}><span role="status" aria-label={t`运行中`} className="flex"><Spinner className="size-3 text-accent" /></span></Tip>
+    : headerStatus === 'starting' ? <Tip label={t`启动中`}><span role="status" aria-label={t`启动中`} className="flex"><Spinner className="size-3" /></span></Tip>
+    : headerStatus === 'connecting' ? connectingLong ? <Tip label={t`连接中`}><span role="status" aria-label={t`连接中`} className="flex"><Spinner className="size-3" /></span></Tip> : undefined
+    : headerStatus === 'offline' ? held ? <Badge><Trans>在终端中</Trans></Badge> : live ? <Tip label={t`待恢复`}><span role="img" aria-label={t`待恢复`} className="flex text-fg-3"><IconSleep className="size-3.5" /></span></Tip>
+      : <StatusPill label={t`待恢复`} actionLabel={t({ message: '恢复', context: 'terminal-resume-session' })} icon={<IconSleep />} actionIcon={<IconPlay className="size-3" />} title={pickerBlocked} disabled={reopenDisabled} busy={repairingNativeModel} onAction={() => void reopen()} />
     : null;
   // A phone switches views from its menu; a subagent's transcript has no views of its own.
   const viewIds = visibleViews(prefs, offered, (id) => id !== 'terminal' || supportsTerminal);

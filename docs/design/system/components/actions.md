@@ -66,6 +66,8 @@
 
 `tone`：`neutral` `accent` `success` `warning` `danger`，与 `Badge` 同色；尺寸固定（高 20，`text-2xs`），不提供尺寸参数。
 
+图标形：给了 `icon`（和 `actionIcon`）时只画图标，20 的格、图标 14、`fg-3`，没有底色，不用 `tone`；文字进悬停提示，悬停 / 焦点 / 触屏时换成 `actionIcon`，规则同下表。用于不需要读者处理的安静状态，和标题旁的 `Spinner` 同一分量（会话页头的「待恢复」：自绘的 `IconSleep`（zzZ）→ `Play`）。要读者处理的状态仍用文字形。
+
 ### 状态
 
 | 状态 | 外观 |

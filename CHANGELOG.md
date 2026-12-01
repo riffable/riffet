@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- In the sidebar's time view, a conversation's project name appears only on hover, so titles use the full row. A conversation that is not running shows a sleeping icon in its header, which turns into Resume on hover (Web, Mac).
 - Personal assistant and standalone team member conversations now open Markdown file links and inline file paths in the read-only Files panel just like regular project sessions, instead of opening a broken relative URL in a new tab (Web, Mac).
 - On the Web, opening a conversation from an Agent call, inbox, tasks, favorites, search, or a direct link to a called/forked/handed-off/assistant session now shows an in-page Back button (in the header without extra height, or a compact 32px return bar when tabs hide the header) that returns to your source view and restores your reading place (Web).
 - The composer model button now shows only the model name; effort, Fast, MAX, and context window parameters stay in the model panel, with desktop hover showing the full summary (Web, Mac, Android).

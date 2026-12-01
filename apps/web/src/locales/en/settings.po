@@ -908,6 +908,10 @@ msgstr "No limit"
 msgid "不限额"
 msgstr "Unlimited"
 
+#: src/app/design/components/ActionsChapter.tsx
+msgid "不需要处理的状态。"
+msgstr "A status that needs no action."
+
 #. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
 msgid "与 {0} 上显示的相同才可信"
@@ -3227,6 +3231,7 @@ msgstr "Widths in the diagram are scaled to the {MAIN} main area of a 1440 windo
 
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/catalog.tsx
+#: src/app/design/components/ActionsChapter.tsx
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/settingsSections.ts
@@ -4677,6 +4682,10 @@ msgstr "To do"
 msgid "待完成 {pending} 项"
 msgstr "{pending} to do"
 
+#: src/app/design/components/ActionsChapter.tsx
+msgid "待恢复"
+msgstr "Ready to resume"
+
 #: src/app/design/catalog.tsx
 msgid "徽标、状态点、按键、代码"
 msgstr "Badges, status dots, keys, code"
@@ -4751,6 +4760,11 @@ msgstr "Total {0}"
 #: src/app/design/overview/SystemChapter.tsx
 msgid "总览"
 msgstr "Overview"
+
+#: src/app/design/components/ActionsChapter.tsx
+msgctxt "terminal-resume-session"
+msgid "恢复"
+msgstr "Resume"
 
 #: src/app/settings/SupportSections.tsx
 msgid "恢复备份"

@@ -40,8 +40,6 @@
     "apps/macos/Riffet/Features/Share/ShareCard.swift": 10,
     "apps/macos/Riffet/Features/Share/ShareMarkdown.swift": 5,
     "apps/macos/Riffet/Features/Share/ShareSheet.swift": 11,
-    "apps/macos/Riffet/Features/Sidebar/CustomSidebar.swift": 1,
-    "apps/macos/Riffet/Features/Sidebar/CustomSidebarRows.swift": 1,
     "apps/macos/Riffet/Features/Sidebar/SessionRows.swift": 2,
     "apps/macos/Riffet/Features/Stats/StatsCharts.swift": 1,
     "apps/macos/Riffet/Features/Stats/StatsView.swift": 3,

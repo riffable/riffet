@@ -11,6 +11,7 @@ import {
   Sparkles, Square, SquareArrowOutUpRight, TextQuote, SquareKanban, List, Inbox, SwatchBook, SquareCheck, SquarePen, SquareTerminal, Star, Sun, Tag, Target, Terminal,
   Timer, Trash2, Undo2, Unlock, Upload, User, Volume2, WholeWord, Workflow, WrapText, Wrench, Zap,
   FileSearch, FolderSearch, ListTree, TextSelect, CopyX, ArrowRightToLine, SquareX, ChevronsUpDown, Hash,
+  createLucideIcon,
 } from 'lucide-react';
 import { filled, icon } from './icons-base';
 
@@ -118,6 +119,12 @@ export const IconMinus = icon(Minus);
 export const IconMonitor = icon(Monitor);
 export const IconSmartphone = icon(Smartphone);
 export const IconMoon = icon(Moon);
+/** Asleep: three z rising to the right. Lucide has no such glyph; drawn on its 24 grid in its stroke. */
+export const IconSleep = icon(createLucideIcon('sleep', [
+  ['path', { d: 'M3 15h4l-4 5h4', key: 'z1' }],
+  ['path', { d: 'M9 9h5l-5 6h5', key: 'z2' }],
+  ['path', { d: 'M15 3h6l-6 7h6', key: 'z3' }],
+]));
 export const IconOctagonX = icon(OctagonX);
 export const IconPanelLeft = icon(PanelLeft);
 export const IconPanelRight = icon(PanelRight);

@@ -3,6 +3,7 @@ import { Switch as SwitchPrimitive } from 'radix-ui';
 import { IconChevronDown, IconLoaderCircle } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './dropdown-menu';
+import { Tip } from './tooltip';
 
 export const fieldClass = 'w-full min-w-0 rounded-lg border border-line-strong bg-elevated px-2.5 text-sm text-fg outline-none transition-[border-color,box-shadow] placeholder:text-fg-4 hover:border-fg-4/60 focus:border-accent focus:ring-3 focus:ring-accent/15 disabled:opacity-50';
 
@@ -314,8 +315,9 @@ const badgeTones: Record<BadgeTone, string> = {
   danger: 'bg-danger-soft text-danger',
 };
 
+/** `title` is shown in a `Tip`: the detail behind the badge, or its full text where it is cut short. */
 export function Badge({ children, tone = 'neutral', className, title }: { children: React.ReactNode; tone?: BadgeTone; className?: string; title?: string }) {
-  return <span title={title} className={cn(badgeClass, badgeTones[tone], className)}>{children}</span>;
+  return <Tip label={title}><span className={cn(badgeClass, badgeTones[tone], className)}>{children}</span></Tip>;
 }
 
 /**
@@ -330,7 +332,7 @@ export const StatusPillActions = React.createContext(true);
  * runs it; a touch screen has no hover to find that by, so there it reads as the action from the
  * start. Both labels share one grid cell, so the pill keeps the wider one's width as they swap.
  */
-export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, disabled, busy, title, className }: {
+export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, disabled, busy, title, icon, actionIcon, className }: {
   tone?: BadgeTone;
   label: string;
   actionLabel: string;
@@ -340,14 +342,51 @@ export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, dis
   busy?: boolean;
   /** The detail behind the status, e.g. the error a retry would clear. */
   title?: string;
+  /**
+   * A quiet status that needs nothing from the reader is a glyph, its words in the tooltip, like
+   * the spinner beside it. `actionIcon` takes its place where `actionLabel` would.
+   */
+  icon?: React.ReactNode;
+  actionIcon?: React.ReactNode;
   className?: string;
 }) {
   const actions = React.useContext(StatusPillActions);
+  if (icon) {
+    const actionable = actions && !disabled && !busy;
+    const glyphs = busy ? <Spinner className="size-3" /> : (
+      <span aria-hidden className="grid place-items-center">
+        <span className={cn('col-start-1 row-start-1 flex transition-opacity', actionable && 'can-hover:group-hover/pill:opacity-0 group-focus-visible/pill:opacity-0 no-hover:opacity-0')}>{icon}</span>
+        {actionable && <span className="col-start-1 row-start-1 flex opacity-0 transition-opacity can-hover:group-hover/pill:opacity-100 group-focus-visible/pill:opacity-100 no-hover:opacity-100">{actionIcon ?? icon}</span>}
+      </span>
+    );
+    const glyphClass = cn("inline-flex size-5 shrink-0 items-center justify-center rounded-md text-fg-3 [&_svg:not([class*='size-'])]:size-3.5", className);
+    if (!actions) return <Tip label={title ?? label}><span role="img" aria-label={label} className={glyphClass}>{glyphs}</span></Tip>;
+    return (
+      <Tip label={title ?? (actionable ? actionLabel : label)}>
+      <span className="inline-flex shrink-0">
+        <span className="sr-only">{label}</span>
+        <button
+          type="button"
+          onClick={() => { if (actionable) onAction(); }}
+          aria-disabled={!actionable || undefined}
+          aria-busy={busy || undefined}
+          aria-label={actionLabel}
+          aria-description={title}
+          className={cn(glyphClass, 'group/pill outline-none focus-visible:ring-2 focus-visible:ring-focus', actionable ? 'hover:bg-hover hover:text-fg' : 'aria-disabled:opacity-50')}
+        >
+          {glyphs}
+        </button>
+      </span>
+      </Tip>
+    );
+  }
   if (!actions) return <Badge tone={tone} title={title} className={className}>{busy && <Spinner className="size-3 text-current" />}{label}</Badge>;
   const actionable = !disabled && !busy;
   return (
     // The status is spoken before the button, so a live region around the pill announces what
-    // happened and not only what can be done about it.
+    // happened and not only what can be done about it. The tip is on this wrapper because a
+    // disabled button takes no pointer events, and the reason it is disabled is what `title` says.
+    <Tip label={title}>
     <span className="inline-flex shrink-0">
       <span className="sr-only">{label}</span>
       <button
@@ -358,7 +397,6 @@ export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, dis
         aria-busy={busy || undefined}
         aria-label={actionLabel}
         aria-description={title}
-        title={title}
         className={cn(badgeClass, badgeTones[tone], 'group/pill outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 aria-disabled:opacity-50', className)}
       >
         {busy && <Spinner className="size-3 text-current" />}
@@ -368,6 +406,7 @@ export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, dis
         </span>
       </button>
     </span>
+    </Tip>
   );
 }
 
