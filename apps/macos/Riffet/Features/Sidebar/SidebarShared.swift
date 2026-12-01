@@ -283,11 +283,12 @@ enum SidebarFilterMenu {
         add(String(localized: "只看未读"), on: workbench.sidebar.unreadOnly) { workbench.sidebar.unreadOnly.toggle() }
         add(String(localized: "仅进行中"), on: workbench.sidebar.activeOnly) { workbench.sidebar.activeOnly.toggle() }
         menu.addItem(MenuAction.item(String(localized: "全部标为已读")) { Task { try? await workbench.store.markAllSeen() } })
-        if !workbench.sessionTags.isEmpty {
+        let tags = workbench.sidebar.availableTags
+        if !tags.isEmpty {
             menu.addItem(.separator())
             menu.addItem(.sectionHeader(title: String(localized: "按标签筛选")))
             add(String(localized: "全部"), on: workbench.sidebar.tag.isEmpty) { workbench.sidebar.tag = "" }
-            for tag in workbench.sessionTags {
+            for tag in tags {
                 add(tag, on: workbench.sidebar.tag == tag) { workbench.sidebar.tag = tag }
             }
         }

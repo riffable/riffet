@@ -28,8 +28,8 @@ interface Filters {
 }
 
 /** The timeline and project groups show these same rows. Count unread before either layout folds its rows. */
-export function selectSidebarSessions(sessions: readonly Session[], visibleProjects: ReadonlyMap<string, ProjectRecord>, filters: Filters) {
-  const live = new Set(sessions.filter((session) => !session.archivedAt).map((session) => session.id));
+export function selectSidebarSessions(sessions: readonly Session[], visibleProjects: ReadonlyMap<string, ProjectRecord>, filters: Filters, assistantProjectIds?: ReadonlySet<string>) {
+  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
   const rows: Session[] = [];
   const tags = new Set<string>();
   let unreadCount = 0;
@@ -40,8 +40,11 @@ export function selectSidebarSessions(sessions: readonly Session[], visibleProje
     const origin = session.origin;
     if (origin?.kind === 'assistant' || origin?.kind === 'council' || origin?.kind === 'discussion') continue;
     const selected = session.id === filters.selectedSessionId;
-    // A called Agent is reached from its caller, except while the child itself is selected.
-    if (!selected && origin?.kind === 'call' && origin.sessionId && live.has(origin.sessionId)) continue;
+    if (origin?.kind === 'call' && origin.sessionId) {
+      const caller = sessionsById.get(origin.sessionId);
+      if (caller && (caller.agentMemberId || assistantProjectIds?.has(caller.projectId))) continue;
+      if (caller && !caller.archivedAt && !selected) continue;
+    }
     const inScope = inSidebarServerScope(session, filters.serverFilter, filters.selfServerId);
     // Keep the open row reachable without admitting an out-of-scope session to the unread count.
     if (!inScope && !selected) continue;
@@ -73,9 +76,10 @@ export function useSidebarSessions(projects: readonly ProjectRecord[], sessions:
     writeStored(SERVER_FILTER_KEY, value === 'relevant' ? undefined : value);
     setStoredFilter(value);
   };
-  const visibleProjects = useMemo(() => sidebarProjectMap(projects.filter((project) => !isAssistantProject(project)), showArchived, projectlessName, modelChatName), [projects, showArchived, projectlessName, modelChatName]);
+  const assistantProjectIds = useMemo(() => new Set(projects.filter(isAssistantProject).map((project) => project.id)), [projects]);
+  const visibleProjects = useMemo(() => sidebarProjectMap(projects.filter((project) => !assistantProjectIds.has(project.id)), showArchived, projectlessName, modelChatName), [projects, assistantProjectIds, showArchived, projectlessName, modelChatName]);
   const result = useMemo(() => selectSidebarSessions(sessions, visibleProjects, {
     selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly, activeOnly,
-  }), [sessions, visibleProjects, selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly, activeOnly]);
+  }, assistantProjectIds), [sessions, visibleProjects, selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly, activeOnly, assistantProjectIds]);
   return { ...result, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter, showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly };
 }

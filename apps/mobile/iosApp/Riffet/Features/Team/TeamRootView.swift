@@ -89,7 +89,8 @@ private struct TeamMemberRowLabel: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        let state = memberRowState(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions)
+        let state = memberRowState(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions,
+                                   members: workbench.teamMembers ?? [], objectServers: workbench.list.objectServers)
         let session = state.session
         let unread = state.mark == .unread
         let time = session.map { sessionRowTime(SidebarModelKt.activityAt(session: $0)) } ?? ""

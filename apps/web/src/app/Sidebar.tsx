@@ -21,7 +21,7 @@ import { ServerTag, useServerBadge } from './useServerLabel';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { cn, isJustNow, readStored, relativeTime, writeStored } from '@/lib/utils';
-import { createSidebarMatcher, matchesSidebarProject, matchesSidebarSession, sortSidebarProjectGroups, summarizeProjectGroup, type ProjectGroupSummary } from '@/lib/project-family';
+import { createSidebarMatcher, isAssistantProject, matchesSidebarProject, matchesSidebarSession, sortSidebarProjectGroups, summarizeProjectGroup, type ProjectGroupSummary } from '@/lib/project-family';
 import { isActiveSession, sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { inSidebarServerScope, type useSidebarSessions } from './useSidebarSessions';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
@@ -514,12 +514,27 @@ export function Sidebar(props: Props) {
   const canReorderTeam = !mobile && finePointer && canEditTeamOrder && orderedTeam.length > 1;
   const memberSessionById = useMemo(() => {
     const map = new Map<string, Session>();
+    if (!orderedTeam.length) return map;
+    const sessionsById = new Map(sessions.map((item) => [item.id, item]));
+    const assistantProjectsById = new Map(projects.filter(isAssistantProject).map((project) => [project.id, project]));
+    const membersByProjectId = new Map(orderedTeam.filter((member) => member.scope.kind !== 'project').map((member) => [member.projectId, member]));
+    const defaultMember = orderedTeam.find(isDefaultMember);
+    const waitingCallsByMemberId = new Map<string, Session>();
+    for (const item of sessions) {
+      if (item.archivedAt || item.state !== 'waiting' || item.agentMemberId || item.origin?.kind !== 'call' || !item.origin.sessionId) continue;
+      const caller = sessionsById.get(item.origin.sessionId);
+      // The team list describes members on the entry server, including its reserved default ID.
+      if (!caller || serverOfObject(caller.id)) continue;
+      const project = assistantProjectsById.get(caller.projectId);
+      const memberId = caller.agentMemberId ?? (project && (project.agentMemberId ?? membersByProjectId.get(project.id)?.id ?? defaultMember?.id));
+      if (memberId && !waitingCallsByMemberId.has(memberId)) waitingCallsByMemberId.set(memberId, item);
+    }
     for (const member of orderedTeam) {
       const owned = sessions.filter((item) => !item.archivedAt && (
         item.agentMemberId === member.id
-        || (isDefaultMember(member) && item.projectId === member.projectId && !item.agentMemberId)
+        || (isDefaultMember(member) && item.projectId === member.projectId && !item.agentMemberId && item.origin?.kind !== 'call')
       ));
-      const waiting = owned.find((item) => item.state === 'waiting');
+      const waiting = owned.find((item) => item.state === 'waiting') ?? waitingCallsByMemberId.get(member.id);
       if (waiting) { map.set(member.id, waiting); continue; }
       const running = owned.find((item) => item.state === 'running' || item.state === 'starting');
       if (running) { map.set(member.id, running); continue; }
@@ -531,7 +546,7 @@ export function Sidebar(props: Props) {
       if (latest) map.set(member.id, latest);
     }
     return map;
-  }, [orderedTeam, sessions]);
+  }, [orderedTeam, projects, sessions]);
 
   const toggleProject = useCallback((id: string) => setCollapsed((current) => {
     const next = new Set(current);

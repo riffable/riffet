@@ -14,6 +14,7 @@ final class WorkbenchSidebar {
     /// The sidebar's rows, recomputed only when the list or the reader's filters change.
     private(set) var groups: [ProjectGroup] = []
     private(set) var buckets: [TimeBucket] = []
+    private(set) var availableTags: [String] = []
     /// Each task's status by its id, for the rows of the conversations that belong to one.
     private(set) var taskStatuses: [String: String] = [:]
     /// How the reader arranged the sidebar (`PROJECT` or `TIME`).
@@ -127,6 +128,11 @@ final class WorkbenchSidebar {
 
     private var list: SessionListState? { workbench?.list }
 
+    private var openSessionId: String? {
+        guard let workbench, !workbench.showingHome, workbench.page == nil, workbench.attemptGroupSelection == nil else { return nil }
+        return workbench.selected?.id
+    }
+
     /// Several list frames can land in one turn of the main loop; the sidebar regroups once.
     func schedule() {
         guard !pending else { return }
@@ -140,16 +146,28 @@ final class WorkbenchSidebar {
         }
     }
 
+    /// Call visibility and the unread/active filters depend on the currently open conversation.
+    func openSessionChanged(previous: Session? = nil) {
+        if unreadOnly || activeOnly || previous?.origin?.kind == "call" || workbench?.selected?.origin?.kind == "call" {
+            schedule()
+        }
+    }
+
     private func rebuild() {
         guard let list else { return }
         let projects = list.projects.filter { !$0.isBuiltInQuickChat && !$0.isAssistant }
         let statuses = Dictionary((list.workItems ?? []).map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
         if statuses != taskStatuses { taskStatuses = statuses }
-        // Quick chats have their own page and are in no sidebar list.
-        let open = workbench.flatMap { !$0.showingHome && $0.page == nil && $0.attemptGroupSelection == nil ? $0.selected?.id : nil }
-        let sessions = list.sessions.filter {
-            $0.backendId != .chat
-                && (tag.isEmpty || $0.tags.contains(tag))
+        let open = openSessionId
+        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: open, projects: list.projects)
+        let assistantProjects = Set(list.projects.filter(\.isAssistant).map(\.id))
+        let listed = list.sessions.filter {
+            $0.backendId != .chat && $0.agentMemberId == nil && !assistantProjects.contains($0.projectId) && !unlisted.contains($0.id)
+        }
+        let tags = Set(listed.lazy.filter { $0.archivedAt == nil }.flatMap(\.tags)).sorted()
+        if tags != availableTags { availableTags = tags }
+        let sessions = listed.filter {
+            (tag.isEmpty || $0.tags.contains(tag))
                 && (!unreadOnly || $0.id == open || SidebarModelKt.isDoneUnseen(session: $0))
                 && (!activeOnly || $0.id == open || SidebarModelKt.isActiveSession(session: $0))
         }

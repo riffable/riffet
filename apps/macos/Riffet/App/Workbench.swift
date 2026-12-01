@@ -209,9 +209,7 @@ final class Workbench {
     /// The new-conversation page is showing instead of a transcript.
     var showingHome = true {
         didSet {
-            if showingHome != oldValue, sidebar.unreadOnly || sidebar.activeOnly {
-                sidebar.schedule()
-            }
+            if showingHome != oldValue { sidebar.openSessionChanged() }
         }
     }
     /// A one-level page (statistics, tasks, extensions) covers both the home page and a transcript.
@@ -226,7 +224,7 @@ final class Workbench {
             }
             navigationIntent += 1
             if page != nil { exitInspectorMaximized() }
-            if sidebar.unreadOnly || sidebar.activeOnly { sidebar.schedule() }
+            sidebar.openSessionChanged()
         }
     }
     /// The statistics page, kept as a flag for the callers that only know that page.
@@ -274,9 +272,7 @@ final class Workbench {
     /// The attempt group comparison page, when it covers the detail column.
     var attemptGroupSelection: AttemptGroupSelection? {
         didSet {
-            if attemptGroupSelection != oldValue, sidebar.unreadOnly || sidebar.activeOnly {
-                sidebar.schedule()
-            }
+            if attemptGroupSelection != oldValue { sidebar.openSessionChanged() }
         }
     }
 
@@ -415,7 +411,8 @@ final class Workbench {
     private func apply(_ state: OpenSessionState) {
         let session = state.selected
         if let session { lastShown = (session.id, session.projectId) }
-        let switched = session?.id != selected?.id
+        let previous = selected
+        let switched = session?.id != previous?.id
         if switched {
             configurationError = nil
             if showsCanvasPage { showsCanvasPage = false }
@@ -428,7 +425,7 @@ final class Workbench {
         }
         if switched {
             loadReferences(sessionId: session?.id, projectId: session?.projectId)
-            if sidebar.unreadOnly || sidebar.activeOnly { sidebar.schedule() }
+            sidebar.openSessionChanged(previous: previous)
             // The transcript and the presenter's output are separate flows that arrive behind the
             // snapshot; take what the store holds now and drop the previous conversation's lists.
             applyTimeline(store.timeline.value)
@@ -1527,7 +1524,7 @@ final class Workbench {
         if projectTypes[projectId] != types { projectTypes[projectId] = types }
     }
 
-    /// Tags in use on conversations that are not archived, for the filter and the tag editor.
+    /// Tags in use on conversations that are not archived, for the tag editor.
     var sessionTags: [String] {
         Array(Set(list.sessions.filter { $0.archivedAt == nil }.flatMap(\.tags))).sorted()
     }

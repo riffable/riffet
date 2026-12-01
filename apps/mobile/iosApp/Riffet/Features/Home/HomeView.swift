@@ -345,6 +345,12 @@ struct SessionHomeView: View {
         return map
     }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func listedSessions(_ sessions: [Session]) -> [Session] {
+        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: workbench.list.sessions, openSessionId: openSessionID, projects: workbench.list.projects)
+        let memberProjects = self.memberProjects
+        return sessions.filter { !isTeamSession($0, memberProjects) && !unlisted.contains($0.id) }
+    }
+
     private var sessions: [Session] {
         let projects = workbench.list.projects
         let liveProjectMap = resolvedProjectMap(projects, showArchived: false)
@@ -356,7 +362,6 @@ struct SessionHomeView: View {
             }
             return (project.id, project.name)
         }, uniquingKeysWith: { first, _ in first })
-        let memberProjects = self.memberProjects
         // Quick chats have no project to scope by: 快速对话 lists the live ones, and 已归档 without a
         // project scope adds the archived ones; every other filter leaves them out.
         let chats = chatProject?.id
@@ -366,10 +371,7 @@ struct SessionHomeView: View {
         let selfServerID = workbench.list.selfServerId
         let objectServers = workbench.list.objectServers
         let needle = trimmedQuery
-        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: workbench.list.sessions, openSessionId: openSessionID)
-        return order.sorted(workbench.list).filter {
-            !isTeamSession($0, memberProjects) &&
-            !unlisted.contains($0.id) &&
+        return listedSessions(order.sorted(workbench.list)).filter {
             ($0.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers)) &&
             ($0.projectId == chats ? withChats : filter != .quickChat) &&
             (($0.archivedAt != nil || liveProjectMap[$0.projectId] == nil) == (filter == .archived)) &&
@@ -398,7 +400,7 @@ struct SessionHomeView: View {
         guard state.loaded, !state.loading, state.cachedAt == nil, state.error == nil else { return false }
         return !workbench.projects.contains { $0.id == scope }
     }
-    private var availableTags: [String] { Set(workbench.list.sessions.flatMap(\.tags)).sorted() }
+    private var availableTags: [String] { Set(listedSessions(workbench.list.sessions).flatMap(\.tags)).sorted() }
     /// Catching up, the server not known to be gone (docs/MOBILE.md「连接状态」).
     private var statusPending: Bool { workbench.listConnection is ConnectionViewSyncing }
     private var connectionStatus: String { String(localized: "同步中", bundle: .riffet) }
@@ -638,12 +640,13 @@ struct SessionHomeView: View {
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
+                let filterTags = availableTags
                 Section {
                     Picker("分组方式", selection: $grouping) { ForEach(HomeGrouping.allCases, id: \.self) { Text($0.title).tag($0) } }
                     Menu("按标签筛选", systemImage: "tag") {
                         Button("所有标签") { tag = nil }
-                        ForEach(availableTags, id: \.self) { value in Button { tag = value } label: { if tag == value { Label(value, systemImage: "checkmark") } else { Text(value) } } }
-                    }.disabled(availableTags.isEmpty)
+                        ForEach(filterTags, id: \.self) { value in Button { tag = value } label: { if tag == value { Label(value, systemImage: "checkmark") } else { Text(value) } } }
+                    }.disabled(filterTags.isEmpty)
                     if scope != nil || tag != nil || filter != .all { Button("清除筛选") { scope = nil; tag = nil; filter = .all } }
                 }
                 if let project = workbench.project(scope) {

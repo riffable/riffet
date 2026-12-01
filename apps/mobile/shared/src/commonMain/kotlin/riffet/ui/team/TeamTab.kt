@@ -110,8 +110,8 @@ internal fun TeamTab(
     val list by store.list.collectAsState()
     val scope = rememberCoroutineScope()
     val sorted = remember(members) { sortTeamMembers(members) }
-    val states = remember(sorted, list.projects, list.sessions) {
-        sorted.associate { it.id to memberRowState(it, list.projects, list.sessions) }
+    val states = remember(sorted, members, list.projects, list.sessions, list.objectServers) {
+        sorted.associate { it.id to memberRowState(it, list.projects, list.sessions, members, list.objectServers) }
     }
     // The main conversation of each continuous member: a row resting on it says what the member is for.
     val mains = remember(sorted, list.projects, list.sessions) {

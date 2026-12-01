@@ -4,8 +4,10 @@ import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.contracts.SessionState
 import riffet.i18n.L10n
+import riffet.shared.callOriginSessionId
 import riffet.shared.isAssistant
 import riffet.shared.isQuickChat
+import riffet.shared.memberSessionIds
 import riffet.ui.timeline.instantMillis
 
 /*
@@ -287,19 +289,20 @@ fun isDoneUnseen(session: Session): Boolean =
     (session.state == SessionState.IDLE || session.state == SessionState.FAILED || session.state == SessionState.INTERRUPTED) && isUnread(session)
 
 /** Origins whose conversations live elsewhere: the 个人助理, 议会 and 讨论 open their own. */
-private val UNLISTED_ORIGINS = setOf("assistant", "council", "discussion")
+internal val UNLISTED_ORIGINS = setOf("assistant", "council", "discussion")
 
 /**
  * Conversations the task lists leave out, as the web sidebar's `selectSidebarSessions` does: those
- * of [UNLISTED_ORIGINS], and those an Agent call opened (`origin.kind == "call"`) while the caller is
- * live, which are reached from the caller unless [openSessionId] is one of them.
+ * of [UNLISTED_ORIGINS], calls from team member conversations, and calls from live conversations
+ * unless [openSessionId] is one of those ordinary calls.
  */
-fun unlistedSessionIds(sessions: List<Session>, openSessionId: String?): Set<String> {
-    val live = sessions.filter { it.archivedAt == null }.mapTo(HashSet()) { it.id }
-    return sessions.filter { session ->
-        val origin = session.origin ?: return@filter false
-        origin.kind in UNLISTED_ORIGINS ||
-            (origin.kind == "call" && session.id != openSessionId && origin.sessionId != null && origin.sessionId in live)
+fun unlistedSessionIds(sessions: List<Session>, openSessionId: String?, projects: List<Project> = emptyList()): Set<String> {
+    val live = sessions.asSequence().filter { it.archivedAt == null }.mapTo(HashSet()) { it.id }
+    val memberSessionIds = memberSessionIds(sessions, projects)
+    return sessions.asSequence().filter { session ->
+        val callerId = session.callOriginSessionId
+        session.origin?.kind in UNLISTED_ORIGINS ||
+            callerId in memberSessionIds || (session.id != openSessionId && callerId in live)
     }.mapTo(HashSet()) { it.id }
 }
 

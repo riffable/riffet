@@ -210,6 +210,36 @@ describe('sidebar local filter matchers', () => {
 });
 
 describe('selectSidebarSessions activeOnly and unreadCount isolation', () => {
+  it.each([
+    { projectId: 'p1', agentMemberId: 'member' },
+    { projectId: 'assistant' },
+  ])('hides member calls from rows, tags and unread counts (caller in $projectId)', (callerFields) => {
+    const project = makeProject({ id: 'p1' });
+    const assistantProject = makeProject({ id: 'assistant', system: 'assistant' });
+    const visibleProjects = sidebarProjectMap([project], false);
+    const assistantProjectIds = new Set([assistantProject.id]);
+    const caller = makeSession({ id: 'caller', ...callerFields });
+    const call = makeSession({
+      id: 'call', origin: { kind: 'call', sessionId: caller.id }, tags: ['member-call'], lastActivityAt: T1,
+    });
+    const ordinary = makeSession({ id: 'ordinary', tags: ['ordinary'], lastActivityAt: T1 });
+    const base = { serverFilter: 'all', selectedSessionId: '', showArchived: false, filterTag: '', unreadOnly: false };
+    const expected = { rows: [ordinary], tags: ['ordinary'], unreadCount: 1 };
+
+    expect(selectSidebarSessions([caller, call, ordinary], visibleProjects, { ...base, selectedSessionId: call.id }, assistantProjectIds)).toEqual(expected);
+    expect(selectSidebarSessions([{ ...caller, archivedAt: T2 }, call, ordinary], visibleProjects, base, assistantProjectIds)).toEqual(expected);
+  });
+
+  it('lists an ordinary call when opened or when its caller has been archived', () => {
+    const projects = sidebarProjectMap([makeProject({ id: 'p1' })], false);
+    const caller = makeSession({ id: 'caller' });
+    const call = makeSession({ id: 'call', origin: { kind: 'call', sessionId: caller.id } });
+    const filters = { serverFilter: 'all', selectedSessionId: '', showArchived: false, filterTag: '', unreadOnly: false };
+    expect(selectSidebarSessions([caller, call], projects, filters).rows).toEqual([caller]);
+    expect(selectSidebarSessions([caller, call], projects, { ...filters, selectedSessionId: call.id }).rows).toEqual([caller, call]);
+    expect(selectSidebarSessions([{ ...caller, archivedAt: T2 }, call], projects, filters).rows).toEqual([call]);
+  });
+
   it('filters to active sessions while keeping the selected session visible and unreadCount unaffected', () => {
     const project = makeProject({ id: 'p1' });
     const visibleProjects = sidebarProjectMap([project], false);

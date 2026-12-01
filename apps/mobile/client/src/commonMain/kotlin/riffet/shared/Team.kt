@@ -17,6 +17,7 @@ import riffet.contracts.AssistantSettingsUpdate
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.contracts.SessionState
+import riffet.ui.sessionlist.UNLISTED_ORIGINS
 import riffet.ui.sessionlist.activityAt
 import riffet.ui.sessionlist.isUnread
 
@@ -124,9 +125,27 @@ enum class MemberRowMark { NONE, WAITING, RUNNING, UNREAD }
 /** The conversation a member's row speaks for and its mark: waiting on you, running, unread, else the main or newest. */
 data class MemberRowState(val session: Session?, val mark: MemberRowMark)
 
-fun memberRowState(member: AgentMember, projects: List<Project>, sessions: List<Session>): MemberRowState {
+fun memberRowState(
+    member: AgentMember,
+    projects: List<Project>,
+    sessions: List<Session>,
+    members: List<AgentMember> = listOf(member),
+    objectServers: Map<String, String> = emptyMap(),
+): MemberRowState {
     val owned = memberSessions(member, sessions)
     owned.firstOrNull { it.state == SessionState.WAITING }?.let { return MemberRowState(it, MemberRowMark.WAITING) }
+    val sessionsById by lazy { sessions.associateBy { it.id } }
+    sessions.asSequence()
+        .filter { it.archivedAt == null && it.state == SessionState.WAITING && it.agentMemberId == null }
+        .filter { call ->
+            val callerId = call.callOriginSessionId ?: return@filter false
+            val caller = sessionsById[callerId] ?: return@filter false
+            // The team list describes the entry server's members. Linked servers can reuse member IDs.
+            caller.id !in objectServers && caller.projectId !in objectServers &&
+                memberOf(caller, projects, members)?.id == member.id
+        }
+        .maxByOrNull(::activityAt)
+        ?.let { return MemberRowState(it, MemberRowMark.WAITING) }
     owned.firstOrNull { it.state == SessionState.RUNNING || it.state == SessionState.STARTING || it.state == SessionState.CANCELLING }
         ?.let { return MemberRowState(it, MemberRowMark.RUNNING) }
     owned.firstOrNull(::isUnread)?.let { return MemberRowState(it, MemberRowMark.UNREAD) }
@@ -138,18 +157,29 @@ data class WaitingCounts(val tasks: Int, val team: Int)
 
 /**
  * [WaitingCounts] for the tab badges. With a [team] (the server has members) a member's conversations are counted
- * under 团队, as 任务 leaves them out: those it opened, and the older ones in a member's project that carry no member.
+ * under 团队, as 任务 leaves them out. This includes Agent calls opened by a member's conversation.
  */
 fun waitingCounts(sessions: List<Session>, projects: List<Project>, team: Boolean): WaitingCounts {
-    val memberProjects = if (team) projects.filter { it.isAssistant }.mapTo(HashSet()) { it.id } else emptySet()
+    val memberSessionIds = if (team) memberSessionIds(sessions, projects) else emptySet()
     var tasks = 0
     var members = 0
     for (session in sessions) {
         if (session.state != SessionState.WAITING || session.archivedAt != null) continue
-        if (team && (session.agentMemberId != null || session.projectId in memberProjects)) members++ else tasks++
+        if (session.id in memberSessionIds || session.callOriginSessionId in memberSessionIds) members++
+        else if (session.origin?.kind !in UNLISTED_ORIGINS) tasks++
     }
     return WaitingCounts(tasks, members)
 }
+
+internal fun memberSessionIds(sessions: List<Session>, projects: List<Project>): Set<String> {
+    val memberProjects = projects.asSequence().filter { it.isAssistant }.mapTo(HashSet()) { it.id }
+    return sessions.asSequence()
+        .filter { it.agentMemberId != null || it.projectId in memberProjects }
+        .mapTo(HashSet()) { it.id }
+}
+
+internal val Session.callOriginSessionId: String?
+    get() = origin?.takeIf { it.kind == "call" }?.sessionId
 
 /**
  * The member a conversation belongs to: the one it names, else the owner of its standing project. Null for an
@@ -159,14 +189,14 @@ fun memberOf(session: Session, projects: List<Project>, members: List<AgentMembe
     session.agentMemberId?.let { id -> return members.firstOrNull { it.id == id } }
     val project = projects.firstOrNull { it.id == session.projectId } ?: return null
     if (!project.isAssistant) return null
-    return project.agentMemberId?.let { id -> members.firstOrNull { it.id == id } }
-        ?: members.firstOrNull { it.scope.kind != "project" && it.projectId == project.id }
+    project.agentMemberId?.let { id -> return members.firstOrNull { it.id == id } }
+    return members.firstOrNull { it.scope.kind != "project" && it.projectId == project.id }
         ?: members.firstOrNull { it.isDefault }
 }
 
 /** The member that called this conversation into being (`origin.kind == "call"`), when the caller is one. */
 fun callerMember(session: Session, sessions: List<Session>, projects: List<Project>, members: List<AgentMember>): AgentMember? {
-    if (session.origin?.kind != "call") return null
-    val caller = session.origin?.sessionId?.let { id -> sessions.firstOrNull { it.id == id } } ?: return null
+    val callerId = session.callOriginSessionId ?: return null
+    val caller = sessions.firstOrNull { it.id == callerId } ?: return null
     return memberOf(caller, projects, members)
 }

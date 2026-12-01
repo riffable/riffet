@@ -332,8 +332,8 @@ fun SessionList(
     // local day rolls over, which is exactly when the bands have to be rebuilt.
     val dayStart = localDayStart(now)
     val environment = rememberResourceEnvironment()
-    val scopedSessions = remember(list.sessions, list.selfServerId, list.objectServers, effectiveServerScope, effectiveServerPeerId, selectedSessionId) {
-        val unlisted = unlistedSessionIds(list.sessions, selectedSessionId)
+    val scopedSessions = remember(list.sessions, list.projects, list.selfServerId, list.objectServers, effectiveServerScope, effectiveServerPeerId, selectedSessionId) {
+        val unlisted = unlistedSessionIds(list.sessions, selectedSessionId, list.projects)
         list.sessions.filter { session ->
             session.id !in unlisted && (
                 session.id == selectedSessionId || effectiveServerScope == ServerScopeKind.ALL ||
