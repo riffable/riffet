@@ -48,6 +48,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 
 ## 外部行为
 
+- `/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。发送要等这个 hook 确认，再把下一条消息写入同一终端。新转写可能还没创建，替换后的读取器要接收 hook 里的路径。
 - 屏幕：输入框、页脚 agent 列表与任务入口见 `apps/server/src/adapters/cli/claude-code.ts#claudeComposer`，对话框见 `screen-dialog.ts`。各版本录制在 `fixtures/screens/`，测试 `screen-fixtures.test.ts`。打开页脚的任务入口时，2.1.332 只有一项任务会直接显示详情页，多项才打开列表。
 - 表格在屏幕上有两种画法（2.1.322 渲染器）：放得下时是框线表，表头居中、单元格按列折行并在行内上下居中；比窗格宽或单元格折行超过 4 行时改成逐条记录，每行 `列名: 值`，续行缩进 2 格，记录间是一行 `─`。流式中途从框线表改成记录时，已滚出的框线行留在上方。`live/markdown.ts#drawnTables` 把两种画法及这种拼接还原成 Markdown 表格，读不出就仍放代码块。
 - 新版本验证：`node --import tsx scripts/probe-claude-e2e.ts --capture apps/server/src/backends/claude/fixtures/screens`，让 `screen-fixtures.test.ts` 在新录制上通过，再提高 `launch.ts#CLAUDE_CLI_VERSIONS` 的 `testedThrough`。多键走屏只在该版本以内进行。

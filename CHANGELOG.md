@@ -83,6 +83,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - A browser reaching the server at a Tailscale address (`100.64.0.0/10`) gets full access only when the connection actually arrives on this machine's Tailscale interface. On other networks that use the same range, it gets the same read-only access as any unencrypted connection. Use `--trust-network` for other encrypted networks.
 - Claude Code and DSH availability checks now finish within their timeout when the CLI stops responding.
 - Pi's slash menu now includes skills from project and personal `.agents/skills` directories.
+- Replies now appear in the current conversation when you send a message right after `/clear` in Claude Code.
 
 ## 0.11.0 - 2026-11-27
 

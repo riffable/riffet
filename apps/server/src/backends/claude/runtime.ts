@@ -98,7 +98,7 @@ export class ClaudeSessionRuntime {
   private readonly reads: ClaudeTranscriptReads;
   private readonly watch: ClaudeScreenWatch;
   private readonly hooks: ClaudeHookRoutes;
-  constructor(private readonly host: NativeBackendHost, session: Session, private readonly project: Project, profile: NativeBackendProfileConfig, private readonly resumeRequested: boolean, private readonly bridge: ClaudeHookBridge, launchNotice?: string, private readonly changes?: ClaudeTranscriptChanges, private readonly observer?: WorkspaceObserver, private readonly autoMode?: ClaudeAutoModeChecks) {
+  constructor(private readonly host: NativeBackendHost, session: Session, private readonly project: Project, profile: NativeBackendProfileConfig, private readonly resumeRequested: boolean, private readonly bridge: ClaudeHookBridge, adoptClear: (nativeSessionId: string) => Promise<ClaudeSessionRuntime | undefined>, launchNotice?: string, private readonly changes?: ClaudeTranscriptChanges, private readonly observer?: WorkspaceObserver, private readonly autoMode?: ClaudeAutoModeChecks) {
     this.session = session;
     this.launchGuard = new LaunchCrashGuard({
       host,
@@ -289,6 +289,7 @@ export class ClaudeSessionRuntime {
       setStatus: (...args) => this.setStatus(...args),
     });
     this.hooks = new ClaudeHookRoutes({
+      adoptClear: async id => (await adoptClear(id))?.hooks,
       binding: this.binding,
       changes: this.changes,
       host: this.host,
@@ -699,11 +700,6 @@ export class ClaudeSessionRuntime {
     return reached === true;
   }
 
-  /**
-   * The id `/clear` moved the CLI to. This observer belongs to the id it was made for, so the backend replaces it
-   * with one for the new id (the same CLI, taken over as after a restart) before the next message.
-   */
-  get clearedTo(): string | undefined { return this.hooks.clearedTo; }
   get terminalId(): string | undefined { return this.binding.terminalId; }
   /** Whether this process launched or took over the CLI; the tests set it to stand in for a restart. */
   get started(): boolean { return this.binding.started; }

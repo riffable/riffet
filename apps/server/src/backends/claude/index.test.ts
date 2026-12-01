@@ -1636,6 +1636,27 @@ describe('Claude sending into the composer', () => {
     for (let turn = 0; turn < 40 && h.control.pastes.length === 0; turn += 1) await Promise.resolve();
   };
 
+  it('holds /clear until its owned SessionStart binds the new transcript and keeps the terminal', async () => {
+    const h = await makeHarness();
+    const opened = await h.open();
+    watchNativeId(h);
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    let settled = false;
+    const sent = h.adapter.send(h.host, request(h, '/clear')).then(() => { settled = true; });
+    await waitFor(() => h.control.keys.some(keys => keys.includes('Enter')) || undefined);
+    await h.deliver({ hook_event_name: 'SessionEnd', reason: 'clear', session_id: opened.nativeSessionId });
+    expect(settled).toBe(false);
+    const next = randomUUID();
+    await h.deliver({ hook_event_name: 'SessionStart', source: 'clear', session_id: next, riffet_owner: session.id,
+      transcript_path: join(dirname(h.transcriptPath), next + '.jsonl') });
+    await sent;
+    expect(h.getSession()).toMatchObject({ nativeSessionId: next, previousNativeSessionIds: [opened.nativeSessionId], terminalId: opened.terminalId });
+    expect(h.launches).toHaveLength(1);
+    await h.deliver({ hook_event_name: 'SessionStart', source: 'clear', session_id: opened.nativeSessionId, riffet_owner: session.id });
+    expect(h.getSession().nativeSessionId).toBe(next);
+  });
+
   it('holds the Enter until the composer shows the paste', async () => {
     const h = await makeHarness();
     // The guard reads an idle box, and the first poll still reads an empty one — the placeholder a

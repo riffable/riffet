@@ -75,6 +75,7 @@ export interface ClaudeHookRoutesDeps {
   stops: ClaudeStops;
   transcript: ClaudeTranscript;
   watch: ClaudeScreenWatch;
+  adoptClear(id: string): Promise<ClaudeHookRoutes | undefined>;
   disposed(): boolean;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
   session(): Session;
@@ -93,11 +94,6 @@ export interface ClaudeHookRoutesDeps {
 
 /** What each hook the CLI posts means for the conversation: the signal it sends to the state, and what the CLI is answered with. */
 export class ClaudeHookRoutes {
-  /**
-   * The id `/clear` moved the CLI to. This observer belongs to the id it was made for, so the backend replaces it
-   * with one for the new id (the same CLI, taken over as after a restart) before the next message.
-   */
-  clearedTo?: string;
   /** The window and occupancy the CLI last stated to its status line, if it stated one. */
   context?: NativeContext;
   /** Which method answers which hook. An event not listed changes nothing and is answered with `{}`. */
@@ -154,12 +150,15 @@ export class ClaudeHookRoutes {
       this.noteStatusLine(payload);
       return {};
     }
-    // `/clear` starts a new Claude session in the same CLI; its hooks carry the new id from here on.
-    if (event === 'SessionStart' && string(payload.source) === 'clear' && string(payload.session_id) && string(payload.session_id) !== this.deps.nativeSessionId) {
-      this.clearedTo = string(payload.session_id);
+    const id = string(payload.session_id);
+    if (id !== this.deps.nativeSessionId) {
+      if (id && event === 'SessionStart' && payload.source === 'clear' && payload.agent_id === undefined) {
+        const next = await this.deps.adoptClear(id);
+        // The new file may not exist yet. Its reader still needs the path Claude just reported.
+        return await next?.handleHook(payload, deliveryId, signal);
+      }
       return {};
     }
-    if (string(payload.session_id) !== this.deps.nativeSessionId) return {};
     // Any hook may come just before rows the CLI is about to write; the journal's reader looks then too.
     this.deps.changes?.emit(this.deps.session().id);
     this.deps.noteActivity();

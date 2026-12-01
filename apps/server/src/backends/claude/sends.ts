@@ -343,6 +343,12 @@ export class ClaudeSends {
         const pressed = await this.deps.composer.submitPaste(control, text, composerBefore, !untested, pending);
         if (!isSlashCommand) await this.awaitReceipt(pending, control, text, composerBefore, !pressed);
       });
+      if (text.trim() === '/clear') {
+        // Enter submits the command. Keep the send lock until the hook has bound the new transcript.
+        const rebound = () => this.deps.host.getSession(this.deps.session().id).previousNativeSessionIds?.includes(this.deps.nativeSessionId) === true;
+        await this.deps.waitUntil(() => rebound() || this.deps.disposed(), RECEIPT_TIMEOUT_MS);
+        if (!rebound()) throw new Error('Claude Code did not confirm the new session after /clear');
+      }
     } catch (error) {
       if (!pending.receiptSettled) pending.rejectReceipt(error instanceof Error ? error : new Error(String(error)));
       if (pending.fenced && !pending.command) this.confirmLater(pending);
