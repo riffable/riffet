@@ -906,6 +906,12 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     [activeMember, sessions],
   );
 
+  // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
+  const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
+  useEffect(() => {
+    if (!useWorkspaceCanvas || (outputDiff && outputDiff.sessionId !== selectedSessionId)) setOutputDiff(undefined);
+  }, [useWorkspaceCanvas, selectedSessionId, outputDiff]);
+
   if (!loaded) {
     return (
       <main className="flex h-dvh flex-col items-center justify-center gap-4 bg-bg px-6 text-center">
@@ -1599,10 +1605,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     );
   };
 
-  const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
-  useEffect(() => {
-    if (!useWorkspaceCanvas || (outputDiff && outputDiff.sessionId !== selectedSessionId)) setOutputDiff(undefined);
-  }, [useWorkspaceCanvas, selectedSessionId, outputDiff]);
   const showMemberShell = Boolean(activeMember && !missingHome && !anyPageOpen && project);
   const desktopMemberSessionsOpen = showMemberShell && desktop && (memberSessionsPref ?? (activeMember!.sessionMode === 'fresh' || activeMemberSessions.length > 1));
 
