@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { stripPastedContent } from '../../../apps/server/src/backends/claude/rows.js';
 import {
   replyDisconnect,
   replyError,
@@ -213,30 +214,30 @@ function buildBashToolCall(
   profile: ToolArgProfile,
   id: string,
   cmd: string,
-  extra?: { description?: string; runInBackground?: boolean },
+  extra: { description: string; runInBackground?: boolean },
 ): MockToolCallSpec {
   const name = resolveToolName(req, tools.bash);
   if (profile === 'antigravity') {
-    return { id, name, arguments: { CommandLine: cmd, toolSummary: extra?.description, WaitMsBeforeAsync: 1000 } };
+    return { id, name, arguments: { CommandLine: cmd, toolSummary: extra.description, WaitMsBeforeAsync: 1000 } };
   }
   if (profile === 'droid') {
-    return { id, name, arguments: { command: cmd, summary: extra?.description, riskLevel: 'low' } };
+    return { id, name, arguments: { command: cmd, summary: extra.description, riskLevel: 'low' } };
   }
   if (profile === 'codex') {
     return {
       id,
       name,
-      arguments: { cmd, ...(extra?.runInBackground ? { yield_time_ms: 250, tty: true } : {}) },
+      arguments: { cmd, ...(extra.runInBackground ? { yield_time_ms: 250, tty: true } : {}) },
     };
   }
-  if (profile === 'claude') {
+  if (profile === 'claude' || profile === 'dsh') {
     return {
       id,
       name,
       arguments: {
         command: cmd,
-        ...(extra?.description ? { description: extra.description } : {}),
-        ...(extra?.runInBackground ? { run_in_background: true } : {}),
+        description: extra.description,
+        ...(extra.runInBackground ? { run_in_background: true } : {}),
       },
     };
   }
@@ -255,6 +256,8 @@ function subagentCall(req: NormalizedRequest, tools: TckToolMap, profile: ToolAr
       return { id, name, arguments: { task_name: task, message: prompt, fork_turns: 'none' } };
     case 'antigravity':
       return { id, name, arguments: { TypeName: 'research', Role: 'Compatibility researcher', Prompt: prompt } };
+    case 'droid':
+      return { id, name, arguments: { subagent_type: 'worker', description: task, prompt } };
     case 'dsh':
       return { id, name, arguments: { description: task, prompt } };
     default:
@@ -327,6 +330,8 @@ export function registerTckScripts(
         const body = /<USER_REQUEST>\r?\n?([\s\S]*?)<\/USER_REQUEST>/.exec(input);
         if (!body) return replyText('TCK_MULTILINE_MISSING_USER_REQUEST');
         input = body[1];
+      } else if (argProfile === 'claude') {
+        input = stripPastedContent(input);
       } else if (argProfile === 'dsh') {
         input = input.replace(/\n<system-reminder>[^]*?<\/system-reminder>\s*$/, '');
       }
@@ -484,7 +489,7 @@ export function registerTckScripts(
               ...(argProfile === 'antigravity' ? {} : { header: 'Environment' }),
               ...(argProfile === 'codex' || argProfile === 'dsh' ? { id: 'environment' } : {}),
               question: 'Which target environment should TCK deploy to?',
-              ...(argProfile === 'claude' ? { multiSelect: false } : {}),
+              ...(argProfile === 'claude' || argProfile === 'droid' ? { multiSelect: false } : {}),
               options: argProfile === 'antigravity' ? ['staging', 'canary'] : [
                 { label: 'staging', description: 'Staging environment' },
                 { label: 'canary', description: 'Canary rollout' },
@@ -601,6 +606,14 @@ export function registerTckScripts(
     // 14b. Subagent sync & background unblocked parent routes
     routeByTag('[TCK:subagent-sync]', (req) => {
       if (hasToolResultForCurrentTurn(req)) {
+        if (argProfile === 'droid') {
+          const results = currentTurnToolResults(req);
+          const launch = results.find(result => result.toolName === tools.subagent && !result.isError);
+          const taskId = launch?.content.match(/^task_id: (\S+)$/m)?.[1];
+          if (taskId && !results.some(result => result.toolName === 'TaskOutput')) {
+            return replyToolCall({ id: `tck_task_output_${req.id}`, name: 'TaskOutput', arguments: { task_id: taskId, block: true } });
+          }
+        }
         return replyText(`TCK_SUBAGENT_SYNC_DONE: ${summarizeToolResults(req)}`);
       }
       return replyToolCall(subagentCall(req, tools, argProfile, `tck_sub_sync_${req.id}`, 'sync_worker',

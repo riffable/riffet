@@ -444,6 +444,12 @@ export class MockLlmHub {
         return;
       }
 
+      // Droid's local Task daemon needs the mock account's user and organization IDs.
+      if (method === 'GET' && pathname === '/api/cli/whoami') {
+        writeJson(res, 200, { userId: 'tck-user', orgId: 'tck-org' });
+        return;
+      }
+
       if (method === 'GET' && (pathname === '/v1/models' || pathname === '/models')) {
         if (isAnthropicModelsRequest(req)) {
           writeAnthropicModels(res, this._models);

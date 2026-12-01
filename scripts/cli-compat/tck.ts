@@ -41,7 +41,7 @@ import {
 import type { BackendCompatSpec } from './backends/adapters.js';
 import { collectObservedRawVocabulary, type VocabularySnapshot } from './drift.js';
 import type { BackendTier, CompatRunMode, ScenarioId, ScenarioStatus, ScenarioVerdict } from './manifest.js';
-import { currentTurnToolResults, MockLlmHub, registerTckScripts } from './mock-llm/index.js';
+import { currentTurnToolResults, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
 import {
   applyIsolatedProcessEnv,
   assertIsolatedPath,
@@ -1493,7 +1493,8 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         },
         {
           name: 'parent turn received subagent summary',
-          ok: Boolean(summary) && (ctx.live || successfulCall),
+          ok: Boolean(summary) && (ctx.live || (successfulCall
+            && (ctx.spec.id !== 'droid' || summary.includes('TCK_SUBAGENT_WORKER_RESULT:')))),
           detail: summary.slice(0, 240),
         },
         ...subChecks,
@@ -1952,18 +1953,23 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     title: 'CLI exit exposes the interrupted turn and preserves at-most-once delivery',
     requires: { mockLlm: true, mockLlmOnly: true },
     async run(ctx) {
-      ctx.mockHub.gates.reset('interrupt-mid-stream');
       const { session } = await ctx.createSession({ title: 'TCK cli-sigkill-recovery' });
       const marker = randomUUID();
-      const original = `[TCK:interrupt-mid-stream] ${marker}`;
+      const original = `[TCK:cli-sigkill-recovery] ${marker}`;
       const followup = `[TCK:basic-turn] after-sigkill ${marker}`;
       const followupReachedModel = () => ctx.mockHub.requests(req => req.lastUserText.split(/\r?\n/).includes(followup)).length > 0;
       // Droid starts a separate JSON-RPC process for each session in the same project.
       const previousPids = ctx.spec.id === 'droid' ? await directCliPids(ctx) : [];
+      const originalRequests: number[] = [];
+      const removeRoute = ctx.mockHub.addRoute(routeByTag(original, req => {
+        originalRequests.push(req.id);
+        return replyText('TCK_SIGKILL_STREAM', { chunkSize: 4, gates: { afterChunk: { index: 1, gate: marker } } });
+      }));
+      ctx.sandbox.registerCleanup(removeRoute);
       const run1 = await ctx.sendMessage(session.id, original);
       const checks: Check[] = [];
       try {
-        await ctx.mockHub.gates.waitUntilReached('interrupt-mid-stream', ctx.timeoutMs);
+        await ctx.mockHub.gates.waitUntilReached(marker, ctx.timeoutMs);
         if (ctx.spec.id === 'codex') {
           await until(() => ctx.server.services.store.getRun(run1.id).native?.delivery === 'observed', {
             timeoutMs: ctx.timeoutMs, describe: () => 'Codex to bind the running turn before SIGKILL',
@@ -1981,7 +1987,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         checks.push({ name: 'confirmed CLI exit before releasing the stream', ok: true,
           detail: target < 0 ? { processGroup: -target } : { pid: target } });
       } finally {
-        ctx.mockHub.gates.release('interrupt-mid-stream');
+        ctx.mockHub.gates.release(marker);
       }
 
       let done1: Run;
@@ -2017,8 +2023,10 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         const next = await ctx.waitForRun(run2.id);
         checks.push({ name: 'deliverable follow-up completed once', ok: next.state === 'completed' && (await deliveredUserRows(ctx, session.id, followup)).length === 1, detail: next.state });
       }
-      const originalRows = await deliveredUserRows(ctx, session.id, original);
-      checks.push({ name: 'original input occurs once on timeline', ok: originalRows.length === 1, detail: originalRows.map(row => row.key) });
+      const { rows } = await laneRows(ctx.server, session.id);
+      const originalRows = rows.filter(row => row.kind === 'user' && row.text === original);
+      checks.push({ name: 'original input occurs at most once on timeline', ok: originalRows.length <= 1, detail: originalRows.map(row => row.key) });
+      checks.push({ name: 'model received original input once without replay', ok: originalRequests.length === 1, detail: originalRequests });
       return { ok: checks.every(c => c.ok), checks };
     },
   },

@@ -164,15 +164,17 @@ describe('compat-manifest consistency', () => {
 
   it('merges partial runs without mutating the input manifest or erasing untouched scenarios when version is unchanged', () => {
     const original = loadManifest();
+    original.backends.claude!.scenarios['multi-turn'] = { status: 'not-exercised' };
+    const before = structuredClone(original);
     const merged = mergeBackendRun(original, 'claude', {
       testedThrough: original.backends.claude!.testedThrough,
       testedAt: '2026-11-29',
       scenarios: { 'multi-turn': { status: 'pass', note: 'TCK run' } },
     });
 
-    expect(original.backends.claude!.scenarios['multi-turn']?.status).toBe('not-exercised');
+    expect(original).toEqual(before);
     expect(merged.backends.claude!.scenarios['multi-turn']).toEqual({ status: 'pass', note: 'TCK run' });
-    expect(merged.backends.claude!.scenarios['basic-turn']?.status).toBe('pass');
+    expect(merged.backends.claude!.scenarios['basic-turn']).toEqual(before.backends.claude!.scenarios['basic-turn']);
     expect(merged.backends.claude!.testedAt).toBe('2026-11-29');
   });
 
