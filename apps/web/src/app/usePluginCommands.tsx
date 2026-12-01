@@ -163,6 +163,7 @@ export function usePluginCommands({ project, sessionId, openSession }: {
       />
       <TaskConfirmDialog
         title={confirming?.command.pluginTitle ?? ''}
+        projectId={confirming?.context.projectId}
         confirmation={confirming?.confirmation}
         onCancel={() => setConfirming(undefined)}
         onConfirm={() => { if (confirming) void run(confirming.command, confirming.context, confirming.args, confirming.confirmation.fingerprint); setConfirming(undefined); }}

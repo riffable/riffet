@@ -1286,6 +1286,13 @@
 - **否决**：悬停时把项目名插进行内（标题截断点随悬停移动，正是上一条决定要防的跳动）；给浮出的项目名铺一块不透明底色遮住标题（侧栏透出画布渐变和外观底图，底色对不上）；待恢复用月亮（读作深色模式）或暂停圆环（读作被人暂停）。
 - **规则**：[模式](system/patterns.md) §列表「侧栏」；[操作](system/components/actions.md) §StatusPill；代码 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/app/terminal/NativeSession.tsx`、`apps/web/src/components/ui/controls.tsx`、`apps/macos/Riffet/Features/Sidebar/CustomSidebarRows.swift`、`apps/macos/Riffet/Features/Workbench/WorkbenchView.swift`。
 
+## 2026-12-01 · 插件全屏页「管理插件」收为最右侧图标，Code Studio 页头放通用项目任务快捷条
+
+- **决定**：所有插件全屏页（`main` 视图）页头右上角的「管理插件」文字按钮改为最右侧的图标按钮（`IconPuzzle`，`Tip`「管理插件」），并为 `ViewProps` 提供 `headerActions` 槽位承接页面级顶栏动作。Code Studio 在 `headerActions` 中放入宿主提供的通用 `UiKit.ProjectTaskBar`：直接消费当前项目的 `per-project` 任务视图与 `/api/projects/:id/task-actions`，按 IDE 顶栏方式展示主任务提供方的参数选择、顶层图标动作（含接管插件提供的顶层动作）、运行态停止按钮与更多分组菜单，以及伴生工具视图的快捷图标；点击启动任务时自动展开右侧栏并定位到该任务日志。右侧栏在尚无打开文件但存在工具视图时也允许展开。补充修订 2026-11-24「Code Studio 的工具窗口放在右侧一栏」。
+- **原因**：全屏页顶栏常驻「管理插件」文字按钮过于显眼且挤占主工具栏空间；Code Studio 定位为 IDE 视图，右侧栏默认收起时用户看不到构建入口，每次构建都要先展开面板再点按钮。快捷条直接由宿主从任务提供方数据绘制，与右侧 `TasksView` 共享选择状态和确认弹窗，仍不硬编码 Android 或具体构建插件，接管插件增改的动作天然同步呈现。
+- **否决**：在 Code Studio 里硬编码 Android/特定构建按钮（重复逻辑且漏掉接管插件的动作）；引入插件自绘顶栏 DOM 扩展点（仅服务端声明任务的插件无需写前端）。
+- **规则**：[插件界面](system/plugins.md) §2、§4；功能文档 [CODE-STUDIO.md](../CODE-STUDIO.md)；代码 `apps/web/src/app/Workbench.tsx`、`apps/web/src/plugins/ProjectTaskBar.tsx`、`apps/web/src/plugins/taskControls.tsx`、`plugins/riffet/code-studio/web/CodeStudio.tsx`。
+
 ## 2026-12-01 · Web 的悬浮提示一律用 `Tip`
 
 - **决定**：Web 不再用原生 `title=` 做悬浮提示，一律用 `Tip`；`pnpm check:a11y` 的 `native-title` 规则拦截 DOM 元素和 `Button` 上的 `title`（`<iframe>` 除外，那是它的名称）。禁用的按钮不接收指针事件，提示套在外层 `span` 上。Mac 仍用 `.help`（系统提示是平台写法）。

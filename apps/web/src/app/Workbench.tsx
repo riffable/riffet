@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { EmptyState, UnderlineTabs } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { IconArchive, IconSquareKanban, IconBookmark, IconBot, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconRows2, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery, useMobileViewport } from '@/lib/use-media-query';
@@ -461,9 +462,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const viewCatalog = useViewCatalog();
   const mainViews = useMemo(() => mainViewsIn(viewCatalog), [viewCatalog]);
   const activeMainView = mainViewId ? mainViews.find((view) => view.id === mainViewId) : undefined;
-  // A main view's own part of the page header, after the title (`ViewProps.header`).
+  // A main view's own parts of the page header: scope after the title (`ViewProps.header`) and right-side actions (`ViewProps.headerActions`).
   const [mainViewHeader, setMainViewHeader] = useState<HTMLDivElement | null>(null);
   const MainViewHeader = useMemo(() => ({ children }: { children: ReactNode }) => (mainViewHeader ? createPortal(children, mainViewHeader) : null), [mainViewHeader]);
+  const [mainViewHeaderActions, setMainViewHeaderActions] = useState<HTMLDivElement | null>(null);
+  const MainViewHeaderActions = useMemo(() => ({ children }: { children: ReactNode }) => (mainViewHeaderActions ? createPortal(children, mainViewHeaderActions) : null), [mainViewHeaderActions]);
   const openAttemptGroup = (group: AttemptGroup) => {
     void nav.navigate(() => nav.openAttemptsGroup(group.id), { history: 'push' });
   };
@@ -1089,10 +1092,26 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         onClose={() => nav.back(() => nav.set({ mainViewId: '' }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
-        actions={activeMainView?.pluginId ? <Button size="sm" variant="quiet" onClick={() => { void nav.navigate(() => nav.openPlugins(activeMainView.pluginId!), { history: 'push' }); }}><Trans>管理插件</Trans></Button> : undefined}
+        actions={
+          <>
+            <div ref={setMainViewHeaderActions} className="contents" />
+            {activeMainView?.pluginId && (
+              <Tip label={t`管理插件`}>
+                <Button
+                  size="icon-sm"
+                  variant="quiet"
+                  aria-label={t`管理插件`}
+                  onClick={() => { void nav.navigate(() => nav.openPlugins(activeMainView.pluginId!), { history: 'push' }); }}
+                >
+                  <IconPuzzle />
+                </Button>
+              </Tip>
+            )}
+          </>
+        }
       >
         <div className="flex h-full min-h-0 flex-col">
-          {activeMainView ? <PluginView entry={activeMainView} header={MainViewHeader} /> : <EmptyState title={t`这个插件视图当前不可用`} />}
+          {activeMainView ? <PluginView entry={activeMainView} header={MainViewHeader} headerActions={MainViewHeaderActions} /> : <EmptyState title={t`这个插件视图当前不可用`} />}
         </div>
       </PageScaffold>
     );

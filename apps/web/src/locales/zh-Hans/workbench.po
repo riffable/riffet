@@ -78,6 +78,10 @@ msgstr "{discussions, plural, other {同时删除 # 个侧边聊天。}}"
 msgid "{inboxCount} 条收件箱待处理"
 msgstr "{inboxCount} 条收件箱待处理"
 
+#: src/plugins/ProjectTaskBar.tsx
+msgid "{label}（运行中）"
+msgstr "{label}（运行中）"
+
 #: src/app/SessionDeletion.tsx
 msgid "{schedules, plural, other {# 个定时计划继续运行。}}"
 msgstr "{schedules, plural, other {# 个定时计划继续运行。}}"
@@ -429,6 +433,10 @@ msgstr "信任此插件"
 #: src/app/Sidebar.tsx
 msgid "修改状态"
 msgstr "修改状态"
+
+#: src/plugins/ProjectTaskBar.tsx
+msgid "停止"
+msgstr "停止"
 
 #: src/app/Workbench.tsx
 msgid "停止当前运行"
@@ -802,6 +810,7 @@ msgstr "发送失败"
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 #: src/plugins/TaskConfirmDialog.tsx
+#: src/plugins/taskControls.tsx
 #: src/plugins/TasksView.tsx
 msgid "取消"
 msgstr "取消"
@@ -2239,6 +2248,7 @@ msgstr "更多"
 #: src/app/Header.tsx
 #: src/app/plugins/PluginSources.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/plugins/ProjectTaskBar.tsx
 msgid "更多操作"
 msgstr "更多操作"
 
@@ -2447,6 +2457,7 @@ msgid "正在停止"
 msgstr "正在停止"
 
 #: src/app/plugins/PluginTasksBlock.tsx
+#: src/plugins/ProjectTaskBar.tsx
 #: src/plugins/TasksView.tsx
 msgid "正在取消"
 msgstr "正在取消"
@@ -3160,6 +3171,7 @@ msgstr "输入消息…"
 #: src/app/PluginCommandForm.tsx
 #: src/plugins/DeclarativeView.tsx
 #: src/plugins/TaskConfirmDialog.tsx
+#: src/plugins/taskControls.tsx
 #: src/plugins/TasksView.tsx
 msgid "运行"
 msgstr "运行"

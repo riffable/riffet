@@ -65,7 +65,7 @@ type PaneId = 'main' | 'split';
  * indentation, shared drafts, optimistic-hash save with inline conflict merge, and tree CRUD with undo),
  * while touch devices default to read-only with a lock toggle.
  */
-export default function CodeStudio({ context, header: Header }: ViewProps) {
+export default function CodeStudio({ context, header: Header, headerActions: HeaderActions }: ViewProps) {
   const host = usePluginHost();
   const { ui } = host;
   const m = useMessages(catalogs);
@@ -398,13 +398,21 @@ export default function CodeStudio({ context, header: Header }: ViewProps) {
   // ── The right pane: the structure, or another plugin's view of the project (Android build, Logcat) as a tool window ──
   const toolViews = useProjectViews(project?.id);
   const side = saved.side && toolViews.some((view) => view.id === saved.side) ? saved.side : 'structure';
+  // Without an opened file, fall back to the first tool window so clicking the right-pane toggle always reveals project tools.
+  const activeSide = !active && side === 'structure' && toolViews.length > 0 ? toolViews[0]!.id : side;
+  const canShowSide = Boolean(active || toolViews.length > 0);
   /**
    * Tool windows opened so far: they stay mounted (hidden) so their state survives switching back. Not reset with the
    * project: each view's instance is keyed by its project, and the ones another project does not offer are not drawn.
    */
   const [mountedTools, setMountedTools] = useState<string[]>([]);
-  useEffect(() => { if (side !== 'structure') setMountedTools((previous) => (previous.includes(side) ? previous : [...previous, side])); }, [side]);
-  const showSide = (id: string) => update({ side: id, outline: true });
+  useEffect(() => { if (activeSide !== 'structure') setMountedTools((previous) => (previous.includes(activeSide) ? previous : [...previous, activeSide])); }, [activeSide]);
+  const showSide = useCallback((id: string) => { setMaximized(false); update({ side: id, outline: true }); }, [update]);
+  const toggleRightPane = useCallback(() => {
+    if (showOutline) { update({ outline: false }); return; }
+    if (!active && side === 'structure' && toolViews.length > 0) update({ side: toolViews[0]!.id, outline: true });
+    else update({ outline: true });
+  }, [showOutline, active, side, toolViews, update]);
   // A file a tool window opens (a build error's file and line) opens here, in a tab that stays. Stable, as the view keys its host on it.
   const toolFile = useRef<(path: string, line?: number) => void>(undefined);
   toolFile.current = (path, line) => {
@@ -811,6 +819,11 @@ export default function CodeStudio({ context, header: Header }: ViewProps) {
       onKeyDown={(event) => { if (event.key !== 'Escape' || event.defaultPrevented) return; event.preventDefault(); if (maximized) setMaximized(false); }}
     >
       {scopeBar}
+      {HeaderActions && ui.ProjectTaskBar && (
+        <HeaderActions>
+          <ui.ProjectTaskBar projectId={project.id} visible={shown} activeViewId={showOutline && !maximized ? activeSide : undefined} onOpenView={showSide} />
+        </HeaderActions>
+      )}
       <SearchDialog
         api={api} projectId={project.id} messages={m} open={searchOpen && shown} onOpenChange={setSearchOpen} tab={searchTab} onTabChange={setSearchTab} focusToken={searchFocus}
         query={searchQuery} onQueryChange={setSearchQuery} options={findOptions} onOptionsChange={(find) => update({ find })} module={moduleDir}
@@ -891,7 +904,7 @@ export default function CodeStudio({ context, header: Header }: ViewProps) {
             />
             <div className="flex shrink-0 items-center gap-0.5 px-1.5">
               <ui.Tip label={m.search} kbd={KEYS.everywhere}><ui.Button size="icon-sm" variant="quiet" aria-label={m.search} onClick={() => openSearch('all')}><Search /></ui.Button></ui.Tip>
-              <ui.Tip label={m.outline}><ui.Button size="icon-sm" variant="quiet" className="max-md:hidden" aria-label={m.outline} aria-pressed={showOutline} onClick={() => update({ outline: !showOutline })}><PanelRight /></ui.Button></ui.Tip>
+              <ui.Tip label={toolViews.length ? m.sidePane : m.outline}><ui.Button size="icon-sm" variant="quiet" className="max-md:hidden" aria-label={toolViews.length ? m.sidePane : m.outline} aria-pressed={showOutline && canShowSide} disabled={!canShowSide} onClick={toggleRightPane}><PanelRight /></ui.Button></ui.Tip>
             </div>
           </div>
 
@@ -1089,16 +1102,18 @@ export default function CodeStudio({ context, header: Header }: ViewProps) {
           )}
         </main>
 
-        {showOutline && !maximized && (active || side !== 'structure') && (() => {
-          const width = side === 'structure' ? layout.outline : Math.max(layout.outline, TOOL_MIN);
+        {showOutline && !maximized && canShowSide && (() => {
+          // Keep one steady width across Structure and tool tabs whenever the project has tool windows, so switching tabs never jumps.
+          const minWidth = toolViews.length ? TOOL_MIN : PANES.outline.min;
+          const width = Math.max(layout.outline, minWidth);
           const tabs = [{ id: 'structure', title: m.outline }, ...toolViews];
           const ToolView = ui.ProjectView;
           return (
-            <aside aria-label={side === 'structure' ? m.outline : toolViews.find((view) => view.id === side)?.title ?? m.sidePane} style={{ width }} className="relative flex min-h-0 shrink-0 flex-col edge-l bg-sidebar max-md:hidden">
+            <aside aria-label={activeSide === 'structure' ? m.outline : toolViews.find((view) => view.id === activeSide)?.title ?? m.sidePane} style={{ width }} className="relative flex min-h-0 shrink-0 flex-col edge-l bg-sidebar max-md:hidden">
               {ui.ResizeHandle && (
                 <ui.ResizeHandle
-                  axis="x" grow={-1} value={width} min={side === 'structure' ? PANES.outline.min : TOOL_MIN} max={PANES.outline.max} label={m.resizeOutline} className="absolute inset-y-0 -left-1 w-2"
-                  onPreview={(value) => resize({ outline: value })} onChange={(value) => keepLayout({ outline: value })} onReset={() => keepLayout({ outline: LAYOUT.outline })}
+                  axis="x" grow={-1} value={width} min={minWidth} max={PANES.outline.max} label={m.resizeOutline} className="absolute inset-y-0 -left-1 w-2"
+                  onPreview={(value) => resize({ outline: value })} onChange={(value) => keepLayout({ outline: value })} onReset={() => keepLayout({ outline: toolViews.length ? TOOL_MIN : LAYOUT.outline })}
                 />
               )}
               {toolViews.length ? (
@@ -1106,11 +1121,11 @@ export default function CodeStudio({ context, header: Header }: ViewProps) {
                 <div role="tablist" aria-label={m.sidePane} className="flex h-9 shrink-0 items-stretch overflow-x-auto edge-b px-1 scrollbar-none">
                   {tabs.map((tab) => (
                     <button
-                      key={tab.id} type="button" role="tab" aria-selected={tab.id === side} onClick={() => showSide(tab.id)}
+                      key={tab.id} type="button" role="tab" aria-selected={tab.id === activeSide} onClick={() => showSide(tab.id)}
                       className={cn(
                         'relative flex shrink-0 items-center px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus',
                         'after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full',
-                        tab.id === side ? 'font-medium text-fg after:bg-fg' : 'text-fg-3 hover:text-fg',
+                        tab.id === activeSide ? 'font-medium text-fg after:bg-fg' : 'text-fg-3 hover:text-fg',
                       )}
                     >
                       {tab.title}
@@ -1118,17 +1133,17 @@ export default function CodeStudio({ context, header: Header }: ViewProps) {
                   ))}
                 </div>
               ) : <div className="flex h-9 shrink-0 items-center edge-b px-3 text-xs font-medium text-fg-2">{m.outline}</div>}
-              {side === 'structure' && active && (
+              {activeSide === 'structure' && active && (
                 <Outline
                   items={outlineItems} loading={outline?.path === active && !outline.result}
                   line={readingLine} messages={m} onJump={(line, column) => go({ path: active, line, column })}
                   onMenu={(item, chain, at) => openMenu(at, declarationMenu(menuActions, active, item, chain))}
                 />
               )}
-              {side === 'structure' && !active && <p className="px-3 py-2 text-xs text-fg-3">{m.noFile}</p>}
+              {activeSide === 'structure' && !active && <p className="px-3 py-2 text-xs text-fg-3">{m.noFile}</p>}
               {ToolView && mountedTools.filter((id) => toolViews.some((view) => view.id === id)).map((id) => (
-                <div key={id} className={cn('flex min-h-0 flex-1 flex-col', id !== side && 'hidden')}>
-                  <ToolView projectId={project.id} viewId={id} visible={id === side && shown} onOpenFile={openToolFile} />
+                <div key={id} className={cn('flex min-h-0 flex-1 flex-col', id !== activeSide && 'hidden')}>
+                  <ToolView projectId={project.id} viewId={id} visible={id === activeSide && shown} onOpenFile={openToolFile} />
                 </div>
               ))}
             </aside>

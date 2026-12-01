@@ -38,7 +38,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 - 视图按容器宽度排版，不假定 380：悬浮或全屏时宽度会变，手机上侧栏与设置是全屏。
 - 视图的内边距、标题、关闭按钮由宿主绘制，视图内容从容器边缘开始。声明式页面的内边距由宿主给出。
-- `main` 视图的页头由宿主画（标题、返回、关闭）。视图读的是哪台服务器、哪个项目这类页面范围，用 `ViewProps.header` 放进页头标题之后，不在内容里另起一行工具栏；选项是菜单（[DropdownMenu](components/overlays.md)），只有一个取值的维度不显示。
+- `main` 视图的页头由宿主画（标题、返回、最右侧的「管理插件」图标按钮）。视图读的是哪台服务器、哪个项目这类页面范围，用 `ViewProps.header` 放进页头标题之后，不在内容里另起一行工具栏；选项是菜单（[DropdownMenu](components/overlays.md)），只有一个取值的维度不显示。页面级的顶栏右侧操作（如 IDE 的项目任务快捷栏）用 `ViewProps.headerActions` 放在「管理插件」图标左侧。
 - Web 隔离视图可出现在 `session-view`、`sidebar`、`file` 与单实例 `main`。顶层页面出现在侧栏「更多」中，可在侧栏设置里固定和排序；`settings` 位置只能由内置入口绘制（PLUGIN_ARCHITECTURE「自定义视图」）。
 - 视图实例按 `serviceId`、`projectId`、`sessionId`、`instanceId` 定 key；`ViewContext.visible` 为 false 时暂停轮询和动画。
 
@@ -110,6 +110,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 | `Popover` | 应用的弹出面板，放菜单装不下的详情（进度、几行数值、一个按钮）；宽度与内边距由插件给 | `components/ui/popover.tsx` |
 | `Progress` | 确定进度条，`value` 0–1 | `components/ui/progress.tsx` |
 | `ProjectView` | 别的插件给一个项目的侧栏视图（构建、Logcat），画在请求它的页面里当工具窗口；列表由 `useProjectViews(projectId)` 给出，按侧栏的条件判断、不含请求者自己的。`onOpenFile` 接住视图打开的文件（构建错误的文件与行），否则去侧栏的文件预览；宽度至少按侧栏的 320 给 | `plugins/ProjectViews.tsx`，文件去向经 `ProjectFileOpener` 交给 `TasksView`、`DeclarativeView`、`navigation.openPath` 与隔离视图 |
+| `ProjectTaskBar` | IDE 风格的项目任务快捷栏，用于 `main` 视图的 `headerActions`：按 `useProjectViews` 选出主任务提供方，渲染共享参数选择、顶层图标动作、运行态停止按钮与分组溢出菜单，以及伴生工具视图快捷图标，与 `TasksView` 共享参数选择和任务确认；启动或点击伴生图标时经 `onOpenView` 通知页面展开对应工具窗口 | `plugins/ProjectTaskBar.tsx`，共享控件在 `plugins/taskControls.tsx` |
 | `QuickPanel` | ⌘P、⌘K 那一种搜索弹窗（内容档 768，列表高 `min(480px, 56dvh)`）：查询行、范围页签与右侧工具、固定高度的列表区，可选的下方预览占列表区的一部分；选项由插件画，焦点留在查询行 | `plugins/PluginOverlays.tsx`，查询行是 `QuickInput` |
 | `icon(name)`、`toolIcon(kind)`、`copy(text)` | 图标、工具图标、复制并提示 | |
 

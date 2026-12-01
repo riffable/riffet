@@ -51,7 +51,7 @@ export function DeclarativeView({ declaration, context }: DeclarativeViewProps) 
   };
   if (!renderer || renderer.kind === 'tasks') return null;
   return <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3">
-    <TaskConfirmDialog title={pluginTitle(plugins, declaration.id.split('/')[0]!, [i18n.locale])} confirmation={confirming?.confirmation} onCancel={() => setConfirming(undefined)} onConfirm={() => { if (confirming) { const pending = confirming; setConfirming(undefined); void execute(pending.command, pending.args, pending.confirmation.fingerprint); } }} />
+    <TaskConfirmDialog title={pluginTitle(plugins, declaration.id.split('/')[0]!, [i18n.locale])} projectId={context.projectId} confirmation={confirming?.confirmation} onCancel={() => setConfirming(undefined)} onConfirm={() => { if (confirming) { const pending = confirming; setConfirming(undefined); void execute(pending.command, pending.args, pending.confirmation.fingerprint); } }} />
     {renderer.kind === 'list' && <ul className="flex flex-col divide-y divide-line">{renderer.items.map(item => <li key={item.id} className="py-2">
       {item.command ? <Button variant="quiet" className="w-full justify-start" disabled={busy} onClick={() => void execute(item.command!, item.args)}>{text(item.title)}</Button> : <p className="text-sm text-fg">{text(item.title)}</p>}
       {item.description && <p className="text-xs text-fg-3">{text(item.description)}</p>}

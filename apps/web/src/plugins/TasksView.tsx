@@ -1,26 +1,25 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { LocalizedText, Task, TaskAction, TaskActionIcon, TaskConfirmation, TaskLogRecords, TaskLogRule, TaskLogTone, TaskParamField, TaskParams, TaskState } from '@contracts';
+import type { Task, TaskAction, TaskLogRecords, TaskLogRule, TaskLogTone, TaskState } from '@contracts';
 import {
-  IconChevronDown, IconChevronRight, IconCircleAlert, IconEllipsis, IconCircleCheck, IconCircleDashed, IconCircleHelp, IconDownload, IconFileText, IconImage, IconListChecks,
-  IconOctagonX, IconPackage, IconPlay, IconRotateCw, IconSearch, IconTrash2, IconTriangleAlert, IconWrapText, type IconProps,
+  IconChevronDown, IconChevronRight, IconCircleAlert, IconEllipsis, IconCircleCheck, IconCircleDashed, IconCircleHelp, IconDownload, IconPlay, IconTriangleAlert, IconWrapText,
 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { HttpError } from '@/lib/errors';
 import { formatDuration } from '@/lib/format-duration';
-import { localizedText, pluginTitle, usePlugins } from '@/lib/plugins';
-import { clearFocusedTask, taskConfirmation, tasksApi, useFocusedTask, useTaskActions } from '@/lib/tasks';
-import { toast } from '@/lib/toast';
-import { cn, errorMessage, formatBytes, newId, timeAgo } from '@/lib/utils';
-import { useStores } from '../app/state/stores';
+import { clearFocusedTask, tasksApi, useFocusedTask, useTaskActions } from '@/lib/tasks';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
+import { cn, formatBytes, timeAgo } from '@/lib/utils';
 import type { DeclarativeViewProps } from './catalog';
 import { RecordsLog } from './LogRecords';
 import { useOpenProjectFile } from './projectFileOpener';
-import { TaskConfirmDialog } from './TaskConfirmDialog';
+import {
+  ChoiceChip, isTaskOpen, partitionTaskActions, sharedChoices, TASK_ACTION_ICONS, taskChipClass,
+  TaskMenuItems, usePickedTaskAction, useProviderTasks, useTaskChoices, useTaskRunner,
+} from './taskControls';
 
 /*
  * The host's renderer of `renderer: { kind: 'tasks', provider }` views (docs/TASKS.md): the body of a
@@ -30,20 +29,13 @@ import { TaskConfirmDialog } from './TaskConfirmDialog';
  * every read is bound to the view's signal, so a late answer can never be drawn in another project.
  */
 
-const RECENT = 20;
 /** The newest bytes of a log read when a task is selected; the rest stays on the server. */
 const TAIL_BYTES = 64 * 1024;
 const LOG_CHUNK = 64 * 1024;
 /** What the log view keeps: the end of the output, whatever is read. */
 const LOG_CHARS = 200_000;
 const POLL_MS = 1000;
-const TASK_POLL_MS = 2000;
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
-
-const isOpen = (task: Pick<Task, 'state'>): boolean => task.state === 'running' || task.state === 'cancelling';
-/** A task only moves forward: a read that was in flight while a newer answer arrived must not take it back. */
-const rank = (state: TaskState): number => (state === 'running' ? 0 : state === 'cancelling' ? 1 : 2);
-const newest = (a: Task, b: Task): number => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0);
 
 /** An abort controller that also aborts with `signal`, the view's. */
 function linked(signal: AbortSignal): AbortController {
@@ -62,54 +54,6 @@ export function TasksView({ declaration, context }: DeclarativeViewProps) {
   const provider = declaration.renderer?.kind === 'tasks' ? declaration.renderer.provider : undefined;
   if (!provider || !context.projectId) return null;
   return <Tasks provider={provider} projectId={context.projectId} signal={context.signal} visible={context.visible} />;
-}
-
-/** This provider's recent tasks in the project, kept current by the server's `task` events and a poll while one is open. */
-function useProviderTasks(projectId: string, provider: string, signal: AbortSignal, visible: boolean) {
-  const { lists } = useStores();
-  const [tasks, setTasks] = useState<Task[]>();
-
-  const merge = useCallback((incoming: readonly Task[], replace: boolean) => setTasks((current) => {
-    const byId = new Map((replace ? [] : current ?? []).map((task) => [task.id, task]));
-    for (const task of incoming) {
-      if (task.projectId !== projectId || task.providerId !== provider) continue;
-      const known = (current ?? []).find((item) => item.id === task.id);
-      byId.set(task.id, known && rank(known.state) > rank(task.state) ? known : task);
-    }
-    return [...byId.values()].sort(newest).slice(0, RECENT);
-  }), [projectId, provider]);
-
-  const refresh = useCallback(async () => {
-    try {
-      const list = await tasksApi.list(projectId, RECENT, signal);
-      if (!signal.aborted) merge(list, true);
-    } catch { /* the next event or poll reads again; what is shown stays */ }
-  }, [projectId, signal, merge]);
-
-  // The list on arrival, whenever the view is shown again, and for each task event of this project.
-  useEffect(() => {
-    if (!visible) return;
-    void refresh();
-    let timer: number | undefined;
-    const off = lists.onTask((event) => {
-      if (event && event.projectId !== projectId) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void refresh(), 150);
-    });
-    return () => { off(); window.clearTimeout(timer); };
-  }, [visible, projectId, lists, refresh]);
-
-  // An open task is also read directly, so a missed event costs seconds, not the state.
-  const openIds = (tasks ?? []).filter(isOpen).map((task) => task.id).join(',');
-  useEffect(() => {
-    if (!visible || !openIds) return;
-    const timer = window.setInterval(() => {
-      for (const id of openIds.split(',')) tasksApi.get(id, signal).then((task) => { if (!signal.aborted) merge([task], false); }, () => undefined);
-    }, TASK_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [visible, openIds, signal, merge]);
-
-  return { tasks, merge };
 }
 
 /** The tail of the selected task's log, followed by byte offset while the task is open. */
@@ -154,58 +98,18 @@ function useTaskLog(task: Task | undefined, signal: AbortSignal, visible: boolea
   return log && log.id === id ? log.text : '';
 }
 
-const ICONS: Record<TaskActionIcon, ComponentType<IconProps>> = {
-  run: IconPlay, build: IconPackage, test: IconListChecks, inspect: IconSearch, clean: IconTrash2,
-  crash: IconOctagonX, screenshot: IconImage, sync: IconRotateCw, log: IconFileText,
-};
-
-/** The choices a provider's actions share, by key: one selector for each, whichever action is started. */
-function sharedChoices(actions: readonly TaskAction[]): TaskParamField[] {
-  const byKey = new Map<string, TaskParamField>();
-  for (const action of actions) for (const field of action.params ?? []) if (field.kind === 'choice' && field.options?.length && !byKey.has(field.key)) byKey.set(field.key, field);
-  return [...byKey.values()];
-}
-
-/** The selections of one provider in one project, kept on this device; a value no longer offered falls back to the default. */
-function useChoices(projectId: string, provider: string, fields: readonly TaskParamField[]) {
-  const key = `riffet.tasks.choices.v1.${projectId}.${provider}`;
-  const [saved, setSaved] = useState<Record<string, string>>(() => {
-    try { const value: unknown = JSON.parse(localStorage.getItem(key) ?? '{}'); return value && typeof value === 'object' ? value as Record<string, string> : {}; } catch { return {}; }
-  });
-  const values: Record<string, string> = {};
-  for (const field of fields) {
-    const value = saved[field.key];
-    values[field.key] = value && field.options?.includes(value) ? value : String(field.default ?? field.options?.[0] ?? '');
-  }
-  const choose = (field: string, value: string) => setSaved((current) => {
-    const next = { ...current, [field]: value };
-    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* kept for this view only */ }
-    return next;
-  });
-  return { values, choose };
-}
-
-/** What a start of `action` sends: the shared selections it declares, nothing it does not. */
-function paramsFor(action: TaskAction, values: Readonly<Record<string, string>>): TaskParams | undefined {
-  const params: TaskParams = {};
-  for (const field of action.params ?? []) if (field.kind === 'choice' && values[field.key] && field.options?.includes(values[field.key]!)) params[field.key] = values[field.key]!;
-  return Object.keys(params).length ? params : undefined;
-}
-
-const groupKey = (group: LocalizedText | undefined): string => (group ? JSON.stringify(group) : '');
-
 function Tasks({ provider, projectId, signal, visible }: { provider: string; projectId: string; signal: AbortSignal; visible: boolean }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const offered = useTaskActions(projectId);
   const actions = useMemo(() => (offered?.actions ?? []).filter((action) => action.providerId === provider), [offered, provider]);
   const { tasks, merge } = useProviderTasks(projectId, provider, signal, visible);
   const [picked, setPicked] = useState<string>();
-  const selected = tasks?.find((task) => task.id === picked) ?? tasks?.find(isOpen) ?? tasks?.[0];
+  const selected = tasks?.find((task) => task.id === picked) ?? tasks?.find(isTaskOpen) ?? tasks?.[0];
   const log = useTaskLog(selected, signal, visible);
   const fields = useMemo(() => sharedChoices(actions), [actions]);
-  const { values, choose } = useChoices(projectId, provider, fields);
+  const { values, choose } = useTaskChoices(projectId, provider, fields);
 
-  // A command that started a task of this provider asks for it to be shown selected.
+  // A command or header toolbar action that started a task of this provider asks for it to be shown selected.
   const focusedId = useFocusedTask();
   useEffect(() => {
     if (!focusedId) return;
@@ -217,77 +121,26 @@ function Tasks({ provider, projectId, signal, visible }: { provider: string; pro
     }, () => undefined);
   }, [focusedId, projectId, provider, signal, merge]);
 
-  // A start is one click: an action is off while its start is in flight and while a task of it runs;
-  // another action that would wait on the same lock is answered by the server with the task that holds
-  // it, which is then shown. After a failure with no answer (the request may have been accepted) the
-  // same request id is used again, so retrying cannot start a second task.
-  const [starting, setStarting] = useState<string>();
-  const attempt = useRef<{ key: string; requestId: string } | undefined>(undefined);
-  /** A first run of an installed package's command waits here for the user to approve what it runs. */
-  const [confirming, setConfirming] = useState<{ action: TaskAction; params?: TaskParams; confirmation: TaskConfirmation }>();
-  /** An action that asks before every start. */
-  const [asking, setAsking] = useState<TaskAction>();
-  const plugins = usePlugins();
-  const start = async (action: TaskAction, params: TaskParams | undefined, confirm?: string) => {
-    if (starting) return;
-    setStarting(action.id);
-    const key = `${action.id}|${JSON.stringify(params ?? {})}`;
-    const requestId = attempt.current?.key === key ? attempt.current.requestId : newId();
-    attempt.current = { key, requestId };
-    try {
-      const task = await tasksApi.start({ requestId, projectId, providerId: action.providerId, actionId: action.id, ...(params ? { params } : {}), ...(confirm ? { confirm } : {}) });
-      attempt.current = undefined;
-      if (signal.aborted) return;
-      merge([task], false);
-      setPicked(task.id);
-    } catch (error) {
-      if (error instanceof HttpError && error.status >= 400 && error.status < 500) attempt.current = undefined;
-      if (signal.aborted) return;
-      const confirmation = taskConfirmation(error);
-      if (confirmation) { setConfirming({ action, ...(params ? { params } : {}), confirmation }); return; }
-      const holder = error instanceof HttpError && error.code === 'TASK_BUSY' ? (error.details as { taskId?: unknown } | undefined)?.taskId : undefined;
-      // Another task holds the lock: show that one.
-      if (typeof holder === 'string') setPicked(holder);
-      else toast.error(errorMessage(error));
-    } finally { setStarting(undefined); }
-  };
-  const request = (action: TaskAction) => (action.confirm ? setAsking(action) : void start(action, paramsFor(action, values)));
-
-  // Cancel asks; the task stays `cancelling` until the server reports it over.
-  const [cancelBusy, setCancelBusy] = useState(false);
-  const cancel = async (task: Task) => {
-    setCancelBusy(true);
-    try {
-      const updated = await tasksApi.cancel(task.id);
-      if (!signal.aborted) merge([updated], false);
-    } catch (error) { if (!signal.aborted) toast.error(errorMessage(error)); }
-    finally { setCancelBusy(false); }
-  };
+  const onStarted = useCallback((task: Task) => setPicked(task.id), []);
+  const { starting, cancelBusy, request, cancel, dialogs, text } = useTaskRunner({
+    projectId, values, signal, merge, onStarted, onBusyHolder: setPicked,
+  });
 
   const stateLabel: Record<TaskState, string> = {
     running: t`运行中`, cancelling: t`正在取消`, succeeded: t`成功`, failed: t`失败`, cancelled: t`已取消`, unknown: t`状态未知`,
   };
-  const text = (value: LocalizedText | undefined) => localizedText(value, [i18n.locale]);
   const title = (task: Task) => text(actions.find((action) => action.id === task.actionId)?.title) ?? text(task.title) ?? task.actionId;
-  const runningActions = new Set((tasks ?? []).filter(isOpen).map((task) => task.actionId));
+  const runningActions = new Set((tasks ?? []).filter(isTaskOpen).map((task) => task.actionId));
 
   // The toolbar: the actions without a section, main one first. Sectioned actions go in a menu by
   // section; a provider whose every action has a section (a list of configurations) is a picker
   // instead, like a run-configuration selector, with one button that runs the picked action.
-  const toolbar = actions.filter((action) => !action.group).sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary)));
-  const sections: Array<{ key: string; group: LocalizedText; actions: TaskAction[] }> = [];
-  for (const action of actions) {
-    if (!action.group) continue;
-    const key = groupKey(action.group);
-    const section = sections.find((item) => item.key === key) ?? sections[sections.push({ key, group: action.group, actions: [] }) - 1]!;
-    section.actions.push(action);
-  }
-  const picking = toolbar.length === 0 && sections.length > 0;
-  const { picked: pickedAction, pick } = usePicked(projectId, provider, actions);
+  const { toolbar, sections, picking } = useMemo(() => partitionTaskActions(actions), [actions]);
+  const { picked: pickedAction, pick } = usePickedTaskAction(projectId, provider, actions);
   const busyOf = (action: TaskAction) => starting === action.id || runningActions.has(action.id);
 
   const actionButton = (action: TaskAction) => {
-    const Icon = action.icon ? ICONS[action.icon] : IconPlay;
+    const Icon = action.icon ? TASK_ACTION_ICONS[action.icon] : IconPlay;
     return (
       <Button key={action.id} size="sm" variant="ghost" className="gap-1.5 px-2 text-fg max-md:h-10" disabled={Boolean(starting) || busyOf(action)} onClick={() => request(action)}>
         {busyOf(action) ? <Spinner /> : <Icon className={action.primary ? 'text-success' : 'text-fg-3'} />}{text(action.title) ?? action.id}
@@ -295,47 +148,21 @@ function Tasks({ provider, projectId, signal, visible }: { provider: string; pro
     );
   };
 
-  const menuItems = (onSelect: (action: TaskAction) => void, current?: TaskAction) => sections.map((section, index) => (
-    <DropdownMenuGroup key={section.key}>
-      {index > 0 && <DropdownMenuSeparator />}
-      <DropdownMenuLabel className="text-2xs">{text(section.group)}</DropdownMenuLabel>
-      {section.actions.map((action) => {
-        // In a picker the rows are names to choose from: only a glyph that sets one apart (a clean) is drawn.
-        const Icon = action.icon && !(current && action.icon === 'run') ? ICONS[action.icon] : current ? undefined : IconPlay;
-        return (
-          <DropdownMenuItem key={action.id} disabled={!current && (Boolean(starting) || busyOf(action))} onSelect={() => onSelect(action)} className={cn(current && 'pl-3', current?.id === action.id && 'bg-active')}>
-            {busyOf(action) ? <Spinner /> : Icon ? <Icon /> : null}<span className="min-w-0 flex-1 truncate">{text(action.title) ?? action.id}</span>
-          </DropdownMenuItem>
-        );
-      })}
-    </DropdownMenuGroup>
-  ));
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <TaskConfirmDialog
-        title={confirming ? pluginTitle(plugins, confirming.action.pluginId, [i18n.locale]) : ''}
-        confirmation={confirming?.confirmation}
-        onCancel={() => setConfirming(undefined)}
-        onConfirm={() => { if (!confirming) return; const { action, params, confirmation } = confirming; setConfirming(undefined); void start(action, params, confirmation.fingerprint); }}
-      />
-      <AskDialog
-        action={asking} text={text}
-        onCancel={() => setAsking(undefined)}
-        onConfirm={() => { if (!asking) return; const action = asking; setAsking(undefined); void start(action, paramsFor(action, values)); }}
-      />
+      {dialogs}
 
       <div className="flex shrink-0 flex-wrap items-center gap-1 px-2.5 py-2">
         {fields.map((field) => <ChoiceChip key={field.key} field={field} value={values[field.key]!} label={text(field.label) ?? field.key} onChange={(value) => choose(field.key, value)} />)}
         {picking && pickedAction && (
           <>
             <DropdownMenu>
-              <DropdownMenuTrigger className={cn(chip, 'min-w-0 flex-1 font-sans')}>
+              <DropdownMenuTrigger className={cn(taskChipClass, 'min-w-0 flex-1 font-sans')}>
                 <span className="min-w-0 flex-1 truncate text-left">{text(pickedAction.title) ?? pickedAction.id}</span>
                 <IconChevronDown aria-hidden className="size-3 shrink-0 text-fg-3" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-[min(36rem,70vh)] w-[var(--radix-dropdown-menu-trigger-width)] min-w-56 overflow-y-auto">
-                {menuItems(pick, pickedAction)}
+                <TaskMenuItems sections={sections} text={text} starting={starting} busyOf={busyOf} onSelect={pick} current={pickedAction} />
               </DropdownMenuContent>
             </DropdownMenu>
             <Tip label={text(pickedAction.title) ?? pickedAction.id}>
@@ -343,6 +170,7 @@ function Tasks({ provider, projectId, signal, visible }: { provider: string; pro
                 {busyOf(pickedAction) ? <Spinner /> : <IconPlay className="text-success" />}
               </Button>
             </Tip>
+            {toolbar.map(actionButton)}
           </>
         )}
         {!picking && (
@@ -356,7 +184,7 @@ function Tasks({ provider, projectId, signal, visible }: { provider: string; pro
                   </DropdownMenuTrigger>
                 </Tip>
                 <DropdownMenuContent align="end" className="max-h-96 min-w-44 overflow-y-auto">
-                  {menuItems(request)}
+                  <TaskMenuItems sections={sections} text={text} starting={starting} busyOf={busyOf} onSelect={request} />
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -395,61 +223,6 @@ function Tasks({ provider, projectId, signal, visible }: { provider: string; pro
 
 const paramSummary = (task: Task): string => Object.values(task.params ?? {}).filter((value) => typeof value === 'string').join(' · ');
 
-const chip = 'flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs text-fg-2 outline-none hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg max-md:h-10';
-
-/** The picked action of a provider that is a picker, kept on this device; the first one until one is picked. */
-function usePicked(projectId: string, provider: string, actions: readonly TaskAction[]) {
-  const key = `riffet.tasks.picked.v1.${projectId}.${provider}`;
-  const [id, setId] = useState(() => { try { return localStorage.getItem(key) ?? undefined; } catch { return undefined; } });
-  const picked = actions.find((action) => action.id === id) ?? actions.find((action) => action.group);
-  const pick = (action: TaskAction) => { setId(action.id); try { localStorage.setItem(key, action.id); } catch { /* this view only */ } };
-  return { picked, pick };
-}
-
-/** One shared selection as a compact menu; its name is the menu's label, the value is what shows. */
-function ChoiceChip({ field, value, label, onChange }: { field: TaskParamField; value: string; label: string; onChange: (value: string) => void }) {
-  return (
-    <DropdownMenu>
-      <Tip label={label}>
-        <DropdownMenuTrigger
-          aria-label={label}
-          className={cn(chip, 'max-w-44 font-mono')}
-        >
-          <span className="min-w-0 truncate">{value}</span>
-          <IconChevronDown aria-hidden className="size-3 shrink-0 text-fg-3" />
-        </DropdownMenuTrigger>
-      </Tip>
-      <DropdownMenuContent className="max-h-72 overflow-y-auto">
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-          {field.options!.map((option) => <DropdownMenuRadioItem key={option} value={option} className="font-mono text-xs">{option}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** The question of an action that asks before every start, in the provider's words. */
-function AskDialog({ action, text, onConfirm, onCancel }: { action: TaskAction | undefined; text: (value: LocalizedText | undefined) => string | undefined; onConfirm: () => void; onCancel: () => void }) {
-  // The content stays through the closing animation after `action` is cleared.
-  const last = useRef(action);
-  if (action) last.current = action;
-  const shown = action ?? last.current;
-  return (
-    <Dialog open={Boolean(action)} onOpenChange={(open) => { if (!open) onCancel(); }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{text(shown?.title) ?? shown?.id}</DialogTitle>
-          <DialogDescription className="whitespace-pre-line">{text(shown?.confirm)}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onCancel}><Trans>取消</Trans></Button>
-          <Button variant="primary" onClick={onConfirm}><Trans>运行</Trans></Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function TaskDetail({ task, log, visible, title, stateLabel, logStyle, cancelBusy, onCancel }: {
   task: Task; log: string; visible: boolean; title: string; stateLabel: Record<TaskState, string>; logStyle: { rules: readonly TaskLogRule[]; records?: TaskLogRecords } | undefined; cancelBusy: boolean; onCancel: () => void;
 }) {
@@ -457,12 +230,8 @@ function TaskDetail({ task, log, visible, title, stateLabel, logStyle, cancelBus
   const openFile = useOpenProjectFile();
   // Elapsed time of an open task.
   const [now, setNow] = useState(() => Date.now());
-  const open = isOpen(task);
-  useEffect(() => {
-    if (!visible || !open) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [visible, open]);
+  const open = isTaskOpen(task);
+  useVisibleInterval(() => setNow(Date.now()), 1000, visible && open);
 
   const [wrap, setWrap] = useState(() => { try { return localStorage.getItem(WRAP_KEY) === '1'; } catch { return false; } });
   const toggleWrap = () => setWrap((value) => { try { localStorage.setItem(WRAP_KEY, value ? '0' : '1'); } catch { /* this view only */ } return !value; });

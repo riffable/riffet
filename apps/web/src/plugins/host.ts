@@ -33,6 +33,7 @@ import { ModelField } from './ModelField';
 import { CodeFile, FileIcon } from './CodeFile';
 import { PluginContextMenu, PluginMenu, PluginPopover, PluginQuickPanel } from './PluginOverlays';
 import { PluginProjectView, projectViewsHook } from './ProjectViews';
+import { projectTaskBarFor } from './ProjectTaskBar';
 import { openDirectory } from './DirectoryRequest';
 
 const NO_SETTINGS_PAGE: SettingsPageService = { setDirty: () => undefined, setBusy: () => undefined };
@@ -286,7 +287,7 @@ export function createPluginHost({ stores, pluginId, sessionId, locale, access, 
       lineDiff: (before, after, context) => lineDiff(before, after, context),
     },
     ui: {
-      Button: PluginButton, Spinner, Tip, Markdown, DiffView, SettingsGroup, SettingsRow, Input, Switch, StatusDot, Badge, Select: PluginSelect, Segmented: PluginSegmented, Field, Notice, EmptyState, ModelField, CodeFile, FileIcon, Menu: PluginMenu, QuickPanel: PluginQuickPanel, ContextMenu: PluginContextMenu, ResizeHandle, Popover: PluginPopover, Progress, ProjectView: PluginProjectView,
+      Button: PluginButton, Spinner, Tip, Markdown, DiffView, SettingsGroup, SettingsRow, Input, Switch, StatusDot, Badge, Select: PluginSelect, Segmented: PluginSegmented, Field, Notice, EmptyState, ModelField, CodeFile, FileIcon, Menu: PluginMenu, QuickPanel: PluginQuickPanel, ContextMenu: PluginContextMenu, ResizeHandle, Popover: PluginPopover, Progress, ProjectView: PluginProjectView, ProjectTaskBar: projectTaskBarFor(pluginId),
       icon: pluginIcon,
       toolIcon: (kind) => toolIcons[kind] ?? IconWrench,
       copy: copyWithToast,

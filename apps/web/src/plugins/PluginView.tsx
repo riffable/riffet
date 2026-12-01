@@ -27,6 +27,8 @@ export interface PluginViewProps {
   composer?: ComponentType<ComposerSlotProps> | undefined;
   /** For a main view: draws into the page header after the title. Its identity must be stable. */
   header?: ComponentType<{ children: ReactNode }> | undefined;
+  /** For a main view: draws into the page header's right actions area before the plugin management button. Its identity must be stable. */
+  headerActions?: ComponentType<{ children: ReactNode }> | undefined;
 }
 
 /**
@@ -35,15 +37,15 @@ export interface PluginViewProps {
  * session or project is a fresh instance with fresh state, and the previous one's signal aborts,
  * cancelling its requests, before it unmounts.
  */
-export function PluginView({ entry, projectId, sessionId, path, visible = true, settingsPage, fallback, composer, header }: PluginViewProps) {
+export function PluginView({ entry, projectId, sessionId, path, visible = true, settingsPage, fallback, composer, header, headerActions }: PluginViewProps) {
   const serviceId = window.location.origin;
   // A file view is one instance per file, whatever it declares.
   const instanceId = path !== undefined ? `${entry.id}:${projectId ?? ''}:${path}` : entry.instances === 'per-session' ? `${entry.id}:${sessionId ?? ''}` : entry.instances === 'per-project' ? `${entry.id}:${projectId ?? ''}` : entry.id;
   const key = [serviceId, projectId ?? '', sessionId ?? '', path ?? '', instanceId].join('|');
-  return <Instance key={key} entry={entry} serviceId={serviceId} instanceId={instanceId} projectId={projectId} sessionId={sessionId} path={path} visible={visible} settingsPage={settingsPage} fallback={fallback} composer={composer} header={header} />;
+  return <Instance key={key} entry={entry} serviceId={serviceId} instanceId={instanceId} projectId={projectId} sessionId={sessionId} path={path} visible={visible} settingsPage={settingsPage} fallback={fallback} composer={composer} header={header} headerActions={headerActions} />;
 }
 
-function Instance({ entry, serviceId, instanceId, projectId, sessionId, path, visible, settingsPage, fallback, composer, header }: Omit<PluginViewProps, 'visible'> & { serviceId: string; instanceId: string; visible: boolean }) {
+function Instance({ entry, serviceId, instanceId, projectId, sessionId, path, visible, settingsPage, fallback, composer, header, headerActions }: Omit<PluginViewProps, 'visible'> & { serviceId: string; instanceId: string; visible: boolean }) {
   const stores = useStores();
   const { i18n } = useLingui();
   // Created in an effect, not in render: React may mount, unmount and mount an instance again, and each mount needs its own live signal.
@@ -82,7 +84,7 @@ function Instance({ entry, serviceId, instanceId, projectId, sessionId, path, vi
       <Suspense fallback={fallback ?? <div className="flex min-h-0 flex-1 items-center justify-center"><Spinner /></div>}>
         {render.kind === 'isolated' ? <IsolatedView source={render.source} context={context} /> : (
           <PluginHostContext.Provider value={host}>
-            {render.kind === 'plugin' ? <render.component context={context} {...(composer ? { composer } : {})} {...(header ? { header } : {})} /> : <render.component declaration={render.declaration} context={context} />}
+            {render.kind === 'plugin' ? <render.component context={context} {...(composer ? { composer } : {})} {...(header ? { header } : {})} {...(headerActions ? { headerActions } : {})} /> : <render.component declaration={render.declaration} context={context} />}
           </PluginHostContext.Provider>
         )}
       </Suspense>

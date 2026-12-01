@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import type { ProjectRecord } from '@/lib/api';
-import { useProjectTypes } from '@/lib/tasks';
+import { useProjectTypes, useTaskActions } from '@/lib/tasks';
 import { fileViewsFor, matches, type ViewEntry } from '@/plugins/catalog';
+import { hasOfferedTaskActions } from '@/plugins/ProjectViews';
 import { useViewCatalog } from '@/plugins/registry';
 import { orderViews, useViewPrefs } from '../session/viewPrefs';
 import { useHasGit } from '../state/gitStatusStore';
@@ -14,6 +15,8 @@ export function useSidebarViews(project: ProjectRecord | undefined, sessionId: s
   const catalog = useViewCatalog();
   const hasGit = useHasGit(project);
   const projectTypes = useProjectTypes(project?.id);
+  const taskActions = useTaskActions(project?.id);
+  const offeredProviders = useMemo(() => (taskActions ? new Set(taskActions.actions.map((action) => action.providerId)) : undefined), [taskActions]);
   const hasSession = Boolean(sessionId);
   const hasProject = Boolean(project);
   const order = useViewPrefs((state) => state.sidebarOrder);
@@ -23,9 +26,9 @@ export function useSidebarViews(project: ProjectRecord | undefined, sessionId: s
     // Reads inside a member directory are allowed (`scope.ts#memberProjectRoot`), so the read-only files view stays available.
     const own = project?.system === 'assistant';
     const capabilities = hasGit && !own ? GIT_CAPABILITIES : NO_CAPABILITIES;
-    const offered = catalog.filter((view) => view.location === 'sidebar' && !hidden.includes(view.id) && matches(view.when, { hasProject, hasSession, projectSystem: project?.system, capabilities, projectTypes }));
+    const offered = catalog.filter((view) => view.location === 'sidebar' && !hidden.includes(view.id) && hasOfferedTaskActions(view, offeredProviders) && matches(view.when, { hasProject, hasSession, projectSystem: project?.system, capabilities, projectTypes }));
     return orderViews(offered, order);
-  }, [catalog, order, hidden, hasProject, hasSession, hasGit, projectTypes, project?.system]);
+  }, [catalog, order, hidden, hasProject, hasSession, hasGit, projectTypes, offeredProviders, project?.system]);
 }
 
 /**

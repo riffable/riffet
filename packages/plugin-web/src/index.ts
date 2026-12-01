@@ -63,6 +63,11 @@ export interface ViewProps {
    * such as the project it reads, as a quiet chooser. Absent elsewhere and from a host before 2026-11.
    */
   header?: ComponentType<{ children: ReactNode }>;
+  /**
+   * Added 2026-12: draws its children at the right end of the page header (before the host's plugin
+   * management icon), for a `main` view's top-level toolbar controls. Absent elsewhere and on older hosts.
+   */
+  headerActions?: ComponentType<{ children: ReactNode }>;
 }
 
 /** One contribution id (`<pluginId>/<name>`, as declared in the manifest) to the component that draws it. */
@@ -508,6 +513,20 @@ export interface ProjectViewInfo { id: string; title: string; icon: IconComponen
  */
 export interface ProjectViewProps { projectId: string; viewId: string; visible?: boolean; onOpenFile?(path: string, line?: number): void }
 /**
+ * Added 2026-12: IDE-style compact task toolbar for a project's per-project task providers and tool views
+ * (run/build/sync actions, shared choice pickers, stop control, and companion tool-window shortcuts),
+ * intended for a `main` view's `headerActions` slot.
+ */
+export interface ProjectTaskBarProps {
+  projectId: string;
+  /** False while the page is out of sight: pause polling for running tasks. */
+  visible?: boolean;
+  /** Called when a task starts or a tool-window shortcut is clicked, so the page can reveal that tool window. */
+  onOpenView?(viewId: string): void;
+  /** Currently revealed tool window id, if any, so its shortcut button can show an active state. */
+  activeViewId?: string | undefined;
+}
+/**
  * The drag strip on a resizable pane's edge (the app's own, as the sidebar and file tree use): arrows
  * step it from the keyboard, double click resets. Place it absolutely on the edge inside the pane.
  */
@@ -606,6 +625,8 @@ export interface UiKit {
   Progress?: ComponentType<ProgressProps>;
   /** Added 2026-11 (see `Select`): another plugin's per-project view (from `useProjectViews`), hosted as a tool window. Test for the member before use. */
   ProjectView?: ComponentType<ProjectViewProps>;
+  /** Added 2026-12 (see `Select`): compact IDE-style task bar for a project's task providers and tool views. Test for the member before use. */
+  ProjectTaskBar?: ComponentType<ProjectTaskBarProps>;
   icon(name: PluginIconName): IconComponent;
   /** The icon of a tool kind (`read`, `execute`...); a wrench for one it does not know. */
   toolIcon(kind: string): IconComponent;

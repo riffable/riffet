@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { ProjectViewInfo, ProjectViewProps } from '@riffet/plugin-web';
 import { useStore } from '@/lib/store';
-import { useProjectTypes } from '@/lib/tasks';
+import { useProjectTypes, useTaskActions } from '@/lib/tasks';
 import { useViewPrefs } from '../app/session/viewPrefs';
 import { useHasGit } from '../app/state/gitStatusStore';
 import { useStores } from '../app/state/stores';
@@ -15,21 +15,32 @@ import { viewIcon } from './viewIcons';
 const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 const GIT_CAPABILITIES: ReadonlySet<string> = new Set(['git']);
 
+/** A declarative `tasks` view is hidden once the server reports no actions for its provider (e.g. a workspace handler replaced it). */
+export function hasOfferedTaskActions(view: ViewEntry, offeredProviders: ReadonlySet<string> | undefined): boolean {
+  if (!offeredProviders) return true;
+  if (view.render?.kind !== 'declarative' || view.render.declaration.renderer?.kind !== 'tasks') return true;
+  const provider = view.render.declaration.renderer.provider;
+  return !provider || offeredProviders.has(provider);
+}
+
 /**
  * The side panel's plugin views of a project, for a page with no conversation: per-project views only (one that
  * belongs to a conversation has none here), judged by the same facts as the side panel (`useSidebarViews`) with
  * `hasSession` false, without the ones the reader hid there, nor the asking plugin's own.
  */
-function useProjectViews(projectId: string | undefined, self: string | undefined): ViewEntry[] {
+export function useProjectViewEntries(projectId: string | undefined, self: string | undefined): ViewEntry[] {
   const { lists } = useStores();
   const project = useStore(lists, (state) => state.projects.find((item) => item.id === projectId));
   const catalog = useViewCatalog();
   const hasGit = useHasGit(project);
   const projectTypes = useProjectTypes(project?.id);
+  const taskActions = useTaskActions(project?.id);
+  const offeredProviders = useMemo(() => (taskActions ? new Set(taskActions.actions.map((action) => action.providerId)) : undefined), [taskActions]);
   const hidden = useViewPrefs((state) => state.sidebarHidden);
   return useMemo(() => (project ? catalog.filter((view) => view.location === 'sidebar' && view.pluginId && view.pluginId !== self && view.instances === 'per-project' && !hidden.includes(view.id)
+    && hasOfferedTaskActions(view, offeredProviders)
     && matches(view.when, { hasProject: true, hasSession: false, projectSystem: project.system, capabilities: hasGit ? GIT_CAPABILITIES : NO_CAPABILITIES, projectTypes })) : []),
-  [catalog, project, self, hidden, hasGit, projectTypes]);
+  [catalog, project, self, hidden, hasGit, projectTypes, offeredProviders]);
 }
 
 const NO_VIEWS: readonly ProjectViewInfo[] = [];
@@ -41,7 +52,7 @@ export function projectViewsHook(self: string | undefined): (projectId: string |
   let hook = hooks.get(key);
   if (!hook) {
     hook = function useProjectViewInfos(projectId: string | undefined) {
-      const views = useProjectViews(projectId, self);
+      const views = useProjectViewEntries(projectId, self);
       return useMemo(() => (views.length ? views.map((view) => ({ id: view.id, title: view.title, icon: viewIcon(view) })) : NO_VIEWS), [views]);
     };
     hooks.set(key, hook);

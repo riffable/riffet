@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Plugin full-page views now show a compact plugin-management icon at the far right of the header, and Code Studio adds an IDE-style project task bar beside it (run/build/sync controls, configuration picker, stop button, and tool-window shortcuts) that stays in sync with the right pane, keeps one steady width across Structure and tool tabs, hides task views whose provider offers no actions, and labels first-run task confirmation dialogs with the project name instead of `.` (Web).
 - Tooltips on the Web use Riffet's own style and also appear on keyboard focus (Web).
 - In the sidebar's time view, a conversation's project name appears only on hover, so titles use the full row. A conversation that is not running shows a sleeping icon in its header, which turns into Resume on hover (Web, Mac).
 - Personal assistant and standalone team member conversations now open Markdown file links and inline file paths in the read-only Files panel just like regular project sessions, instead of opening a broken relative URL in a new tab (Web, Mac).
