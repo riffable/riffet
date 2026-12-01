@@ -128,6 +128,7 @@ internal class SessionLists(
     private var entryError: String? = null
     private var entryUnreachable: Boolean = false
     private var entryCachedAt: Long? = null
+    private var lastConfirmedAt: Long? = null
     private var entryCanDeleteSessions: Boolean = false
     private var entryWorkItems: List<WorkItemSummary>? = null
     private var entryTeamMembers: List<AgentMember>? = null
@@ -595,6 +596,7 @@ internal class SessionLists(
                 val bootstrap = withContext(background) { api.bootstrap() }
                 bootstrapSucceeded = true
                 refreshedAt = platformNowMillis()
+                lastConfirmedAt = refreshedAt
                 val fresh = read > listApplied
                 if (fresh) listApplied = read
                 val freshProjects = projectRead == projectReads && projectRead > projectApplied && projectWritesAtStart == projectWrites
@@ -641,6 +643,7 @@ internal class SessionLists(
                 entryLoaded = true
                 entryError = if (error is RiffetUnauthenticatedException) UNAUTHENTICATED_REASON else error.message ?: L10n.uiText("sessionList.loadFailed")
                 entryUnreachable = error is RiffetNetworkException
+                if (entryUnreachable && entryCachedAt == null) entryCachedAt = lastConfirmedAt
                 publishMerged()
             }
         }
@@ -666,6 +669,19 @@ internal class SessionLists(
         }
     }
 
+    /** Clears any stale offline/load error once a poll proves the entry server reachable again. */
+    private fun noteEntryReachable() {
+        lastConfirmedAt = platformNowMillis()
+        if (entryError != null || entryUnreachable || entryCachedAt != null) {
+            val hadError = entryError != null
+            entryError = null
+            entryUnreachable = false
+            entryCachedAt = null
+            publishMerged()
+            if (hadError && refreshJob?.isActive != true) startRefresh()
+        }
+    }
+
     /** One session list read; false when its answer was dropped for being overtaken. */
     private suspend fun readSessions(): Boolean {
         val since = if (listDelta) sessionsEtag?.let(::etagRevision) else null
@@ -677,6 +693,7 @@ internal class SessionLists(
             signedOut()
             throw unauthenticated
         }
+        noteEntryReachable()
         // 304: the server's list still is the revision this one was read at; nothing to fold in.
         val polled = answer.items ?: return true
         if (read < listApplied) return false
@@ -703,7 +720,9 @@ internal class SessionLists(
         } catch (unauthenticated: RiffetUnauthenticatedException) {
             signedOut()
             throw unauthenticated
-        } ?: return true
+        }
+        noteEntryReachable()
+        if (answer == null) return true
         val delta = answer.delta
         // An answer older than the list held (one that crossed a newer read or a bootstrap) would move the list back.
         val heldRevision = sessionsEtag?.let(::etagRevision)
@@ -785,6 +804,7 @@ internal class SessionLists(
         entrySettings = stored.settings
         entryLoaded = true
         entryCachedAt = stored.savedAt
+        lastConfirmedAt = stored.savedAt
         entryTeamMembers = stored.teamMembers
         selfServerId = stored.serverId
         if (!stored.servers.isNullOrEmpty()) {

@@ -197,13 +197,18 @@ class RiffetConnection(
             state.servers.firstOrNull { it.origin == state.activeOrigin }
         } ?: return null
         val reached = current.route ?: current.baseUrl
-        // A server that answers where it is reached had another reason to fail the read.
-        if (http.provesDevice(reached, current.token)) return null
+        val reachedMdns = isMdnsHost(reached)
+        // A server that answers on a concrete address had another reason to fail the read.
+        // A `.local` route still prefers migrating to a concrete IP when one answers.
+        if (!reachedMdns && http.provesDevice(reached, current.token)) return null
         val scheme = Url(current.baseUrl).protocol.name
-        val found = (candidates().map { it.trim().trimEnd('/') } + current.alternates + current.baseUrl)
+        val allCandidates = (candidates().map { it.trim().trimEnd('/') } + current.alternates + current.baseUrl)
             .distinct()
             .filter { it != reached && runCatching { Url(it).protocol.name == scheme }.getOrDefault(false) }
-            .firstOrNull { http.provesDevice(it, current.token) }
+        val (mdnsCandidates, concreteCandidates) = allCandidates.partition(::isMdnsHost)
+        val found = concreteCandidates.firstOrNull { http.provesDevice(it, current.token) }
+            ?: (if (reachedMdns && http.provesDevice(reached, current.token)) null
+            else mdnsCandidates.firstOrNull { http.provesDevice(it, current.token) })
             ?: return null
         val route = found.takeUnless { serverOrigin(it) == current.origin }
         pairingChanges.withLock {
@@ -363,6 +368,9 @@ class RiffetConnection(
         http.close()
     }
 }
+
+private fun isMdnsHost(url: String): Boolean =
+    runCatching { Url(url.trim()).host.trimEnd('.').endsWith(".local", ignoreCase = true) }.getOrDefault(false)
 
 /**
  * `scheme://host:port` of [url], lower-cased and with the default port spelled out, or null when it

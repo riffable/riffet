@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import riffet.contracts.AppSettings
 import riffet.contracts.NativeBackendId
 import riffet.shared.RiffetApi
+import riffet.shared.RiffetNetworkException
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -193,6 +194,58 @@ class SessionStoreSettingsTest {
         store.pollSessions()
         assertEquals(held, store.list.value)
         assertEquals(listOf<String?>("10", "11"), since)
+        client.close()
+    }
+
+    @Test
+    fun succeedingSessionPollClearsStaleOfflineErrorAndCatchesUpBootstrap() = runTest {
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        var failBootstrap = false
+        var bootstrapCalls = 0
+        val client = HttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = UnconfinedTestDispatcher(testScheduler)
+            addHandler { request ->
+                when (request.url.encodedPath) {
+                    "/api/bootstrap" -> {
+                        bootstrapCalls += 1
+                        if (failBootstrap) throw RiffetNetworkException("offline", RuntimeException("offline"))
+                        respond(
+                            """{"projects":[{"id":"p1","name":"Riffet","cwd":"/tmp/riffet","createdAt":"2026-10-21T00:00:00.000Z","updatedAt":"2026-10-21T00:00:00.000Z"}],"sessions":[],"terminals":[],"settings":{},"protocol":{"version":1,"features":["list-delta"]},"revisions":{"sessions":5,"terminals":1,"projects":1}}""",
+                            headers = json,
+                        )
+                    }
+                    "/api/sessions" -> respond("", HttpStatusCode.NotModified)
+                    else -> error("Unexpected request: ${request.url.encodedPath}")
+                }
+            }
+        }))
+        val store = SessionStore(
+            RiffetApi(client, "http://127.0.0.1:9"),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            background = EmptyCoroutineContext,
+        )
+        store.refresh()
+        settle()
+        assertEquals(1, bootstrapCalls)
+        assertNull(store.list.value.error)
+
+        // A later refresh fails while the server is transiently unreachable (e.g. background Doze).
+        failBootstrap = true
+        store.refresh()
+        settle()
+        assertEquals(2, bootstrapCalls)
+        assertNotNull(store.list.value.error)
+        assertTrue(store.list.value.unreachable)
+        assertNotNull(store.list.value.cachedAt)
+
+        // Once the server answers a delta poll (even 304), offline state clears and triggers catch-up.
+        failBootstrap = false
+        store.pollSessions()
+        settle()
+        assertNull(store.list.value.error)
+        assertEquals(false, store.list.value.unreachable)
+        assertNull(store.list.value.cachedAt)
+        assertEquals(3, bootstrapCalls)
         client.close()
     }
 }

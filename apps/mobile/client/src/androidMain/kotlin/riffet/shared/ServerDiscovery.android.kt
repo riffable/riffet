@@ -7,6 +7,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import java.net.Inet4Address
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -118,7 +119,10 @@ private fun hostForUrl(raw: String): String =
 
 @TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 private object Api34Nsd {
-    fun hostAddress(info: NsdServiceInfo): String? = info.hostAddresses.firstOrNull()?.hostAddress
+    fun hostAddress(info: NsdServiceInfo): String? =
+        info.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
+            ?: info.hostAddresses.firstOrNull { !it.isLinkLocalAddress }?.hostAddress
+            ?: info.hostAddresses.firstOrNull()?.hostAddress
 }
 
 actual fun createServerDiscovery(): ServerDiscovery = AndroidServerDiscovery(RiffetAndroid.requireContext())

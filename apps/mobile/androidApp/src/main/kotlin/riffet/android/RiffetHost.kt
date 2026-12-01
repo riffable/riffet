@@ -47,6 +47,7 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
 import riffet.shared.RiffetNetworkException
+import riffet.shared.clearLocalDnsCache
 import riffet.shared.createServerDiscovery
 import riffet.shared.createAppPreferences
 import riffet.ui.composer.ComposerDrafts
@@ -134,6 +135,11 @@ object RiffetHost {
 
     /** The default network is gone; a failed read then says nothing about the app being cut off. */
     private var networkLost = false
+    private var activeNetwork: Network? = null
+    private var networkBlocked = false
+    private var networkChangedWhileAway = false
+
+    internal val networkAvailable: Boolean get() = !networkLost && !networkBlocked
 
     /**
      * Evidence, gathered while in the background with the keep-alive service up, that the system
@@ -194,15 +200,27 @@ object RiffetHost {
         val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLost(network: Network) {
-                scope.launch { networkLost = true }
+                scope.launch {
+                    // Seamless hand-offs (Wi-Fi <-> 5G) report the new network before tearing down the old one.
+                    if (activeNetwork != null && activeNetwork != network) return@launch
+                    activeNetwork = null
+                    networkLost = true
+                    clearLocalDnsCache()
+                }
             }
 
             override fun onAvailable(network: Network) {
                 scope.launch {
-                    if (!networkLost) return@launch
+                    val previous = activeNetwork
+                    val restored = networkLost || (previous != null && previous != network)
+                    activeNetwork = network
                     networkLost = false
+                    networkBlocked = false
+                    if (!restored) return@launch
+                    clearLocalDnsCache()
                     AppLog.log("app", "network restored")
-                    if (foreground) _store.value?.wake()
+                    if (foreground) _store.value?.wake(networkChanged = true)
+                    else networkChangedWhileAway = true
                     pokes.trySend(Unit)
                     RiffetDevice.kick()
                 }
@@ -213,7 +231,16 @@ object RiffetHost {
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
                 scope.launch {
                     AppLog.log("app", "network blocked=$blocked foreground=$foreground keepAlive=$keepAlive")
-                    if (blocked && !foreground && keepAlive) blockedInBackground = true
+                    if (activeNetwork != null && activeNetwork != network) return@launch
+                    if (blocked) {
+                        networkBlocked = true
+                        if (!foreground && keepAlive) blockedInBackground = true
+                    } else if (networkBlocked) {
+                        networkBlocked = false
+                        if (foreground) _store.value?.wake()
+                        pokes.trySend(Unit)
+                        RiffetDevice.kick()
+                    }
                 }
             }
         }
@@ -486,7 +513,9 @@ object RiffetHost {
         blockedInBackground = false
         backgroundFailures = 0
         publishShortcuts()
-        _store.value?.wake()
+        val networkChanged = networkChangedWhileAway
+        networkChangedWhileAway = false
+        _store.value?.wake(networkChanged = networkChanged)
         pokes.trySend(Unit)
         // A permission changed in system settings while away reaches the server's copy here.
         RiffetDevice.platform.refresh()

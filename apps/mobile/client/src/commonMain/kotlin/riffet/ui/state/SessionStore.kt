@@ -799,15 +799,22 @@ class SessionStore(
      * The app is back in front. A stream that is still live is left alone; one that died while the
      * phone slept is redialled now instead of waiting out the transport's backoff.
      */
-    fun wake() {
-        log("wake connection=${core.value.connection}")
+    fun wake() = wake(networkChanged = false)
+
+    /**
+     * On a network switch the previous interface's socket can stay half-open until the silence
+     * watchdog fires, so a live stream is redialled immediately when [networkChanged] is true.
+     */
+    fun wake(networkChanged: Boolean) {
+        log("wake connection=${core.value.connection} networkChanged=$networkChanged")
         if (_unauthenticated.value) return
         when (core.value.connection) {
             RiffetConnectionState.Reconnecting, is RiffetConnectionState.Failed -> retry()
+            RiffetConnectionState.Live -> if (networkChanged) retry()
             else -> Unit
         }
-        // Back in front after a while: the lists, and through them the prefetch, catch up too.
-        if (platformNowMillis() - lists.refreshedAt > REFRESH_ON_WAKE_MILLIS) refresh()
+        // Back in front after a while, or currently showing a load error: catch up the lists too.
+        if (lists.list.value.error != null || platformNowMillis() - lists.refreshedAt > REFRESH_ON_WAKE_MILLIS) refresh()
     }
 
     /**
