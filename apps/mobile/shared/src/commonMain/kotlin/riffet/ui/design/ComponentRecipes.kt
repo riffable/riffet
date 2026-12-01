@@ -24,7 +24,6 @@ internal data class ControlRecipe(
     val plainSecondary: Boolean = false,
     val outlineSwitchThumb: Boolean = false,
     val segmentShadow: Boolean = false,
-    val segmentCard: Boolean = false,
     val inline: InlinePresentation = InlinePresentation.TONAL,
     val inlineControlRadius: Boolean = false,
     val filledDialogActions: Boolean = false,

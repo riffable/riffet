@@ -55,6 +55,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -217,27 +218,33 @@ internal fun SegmentedControl(
     val s = surfaces
     val trackHeight = minOf(metrics.segmentedHeight, metrics.controlHeight)
     val thumbHeight = (trackHeight - metrics.hairlineWidth * 6).coerceAtLeast(0.dp)
+    // The thumb sits the same distance in from every edge of the track; the track itself spans the full width,
+    // so it lines up with the fields above and below it.
+    val inset = (trackHeight - thumbHeight) / 2
     val segmentShape = RoundedCornerShape(metrics.selectionRadius)
     val position by animateFloatAsState(selected.toFloat(), motion.spatial(), label = "segment")
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .height(metrics.controlHeight)
-            .graphicsLayer { alpha = if (enabled) 1f else motion.disabledOpacity }
-            .padding(horizontal = metrics.hairlineWidth * 3),
+            .graphicsLayer { alpha = if (enabled) 1f else motion.disabledOpacity },
     ) {
         Box(Modifier.fillMaxWidth().height(trackHeight).align(Alignment.Center)
             .background(s.press, RoundedCornerShape(metrics.controlRadius)))
-        val cell = maxWidth / options.size.coerceAtLeast(1)
+        val cell = (maxWidth - inset * 2) / options.size.coerceAtLeast(1)
         if (selected in options.indices) Box(
             Modifier
-                .offset { IntOffset((cell * position).roundToPx(), ((metrics.controlHeight - thumbHeight) / 2).roundToPx()) }
+                .offset { IntOffset((inset + cell * position).roundToPx(), ((metrics.controlHeight - thumbHeight) / 2).roundToPx()) }
                 .width(cell)
                 .height(thumbHeight)
                 .then(if (recipe.segmentShadow) Modifier.floatingShadow(segmentShape) else Modifier)
-                .riffetMaterial(MaterialRole.CONTROL, segmentShape, if (recipe.segmentCard) s.card else s.selected),
+                // A raised neutral thumb, not the accent tint: over the gray track a tint reads as pressed (inputs.md「Segmented」).
+                .riffetMaterial(MaterialRole.CONTROL, segmentShape, if (s.dark) colors.fg.copy(alpha = 0.12f) else colors.bgElevated)
+                .border(metrics.hairlineWidth / 2, colors.lineStrong, segmentShape),
         )
-        Row(Modifier.fillMaxWidth().fillMaxHeight().selectableGroup()) {
+        val type = LocalRiffetTypography.current.segmented
+        val restType = remember(type) { type.copy(fontWeight = FontWeight.Normal) }
+        Row(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = inset).selectableGroup()) {
             options.forEachIndexed { index, label ->
                 val on = index == selected
                 val tint by animateColorAsState(if (!enabled) s.disabledContent else if (on) s.selectedContent else colors.fg2, motion.effects(), label = "segment-label")
@@ -252,7 +259,7 @@ internal fun SegmentedControl(
                         .selectable(on, enabled = enabled, role = Role.Tab, interactionSource = source, indication = LocalIndication.current) { onSelect(index) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, color = tint, style = LocalRiffetTypography.current.segmented, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(label, color = tint, style = if (on) type else restType, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
