@@ -158,7 +158,7 @@ export function MarkedIndicator({ target }: { target?: MarkTarget }) {
   const { t } = useLingui();
   const marks = useContext(SessionMarksContext);
   if (!marks || !target || !marks.messageMark(target)) return null;
-  return <span role="img" aria-label={t`已收藏`} title={t`已收藏`} className="inline-flex px-1 text-accent"><IconBookmarkFilled className="size-3.5" /></span>;
+  return <Tip label={t`已收藏`}><span role="img" aria-label={t`已收藏`} className="inline-flex px-1 text-accent"><IconBookmarkFilled className="size-3.5" /></span></Tip>;
 }
 
 /** What a mark shows in a list: the highlighted text, the saved file, or the start of the answer. */

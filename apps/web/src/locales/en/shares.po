@@ -153,10 +153,6 @@ msgid "打印预览尚未就绪，请重试"
 msgstr "Print preview is not ready. Please try again."
 
 #: src/app/shares/ShareDialog.tsx
-msgid "打开系统打印窗口，选择“保存为 PDF”"
-msgstr "Open the print dialog and choose “Save as PDF”"
-
-#: src/app/shares/ShareDialog.tsx
 #: src/app/shares/SharesSection.tsx
 msgid "操作结果待核对"
 msgstr "Result unconfirmed"

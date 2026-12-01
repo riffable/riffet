@@ -13,6 +13,7 @@ import { ModelPicker } from '../session/ModelPicker';
 import { useCatalog, useLists, useSettings, useStores } from '../state/stores';
 import { DelegationsDialog } from '../work-items/AssistantSetup';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from './SettingsLayout';
+import { Tip } from '@/components/ui/tooltip';
 
 const DAILY_RUNS = [10, 30, 100];
 /**
@@ -79,7 +80,7 @@ export function AssistantSettingsSection() {
       {packs.map((pack) => (
         <SettingsRow key={pack.id} title={pack.title} description={pack.description}>
           {pack.providedBy
-            ? <span className="text-xs text-fg-3" title={pack.providedBy}>{t`随插件启停`}</span>
+            ? <Tip label={pack.providedBy}><span className="text-xs text-fg-3">{t`随插件启停`}</span></Tip>
             : <Switch aria-label={pack.title} checked={pack.installed} disabled={packBusy === pack.id} onCheckedChange={(value) => void togglePack(pack, value)} />}
         </SettingsRow>
       ))}

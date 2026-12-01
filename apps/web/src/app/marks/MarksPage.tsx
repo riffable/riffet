@@ -200,9 +200,9 @@ function MarkTile({
             </span>
           )}
           <span aria-hidden className="text-fg-4">·</span>
-          <time dateTime={mark.createdAt} title={formatDateTime(mark.createdAt)} className="shrink-0 tabular-nums text-fg-4">
+          <Tip label={formatDateTime(mark.createdAt)}><time dateTime={mark.createdAt} className="shrink-0 tabular-nums text-fg-4">
             {timeAgo(mark.createdAt)}
-          </time>
+          </time></Tip>
         </div>
 
         {!selecting && (
@@ -315,9 +315,9 @@ function MarkListRow({
             <AgentLogo backend={mark.backendId} size={13} style={agentMarkStyle(mark.backendId)} />
           </span>
         )}
-        <time dateTime={mark.createdAt} title={formatDateTime(mark.createdAt)} className="w-14 text-right tabular-nums text-fg-4 max-sm:w-auto">
+        <Tip label={formatDateTime(mark.createdAt)}><time dateTime={mark.createdAt} className="w-14 text-right tabular-nums text-fg-4 max-sm:w-auto">
           {timeAgo(mark.createdAt)}
-        </time>
+        </time></Tip>
 
         {!selecting && (
           <RowActions className="relative gap-0.5" onClick={(event) => event.stopPropagation()}>

@@ -11,6 +11,7 @@ import { confirmDialog } from '@/lib/dialogs';
 import { localizedText, replacePlugin, replacePlugins } from '@/lib/plugins';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
+import { Tip } from '@/components/ui/tooltip';
 
 /** `upload:name.tgz` and `path:/abs/dir` read as the file name or the path. */
 const sourceLabel = (source: string) => source.replace(/^(?:upload|path):/, '');
@@ -65,7 +66,7 @@ export function PluginVersionsDialog({ plugin, onClose, onChanged }: {
                       {entry.version}
                       {entry.selected && !shown?.rejected && <StatusDot tone="success" label={t`使用中`} />}
                     </span>
-                    <span className="truncate text-xs text-fg-3" title={source}>{source}</span><code className="break-all text-2xs text-fg-4">{entry.integrity}</code>
+                    <Tip label={source}><span className="truncate text-xs text-fg-3">{source}</span></Tip><code className="break-all text-2xs text-fg-4">{entry.integrity}</code>
                     {entry.trusted && <span className="text-xs text-fg-3"><Trans>以服务器进程的权限运行</Trans></span>}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">

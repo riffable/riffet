@@ -263,7 +263,7 @@ export function ComposerMobileSettings({
       {hasMobileSettings && <>
         {isMobile && usage && !compact && !holdInFooter && <ContextMeter usage={usage} onCompact={onCompact} compacting={compacting} compactDisabled={compactDisabled} />}
         <DialogTrigger asChild>
-          <button type="button" aria-label={t`发送设置`} aria-description={modelsIssue || undefined} aria-busy={modelsLoading || undefined} title={modelsIssue || undefined} disabled={disabled} className={cn('inline-flex h-11 min-w-0 max-w-none flex-1 items-center gap-1 rounded-full px-2 text-sm font-medium text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:hidden md:flex-initial', modelsIssue && 'text-danger', compact || holdInFooter ? 'hidden' : toggleEntrance)}>
+          <button type="button" aria-label={t`发送设置`} aria-description={modelsIssue || undefined} aria-busy={modelsLoading || undefined} disabled={disabled} className={cn('inline-flex h-11 min-w-0 max-w-none flex-1 items-center gap-1 rounded-full px-2 text-sm font-medium text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:hidden md:flex-initial', modelsIssue && 'text-danger', compact || holdInFooter ? 'hidden' : toggleEntrance)}>
             {mobileSettingsPrefix}
             <span className="min-w-0 truncate">{settingsSummary}</span>
             {modelsIssue && <StatusDot tone="warning" />}

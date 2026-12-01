@@ -43,7 +43,7 @@ function ShareRow({ share, enabled, busy, onRevoke }: {
   return (
     <div className="flex min-h-14 items-center gap-3 py-3">
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm font-medium text-fg" title={share.title}>{share.title}</span>
+        <Tip label={share.title}><span className="truncate text-sm font-medium text-fg">{share.title}</span></Tip>
         <span className="truncate text-xs text-fg-3">{hostOf(share.url)}</span>
       </span>
       <span className="shrink-0 text-xs tabular-nums text-fg-3">

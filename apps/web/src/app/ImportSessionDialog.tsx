@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner, UnderlineTabs } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Tip } from '@/components/ui/tooltip';
 import { api, type ProjectRecord } from '@/lib/api';
 import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
 import { cn, errorMessage, relativeTime, tildePath } from '@/lib/utils';
@@ -228,7 +229,7 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
         onScroll={(event) => { const el = event.currentTarget; if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) loadMore(); }}
       >
         {!showDirectories && failures.map((failure) => (
-          <div key={failure.backendId} role="status" title={failure.message} className="flex items-center gap-2 px-3 py-1.5 text-xs text-fg-4"><IconTriangleAlert className="size-3.5 shrink-0" /><span className="truncate"><Trans>{label(failure.backendId)} 读取失败</Trans></span></div>
+          <Tip key={failure.backendId} label={failure.message}><div role="status" className="flex items-center gap-2 px-3 py-1.5 text-xs text-fg-4"><IconTriangleAlert className="size-3.5 shrink-0" /><span className="truncate"><Trans>{label(failure.backendId)} 读取失败</Trans></span></div></Tip>
         ))}
         {showDirectories
           ? rows.map((directory, index) => (
@@ -244,7 +245,7 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
               className={cn('flex h-9 cursor-default items-center gap-3 rounded-lg px-3', index === activeIndex && 'bg-active', !directory.exists && 'opacity-50')}
             >
               <IconFolder aria-hidden className="size-4 shrink-0 text-fg-4" />
-              <span className="min-w-0 flex-1 truncate text-sm text-fg" title={directory.cwd}>{tildePath(directory.cwd)}</span>
+              <Tip label={directory.cwd}><span className="min-w-0 flex-1 truncate text-sm text-fg">{tildePath(directory.cwd)}</span></Tip>
               {!directory.projectId && <span className="shrink-0 text-2xs text-fg-4"><Trans>新项目</Trans></span>}
               <span className="shrink-0 text-2xs tabular-nums text-fg-4">{directory.count}</span>
               <span className="shrink-0 text-2xs text-fg-4">{relativeTime(directory.updatedAt)}</span>
@@ -265,10 +266,10 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
                 onPointerMove={() => { if (index !== activeIndex) setActive(index); }}
                 className={cn('flex h-9 cursor-default items-center gap-3 rounded-lg px-3', index === activeIndex && 'bg-active', !item.cwdExists && 'opacity-50', importing === item.nativeSessionId && 'opacity-70')}
               >
-                <span className="shrink-0" title={label(item.backendId)}><AgentLogo backend={item.backendId} size={14} className="text-fg-3" style={agentMarkStyle(item.backendId)} /></span>
+                <Tip label={label(item.backendId)}><span className="shrink-0"><AgentLogo backend={item.backendId} size={14} className="text-fg-3" style={agentMarkStyle(item.backendId)} /></span></Tip>
                 {/* One line per conversation, so a screen holds a long stretch of history. */}
-                <span className="min-w-0 max-w-[60%] shrink truncate text-sm text-fg" title={item.preview ?? item.title}>{item.title}</span>
-                <span className="min-w-0 flex-1 truncate text-xs text-fg-4" title={item.cwd}>{meta}</span>
+                <Tip label={item.preview ?? item.title}><span className="min-w-0 max-w-[60%] shrink truncate text-sm text-fg">{item.title}</span></Tip>
+                <Tip label={item.cwd}><span className="min-w-0 flex-1 truncate text-xs text-fg-4">{meta}</span></Tip>
                 {item.live === 'terminal' && <span className="shrink-0 text-2xs text-warning"><Trans>在终端中</Trans></span>}
                 <span className="w-14 shrink-0 text-right text-2xs tabular-nums text-fg-4">{relativeTime(item.updatedAt)}</span>
               </div>

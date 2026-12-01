@@ -6,6 +6,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/controls';
 import { api } from '@/lib/api';
 import { cn, timeAgo } from '@/lib/utils';
+import { Tip } from '@/components/ui/tooltip';
 
 const REFUSED = new Set<SecurityEvent['kind']>(['pairing-failed', 'login-failed', 'link-mismatch', 'access-denied']);
 
@@ -54,7 +55,7 @@ export function SecurityLog() {
       {events === undefined ? <div className="flex justify-center py-3"><Spinner /></div>
         : events.length === 0 ? <p className="py-2 text-xs text-fg-3"><Trans>没有记录</Trans></p>
           : <ul className="flex flex-col gap-1 py-2">{events.map((event) => <li key={event.id} className="flex items-baseline gap-2 text-xs">
-            <span className={cn('min-w-0 flex-1 truncate', REFUSED.has(event.kind) ? 'text-danger' : 'text-fg-2')} title={describe(event)}>{describe(event)}</span>
+            <Tip label={describe(event)}><span className={cn('min-w-0 flex-1 truncate', REFUSED.has(event.kind) ? 'text-danger' : 'text-fg-2')}>{describe(event)}</span></Tip>
             <span className="max-w-48 shrink-0 truncate text-fg-3">{actor(event)}</span>
             <span className="shrink-0 text-fg-4">{timeAgo(event.at)}</span>
           </li>)}</ul>}

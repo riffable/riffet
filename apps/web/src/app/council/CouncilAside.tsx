@@ -161,7 +161,7 @@ function Overview({ discussion, afterJump }: { discussion: CouncilDiscussion; af
             return (
               <li key={seat.id} className={row}>
                 <SeatMark seat={seat} />
-                <span className="min-w-0 flex-1 truncate text-fg-2" title={`${name} · ${seat.profileName}`}>{name}</span>
+                <Tip label={`${name} · ${seat.profileName}`}><span className="min-w-0 flex-1 truncate text-fg-2">{name}</span></Tip>
                 <span className="shrink-0 text-xs text-fg-3">{labels.role(seat)}{owed > 0 && <> · {t`${owed} 问待回应`}</>}</span>
                 {status === 'streaming' && <StatusDot tone="accent" pulse label={t`发言中`} />}
                 {status === 'failed' && <StatusDot tone="danger" label={t`失败`} />}

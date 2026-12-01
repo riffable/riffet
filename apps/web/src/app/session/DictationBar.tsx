@@ -61,7 +61,7 @@ export function DictationBar({ view, onFinish, onCancel, onRetry }: { view: Dict
       {view.phase === 'failed' ? <>
         <p role="alert" className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-danger">
           <IconCircleAlert className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate" title={failure}>{failure}</span>
+          <Tip label={failure}><span className="min-w-0 truncate">{failure}</span></Tip>
         </p>
         {view.failure?.kind === 'server' && view.failure.problem.retryable && <Button size="sm" variant="secondary" onClick={onRetry}>{t`重试`}</Button>}
       </> : <>

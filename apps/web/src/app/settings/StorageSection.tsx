@@ -14,6 +14,7 @@ import { toast } from '@/lib/toast';
 import { errorMessage, formatBytes, timeAgo } from '@/lib/utils';
 import { LegendItem } from '../stats/chart-shared';
 import { SettingsGroup as Group, SettingsRow as Row } from './SettingsLayout';
+import { Tip } from '@/components/ui/tooltip';
 
 /** A string label is a term kept in English in every language (Checkpoints, Worktrees, as in the Git panel). */
 interface Meta { label: MessageDescriptor | string; note?: MessageDescriptor }
@@ -142,7 +143,7 @@ function ScanBar({ data, error, onRescan }: { data: StorageReport; error: string
         {data.scanning ? <><Spinner className="size-3.5" /><Trans>正在统计</Trans></>
           : data.scan && !data.scan.pending && <span className="tabular-nums"><Trans>统计于 {timeAgo(data.scan.at)} · 用时 {formatDuration(data.scan.durationMs)}</Trans></span>}
       </span>
-      {(error || data.scanError) && <span className="inline-flex min-w-0 items-center gap-1 text-xs text-danger" title={error || data.scanError}><IconCircleAlert className="size-3.5 shrink-0" /><span className="truncate">{error || t`统计未完成：${data.scanError}`}</span></span>}
+      {(error || data.scanError) && <Tip label={error || data.scanError}><span className="inline-flex min-w-0 items-center gap-1 text-xs text-danger"><IconCircleAlert className="size-3.5 shrink-0" /><span className="truncate">{error || t`统计未完成：${data.scanError}`}</span></span></Tip>}
       <Button size="xs" variant="ghost" className="ml-auto" disabled={data.scanning} onClick={onRescan}><IconRefreshCw /><Trans>重新统计</Trans></Button>
     </div>
   );
@@ -165,7 +166,7 @@ function Overview({ data }: { data: StorageReport }) {
             <p className="text-2xl font-semibold leading-7 tracking-tight text-fg tabular-nums">
               {!waiting(data, 'folders') ? formatBytes(total) : <Skeleton className="inline-block h-6 w-24 rounded-md align-middle" />}
             </p>
-            <p className="truncate font-mono text-2xs text-fg-4" title={data.directory}>{data.directory}</p>
+            <Tip label={data.directory}><p className="truncate font-mono text-2xs text-fg-4">{data.directory}</p></Tip>
           </div>
           <p className="text-xs tabular-nums text-fg-3"><Trans>磁盘可用 {formatBytes(data.disk.freeBytes)} / {formatBytes(data.disk.totalBytes)}</Trans></p>
         </div>
@@ -184,7 +185,7 @@ function StackedBar({ segments, total }: { segments: Array<{ key: string; label:
   return (
     <span className="flex h-2 gap-px overflow-hidden rounded-full bg-muted">
       {total > 0 && segments.map((segment) => (
-        <span key={segment.key} className="h-full transition-[width] duration-[var(--duration-medium)] ease-[var(--ease-out-soft)]" style={{ width: `${(segment.bytes / total) * 100}%`, background: segment.color }} title={`${segment.label} ${formatBytes(segment.bytes)}`} />
+        <Tip label={`${segment.label} ${formatBytes(segment.bytes)}`}><span key={segment.key} className="h-full transition-[width] duration-[var(--duration-medium)] ease-[var(--ease-out-soft)]" style={{ width: `${(segment.bytes / total) * 100}%`, background: segment.color }} /></Tip>
       ))}
     </span>
   );
@@ -384,7 +385,7 @@ function SessionTable({ data }: { data: StorageReport }) {
               <tr key={session.sessionId} className={ROW}>
                 <td className="max-w-[22rem]">
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium text-fg" title={session.title}>{session.title}</span>
+                    <Tip label={session.title}><span className="truncate font-medium text-fg">{session.title}</span></Tip>
                     {session.projectName && <span className="truncate text-2xs text-fg-4">{session.projectName}</span>}
                   </span>
                 </td>

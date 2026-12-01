@@ -12,6 +12,7 @@ import { shares, shareCapabilityMessage, shareManagedElsewhere } from '@/lib/sha
 import { errorMessage, formatDateTime } from '@/lib/utils';
 import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
 import { removeShare } from './ShareDialog';
+import { Tip } from '@/components/ui/tooltip';
 
 /** All remote shares remain manageable after their local conversation is deleted. */
 export function SharesSection() {
@@ -79,7 +80,7 @@ export function SharesSection() {
       const disabled = Boolean(busy || !own?.available || elsewhere || own.username && (own.username !== share.username || (own.profile ?? '') !== (share.profile ?? '')) || share.operation && share.operation !== 'uncertain');
       return <div key={share.id} className="flex flex-wrap items-center gap-3 edge-t px-4 py-3">
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="truncate text-sm text-fg" title={share.title}>{share.title}</p>
+          <Tip label={share.title}><p className="truncate text-sm text-fg">{share.title}</p></Tip>
           <p className="text-xs text-fg-3">{share.username}{share.expiresAt ? ` · ${t`${formatDateTime(share.expiresAt)} 到期`}` : ''}</p>
           {share.url && <a href={share.url} target="_blank" rel="noopener noreferrer" className="block truncate text-xs text-accent hover:underline">{share.url}</a>}
           {share.operation && <p className="text-xs text-fg-3">{share.operation === 'uncertain' ? t`操作结果待核对` : share.operation === 'publishing' ? t`正在发布…` : t`正在取消分享…`}</p>}

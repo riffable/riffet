@@ -7,6 +7,7 @@ import type { NativeActivity } from '@contracts';
 import { IconBot, IconCompress, IconEye, IconFileText, IconRepeat, IconSquare, IconSquareTerminal, IconTerminal } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { ShimmerText, Spinner } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
 import { formatNumber } from '@/lib/i18n/format';
@@ -138,10 +139,12 @@ export function StopButton({ activity, className }: { activity: NativeActivity; 
   if (!controls || !activity.stop || activity.stop.via === 'session') return null;
   const label = t`停止任务`;
   return (
-    <Button size="xs" variant="quiet" aria-label={label} title={label} onClick={() => controls.stop(activity)} className={cn('h-7 shrink-0 gap-1 px-1.5 font-normal no-hover:h-11', className)}>
-      <IconSquare className="size-3 fill-current" />
-      <span>{t`停止`}</span>
-    </Button>
+    <Tip label={label}>
+      <Button size="xs" variant="quiet" aria-label={label} onClick={() => controls.stop(activity)} className={cn('h-7 shrink-0 gap-1 px-1.5 font-normal no-hover:h-11', className)}>
+        <IconSquare className="size-3 fill-current" />
+        <span>{t`停止`}</span>
+      </Button>
+    </Tip>
   );
 }
 
@@ -379,9 +382,9 @@ export function BackgroundTaskItem({ activity, root }: { activity: NativeActivit
   const label = taskLabel(activity.title, activity.task?.command, root);
   const name = label?.text ?? i18n._(kind.label);
   return (
-    <li className="flex min-h-7 min-w-0 items-center gap-2.5 px-2 text-sm no-hover:min-h-11" title={activity.task?.command || name}>
+    <li className="flex min-h-7 min-w-0 items-center gap-2.5 px-2 text-sm no-hover:min-h-11">
       <span className="grid size-3.5 shrink-0 place-items-center"><Spinner className="size-3.5" /></span>
-      <span className={cn('min-w-0 flex-1 truncate text-fg-2', label?.mono && 'font-mono text-xs')}>{name}</span>
+      <Tip label={activity.task?.command || name}><span className={cn('min-w-0 flex-1 truncate text-fg-2', label?.mono && 'font-mono text-xs')}>{name}</span></Tip>
       {status === 'stopping' ? <span className="shrink-0 text-2xs text-fg-4">{t`停止中`}</span> : Number.isFinite(since) && <span className="shrink-0 text-2xs text-fg-4"><Elapsed since={since} /></span>}
       {status === 'running' && <StopButton activity={activity} className="-mr-1.5 h-6 text-xs" />}
     </li>

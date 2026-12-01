@@ -9,6 +9,7 @@ import { IconEye, IconPencilLine, IconWrapText } from '@/components/icons';
 import { boundedCache } from '@/lib/bounded-cache';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Kbd } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { projectFileUrl } from '@/lib/files';
 import { cachedHighlight, highlightCode, languageForFence, languageForPath } from '@/lib/highlight';
 import { useInView } from '@/lib/use-in-view';
@@ -132,18 +133,20 @@ function CitedFenceLabel({ cited }: { cited: { start: number; end: number; path:
   const dir = slash > 0 ? cited.path.slice(0, slash) : '';
   const file = slash > 0 ? cited.path.slice(slash + 1) : cited.path;
   return (
-    <span className="flex min-w-0 items-center overflow-hidden font-mono text-2xs text-fg-3" title={`${cited.path} · L${cited.start}–${cited.end}`}>
-      {dir ? (
-        <>
-          <span className="min-w-0 shrink-[99] truncate">{dir}</span>
-          <span className="shrink-0">/</span>
-          <span className="min-w-0 shrink truncate">{file}</span>
-        </>
-      ) : (
-        <span className="min-w-0 truncate">{file}</span>
-      )}
-      <span className="shrink-0 whitespace-nowrap">{'\u00A0·\u00A0'}L{cited.start}–{cited.end}</span>
-    </span>
+    <Tip label={`${cited.path} · L${cited.start}–${cited.end}`}>
+      <span className="flex min-w-0 items-center overflow-hidden font-mono text-2xs text-fg-3">
+        {dir ? (
+          <>
+            <span className="min-w-0 shrink-[99] truncate">{dir}</span>
+            <span className="shrink-0">/</span>
+            <span className="min-w-0 shrink truncate">{file}</span>
+          </>
+        ) : (
+          <span className="min-w-0 truncate">{file}</span>
+        )}
+        <span className="shrink-0 whitespace-nowrap">{'\u00A0·\u00A0'}L{cited.start}–{cited.end}</span>
+      </span>
+    </Tip>
   );
 }
 
@@ -243,27 +246,29 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
           : <span className="min-w-0 truncate font-mono text-2xs uppercase tracking-wide text-fg-3">{info || 'text'}</span>}
         <div className="flex shrink-0 items-center gap-0.5">
           {renderable && (
+            <Tip label={previewLabel}>
+              <button
+                type="button"
+                aria-pressed={preview}
+                aria-label={previewLabel}
+                className={cn('inline-flex h-6 items-center rounded-md px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
+                onClick={() => setPreview(!preview)}
+              >
+                {preview ? <IconPencilLine className="size-3.5" /> : <IconEye className="size-3.5" />}
+              </button>
+            </Tip>
+          )}
+          <Tip label={wrapped ? t`取消自动换行` : t`自动换行`}>
             <button
               type="button"
-              aria-pressed={preview}
-              aria-label={previewLabel}
-              title={previewLabel}
-              className={cn('inline-flex h-6 items-center rounded-md px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
-              onClick={() => setPreview(!preview)}
+              aria-pressed={wrapped}
+              aria-label={wrapped ? t`取消自动换行` : t`自动换行`}
+              className={cn('inline-flex h-6 items-center rounded-md px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
+              onClick={() => setWrapped(!wrapped)}
             >
-              {preview ? <IconPencilLine className="size-3.5" /> : <IconEye className="size-3.5" />}
+              <IconWrapText className="size-3.5" />
             </button>
-          )}
-          <button
-            type="button"
-            aria-pressed={wrapped}
-            aria-label={wrapped ? t`取消自动换行` : t`自动换行`}
-            title={wrapped ? t`取消自动换行` : t`自动换行`}
-            className={cn('inline-flex h-6 items-center rounded-md px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
-            onClick={() => setWrapped(!wrapped)}
-          >
-            <IconWrapText className="size-3.5" />
-          </button>
+          </Tip>
           <CopyButton text={code} label={t`复制代码`} className="no-hover:size-11 no-hover:justify-center no-hover:px-0" />
         </div>
       </div>
@@ -393,8 +398,10 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
     if (resource) return <a href={resource.url} target="_blank" rel="noopener noreferrer">{children}</a>;
     if (target.kind !== 'web' || /^\/api\//.test(href)) return <span>{children}</span>;
   }
-  if (target.kind === 'text' || (target.kind === 'file' && !files)) return <span title={href}>{children}</span>;
+  if (target.kind === 'text') return <Tip label={href}><span>{children}</span></Tip>;
   if (target.kind === 'web') return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  // Only file links are left here; without a file service they are plain text (and `files` narrows below).
+  if (!files) return <Tip label={href}><span>{children}</span></Tip>;
   const path = files.resolve?.(target.path) ?? target.path;
   if (!files.open) {
     return (
@@ -407,13 +414,14 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
   }
   const open = files.open;
   return (
-    <a
-      href={projectFileUrl(files.projectId, path)}
-      target="_blank"
-      rel="noopener"
-      title={t`在右侧预览 ${path}${target.line ? `:${target.line}` : ''}`}
-      onClick={previewOnPlainClick(open, path, target.line)}
-    >{children}</a>
+    <Tip label={t`在右侧预览 ${path}${target.line ? `:${target.line}` : ''}`}>
+      <a
+        href={projectFileUrl(files.projectId, path)}
+        target="_blank"
+        rel="noopener"
+        onClick={previewOnPlainClick(open, path, target.line)}
+      >{children}</a>
+    </Tip>
   );
 }
 
@@ -432,16 +440,17 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
   const open = files.open;
   const path = files.resolve?.(target.path) ?? target.path;
   return (
-    <a
-      href={projectFileUrl(files.projectId, path)}
-      target="_blank"
-      rel="noopener"
-      className="md-file-mention"
-      title={t`在右侧预览 ${path}${target.line ? `:${target.line}` : ''}`}
-      onClick={previewOnPlainClick(open, path, target.line)}
-    >
-      <code>{children}</code>
-    </a>
+    <Tip label={t`在右侧预览 ${path}${target.line ? `:${target.line}` : ''}`}>
+      <a
+        href={projectFileUrl(files.projectId, path)}
+        target="_blank"
+        rel="noopener"
+        className="md-file-mention"
+        onClick={previewOnPlainClick(open, path, target.line)}
+      >
+        <code>{children}</code>
+      </a>
+    </Tip>
   );
 }
 

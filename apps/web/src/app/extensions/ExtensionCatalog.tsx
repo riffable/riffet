@@ -11,6 +11,7 @@ import { useBackendLabel } from '@/lib/backends';
 import { extensionScopes } from '@/lib/extensions';
 import { cn } from '@/lib/utils';
 import { extensionActions, extensionContextKey, extensionStatus, isRiffetSource, riffetActivationBadge, type ExtensionEntry } from './model';
+import { Tip } from '@/components/ui/tooltip';
 
 // Keep this height in sync with .extensions-row in extensions.css.
 const rowHeight = 76;
@@ -44,17 +45,17 @@ const CatalogRow = memo(function CatalogRow({ entry, active, checked, batchMode,
     <button type="button" disabled={disabled} className="extensions-open" onClick={event => onOpen(entry.key, event.currentTarget)} aria-expanded={active} aria-label={t`查看 ${item.name}`}>
       <span className="extensions-row-content">
         <span className="extensions-row-heading">
-          <span className="truncate text-sm font-medium text-fg" title={item.name}>{item.name}</span>
+          <Tip label={item.name}><span className="truncate text-sm font-medium text-fg">{item.name}</span></Tip>
           {(activation || skillSource || skillReadOnly || skillDeletable) && <span className="extensions-skill-badges">
             {activation && <Badge tone={activation.tone} className="rounded-full font-normal">{activation.label}</Badge>}
-            {skillSource && <span title={entry.sourceLabel}><Badge className="rounded-full font-normal"><SourceIcon />{skillSource}</Badge></span>}
-            {skillReadOnly && <span title={item.readOnlyReason}><Badge tone="warning" className="rounded-full font-normal"><IconLock /><Trans>文件只读</Trans></Badge></span>}
-            {skillDeletable && <span title={item.managementNote}><Badge tone="accent" className="rounded-full font-normal"><IconTrash2 /><Trans>可删除</Trans></Badge></span>}
+            {skillSource && <Tip label={entry.sourceLabel}><span><Badge className="rounded-full font-normal"><SourceIcon />{skillSource}</Badge></span></Tip>}
+            {skillReadOnly && <Tip label={item.readOnlyReason}><span><Badge tone="warning" className="rounded-full font-normal"><IconLock /><Trans>文件只读</Trans></Badge></span></Tip>}
+            {skillDeletable && <Tip label={item.managementNote}><span><Badge tone="accent" className="rounded-full font-normal"><IconTrash2 /><Trans>可删除</Trans></Badge></span></Tip>}
           </span>}
           {item.kind !== 'skill' && (item.scope === 'project' || item.scope === 'builtin') && <span className="extensions-row-scope">{extensionScopes[item.scope]}</span>}
           {showStatus && <span className={`extensions-status ${status.tone}`}><i />{status.label}</span>}
         </span>
-        {description && <span className="extensions-description text-xs text-fg-3" title={description}>{description}</span>}
+        {description && <Tip label={description}><span className="extensions-description text-xs text-fg-3">{description}</span></Tip>}
       </span>
       <IconChevronRight className="extensions-row-chevron size-3 shrink-0" />
     </button>

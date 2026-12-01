@@ -8,6 +8,7 @@ import { formatCount, formatDuration, formatPercent } from '@/lib/stats-format';
 import { donutPath, donutSlices, linearTicks, nearestIndex, niceUpper } from '@/lib/stats-series';
 import { formatClock } from '@/lib/utils';
 import { ChartCard, ChartTooltip, EmptyNote, LegendItem, useElementSize, useRovingIndex } from '../stats/chart-shared';
+import { Tip } from '@/components/ui/tooltip';
 
 /** The server keeps 30 minutes of 10-second buckets; the axis always spans the whole window. */
 const WINDOW_MS = 30 * 60_000;
@@ -213,7 +214,7 @@ export function RouteRank({ routes }: { routes: ServiceRouteStat[] }) {
               <li key={`${row.method} ${row.route}`} className="flex min-w-0 flex-col gap-1">
                 <div className="flex min-w-0 items-baseline gap-2 text-xs">
                   <span className="w-12 shrink-0 font-mono text-2xs text-fg-4">{row.method}</span>
-                  <span className="min-w-0 truncate font-mono text-fg-2" title={`${row.method} ${row.route}`}>{row.route}</span>
+                  <Tip label={`${row.method} ${row.route}`}><span className="min-w-0 truncate font-mono text-fg-2">{row.route}</span></Tip>
                   <span className="ml-auto shrink-0 tabular-nums text-fg">{formatCount(row.count)}</span>
                 </div>
                 <div className="flex min-w-0 items-center gap-2 pl-14">

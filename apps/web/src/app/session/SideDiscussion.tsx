@@ -5,6 +5,7 @@ import { IconChevronDown, IconEllipsis, IconMaximize, IconMessagesSquare, IconMi
 import { Button } from '@/components/ui/button';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type NativeSessionCreateResult } from '@/lib/api';
 import { catalogParams, catalogSelection, parseSelection, serializeSelection } from '@/lib/models';
 import { cn, errorMessage, newId } from '@/lib/utils';
@@ -171,26 +172,28 @@ export function DiscussionPanel({ parent, discussion, active, enterBehavior, onL
       <div className="flex h-12 shrink-0 items-center gap-1.5 px-3">
         <IconMessagesSquare className="size-4 shrink-0 text-fg-3" />
         {discussion.threads.length > 0 ? <DropdownMenu onOpenChange={open => { if (open) void discussion.refresh(); }}>
-          <DropdownMenuTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-sm font-medium text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus" title={title}><span className="min-w-0 truncate">{title}</span><IconChevronDown className="size-3 shrink-0 text-fg-3" /></DropdownMenuTrigger>
+          <Tip label={title}><DropdownMenuTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-sm font-medium text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"><span className="min-w-0 truncate">{title}</span><IconChevronDown className="size-3 shrink-0 text-fg-3" /></DropdownMenuTrigger></Tip>
           <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
             {discussion.threads.map(session => <DropdownMenuItem key={session.id} onSelect={() => discussion.reopen(session)} className="min-w-0"><span className="truncate">{session.title}</span></DropdownMenuItem>)}
           </DropdownMenuContent>
         </DropdownMenu> : <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>}
         {deletable && chat && <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" aria-label={t`更多操作`} title={t`更多操作`}><IconEllipsis className="size-4" /></Button></DropdownMenuTrigger>
+          <Tip label={t`更多操作`}><DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" aria-label={t`更多操作`}><IconEllipsis className="size-4" /></Button></DropdownMenuTrigger></Tip>
           <DropdownMenuContent align="end">
             <DropdownMenuItem variant="danger" disabled={deleting} onSelect={() => void requestSessionDeletion(chat)}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>}
-        <Button size="icon-sm" variant="quiet" aria-label={expandedSize ? t`恢复大小` : t`放大聊天`} title={expandedSize ? t`恢复大小` : t`放大聊天`} onClick={onToggleSize}>{expandedSize ? <IconMinimize className="size-4" /> : <IconMaximize className="size-4" />}</Button>
-        <Button size="icon-sm" variant="quiet" aria-label={t`关闭侧边聊天`} title={t`关闭侧边聊天`} onClick={onClose}><IconX className="size-4" /></Button>
+        <Tip label={expandedSize ? t`恢复大小` : t`放大聊天`}><Button size="icon-sm" variant="quiet" aria-label={expandedSize ? t`恢复大小` : t`放大聊天`} onClick={onToggleSize}>{expandedSize ? <IconMinimize className="size-4" /> : <IconMaximize className="size-4" />}</Button></Tip>
+        <Tip label={t`关闭侧边聊天`}><Button size="icon-sm" variant="quiet" aria-label={t`关闭侧边聊天`} onClick={onClose}><IconX className="size-4" /></Button></Tip>
       </div>
       {source && <div className="shrink-0 px-3 pb-2">
         <div className="flex items-start gap-1 rounded-lg bg-subtle p-2.5">
-          <button type="button" aria-label={t`回到原文`} title={t`回到原文`} onClick={() => onLocateSource(source)} className="min-w-0 flex-1 rounded-sm text-left text-xs text-fg-2 outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-focus">
-            <span className={cn('block whitespace-pre-wrap wrap-anywhere', expanded ? 'max-h-28 overflow-y-auto' : 'line-clamp-2')}>{source.quote.exact}</span>
-          </button>
-          <Button size="icon-xs" variant="quiet" aria-label={expanded ? t`收起` : t`展开`} title={expanded ? t`收起` : t`展开`} onClick={() => setExpanded(value => !value)}><IconChevronDown className={cn('size-3.5', expanded && 'rotate-180')} /></Button>
+          <Tip label={t`回到原文`}>
+            <button type="button" aria-label={t`回到原文`} onClick={() => onLocateSource(source)} className="min-w-0 flex-1 rounded-sm text-left text-xs text-fg-2 outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-focus">
+              <span className={cn('block whitespace-pre-wrap wrap-anywhere', expanded ? 'max-h-28 overflow-y-auto' : 'line-clamp-2')}>{source.quote.exact}</span>
+            </button>
+          </Tip>
+          <Tip label={expanded ? t`收起` : t`展开`}><Button size="icon-xs" variant="quiet" aria-label={expanded ? t`收起` : t`展开`} onClick={() => setExpanded(value => !value)}><IconChevronDown className={cn('size-3.5', expanded && 'rotate-180')} /></Button></Tip>
         </div>
       </div>}
       <FeedbackNotice scope={parent.id} message={discussion.listError} tone="warning" className="mx-3 mt-3" action={() => <Button size="xs" onClick={() => void discussion.refresh()}><Trans>重试</Trans></Button>} />
@@ -363,7 +366,7 @@ function DiscussionModel({ models, value, disabled, onChange }: {
     const selected = parseSelection(catalogSelection(models.catalog, model, overrides));
     onChange(serializeSelection(selected.model, { ...selected.params, ...(selection.params.fast ? { fast: selection.params.fast } : {}) }));
   };
-  return <div className="min-w-0 max-w-full" title={models.providerName ?? t`主会话模型`}><ModelPicker models={choices} value={selection.model} params={params} onChange={model => select(model)} onParamChange={(id, next) => select(selection.model, { ...selection.params, [id]: next })} disabled={disabled || models.loading && !value} loading={models.loading && !models.catalog.length} error={models.error} onRetry={() => void models.refresh()} /></div>;
+  return <Tip label={models.providerName ?? t`主会话模型`}><div className="min-w-0 max-w-full"><ModelPicker models={choices} value={selection.model} params={params} onChange={model => select(model)} onParamChange={(id, next) => select(selection.model, { ...selection.params, [id]: next })} disabled={disabled || models.loading && !value} loading={models.loading && !models.catalog.length} error={models.error} onRetry={() => void models.refresh()} /></div></Tip>;
 }
 
 function DiscussionConversation({ session, initialRun, active, enterBehavior, onSessionChanged, onBringBack }: {

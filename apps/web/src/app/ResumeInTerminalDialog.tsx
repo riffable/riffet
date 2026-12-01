@@ -5,6 +5,7 @@ import { IconCopy } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { copyWithToast } from '@/lib/files';
 import { errorMessage } from '@/lib/utils';
@@ -69,7 +70,7 @@ function ValueRow({ label, value, copyLabel, busy, onCopy }: { label: string; va
       <span className="text-xs font-medium text-fg-3">{label}</span>
       <div className="flex min-w-0 items-start gap-2 rounded-lg border border-line bg-subtle py-1.5 pl-3 pr-1.5">
         <code className="min-w-0 flex-1 select-text break-all py-0.5 font-mono text-xs text-fg">{value}</code>
-        <Button type="button" variant="quiet" size="icon-sm" aria-label={copyLabel} title={copyLabel} onClick={onCopy} className="shrink-0" busy={busy}><IconCopy /></Button>
+        <Tip label={copyLabel}><Button type="button" variant="quiet" size="icon-sm" aria-label={copyLabel} onClick={onCopy} className="shrink-0" busy={busy}><IconCopy /></Button></Tip>
       </div>
     </div>
   );

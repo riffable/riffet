@@ -4,6 +4,7 @@ import { PLUGIN_PAGE_BUDGET, type ChannelAccountInfo, type ChannelsState, type P
 import { IconChevronRight, IconPlus } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { StatusDot } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { formatNumber } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
@@ -107,19 +108,17 @@ export function PluginChannelsBlock({ plugin, disabled, onOpenChannels, onAddBot
           {shown.map((account) => {
             const { tone, label, pulse } = summary(account);
             return (
-              <button
-                key={account.id}
+              <Tip key={account.id} label={account.status.error}><button
                 type="button"
                 disabled={disabled}
                 onClick={() => onOpenChannels(account.id)}
-                title={account.status.error}
                 className="-mx-4 flex min-h-14 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3"
               >
                 <BotAvatar account={account} size="sm" />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{botName(account)}</span>
                 <span className="flex shrink-0 items-center gap-1.5 text-sm text-fg-2"><StatusDot tone={tone} pulse={pulse} />{label}</span>
                 <IconChevronRight className="size-4 shrink-0 text-fg-4" />
-              </button>
+              </button></Tip>
             );
           })}
           {accounts.length > shown.length && (

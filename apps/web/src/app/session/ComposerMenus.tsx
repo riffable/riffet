@@ -4,6 +4,7 @@ import { IconArrowLeft, IconAtSign, IconChevronRight, IconFileText, IconFolder, 
 import type { FileEntry, Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { Spinner } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { isSessionReference, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { cn } from '@/lib/utils';
@@ -103,10 +104,12 @@ export function ComposerTriggerMenu({
               {group.items.map((command, itemIndex) => {
                 const index = offset + itemIndex;
                 return (
-                  <button key={command.name} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} title={command.description} onPointerMove={() => setHighlight(index)} onMouseDown={(event) => { event.preventDefault(); choose(index); }} className={cn('flex min-h-11 w-full items-center gap-3 md:min-h-8 rounded-lg px-2 py-1.5 text-left text-sm', index === highlight && 'bg-hover')}>
-                    <span className="max-w-[60%] shrink-0 truncate font-mono text-fg">/{command.name}</span>
-                    <span className="min-w-0 truncate text-xs text-fg-3">{command.description ?? command.hint}</span>
-                  </button>
+                  <Tip key={command.name} label={command.description}>
+                    <button id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={(event) => { event.preventDefault(); choose(index); }} className={cn('flex min-h-11 w-full items-center gap-3 md:min-h-8 rounded-lg px-2 py-1.5 text-left text-sm', index === highlight && 'bg-hover')}>
+                      <span className="max-w-[60%] shrink-0 truncate font-mono text-fg">/{command.name}</span>
+                      <span className="min-w-0 truncate text-xs text-fg-3">{command.description ?? command.hint}</span>
+                    </button>
+                  </Tip>
                 );
               })}
             </div>
@@ -160,11 +163,11 @@ export function ComposerTriggerMenu({
           <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4">{t({ message: '项目', context: 'mention-projects' })}</div>
           {projectRows.map((item, itemIndex) => {
             const index = files.length + agentRows.length + sessionFiles.length + itemIndex;
-            return <button key={item.id} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} title={item.cwd} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
+            return <Tip key={item.id} label={item.cwd}><button id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
               <IconFolder className="size-3.5 shrink-0 text-fg-3" />
               <span className="min-w-0 flex-1 truncate text-fg">{item.name}</span>
               <IconChevronRight className="size-3.5 shrink-0 text-fg-3" />
-            </button>;
+            </button></Tip>;
           })}
         </div>}
         {trigger.type === 'mention' && !files.length && !agentRows.length && !sessionFiles.length && !projectRows.length && trigger.query && <div className="px-2 py-3 text-sm text-fg-3">{searching ? t`搜索中…` : browsing ? t`没有匹配的会话` : sessionMentions ? t`没有匹配的会话或文件` : t`没有匹配的文件`}</div>}

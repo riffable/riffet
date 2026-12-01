@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AssistantPack } from '@contracts';
 import { Button } from '@/components/ui/button';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useNav } from '../state/stores';
@@ -24,9 +25,11 @@ export function AssistantEntries({ onPick, className }: { onPick: (command: stri
   return (
     <div className={cn('flex gap-1.5 overflow-x-auto [scrollbar-width:none]', className)}>
       {entries.map((pack) => (
-        <Button key={pack.id} size="xs" variant="secondary" className="shrink-0 max-md:h-9" title={pack.description} onClick={() => onPick(`${pack.entry} `)}>
-          {pack.title}
-        </Button>
+        <Tip key={pack.id} label={pack.description}>
+          <Button size="xs" variant="secondary" className="shrink-0 max-md:h-9" onClick={() => onPick(`${pack.entry} `)}>
+            {pack.title}
+          </Button>
+        </Tip>
       ))}
     </div>
   );

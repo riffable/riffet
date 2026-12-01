@@ -6,6 +6,7 @@ import { ContentPreview } from '@/components/ContentPreview';
 import { startDownload } from '@/lib/files';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Tip } from '@/components/ui/tooltip';
 import { mayPreviewFile, usePreviewTheme } from '@/lib/content-preview';
 import { api, attachmentPath } from '@/lib/api';
 import { MessageCommandsContext } from './messageCommands';
@@ -145,7 +146,7 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
     ? resources ? frozen?.url : attachmentPath(metadata.id, ownerId)
     : isImage && metadata.path ? imageSource(metadata.path) : undefined;
   if (unavailable && resources) return <span className={attachmentChip}><IconPaperclip className="size-3 shrink-0" /><span><Trans>{name} · 附件不可用</Trans></span></span>;
-  if (unavailable) return <button type="button" className={`${attachmentChip} hover:bg-hover`} title={t`重新读取附件`} aria-label={t`重新读取附件`} onClick={() => setRetry(value => value + 1)}><IconPaperclip className="size-3 shrink-0" /><span><Trans>附件不可用</Trans></span></button>;
+  if (unavailable) return <Tip label={t`重新读取附件`}><button type="button" className={`${attachmentChip} hover:bg-hover`} aria-label={t`重新读取附件`} onClick={() => setRetry(value => value + 1)}><IconPaperclip className="size-3 shrink-0" /><span><Trans>附件不可用</Trans></span></button></Tip>;
 
   if (source && isImage) {
     if (printing) return <PrintImage key={source} src={source} name={name} />;
@@ -157,21 +158,23 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
       // a retry runs the effect again, which clears the failure and mounts a fresh <img>. The label
       // is the composer's failed tile's, `{0}` and all, so it reads from a member expression.
       return (
-        <button
-          type="button"
-          aria-label={t`图片无法加载，重试：${metadata.name}`}
-          title={name}
-          onClick={() => setRetry(value => value + 1)}
-          className="grid shrink-0 place-items-center rounded-xl bg-muted text-fg-4 transition-colors hover:text-fg-3"
-          style={{ width: box.width, height: box.height }}
-        >
-          <IconImage className="size-5" />
-        </button>
+        <Tip label={name}>
+          <button
+            type="button"
+            aria-label={t`图片无法加载，重试：${metadata.name}`}
+            onClick={() => setRetry(value => value + 1)}
+            className="grid shrink-0 place-items-center rounded-xl bg-muted text-fg-4 transition-colors hover:text-fg-3"
+            style={{ width: box.width, height: box.height }}
+          >
+            <IconImage className="size-5" />
+          </button>
+        </Tip>
       );
     }
     const shown = loaded || seen !== undefined;
     return (
       <ImageViewer src={source} name={name}>
+          {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
           <button
             type="button"
             aria-label={t`预览图片：${name}`}
@@ -211,15 +214,17 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
   if (source && previewUrl && metadata.mimeType && mayPreviewFile(name, metadata.mimeType)) {
     return (
       <Dialog>
-        <DialogTrigger asChild>
-          <button type="button" title={name} aria-label={t`预览：${name}`} className={`${attachmentChip} hover:bg-hover`}>{content}</button>
-        </DialogTrigger>
+        <Tip label={name}><DialogTrigger asChild>
+          <button type="button" aria-label={t`预览：${name}`} className={`${attachmentChip} hover:bg-hover`}>{content}</button>
+        </DialogTrigger></Tip>
         <DialogContent mobileFullscreen size="workspace" className="h-[min(85dvh,900px)] overflow-hidden" aria-describedby={undefined}>
           <DialogHeader className="flex-row items-center gap-2">
             <DialogTitle className="min-w-0 flex-1 truncate text-sm" title={name}>{name}</DialogTitle>
-            <Button size="icon-xs" variant="quiet" asChild>
-              <a href={source} download={name} aria-label={t`下载`} title={t`下载`}><IconDownload /></a>
-            </Button>
+            <Tip label={t`下载`}>
+              <Button size="icon-xs" variant="quiet" asChild>
+                <a href={source} download={name} aria-label={t`下载`}><IconDownload /></a>
+              </Button>
+            </Tip>
           </DialogHeader>
           <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />
         </DialogContent>
@@ -227,8 +232,8 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
     );
   }
   return source && metadata.mimeType
-    ? <a href={source} download={name} title={name} className={`${attachmentChip} hover:bg-hover`}>{content}</a>
-    : <span title={name} className={attachmentChip}>{content}</span>;
+    ? <Tip label={name}><a href={source} download={name} className={`${attachmentChip} hover:bg-hover`}>{content}</a></Tip>
+    : <Tip label={name}><span className={attachmentChip}>{content}</span></Tip>;
 }
 
 export const MessageAttachments = memo(function MessageAttachments({ attachments }: { attachments: UserAttachment[] }) {

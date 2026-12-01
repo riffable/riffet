@@ -623,11 +623,15 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     <div className="flex shrink-0 flex-wrap gap-1 px-3 pb-2" aria-label={t`收藏的文件夹`}>
       {favorites.favorites.map((favorite) => (
         <div key={favorite.id} className={cn('group/fav flex h-6 max-w-full items-center rounded-md bg-subtle text-xs max-md:h-11 no-hover:h-11', favorite.path === current && 'bg-active')}>
-          <button type="button" disabled={!favorite.exists} title={favorite.exists ? favorite.path : t`${favorite.path}（不存在）`} onClick={() => pick(favorite.path)} className="flex h-full min-w-0 items-center gap-1 pl-1.5 pr-1 text-fg-2 hover:text-fg disabled:text-fg-4">
-            <FavoriteStar className={cn('size-3', !favorite.exists && 'text-fg-4')} />
-            <span className="min-w-0 max-w-32 truncate">{favoriteName(favorite)}</span>
-            {!favorite.exists && <span className="shrink-0 text-2xs"><Trans>不存在</Trans></span>}
-          </button>
+          <Tip label={favorite.exists ? favorite.path : t`${favorite.path}（不存在）`}>
+            <span className="flex h-full min-w-0">
+              <button type="button" disabled={!favorite.exists} onClick={() => pick(favorite.path)} className="flex h-full min-w-0 items-center gap-1 pl-1.5 pr-1 text-fg-2 hover:text-fg disabled:text-fg-4">
+                <FavoriteStar className={cn('size-3', !favorite.exists && 'text-fg-4')} />
+                <span className="min-w-0 max-w-32 truncate">{favoriteName(favorite)}</span>
+                {!favorite.exists && <span className="shrink-0 text-2xs"><Trans>不存在</Trans></span>}
+              </button>
+            </span>
+          </Tip>
           <FavoriteMenu favorite={favorite} store={favorites} triggerClassName="grid size-5 shrink-0 place-items-center rounded text-fg-3 opacity-0 hover:bg-hover hover:text-fg group-hover/fav:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 no-hover:size-11 no-hover:opacity-100" />
         </div>
       ))}
@@ -759,7 +763,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       <div className="flex h-9 shrink-0 items-center gap-1 edge-b px-2 max-md:h-12 no-hover:h-12">
         {(!wide || history.length > 0) && <Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={history.length || usages ? t`返回` : searchOpen ? t`返回搜索结果` : t`返回文件列表`} onClick={wide ? back : goBack}><IconArrowLeft /></Button>}
         {/* Cut at its start, so the file's name stays. */}
-        <span className={cn('min-w-0 flex-1 truncate text-left font-mono text-xs text-fg-2 [direction:rtl]', wide && !history.length && 'pl-1')} title={previewFilePath}><bdi>{previewFilePath}</bdi></span>
+        <Tip label={previewFilePath}><span className={cn('min-w-0 flex-1 truncate text-left font-mono text-xs text-fg-2 [direction:rtl]', wide && !history.length && 'pl-1')}><bdi>{previewFilePath}</bdi></span></Tip>
         <div className="flex shrink-0 items-center">
           {navigating && <Spinner className="mx-1.5" />}
           {edit.editing && edit.dirty && (
@@ -919,25 +923,29 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
             {recent.byRecency.map(({ path: file }) => {
               const { name, dir } = splitPath(file);
               return (
-                <button key={file} type="button" title={file} onClick={() => void openPreview(file)} className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover max-md:min-h-12 no-hover:min-h-12">
-                  <FileIcon entry={{ kind: 'file', name }} />
-                  <span className="shrink-0 truncate text-sm text-fg-2">{name}</span>
-                  <DirectoryHint dir={dir} />
-                </button>
+                <Tip key={file} label={file}>
+                  <button type="button" onClick={() => void openPreview(file)} className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover max-md:min-h-12 no-hover:min-h-12">
+                    <FileIcon entry={{ kind: 'file', name }} />
+                    <span className="shrink-0 truncate text-sm text-fg-2">{name}</span>
+                    <DirectoryHint dir={dir} />
+                  </button>
+                </Tip>
               );
             })}
           </>
         )}
         {/* Typing keeps the last names until the next ones arrive. */}
         {searchMode === 'name' && found?.map((entry) => (
-          <button key={entry.path} type="button" title={entry.path} onClick={() => entry.kind === 'directory' ? showFolder(entry.path) : void openPreview(entry.path)} className={cn('flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover max-md:min-h-12 max-md:py-1.5 no-hover:min-h-12', wide && entry.path === previewFilePath && 'bg-active hover:bg-active')}>
-            <span className="shrink-0"><FileIcon entry={entry} /></span>
-            <span className={cn('flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-stretch max-md:gap-0.5', wide && 'flex-col items-stretch gap-0')}>
-              <span className="min-w-0 shrink-0 truncate text-sm text-fg-2 max-md:shrink"><Matched text={entry.name} query={query} /></span>
-              {/* The directory, cut at its start: its last folders tell same-named files apart. */}
-              <span className="min-w-0 truncate text-left font-mono text-2xs text-fg-3 [direction:rtl]"><bdi>{entry.path.slice(0, Math.max(0, entry.path.length - entry.name.length - 1))}</bdi></span>
-            </span>
-          </button>
+          <Tip key={entry.path} label={entry.path}>
+            <button type="button" onClick={() => entry.kind === 'directory' ? showFolder(entry.path) : void openPreview(entry.path)} className={cn('flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover max-md:min-h-12 max-md:py-1.5 no-hover:min-h-12', wide && entry.path === previewFilePath && 'bg-active hover:bg-active')}>
+              <span className="shrink-0"><FileIcon entry={entry} /></span>
+              <span className={cn('flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-stretch max-md:gap-0.5', wide && 'flex-col items-stretch gap-0')}>
+                <span className="min-w-0 shrink-0 truncate text-sm text-fg-2 max-md:shrink"><Matched text={entry.name} query={query} /></span>
+                {/* The directory, cut at its start: its last folders tell same-named files apart. */}
+                <span className="min-w-0 truncate text-left font-mono text-2xs text-fg-3 [direction:rtl]"><bdi>{entry.path.slice(0, Math.max(0, entry.path.length - entry.name.length - 1))}</bdi></span>
+              </span>
+            </button>
+          </Tip>
         ))}
         {!searching && searchMode === 'content' && hits?.map((hit, index) => (
           <div key={`${hit.path}:${hit.line}:${index}`} className="group/hit flex flex-col gap-0.5 rounded-md px-2 py-1.5 hover:bg-hover">
@@ -972,10 +980,12 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
             const { name, dir } = splitPath(file);
             return (
               <div key={file} className="pt-2">
-                <div className="flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-xs" title={file}>
-                  <span className="shrink-0 truncate font-medium text-fg-2">{name}</span>
-                  <span className="min-w-0 truncate font-mono text-2xs text-fg-4 [direction:rtl]"><bdi>{dir}</bdi></span>
-                </div>
+                <Tip label={file}>
+                  <div className="flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-xs">
+                    <span className="shrink-0 truncate font-medium text-fg-2">{name}</span>
+                    <span className="min-w-0 truncate font-mono text-2xs text-fg-4 [direction:rtl]"><bdi>{dir}</bdi></span>
+                  </div>
+                </Tip>
                 {locations.map((location) => (
                   <button key={`${location.line}:${location.column}`} type="button" onClick={() => openUsage(location)} className={cn('flex w-full min-w-0 items-baseline gap-2 rounded px-1.5 py-0.5 text-left hover:bg-hover max-md:py-2', wide && jump?.path === location.path && jump.line === location.line && 'bg-active hover:bg-active')}>
                     <span className="w-9 shrink-0 text-right font-mono text-2xs tabular-nums text-fg-4">{location.line}</span>

@@ -68,7 +68,7 @@ const Plan = memo(function Plan({ goal, todos }: { goal?: SessionGoal; todos: To
   const hiddenOpen = folds ? open.length - visible.length : 0;
   return (
     <Section title={t`计划`} meta={todos.length ? `${done} / ${todos.length}` : goal ? goalStatusLabel(goal) : undefined}>
-      {goal?.objective && <p className={cn('mb-2 line-clamp-4 px-2 text-sm text-fg-2 wrap-anywhere', goal.status === 'blocked' && 'text-warning')} title={goal.objective}>{goal.objective}</p>}
+      {goal?.objective && <Tip label={goal.objective}><p className={cn('mb-2 line-clamp-4 px-2 text-sm text-fg-2 wrap-anywhere', goal.status === 'blocked' && 'text-warning')}>{goal.objective}</p></Tip>}
       {goal?.status === 'blocked' && goal.reason && <p className="mb-2 line-clamp-3 px-2 text-2xs text-warning">{goal.reason}</p>}
       {todos.length > 0 && (
         <ul className="flex flex-col gap-1">
@@ -76,10 +76,12 @@ const Plan = memo(function Plan({ goal, todos }: { goal?: SessionGoal; todos: To
             <li><button type="button" onClick={() => setExpanded(true)} className={foldButton}><span className="flex h-5 shrink-0 items-center"><TodoMark status="completed" /></span><Trans>已完成 {settled.length} 项</Trans></button></li>
           )}
           {visible.map((todo, index) => (
-            <li key={`${todo.content}:${index}`} className="flex min-w-0 items-start gap-2.5 px-2 py-1 text-sm" title={todo.content}>
-              <span className="flex h-5 shrink-0 items-center"><TodoMark status={todo.status} /></span>
-              <span className={cn('line-clamp-2 min-w-0 flex-1 wrap-anywhere', todo.status === 'in_progress' ? 'text-fg' : todo.status === 'pending' ? 'text-fg-3' : 'text-fg-4', todo.status === 'cancelled' && 'line-through')}>{todo.content}</span>
-            </li>
+            <Tip key={`${todo.content}:${index}`} label={todo.content}>
+              <li className="flex min-w-0 items-start gap-2.5 px-2 py-1 text-sm">
+                <span className="flex h-5 shrink-0 items-center"><TodoMark status={todo.status} /></span>
+                <span className={cn('line-clamp-2 min-w-0 flex-1 wrap-anywhere', todo.status === 'in_progress' ? 'text-fg' : todo.status === 'pending' ? 'text-fg-3' : 'text-fg-4', todo.status === 'cancelled' && 'line-through')}>{todo.content}</span>
+              </li>
+            </Tip>
           ))}
           {hiddenOpen > 0 && <li><button type="button" onClick={() => setExpanded(true)} className={cn(foldButton, 'pl-8')}><Trans>还有 {hiddenOpen} 项</Trans></button></li>}
           {expanded && todos.length > PLAN_LIMIT && <li><button type="button" onClick={() => setExpanded(false)} className={cn(foldButton, 'pl-8')}><Trans>收起</Trans></button></li>}
@@ -227,11 +229,13 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
           <ul className="flex flex-col">
             {summary.tasks.map((task) => <BackgroundTaskItem key={task.id} activity={task} root={root} />)}
             {runningJobs.map((job) => (
-              <li key={job.toolCallId} className="flex h-7 min-w-0 items-center gap-2.5 px-2 text-sm" title={job.command}>
-                <span className="grid size-3.5 shrink-0 place-items-center"><Spinner className="size-3.5" /></span>
-                <span className="min-w-0 flex-1 truncate text-fg-2">{job.title}</span>
-                <span className="shrink-0 text-2xs tabular-nums text-fg-4">{jobElapsed(job) ?? t`后台`}</span>
-              </li>
+              <Tip key={job.toolCallId} label={job.command}>
+                <li className="flex h-7 min-w-0 items-center gap-2.5 px-2 text-sm">
+                  <span className="grid size-3.5 shrink-0 place-items-center"><Spinner className="size-3.5" /></span>
+                  <span className="min-w-0 flex-1 truncate text-fg-2">{job.title}</span>
+                  <span className="shrink-0 text-2xs tabular-nums text-fg-4">{jobElapsed(job) ?? t`后台`}</span>
+                </li>
+              </Tip>
             ))}
           </ul>
         </Section>
@@ -276,17 +280,19 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
           const status = output.status ?? (output.created ? 'created' : 'modified');
           return (
             <li key={output.path}>
-              <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} title={output.path} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
-                <span className="grid w-4 shrink-0 place-items-center"><FileIcon entry={{ kind: 'file', name }} className="size-3.5 text-fg-4" /></span>
-                <span className={cn('min-w-0 flex-1 truncate font-mono text-xs text-fg-2', status === 'deleted' && 'line-through text-fg-4')}>{label}</span>
-                <span className="flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">
-                  {status === 'created' ? <span className="font-sans text-fg-4"><Trans>新建</Trans></span> : null}
-                  {status === 'deleted' ? <span className="font-sans text-fg-4"><Trans>已删除</Trans></span> : null}
-                  {output.binary ? <span className="font-sans text-fg-4"><Trans>二进制</Trans></span> : null}
-                  {!output.binary && output.added > 0 && <span className="text-[var(--diff-add-marker)]">+{output.added}</span>}
-                  {!output.binary && output.removed > 0 && <span className="text-[var(--diff-del-marker)]">−{output.removed}</span>}
-                </span>
-              </button>
+              <Tip label={output.path}>
+                <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                  <span className="grid w-4 shrink-0 place-items-center"><FileIcon entry={{ kind: 'file', name }} className="size-3.5 text-fg-4" /></span>
+                  <span className={cn('min-w-0 flex-1 truncate font-mono text-xs text-fg-2', status === 'deleted' && 'line-through text-fg-4')}>{label}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">
+                    {status === 'created' ? <span className="font-sans text-fg-4"><Trans>新建</Trans></span> : null}
+                    {status === 'deleted' ? <span className="font-sans text-fg-4"><Trans>已删除</Trans></span> : null}
+                    {output.binary ? <span className="font-sans text-fg-4"><Trans>二进制</Trans></span> : null}
+                    {!output.binary && output.added > 0 && <span className="text-[var(--diff-add-marker)]">+{output.added}</span>}
+                    {!output.binary && output.removed > 0 && <span className="text-[var(--diff-del-marker)]">−{output.removed}</span>}
+                  </span>
+                </button>
+              </Tip>
             </li>
           );
         })}

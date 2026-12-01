@@ -1086,11 +1086,13 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
           {leading}
           <Tip label={connectionLabel}><span className="grid size-4 place-items-center"><StatusDot tone={tone} pulse={connection === 'reconnecting'} /></span></Tip>
           {uploading && <Spinner className="size-3.5" />}
-          {showTitle && <span title={terminal.cwd ?? displayTitle} className="min-w-0 truncate text-sm font-medium text-fg">{displayTitle}</span>}
+          {showTitle && <Tip label={terminal.cwd ?? displayTitle}><span className="min-w-0 truncate text-sm font-medium text-fg">{displayTitle}</span></Tip>}
           {lastExitCode !== null && lastExitCode !== 0 && (
-            <span className="rounded-sm bg-danger/10 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-danger" title={t`上一条命令退出码`}>
-              {lastExitCode}
-            </span>
+            <Tip label={t`上一条命令退出码`}>
+              <span className="rounded-sm bg-danger/10 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-danger">
+                {lastExitCode}
+              </span>
+            </Tip>
           )}
           {/* Nobody holds the terminal, so control is one safe click away; taking it from another
               device stays in the menu. */}

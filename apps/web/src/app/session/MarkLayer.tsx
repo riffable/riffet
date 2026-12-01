@@ -117,17 +117,17 @@ function ColorButtons({ current, onPick }: { current?: MarkColor; onPick: (color
   return (
     <span className="flex items-center gap-1">
       {MARK_COLORS.map((color) => (
-        <button
-          key={color}
-          type="button"
-          aria-label={i18n._(markColorLabels[color])}
-          title={i18n._(markColorLabels[color])}
-          aria-pressed={current === color}
-          onClick={() => onPick(color)}
-          className={cn('grid size-6 place-items-center rounded-full outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:size-9', current === color && 'bg-active')}
-        >
-          <span className={cn('size-3.5 rounded-full', markSwatch[color])} />
-        </button>
+        <Tip key={color} label={i18n._(markColorLabels[color])}>
+          <button
+              type="button"
+            aria-label={i18n._(markColorLabels[color])}
+            aria-pressed={current === color}
+            onClick={() => onPick(color)}
+            className={cn('grid size-6 place-items-center rounded-full outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:size-9', current === color && 'bg-active')}
+          >
+            <span className={cn('size-3.5 rounded-full', markSwatch[color])} />
+          </button>
+        </Tip>
       ))}
     </span>
   );

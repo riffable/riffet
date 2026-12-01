@@ -140,9 +140,11 @@ export function CodeBlock({ children, className, maxHeight = 'max-h-72', copy, r
   const block = !clip || full ? <pre className={pre}>{children}</pre> : (
     <pre className={pre}>
       {clip.head}
-      <button type="button" onClick={() => setFull(true)} className="my-1 block rounded-md bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
-        {clip.hiddenLines > 0 ? t`省略 ${formatNumber(clip.hiddenLines)} 行 · 展开全部` : t`中间部分已省略 · 展开全部`}
-      </button>
+      <Tip label={t`下载文件`}>
+        <button type="button" onClick={() => setFull(true)} className="my-1 block rounded-md bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+          {clip.hiddenLines > 0 ? t`省略 ${formatNumber(clip.hiddenLines)} 行 · 展开全部` : t`中间部分已省略 · 展开全部`}
+        </button>
+      </Tip>
       {clip.tail}
     </pre>
   );
@@ -217,9 +219,11 @@ export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOff
             ))}
           </div>
           {hiddenLines > 0 && (
-            <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded-md bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
-              {t`省略 ${formatNumber(hiddenLines)} 行 · 展开全部`}
-            </button>
+            <Tip label={t`在 Finder 中显示`}>
+              <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded-md bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+                {t`省略 ${formatNumber(hiddenLines)} 行 · 展开全部`}
+              </button>
+            </Tip>
           )}
         </div>
       ) : <CodeBlock className="rounded-none border-0" maxHeight="max-h-80" copy={after} remember={`${remember}:file`}>{after}</CodeBlock>}
@@ -260,9 +264,9 @@ export function PathLink({ path, line, canOpen = true, onOpenPath, className, qu
   const files = useFileAccess();
   const resources = useTranscriptResources();
   if (files && !resources && onOpenPath) {
-    return <a href={projectFileUrl(files.projectId, path)} target="_blank" rel="noopener" onClick={previewOnPlainClick(onOpenPath, path, line)} className={cn(className, quiet ? 'hover:text-fg-2' : 'hover:text-accent')} title={title}>{children}</a>;
+    return <Tip label={title}><a href={projectFileUrl(files.projectId, path)} target="_blank" rel="noopener" onClick={previewOnPlainClick(onOpenPath, path, line)} className={cn(className, quiet ? 'hover:text-fg-2' : 'hover:text-accent')}>{children}</a></Tip>;
   }
-  return <button type="button" disabled={!canOpen || !onOpenPath} onClick={() => onOpenPath?.(path, line)} className={cn(className, quiet ? 'enabled:hover:text-fg-2' : 'enabled:hover:text-accent', 'disabled:cursor-text')} title={title}>{children}</button>;
+  return <Tip label={title}><button type="button" disabled={!canOpen || !onOpenPath} onClick={() => onOpenPath?.(path, line)} className={cn(className, quiet ? 'enabled:hover:text-fg-2' : 'enabled:hover:text-accent', 'disabled:cursor-text')}>{children}</button></Tip>;
 }
 
 /** Copy, download and open-in-editor beside a path: one size, one colour. */
@@ -273,13 +277,12 @@ export function FileDownloadButton({ path, className }: { path: string; classNam
   const files = useFileAccess();
   const resources = useTranscriptResources();
   const resource = resources?.resources[path];
-  if (resources) return resource ? <a href={resource.url} download={resource.name} aria-label={t`下载文件`} title={t`下载文件`} className={cn(pathActionClass, className)}><IconDownload /></a> : null;
+  if (resources) return resource ? <Tip label={t`下载文件`}><a href={resource.url} download={resource.name} aria-label={t`下载文件`} className={cn(pathActionClass, className)}><IconDownload /></a></Tip> : null;
   if (!files) return null;
   return (
     <button
       type="button"
       aria-label={t`下载文件`}
-      title={t`下载文件`}
       onClick={() => downloadProjectFile(files.projectId, path)}
       className={cn(pathActionClass, className)}
     >
@@ -295,7 +298,6 @@ export function PathRevealButton({ onClick, className }: { onClick: () => void; 
     <button
       type="button"
       aria-label={t`在 Finder 中显示`}
-      title={t`在 Finder 中显示`}
       onClick={onClick}
       className={cn(pathActionClass, className)}
     >
@@ -505,9 +507,11 @@ export function WorkingIndicator({ startedAt, outputRate, connected = true, labe
       {startedAt !== undefined && Number.isFinite(startedAt) && <span aria-live="off" className="contents"><ElapsedSince startedAt={startedAt} /></span>}
       {rate !== undefined && outputRate && (
         // An estimate is dimmed and marked `~`, so it never reads as a measurement even in a screenshot.
-        <span aria-live="off" title={outputRateDescription(outputRate)} className={cn('text-xs tabular-nums', estimated ? 'text-fg-4' : 'text-fg-3')}>
-          {estimated ? '~' : ''}{formatTokensPerSecond(rate)} tok/s
-        </span>
+        <Tip label={outputRateDescription(outputRate)}>
+          <span aria-live="off" className={cn('text-xs tabular-nums', estimated ? 'text-fg-4' : 'text-fg-3')}>
+            {estimated ? '~' : ''}{formatTokensPerSecond(rate)} tok/s
+          </span>
+        </Tip>
       )}
     </div>
   );

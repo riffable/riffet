@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { capabilityLabel } from '../../plugins/PluginGrantDialog';
 import { SettingsGroup, SettingsRow } from '../../settings/SettingsLayout';
 import { Chapter, Frame, Matrix, Plate, Token, Value } from '../specimen';
+import { Tip } from '@/components/ui/tooltip';
 
 /** The `--riffet-*` declarations of the base stylesheet's `:root` rule, as written, in order. */
 function baseTokens(): Array<[string, string]> {
@@ -105,7 +106,7 @@ function Tokens() {
           cells: TOKENS.filter(([name]) => tokenGroup(name) === group).map(([name, value]) => (
             <span key={name} className="flex min-w-0 flex-col gap-0.5">
               <Token>{name}</Token>
-              <span className="max-w-72 truncate font-mono text-2xs text-fg-4" title={value}>{value}</span>
+              <Tip label={value}><span className="max-w-72 truncate font-mono text-2xs text-fg-4">{value}</span></Tip>
             </span>
           )),
         }))} />

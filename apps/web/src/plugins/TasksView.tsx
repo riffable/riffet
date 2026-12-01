@@ -482,9 +482,9 @@ function TaskDetail({ task, log, visible, title, stateLabel, logStyle, cancelBus
         <Tip label={t`自动换行`}>
           <Button size="icon-xs" variant="quiet" aria-label={t`自动换行`} aria-pressed={wrap} className={cn('ml-auto max-md:size-10', wrap && 'bg-hover text-fg')} onClick={toggleWrap}><IconWrapText /></Button>
         </Tip>
-        <span className="shrink-0 text-xs tabular-nums text-fg-3" title={task.unknownReason}>
+        <Tip label={task.unknownReason}><span className="shrink-0 text-xs tabular-nums text-fg-3">
           {task.state === 'unknown' ? stateLabel.unknown : formatDuration((task.endedAt ? Date.parse(task.endedAt) : now) - Date.parse(task.startedAt))}
-        </span>
+        </span></Tip>
         {open && (
           <Button size="xs" variant="ghost" className="max-md:h-10" disabled={task.state === 'cancelling' || cancelBusy} onClick={onCancel}>
             {task.state === 'cancelling' ? <Trans>正在取消</Trans> : <Trans>取消</Trans>}
@@ -519,7 +519,7 @@ function TaskDetail({ task, log, visible, title, stateLabel, logStyle, cancelBus
                 return (
                   <li key={index}>
                     {item.file
-                      ? <button type="button" title={`${item.file}${item.line ? `:${item.line}` : ''}`} className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover max-md:min-h-11" onClick={() => openFile(item.file!, item.line)}>{body}</button>
+                      ? <Tip label={`${item.file}${item.line ? `:${item.line}` : ''}`}><button type="button" className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover max-md:min-h-11" onClick={() => openFile(item.file!, item.line)}>{body}</button></Tip>
                       : <div className="flex items-start gap-2 px-2 py-1.5">{body}</div>}
                   </li>
                 );

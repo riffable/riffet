@@ -36,6 +36,7 @@ import { ProviderModelList } from './ProviderModelList';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from './SettingsLayout';
 import { ProviderUsage } from './ProviderUsage';
 import { ListRow } from '@/components/ui/list-row';
+import { Tip } from '@/components/ui/tooltip';
 
 /** Scalar fields the editor writes. `enabledModels` is an array and is compared separately. */
 const fields = ['name', 'executable', 'configDir', 'sourceDir', 'apiEndpoint', 'apiProtocol', 'defaultModel', 'disableAutoUpdate', 'modelSource'] as const;
@@ -171,7 +172,7 @@ function StatusLine({ status }: { status: Status }) {
   if (status.kind === 'ok') return <span role="status" className="text-xs text-fg-3"><Trans>{status.count} 个模型</Trans></span>;
   const tone = status.kind === 'warn' ? 'warning' : 'danger';
   const text = status.text;
-  return <span role="status" className="inline-flex min-w-0 items-start gap-1.5 text-xs text-fg-2" title={text}><StatusDot tone={tone} className="mt-1 shrink-0" /><span className="min-w-0 break-words">{text}</span></span>;
+  return <Tip label={text}><span role="status" className="inline-flex min-w-0 items-start gap-1.5 text-xs text-fg-2"><StatusDot tone={tone} className="mt-1 shrink-0" /><span className="min-w-0 break-words">{text}</span></span></Tip>;
 }
 
 export function BackendProfilesSection({ settings, project, initialTarget, onTargetHandled, onRefresh, onDirtyChange, onBusyChange, onOpenPage, onError }: {

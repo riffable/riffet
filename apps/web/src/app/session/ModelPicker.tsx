@@ -159,10 +159,10 @@ function ModelStatusTags({ status }: { status?: ModelStatus }) {
   return (
     <>
       {tags.map((tag, index) => (
-        <span key={`${tag.text}:${index}`} title={tag.hint} className={cn('shrink-0 text-2xs tabular-nums', loadToneClass[tag.tone])}>{tag.text}</span>
+        <Tip key={`${tag.text}:${index}`} label={tag.hint}><span className={cn('shrink-0 text-2xs tabular-nums', loadToneClass[tag.tone])}>{tag.text}</span></Tip>
       ))}
       {status.loadPercent !== undefined && (
-        <span title={loadHint(status.loadPercent)} className={cn('shrink-0 text-2xs tabular-nums', loadToneClass[loadTone(status.loadPercent)])}>Load {status.loadPercent}%</span>
+        <Tip label={loadHint(status.loadPercent)}><span className={cn('shrink-0 text-2xs tabular-nums', loadToneClass[loadTone(status.loadPercent)])}>Load {status.loadPercent}%</span></Tip>
       )}
     </>
   );
@@ -638,7 +638,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
           nothing never leaves its heading behind. */}
       {sections.map((section) => (
         <div key={`${section.start}:${section.group ?? ''}`} role={section.group ? 'group' : undefined} aria-label={section.group}>
-          {section.group && <div aria-hidden title={section.group} className={cn('truncate px-2 pb-1 text-xs font-medium text-fg-3', section.start ? 'pt-2.5' : 'pt-1')}>{section.group}</div>}
+          {section.group && <Tip label={section.group}><div aria-hidden className={cn('truncate px-2 pb-1 text-xs font-medium text-fg-3', section.start ? 'pt-2.5' : 'pt-1')}>{section.group}</div></Tip>}
           {section.models.map((model, offset) => {
             const index = section.start + offset;
             return (
@@ -836,7 +836,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
         {/* The failure is the active agent's; another one previewed brings its own note in the list. */}
         {failure && previewIsActive && (
           <div role="status" className="flex shrink-0 items-center gap-2 edge-b px-3 py-1.5 text-2xs text-fg-3">
-            <span title={failureDetail} className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words">{failure}</span>
+            <Tip label={failureDetail}><span className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words">{failure}</span></Tip>
             {onRetry && <Button size="xs" variant="quiet" className="-my-1 shrink-0" disabled={loading || refreshing} onClick={onRetry}>{t`重试`}</Button>}
           </div>
         )}

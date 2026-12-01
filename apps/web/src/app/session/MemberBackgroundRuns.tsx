@@ -6,6 +6,7 @@ import { Spinner, StatusDot } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { plainMarkdownText } from '@/lib/markdown-preview';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
@@ -219,21 +220,24 @@ export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSessi
           return (
             <li key={run.id}>
               {canOpen || canInspect ? (
-                <button
-                  type="button"
-                  title={summary}
-                  onClick={() => {
-                    if (canOpen && run.sessionId) onOpenSession?.(run.sessionId);
-                    else if (canInspect) inspect(run);
-                  }}
-                  className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                >
-                  {body}
-                </button>
+                <Tip label={summary}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (canOpen && run.sessionId) onOpenSession?.(run.sessionId);
+                      else if (canInspect) inspect(run);
+                    }}
+                    className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  >
+                    {body}
+                  </button>
+                </Tip>
               ) : (
-                <div title={summary} className="flex w-full min-w-0 items-start gap-2.5 px-2 py-1">
-                  {body}
-                </div>
+                <Tip label={summary}>
+                  <div className="flex w-full min-w-0 items-start gap-2.5 px-2 py-1">
+                    {body}
+                  </div>
+                </Tip>
               )}
             </li>
           );

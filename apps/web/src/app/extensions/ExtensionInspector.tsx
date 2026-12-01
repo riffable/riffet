@@ -24,6 +24,7 @@ import {
   extensionActions, extensionContextKey, extensionRuntimeEntries, isRiffetSource, riffetActivationBadge,
   type ExtensionCreation, type ExtensionEntry, type ExtensionSourceContext,
 } from './model';
+import { Tip } from '@/components/ui/tooltip';
 
 const ExtensionEditor = lazy(() => import('./ExtensionEditor'));
 const kindIcons = {
@@ -227,13 +228,13 @@ function InspectorContent({
       }
       const path = href && document ? extensionResourcePath(href, document.path) : undefined;
       const file = path && detail?.files.find(value => value.path === path);
-      return file ? <button type="button" className="text-accent underline underline-offset-2" disabled={blocked || readBusy}
-        title={file.path} onClick={() => void changeFile(file.id)}>{children}</button> : <span title={href}>{children}</span>;
+      return file ? <Tip label={file.path}><span><button type="button" className="text-accent underline underline-offset-2" disabled={blocked || readBusy}
+        onClick={() => void changeFile(file.id)}>{children}</button></span></Tip> : <Tip label={href}><span>{children}</span></Tip>;
     },
     img({ src, alt }) {
       if (typeof src !== 'string' || !src) return null;
       if (remoteResource(src)) return <ZoomableImage src={src} name={alt || t({ message: '图片', context: 'extensions-image-name' })} maxHeight={448} className="my-1 rounded-lg" />;
-      return <span className="break-all text-fg-3" title={src}>{alt ? `${alt} (${src})` : src}</span>;
+      return <Tip label={src}><span className="break-all text-fg-3">{alt ? `${alt} (${src})` : src}</span></Tip>;
     },
   }), [document, detail?.files, blocked, readBusy, changeFile]);
 
@@ -368,7 +369,7 @@ function InspectorContent({
       {detailLoading ? <div className="flex justify-center py-8"><Spinner /></div> : !detail && entry && error ? <Button size="sm" disabled={blocked} onClick={() => setDetailVersion(value => value + 1)}><Trans>重新读取详情</Trans></Button> : tab === 'runtime' && effectiveEntry ? <section aria-label={t`运行状态`}>
         <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-medium text-fg"><Trans>运行状态</Trans></h3><Button size="xs" variant="quiet" disabled={blocked || readBusy || dirty} onClick={() => void run()}><IconRefreshCw /><Trans>检查</Trans></Button></div>
         {runtimeEntries.length ? <>
-          <p className="mt-2 text-xs text-fg-3" title={runtime ? t`检查于 ${formatClock(runtime.checkedAt)}` : undefined}>{profileRuntime ? t`配置会话` : t({ message: '会话', context: 'extensions-runtime-session' })} · {runtimeEntries.length}</p>
+          <Tip label={runtime ? t`检查于 ${formatClock(runtime.checkedAt)}` : undefined}><p className="mt-2 text-xs text-fg-3">{profileRuntime ? t`配置会话` : t({ message: '会话', context: 'extensions-runtime-session' })} · {runtimeEntries.length}</p></Tip>
           {profileRuntime && <p className="mt-2 text-xs leading-5 text-fg-3"><Trans>配置级报告，尚未匹配到此条目。</Trans></p>}
           <ul className="mt-2 divide-y divide-line">{runtimeEntries.map((value, index) => <li key={`${value.sessionId}:${value.kind}:${value.name}:${index}`} className="py-3 text-xs">
             <div className="flex items-center justify-between gap-3"><span className="min-w-0 break-words text-fg-2">{value.name}</span><span className="inline-flex shrink-0 items-center gap-1.5 text-fg-3"><StatusDot tone={value.state === 'loaded' ? 'success' : value.state === 'error' ? 'danger' : value.state === 'pending' ? 'warning' : 'idle'} shape={value.state === 'unknown' ? 'ring' : 'dot'} />{stateLabels[value.state]}</span></div>
@@ -396,11 +397,11 @@ function InspectorContent({
         </div>}
         {reading ? <div className="flex justify-center py-8"><Spinner /></div> : creating || document ? <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-xs font-medium text-fg" title={document?.path}>{preview ? t`保存预览` : document?.path.split('/').at(-1) ?? t`文件内容`}</span>
+            <Tip label={document?.path}><span className="min-w-0 truncate text-xs font-medium text-fg">{preview ? t`保存预览` : document?.path.split('/').at(-1) ?? t`文件内容`}</span></Tip>
             <div className="flex flex-wrap items-center gap-1">
               {dirty && <Badge tone="warning"><Trans>未保存</Trans></Badge>}{document && !document.editable && <Badge><Trans>只读</Trans></Badge>}
               {!editing && document?.language === 'markdown' && <div className="inline-flex rounded-md border border-line p-0.5">{[{ value: false, label: t`阅读` }, { value: true, label: t`源码` }].map(option => <Button key={option.label} size="xs" variant={showSource === option.value ? 'secondary' : 'quiet'} aria-pressed={showSource === option.value} onClick={() => setShowSource(option.value)}>{option.label}</Button>)}</div>}
-              {document && <Button size="icon-xs" variant="quiet" aria-label={t`重新读取文件`} title={t`重新读取文件`} disabled={blocked || readBusy} onClick={() => void reload()}><IconRefreshCw /></Button>}
+              {document && <Tip label={t`重新读取文件`}><span className="inline-flex"><Button size="icon-xs" variant="quiet" aria-label={t`重新读取文件`} disabled={blocked || readBusy} onClick={() => void reload()}><IconRefreshCw /></Button></span></Tip>}
               {editing && !creating && <Button size="xs" variant="quiet" disabled={blocked || readBusy} onClick={() => void stopEditing()}><Trans>取消编辑</Trans></Button>}
               {editing && <Button size="xs" variant="quiet" disabled={blocked} onClick={() => setPreview(value => !value)}>{preview ? t`继续编辑` : t`查看差异`}</Button>}
             </div>

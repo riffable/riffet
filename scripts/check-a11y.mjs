@@ -6,6 +6,8 @@
 //                 `aria-labelledby` or `title` (a `Tip` does not name it). Skipped: `asChild`, `aria-hidden`, spread props.
 //   img-alt       an <img> without `alt` (alt="" is fine for decoration). Skipped: spread props.
 //   tabindex      a positive `tabIndex`.
+//   native-title  a `title` on a DOM element or a <Button>: the browser's own tooltip, which keyboard and touch
+//                 never see and which is not drawn like the app's. Use `Tip`. Skipped: <iframe>, whose title is its name.
 //
 // Per file and rule, counts may not grow past scripts/a11y-baseline.json (a file new to it starts at 0).
 // A deliberate exception carries `design-rules: allow <reason>` on the opening tag's line or the line above.
@@ -31,6 +33,7 @@ const HINTS = {
   'icon-button': 'icon-only button without a name — add aria-label (and wrap in Tip)',
   'img-alt': '<img> without alt — describe it, or alt="" when decorative',
   tabindex: 'positive tabIndex — use 0 or -1 so the tab order follows the layout',
+  'native-title': 'native title tooltip — wrap the element in Tip (keep aria-label for icon-only controls)',
 };
 const NAME_PROPS = ['aria-label', 'aria-labelledby', 'title'];
 
@@ -79,6 +82,7 @@ export function scan(text, fileName = 'x.tsx') {
         if (value > 0) report('tabindex', opening);
       }
       if (tag === 'img' && !spread && !names.has('alt')) report('img-alt', opening);
+      if (names.has('title') && ((/^[a-z]/.test(tag) && tag !== 'iframe') || tag === 'Button')) report('native-title', opening);
       if ((tag === 'button' || tag === 'Button') && ts.isJsxElement(node) && !spread && !names.has('asChild') && !names.has('aria-hidden') && !NAME_PROPS.some((n) => names.has(n))) {
         const children = node.children.filter((child) => !(ts.isJsxText(child) && !child.text.trim()));
         if (children.length > 0 && children.every(isIcon)) report('icon-button', opening);

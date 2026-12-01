@@ -3,6 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { IconBookmarkFilled } from '@/components/icons';
 import { formatTime } from '@/lib/i18n/format';
 import { cn, formatDateTime } from '@/lib/utils';
+import { Tip } from '@/components/ui/tooltip';
 import { TRANSCRIPT_ATTR } from './readingAnchor';
 import { useViewPrefs } from './viewPrefs';
 
@@ -493,19 +494,20 @@ export const TurnOutline = memo(function TurnOutline({ topicOnly = false, ...tra
                   {topicTime && <span aria-hidden className="h-px flex-1 bg-line" />}
                 </div>
               )}
-              <button
-                type="button"
-                aria-current={index === active ? 'true' : undefined}
-                onClick={() => jump(turn.key)}
-                title={turn.text}
-                className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-lg px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
-              >
-                {/* The number is the turn list's left content, so it sits on the column's left edge —
-                    the same edge as a todo's glyph and an output's file name. Right-aligning it inside
-                    the 16px column pushed its glyph ~10px right of everything else in the aside. */}
-                <span className={cn('w-4 shrink-0 text-left text-2xs tabular-nums', index === active ? 'text-accent' : 'text-fg-4')}>{turn.number ?? index + 1}</span>
-                <span className="min-w-0 flex-1 truncate">{turn.text}</span>
-              </button>
+              <Tip label={turn.text}>
+                <button
+                  type="button"
+                  aria-current={index === active ? 'true' : undefined}
+                  onClick={() => jump(turn.key)}
+                  className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-lg px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
+                >
+                  {/* The number is the turn list's left content, so it sits on the column's left edge —
+                      the same edge as a todo's glyph and an output's file name. Right-aligning it inside
+                      the 16px column pushed its glyph ~10px right of everything else in the aside. */}
+                  <span className={cn('w-4 shrink-0 text-left text-2xs tabular-nums', index === active ? 'text-accent' : 'text-fg-4')}>{turn.number ?? index + 1}</span>
+                  <span className="min-w-0 flex-1 truncate">{turn.text}</span>
+                </button>
+              </Tip>
             </li>
           );
         })}

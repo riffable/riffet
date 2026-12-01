@@ -128,7 +128,7 @@ export function WorktreeSection({ project, active, onError, onOpenWorktree }: {
     const canOpen = !current && !worktree.bare && Boolean(onOpenWorktree);
     return (
       <div key={worktree.path} ref={(element) => { if (element) rows.current.set(worktree.path, element); else rows.current.delete(worktree.path); }} className={cn('group/wt flex items-start gap-1 rounded-lg hover:bg-hover', current && 'bg-muted')}>
-        <button type="button" disabled={!canOpen || busy} onClick={() => onOpenWorktree?.(worktree.path)} title={`${name}\n${worktree.path}\n${worktree.head}`} className="flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default">
+        <Tip label={`${name} · ${worktree.path} · ${worktree.head}`}><span className="flex min-w-0 flex-1"><button type="button" disabled={!canOpen || busy} onClick={() => onOpenWorktree?.(worktree.path)} className="flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default">
           <IconGitBranch className={cn('mt-0.5 size-4 shrink-0', worktree.managed ? 'text-accent' : 'text-fg-3')} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-start gap-2">
@@ -138,7 +138,7 @@ export function WorktreeSection({ project, active, onError, onOpenWorktree }: {
             {!worktree.branch && <span className="font-mono text-2xs text-fg-3">{worktree.head.slice(0, 8)}</span>}
             <span className="block truncate text-left font-mono text-2xs text-fg-3 [direction:rtl]"><bdi>{worktree.path}</bdi></span>
           </span>
-        </button>
+        </button></span></Tip>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`More`} className="mr-1 mt-1.5 shrink-0 max-md:size-10" disabled={busy}><IconEllipsis /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">

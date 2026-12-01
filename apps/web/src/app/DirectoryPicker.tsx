@@ -139,11 +139,15 @@ export function DirectoryPicker({ open, onOpenChange, initialPath, onPick, onErr
             {ownDisk && favorites.favorites.length > 0 && <div className="mt-2 px-2 pb-1 text-2xs font-medium text-fg-3 max-md:hidden"><Trans>收藏</Trans></div>}
             {ownDisk && favorites.favorites.map((favorite) => (
               <div key={favorite.id} className="group/fav flex h-8 shrink-0 items-center gap-0.5 rounded-md pr-0.5 hover:bg-hover max-md:h-11 max-md:max-w-52">
-                <button type="button" disabled={!favorite.exists} title={favorite.path} onClick={() => void load(favorite.path)} className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm text-fg-2 hover:text-fg disabled:text-fg-4 max-md:px-3">
-                  <FavoriteStar className={cn(!favorite.exists && 'text-fg-4')} />
-                  <span className="min-w-0 truncate">{favoriteName(favorite)}</span>
-                  {!favorite.exists && <span className="shrink-0 text-2xs"><Trans>不存在</Trans></span>}
-                </button>
+                <Tip label={favorite.path}>
+                  <span className="flex h-full min-w-0 flex-1">
+                    <button type="button" disabled={!favorite.exists} onClick={() => void load(favorite.path)} className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm text-fg-2 hover:text-fg disabled:text-fg-4 max-md:px-3">
+                      <FavoriteStar className={cn(!favorite.exists && 'text-fg-4')} />
+                      <span className="min-w-0 truncate">{favoriteName(favorite)}</span>
+                      {!favorite.exists && <span className="shrink-0 text-2xs"><Trans>不存在</Trans></span>}
+                    </button>
+                  </span>
+                </Tip>
                 {favorite.exists
                   ? <FavoriteMenu favorite={favorite} store={favoriteStore} triggerClassName={cn(favoriteAction, 'group-hover/fav:opacity-100')} />
                   : <Tip label={t`移除收藏`}><button type="button" aria-label={t`移除收藏`} onClick={() => void favoriteStore.remove(favorite.id)} className={cn(favoriteAction, 'opacity-100')}><IconX className="size-3.5" /></button></Tip>}
@@ -186,16 +190,17 @@ export function DirectoryPicker({ open, onOpenChange, initialPath, onPick, onErr
                     <IconFolder className="size-3.5 shrink-0 text-fg-3" />
                     <span className="min-w-0 flex-1 truncate">{entry.name}</span>
                   </button>
-                  {ownDisk && <button
-                    type="button"
-                    aria-label={entry.favoriteId ? t`取消收藏 ${entry.name}` : t`收藏 ${entry.name}`}
-                    aria-pressed={Boolean(entry.favoriteId)}
-                    title={entry.favoriteId ? t`取消收藏` : t`收藏`}
-                    onClick={() => void toggleFavorite(childPath(entry.name), entry.favoriteId)}
-                    className={cn(favoriteAction, 'group-hover/entry:opacity-100', entry.favoriteId && 'opacity-100')}
-                  >
-                    {entry.favoriteId ? <FavoriteStar /> : <IconStar className="size-3.5" />}
-                  </button>}
+                  {ownDisk && <Tip label={entry.favoriteId ? t`取消收藏` : t`收藏`}>
+                    <button
+                      type="button"
+                      aria-label={entry.favoriteId ? t`取消收藏 ${entry.name}` : t`收藏 ${entry.name}`}
+                      aria-pressed={Boolean(entry.favoriteId)}
+                      onClick={() => void toggleFavorite(childPath(entry.name), entry.favoriteId)}
+                      className={cn(favoriteAction, 'group-hover/entry:opacity-100', entry.favoriteId && 'opacity-100')}
+                    >
+                      {entry.favoriteId ? <FavoriteStar /> : <IconStar className="size-3.5" />}
+                    </button>
+                  </Tip>}
                 </div>
               ))}
               {!loading && !entries.length && <div className="px-3 py-6 text-center text-xs text-fg-3"><Trans>空目录</Trans></div>}
@@ -207,7 +212,7 @@ export function DirectoryPicker({ open, onOpenChange, initialPath, onPick, onErr
             <Checkbox checked={showHidden} onCheckedChange={(checked) => setShowHidden(checked === true)} />
             <Trans>显示隐藏文件</Trans>
           </label>
-          <span className="mr-auto min-w-0 truncate font-mono text-xs text-fg-3 max-md:mr-0 max-md:w-full" title={result?.path}>{result ? displayPath(result.path, result.home) : ''}</span>
+          <Tip label={result?.path}><span className="mr-auto min-w-0 truncate font-mono text-xs text-fg-3 max-md:mr-0 max-md:w-full">{result ? displayPath(result.path, result.home) : ''}</span></Tip>
           <div className="flex items-center gap-2 max-md:w-full">
             <Button variant="ghost" className="max-md:h-11 max-md:flex-1" onClick={() => onOpenChange(false)}><Trans context="workbench-cancel-action">取消</Trans></Button>
             <Button variant="primary" className="max-md:h-11 max-md:flex-1" disabled={!result} onClick={() => { if (result) { onPick(result.path, server); onOpenChange(false); } }}><Trans>使用此目录</Trans></Button>

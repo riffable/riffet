@@ -17,6 +17,7 @@ import { useLists } from '../../state/stores';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from '../SettingsLayout';
 import type { AddBotMode } from './AddBotDialog';
 import { BindCodeView, BotAvatar, botName, CheckItem, providerName, providerOf, useChannelHealth } from './shared';
+import { Tip } from '@/components/ui/tooltip';
 
 const external = (href: string | undefined) => href ? { href, target: '_blank', rel: 'noreferrer' } : undefined;
 
@@ -77,7 +78,7 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
       <div className="flex items-center gap-3 max-md:flex-wrap">
         <BotAvatar account={account} size="lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-base font-semibold text-fg" title={displayName}>{displayName}</span>
+          <Tip label={displayName}><span className="truncate text-base font-semibold text-fg">{displayName}</span></Tip>
           <span className="flex items-center gap-1 text-xs text-fg-3">
             {account.identity && <>
               <span className="select-text truncate font-mono">{account.identity.value}</span>
@@ -139,7 +140,7 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
         return <div key={identity.id} className="flex items-center gap-3 py-3.5 max-md:py-3">
           <IconUser className="size-4 shrink-0 text-fg-3" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm font-medium text-fg" title={name}>{name}</span>
+            <Tip label={name}><span className="truncate text-sm font-medium text-fg">{name}</span></Tip>
             <span className="text-xs text-fg-3">{formatDate(identity.boundAt, { year: 'numeric', month: 'numeric', day: 'numeric' })}</span>
           </div>
           <Button size="sm" variant="danger-ghost" className="max-md:min-h-11" disabled={busy} onClick={() => void unbind(identity.id, name)}><Trans>解绑</Trans></Button>
@@ -153,7 +154,7 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
         const name = chat.name || chat.chatId;
         return <div key={chat.key} className="flex items-center gap-3 py-3 max-md:flex-wrap">
           <Icon className="size-4 shrink-0 text-fg-3" />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg max-md:basis-2/3" title={name}>{name}</span>
+          <Tip label={name}><span className="min-w-0 flex-1 truncate text-sm font-medium text-fg max-md:basis-2/3">{name}</span></Tip>
           <div className="flex items-center gap-3 max-md:w-full">
             {chat.chatType === 'group' && <label className="flex items-center gap-2 text-xs text-fg-3">
               <Trans>整群一个会话</Trans>

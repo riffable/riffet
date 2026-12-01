@@ -368,7 +368,7 @@ function SharedSession({ snapshot }: { snapshot: ShareSnapshot }) {
                   </Tip>
                 )}
                 {!activePrint && <span aria-hidden className="shrink-0 text-fg-4">/</span>}
-                <h1 className="min-w-0 truncate text-sm font-medium text-fg" title={snapshot.title}>{snapshot.title}</h1>
+                <Tip label={snapshot.title}><h1 className="min-w-0 truncate text-sm font-medium text-fg">{snapshot.title}</h1></Tip>
                 <div className="hidden shrink-0 items-center gap-2 pl-1 text-xs text-fg-3 md:flex">
                   <Tip label={agentSummary}>
                     <span className="inline-flex items-center gap-1.5" tabIndex={0}>

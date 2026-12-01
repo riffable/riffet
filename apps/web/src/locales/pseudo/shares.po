@@ -153,10 +153,6 @@ msgid "打印预览尚未就绪，请重试"
 msgstr ""
 
 #: src/app/shares/ShareDialog.tsx
-msgid "打开系统打印窗口，选择“保存为 PDF”"
-msgstr ""
-
-#: src/app/shares/ShareDialog.tsx
 #: src/app/shares/SharesSection.tsx
 msgid "操作结果待核对"
 msgstr ""

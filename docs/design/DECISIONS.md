@@ -1285,3 +1285,9 @@
 - **原因**：同一项目的会话挤在一起时，每行重复同一个项目名，列表显得杂乱。待恢复不需要读者处理（直接发送也会恢复），文字徽标比旁边的运行中 spinner 重。
 - **否决**：悬停时把项目名插进行内（标题截断点随悬停移动，正是上一条决定要防的跳动）；给浮出的项目名铺一块不透明底色遮住标题（侧栏透出画布渐变和外观底图，底色对不上）；待恢复用月亮（读作深色模式）或暂停圆环（读作被人暂停）。
 - **规则**：[模式](system/patterns.md) §列表「侧栏」；[操作](system/components/actions.md) §StatusPill；代码 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/app/terminal/NativeSession.tsx`、`apps/web/src/components/ui/controls.tsx`、`apps/macos/Riffet/Features/Sidebar/CustomSidebarRows.swift`、`apps/macos/Riffet/Features/Workbench/WorkbenchView.swift`。
+
+## 2026-12-01 · Web 的悬浮提示一律用 `Tip`
+
+- **决定**：Web 不再用原生 `title=` 做悬浮提示，一律用 `Tip`；`pnpm check:a11y` 的 `native-title` 规则拦截 DOM 元素和 `Button` 上的 `title`（`<iframe>` 除外，那是它的名称）。禁用的按钮不接收指针事件，提示套在外层 `span` 上。Mac 仍用 `.help`（系统提示是平台写法）。
+- **原因**：原生提示是系统样式，与界面不一致；键盘和触屏也看不到。
+- **规则**：[反馈](system/components/feedback.md) §Tip；[基础](system/foundations.md) 无障碍一节；代码 `scripts/check-a11y.mjs`。

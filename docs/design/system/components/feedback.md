@@ -31,7 +31,8 @@
 
 ### 现状
 
-- `Tip` 约 120 处，原生 `title=` 约 150 处；`title` 在触屏与键盘上不出现，也没有快捷键位。
+- 原生 `title=` 已迁完（2026-12-01），`pnpm check:a11y` 的 `native-title` 拦新增；剩两处图片预览按钮（`ComposerAttachments.tsx`、`MessageAttachments.tsx`）是 `ImageViewer` 的 `DialogTrigger` 直接子元素，带 `design-rules: allow`。
+- 禁用的按钮不接收指针事件，`Tip` 要套在外层 `<span className="inline-flex">` 上才能在禁用时出现；`SessionWorkActions`、`TimelineBlocks` 的 `PathLink`、`NativeInteractionCard` 的跳过按钮因布局没有套，禁用时不显示提示。
 - 表面用 `bg-toast`（深色底白字），与 `toast`、`Notice` 的 `bg-elevated` / 色调底是两套画法。
 
 ## toast

@@ -5,6 +5,7 @@ import type { NativeActivity, NativeJob, WorkbenchEvent } from '@contracts';
 import { IconCheck } from '@/components/icons';
 import { formatDuration as formatElapsed } from '@/lib/format-duration';
 import { Spinner, StatusDot } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { InfoMore, InfoSection, infoRow } from '../SessionInfo';
 import { BackgroundTaskItem } from './Activities';
 import { JobRow } from './Timeline';
@@ -77,18 +78,19 @@ function SubagentRow({ entry, brief, onOpen }: { entry: StoredSubagent; brief?: 
   const duration = entry.transcript.history?.hasMore ? undefined : transcriptDuration(entry.transcript.events);
   return (
     <li>
-      <button
-        type="button"
-        data-closes-overlay
-        disabled={!onOpen}
-        onClick={() => onOpen?.({ toolCallId: entry.toolCallId, ...(entry.transcript.running !== undefined ? { running: entry.transcript.running } : {}) })}
-        title={entry.transcript.agentId}
-        className={infoRow}
-      >
-        <span className="grid size-3.5 place-items-center">{running ? <Spinner className="text-fg-3" /> : failed ? <StatusDot tone="danger" /> : <IconCheck className="size-3.5 text-fg-4" />}</span>
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {duration && <span className="text-xs tabular-nums text-fg-4">{duration}</span>}
-      </button>
+      <Tip label={entry.transcript.agentId}>
+        <button
+          type="button"
+          data-closes-overlay
+          disabled={!onOpen}
+          onClick={() => onOpen?.({ toolCallId: entry.toolCallId, ...(entry.transcript.running !== undefined ? { running: entry.transcript.running } : {}) })}
+          className={infoRow}
+        >
+          <span className="grid size-3.5 place-items-center">{running ? <Spinner className="text-fg-3" /> : failed ? <StatusDot tone="danger" /> : <IconCheck className="size-3.5 text-fg-4" />}</span>
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          {duration && <span className="text-xs tabular-nums text-fg-4">{duration}</span>}
+        </button>
+      </Tip>
     </li>
   );
 }

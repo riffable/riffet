@@ -1085,17 +1085,15 @@ export function AppIconSection() {
   return <div className="flex flex-col gap-6">
     <Group title={t`应用图标`} action={<span className="text-2xs text-fg-4"><Trans>仅保存在这个浏览器</Trans></span>}>
       <div className="flex flex-wrap gap-2 pt-3.5 pb-2">
-        {appIcons.map((icon) => <button
-          key={icon.id}
+        {appIcons.map((icon) => <Tip key={icon.id} label={icon.name}><button
           type="button"
           aria-label={icon.name}
-          title={icon.name}
           aria-pressed={icon.id === appIcon}
           onClick={() => setAppIcon(icon.id)}
           className={cn('rounded-xl border-2 p-0.5 transition-colors', icon.id === appIcon ? 'border-accent' : 'border-transparent hover:border-line-strong')}
         >
           <AppIconTile accent={icon.accent} className="size-10" />
-        </button>)}
+        </button></Tip>)}
       </div>
       <p className="pb-3.5 text-xs text-fg-3"><Trans>已安装的 Web 应用图标不变。</Trans></p>
     </Group>

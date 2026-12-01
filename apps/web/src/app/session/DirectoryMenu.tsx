@@ -1,6 +1,7 @@
 import { useLingui } from '@lingui/react/macro';
 import { IconCheck, IconFolder, IconFolderPlus, IconGitBranch } from '@/components/icons';
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { Tip } from '@/components/ui/tooltip';
 import type { ProjectRecord } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { tildePath } from '@/lib/utils';
@@ -40,9 +41,9 @@ export function DirectoryMenu({ directories, selectedProjectId, showServerTag = 
   const row = (project: ProjectRecord) => (
     <DropdownMenuItem key={project.id} onSelect={() => onSelectProject(project)}>
       {project.worktree ? <IconGitBranch className="size-4 text-fg-3" /> : <IconFolder className="size-4 text-fg-3" />}
-      <span className="min-w-0 flex-1 truncate" title={project.worktree?.branch ?? project.name}>{project.worktree?.branch ?? project.name}</span>
+      <Tip label={project.worktree?.branch ?? project.name}><span className="min-w-0 flex-1 truncate">{project.worktree?.branch ?? project.name}</span></Tip>
       {showServerTag && <ServerTag objectId={project.id} className="max-w-24 shrink-0 truncate text-2xs text-fg-3" />}
-      <span className="max-w-40 truncate font-mono text-2xs text-fg-3" title={project.cwd}>{tildePath(project.cwd)}</span>
+      <Tip label={project.cwd}><span className="max-w-40 truncate font-mono text-2xs text-fg-3">{tildePath(project.cwd)}</span></Tip>
       {/* The check keeps its box whether or not it is shown, so the paths stay in one column. */}
       <span className="grid size-4 shrink-0 place-items-center">{project.id === selectedProjectId && <IconCheck className="size-4 text-fg" />}</span>
     </DropdownMenuItem>
@@ -77,7 +78,7 @@ export function DirectoryMenu({ directories, selectedProjectId, showServerTag = 
             <DropdownMenuItem key={favorite.id} onSelect={() => onOpenDirectory(favorite.path)}>
               <FavoriteStar className="size-4" />
               <span className="min-w-0 flex-1 truncate">{favoriteName(favorite)}</span>
-              <span className="max-w-40 truncate font-mono text-2xs text-fg-3" title={favorite.path}>{tildePath(favorite.path)}</span>
+              <Tip label={favorite.path}><span className="max-w-40 truncate font-mono text-2xs text-fg-3">{tildePath(favorite.path)}</span></Tip>
               <span className="size-4 shrink-0" />
             </DropdownMenuItem>
           ))}

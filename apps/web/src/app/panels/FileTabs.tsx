@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconX } from '@/components/icons';
+import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { FileIcon, splitPath } from './fileVisuals';
 
@@ -179,26 +180,28 @@ export function EditorTabs({ files, active, preview, dirty, onOpen, onKeep, onCl
         const isDirty = dirty.includes(file);
         const isPreview = file === preview && !isDirty;
         return (
-          <div
-            key={file} data-path={file} role="tab" aria-selected={selected} title={file}
-            onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
-            onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(file); } }}
-            onDoubleClick={() => onKeep(file)}
-            className={cn('group/tab flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs', selected ? 'bg-active text-fg' : 'text-fg-3 hover:bg-hover hover:text-fg')}
-          >
-            <button type="button" onClick={() => onOpen(file)} className="flex min-w-0 items-center gap-1.5 outline-none">
-              <FileIcon entry={{ kind: 'file', name }} className="size-3.5" />
-              <span className={cn('truncate', isPreview && 'italic')}>{name}</span>
-              {(names.get(name) ?? 0) > 1 && <span className="truncate text-fg-4">{splitPath(dir).name}</span>}
-            </button>
-            {/* An unsaved file shows a dot where its close button is, until pointed at, as editors do. */}
-            <button type="button" aria-label={isDirty ? t`关闭（有未保存的修改）` : t`关闭`} onClick={() => onClose(file)} className={cn('group/close grid size-4 shrink-0 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg', !selected && !isDirty && 'opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100')}>
-              {isDirty ? <>
-                <span className="size-2 rounded-full bg-fg-3 group-hover/tab:hidden group-focus-visible/close:hidden" />
-                <IconX className="hidden size-3 group-hover/tab:block group-focus-visible/close:block" />
-              </> : <IconX className="size-3" />}
-            </button>
-          </div>
+          <Tip key={file} label={file}>
+            <div
+              data-path={file} role="tab" aria-selected={selected}
+              onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+              onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(file); } }}
+              onDoubleClick={() => onKeep(file)}
+              className={cn('group/tab flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs', selected ? 'bg-active text-fg' : 'text-fg-3 hover:bg-hover hover:text-fg')}
+            >
+              <button type="button" onClick={() => onOpen(file)} className="flex min-w-0 items-center gap-1.5 outline-none">
+                <FileIcon entry={{ kind: 'file', name }} className="size-3.5" />
+                <span className={cn('truncate', isPreview && 'italic')}>{name}</span>
+                {(names.get(name) ?? 0) > 1 && <span className="truncate text-fg-4">{splitPath(dir).name}</span>}
+              </button>
+              {/* An unsaved file shows a dot where its close button is, until pointed at, as editors do. */}
+              <button type="button" aria-label={isDirty ? t`关闭（有未保存的修改）` : t`关闭`} onClick={() => onClose(file)} className={cn('group/close grid size-4 shrink-0 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg', !selected && !isDirty && 'opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100')}>
+                {isDirty ? <>
+                  <span className="size-2 rounded-full bg-fg-3 group-hover/tab:hidden group-focus-visible/close:hidden" />
+                  <IconX className="hidden size-3 group-hover/tab:block group-focus-visible/close:block" />
+                </> : <IconX className="size-3" />}
+              </button>
+            </div>
+          </Tip>
         );
       })}
     </div>

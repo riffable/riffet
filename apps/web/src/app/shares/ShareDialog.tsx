@@ -21,6 +21,7 @@ import { textOf } from '@/lib/errors';
 import { ThemeSwatch } from '@/components/theme-swatch';
 import { formatDuration } from '@/lib/format-duration';
 import { useLists } from '../state/stores';
+import { Tip } from '@/components/ui/tooltip';
 
 const progressLabels: Record<ShareDraftProgress['stage'], MessageDescriptor> = {
   auth: msg`正在检查登录…`,
@@ -259,7 +260,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       <DialogContent mobileFullscreen size={draft ? 'workspace' : 'form'} className={draft ? 'h-[min(92dvh,1000px)]' : undefined} aria-describedby={undefined}>
         <DialogHeader className={draft ? 'pb-3' : 'pb-5'}>
           <DialogTitle className="text-base">{pdf ? <Trans>导出为 PDF</Trans> : <Trans>分享会话</Trans>}</DialogTitle>
-          {!pdf && !draft && <p className="truncate text-sm text-fg-3" title={title}>{title}</p>}
+          {!pdf && !draft && <Tip label={title}><p className="truncate text-sm text-fg-3">{title}</p></Tip>}
         </DialogHeader>
         {draft && <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pb-3 text-xs text-fg-3">
           <span className="min-w-0"><Trans>内容截至 {formatDateTime(draft.capturedAt)}</Trans></span>
@@ -267,7 +268,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
           <div className="ml-auto flex items-center gap-2">
             {!pdf && printStatus === 'loading' && <span role="status" className="flex items-center gap-2"><Spinner /><Trans>正在准备 PDF…</Trans></span>}
             {!pdf && printStatus === 'error' && <><span role="alert"><Trans>PDF 准备失败</Trans></span><Button variant="quiet" size="sm" disabled={pending} onClick={() => { setPrintStatus('loading'); setPrintRevision(value => value + 1); }}><Trans>重试</Trans></Button></>}
-            <Button className="shrink-0" size="sm" disabled={(pending && !(busy && !progress)) || !printLoaded} busy={busy && !progress} title={t`打开系统打印窗口，选择“保存为 PDF”`} onClick={() => void print()}>
+            <Button className="shrink-0" size="sm" disabled={(pending && !(busy && !progress)) || !printLoaded} busy={busy && !progress} onClick={() => void print()}>
               <Trans>导出为 PDF</Trans>
             </Button>
           </div>
@@ -279,7 +280,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
               <Spinner />
               <span className="min-w-0 truncate">{progress ? i18n._(progressLabels[progress.stage]) : checking ? t`正在检查登录…` : t`正在读取分享状态…`}</span>
               <span className="shrink-0 text-xs tabular-nums">{formatDuration(now - startedAt)}</span>
-            </> : <span className="truncate" title={accountName}>{accountName}</span>}
+            </> : <Tip label={accountName}><span className="truncate">{accountName}</span></Tip>}
           </div>}
           {!draft && !localOnly && !checking && capability && !capability.available && <p className="text-sm text-fg-3">{shareCapabilityMessage(capability)}</p>}
           {!checking && status?.blocker && <p className="text-sm text-fg-3">{(status.blocker.messageRef && textOf(status.blocker.messageRef, status.blocker.message)) || status.blocker.message}</p>}

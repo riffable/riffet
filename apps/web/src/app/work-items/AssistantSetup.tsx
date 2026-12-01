@@ -7,6 +7,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { EmptyState, Spinner, Textarea } from '@/components/ui/controls';
 import { ListRow, RowActions } from '@/components/ui/list-row';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { timeAgo } from '@/lib/i18n/format';
@@ -279,7 +280,7 @@ function FilesDialog({ open, projectId, memberId, files, onClose }: { open: bool
               {files.map((file) => (
                 <ListRow key={file.path} leading={<IconFileText />} meta={timeAgo(file.modifiedAt)}
                   actions={<>
-                    {reveal && <Button variant="ghost" size="icon-sm" aria-label={t`在 Finder 中显示 ${file.path}`} title={t`在 Finder 中显示`} onClick={() => reveal(file.path)}><IconFolder /></Button>}
+                    {reveal && <Tip label={t`在 Finder 中显示`}><Button variant="ghost" size="icon-sm" aria-label={t`在 Finder 中显示 ${file.path}`} onClick={() => reveal(file.path)}><IconFolder /></Button></Tip>}
                     <Button asChild variant="ghost" size="icon-sm"><a href={memberId ? api.teamMemberFileUrl(memberId, file.path) : api.assistantFileUrl(file.path)} download aria-label={t`下载 ${file.path}`}><IconDownload /></a></Button>
                   </>}>
                   <span className="select-text break-all">{file.path}</span>

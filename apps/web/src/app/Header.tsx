@@ -199,7 +199,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
   const worktreeBadge = project?.worktree && (
     <Badge className="min-w-0 max-w-32 shrink rounded-full md:max-w-48">
       <IconGitBranch className="shrink-0" aria-hidden="true" />
-      <span className="truncate" title={project.worktree.branch}>{project.worktree.branch}</span>
+      <Tip label={project.worktree.branch}><span className="truncate">{project.worktree.branch}</span></Tip>
     </Badge>
   );
 
@@ -360,16 +360,16 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
                   </span>
                 </Tip>
               )}
-              <span className="max-w-48 shrink truncate text-fg-3" title={tildePath(project.cwd)}>{projectName}</span>
+              <Tip label={tildePath(project.cwd)}><span className="max-w-48 shrink truncate text-fg-3">{projectName}</span></Tip>
               <span aria-hidden className="shrink-0 text-fg-4">/</span>
             </>
           )}
           {session && mobile && (
             <button type="button" onClick={() => setDetailsOpen(true)} className="flex min-h-11 min-w-0 max-w-full flex-1 items-center gap-1.5 overflow-hidden text-left" aria-label={t`会话信息与操作`}>
               {sessionServer && <Badge tone={sessionServer.offline ? 'warning' : 'neutral'} className="max-w-24 shrink-0 truncate">{sessionServer.multiPeer ? sessionServer.alias : sessionServer.name}</Badge>}
-              <span className="min-w-0 truncate font-medium leading-5 text-fg" title={title}>{title}</span>
+              <Tip label={title}><span className="min-w-0 truncate font-medium leading-5 text-fg">{title}</span></Tip>
               {worktreeBadge}
-              {state && status === undefined && <span className="flex shrink-0" role="status" aria-label={state.label} title={state.label}>{state.tone === 'accent' ? <Spinner className="size-3 text-fg-3" /> : <StatusDot tone={state.tone} pulse={state.pulse} />}</span>}
+              {state && status === undefined && <Tip label={state.label}><span className="flex shrink-0" role="status" aria-label={state.label}>{state.tone === 'accent' ? <Spinner className="size-3 text-fg-3" /> : <StatusDot tone={state.tone} pulse={state.pulse} />}</span></Tip>}
               {/* Inside this button a status pill stays a badge: the phone keeps its own row for the
                   action in the conversation, or the sheet this opens lists it. */}
               {status && <span className="flex shrink-0" role="status"><StatusPillActions.Provider value={false}>{status}</StatusPillActions.Provider></span>}
@@ -379,9 +379,13 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
           {isAssistantMain && !mobile && <span className="min-w-0 truncate font-medium text-fg">{title}</span>}
           {session && !mobile && !isAssistantMain && (
             <>
-              <button type="button" onClick={onRename} disabled={!onRename || availability.offline} className="-mx-1 min-w-0 truncate rounded-md px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" title={availability.offline ? availability.actionDisabledReason : title} aria-label={t`重命名会话`}>
-                {title}
-              </button>
+              <Tip label={availability.offline ? availability.actionDisabledReason : title}>
+                <span className="-mx-1 inline-flex min-w-0">
+                  <button type="button" onClick={onRename} disabled={!onRename || availability.offline} className="min-w-0 truncate rounded-md px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" aria-label={t`重命名会话`}>
+                    {title}
+                  </button>
+                </span>
+              </Tip>
               {worktreeBadge}
             </>
           )}
@@ -396,7 +400,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
             </Tip>}
             {/* Running is a spinner alone, its word in the tooltip; anything else keeps its label. */}
             {state && status === undefined && (state.tone === 'accent'
-              ? <span className="flex shrink-0" role="status" aria-label={state.label} title={state.label}><Spinner className="size-3 text-fg-3" /></span>
+              ? <Tip label={state.label}><span className="flex shrink-0" role="status" aria-label={state.label}><Spinner className="size-3 text-fg-3" /></span></Tip>
               : <span className={cn('flex shrink-0 items-center gap-1.5', stateText[state.tone])} role="status"><StatusDot tone={state.tone} />{state.label}</span>)}
             {status && <span className="shrink-0" role="status">{status}</span>}
           </div>}

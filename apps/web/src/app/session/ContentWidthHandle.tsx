@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { useLingui } from '@lingui/react/macro';
+import { Tip } from '@/components/ui/tooltip';
 
 /**
  * The transcript's content-width handle: a bar in the gutter beside the centered column that can be
@@ -118,22 +119,23 @@ export function ContentWidthHandle({ left, onStart, onDrag, onCommit, onCancel, 
 
   if (left === null) return null;
   return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t`内容宽度`}
-      title={t`双击恢复默认宽度`}
-      data-content-width-handle
-      tabIndex={0}
-      className="content-width-handle absolute bottom-0 top-0 z-0 hidden cursor-col-resize outline-none can-hover:block md:has-[~[data-chapter-navigation]]:hidden"
-      style={{ left, width: WIDTH_HANDLE_WIDTH }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={release}
-      onPointerCancel={onPointerCancel}
-      onLostPointerCapture={onPointerCancel}
-      onKeyDown={onKeyDown}
-      onDoubleClick={onReset}
-    />
+    <Tip label={t`双击恢复默认宽度`}>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t`内容宽度`}
+        data-content-width-handle
+        tabIndex={0}
+        className="content-width-handle absolute bottom-0 top-0 z-0 hidden cursor-col-resize outline-none can-hover:block md:has-[~[data-chapter-navigation]]:hidden"
+        style={{ left, width: WIDTH_HANDLE_WIDTH }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={release}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
+        onKeyDown={onKeyDown}
+        onDoubleClick={onReset}
+      />
+    </Tip>
   );
 }

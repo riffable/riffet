@@ -6,6 +6,7 @@ import { Spinner } from '@/components/ui/controls';
 import { attachmentPath, isAgentReference, isSessionReference, type PromptContextReference } from '@/lib/api';
 import { AgentLogo } from '@/components/AgentLogo';
 import { basename } from '@/lib/utils';
+import { Tip } from '@/components/ui/tooltip';
 import { COMPOSER_IMAGE_TILE, focusIndexAfterRemoval, formatBytes, isImageAttachment, type PendingUpload } from './composerAttachmentIntake';
 import { ImageViewer } from './ImageViewer';
 import { quoteLabel } from './quotes';
@@ -43,14 +44,16 @@ function Chip({ icon, children, meta, title, removeLabel, disabled, onRemove, on
   const { t } = useLingui();
   const label = removeLabel ?? t`移除`;
   return (
-    <span title={title} className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-md bg-subtle pl-1.5 pr-0.5 text-xs text-fg-2 md:h-6 md:min-h-0">
-      <span className="shrink-0 text-fg-3 [&_svg]:size-3">{icon}</span>
-      {onOpen ? <button type="button" data-attachment-tile disabled={disabled} onClick={onOpen} className="min-h-11 min-w-0 truncate rounded text-left hover:underline focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-0">{children}</button> : <span className="min-w-0 truncate">{children}</span>}
-      {meta && <span className="shrink-0 tabular-nums text-fg-3">{meta}</span>}
-      {onRemove
-        ? <button type="button" data-attachment-tile aria-label={label} disabled={disabled} onClick={onRemove} className="grid size-11 shrink-0 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-50 md:size-4"><IconX className="size-3" /></button>
-        : <span aria-hidden className="size-11 shrink-0 md:size-4" />}
-    </span>
+    <Tip label={title}>
+      <span className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-md bg-subtle pl-1.5 pr-0.5 text-xs text-fg-2 md:h-6 md:min-h-0">
+        <span className="shrink-0 text-fg-3 [&_svg]:size-3">{icon}</span>
+        {onOpen ? <button type="button" data-attachment-tile disabled={disabled} onClick={onOpen} className="min-h-11 min-w-0 truncate rounded text-left hover:underline focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-0">{children}</button> : <span className="min-w-0 truncate">{children}</span>}
+        {meta && <span className="shrink-0 tabular-nums text-fg-3">{meta}</span>}
+        {onRemove
+          ? <button type="button" data-attachment-tile aria-label={label} disabled={disabled} onClick={onRemove} className="grid size-11 shrink-0 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-50 md:size-4"><IconX className="size-3" /></button>
+          : <span aria-hidden className="size-11 shrink-0 md:size-4" />}
+      </span>
+    </Tip>
   );
 }
 
@@ -70,19 +73,21 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
          * real button. The failure is reported once, because a silent grey square is exactly the
          * "上传失败" the design refuses to ship.
          */
-        <button
-          type="button"
-          data-attachment-tile
-          aria-label={t`图片无法加载，重试：${attachment.name}`}
-          title={attachment.name}
-          onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}
-          className="grid shrink-0 place-items-center rounded-lg border border-line bg-subtle text-fg-4 transition-colors hover:text-fg-3"
-          style={TILE_STYLE}
-        >
-          <IconImage className="size-5" />
-        </button>
+        <Tip label={attachment.name}>
+          <button
+            type="button"
+            data-attachment-tile
+            aria-label={t`图片无法加载，重试：${attachment.name}`}
+            onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}
+            className="grid shrink-0 place-items-center rounded-lg border border-line bg-subtle text-fg-4 transition-colors hover:text-fg-3"
+            style={TILE_STYLE}
+          >
+            <IconImage className="size-5" />
+          </button>
+        </Tip>
       ) : (
         <ImageViewer src={source} name={attachment.name}>
+          {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
           <button type="button" data-attachment-tile aria-label={t`预览图片：${attachment.name}`} title={attachment.name} className="grid shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-lg border border-line bg-subtle" style={TILE_STYLE}>
             {/* Remounting on retry is what makes the browser ask for the bytes again; the button
                 itself stays, so focus is never lost to a failed load. */}
@@ -110,10 +115,12 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
 
 function UploadingTile({ name }: { name: string }) {
   return (
-    <span role="status" title={name} className="grid shrink-0 place-items-center gap-1 rounded-lg border border-dashed border-line-strong bg-subtle text-2xs text-fg-3" style={TILE_STYLE}>
-      <Spinner className="size-4" />
-      <span><Trans>上传中</Trans></span>
-    </span>
+    <Tip label={name}>
+      <span role="status" className="grid shrink-0 place-items-center gap-1 rounded-lg border border-dashed border-line-strong bg-subtle text-2xs text-fg-3" style={TILE_STYLE}>
+        <Spinner className="size-4" />
+        <span><Trans>上传中</Trans></span>
+      </span>
+    </Tip>
   );
 }
 

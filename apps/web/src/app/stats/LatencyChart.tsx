@@ -61,7 +61,7 @@ export function LatencyChart({ latency, kind, onKind }: { latency: StatsLatency 
                   onMouseEnter={() => { setIndex(rowIndex); setHighlight(row); }}
                   onMouseLeave={() => setHighlight(null)}
                 >
-                  <span className="truncate text-xs text-fg-2" title={row.label}>{ellipsizeMiddle(row.label)}</span>
+                  <Tip label={row.label}><span className="truncate text-xs text-fg-2">{ellipsizeMiddle(row.label)}</span></Tip>
                   <span className="relative h-full">
                     {/* The scale sits behind the bars, the way the trend chart draws its own grid; rows
                         have no gap between them so the lines read as continuous. */}

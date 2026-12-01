@@ -26,6 +26,7 @@ import { useServerBadge } from './useServerLabel';
 import type { AssistantSetupState } from './work-items/AssistantSetup';
 import { useStatusLabel } from './work-items/parts';
 import { Progress } from '@/components/ui/progress';
+import { Tip } from '@/components/ui/tooltip';
 
 export interface GitChanges { changes: number; added: number; removed: number }
 
@@ -129,22 +130,23 @@ function CopyValue({ value, display, label }: { value: string; display?: ReactNo
   const { t } = useLingui();
   const copied = useFeedbackPulse<HTMLButtonElement>(value);
   return (
-    <button
-      type="button"
-      ref={copied.ref}
-      title={t`复制${label}`}
-      aria-label={t`复制${label}`}
-      onClick={() => void copyText(value).then((done) => {
-        if (!done) return;
-        copied.show();
-      })}
-      className="group/row -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded-md px-1 text-left hover:bg-hover"
-    >
-      <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">{display ?? value}</span>
-      {copied.shown
-        ? <IconCheck className="size-3 shrink-0 text-success" />
-        : <IconCopy className={cn('size-3 shrink-0 text-fg-4', rowReveal)} />}
-    </button>
+    <Tip label={t`复制${label}`}>
+      <button
+        type="button"
+        ref={copied.ref}
+        aria-label={t`复制${label}`}
+        onClick={() => void copyText(value).then((done) => {
+          if (!done) return;
+          copied.show();
+        })}
+        className="group/row -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded-md px-1 text-left hover:bg-hover"
+      >
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">{display ?? value}</span>
+        {copied.shown
+          ? <IconCheck className="size-3 shrink-0 text-success" />
+          : <IconCopy className={cn('size-3 shrink-0 text-fg-4', rowReveal)} />}
+      </button>
+    </Tip>
   );
 }
 
@@ -156,13 +158,13 @@ function ContextValue({ usage }: { usage: ContextUsage }) {
   const percent = Math.round(usage.used / usage.size * 100);
   const tone = ratio >= 0.9 ? 'danger' : ratio >= 0.75 ? 'warning' : 'neutral';
   return (
-    <span className="flex min-w-0 items-center gap-2" title={`${limitLabel} ${compactTokens(usage.size)} tokens`}>
+    <Tip label={`${limitLabel} ${compactTokens(usage.size)} tokens`}><span className="flex min-w-0 items-center gap-2">
       <Progress role="meter" value={ratio} tone={tone} label={limitLabel} className="h-1 w-16 shrink-0" />
       <span className="min-w-0 truncate text-xs tabular-nums text-fg-2">
         {percent}% · {compactTokens(usage.used)} / {compactTokens(usage.size)}
         {usage.cost && <span className="text-fg-3"> · {usage.cost.currency} {usage.cost.amount.toFixed(2)}</span>}
       </span>
-    </span>
+    </span></Tip>
   );
 }
 
@@ -286,7 +288,7 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <div className="line-clamp-2 break-words text-(length:--text-h3) font-semibold leading-[22px] text-fg" title={title}>{title}</div>
+            <Tip label={title}><div className="line-clamp-2 break-words text-(length:--text-h3) font-semibold leading-[22px] text-fg">{title}</div></Tip>
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-3" role="status">
               {state?.tone === 'accent' ? <Spinner className="size-3 text-fg-3" /> : state && <StatusDot tone={state.tone} pulse={state.pulse} />}
               <span className={cn('min-w-0 truncate', state?.tone === 'warning' && 'text-warning', state?.tone === 'danger' && 'text-danger')}>

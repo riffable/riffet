@@ -4,6 +4,7 @@ import type { WorkItem, WorkItemAssignee, WorkItemStatus, WorkItemVerification }
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Spinner, StatusDot } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
 import { useLists } from '../state/stores';
@@ -97,7 +98,7 @@ export function LiveMark({ live, words = true, className }: { live: WorkItemLive
   return (
     <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-2xs', live === 'waiting' ? 'text-warning' : 'text-danger', className)}>
       {live === 'running'
-        ? <span role="img" aria-label={label(live)} title={label(live)} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span>
+        ? <Tip label={label(live)}><span role="img" aria-label={label(live)} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span></Tip>
         : <StatusDot tone={tone} label={spoken ? undefined : label(live)} />}
       {spoken && label(live)}
     </span>
@@ -109,9 +110,11 @@ export function AssigneeMark({ assignee, size = 14 }: { assignee: WorkItemAssign
   const label = useAssigneeLabel()(assignee);
   const owner = useLists((state) => state.owner);
   return (
-    <span role="img" aria-label={label} title={label} className="inline-flex shrink-0">
-      {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} /> : <AgentLogo backend={assignee.backendId} size={size} style={agentMarkStyle(assignee.backendId)} />}
-    </span>
+    <Tip label={label}>
+      <span role="img" aria-label={label} className="inline-flex shrink-0">
+        {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} /> : <AgentLogo backend={assignee.backendId} size={size} style={agentMarkStyle(assignee.backendId)} />}
+      </span>
+    </Tip>
   );
 }
 

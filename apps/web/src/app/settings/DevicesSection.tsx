@@ -14,6 +14,7 @@ import { useStores } from '../state/stores';
 import { PushKeySection } from './PushKeySection';
 import { SecurityLog } from './SecurityLog';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
+import { Tip } from '@/components/ui/tooltip';
 
 const isPhone = (device: DeviceInfo) => device.platform === 'android' || device.platform === 'ios';
 
@@ -101,7 +102,7 @@ export function DevicesSection({ settings, onSaved }: { settings: AppSettings; o
     return <div key={device.id} className="flex items-center gap-3 py-3.5 max-md:py-3">
       <Icon className="size-4 shrink-0 text-fg-3" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm font-medium text-fg" title={device.name}>{device.name}</span>
+        <Tip label={device.name}><span className="truncate text-sm font-medium text-fg">{device.name}</span></Tip>
         {status && <span className="flex items-center gap-1.5 text-xs text-fg-3">{device.online && <StatusDot tone="success" />}{status}</span>}
       </div>
       <Button size="sm" variant="danger-ghost" className="max-md:min-h-11" disabled={busy} onClick={() => void remove(device)}><Trans>移除</Trans></Button>

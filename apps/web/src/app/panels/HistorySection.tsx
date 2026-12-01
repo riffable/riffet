@@ -210,14 +210,14 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
           const labels = shownRefs(commit.refs);
           const head = commit.refs.some((label) => label.current || label.kind === 'head');
           return (
-            <button key={commit.hash} type="button" aria-pressed={selected === commit.hash} onClick={() => setSelected((current) => (current === commit.hash ? undefined : commit.hash))}
-              className={cn('flex w-full items-center gap-1.5 pl-2 pr-3 text-left hover:bg-hover', selected === commit.hash && 'bg-active hover:bg-active')} style={{ height: ROW }} title={`${commit.author} · ${gitDateTime(commit.date)}`}>
+            <Tip key={commit.hash} label={`${commit.author} · ${gitDateTime(commit.date)}`}><button type="button" aria-pressed={selected === commit.hash} onClick={() => setSelected((current) => (current === commit.hash ? undefined : commit.hash))}
+              className={cn('flex w-full items-center gap-1.5 pl-2 pr-3 text-left hover:bg-hover', selected === commit.hash && 'bg-active hover:bg-active')} style={{ height: ROW }}>
               <GraphCell row={rows[index]!} head={head} lanes={lanes} />
               {labels.slice(0, 2).map((label) => <RefChip key={`${label.kind}:${label.name}`} label={label} />)}
               {labels.length > 2 && <span className="shrink-0 text-2xs text-fg-4">+{labels.length - 2}</span>}
               <span className={cn('min-w-0 flex-1 truncate text-sm', commit.parents.length > 1 ? 'text-fg-3' : 'text-fg')}>{commit.subject}</span>
               <span className="shrink-0 text-2xs tabular-nums text-fg-4">{gitTimeAgo(commit.date)}</span>
-            </button>
+            </button></Tip>
           );
         })}
         {log?.more && <div ref={sentinel} className="flex h-10 items-center justify-center">{busy === 'more' && <Spinner />}</div>}
@@ -250,13 +250,13 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
                   const directory = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
                   const tone = file.status === 'A' ? 'text-success' : file.status === 'D' ? 'text-danger' : file.status === 'R' ? 'text-accent' : 'text-warning';
                   return (
-                    <button key={file.path} type="button" onClick={() => onShowFile({ path: file.path, commit: detail.hash, ...(file.originalPath ? { from: file.originalPath } : {}) })}
-                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-hover max-md:h-11 no-hover:h-11" title={file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}>
+                    <Tip key={file.path} label={file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}><button type="button" onClick={() => onShowFile({ path: file.path, commit: detail.hash, ...(file.originalPath ? { from: file.originalPath } : {}) })}
+                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-hover max-md:h-11 no-hover:h-11">
                       <span className="min-w-0 shrink truncate text-fg">{basename(file.path)}</span>
                       <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{directory}</span>
                       {(file.added || file.removed) ? <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">{file.added ? <span className="text-success">+{file.added}</span> : null}{file.removed ? <span className="text-danger">−{file.removed}</span> : null}</span> : null}
                       <span className={cn('w-3 shrink-0 text-center font-mono text-xs font-semibold', tone)}>{file.status}</span>
-                    </button>
+                    </button></Tip>
                   );
                 })}
               </>

@@ -465,7 +465,7 @@ export function AttemptGroupPage({ groupId, findSession, onOpenSession, onAdopte
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg">{labelOf(attempt)}</span>
                   {isAdopted
                     ? <span className="text-xs font-medium text-success"><Trans>已采用</Trans></span>
-                    : recommended?.sessionId === attempt.sessionId && !group.adopted && <span className="text-xs font-medium text-accent" title={t`已完成里改动最小`}><Trans>推荐</Trans></span>}
+                    : recommended?.sessionId === attempt.sessionId && !group.adopted && <Tip label={t`已完成里改动最小`}><span className="text-xs font-medium text-accent"><Trans>推荐</Trans></span></Tip>}
                   <span className="text-xs text-fg-3">{state === 'idle' ? t({ message: '已完成', context: 'session-status-finished' }) : state === 'failed' ? t`失败` : state === 'interrupted' ? t`已中断` : state === 'waiting' ? t`待处理` : t`运行中`}</span>
                 </header>
                 <p className="truncate font-mono text-xs text-fg-4">{attempt.branch}</p>

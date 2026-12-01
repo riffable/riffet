@@ -5,6 +5,7 @@ import { IconBookOpen, IconFileText, IconLanguages, IconListChecks, IconMessageS
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
+import { Tip } from '@/components/ui/tooltip';
 import { HttpError } from '@/lib/errors';
 import { localizedText, runPluginCommandStream, usePlugins } from '@/lib/plugins';
 import { toast } from '@/lib/toast';
@@ -252,7 +253,7 @@ export function MessageCommandBlock({ icon, title, running: explicitRunning, tex
           {!running && text !== undefined && <CopyButton text={text} />}
           {error !== undefined && action && <Button variant="ghost" size="xs" onClick={action.onClick}>{action.label}</Button>}
           {error !== undefined && onRetry && <Button variant="ghost" size="xs" onClick={onRetry}>{t`重试`}</Button>}
-          <Button variant="ghost" size="icon-xs" aria-label={t`关闭`} title={t`关闭`} onClick={onClose}><IconX /></Button>
+          <Tip label={t`关闭`}><Button variant="ghost" size="icon-xs" aria-label={t`关闭`} onClick={onClose}><IconX /></Button></Tip>
         </div>
       </div>
       {text !== undefined && <div className="mt-2 min-h-0 min-w-0 overflow-y-auto"><Markdown text={text} /></div>}

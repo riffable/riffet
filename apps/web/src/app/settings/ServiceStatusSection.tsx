@@ -379,7 +379,7 @@ function ServerCard({ data }: { data: ServiceMonitorSnapshot }) {
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent [&_svg]:size-5"><IconServer /></span>
           <div className="flex min-w-0 flex-col">
             <span className="flex items-center gap-2 text-sm font-medium text-fg">Riffet {process.version}</span>
-            <span className="truncate text-xs text-fg-3" title={host.cpuModel}>{host.hostname} · {host.cpuModel}</span>
+            <Tip label={host.cpuModel}><span className="truncate text-xs text-fg-3">{host.hostname} · {host.cpuModel}</span></Tip>
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
@@ -440,7 +440,7 @@ function MemoryShare({ processes }: { processes: ServiceProcess[] }) {
         <span className="tabular-nums text-fg">{formatBytes(total)}</span>
       </div>
       <span className="flex h-2 overflow-hidden rounded-full bg-muted">
-        {kinds.map((item) => <span key={item.kind} className="h-full transition-[width] duration-[var(--duration-medium)] ease-[var(--ease-out-soft)]" style={{ width: `${(item.bytes / total) * 100}%`, background: KIND_META[item.kind].color }} title={t`${kindLabel(KIND_META[item.kind].label)} ${formatBytes(item.bytes)}`} />)}
+        {kinds.map((item) => <Tip label={t`${kindLabel(KIND_META[item.kind].label)} ${formatBytes(item.bytes)}`}><span key={item.kind} className="h-full transition-[width] duration-[var(--duration-medium)] ease-[var(--ease-out-soft)]" style={{ width: `${(item.bytes / total) * 100}%`, background: KIND_META[item.kind].color }} /></Tip>)}
       </span>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {kinds.map((item) => (
@@ -551,14 +551,14 @@ function ProcessTable({ processes, agentProcesses, terminating, onTerminate }: {
                             <Badge tone={meta.tone}>{kindLabel(meta.label)}</Badge>
                             <span className="shrink-0 font-mono text-2xs text-fg-4">{process.pid}</span>
                           </span>
-                          <span className="truncate font-mono text-2xs text-fg-4" title={process.command}>{process.command}</span>
+                          <Tip label={process.command}><span className="truncate font-mono text-2xs text-fg-4">{process.command}</span></Tip>
                         </span>
                       </div>
                     </td>
                     <td className="max-w-[12rem]">
                       {process.sessionTitle || process.backendId ? (
                         <span className="flex min-w-0 flex-col">
-                          <span className="truncate text-fg-2" title={process.sessionTitle}>{process.sessionTitle || t`未命名会话`}</span>
+                          <Tip label={process.sessionTitle}><span className="truncate text-fg-2">{process.sessionTitle || t`未命名会话`}</span></Tip>
                           {process.backendId && (
                             <span className="inline-flex min-w-0 items-center gap-1.5 text-2xs text-fg-4">
                               <AgentMark backend={process.backendId} size={14} className="shrink-0" />

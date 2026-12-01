@@ -4,6 +4,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { IconCopy, IconEye, IconFileCode2 } from '@/components/icons';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { copyWithToast } from '@/lib/files';
 import { cn, errorMessage } from '@/lib/utils';
@@ -108,10 +109,10 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-subtle text-accent"><IconEye className="size-4" /></span>
         <span className="min-w-0 flex-1">
           <span className="block text-xs font-medium text-fg-3"><Trans>交互预览</Trans></span>
-          <span className="block truncate text-sm font-medium text-fg" title={name}>{name}</span>
+          <Tip label={name}><span className="block truncate text-sm font-medium text-fg">{name}</span></Tip>
           {!projectId && <span className="mt-0.5 block text-xs text-fg-3"><Trans>当前会话未关联项目，无法预览</Trans></span>}
         </span>
-        <span className="hidden max-w-[45%] truncate font-mono text-2xs text-fg-4 sm:block" title={reference.path}>{reference.path}</span>
+        <Tip label={reference.path}><span className="hidden max-w-[45%] truncate font-mono text-2xs text-fg-4 sm:block">{reference.path}</span></Tip>
       </button>
       {!projectId && copyButton}
 

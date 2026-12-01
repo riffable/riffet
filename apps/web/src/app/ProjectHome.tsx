@@ -10,6 +10,7 @@ import { Spinner, StatusDot } from '@/components/ui/controls';
 import { FeedbackNotices, type FeedbackMessage } from '@/components/ui/feedback-notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Tip } from '@/components/ui/tooltip';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { api, apiFor, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
@@ -551,12 +552,14 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             <span className="min-w-0 truncate font-medium">{t`选择目录…`}</span>
           </button>
         ) : <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" title={project?.cwd} className={pillClass}>
-              <IconFolderClosed className="size-3.5 shrink-0 text-fg-3" />
-              <span className="min-w-0 truncate font-medium">{project?.system === 'task-workspace' || !project ? t`未关联项目` : project.name}</span>
-            </button>
-          </DropdownMenuTrigger>
+          <Tip label={project?.cwd}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className={pillClass}>
+                <IconFolderClosed className="size-3.5 shrink-0 text-fg-3" />
+                <span className="min-w-0 truncate font-medium">{project?.system === 'task-workspace' || !project ? t`未关联项目` : project.name}</span>
+              </button>
+            </DropdownMenuTrigger>
+          </Tip>
           <DropdownMenuContent align="start" className="w-[min(22rem,calc(100vw-1.5rem))]">
             <DirectoryMenu
               directories={scopedDirectories}

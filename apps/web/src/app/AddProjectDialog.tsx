@@ -4,6 +4,7 @@ import { IconFolderOpen, IconPlus } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { errorMessage, tildePath } from '@/lib/utils';
 import { hostInfo } from '@/lib/platform';
@@ -81,11 +82,13 @@ export function AddProjectDialog({ open, onOpenChange, onSubmit, onError }: { op
                   <span className="text-sm font-medium text-fg"><Trans>收藏的目录</Trans></span>
                   <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
                     {quickPicks.map((favorite) => (
-                      <button key={favorite.id} type="button" disabled={busy} title={favorite.path} onClick={() => void submit(favorite.path)} className="flex h-7 max-w-full items-center gap-1.5 rounded-md bg-subtle px-2 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 max-md:h-10 max-md:px-3">
-                        <FavoriteStar className="size-3" />
-                        <span className="min-w-0 truncate">{favoriteName(favorite)}</span>
-                        <span className="hidden min-w-0 max-w-40 truncate font-mono text-2xs text-fg-4 sm:inline">{tildePath(favorite.path)}</span>
-                      </button>
+                      <Tip key={favorite.id} label={favorite.path}>
+                        <button type="button" disabled={busy} onClick={() => void submit(favorite.path)} className="flex h-7 max-w-full items-center gap-1.5 rounded-md bg-subtle px-2 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 max-md:h-10 max-md:px-3">
+                          <FavoriteStar className="size-3" />
+                          <span className="min-w-0 truncate">{favoriteName(favorite)}</span>
+                          <span className="hidden min-w-0 max-w-40 truncate font-mono text-2xs text-fg-4 sm:inline">{tildePath(favorite.path)}</span>
+                        </button>
+                      </Tip>
                     ))}
                   </div>
                   <span className="text-xs text-fg-3"><Trans>直接添加为项目</Trans></span>

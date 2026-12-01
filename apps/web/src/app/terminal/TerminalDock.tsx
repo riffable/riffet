@@ -147,16 +147,17 @@ export function TerminalDock({
                   !isPrimary && isSplit && 'bg-hover/70 text-fg-2',
                 )}
               >
-                <button
-                  type="button"
-                  onClick={() => onSelect(terminal.id)}
-                  title={tooltip}
-                  aria-current={isPrimary || undefined}
-                  className={cn('flex h-full min-w-0 items-center gap-1.5 rounded-md pl-2 pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', fullscreen && 'pl-2.5')}
-                >
-                  <IconTerminal className="size-3.5 shrink-0" />
-                  <span className="truncate">{label}</span>
-                </button>
+                <Tip label={tooltip}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(terminal.id)}
+                    aria-current={isPrimary || undefined}
+                    className={cn('flex h-full min-w-0 items-center gap-1.5 rounded-md pl-2 pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', fullscreen && 'pl-2.5')}
+                  >
+                    <IconTerminal className="size-3.5 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                </Tip>
                 {/* The slot keeps its width while the button is hidden, so a tab does not change width
                     under the pointer. Touch has no hover: only the current tab has the button, at 44. */}
                 <span className="mr-1 grid size-5 shrink-0 place-items-center no-hover:mr-0 no-hover:size-auto">

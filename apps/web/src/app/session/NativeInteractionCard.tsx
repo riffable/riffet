@@ -3,6 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Input, Kbd, Spinner } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError } from '@/lib/api';
 import { formatTime } from '@/lib/i18n/format';
 import { toast } from '@/lib/toast';
@@ -40,7 +41,7 @@ function ExpiryCountdown({ sessionId, interaction }: { sessionId: string; intera
         {remaining > 0 ? t`${formatRemaining(remaining)} 后自动拒绝` : t`已超时，自动拒绝`}
       </span>
       <span className="sr-only">{remaining > 0 ? t`${formatTime(expiresAt)} 自动拒绝` : t`已超时，自动拒绝`}</span>
-      {extendable && <Button variant="quiet" size="xs" className="shrink-0" disabled={extending} onClick={extend} title={t`再等 10 分钟`}><Trans>延长</Trans></Button>}
+      {extendable && <Tip label={t`再等 10 分钟`}><Button variant="quiet" size="xs" className="shrink-0" disabled={extending} onClick={extend}><Trans>延长</Trans></Button></Tip>}
     </>
   );
 }
@@ -273,7 +274,7 @@ export function NativeInteractionCard({
       onKeyDown={onCardKeyDown}
     >
       <header className="flex min-w-0 items-center gap-2">
-        <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={title}>{title}</h3>
+        <Tip label={title}><h3 className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{title}</h3></Tip>
         {shortcutHint && <span className="hidden shrink-0 text-xs text-fg-3 md:group-focus-within:inline">{shortcutHint}</span>}
         {shown.expiresAt && submission?.phase !== 'success' && <ExpiryCountdown sessionId={sessionId} interaction={{ ...shown, expiresAt: shown.expiresAt }} />}
         {counter && <span className="shrink-0 text-xs text-fg-3">{counter}</span>}
@@ -374,18 +375,18 @@ export function NativeInteractionCard({
           const submitsSelection = action.id === 'answer' || action.id === 'submit';
           const posting = action.id === postingAction;
           return (
-            <Button
-              key={action.id}
-              size="xs"
-              variant={action.tone === 'danger' ? 'danger-ghost' : submitsSelection || action.tone === 'primary' ? 'primary' : 'secondary'}
-              className="h-auto min-h-11 max-w-full whitespace-normal px-3 py-2 text-sm md:h-7 md:min-h-0 md:max-w-none md:whitespace-nowrap md:px-2.5 md:py-0 md:text-xs"
-              busy={posting}
-              disabled={!posting && (!connected || busy || (submitsSelection && !answerPresent))}
-              title={action.id === 'skip' ? t`跳过这组问题` : undefined}
-              onClick={() => { void submit(action.id); }}
-            >
-              {actionLabel(action)}
-            </Button>
+            <Tip key={action.id} label={action.id === 'skip' ? t`跳过这组问题` : undefined}>
+              <Button
+                size="xs"
+                variant={action.tone === 'danger' ? 'danger-ghost' : submitsSelection || action.tone === 'primary' ? 'primary' : 'secondary'}
+                className="h-auto min-h-11 max-w-full whitespace-normal px-3 py-2 text-sm md:h-7 md:min-h-0 md:max-w-none md:whitespace-nowrap md:px-2.5 md:py-0 md:text-xs"
+                busy={posting}
+                disabled={!posting && (!connected || busy || (submitsSelection && !answerPresent))}
+                onClick={() => { void submit(action.id); }}
+              >
+                {actionLabel(action)}
+              </Button>
+            </Tip>
           );
         })}
         {submission?.phase === 'unknown' && <Button size="xs" variant="secondary" className="h-auto min-h-11 px-3 text-sm md:h-7 md:min-h-0 md:px-2.5 md:text-xs" disabled={!connected || syncing} onClick={() => { void post(retryInteraction(state)); }}><Trans>重试</Trans></Button>}

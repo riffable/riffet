@@ -191,9 +191,9 @@ export function RecordsLog({ log, records, tone, wrap, storageKey }: {
             return [...counts].sort((a, b) => b[1] - a[1]).map(([value]) => value);
           }}
         />
-        <span className="shrink-0 px-1 text-2xs tabular-nums text-fg-4" title={t`显示的记录 / 全部记录`}>
+        <Tip label={t`显示的记录 / 全部记录`}><span className="shrink-0 px-1 text-2xs tabular-nums text-fg-4">
           {shown.reduce((count, row) => count + Number(row.kind === 'record'), 0)}/{recordCount}
-        </span>
+        </span></Tip>
         <Tip label={frozen === undefined ? t`暂停` : t`继续`}>
           <Button size="icon-xs" variant="quiet" aria-label={frozen === undefined ? t`暂停` : t`继续`} aria-pressed={frozen !== undefined} className={cn(frozen !== undefined && 'bg-hover text-fg')} onClick={() => setFrozen((current) => (current === undefined ? log : undefined))}>
             {frozen === undefined ? <IconPause /> : <IconPlay />}
@@ -243,17 +243,17 @@ const LogRow = memo(function LogRow({ row, columns, widths, tones, wrap, onTerm 
       {columns.map((column, index) => {
         const value = row.fields[column] ?? '';
         return (
-          <button
-            key={column} type="button" tabIndex={-1} title={`${column}:${value}`}
+          <Tip key={column} label={`${column}:${value}`}><button
+            type="button" tabIndex={-1}
             onClick={(event) => onTerm(column, value, event.altKey)}
             style={{ width: `${width[index] ?? 0}ch` }}
             className={cn('shrink-0 overflow-hidden text-left whitespace-pre text-ellipsis hover:text-fg', column === 'tag' ? 'text-fg-2' : 'text-fg-4')}
-          >{value}</button>
+          >{value}</button></Tip>
         );
       })}
       {row.fields.level !== undefined && (
-        <button type="button" tabIndex={-1} title={`level:${row.fields.level}`} onClick={() => onTerm('level', row.fields.level!, false)}
-          className={cn('mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-sm text-2xs font-semibold', levelTone ? CAP[levelTone] : 'bg-muted text-fg-3')}>{row.fields.level}</button>
+        <Tip label={`level:${row.fields.level}`}><button type="button" tabIndex={-1} onClick={() => onTerm('level', row.fields.level!, false)}
+          className={cn('mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-sm text-2xs font-semibold', levelTone ? CAP[levelTone] : 'bg-muted text-fg-3')}>{row.fields.level}</button></Tip>
       )}
       <span className={cn('min-w-0', wrap ? 'flex-1 whitespace-pre-wrap break-words' : 'whitespace-pre', levelTone ? MESSAGE[levelTone] : 'text-fg-2')}>{row.fields.message ?? row.text}</span>
     </div>

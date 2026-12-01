@@ -3,6 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { IconChevronRight } from '@/components/icons';
 import { Collapse } from '@/components/ui/collapse';
 import { CopyButton } from '@/components/ui/copy-button';
+import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { presentFailure } from './failurePresentation';
 import { useRemembered } from './rememberedState';
@@ -18,10 +19,10 @@ export function FailureDetails({ text, detail, leading, className, reveal, retry
     {leading && <span className="col-start-1 row-start-1 grid place-items-center">{leading}</span>}
     <div className={cn('flex min-h-6 min-w-0 items-center gap-1 no-hover:min-h-11', leading && 'col-start-2 row-start-1')}>
       {/* With diagnostics behind it the reason keeps to one line until opened; the arrow beside it opens both. */}
-      <span title={description.detail && !open ? description.summary : undefined} className={cn('min-w-0 select-text', description.detail && !open ? 'truncate' : 'whitespace-pre-wrap')}>{description.summary}</span>
-      {description.detail && <button type="button" aria-expanded={open} aria-controls={id} aria-label={t`详情`} title={t`详情`} onClick={() => setOpen(!open)} className="inline-grid size-6 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg no-hover:size-11">
+      <Tip label={description.detail && !open ? description.summary : undefined}><span className={cn('min-w-0 select-text', description.detail && !open ? 'truncate' : 'whitespace-pre-wrap')}>{description.summary}</span></Tip>
+      {description.detail && <Tip label={t`详情`}><button type="button" aria-expanded={open} aria-controls={id} aria-label={t`详情`} onClick={() => setOpen(!open)} className="inline-grid size-6 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg no-hover:size-11">
           <IconChevronRight aria-hidden className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
-        </button>}
+        </button></Tip>}
     </div>
     {description.detail && <Collapse open={open} className={leading ? 'col-start-2 row-start-2' : undefined}>
         <span id={id} className="relative mt-1 block rounded-lg bg-subtle text-xs text-fg-3">
