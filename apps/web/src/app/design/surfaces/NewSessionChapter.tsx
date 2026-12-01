@@ -133,7 +133,7 @@ function Start() {
       <Frame className="flex flex-col items-center gap-3 p-8 max-md:p-4">
         <div className="flex w-full max-w-[720px] flex-col gap-1.5">
           <ProjectChip name="riffet" />
-          <ComposerCard shape="hero" placeholder={t`描述任务…`} model="Opus 5.5 · high" leadingModel />
+          <ComposerCard shape="hero" placeholder={t`描述任务…`} model="Opus 5.5" leadingModel />
         </div>
         {/* design-rules: allow the menu starts 2px left of the button so both agent marks share one line */}
         <div className="w-full max-w-[720px] overflow-x-auto pb-1 pl-[38px]">

@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The composer model button now shows only the model name; effort, Fast, MAX, and context window parameters stay in the model panel, with desktop hover showing the full summary (Web, Mac, Android).
 - In a single Web workspace pane, output files open in a diff dialog and conversation file links open in the side panel. Choose “Open side by side” to split. Switching conversations from the sidebar keeps the file pane in place.
 - Claude `Read` image previews show the image returned by that call, even after the file is overwritten or deleted.
 - Pi conversations now have a live terminal. You can type in Pi, switch models, and answer extension prompts there. Restarting Riffet reconnects to the same terminal.

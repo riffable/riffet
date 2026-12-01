@@ -494,6 +494,9 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const waited = useLingering(loading, WAIT_GRACE_MS);
   const retryTitle = retryOnly && !loading ? failure ?? t`没有可用模型` : undefined;
   const tags = selectionTags(params);
+  const paramTags = [tags.effort, tags.fast && 'Fast', tags.max && 'MAX', tags.context].filter((tag): tag is string => Boolean(tag));
+  const summaryTip = paramTags.length ? [label, ...paramTags].join(' · ') : undefined;
+  const triggerTip = retryTitle ?? failure ?? summaryTip;
   const selectedEffort = params.find((param) => paramKind(param) === 'effort')?.value;
   const sorted = useMemo(() => [...params].sort((a, b) => kindOrder[paramKind(a)] - kindOrder[paramKind(b)]), [params]);
   const filtered = useMemo(() => {
@@ -789,29 +792,25 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   // On mobile the sheet needs its own scroll lock; on desktop let Popover inherit modal state when inside a Dialog.
   const picker = (
     <Popover modal={isMobile || undefined} open={open} onOpenChange={(next) => { if (next) startOpen(); setOpen(next); }}>
-      <PopoverTrigger
-        data-model-picker
-        aria-label={retryOnly ? t`重新加载模型列表` : t({ message: '选择模型', context: 'session-model-picker-label' })}
-        aria-description={retryTitle ?? failure}
-        aria-busy={loading || undefined}
-        title={retryTitle ?? failure}
-        disabled={disabled || (!models.length && !retryOnly && !failure && !picksAgent && !agentColumn)}
-        // With nothing to list the trigger opens no popup.
-        {...(retryOnly ? { 'aria-haspopup': undefined, 'aria-expanded': undefined, 'aria-controls': undefined, 'aria-disabled': retryHeld || undefined } : {})}
-        // Radix skips its toggle for a prevented click, so an empty list is read again instead of opened.
-        onClick={retryOnly ? (event) => { event.preventDefault(); if (!retryHeld) onRetry?.(); } : undefined}
-        className={cn('group/model inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg', inlineParams && mobilePickerTriggerClass, !models.length && failure && 'text-danger hover:text-danger', retryHeld && 'opacity-60 hover:bg-transparent', className)}
-      >
-        {leading}
-        <span className={cn('max-w-32 truncate sm:max-w-44', inlineParams && 'min-w-0 flex-1 max-w-none text-left sm:max-w-none', labelClassName)}>{label}</span>
-        {tags.effort && <span className="shrink-0 text-xs text-fg-3 transition-colors group-hover/model:text-fg-2">{tags.effort}</span>}
-        {/* Parameters read as words in the effort's own style: a glyph or chip apiece was noise. */}
-        {tags.fast && <span className="shrink-0 text-xs text-fg-3 transition-colors group-hover/model:text-fg-2">Fast</span>}
-        {tags.max && <span className="shrink-0 text-xs text-fg-3 transition-colors group-hover/model:text-fg-2">MAX</span>}
-        {tags.context && <span className="shrink-0 text-xs text-fg-3 transition-colors group-hover/model:text-fg-2">{tags.context}</span>}
-        {failure && <StatusDot tone="warning" />}
-        {loading ? waited && <Spinner className="size-3 shrink-0 text-fg-4" /> : retryOnly ? <IconRotateCw aria-hidden className="size-3 shrink-0" /> : null}
-      </PopoverTrigger>
+      <Tip label={triggerTip} side="top" disabled={inlineParams || open || !triggerTip}>
+        <PopoverTrigger
+          data-model-picker
+          aria-label={retryOnly ? t`重新加载模型列表` : t({ message: '选择模型', context: 'session-model-picker-label' })}
+          aria-description={retryTitle ?? failure ?? (paramTags.length ? paramTags.join(' · ') : undefined)}
+          aria-busy={loading || undefined}
+          disabled={disabled || (!models.length && !retryOnly && !failure && !picksAgent && !agentColumn)}
+          // With nothing to list the trigger opens no popup.
+          {...(retryOnly ? { 'aria-haspopup': undefined, 'aria-expanded': undefined, 'aria-controls': undefined, 'aria-disabled': retryHeld || undefined } : {})}
+          // Radix skips its toggle for a prevented click, so an empty list is read again instead of opened.
+          onClick={retryOnly ? (event) => { event.preventDefault(); if (!retryHeld) onRetry?.(); } : undefined}
+          className={cn('group/model inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg', inlineParams && mobilePickerTriggerClass, !models.length && failure && 'text-danger hover:text-danger', retryHeld && 'opacity-60 hover:bg-transparent', className)}
+        >
+          {leading}
+          <span className={cn('max-w-32 truncate sm:max-w-44', inlineParams && 'min-w-0 flex-1 max-w-none text-left sm:max-w-none', labelClassName)}>{label}</span>
+          {failure && <StatusDot tone="warning" />}
+          {loading ? waited && <Spinner className="size-3 shrink-0 text-fg-4" /> : retryOnly ? <IconRotateCw aria-hidden className="size-3 shrink-0" /> : null}
+        </PopoverTrigger>
+      </Tip>
       <PopoverContent
         ref={contentRef}
         tabIndex={-1}

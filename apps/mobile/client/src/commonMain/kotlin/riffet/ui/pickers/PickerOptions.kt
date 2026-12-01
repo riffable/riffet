@@ -243,7 +243,7 @@ fun toggledValue(param: ModelParam, on: Boolean, fallback: String? = null): Stri
 }
 
 /**
- * `selectionTags`: the short facts the picker's trigger repeats next to the model name.
+ * `selectionTags`: non-default model parameter facts for summaries, tooltips and settings rows.
  *
  * An empty effort means "the family's own default", which the model's name already says; only a
  * named effort is worth repeating. `No thinking` is the one exception, because it is a fact the
@@ -311,12 +311,8 @@ fun modelLabel(catalog: List<ModelInfo>, value: String?): String {
 }
 
 /**
- * `modelSelectionSummary`: the model name plus the parameter facts worth repeating on a one-line row.
- *
- * The web's picker trigger carries these next to the model (`ModelPicker.tsx`: the effort label, a
- * `Fast` bolt, a `MAX` badge). On the phone the same facts belong on the 发送设置 「模型」 row: the
- * controls for them live two sheets deep, so without this the reader cannot tell that Fast or Max is
- * on at all.
+ * `modelSelectionSummary`: the model name plus its non-default parameters for one-line summaries
+ * (desktop tooltips, accessibility values, session details, sidebar rows and settings rows).
  */
 fun modelSelectionSummary(catalog: List<ModelInfo>, selection: String?): String {
     val resolved = resolveModelSelection(catalog, selection)

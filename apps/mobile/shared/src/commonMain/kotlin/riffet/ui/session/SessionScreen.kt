@@ -54,7 +54,6 @@ import riffet.ui.pickers.rememberToolDevices
 import riffet.ui.pickers.rememberPluginToolGroups
 import riffet.ui.pickers.toolsOffered
 import riffet.ui.pickers.toolsSummary
-import riffet.ui.pickers.modelSelectionSummary
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -491,9 +490,6 @@ fun SessionScreen(
         allowServers = allowServers,
     )) || (extensions != null && extensionsListed != false)
     val currentModelLabel = detailModelLabel(detail, intended)
-    // The composer's chip and the 发送设置 row repeat Fast / Max / the thinking level: their controls
-    // are two sheets deep, so the state has to be readable without opening them.
-    val currentModelSummary = modelSelectionSummary(catalog, intended.model).ifEmpty { currentModelLabel }
     val currentApprovalLabel = detailApprovalLabel(detail, intended, stringResource(Res.string.pickers_approval_title))
 
     // The instance stays put while the timeline streams (`LocalFileAccess` is static); a tap reads the latest rows.
@@ -809,7 +805,7 @@ fun SessionScreen(
                             supportsTargetedStop = detail?.capabilities?.supportsTargetedStop == true,
                             acceptsMessages = !remoteOffline && (detail?.capabilities?.requiresLiveTerminal != true || conversation.live),
                             settings = ComposerSettings(
-                                label = currentModelSummary.ifEmpty { stringResource(Res.string.session_select_model) },
+                                label = currentModelLabel.ifEmpty { stringResource(Res.string.session_select_model) },
                                 icon = null,
                                 context = context.takeUnless { quickChat },
                                 enabled = controller != null,

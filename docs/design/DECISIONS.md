@@ -1251,3 +1251,11 @@
 - **原因**：同时在侧栏、会话头、输入框和侧边面板出现 3–4 处橙色离线提示，视觉噪声过重且挤占会话头原有的运行/连接状态位；按钮置灰与悬停说明已足以表达原地不可操作。
 - **否决**：保留侧栏横幅的同时继续在输入框和侧边面板叠加同款离线胶囊（一屏多处重复提示）。
 - **规则**：[模式](system/patterns.md) §5.4「服务离线」；[界面](system/surfaces.md) §1.8；代码 `apps/web/src/app/terminal/NativeSession.tsx`、`apps/web/src/app/Header.tsx`、`apps/web/src/app/session/Composer.tsx`、`apps/web/src/app/panels/FilesPanel.tsx`、`apps/web/src/app/panels/GitPanel.tsx`。
+
+## 2026-12-01 · 输入框模型按钮只显示模型名，参数收进模型面板
+
+- **决定**：输入框里的模型按钮只显示模型名（新会话页保留前置 Agent 标志），不再把 `effort`、`Fast`、`MAX`、`context` 窗口档位、`No thinking` 等模型参数追加在按钮上；这些参数点开模型面板即可查看和调整。桌面端（Web 与 Mac）通过悬停提示和无障碍值保留完整参数摘要（如 `Opus 5.5 · High · Fast`）。上下文用量圆环保持不变；非输入框位置（会话信息、侧栏悬停卡片、子 Agent 调用行、设置表单行）照常保留完整摘要。替代 2026-11-14「Web 新建会话的 Agent 并入模型菜单」中关于按钮显示推理档位的部分。
+- **原因**：模型面板现在都是一点即开，不再需要像早期两层弹层那样把所有非默认参数摊在输入框上；很多用户日常固定使用高 `effort` 或 `Fast`，常驻挂在发送键旁显得杂乱，也挤压分屏和窄窗口下的模型名空间。
+- **否决**：在按钮上保留部分高成本参数（如只留 `Fast` / `MAX`，边界难统一且随新参数继续膨胀）；连同上下文用量圆环一起隐藏（圆环是随对话增长的动态用量指示，与静态配置参数不同）。
+- **范围**：全端统一（Web、Mac、Android；iOS 原已只显示模型名）。
+- **规则**：[界面](system/surfaces.md) §1.8、§2；代码 `apps/web/src/app/session/ModelPicker.tsx`、`apps/macos/Riffet/Features/Composer/ModelPicker.swift`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/SessionScreen.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ProjectHome.kt`。

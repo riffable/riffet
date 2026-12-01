@@ -866,7 +866,7 @@ private fun HomeContent(
         }
     }
 
-    val modelSummary = modelSelectionSummary(config.catalog, config.model).ifEmpty { config.model.ifEmpty { stringResource(Res.string.session_default_model) } }
+    val currentModelLabel = modelLabel(config.catalog, config.model).ifEmpty { config.model.ifEmpty { stringResource(Res.string.session_default_model) } }
     val referenceLimitText = stringResource(Res.string.session_reference_limit)
     val providerGroups = config.providerGroups()
     val caps = config.capabilities
@@ -950,7 +950,7 @@ private fun HomeContent(
                         },
                         onAttach = if (picker.available && target != null) ({ picker.launch() }) else null,
                         settings = ComposerSettings(
-                            label = modelSummary,
+                            label = currentModelLabel,
                             icon = AgentMarks.vector(agentMark) ?: RiffetIcons.Bot,
                             iconTint = colors.agentMarkTint(agentMark),
                             enabled = controlsEnabled,

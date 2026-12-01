@@ -79,9 +79,6 @@ struct ModelControls: View {
                     .lineLimit(1)
                     .frame(maxWidth: compact ? 120 : 220, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
-                // A size below the model's name, as on the web: the name and each setting read apart.
-                ForEach(params, id: \.id) { mark($0) }
-                    .font(.riffet(size: S(DisplayPreferences.shared.style.text.secondary - 1)))
                 if loading { Spinner(size: .mini) }
             }
         }
@@ -122,27 +119,6 @@ struct ModelControls: View {
                 if let usageStoreKey { storedModelUsage.save(scope: usageStoreKey, usage: snapshot) }
             }
             loadingUsage = false
-        }
-    }
-
-    @ViewBuilder
-    private func mark(_ param: ModelParam_) -> some View {
-        switch paramKind(param: param) {
-        case .fast:
-            // A word in the effort's own style, as the web's trigger says it.
-            if isOn(param: param), !compact { Text(verbatim: "Fast").foregroundStyle(palette.fg3) }
-        case .toggle:
-            if param.id == "thinking", !isOn(param: param) { Image(icon: "brain").font(.riffet(size: S(11))).foregroundStyle(palette.fg4) }
-        case .effort:
-            if !param.value.isEmpty, param.value != "default", !compact { Text(optionLabel(param: param, value: param.value)).foregroundStyle(palette.fg3) }
-        case .max:
-            if isOn(param: param), !compact { Text("MAX").foregroundStyle(palette.fg3) }
-        case .select:
-            if param.id == "context", param.value != "default" {
-                Text(optionLabel(param: param, value: param.value)).foregroundStyle(palette.fg3)
-            }
-        default:
-            EmptyView()
         }
     }
 }

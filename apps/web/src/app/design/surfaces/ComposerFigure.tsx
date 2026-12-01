@@ -41,7 +41,7 @@ export function SplitPermissionMenu() {
   return <ApprovalPicker value={approval} options={SPLIT_PERMISSIONS} onChange={setApproval} modes={SPLIT_MODES} mode={mode} onModeChange={setMode} compact size="sm" side="bottom" />;
 }
 
-/** The model button as the toolbar draws it: mark, name, effort. */
+/** The model button as the toolbar draws it: mark and name. */
 export function ModelPill({ agent = 'claude', label, className }: { agent?: string; label: string; className?: string }) {
   return (
     <span className={cn('inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3', className)}>
@@ -56,7 +56,7 @@ export function ModelPill({ agent = 'claude', label, className }: { agent?: stri
  * the toolbar row. The toolbar's permission control is the real `ApprovalPicker`; the rest is
  * static, so nothing here needs a draft store, a model catalogue or a session.
  */
-export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5 · high', agent, leadingModel = false, draft, className, running = false, rail }: {
+export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', agent, leadingModel = false, draft, className, running = false, rail }: {
   shape?: ComposerShape;
   placeholder: string;
   model?: string;
