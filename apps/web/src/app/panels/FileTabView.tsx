@@ -24,6 +24,7 @@ import { Notice } from '@/components/ui/notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
+import { isAssistantProject } from '@/lib/project-family';
 import { downloadProjectFile, openProjectFile, projectFileUrl } from '@/lib/files';
 import { usePreviewTheme } from '@/lib/content-preview';
 import { cn, errorMessage, formatBytes } from '@/lib/utils';
@@ -120,7 +121,7 @@ export function FileTabView({
   const edit = useFileEditing({
     projectId: project.id,
     preview,
-    writable: fileWrites,
+    writable: fileWrites && !isAssistantProject(project),
     watching: visible && Boolean(preview) && !preview?.binary,
     onPreview: (next) => setPreview((current) => (current?.path === next.path ? next : current)),
   });

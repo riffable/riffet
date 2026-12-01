@@ -11,6 +11,7 @@ import { ResizeHandle } from '@/components/ui/resize-handle';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
+import { isAssistantProject } from '@/lib/project-family';
 import { isApplePlatform, shortcutLabel } from '@/lib/platform';
 import { matches, useShortcutHint } from '../shortcuts';
 import { absolutePath, copyWithToast, downloadProjectFile, downloadProjectFolder, openProjectFile, projectFileUrl } from '@/lib/files';
@@ -150,8 +151,9 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const [rendered, setRendered] = useState(true);
   const previewTheme = usePreviewTheme();
   const fileWrites = useLists((state) => state.fileWrites);
+  const writable = fileWrites && !isAssistantProject(project);
   const edit = useFileEditing({
-    projectId: project.id, preview, writable: fileWrites,
+    projectId: project.id, preview, writable,
     watching: panelOpen && shown && Boolean(preview) && !preview?.binary,
     onPreview: (next) => setPreview((current) => (current?.path === next.path ? next : current)),
   });
@@ -650,7 +652,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
           onOpenInEditor={() => openInEditor(full)}
           {...(revealInFinder ? { onRevealInFinder: () => revealInFinder(full) } : {})}
           {...(entry.kind === 'directory' ? { favorited: Boolean(favoriteAt(full)), onToggleFavorite: () => toggleFavorite(full) } : {})}
-          writes={fileWrites ? { onCreate: (kind) => void operations.create(kind, full), onRename: () => void operations.rename(full), onDelete: () => void operations.remove(full) } : undefined}
+          writes={writable ? { onCreate: (kind) => void operations.create(kind, full), onRename: () => void operations.rename(full), onDelete: () => void operations.remove(full) } : undefined}
         />
       </>
     );
@@ -718,7 +720,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     else clearPreview();
   };
   /** Creating a file or a folder in [folder], where the server writes files. */
-  const newMenu = (folder: string) => fileWrites && (
+  const newMenu = (folder: string) => writable && (
     <DropdownMenu>
       <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
         <Tip label={t`新建`} disabled={server.offline}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`新建`} disabled={server.offline}><IconPlus /></Button></DropdownMenuTrigger></Tip>

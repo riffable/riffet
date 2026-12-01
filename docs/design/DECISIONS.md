@@ -1272,3 +1272,9 @@
 - **否决**：在非标签页模式固定叠加一条 44px 独立返回栏（与 52px `Header` 叠成 96px 双层顶栏，上下职责重复）；把被调用会话改为像子 Agent 一样的覆盖层（违背 2026-11-21「真实独立会话」与 2026-11-30「统一走浏览器 History」的架构）。
 - **规则**：[界面](system/surfaces.md) §1.1、§1.4；[Agent 调用](../AGENT-CALLS.md) §6；[Web 工作台导航与返回](../WEB.md#web-工作台导航与返回)；代码 `apps/web/src/app/session/useSessionReturn.ts`、`apps/web/src/app/Header.tsx`、`apps/web/src/app/state/navStore.ts`。
 
+## 2026-12-01 · 个人助理与成员会话开放文件预览与只读文件视图
+
+- **决定**：个人助理及独立目录团队成员（`project.system === 'assistant'`）的会话开放与普通会话一致的文件链接预览、路径点击和右侧只读「文件」侧板（Web 与 Mac；Android 原已支持），仍不显示「变更」视图、产出和文件写入/新建/重命名/删除操作。同时 `MarkdownLink` 在没有 `files.open` 时不再把本地文件路径按外链渲染为裸相对 `href`。替代 2026-11-16「改名「个人助理」「自动化」；个人助理页去掉项目操作」中去掉文件视图与正文路径不可点的部分。
+- **原因**：服务端已通过 `scope.ts#memberProjectRoot` 放行成员项目对自身目录的只读访问（凭据目录与写入仍拒绝）；此前 Web 侧不传 `onOpenPath` 且过滤掉 `files` 侧板，导致成员回复里引用 `files/*.md` 等交付文档的 Markdown 链接回退为裸相对 URL，点击跳新标签页并报 404。
+- **否决**：把成员会话里的本地文件链接静默降级为纯文本（成员交付文档无法直接点开预览，与普通会话体验割裂）；为成员目录放开文件写入接口（状态目录下仍保持只读）。
+- **规则**：[Riffet 助理](../ASSISTANT.md) §3.1；代码 `apps/web/src/app/session/Markdown.tsx`、`apps/web/src/app/Workbench.tsx`、`apps/web/src/app/panels/useSidebarViews.ts`、`apps/web/src/app/panels/FilesPanel.tsx`、`apps/web/src/app/panels/FileTabView.tsx`、`apps/macos/Riffet/App/Workbench.swift`。

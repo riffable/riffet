@@ -1244,8 +1244,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           referenceProjects={projects}
           references={references}
           onReferencesChange={ui.setReferences}
-          // The 个人助理's files are not read through the workspace routes, so a path in its conversation is plain text.
-          {...(isAssistantProject(project) ? {} : { onOpenPath: ui.preview })}
+          onOpenPath={ui.preview}
           renderHeader={renderSessionHeader}
           onLaunched={openLaunched}
           backends={backends}
@@ -1453,12 +1452,12 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           referenceProjects={projects}
           references={targetReferences}
           onReferencesChange={(next) => ui.setReferencesFor(targetSession.id, next)}
+          onOpenPath={(path: string, line?: number) => {
+            if (workspaceMultiPane) {
+              workspace.openFile({ projectId: targetSession.projectId, sessionId: targetSession.id, path, line, view: 'code' });
+            } else ui.preview(path, line);
+          }}
           {...(targetAssistant ? {} : {
-            onOpenPath: (path: string, line?: number) => {
-              if (workspaceMultiPane) {
-                workspace.openFile({ projectId: targetSession.projectId, sessionId: targetSession.id, path, line, view: 'code' });
-              } else ui.preview(path, line);
-            },
             onOpenOutputDiff: (output) => {
               const file = {
                 projectId: targetSession.projectId,

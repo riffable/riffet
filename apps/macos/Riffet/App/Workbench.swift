@@ -654,9 +654,9 @@ final class Workbench {
     /// The side panel's views on offer now, in the reader's order and without the ones they turned off.
     var inspectorViews: [InspectorViewEntry] {
         let offered = InspectorViewRegistry.available(plugins, facts: inspectorFacts)
-        // The assistant's directory is out of the workspace file routes' reach: only plugin views show there.
+        // The assistant's directory is not a code checkout: hide Changes (its git history is memory), keep Files for read-only previews.
         let assistant = assistantContext
-        return sidebarViewPrefs.ordered(offered, id: \.id).filter { !sidebarViewPrefs.isHidden($0.id) && !(assistant && ($0.tab == .changes || $0.tab == .files)) }
+        return sidebarViewPrefs.ordered(offered, id: \.id).filter { !sidebarViewPrefs.isHidden($0.id) && !(assistant && $0.tab == .changes) }
     }
 
     /// Every view this Mac can draw whatever the project, in the reader's order and hidden ones included:

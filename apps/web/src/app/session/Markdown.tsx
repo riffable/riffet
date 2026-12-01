@@ -393,10 +393,19 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
     if (resource) return <a href={resource.url} target="_blank" rel="noopener noreferrer">{children}</a>;
     if (target.kind !== 'web' || /^\/api\//.test(href)) return <span>{children}</span>;
   }
-  if (target.kind === 'text') return <span title={href}>{children}</span>;
-  if (target.kind === 'web' || !files?.open) return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
-  const open = files.open;
+  if (target.kind === 'text' || (target.kind === 'file' && !files)) return <span title={href}>{children}</span>;
+  if (target.kind === 'web') return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
   const path = files.resolve?.(target.path) ?? target.path;
+  if (!files.open) {
+    return (
+      <a
+        href={projectFileUrl(files.projectId, path)}
+        target="_blank"
+        rel="noopener"
+      >{children}</a>
+    );
+  }
+  const open = files.open;
   return (
     <a
       href={projectFileUrl(files.projectId, path)}
