@@ -54,5 +54,5 @@ body:
     id: doctor
     attributes:
       label: riffet doctor
-      description: Do not paste access tokens or private session content.
+      description: Before posting, remove personal paths, environment variable values, access tokens, and private session content.
       render: text
