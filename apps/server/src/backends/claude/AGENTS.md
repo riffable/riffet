@@ -45,7 +45,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 被后一条 prompt 顶掉的回合（`superseded`，没见到它的 Stop）是推断不是结束（T8）：`runtime.ts#onTurnEnded` 不为它报 Run 终态，交给核心的空闲收敛记「结果未确认」。注意转写读取在读到下一条 prompt 行时仍会给上一回合写 `completed`（`lane-read.ts#open`），日志的 G3 要求非末尾回合都有结束行，这一路经 `DispatchFeed` 仍会结算 Run，要去掉得先改日志约束。
 ## 外部行为
 
-- 原生多题或多选提问在终端作答，状态为 `attention`。自动模式邀请里的 Yes 由 Claude 自己推进到 `/auto-mode-setup`；已有配置的三项选择经共享终端交互逐页作答。冷重接、轮询和发送前用 `launch.ts#inspectClaudeScreen` 判断键盘归属，识别冷启动的主题选择和登录方式页。上一张卡消失或捕获失败时，仍等下一页或输入框。恢复后由状态变化唤醒队列。
+- 原生多题或多选提问在终端作答，状态为 `attention`。自动模式邀请里的 Yes 由 Claude 自己推进到 `/auto-mode-setup`；已有配置的三项选择经共享终端交互逐页作答。冷重接、轮询和发送前用 `launch.ts#inspectClaudeScreen` 判断键盘归属，识别冷启动的主题选择和登录方式页。上一张卡消失或捕获失败时，仍等下一页或输入框。恢复后由状态变化唤醒队列。协议路径上的 `AskUserQuestion` 会把选项 `description` 与 `preview` 原样透传到 `NativeInteraction`；带双栏预览和 `n to add notes` 的 CLI 原生提问布局只标记为终端阻塞（`attention`），不提升为可作答卡片。
 
 - Riffet 的 `--mcp-config` 给 HTTP 和 stdio 连接都写入毫秒级 `timeout`。Claude Code 也用它抬高 HTTP 首字节和工具空闲超时的下限。
 - `/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。交接时先从旧转写认领回执，再让旧 ID 下仍未认领的 `uncertain` 消息让出队列。下一条消息等 hook 确认后写入同一终端。新转写可能还没创建，替换后的读取器要接收 hook 里的路径。

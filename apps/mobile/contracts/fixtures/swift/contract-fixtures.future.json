@@ -5671,6 +5671,8 @@
             "id": "text",
             "label": "text",
             "selected": true,
+            "description": "text",
+            "preview": "text",
             "futureField": 4
           }
         ],
@@ -5723,6 +5725,8 @@
           "id": "text",
           "label": "text",
           "selected": true,
+          "description": "text",
+          "preview": "text",
           "futureField": 4
         }
       ],
@@ -6101,6 +6105,8 @@
             "id": "text",
             "label": "text",
             "selected": true,
+            "description": "text",
+            "preview": "text",
             "futureField": 4
           }
         ],
@@ -6519,6 +6525,8 @@
             "id": "text",
             "label": "text",
             "selected": true,
+            "description": "text",
+            "preview": "text",
             "futureField": 4
           }
         ],
@@ -6575,6 +6583,8 @@
           "id": "text",
           "label": "text",
           "selected": true,
+          "description": "text",
+          "preview": "text",
           "futureField": 4
         }
       ],
@@ -7267,6 +7277,8 @@
             "id": "text",
             "label": "text",
             "selected": true,
+            "description": "text",
+            "preview": "text",
             "futureField": 4
           }
         ],
@@ -9903,7 +9915,9 @@
           {
             "id": "text",
             "label": "text",
-            "selected": true
+            "selected": true,
+            "description": "text",
+            "preview": "text"
           }
         ],
         "multiple": true,
@@ -9949,7 +9963,9 @@
         {
           "id": "text",
           "label": "text",
-          "selected": true
+          "selected": true,
+          "description": "text",
+          "preview": "text"
         }
       ],
       "multiple": true,
@@ -10287,7 +10303,9 @@
           {
             "id": "text",
             "label": "text",
-            "selected": true
+            "selected": true,
+            "description": "text",
+            "preview": "text"
           }
         ],
         "multiple": true,

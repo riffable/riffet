@@ -19,7 +19,7 @@ const CARD_TAIL_POLL_MS = 40;
 interface ClaudeQuestion {
   question: string;
   header?: string;
-  options: Array<{ id: string; label: string; description?: string }>;
+  options: Array<{ id: string; label: string; description?: string; preview?: string }>;
   multiSelect: boolean;
 }
 export interface PendingInteraction {
@@ -270,7 +270,13 @@ export class ClaudeInteractions {
       request: { toolName: pending.toolName, questions: pending.toolInput.questions },
       kind: 'question', title: current.header ?? `Question ${pending.questionIndex + 1}`,
       message: current.question,
-      options: current.options.map(option => ({ id: option.id, label: option.label, selected: false })),
+      options: current.options.map(option => ({
+        id: option.id,
+        label: option.label,
+        selected: false,
+        ...(option.description ? { description: option.description } : {}),
+        ...(option.preview ? { preview: option.preview } : {}),
+      })),
       multiple: current.multiSelect, allowOther: true,
       questionIndex: pending.questionIndex + 1, questionCount: questions.length,
       actions: [
@@ -335,7 +341,18 @@ export class ClaudeInteractions {
       const options = Array.isArray(item.options) ? item.options.flatMap((option, optionIndex) => {
         const entry = asRecord(option);
         if (!entry || typeof entry.label !== 'string') return [];
-        return [{ id: `q${qIndex}-o${optionIndex}`, label: entry.label, ...(typeof entry.description === 'string' ? { description: entry.description } : {}) }];
+        const description = typeof entry.description === 'string'
+          ? entry.description.trim().slice(0, MAX_INTERACTION_TEXT)
+          : undefined;
+        const preview = typeof entry.preview === 'string'
+          ? entry.preview.slice(0, MAX_INTERACTION_TEXT)
+          : undefined;
+        return [{
+          id: `q${qIndex}-o${optionIndex}`,
+          label: entry.label,
+          ...(description ? { description } : {}),
+          ...(preview && preview.trim() ? { preview } : {}),
+        }];
       }) : [];
       return [{ question: item.question.slice(0, MAX_INTERACTION_TEXT), ...(typeof item.header === 'string' ? { header: item.header.slice(0, 80) } : {}), options, multiSelect: item.multiSelect === true }];
     });

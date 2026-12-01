@@ -121,6 +121,14 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
     expect(claudeTerminalBlocker(review)).toBe('question');
     expect(claudeScreenInteraction(review, terminal)).toBeUndefined();
   },
+  'question-preview': screen => {
+    expect(claudeTerminalBlocker(screen)).toBe('question');
+    expect(parseDialog(screen, terminal)).toBeUndefined();
+    expect(claudeScreenInteraction(screen, terminal)).toBeUndefined();
+    const composer = `${'─'.repeat(100)}\n❯ pending draft\n${'─'.repeat(100)}`;
+    expect(claudeTerminalBlocker(`${screen}\n● Still working`)).toBeUndefined();
+    expect(claudeTerminalBlocker(`${screen}\n${composer}`)).toBeUndefined();
+  },
   'auto-mode-setup-existing': screen => {
     const original = parseDialog(screen, terminal);
     expect(original?.interaction).toMatchObject({

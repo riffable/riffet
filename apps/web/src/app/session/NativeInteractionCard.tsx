@@ -55,6 +55,16 @@ function submissionKey(sessionId: string, interactionId: string) {
   return `${draftKey(sessionId, interactionId)}:submission`;
 }
 
+function optionDescription(option: NativeInteraction['options'][number]): string | undefined {
+  const description = option.description?.trim();
+  return description ? description : undefined;
+}
+
+function optionPreview(option: NativeInteraction['options'][number]): string | undefined {
+  if (typeof option.preview !== 'string') return undefined;
+  return option.preview.trim() ? option.preview : undefined;
+}
+
 function readStorage(key: string): string | null {
   try { return sessionStorage.getItem(key); } catch { return null; }
 }
@@ -139,6 +149,14 @@ export function NativeInteractionCard({
   const selectsOptions = interactionSelectsOptions(shown);
   const showsOptions = hasOptions && selectsOptions;
   const answerPresent = selected.size > 0 || Boolean(currentDraft.otherText.trim());
+  const optionDescriptions = showsOptions && shown.options.some((option) => optionDescription(option));
+  const previewOptions = showsOptions ? shown.options.filter((option) => optionPreview(option)) : [];
+  const [previewAnchorId, setPreviewAnchorId] = useState<string>();
+  useEffect(() => { setPreviewAnchorId(undefined); }, [shown.id, shown.revision]);
+  const activePreviewOption = previewOptions.find((option) => option.id === previewAnchorId)
+    ?? previewOptions.find((option) => selected.has(option.id))
+    ?? previewOptions[0];
+  const previewText = activePreviewOption ? optionPreview(activePreviewOption) : undefined;
   const error = state.error && (state.error.message || (state.error.kind === 'submit' ? t`无法提交交互` : t`无法同步当前交互`));
 
   /**
@@ -179,7 +197,11 @@ export function NativeInteractionCard({
     }
   };
 
-  const changeOption = (optionId: string) => setState((current) => selectOption(current, optionId));
+  const changeOption = (optionId: string) => {
+    const option = shown.options.find((item) => item.id === optionId);
+    if (option && optionPreview(option)) setPreviewAnchorId(optionId);
+    setState((current) => selectOption(current, optionId));
+  };
 
   const changeOther = (value: string) => setState((current) => changeOtherText(current, value));
 
@@ -306,15 +328,35 @@ export function NativeInteractionCard({
             <legend className="sr-only">{title}</legend>
             {shown.options.map((option, index) => {
               const checked = selected.has(option.id);
+              const description = optionDescription(option);
+              const preview = optionPreview(option);
               return (
-                <label key={option.id} className={cn('flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1 text-sm transition-colors md:min-h-8', checked ? 'bg-accent-soft/55 text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg', busy && 'cursor-not-allowed opacity-65')}>
-                  <input className="size-4 shrink-0 accent-[var(--accent)]" type={shown.multiple ? 'checkbox' : 'radio'} name={`${shown.id}-answer`} checked={checked} disabled={busy || !connected} onChange={() => changeOption(option.id)} />
-                  <span className="min-w-0 flex-1">{option.label}</span>
-                  {index < shortcutCount && <ShortcutKey>{index + 1}</ShortcutKey>}
+                <label key={option.id} className={cn('flex min-h-11 cursor-pointer gap-2.5 rounded-md px-2 py-1 text-sm transition-colors md:min-h-8', optionDescriptions ? 'items-start' : 'items-center', checked ? 'bg-accent-soft/55 text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg', busy && 'cursor-not-allowed opacity-65')}>
+                  <input
+                    className={cn('size-4 shrink-0 accent-[var(--accent)]', optionDescriptions && 'mt-0.5')}
+                    type={shown.multiple ? 'checkbox' : 'radio'}
+                    name={`${shown.id}-answer`}
+                    checked={checked}
+                    disabled={busy || !connected}
+                    onChange={() => changeOption(option.id)}
+                    onFocus={() => { if (preview) setPreviewAnchorId(option.id); }}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block">{option.label}</span>
+                    {description && <span className="mt-0.5 block text-xs leading-4 text-fg-3">{description}</span>}
+                  </span>
+                  {index < shortcutCount && <ShortcutKey className={cn(optionDescriptions && 'mt-0.5')}>{index + 1}</ShortcutKey>}
                 </label>
               );
             })}
           </fieldset>
+        )}
+
+        {previewText && activePreviewOption && (
+          <div className="max-h-72 overflow-auto overscroll-contain rounded-md bg-bg px-2.5 py-2">
+            {previewOptions.length > 1 && <p className="mb-1 text-xs text-fg-3">{activePreviewOption.label}</p>}
+            <pre className="m-0 font-mono text-xs leading-5 text-fg-2 whitespace-pre">{previewText}</pre>
+          </div>
         )}
 
         {isQuestion && (shown.allowOther || !hasOptions) && <>

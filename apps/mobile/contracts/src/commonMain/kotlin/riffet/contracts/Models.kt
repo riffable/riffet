@@ -811,6 +811,8 @@ data class NativeInteractionOption(
     val id: String,
     val label: String,
     val selected: Boolean,
+    val description: String? = null,
+    val preview: String? = null,
 )
 
 @Serializable

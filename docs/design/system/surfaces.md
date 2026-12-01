@@ -175,7 +175,8 @@
 | 卡片 | `bg-subtle/45`，圆角 12，内边距 12 / 10 |
 | 标题 | `text-sm` 500，单行截断；右侧：`Esc 拒绝` 提示（仅卡片获得焦点时）、倒计时、题号 |
 | 正文 | 在 `bg-bg` 的内嵌区里，**最高 288 内滚动**（计划 320）；命令与授权范围用等宽 `text-xs` / 20，自动换行 |
-| 选项 | 全宽 `Button`，最小高 36；当前聚焦项为 `primary`，危险项 `danger`，其余 `secondary`；文字完整显示、不截断：选项写的是授权范围，截断后在触屏上无法看全；右侧数字键提示 |
+| 选项 | 全宽 `Button`，最小高 36；当前聚焦项为 `primary`，危险项 `danger`，其余 `secondary`；主标题下可带一行 `text-xs` `fg-3` 描述；有描述时勾选框与单选框顶对齐；右侧数字键提示 |
+| 预览 | 选项含 `preview` 时显示等宽预览区：`bg-bg`、圆角、`max-h-72` 内滚动，`font-mono text-xs / 20 whitespace-pre`；ASCII 线框不折行，按钮区始终留在滚动区外 |
 | 提交 | 底部一排 `xs` 按钮；主操作 `primary`，等待选择时禁用 |
 
 - **有边界**（[设计决定](../DECISIONS.md) 2026-11-13）：标题单行，正文有最大高度并在内部滚动，操作留在滚动区外。长命令、长路径不撑高卡片、不把按钮挤出视野；原文可选中、可复制。
@@ -189,6 +190,7 @@
 
 - Mac（`Features/Composer/ComposerView.swift`）与手机（`riffet/ui/pickers/ConfigPickers.kt`）的权限列表只显示 `tone: warning` 模式的说明，还不着 `warning` 色。
 - DSH 的 Auto review（`apps/server/src/backends/dsh/index.ts`）说明在菜单宽度下约三行，超过两行。
+- Mac（`Features/Conversation/InteractionCard.swift`）、iOS 与 Android 的 `InteractionCard` 目前未展示选项 `description` / `preview`。
 
 ### 1.7 回合状态
 

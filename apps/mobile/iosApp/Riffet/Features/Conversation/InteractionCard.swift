@@ -54,7 +54,13 @@ final class InteractionDrafts {
 
     /// Only presentation fields are retained. The wire response remains the exact saved receipt.
     private struct InteractionSnapshot: Codable, Equatable {
-        struct Option: Codable, Equatable { let id: String; let label: String; let selected: Bool }
+        struct Option: Codable, Equatable {
+            let id: String
+            let label: String
+            let selected: Bool
+            let description: String?
+            let preview: String?
+        }
         struct Action: Codable, Equatable { let id: String; let label: String; let tone: String?; let shortLabel: String?; let detail: String? }
         let id: String, revision: String, kind: String, title: String
         let transport: String?, terminalID: String?, epoch: Int64?, requestID: String?
@@ -69,7 +75,7 @@ final class InteractionDrafts {
             otherValue = value.otherValue; otherSelected = value.otherSelected?.boolValue
             questionIndex = value.questionIndex?.int64Value; questionCount = value.questionCount?.int64Value
             expiresAt = value.expiresAt; extendableUntil = value.extendableUntil
-            options = value.options.map { .init(id: $0.id, label: $0.label, selected: $0.selected) }
+            options = value.options.map { .init(id: $0.id, label: $0.label, selected: $0.selected, description: $0.description, preview: $0.preview) }
             actions = value.actions.map { .init(id: $0.id, label: $0.label, tone: $0.tone, shortLabel: $0.shortLabel, detail: $0.detail) }
         }
         var value: NativeInteraction? {
@@ -77,7 +83,9 @@ final class InteractionDrafts {
             guard let kind = kinds.first(where: { $0.name == self.kind }) else { return nil }
             return NativeInteraction(id: id, revision: revision, transport: transport, terminalId: terminalID,
                 epoch: epoch.map { KotlinLong(value: $0) }, requestId: requestID, request: nil, kind: kind,
-                title: title, message: message, options: options.map { NativeInteractionOption(id: $0.id, label: $0.label, selected: $0.selected) },
+                title: title, message: message, options: options.map {
+                    NativeInteractionOption(id: $0.id, label: $0.label, selected: $0.selected, description: $0.description, preview: $0.preview)
+                },
                 multiple: multiple.map { KotlinBoolean(bool: $0) }, allowOther: allowOther.map { KotlinBoolean(bool: $0) },
                 otherValue: otherValue, otherSelected: otherSelected.map { KotlinBoolean(bool: $0) },
                 questionIndex: questionIndex.map { KotlinLong(value: $0) }, questionCount: questionCount.map { KotlinLong(value: $0) },

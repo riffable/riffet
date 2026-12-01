@@ -5093,7 +5093,9 @@
           {
             "id": "text",
             "label": "text",
-            "selected": true
+            "selected": true,
+            "description": "text",
+            "preview": "text"
           }
         ],
         "multiple": true,
@@ -5139,7 +5141,9 @@
         {
           "id": "text",
           "label": "text",
-          "selected": true
+          "selected": true,
+          "description": "text",
+          "preview": "text"
         }
       ],
       "multiple": true,
@@ -5477,7 +5481,9 @@
           {
             "id": "text",
             "label": "text",
-            "selected": true
+            "selected": true,
+            "description": "text",
+            "preview": "text"
           }
         ],
         "multiple": true,
@@ -5850,7 +5856,9 @@
           {
             "id": "text",
             "label": "text",
-            "selected": true
+            "selected": true,
+            "description": "text",
+            "preview": "text"
           }
         ],
         "multiple": true,
@@ -5899,7 +5907,9 @@
         {
           "id": "text",
           "label": "text",
-          "selected": true
+          "selected": true,
+          "description": "text",
+          "preview": "text"
         }
       ],
       "multiple": true,
@@ -6516,7 +6526,9 @@
           {
             "id": "text",
             "label": "text",
-            "selected": true
+            "selected": true,
+            "description": "text",
+            "preview": "text"
           }
         ],
         "multiple": true,

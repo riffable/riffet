@@ -35,7 +35,10 @@ const QUESTION_OPTION = /^(\s*)([❯›]\s*)?(\d+)\.\s+(.+)$/;
 const QUESTION_TABS = /^\s*←.*[□☐✓✔☑].*\bSubmit\b.*→\s*$/;
 const QUESTION_CHECKBOX = /^\s*(?:[❯›>]\s*)?\d+\.\s+\[[ xX✓✔]\]\s/;
 const QUESTION_CHAT = /^\s*(?:[❯›>]\s*)?\d+\.\s+Chat about this\s*$/;
-const BLOCKING_HINT = /^(?:Enter|Esc|Space|Tab|Shift\+Tab|Tab\/Arrow keys|ctrl\+g|↑\/↓|←\/→) to [\w]+(?:[ /-]+[\w]+)*$/i;
+const QUESTION_CHAT_UNNUMBERED = /^\s*(?:[❯›>]\s*)?Chat about this\s*$/;
+const QUESTION_NOTES = /^\s*Notes:\s*/i;
+const QUESTION_HEADER = /^\s*[□☐]\s+\S/;
+const BLOCKING_HINT = /^(?:Enter|Esc|Space|Tab|Shift\+Tab|Tab\/Arrow keys|ctrl\+g|↑\/↓|←\/→|n) to [\w]+(?:[ /-]+[\w]+)*$/i;
 const BLOCKING_RULE = /^\s*(?:─{20,}|▔{20,})\s*$/;
 
 const VERB_LABELS: Record<string, string> = { continue: '继续', confirm: '确认', accept: '接受', apply: '应用', cancel: '取消', exit: '退出', 'go back': '返回', skip: '跳过' };
@@ -236,17 +239,54 @@ function hasBlockingHints(line: string): boolean {
     && hints.every(hint => BLOCKING_HINT.test(hint));
 }
 
+function hasQuestionPreviewLayout(tail: string[]): boolean {
+  const lowerRule = tail.findLastIndex(line => BLOCKING_RULE.test(line));
+  if (lowerRule < 0) return false;
+  const below = tail.slice(lowerRule + 1).filter(line => line.trim());
+  if (below.length !== 1) return false;
+  const chatLine = below[0]!;
+  if (!QUESTION_CHAT.test(chatLine) && !QUESTION_CHAT_UNNUMBERED.test(chatLine)) return false;
+  const upperRule = tail.slice(0, lowerRule).findLastIndex(line => BLOCKING_RULE.test(line));
+  if (upperRule < 0) return false;
+  const body = tail.slice(upperRule + 1, lowerRule);
+  const firstOption = body.findIndex(line => QUESTION_OPTION.test(line));
+  if (firstOption < 0) return false;
+  const heading = body.slice(0, firstOption).filter(line => line.trim());
+  if (heading.length < 2 || (!QUESTION_HEADER.test(heading[0]!) && !QUESTION_TABS.test(heading[0]!)) || heading.some(line => /^\s*(?:>|●|❯|›)/.test(line))) return false;
+  const rows = body.filter(line => QUESTION_OPTION.test(line));
+  if (rows.length < 2) return false;
+  const numbers = rows.map(line => Number(QUESTION_OPTION.exec(line)![3]));
+  if (numbers.some((number, index) => number !== index + 1)) return false;
+  const lastRow = QUESTION_OPTION.exec(rows.at(-1)!)?.[4];
+  const hasFreeText = Boolean(lastRow?.startsWith(FREE_TEXT_LABEL));
+  const answerCount = hasFreeText ? rows.length - 1 : rows.length;
+  if (answerCount < 2 || answerCount > 4) return false;
+  const hasPreviewDrawing = body.some(line => /[┌┐└┘│]/.test(line));
+  const hasNotes = body.some(line => QUESTION_NOTES.test(line));
+  if (!hasPreviewDrawing && !hasNotes) return false;
+  const totalFocus = body.filter(line => FOCUS_ROW.test(line)).length + (FOCUS_ROW.test(chatLine) ? 1 : 0);
+  if (totalFocus !== 1) return false;
+  const optionFocus = rows.filter(line => FOCUS_ROW.test(line)).length + (FOCUS_ROW.test(chatLine) ? 1 : 0);
+  return optionFocus === 1 || (optionFocus === 0 && hasNotes);
+}
+
 /** Foreground panels that own input but whose keyboard actions Riffet cannot reproduce safely. */
 export function claudeTerminalBlocker(screen: string): 'question' | 'modal' | undefined {
   if (claudeBackgroundScreen(screen)) return undefined;
   const lines = screen.trimEnd().split(/\r?\n/).slice(-MAX_BODY_LINES);
   // The key hints must be the last content, taking precedence over an older composer above them.
-  // A narrow pane can wrap the footer once. Require both an action and a way out.
+  // A narrow pane can wrap a longer footer (e.g. with `n to add notes`) across up to 4 lines.
   let footer = lines.length - 1;
-  let hasHints = hasBlockingHints(lines[footer]!);
-  if (!hasHints && footer > 0) {
-    footer--;
-    hasHints = hasBlockingHints(`${lines[footer]!.trim()} ${lines[footer + 1]!.trim()}`);
+  let hasHints = false;
+  for (let span = 1; span <= 4 && lines.length - span >= 0; span++) {
+    const start = lines.length - span;
+    const candidate = lines.slice(start);
+    if (candidate.some(line => !line.trim() || BLOCKING_RULE.test(line))) break;
+    if (hasBlockingHints(candidate.map(line => line.trim()).join(' '))) {
+      footer = start;
+      hasHints = true;
+      break;
+    }
   }
   if (!hasHints) {
     // The native Submit tab ends with a numbered list and no footer.
@@ -261,8 +301,10 @@ export function claudeTerminalBlocker(screen: string): 'question' | 'modal' | un
   // Tabbed pages and checkbox rows belong to the CLI's own AskUserQuestion wizard. Its chat row
   // and navigation hints distinguish it from an option list printed in a reply.
   const tabs = tail.findLastIndex(line => QUESTION_TABS.test(line));
-  const chat = QUESTION_CHAT.test(tail.findLast(line => line.trim()) ?? '');
+  const lastTail = tail.findLast(line => line.trim()) ?? '';
+  const chat = QUESTION_CHAT.test(lastTail) || QUESTION_CHAT_UNNUMBERED.test(lastTail);
   if (chat && (tabs >= 0 || tail.some(line => QUESTION_CHECKBOX.test(line)))) return 'question';
+  if (hasQuestionPreviewLayout(tail)) return 'question';
   const boundary = tail.findLastIndex(line => BLOCKING_RULE.test(line));
   if (boundary >= 0 && tail.slice(boundary + 1).filter(line => FOCUS_ROW.test(line)).length === 1) return 'modal';
 }
@@ -285,7 +327,12 @@ export function claudeOwnedScreenInteraction(screen: string, terminal: Pick<Term
     return {
       id: `${ID_PREFIX}${digest}`, revision: '1', transport: 'terminal', terminalId: terminal.id, epoch: terminal.epoch,
       kind: 'question', title: question.header, message: question.question,
-      options: question.options.map((option, index) => ({ id: `option-${index}`, label: option.label, selected: false })),
+      options: question.options.map((option, index) => ({
+        id: `option-${index}`,
+        label: option.label,
+        selected: false,
+        ...(option.description ? { description: option.description } : {}),
+      })),
       // Only the single-question layout is read (see `parseClaudeScreenQuestion`): this is the last question.
       allowOther: true, questionIndex: 1, questionCount: 1,
       actions: [{ id: 'answer', label: 'Submit', tone: 'primary' }],

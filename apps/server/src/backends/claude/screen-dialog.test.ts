@@ -113,6 +113,28 @@ const captured = (focus: number, typed?: string) => {
   ].join('\n');
 };
 
+const previewQuestion = (focus: 'option' | 'chat') => [
+  rule,
+  ' ☐ Layout style',
+  '',
+  'Choose one layout style.',
+  '',
+  `${focus === 'option' ? '❯' : ' '} 1. Compact                 ┌────────────────────────────────────┐`,
+  '  2. Cozy                    │ ┌──────────────────────────┐   │',
+  '  3. Spacious                │ │ Generic wireframe panel  │   │',
+  '                             │ └──────────────────────────┘   │',
+  '                             │                                │',
+  '                             │ Footer note inside preview     │',
+  '                             └────────────────────────────────┘',
+  '',
+  '                             Notes: press n to add notes',
+  '',
+  rule,
+  `${focus === 'chat' ? '❯' : ' '} Chat about this`,
+  '',
+  'Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel',
+].join('\n');
+
 describe('Claude Code screen dialogs', () => {
   it('recognizes the complete auto-mode fallback decision, including wrapped hints, but rejects clipped or unrelated screens', () => {
     const footer = 'Enter to stay in auto mode · shift+Tab to leave for accept edits mode and stop · Esc to cancel';
@@ -278,5 +300,28 @@ describe('Claude Code screen dialogs', () => {
     expect(claudeTerminalBlocker(`${composer}\n${screen}`)).toBe('modal');
     expect(claudeTerminalBlocker(`${screen}\n⏺ Still working`)).toBeUndefined();
     expect(claudeTerminalBlocker(screen.replace('> 1.', '  1.'))).toBeUndefined();
+  });
+
+  it('treats the preview AskUserQuestion layout as a terminal question blocker only', () => {
+    const optionFocused = previewQuestion('option');
+    const chatFocused = previewQuestion('chat');
+    const tabbedPreview = optionFocused
+      .replace(' ☐ Layout style', '←  ☐ Layout style  ☐ Colors  ✔ Submit  →')
+      .replace('↑/↓ to navigate', 'Tab/Arrow keys to navigate');
+    const wrappedFooter = optionFocused.replace(
+      'Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel',
+      'Enter to select · ↑/↓ to navigate\n· n to add notes\n· Esc to cancel',
+    );
+    expect(claudeTerminalBlocker(optionFocused)).toBe('question');
+    expect(claudeTerminalBlocker(chatFocused)).toBe('question');
+    expect(claudeTerminalBlocker(tabbedPreview)).toBe('question');
+    expect(claudeTerminalBlocker(wrappedFooter)).toBe('question');
+    expect(parseClaudeScreenQuestion(optionFocused)).toBeUndefined();
+    expect(claudeScreenInteraction(optionFocused, { id: 'term-1', epoch: 3 })).toBeUndefined();
+
+    const noFocus = optionFocused.replace('❯ 1. Compact', '  1. Compact');
+    const clipped = optionFocused.slice(optionFocused.indexOf('❯ 1. Compact'));
+    const prose = [rule, 'A report says compact is better in this workspace.', '', 'Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel'].join('\n');
+    for (const screen of [noFocus, clipped, prose]) expect(claudeTerminalBlocker(screen)).toBeUndefined();
   });
 });

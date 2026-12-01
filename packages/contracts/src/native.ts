@@ -164,7 +164,7 @@ export interface NativeInteraction {
   requestId?: string; request?: Record<string, unknown>;
   kind: 'question' | 'permission' | 'plan' | 'confirmation' | 'choice';
   title: string; message?: string;
-  options: Array<{ id: string; label: string; selected: boolean }>;
+  options: Array<{ id: string; label: string; selected: boolean; description?: string; preview?: string }>;
   multiple?: boolean; allowOther?: boolean; otherValue?: string; otherSelected?: boolean;
   /** Position of this question in its group, **1-based** like the counter both clients render. */
   questionIndex?: number; questionCount?: number;

@@ -1551,13 +1551,28 @@ describe('Claude following the permission mode its own CLI reports', () => {
     const h = await makeHarness();
     await startIdle(h);
     const sessionId = h.getSession().nativeSessionId;
-    const toolInput = { questions: [{ question: 'Continue?', options: [{ label: 'Yes' }, { label: 'No' }] }] };
+    const toolInput = {
+      questions: [{
+        question: 'Continue?',
+        options: [
+          { label: 'Yes', description: 'Proceed with the current plan', preview: '┌──────────┐\n│ Compact  │\n└──────────┘' },
+          { label: 'No', description: 'Keep editing before running' },
+        ],
+      }],
+    };
     // Claude Code writes the rows in front of a tool call once its PreToolUse hooks have returned: a hook held for a person hides them.
     expect(await h.deliver({ hook_event_name: 'PreToolUse', session_id: sessionId, tool_name: 'AskUserQuestion', tool_use_id: 'ask-1', tool_input: toolInput })).toEqual({});
     expect(h.adapter.status(h.host, h.getSession()).interaction).toBeUndefined();
     const hook = h.deliver({ hook_event_name: 'PermissionRequest', session_id: sessionId, tool_name: 'AskUserQuestion', tool_input: toolInput });
     const card = await waitFor(() => h.adapter.status(h.host, h.getSession()).interaction);
-    expect(card).toMatchObject({ kind: 'question', requestId: 'ask-1' });
+    expect(card).toMatchObject({
+      kind: 'question',
+      requestId: 'ask-1',
+      options: [
+        { label: 'Yes', description: 'Proceed with the current plan', preview: '┌──────────┐\n│ Compact  │\n└──────────┘' },
+        { label: 'No', description: 'Keep editing before running' },
+      ],
+    });
     await h.adapter.respond(h.host, h.getSession(), h.profile, { interactionId: card.id, revision: card.revision, requestId: 'web-1', action: 'answer', selectedIds: [card.options[1]!.id] });
     expect(await hook).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { ...toolInput, answers: { 'Continue?': 'No' } } } } });
   });

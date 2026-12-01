@@ -4060,6 +4060,12 @@
                             },
                             "selected": {
                               "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "preview": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -4239,6 +4245,12 @@
                             },
                             "selected": {
                               "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "preview": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -5676,6 +5688,12 @@
                                 },
                                 "selected": {
                                   "type": "boolean"
+                                },
+                                "description": {
+                                  "type": "string"
+                                },
+                                "preview": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -9872,6 +9890,12 @@
                             },
                             "selected": {
                               "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "preview": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -10064,6 +10088,12 @@
                             },
                             "selected": {
                               "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "preview": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -12680,6 +12710,12 @@
                                 },
                                 "selected": {
                                   "type": "boolean"
+                                },
+                                "description": {
+                                  "type": "string"
+                                },
+                                "preview": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
