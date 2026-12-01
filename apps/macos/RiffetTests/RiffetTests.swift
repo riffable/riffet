@@ -124,15 +124,51 @@ final class RiffetTests: XCTestCase {
 
     func testUnderscoreEmphasisBesideCjkBecomesAsterisks() {
         func relaxed(_ line: String) -> String {
-            var backticks: Int?
-            return UnderscoreEmphasis.relax(line, backticks: &backticks)
+            UnderscoreEmphasis.rewrite(document: line)
         }
         XCTAssertEqual(relaxed("__加粗__中文"), "**加粗**中文")
+        XCTAssertEqual(relaxed("_斜体_中文"), "*斜体*中文")
         XCTAssertEqual(relaxed("中文_斜体_"), "中文*斜体*")
         XCTAssertEqual(relaxed("调用__init__方法"), "调用__init__方法")
         XCTAssertEqual(relaxed("snake_case_name"), "snake_case_name")
         XCTAssertEqual(relaxed("`__x__中文`"), "`__x__中文`")
+        XCTAssertEqual(relaxed("`[示例](`_正文_中文"), "`[示例](`*正文*中文")
+        XCTAssertEqual(relaxed(#"\](_正文_中文)"#), #"\](*正文*中文)"#)
         XCTAssertEqual(UnderscoreEmphasis.rewrite(document: "```\n__x__中文\n```"), "```\n__x__中文\n```")
+    }
+
+    func testUnderscoreEmphasisPreservesLinkTargets() {
+        let links = "[播放](/tmp/种牙_肩颈稳定试片.mp4) · [对照](/tmp/种牙_肩颈动作对照.mp4)"
+        XCTAssertEqual(UnderscoreEmphasis.rewrite(document: links), links)
+        let definitions = "![图片](图(副本)_中文_一.png)\n[ref]:\n  <目标 含_中文_路径.png>"
+        XCTAssertEqual(UnderscoreEmphasis.rewrite(document: definitions), definitions)
+        XCTAssertEqual(
+            UnderscoreEmphasis.rewrite(document: "[_斜体_中文](<文件_中文_一.mp4>) _正文_中文"),
+            "[*斜体*中文](<文件_中文_一.mp4>) *正文*中文"
+        )
+        XCTAssertEqual(
+            UnderscoreEmphasis.rewrite(document: "[预览](\n  文件_中文.mp4) _正文_中文"),
+            "[预览](\n  文件_中文.mp4) *正文*中文"
+        )
+        XCTAssertEqual(
+            UnderscoreEmphasis.rewrite(document: "_查看[预览](文件_中文_一.mp4)的效果_中文"),
+            "*查看[预览](文件_中文_一.mp4)的效果*中文"
+        )
+        let linksWithBackticks = "[预览](片`_中文_稿.mp4) [对照](片`校`_中文_稿.mp4)"
+        XCTAssertEqual(
+            UnderscoreEmphasis.rewrite(document: linksWithBackticks + " _正文_中文"),
+            linksWithBackticks + " *正文*中文"
+        )
+    }
+
+    func testUnderscoreEmphasisPreservesBarePathsAndUrls() {
+        let paths = ["/tmp/种牙_口型_预览.mp4", "./目录/中文_一_二.mp4", "种牙_口型_预览.mp4", "https://host.test/中文_一_", "file:///tmp/中文_一_"]
+        for path in paths {
+            XCTAssertEqual(
+                UnderscoreEmphasis.rewrite(document: "_说明_中文 \(path) _正文_中文"),
+                "*说明*中文 \(path) *正文*中文"
+            )
+        }
     }
 
     func testTokenAccountsAreKeyedByServer() {
