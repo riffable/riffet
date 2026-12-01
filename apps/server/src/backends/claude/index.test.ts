@@ -743,6 +743,22 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     expect(await overlay(h)).toMatchObject({ skillOverrides: { review: 'off' }, deniedMcpServers: [{ serverName: 'docs' }], skipAutoPermissionPrompt: true });
   });
 
+  it.each(['http', 'stdio'] as const)('sets the Riffet MCP timeout in milliseconds for %s', async transport => {
+    const h = await makeHarness();
+    const stdio = { command: 'node', args: ['riffet-mcp.mjs'] };
+    const http = { url: 'http://127.0.0.1:12345/mcp', headers: { Authorization: 'Bearer test-token' } };
+    h.host.riffetMcp = {
+      server: () => ({ name: 'riffet', credentialFile: 'test-credential.json', ...stdio, ...(transport === 'http' ? { http } : {}) }),
+      signature: () => 'test-tools',
+    };
+    await h.open();
+    await h.deliverSessionStart('default');
+    const path = flagValue(h.launches.at(-1)!.args, '--mcp-config');
+    expect(JSON.parse(await readFile(path!, 'utf8'))).toEqual({
+      mcpServers: { riffet: { type: transport, ...(transport === 'http' ? http : stdio), timeout: 330_000 } },
+    });
+  });
+
   it('preserves effort, Fast and native 1M context across configuration changes without interrupting background work', async () => {
     const h = await makeHarness();
     await h.open();

@@ -335,6 +335,8 @@ export interface NativeBackendOpenResult {
  * of checking which backend it is. Static per driver; an absent field means no.
  */
 export interface NativeBackendTraits {
+  /** Configured timeout in seconds for one Riffet MCP tool request. */
+  mcpToolTimeoutSeconds?: number;
   /**
    * The provider takes input into its own inbox even while it starts, so a queued message waits for it to be
    * idle then as well. Every backend's queued messages wait while it runs.

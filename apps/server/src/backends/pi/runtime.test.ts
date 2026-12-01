@@ -190,7 +190,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function harness() {
+function harness(riffetMcp?: NativeBackendHost['riffetMcp']) {
   const emitted: RecordValue[] = [];
   const order: string[] = [];
   const runs: Run[] = [];
@@ -200,6 +200,7 @@ function harness() {
     id: 'local', backendId: 'pi', name: 'pi', isDefault: true, config: { executable: process.execPath, configDir },
   };
   const host = {
+    riffetMcp,
     getSession: () => session,
     getProject: () => project,
     getProfile: () => profile,
@@ -489,6 +490,24 @@ describe('Pi terminal runtime', () => {
     const restarted = h.createRuntime();
     await expect(restarted.open(h.session, h.project, h.profile)).resolves.toMatchObject({ terminalId: 'terminal-1' });
     expect(h.terminal.launchSpec?.args).toContain(file);
+  });
+
+  it('registers Riffet MCP with a 330-second tool timeout on startup', async () => {
+    const server = { name: 'riffet', command: 'node', args: ['shim.mjs'], credentialFile: 'credential.json' };
+    const h = harness({ server: () => server });
+
+    await h.runtime.open(h.session, h.project, h.profile);
+
+    const args = h.terminal.launchSpec!.args;
+    const path = args[args.indexOf('-e') + 1]!;
+    const source = await readFile(path);
+    const extension = await import(/* @vite-ignore */ `data:text/javascript;base64,${source.toString('base64')}`);
+    const registerMcpServer = vi.fn();
+    extension.default({ registerMcpServer });
+    expect(registerMcpServer).toHaveBeenCalledWith(server.name, {
+      type: 'stdio', command: server.command, args: server.args, timeout: 330,
+    });
+    expect(new PiBackendAdapter().traits.mcpToolTimeoutSeconds).toBe(330);
   });
 
   it('refuses to recreate a pre-existing native id if its file disappeared', async () => {

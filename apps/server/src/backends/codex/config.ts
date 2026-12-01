@@ -4,6 +4,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runProcess } from '@riffet/plugin-api/kit';
+import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
 import { readProbe, type AppServerProbe, type CodexFlavor } from './flavors.js';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
@@ -238,7 +239,12 @@ export const TUI_TOKEN_ENV = 'RIFFET_APP_SERVER_TOKEN';
  * - `tool_timeout_sec: 330`: a device call waits up to 300 s for the device (docs/DEVICES.md §3);
  *   the CLI's own 60 s default would abandon it first.
  */
-export const RIFFET_MCP_EXPOSURE = { default_tools_approval_mode: 'approve', omit_tools_from: ['deferred'], startup_readiness: 'catalog', tool_timeout_sec: 330 } as const;
+export const RIFFET_MCP_EXPOSURE = {
+  default_tools_approval_mode: 'approve',
+  omit_tools_from: ['deferred'],
+  startup_readiness: 'catalog',
+  tool_timeout_sec: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
+} as const;
 
 /** The permission fields of a `thread/start`, `thread/resume` or `turn/start` request; `sandboxField` names where the sandbox goes. */
 export function permissionParamsOf(permission: Permission, sandboxField: 'sandbox' | 'sandboxPolicy'): Record<string, unknown> {

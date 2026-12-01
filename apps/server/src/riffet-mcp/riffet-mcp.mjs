@@ -21,6 +21,7 @@ function fail(id, code, message) { send({ jsonrpc: '2.0', id, error: { code, mes
 /*
  * A device call waits for the device for up to 300 s (docs/DEVICES.md §3). `fetch` would give up on
  * the response headers after 300 s, so the request is made with node:http and its own limit.
+ * Keep CALL_TIMEOUT_MS in sync with AGENT_CALL_BUDGET.mcpToolTimeoutSeconds.
  */
 const CALL_TIMEOUT_MS = 330_000;
 const LIST_TIMEOUT_MS = 60_000;

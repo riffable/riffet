@@ -105,6 +105,8 @@ export interface AgentAvailability {
  * it is. Static; flags default to false unless documented otherwise.
  */
 export interface AgentTraits {
+  /** Configured timeout in seconds for one Riffet MCP tool request. */
+  mcpToolTimeoutSeconds?: number;
   /**
    * The Agent takes input into its own inbox even while it starts, so a queued message waits for it to be
    * idle then as well. Every backend's queued messages wait while it runs.

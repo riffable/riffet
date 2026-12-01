@@ -39,6 +39,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 ## 外部行为
 
+- Codex 和 TRAE 的 Riffet MCP 配置共用秒级 `tool_timeout_sec`，与后端上报的超时取同一预算。
 - Codex 子任务的停止目标是子线程和该次回合。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。
 - App Server 进程组退出后，关闭仍连到该端点的会话 TUI，按原回合 ID 结算中断。仅 socket 断开时保留原回合，等待重连。
 

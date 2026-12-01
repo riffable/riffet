@@ -1,5 +1,6 @@
 import { resolve as resolvePath } from 'node:path';
 import { queryDirectory } from '../shared/query-directory.js';
+import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest,
   NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Session,
@@ -75,7 +76,16 @@ interface PendingRuntime {
  * A Codex turn is settled by its own `turn/completed`, never by an idle status; closing the driver
  * detaches the reusable app-server that per-session disposal would stop.
  */
-export const CODEX_TRAITS: NativeBackendTraits = { startsNewTopic: true, survivesRestart: true, offlineMayBeRunning: true, resumesByNativeId: true, riffetTools: true, extensionToggles: { mcp: true, skills: false }, consumesProtocols: ['openai-responses'] };
+export const CODEX_TRAITS: NativeBackendTraits = {
+  startsNewTopic: true,
+  survivesRestart: true,
+  offlineMayBeRunning: true,
+  resumesByNativeId: true,
+  riffetTools: true,
+  mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
+  extensionToggles: { mcp: true, skills: false },
+  consumesProtocols: ['openai-responses'],
+};
 
 export class CodexBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {

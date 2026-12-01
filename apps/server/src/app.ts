@@ -608,6 +608,7 @@ export async function createApp(options: AppOptions = {}) {
     assistantDefaults:()=>settings.getSettings().assistant,
     agents:()=>nativeBackends.catalog.listBackends(),
     capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
+    callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,
     // What the composer's model menu reads for the same project and provider: its models, and the account's quota.
     catalog:(backendId,profileId,projectId)=>nativeBackends.catalog.entry(backendId,store.getProject(projectId),profileId),
     usage:(backendId,profileId,projectId)=>nativeBackends.catalog.usage(backendId,store.getProject(projectId),profileId),

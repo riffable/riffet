@@ -8,7 +8,7 @@ import type {
   Project,
   Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { AGENT_PROCESS_BUDGET } from '../../../../../packages/contracts/src/index.js';
+import { AGENT_CALL_BUDGET, AGENT_PROCESS_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import type { ActivityLedger } from '../../journal/activity.js';
 import { type RunMetricsTracker } from '../../metrics/turn-metrics.js';
@@ -273,10 +273,16 @@ export function droidSettingsOverlay(desired: Pick<DroidSettings, 'modelId' | 'c
     // The RPC setter writes the user's global file instead. Override only this model; Spec,
     // fallback and custom models keep their native limits.
     ...(desired.compactionTokenLimit !== undefined ? { compactionTokenLimitPerModel: { [desired.modelId!]: desired.compactionTokenLimit } } : {}),
-    // The conversation's Riffet tools (docs/DEVICES.md §2), for this process only: the
-    // `droid.add_mcp_server` RPC would save them to the user's `~/.factory/mcp.json`.
-    ...(riffetMcp ? { mcp: { mcpServers: { [riffetMcp.name]: { type: 'stdio', command: riffetMcp.command, args: riffetMcp.args } } } } : {}),
   };
+  // The `droid.add_mcp_server` RPC would save the conversation's tools to the user's `~/.factory/mcp.json`.
+  if (riffetMcp) {
+    overlay.mcp = { mcpServers: {
+      [riffetMcp.name]: {
+        type: 'stdio', command: riffetMcp.command, args: riffetMcp.args,
+        timeout: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds * 1000,
+      },
+    } };
+  }
   return Object.keys(overlay).length ? overlay : undefined;
 }
 

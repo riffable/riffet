@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { AGENT_CALL_BUDGET } from '@contracts';
 import type { AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
 import { prepareBridge, readJson, writeJson } from './bridge.js';
 import { sha } from './composer.js';
@@ -12,6 +13,8 @@ import { agyConversationId, agyRecord } from './protocol.js';
 import { refresh, schedule } from './poll.js';
 import { assertCurrent, epochOf, verifyOwnership, type Hub, type Launch } from './runtime.js';
 import { prepareStandingGeminiDir } from './standing.js';
+
+export const RIFFET_MCP_TIMEOUT_SECONDS = AGENT_CALL_BUDGET.mcpToolTimeoutSeconds;
 
 export function open(hub: Hub, host: AgentHost, context: AgentContext): Promise<AgentOpenResult> {
   const id = context.session.id;
@@ -32,8 +35,14 @@ async function writeMcpConfig(host: AgentHost, sessionId: string, paths: Prepare
   const mcpConfig = (await readJson(mcpPath)) ?? {};
   const servers = agyRecord(mcpConfig.mcpServers) ? mcpConfig.mcpServers : {};
   const mcpName = mcpServerName(sessionId);
-  if (mcp) servers[mcpName] = { ...(agyRecord(servers[mcpName]) ? servers[mcpName] : {}), command: mcp.command, args: mcp.args };
-  else delete servers[mcpName];
+  if (mcp) {
+    servers[mcpName] = {
+      ...(agyRecord(servers[mcpName]) ? servers[mcpName] : {}),
+      command: mcp.command,
+      args: mcp.args,
+      timeoutSeconds: RIFFET_MCP_TIMEOUT_SECONDS,
+    };
+  } else delete servers[mcpName];
   await writeJson(mcpPath, { ...mcpConfig, mcpServers: servers });
 }
 

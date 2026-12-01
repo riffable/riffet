@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendProfileConfig } from '../types.js';
 import { availabilityOf } from './availability.js';
-import { executableOf, matchesRuntimeFingerprint, probeAppServer, reportedTraePermission, runtimeFingerprintFor } from './config.js';
+import { executableOf, matchesRuntimeFingerprint, probeAppServer, reportedTraePermission, riffetMcpOverride, runtimeFingerprintFor } from './config.js';
 import { codexFlavor, traexFlavor, type CodexFlavor } from './flavors.js';
 
 const project = { cwd: '/workspace/profile-test' } as Project;
@@ -19,6 +19,13 @@ function legacyFingerprint(value: NativeBackendProfileConfig, flavor: CodexFlavo
   ])).digest('hex');
 }
 afterEach(() => vi.unstubAllEnvs());
+
+it('sets the Riffet MCP tool timeout in seconds for either transport', () => {
+  const server = { name: 'riffet', command: 'node', args: ['riffet-mcp.mjs'] };
+  const http = { url: 'http://127.0.0.1:12345/mcp', headers: {} };
+  expect(riffetMcpOverride(server)['mcp_servers.riffet']).toMatchObject({ command: server.command, tool_timeout_sec: 330 });
+  expect(riffetMcpOverride({ ...server, http })['mcp_servers.riffet']).toMatchObject({ url: http.url, tool_timeout_sec: 330 });
+});
 
 describe.each([codexFlavor, traexFlavor])('$label process identity', flavor => {
   it('keeps profile preferences and metadata out of the identity, including property order', () => {

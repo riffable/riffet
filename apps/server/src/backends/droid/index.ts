@@ -3,6 +3,7 @@ import { readContextFile } from '../../context-references/read-file.js';
 import { parseNativeModelSelection } from '../shared/model-selection.js';
 import { streamDroidDiscussion } from './discussion.js';
 import { queryDirectory } from '../shared/query-directory.js';
+import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
   NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
@@ -38,7 +39,11 @@ function defaultProfile(): NativeBackendProfileConfig {
 }
 
 /** Factory's Droid, driven through `droid exec --input-format stream-jsonrpc` with one process per conversation. */
-export const DROID_TRAITS: NativeBackendTraits = { offlineMayBeRunning: true, riffetTools: true };
+export const DROID_TRAITS: NativeBackendTraits = {
+  offlineMayBeRunning: true,
+  riffetTools: true,
+  mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
+};
 
 /**
  * The help probe gates `stream-jsonrpc`. 1.21.1 has been exercised through Riffet's queued sends,

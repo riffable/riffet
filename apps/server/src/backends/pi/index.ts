@@ -1,3 +1,4 @@
+import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { resolve } from 'node:path';
 import { rm } from 'node:fs/promises';
 import { readContextFile } from '../../context-references/read-file.js';
@@ -51,6 +52,7 @@ export const PI_TRAITS: NativeBackendTraits = {
   screenDialogs: false,
   resumesByNativeId: true,
   riffetTools: true,
+  mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
 };
 
 /** The Pi release range supported by this adapter. */

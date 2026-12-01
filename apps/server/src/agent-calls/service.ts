@@ -38,6 +38,7 @@ export interface AgentCallDeps {
   /** Agents a conversation can be opened on, with their providers. */
   agents(): Promise<NativeBackendCatalogEntry[]>;
   capabilities(backendId: NativeBackendId, profileId?: string): Promise<NativeBackendCapabilities | undefined>;
+  callerMcpTimeoutSeconds?(backendId: NativeBackendId): number | undefined;
   /** One provider's models as the composer's model menu lists them for the project. */
   catalog(backendId: NativeBackendId, profileId: string, projectId: string): Promise<NativeBackendCatalogEntry>;
   /** The account's quota and each model's load, as the model menu shows them. */
@@ -66,7 +67,7 @@ interface TurnResult extends Record<string, unknown> {
   note?: string;
 }
 
-type Settled = 'ended' | 'input' | 'timeout' | 'aborted';
+type Settled = 'ended' | 'input' | 'timeout' | 'disconnected' | 'aborted';
 
 const firstLine = (text: string, max: number) => {
   const line = text.split('\n').map(item => item.trim()).find(Boolean) ?? '';
@@ -143,6 +144,8 @@ export class AgentCallService {
   /** The call being opened for each caller, which the next one waits for. */
   private readonly opening = new Map<string, Promise<void>>();
   private readonly stopping = new Map<string, Promise<TurnResult>>();
+  /** Foreground readers preparing a tool result for each called run. */
+  private readonly reading = new Map<string, number>();
   private checking = false;
   private recheck = false;
   private closed = false;
@@ -317,6 +320,7 @@ export class AgentCallService {
   }
 
   async agentCall(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<TurnResult> {
+    const startedAt = Date.now();
     this.requireCaller(caller);
     const prompt = stringArg(args, 'prompt', AGENT_CALL_BUDGET.promptChars, true)!.trim();
     if (!prompt) throw new AppError('INVALID_ARGUMENT', 'prompt is required');
@@ -330,17 +334,22 @@ export class AgentCallService {
       }
       return callId ? this.follow(caller, callId, prompt, callerRunId) : await this.open(caller, args, prompt, callerRunId);
     });
-    const result = await this.await(turn, wait, callerRunId, signal);
+    const waitMs = this.remainingWaitMs(caller, wait, startedAt);
+    const result = await this.await(turn, waitMs, callerRunId, signal);
     const notes = (turn as { notes?: string[] }).notes;
     return notes?.length ? { ...result, note: [...notes, result.note].filter(Boolean).join(' ') } : result;
   }
 
   async agentWait(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<TurnResult> {
+    const startedAt = Date.now();
     this.requireCaller(caller);
     const session = this.owned(caller, stringArg(args, 'call', 200, true)!);
     const turn = this.calls.turns(session.id).at(-1);
     if (!turn) throw new AppError('CALL_NOT_FOUND', 'This call has no turn', 404);
-    return await this.await(turn, waitArg(args), this.callerRun(caller.id), signal);
+    const wait = waitArg(args);
+    const callerRunId = this.callerRun(caller.id);
+    const waitMs = this.remainingWaitMs(caller, wait, startedAt);
+    return await this.await(turn, waitMs, callerRunId, signal);
   }
 
   async agentStop(caller: Session, args: Record<string, unknown>): Promise<TurnResult> {
@@ -726,9 +735,18 @@ export class AgentCallService {
 
   // ---- Waiting -------------------------------------------------------------------------------
 
-  /** Waits for the turn up to `wait` seconds; past it, or once the called Agent waits on the owner, the call goes on in the background. */
-  private async await(turn: CallTurnRow, wait: number, waitingRunId: string | undefined, signal?: AbortSignal): Promise<TurnResult> {
-    const outcome = await this.settle(turn, wait * 1000, waitingRunId, signal);
+  private remainingWaitMs(caller: Session, wait: number, startedAt: number): number {
+    const clientTimeout = (caller.backendId ? this.deps.callerMcpTimeoutSeconds?.(caller.backendId) : undefined)
+      ?? AGENT_CALL_BUDGET.mcpToolTimeoutDefaultSeconds;
+    const capSeconds = Math.min(
+      AGENT_CALL_BUDGET.waitMaxSeconds,
+      Math.max(0, clientTimeout - AGENT_CALL_BUDGET.waitClientMarginSeconds),
+    );
+    return Math.max(0, Math.min(wait * 1000, startedAt + capSeconds * 1000 - Date.now()));
+  }
+
+  private async await(turn: CallTurnRow, waitMs: number, waitingRunId: string | undefined, signal?: AbortSignal): Promise<TurnResult> {
+    const outcome = await this.settle(turn, waitMs, waitingRunId, signal);
     const session = this.deps.store.getSession(turn.callId);
     const agent = this.agentName(session);
     const model = session.model ? { model: session.model } : {};
@@ -742,10 +760,24 @@ export class AgentCallService {
       }
     }
     if (outcome === 'ended') {
-      const first = this.calls.deliver(turn.runId, new Date().toISOString());
-      const result = await this.result(turn, session);
-      // Taken after it was handed back as a message: the same answer, said so it is not read as a second one.
-      return first || !this.calls.get(turn.runId)?.background ? result : { ...result, note: [result.note, 'This answer was already sent to you as a message.'].filter(Boolean).join(' ') };
+      this.reading.set(turn.runId, (this.reading.get(turn.runId) ?? 0) + 1);
+      try {
+        const result = await this.result(turn, session);
+        // The transport can disconnect while the timeline is being read.
+        if (!signal?.aborted) {
+          const first = this.calls.deliver(turn.runId, new Date().toISOString());
+          // Taken after it was handed back as a message: the same answer, said so it is not read as a second one.
+          return first || !this.calls.get(turn.runId)?.background ? result : { ...result, note: [result.note, 'This answer was already sent to you as a message.'].filter(Boolean).join(' ') };
+        }
+      } catch (error) {
+        this.calls.background(turn.runId);
+        this.schedule();
+        throw error;
+      } finally {
+        const remaining = this.reading.get(turn.runId)! - 1;
+        if (remaining) this.reading.set(turn.runId, remaining);
+        else this.reading.delete(turn.runId);
+      }
     }
     this.calls.background(turn.runId);
     this.schedule();
@@ -776,7 +808,7 @@ export class AgentCallService {
         if (ENDED.has(run.state)) { finish('ended'); return; }
         try { if (store.getSession(turn.callId).state === 'waiting') finish('input'); } catch { finish('ended'); }
       };
-      const onAbort = () => finish('aborted');
+      const onAbort = () => finish(waitingRunId && this.ended(waitingRunId) ? 'aborted' : 'disconnected');
       const timer = setTimeout(() => finish('timeout'), ms);
       const offRun = store.onRunChanged(run => { if (run.id === turn.runId || run.id === waitingRunId) setImmediate(check); });
       const offState = store.onSessionState(session => { if (session.id === turn.callId) setImmediate(check); });
@@ -867,7 +899,8 @@ export class AgentCallService {
         // Sent once the caller is idle, so it cannot have taken the answer with agent_wait meanwhile; checked again after
         // reading the answer, which waits for the timeline. Marked after sending: the command id makes a resend a no-op,
         // and a failure or restart in between sends it again rather than never.
-        const idle = () => !this.closed && !this.stopping.has(turn.runId) && !this.active(caller.id) && !this.calls.get(turn.runId)?.deliveredAt;
+        const idle = () => !this.closed && !this.stopping.has(turn.runId) && !this.reading.has(turn.runId)
+          && !this.active(caller.id) && !this.calls.get(turn.runId)?.deliveredAt;
         if (!idle()) continue;
         const result = await this.result(turn, callee);
         if (!idle()) continue;

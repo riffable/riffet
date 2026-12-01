@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentMember, AgentMention, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, Run, Session } from '../../../../packages/contracts/src/index.js';
+import type { AgentMember, AgentMention, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { Store } from '../store.js';
-import { AgentCallService } from './service.js';
+import { AgentCallService, type AgentCallDeps } from './service.js';
 
 const CODEX: NativeBackendCatalogEntry = {
   backendId: 'codex', label: 'Codex', available: true, models: [],
@@ -23,7 +23,11 @@ const MODELS: ModelInfo[] = [{
 const text = (value: string) => ({ text: value, attachmentIds: [], context: [] });
 
 /** A server's worth of calls over an in-memory store; turns end when the test says so, with the answer it gives. */
-function harness(members: AgentMember[] = []) {
+function harness(members: AgentMember[] = [], options: {
+  callerMcpTimeoutSeconds?: AgentCallDeps['callerMcpTimeoutSeconds'];
+  beforeOpenReturns?(run: Run): void | Promise<void>;
+  beforeRead?(): void | Promise<void>;
+} = {}) {
   const store = new Store(':memory:');
   const project = store.createProject('/tmp/agent-calls', 'Example');
   const answers = new Map<string, string>();
@@ -40,18 +44,23 @@ function harness(members: AgentMember[] = []) {
     store,
     team: () => ({ list: () => members, find: id => members.find(item => item.id === id) }),
     timeline: {
-      ready: async () => ({ generation: 'g', headSeq: 0 }),
+      ready: async () => {
+        await options.beforeRead?.();
+        return { generation: 'g', headSeq: 0 };
+      },
       outline: sessionId => ({ generation: 'g', turnCount: 0, turns: store.listRuns(sessionId).map(run => ({ turn: run.id, turnId: run.id, startPos: 0, status: 'completed' as const, at: run.createdAt, rows: 0, runId: run.id })) }),
       turnText: (_sessionId, turn) => answers.has(turn) ? { question: '', answer: answers.get(turn)! } : undefined,
       page: () => ({ generation: 'g', rows: [], hasBefore: false, hasAfter: false }),
     },
     orchestration: {
       async start(body, first, origin, ids) {
-        return store.createNativeSubmission(ids.sessionId, {
+        const { session, run } = store.createNativeSubmission(ids.sessionId, {
           projectId: body.projectId!, title: body.title, backendId: body.backendId as 'codex', origin,
           ...(body.agentMemberId ? { agentMemberId: body.agentMemberId } : {}),
           ...(body.backendProfileId ? { backendProfileId: body.backendProfileId } : {}), ...(body.model ? { model: body.model } : {}), ...(body.approval ? { approval: body.approval } : {}),
-        }, ids.commandId, text(first)).session;
+        }, ids.commandId, text(first));
+        await options.beforeOpenReturns?.(run);
+        return session;
       },
       message(sessionId, body, commandId) {
         messages.push({ sessionId, text: body, commandId });
@@ -60,6 +69,7 @@ function harness(members: AgentMember[] = []) {
     },
     agents: async () => [CODEX, DROID],
     capabilities: async backendId => backendId === CODEX.backendId ? CODEX.capabilities : DROID.capabilities,
+    callerMcpTimeoutSeconds: options.callerMcpTimeoutSeconds,
     catalog: async backendId => backendId === CODEX.backendId ? ({ ...CODEX, models: MODELS, defaultModel: 'gpt-5.5' }) : DROID,
     usage: async () => undefined,
     worktree: async () => { throw new AppError('NO_WORKTREE', 'not in this test'); },
@@ -69,8 +79,8 @@ function harness(members: AgentMember[] = []) {
     label: backendId => backendId === 'codex' ? 'Codex' : backendId === 'droid' ? 'Droid' : backendId,
   });
   /** A conversation of the owner's whose first message mentions `agents`; its turn has ended. */
-  const caller = (agents?: AgentMention[], agentMemberId?: string): Session => {
-    const { session, run } = store.createNativeSubmission(crypto.randomUUID(), { projectId: project.id, title: 'Caller', backendId: 'claude', ...(agentMemberId ? { agentMemberId } : {}) }, crypto.randomUUID(), { ...text('look at this'), ...(agents ? { agents } : {}) });
+  const caller = (agents?: AgentMention[], agentMemberId?: string, backendId: NativeBackendId = 'claude'): Session => {
+    const { session, run } = store.createNativeSubmission(crypto.randomUUID(), { projectId: project.id, title: 'Caller', backendId, ...(agentMemberId ? { agentMemberId } : {}) }, crypto.randomUUID(), { ...text('look at this'), ...(agents ? { agents } : {}) });
     store.updateRun(run.id, { state: 'completed' });
     return store.updateSession(session.id, { state: 'idle' });
   };
@@ -84,7 +94,7 @@ function harness(members: AgentMember[] = []) {
 }
 
 let open: ReturnType<typeof harness> | undefined;
-afterEach(() => { open?.service.close(); open = undefined; });
+afterEach(() => { open?.service.close(); open = undefined; vi.useRealTimers(); });
 
 describe('AgentCallService', () => {
   it('calls only an Agent the owner mentioned, in a conversation of its own that the caller cannot be called back from', async () => {
@@ -159,6 +169,147 @@ describe('AgentCallService', () => {
     h.store.updateSession(caller.id, { state: 'idle' });
     await h.settle();
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(0);
+  });
+
+  it.each([undefined, 300])('counts slow opening against the 45-second fallback cap for wait=%s', async wait => {
+    vi.useFakeTimers();
+    const h = open = harness([], { beforeOpenReturns: () => new Promise<void>(resolve => setTimeout(resolve, 10_000)) });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const response = vi.fn();
+    const waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait }).then(response);
+
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(response).not.toHaveBeenCalled();
+    const call = h.service.list(caller.id)[0]!.id;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(response).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ call, agent: 'Codex', state: 'working', note: expect.any(String) }));
+    await waiting;
+  });
+
+  it('takes a new 45-second budget when agent_wait asks for longer on the fallback backend', async () => {
+    vi.useFakeTimers();
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const opening = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    await vi.advanceTimersByTimeAsync(1);
+    const { call } = await opening;
+    const response = vi.fn();
+    const waiting = h.service.agentWait(caller, { call, wait: 300 }).then(response);
+
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(response).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(response).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ call, state: 'working' }));
+    await waiting;
+  });
+
+  it('returns an answer after 45 seconds when the caller declares a 330-second MCP timeout', async () => {
+    vi.useFakeTimers();
+    const h = open = harness([], {
+      beforeOpenReturns: () => new Promise<void>(resolve => setTimeout(resolve, 10_000)),
+      callerMcpTimeoutSeconds: backendId => backendId === 'codex' ? 330 : undefined,
+    });
+    const caller = h.caller([{ backendId: 'codex' }], undefined, 'codex');
+    const response = vi.fn();
+    const waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 300 }).then(response);
+
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(response).not.toHaveBeenCalled();
+    const call = h.service.list(caller.id)[0]!.id;
+    h.finish(h.store.listRuns(call)[0]!, 'Looks fine.');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(response).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ call, state: 'completed', answer: 'Looks fine.' }));
+    await waiting;
+  });
+
+  it.each(['agent_call', 'agent_wait'])('sends the answer once after %s disconnects during an active caller turn', async tool => {
+    vi.useFakeTimers();
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.start(own);
+    const controller = new AbortController();
+    const args = { agent: 'codex', prompt: 'review' };
+    let waiting: ReturnType<AgentCallService['agentCall']>;
+    if (tool === 'agent_call') {
+      waiting = h.service.agentCall(caller, args, controller.signal);
+    } else {
+      const opening = h.service.agentCall(caller, { ...args, wait: 0 });
+      await vi.advanceTimersByTimeAsync(1);
+      const { call } = await opening;
+      h.start(h.store.listRuns(call)[0]!);
+      waiting = h.service.agentWait(caller, { call }, controller.signal);
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    const call = h.service.list(caller.id)[0]!.id;
+    const run = h.store.listRuns(call)[0]!;
+
+    controller.abort();
+    await expect(waiting).resolves.toMatchObject({ call, state: 'working' });
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(h.interruptRun).not.toHaveBeenCalled();
+    expect(h.store.getRun(run.id).state).toBe(tool === 'agent_call' ? 'queued' : 'running');
+    h.finish(run, 'Looks fine.');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.messages).toHaveLength(0);
+
+    h.store.updateRun(own.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.messages).toEqual([{ sessionId: caller.id, commandId: `call-${run.id}`, text: expect.stringContaining('Looks fine.') }]);
+  });
+
+  it('hands back a completed answer when the signal was already aborted before waiting began', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const h = open = harness([], { beforeOpenReturns: run => {
+      h.finish(run, 'Looks fine.');
+      controller.abort();
+    } });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.start(own);
+    const result = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review' }, controller.signal);
+    expect(result.state).toBe('working');
+    expect(result.answer).toBeUndefined();
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(h.interruptRun).not.toHaveBeenCalled();
+
+    h.store.updateRun(own.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await vi.advanceTimersByTimeAsync(10);
+    const run = h.store.listRuns(result.call)[0]!;
+    expect(h.messages).toEqual([{ sessionId: caller.id, commandId: `call-${run.id}`, text: expect.stringContaining('Looks fine.') }]);
+  });
+
+  it('keeps the answer owed when agent_wait disconnects while reading the timeline', async () => {
+    vi.useFakeTimers();
+    let finishReading!: () => void;
+    const reading = new Promise<void>(resolve => { finishReading = resolve; });
+    const beforeRead = vi.fn().mockReturnValueOnce(reading);
+    const h = open = harness([], { beforeRead });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.start(own);
+    const opening = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    await vi.advanceTimersByTimeAsync(1);
+    const { call } = await opening;
+    const run = h.store.listRuns(call)[0]!;
+    h.finish(run, 'Looks fine.');
+    const controller = new AbortController();
+    const waiting = h.service.agentWait(caller, { call }, controller.signal);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(beforeRead).toHaveBeenCalledTimes(1);
+
+    controller.abort();
+    h.store.updateRun(own.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.messages).toHaveLength(0);
+    finishReading();
+    await expect(waiting).resolves.toMatchObject({ call, state: 'working' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.messages).toEqual([{ sessionId: caller.id, commandId: `call-${run.id}`, text: expect.stringContaining('Looks fine.') }]);
   });
 
   it('stops the turn a caller waits on when the caller is stopped, and sends nothing for it', async () => {

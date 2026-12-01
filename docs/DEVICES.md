@@ -187,7 +187,7 @@ Codex 的两条实测结论：
 
 **工具组**：`PATCH /api/sessions/:id` 拒绝未配对的 `device:<id>`（400 `UNKNOWN_DEVICE`）。会话快照里已撤销的设备不再列入 `device` 枚举，一台都不剩时不注入设备工具。
 
-**等待**：shim 对 `tools/call` 改用 `node:http`、单次 330 秒（`fetch` 等响应头最多 300 秒）；Codex/TRAE 注入 `tool_timeout_sec: 330`（默认 60 秒）。Claude Code 的 MCP 调用默认不在这个量级超时。Droid、Pi 的 MCP 调用超时未确认。
+**等待**：shim 用 `node:http` 等待 `tools/call`，单次 330 秒，覆盖最长 300 秒的拍照调用。Codex、TRAE、Claude Code、Droid、Pi 和 Antigravity 在启动时读取 Riffet MCP 服务的 330 秒配置。升级时沿用旧 CLI 进程的会话，在下次启动 CLI 后使用新值。Cursor 和未声明超时的插件按客户端默认 60 秒估算。对于 `agent_call` 和 `agent_wait`，服务端据此预留 15 秒返回结果，详见 [Agent 调用 §4](AGENT-CALLS.md#4-工具)。
 
 **文件**：上传存为普通附件（`<stateDir>/attachments`，与输入框附件同一套校验与 30 天清理），MCP 结果给出带原文件名的副本路径（`attachments/materialized/<id>/<name>`）；图片另用 sharp 缩到长边 1024 的 JPEG 作为 `image` 内容块，解码失败时原图不超过 1 MB 才附上。
 

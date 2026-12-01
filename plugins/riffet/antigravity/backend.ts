@@ -22,7 +22,7 @@ import { queueConfiguration } from './config-queue.js';
 import { interrupt, runtimeAction } from './control.js';
 import { interactionOf } from './interactions.js';
 import { attach } from './lifecycle.js';
-import { open } from './launch.js';
+import { open, RIFFET_MCP_TIMEOUT_SECONDS } from './launch.js';
 import { capabilities, extensionLayout } from './metadata.js';
 import { listModels } from './models.js';
 import { agyConversationId, agyRecord, type AgyRecord } from './protocol.js';
@@ -60,6 +60,7 @@ export class AntigravityBackend implements AgentBackend {
     resumesByNativeId: true,
     offlineMayBeRunning: true,
     riffetTools: true,
+    mcpToolTimeoutSeconds: RIFFET_MCP_TIMEOUT_SECONDS,
     relaunchesForPendingConfig: true,
     startsNewTopic: true,
     cachesModels: true,

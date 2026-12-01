@@ -524,9 +524,15 @@ export const SESSION_MESSAGE_BUDGET = {
 export const AGENT_CALL_BUDGET = {
   /** Agents one message may @-mention. */
   mentions: 3,
-  /** How long `agent_call` and `agent_wait` wait for the turn by default, and at most: under the shim's 330 s and Codex's `tool_timeout_sec`. */
-  waitDefaultSeconds: 60,
+  /** Default and maximum foreground waits for agent_call and agent_wait. */
+  waitDefaultSeconds: 45,
   waitMaxSeconds: 300,
+  /** Time left for reading, serializing and returning the answer before the caller times out. */
+  waitClientMarginSeconds: 15,
+  /** MCP SDK request timeout assumed for backends without an explicit tool timeout. */
+  mcpToolTimeoutDefaultSeconds: 60,
+  /** Single tool request on the shim and configurable backends, including 300 s device calls. */
+  mcpToolTimeoutSeconds: 330,
   /** Calls of one conversation running at once. */
   activePerCaller: 5,
   /** Calls and follow-ups one turn of the caller may make. */

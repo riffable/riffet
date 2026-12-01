@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
+import { AGENT_CALL_BUDGET, type Project, type Session } from '../../../../../packages/contracts/src/index.js';
 import { modelSourceOf } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, RiffetMcpServerSpec } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
@@ -124,9 +124,10 @@ export class ClaudeHookOverlay {
     const riffetMcp = draft ? draft.riffetMcp : this.deps.host.riffetMcp?.server(this.deps.session().id);
     if (riffetMcp) {
       this.mcpConfigFile = join(this.tempDir!, 'mcp.json');
+      const timeout = AGENT_CALL_BUDGET.mcpToolTimeoutSeconds * 1000;
       const serverEntry = riffetMcp.http
-        ? { type: 'http', url: riffetMcp.http.url, headers: riffetMcp.http.headers }
-        : { type: 'stdio', command: riffetMcp.command, args: riffetMcp.args };
+        ? { type: 'http', url: riffetMcp.http.url, headers: riffetMcp.http.headers, timeout }
+        : { type: 'stdio', command: riffetMcp.command, args: riffetMcp.args, timeout };
       await writeFile(this.mcpConfigFile, `${JSON.stringify({ mcpServers: { [riffetMcp.name]: serverEntry } })}\n`, { mode: 0o600 });
     } else this.mcpConfigFile = undefined;
     // Extensions this conversation switched off (docs/EXTENSIONS.md): read from the session record, so a change applies at the next launch like its tool groups.

@@ -160,6 +160,26 @@ it('lists home skills only for the default Gemini root and gives its native skil
   }
 });
 
+it('writes a 330-second tool timeout for the session Riffet MCP server before launch', async () => {
+  const f = await fixture();
+  delete f.context.session.terminalId;
+  delete f.context.session.nativeSessionId;
+  const sourceDir = join(f.cwd, 'profile');
+  f.context.profile.config.sourceDir = sourceDir;
+  f.host.modelSources = { resolve: async () => undefined, models: async () => undefined };
+  f.host.riffetMcp = async () => ({ name: 'riffet', command: 'node', args: ['shim.mjs'], credentialFile: 'credential.json' });
+  f.host.bindRiffetMcp = () => vi.fn();
+  f.host.terminals.launch = vi.fn().mockRejectedValue(new Error('Terminal is unavailable'));
+
+  await expect(f.backend.open(f.host, f.context)).rejects.toThrow('Terminal is unavailable');
+
+  const path = mcpConfigPath({ root: f.root, geminiDir: sourceDir, bridgeDir: f.bridgeDir });
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+    mcpServers: { [mcpServerName(f.session.id)]: { command: 'node', args: ['shim.mjs'], timeoutSeconds: 330 } },
+  });
+  expect(f.backend.traits.mcpToolTimeoutSeconds).toBe(330);
+});
+
 it('opens a side chat in a private scope, refuses an unexpected native agent and removes its files', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-agy-side-test-'));
   directories.push(stateDir);

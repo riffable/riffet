@@ -44,6 +44,14 @@ describe('Droid models', () => {
     expect(droidSettingsOverlay({ modelId: 'builtin' })).toBeUndefined();
   });
 
+  it('sets the Riffet MCP timeout in milliseconds in the process-only overlay', () => {
+    const command = 'node';
+    const args = ['riffet-mcp.mjs'];
+    expect(droidSettingsOverlay({ modelId: 'builtin' }, { name: 'riffet', command, args, credentialFile: 'test-credential.json' })).toEqual({
+      mcp: { mcpServers: { riffet: { type: 'stdio', command, args, timeout: 330_000 } } },
+    });
+  });
+
   it('offers a native-clamped long-context request only for known built-in non-router models', () => {
     const models = droidModelInfos([
       { id: 'builtin', isCustom: false, supportedReasoningEfforts: ['low', 'high'] },

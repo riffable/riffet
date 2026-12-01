@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { rm, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session } from '../../../../../packages/contracts/src/index.js';
+import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { activityId } from '../../journal/activity.js';
 import { ClaudeActivities } from './activity.js';
@@ -146,6 +147,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   terminalName: 'Claude',
   resumesByNativeId: true,
   riffetTools: true,
+  mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
   extensionToggles: { mcp: true, skills: true },
   relaunchesForPendingConfig: true,
   consumesProtocols: ['anthropic-messages'],
