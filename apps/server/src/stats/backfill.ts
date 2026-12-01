@@ -8,7 +8,7 @@ export interface StatsBackfillOptions {
   /** Backends whose drivers can read usage from their own stored transcripts. */
   backendIds: () => readonly string[];
   /** `null` when the backend cannot backfill, `undefined` when the transcript is unchanged. */
-  read: (sessionId: string, known?: string) => Promise<UsageTranscript | undefined | null>;
+  read: (sessionId: string, known: string | undefined, signal: AbortSignal) => Promise<UsageTranscript | undefined | null>;
   /** Whether the event loop is already behind; the pass then stops and leaves the rest for the next round. */
   busy?: () => boolean;
   delayMs?: number;
@@ -30,12 +30,12 @@ export interface StatsBackfillOptions {
 export class StatsBackfill {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<number> | undefined;
-  private closed = false;
+  private readonly abort = new AbortController();
 
   constructor(private readonly options: StatsBackfillOptions) {}
 
   start(): void {
-    if (this.closed || this.timer) return;
+    if (this.abort.signal.aborted || this.timer) return;
     this.schedule(this.options.delayMs ?? 30_000);
   }
 
@@ -46,7 +46,7 @@ export class StatsBackfill {
   }
 
   close(): void {
-    this.closed = true;
+    this.abort.abort();
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
   }
@@ -54,7 +54,7 @@ export class StatsBackfill {
   private schedule(delay: number): void {
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.runOnce().catch(() => 0).finally(() => { if (!this.closed) this.schedule(this.options.intervalMs ?? 5 * 60_000); });
+      void this.runOnce().catch(() => 0).finally(() => { if (!this.abort.signal.aborted) this.schedule(this.options.intervalMs ?? 5 * 60_000); });
     }, delay);
     this.timer.unref?.();
   }
@@ -71,14 +71,16 @@ export class StatsBackfill {
   }
 
   private async pass(): Promise<number> {
+    const { signal } = this.abort;
+    if (signal.aborted) return 0;
     let written = 0;
     for (const sessionId of this.candidates()) {
       await new Promise<void>(resolve => setImmediate(resolve));
-      if (this.closed || this.options.busy?.()) break;
+      if (signal.aborted || this.options.busy?.()) break;
       const known = this.options.ledger.getCursor(sessionId)?.generation;
       try {
-        const transcript = await this.options.read(sessionId, known);
-        if (this.closed) break;
+        const transcript = await this.options.read(sessionId, known, signal);
+        if (signal.aborted) break;
         if (transcript === null) this.options.ledger.setCursor(sessionId, { generation: 'unsupported' });
         else if (transcript === undefined) this.options.ledger.setCursor(sessionId, { ...(known ? { generation: known } : {}) });
         else {
@@ -86,6 +88,7 @@ export class StatsBackfill {
           this.options.ledger.setCursor(sessionId, { generation: transcript.generation });
         }
       } catch {
+        if (signal.aborted) break;
         this.options.ledger.setCursor(sessionId, { ...(known ? { generation: known } : {}) });
       }
     }

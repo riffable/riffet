@@ -12,12 +12,8 @@ export const IMPORT_PAGE_TURNS = 3;
  */
 export const TAIL_TURNS = 20;
 export const TURN_CACHE_THREADS = 8;
-/**
- * Bytes of a rollout's tail read for the context meter; one `token_count` line is a few hundred. A
- * megabyte is chosen so the read survives the usual tail of a session — a large tool result or a
- * long answer after the last usage line — since this happens once per thread.
- */
-export const CONTEXT_TAIL_BYTES = 1024 * 1024;
+/** Block size for the backwards rollout search for context occupancy. */
+export const CONTEXT_SCAN_BLOCK_BYTES = 1024 * 1024;
 /** How often a thread whose provider states no window may have its rollout re-read. */
 export const CONTEXT_WINDOW_RETRY_MS = 15_000;
 export const THREAD_MATERIALIZATION_GRACE_MS = 60_000;

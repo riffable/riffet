@@ -45,15 +45,13 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 预热键由 `warm.ts#sessionClaudeWarmKey` 从 `apps/server/src/backends/shared/launch-input.ts#SessionLaunchInput` 派生；键与启动不一致时静默冷启动。
 - 屏幕读取的版面约定属于 CLI，随时可能变；读不出时一律退化为不画草稿，不能影响转写读取。
 - 被后一条 prompt 顶掉的回合（`superseded`，没见到它的 Stop）是推断不是结束（T8）：`runtime.ts#onTurnEnded` 不为它报 Run 终态，交给核心的空闲收敛记「结果未确认」。注意转写读取在读到下一条 prompt 行时仍会给上一回合写 `completed`（`lane-read.ts#open`），日志的 G3 要求非末尾回合都有结束行，这一路经 `DispatchFeed` 仍会结算 Run，要去掉得先改日志约束。
-
 ## 外部行为
 
 - Riffet 的 `--mcp-config` 给 HTTP 和 stdio 连接都写入毫秒级 `timeout`。Claude Code 也用它抬高 HTTP 首字节和工具空闲超时的下限。
 - `/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。发送要等这个 hook 确认，再把下一条消息写入同一终端。新转写可能还没创建，替换后的读取器要接收 hook 里的路径。
 - 屏幕：输入框、页脚 agent 列表与任务入口见 `apps/server/src/adapters/cli/claude-code.ts#claudeComposer`，对话框见 `screen-dialog.ts`。各版本录制在 `fixtures/screens/`，测试 `screen-fixtures.test.ts`。打开页脚的任务入口时，2.1.332 只有一项任务会直接显示详情页，多项才打开列表。
 - 表格在屏幕上有两种画法（2.1.322 渲染器）：放得下时是框线表，表头居中、单元格按列折行并在行内上下居中；比窗格宽或单元格折行超过 4 行时改成逐条记录，每行 `列名: 值`，续行缩进 2 格，记录间是一行 `─`。流式中途从框线表改成记录时，已滚出的框线行留在上方。`live/markdown.ts#drawnTables` 把两种画法及这种拼接还原成 Markdown 表格，读不出就仍放代码块。
-- 新版本验证：`node --import tsx scripts/probe-claude-e2e.ts --capture apps/server/src/backends/claude/fixtures/screens`，让 `screen-fixtures.test.ts` 在新录制上通过，再提高 `launch.ts#CLAUDE_CLI_VERSIONS` 的 `testedThrough`。多键走屏只在该版本以内进行。
-- 2.1.332 用真实 CLI 和本地模型桩验过首次发送、审批允许与拒绝、在 Riffet 和终端回答提问、前台中断、停止后台 agent 和 shell，以及重启时接管原终端。重启探针用独立的持久目录保留 tmux，结束后清理。
+- 新版本验证：`node --import tsx scripts/probe-claude-e2e.ts --capture apps/server/src/backends/claude/fixtures/screens`，让 `screen-fixtures.test.ts` 在新录制上通过，再提高 `launch.ts#CLAUDE_CLI_VERSIONS` 的 `testedThrough`，多键走屏只在该版本以内进行；2.1.332 已用真实 CLI 和本地模型桩验过首次发送、审批、提问、前台中断、停止后台任务及重启接管。
 - 转写 JSONL（`<projects>/<dir>/<sessionId>.jsonl`，子 agent 在 `subagents/agent-<id>.jsonl`）：CLI 成批写入，hook 即时到达，所以 hook 报告的新回合可能早于上一回合的结束行。录制在 `fixtures/transcript-hooks/<版本>`（与 hook 同一条时间线），测试 `recordings.test.ts`，重录用 `pnpm record claude <场景|all>`，漂移检查加 `--check`。场景含 `resume`、`compact`、`clear`、`stop-failure`、`approval-stop`（审批卡等待时停止）；`/clear` 之后的新会话转写以 `2:` 为文件名前缀。
 - `Read` 结果的图片取自该次调用在转写中的字节，原路径留在工具记录。路径图片只记引用，已内联的小图沿用原数据。`image-snapshots.ts#readClaudeImage` 经所属会话的日志核对引用后按行偏移读取。打开以前导入的会话时，`transcript-source.ts#repairReadImages` 给已有结果补引用，保留原有回合和日志代次。
 - hook（UserPromptSubmit、Stop、StopFailure、PermissionRequest、PreToolUse、PreCompact 等）：入口 `hook-bridge.ts#ClaudeHookBridge`，改变回合状态的 hook 在会话未就绪时要等其运行时拉起。录制与转写同在 `fixtures/transcript-hooks/<版本>`，重录方式同上。
@@ -70,6 +68,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 思考块是进度说明（narration，正文直接显示）还是推理（折叠），只看签名头是否带 `narration` 标记（`rows.ts#isNarration`）。行上的 `thinkingDisplay: 'updates'` 只说明 CLI 这样请求过：经网关接 Gemini 等模型时，每行照样带这个字段，返回的却是该模型自己的思考摘要（`**标题**` 加一段第一人称），签名被网关填成占位串（如 `[aiden-redacted-signature]`）。按字段判断会把这些推理当成说明直接铺在正文里。
 - `AskUserQuestion` 的结果正文只是一句 `The user answered: "问题"="回答", …`；作答在同一行的 `toolUseResult.answers` 里，按问题原文作键，多选用 `, ` 连成一个字符串，没答的问题不出现。`row-mapper.ts#questionAnswers` 从这里生成 `question_answer`，标题取第一个问题的 `header`，和 Codex、Cursor 的提问行一致；只读正文会让提问行既看不出问了什么，也看不出答了什么。
 - 转写里的 `api-request-shape` / `api-request` / `api-request-blob` 是 Claude Code 的私有记录（2.1.322 起见到），没有文档承诺；`api-request` 的消息是上一请求的前 `keep` 条加 `tail` 哈希，`tail` 里只有非对话消息有 blob。格式变了追踪显示 `unrecognized`，改 `request-records.ts` 并补 `../shared/trace-requests.test.ts`。
+- 原生分叉按实际复制的 JSONL 记录检查磁盘预算。历史与阅读分享逐行读取当前及前序会话，跳过 API 请求载荷，按保留内容检查上限。超长单行先取回合、消息与工具状态等所需字段，原始工具输入输出和内联媒体留在转写。日志以校验过文件身份的批次前进。子 Agent 发现、用量回填和图片引用补录也按段读取。
 
 ## 排障
 

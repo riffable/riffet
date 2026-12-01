@@ -1,11 +1,13 @@
-import { open } from 'node:fs/promises';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { transcriptBatch } from '../shared/transcript-batch.js';
+import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import type { NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import type { LaneWriter, TranscriptSource, TurnEndStatus } from '../../journal/ingest.js';
 import { AppError } from '../../errors.js';
 import {
   isPiPrompt, piBlockEventId, piTurnEndId, piTurnOutcome, projectPiEntry, projectPiTurnEnd, type PiTurnOutcome,
 } from './projection.js';
-import type { PiEntry } from './history.js';
+import { projectOversizedPiRecord, type PiEntry } from './history.js';
 
 /*
  * pi's session file as the session journal reads it (docs/PI.md §5, docs/SYNC-V3.md). The file is an
@@ -25,7 +27,6 @@ const TAIL_BYTES = 1024 * 1024;
 const COMMIT_EVENTS = 256;
 /** pi reports an entry just before its line reaches the file, so a report is followed by one more look. */
 const SETTLE_MS = 250;
-const READ_CHUNK = 1024 * 1024;
 /** A read gives the event loop back after about this long, between lines. */
 const SLICE_MS = 20;
 
@@ -88,6 +89,8 @@ interface BranchRow { i: string; e: string[] }
 interface ReadState {
   /** Byte offset of the next line. */
   o: number;
+  /** Old cursors have no file identity until the next committed read. */
+  file?: { dev: number; ino: number };
   /** The file last read; a moved file is read again from its start. */
   p?: string;
   /** The last entry read; a line naming another parent starts a new branch (a rewind). */
@@ -114,9 +117,9 @@ interface ReadState {
 }
 
 function encode(state: ReadState, offset: number): string {
-  const { p, leaf, branch, turn, open, run, cmd, last, at, b, d, c, r } = state;
+  const { p, file, leaf, branch, turn, open, run, cmd, last, at, b, d, c, r } = state;
   return JSON.stringify({
-    o: offset, p, leaf, branch, turn, open, run, cmd, last, at,
+    o: offset, p, file, leaf, branch, turn, open, run, cmd, last, at,
     ...(b?.length ? { b } : {}), ...(d?.length ? { d } : {}), ...(c?.length ? { c } : {}), ...(r?.length ? { r } : {}),
   });
 }
@@ -202,64 +205,25 @@ function errorOf(last: LastAssistant | undefined, status: TurnEndStatus): string
   return status === 'failed' ? last?.e : undefined;
 }
 
-interface Line { text: string; start: number; end: number }
-
-/**
- * The complete lines of `path` from byte `from`, about `limit` bytes of them (a longer line is read
- * whole). A last line without its newline is still being written and is left for the next read.
- */
-async function readLines(path: string, from: number, limit: number): Promise<{ lines: Line[]; end: number; eof: boolean }> {
-  let file;
-  try { file = await open(path, 'r'); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { lines: [], end: from, eof: true };
-    throw error;
-  }
-  try {
-    const { size } = await file.stat();
-    const lines: Line[] = [];
-    let offset = from, position = from, pending = Buffer.alloc(0);
-    while (position < size && offset - from < limit) {
-      // Grows with an unfinished line, so a huge one costs linear time.
-      const chunk = Buffer.allocUnsafe(Math.min(Math.max(READ_CHUNK, pending.length), size - position));
-      const { bytesRead } = await file.read(chunk, 0, chunk.length, position);
-      if (!bytesRead) break;
-      position += bytesRead;
-      pending = pending.length ? Buffer.concat([pending, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead);
-      let at = 0;
-      for (let newline = pending.indexOf(10); newline >= 0 && offset - from < limit; newline = pending.indexOf(10, at)) {
-        lines.push({ text: pending.toString('utf8', at, newline), start: offset, end: offset + newline + 1 - at });
-        offset += newline + 1 - at;
-        at = newline + 1;
-      }
-      pending = pending.subarray(at);
-    }
-    return { lines, end: offset, eof: offset >= size || offset - from < limit };
-  } finally {
-    await file.close();
-  }
-}
-
 async function sizeOf(path: string): Promise<number | undefined> {
-  try {
-    const file = await open(path, 'r');
-    try { return (await file.stat()).size; } finally { await file.close(); }
-  } catch {
-    return undefined;
-  }
+  try { return (await captureTranscriptFile(path)).size; } catch { return undefined; }
 }
 
 /** Where a tail window of about {@link TAIL_BYTES} starts: at a prompt, so every turn in it is whole; 0 when none is later than the start. */
-async function tailStart(path: string, size: number): Promise<number> {
-  for (let span = TAIL_BYTES; ; span *= 2) {
+async function tailStart(path: string, size: number, signal: AbortSignal): Promise<number> {
+  const stamp = await captureTranscriptFile(path);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs)]);
+  for (let span = TAIL_BYTES; span <= SERVER_BUDGET.backgroundReadBytes; span *= 2) {
     const from = Math.max(0, size - span);
-    const { lines } = await readLines(path, from, size - from);
-    // A window that starts mid-line has a fragment for its first line.
-    for (const line of from > 0 ? lines.slice(1) : lines) {
+    for await (const line of transcriptLines(path, { stamp, start: from, signal: deadline, allowAppend: true })) {
+      // A window that starts mid-line has a fragment for its first line.
+      if (line.text === undefined || (from > 0 && line.start === from)) continue;
       const entry = parseLine(line.text);
       if (entry && isPiPrompt(entry)) return line.start;
     }
-    if (from === 0) return 0;
+    if (from === 0) break;
   }
+  return 0;
 }
 
 /** The root-to-leaf chain of a file, from its last appended entry. */
@@ -275,24 +239,32 @@ function chainOf(entries: readonly PiEntry[], leafId: string | undefined): PiEnt
   return chain;
 }
 
-/** One complete read of a session file, used only when the file moved or a branch changed. */
-async function loadFile(path: string, nativeSessionId: string): Promise<{
-  entries: PiEntry[]; leaf?: string; end: number; ends: Map<string, number>;
+/** Index the file when it moved or a branch changed. Bodies are read only for the selected branch. */
+async function loadFile(path: string, nativeSessionId: string, signal?: AbortSignal): Promise<{
+  entries: PiEntry[]; leaf?: string; end: number; ends: Map<string, number>; stamp: TranscriptFileStamp;
 }> {
-  const { lines, end } = await readLines(path, 0, Infinity);
+  const stamp = await captureTranscriptFile(path);
+  let end = 0, bytes = 0;
   let headerId: string | undefined;
   let lastTime = new Date(0).toISOString();
   const entries: PiEntry[] = [];
   const ends = new Map<string, number>();
-  for (const line of lines) {
-    const value = parseLine(line.text);
+  for await (const line of transcriptLines(path, { stamp, signal, allowAppend: true })) {
+    end = line.end;
+    const value = line.text === undefined
+      ? entryOf(await projectOversizedPiRecord(path, line, stamp, { signal, allowAppend: true, content: 'none' }))
+      : parseLine(line.text);
     if (!value) continue;
     if (value.type === 'session' && typeof (value as Record<string, unknown>).id === 'string') {
       headerId = String((value as Record<string, unknown>).id);
       continue;
     }
-    const entry = { ...value, timestamp: isoTime(value.timestamp, lastTime) };
+    const entry = { id: value.id, type: value.type, parentId: value.parentId, timestamp: isoTime(value.timestamp, lastTime) };
     lastTime = entry.timestamp;
+    bytes += Buffer.byteLength(JSON.stringify(entry));
+    if (bytes > SERVER_BUDGET.parsedTranscriptBytes || entries.length >= SERVER_BUDGET.transcriptIndexEntries) {
+      throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The pi branch index exceeds the history read limit', 413);
+    }
     entries.push(entry);
     ends.set(entry.id, line.end);
   }
@@ -300,7 +272,27 @@ async function loadFile(path: string, nativeSessionId: string): Promise<{
     throw new AppError('INVALID_NATIVE_SESSION_ID', 'The pi session file belongs to another conversation', 400);
   }
   const leaf = entries.at(-1)?.id;
-  return { entries, ...(leaf ? { leaf } : {}), end, ends };
+  return { entries, ...(leaf ? { leaf } : {}), end, ends, stamp };
+}
+
+async function readChain(path: string, stamp: TranscriptFileStamp, chain: PiEntry[], ends: Map<string, number>, signal: AbortSignal): Promise<void> {
+  const selected = new Map(chain.map(entry => [ends.get(entry.id), entry]));
+  if (!selected.size) return;
+  let bytes = 0;
+  for await (const line of transcriptLines(path, { stamp, signal, allowAppend: true })) {
+    const entry = selected.get(line.end);
+    if (!entry) continue;
+    const value = line.text === undefined
+      ? entryOf(await projectOversizedPiRecord(path, line, stamp, { signal, allowAppend: true }))
+      : parseLine(line.text);
+    if (!value || value.id !== entry.id) throw new AppError('NATIVE_HISTORY_CHANGED', 'The selected pi history changed while reading', 409);
+    bytes += line.text === undefined ? Buffer.byteLength(JSON.stringify(value)) : line.end - line.start;
+    if (bytes > SERVER_BUDGET.parsedTranscriptBytes) throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The pi branch exceeds the history read limit', 413);
+    Object.assign(entry, value, { timestamp: entry.timestamp });
+    selected.delete(line.end);
+    if (!selected.size) break;
+  }
+  if (selected.size) throw new AppError('NATIVE_HISTORY_CHANGED', 'The selected pi history changed while reading', 409);
 }
 
 /** pi's session file of one conversation, read into the session's main lane. */
@@ -328,11 +320,11 @@ export class PiTranscriptSource implements TranscriptSource {
     }
     let window: number | undefined;
     if (w.cursor === null && !w.scratch && size > PULL_BYTES) {
-      window = await tailStart(path, size);
+      window = await tailStart(path, size, signal);
       if (window > 0) w.openScratch();
     }
     const scratch = w.scratch;
-    if (scratch && !await this.read(scratch, path, decode(scratch.cursor) ?? { o: window ?? await tailStart(path, size) }, Infinity, signal, true, true)) return { caughtUp: false };
+    if (scratch && !await this.read(scratch, path, decode(scratch.cursor) ?? { o: window ?? await tailStart(path, size, signal) }, Infinity, signal, true, true)) return { caughtUp: false };
     const caughtUp = await this.read(w, path, decode(w.cursor) ?? { o: 0 }, PULL_BYTES, signal, !scratch, false);
     return { caughtUp: caughtUp && !signal.aborted };
   }
@@ -421,13 +413,17 @@ export class PiTranscriptSource implements TranscriptSource {
   async reimport(w: LaneWriter, path: string, state: ReadState, signal: AbortSignal | undefined, isScratch = false): Promise<boolean> {
     const nativeSessionId = this.options.nativeSessionId();
     if (!nativeSessionId) return true;
-    const loaded = await loadFile(path, nativeSessionId);
+    const timeout = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+    const readSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const loaded = await loadFile(path, nativeSessionId, readSignal);
     const branch = this.options.live?.branch?.();
     const newerEntries = branch?.entryCount !== undefined && loaded.entries.length > branch.entryCount;
     const selected = branch && state.branch !== branch.id && !newerEntries
       && (branch.leaf === null || loaded.entries.some(entry => entry.id === branch.leaf));
     const leaf = selected ? branch.leaf ?? undefined : loaded.leaf;
     const chain = chainOf(loaded.entries, leaf);
+    await readChain(path, loaded.stamp, chain, loaded.ends, readSignal);
+    readSignal.throwIfAborted();
     if (branch && (selected || newerEntries)) state.branch = branch.id;
     const prevIndex = new Map((state.b ?? []).map((row, index) => [row.i, index]));
     const prevRetired = new Set(state.r);
@@ -466,7 +462,7 @@ export class PiTranscriptSource implements TranscriptSource {
     const at = state.at ?? new Date().toISOString();
     if (state.open === true && state.turn && !newIds.has(state.turn)) w.turnEnded(state.turn, 'interrupted', at);
     Object.assign(state, {
-      o: loaded.end, p: path, leaf, turn: undefined, open: undefined, run: undefined,
+      o: loaded.end, p: path, file: { dev: loaded.stamp.dev, ino: loaded.stamp.ino }, leaf, turn: undefined, open: undefined, run: undefined,
       cmd: undefined, last: undefined, at: chain.at(-1)?.timestamp ?? at, d: undefined,
       r: retiredEntries.size ? [...retiredEntries] : undefined,
     });
@@ -594,28 +590,47 @@ class LaneRead {
 
   async run(limit: number, live: boolean): Promise<boolean> {
     if (!this.state.p) this.state.p = this.path;
-    const { lines, end, eof } = await readLines(this.path, this.state.o, limit);
-    let offset = this.state.o;
-    let slice = performance.now();
-    for (const line of lines) {
-      if (this.signal?.aborted) { this.flush(offset); return false; }
-      const entry = parseLine(line.text);
-      if (entry?.type !== 'session') {
-        if (entry && (this.state.leaf || this.state.branch) && (entry.parentId ?? undefined) !== this.state.leaf) {
-          this.flush(line.start);
-          return await this.source.reimport(this.w, this.path, this.state, this.signal, this.isScratch);
+    let end = this.state.o;
+    let eof: boolean;
+    const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+    const signal = this.signal ? AbortSignal.any([this.signal, deadline]) : deadline;
+    do {
+      const batch = await transcriptBatch(this.path, end, Math.min(limit, PULL_BYTES), signal, () => true);
+      if (batch.stamp) {
+        const { dev, ino, size } = batch.stamp;
+        if (end > size || this.state.file && (dev !== this.state.file.dev || ino !== this.state.file.ino)) {
+          this.w.rebuild('identity-changed');
+          if (this.isScratch) return false;
+          return await this.source.reimport(this.w, this.path, { o: 0 }, this.signal);
         }
-        if (entry) this.entry(entry, line.start);
+        this.state.file = { dev, ino };
       }
-      offset = line.end;
-      if (this.events.length >= COMMIT_EVENTS || performance.now() - slice >= SLICE_MS) this.flush(offset);
-      if (performance.now() - slice >= SLICE_MS) {
-        await new Promise(resolve => setImmediate(resolve));
-        slice = performance.now();
+      end = batch.end;
+      eof = batch.eof;
+      let offset = this.state.o;
+      let slice = performance.now();
+      for (const line of batch.lines) {
+        if (this.signal?.aborted) { this.flush(offset); return false; }
+        const entry = line.text === undefined
+          ? entryOf(await projectOversizedPiRecord(this.path, line, batch.stamp!, { signal, allowAppend: true }))
+          : parseLine(line.text);
+        if (entry?.type !== 'session') {
+          if (entry && (this.state.leaf || this.state.branch) && (entry.parentId ?? undefined) !== this.state.leaf) {
+            this.flush(line.start);
+            return await this.source.reimport(this.w, this.path, this.state, this.signal, this.isScratch);
+          }
+          if (entry) this.entry(entry, line.start);
+        }
+        offset = line.end;
+        if (this.events.length >= COMMIT_EVENTS || performance.now() - slice >= SLICE_MS) this.flush(offset);
+        if (performance.now() - slice >= SLICE_MS) {
+          await new Promise(resolve => setImmediate(resolve));
+          slice = performance.now();
+        }
       }
-    }
-    this.flush(end);
-    this.state.o = end;
+      this.flush(end);
+      this.state.o = end;
+    } while (!eof && limit === Infinity);
     const branch = this.source.live?.branch?.();
     if (eof && branch && this.state.branch !== branch.id) {
       if (this.state.leaf !== (branch.leaf ?? undefined)) {

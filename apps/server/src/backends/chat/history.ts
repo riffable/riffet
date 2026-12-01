@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, fstatSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   MODEL_CHAT_DEFAULT_CONFIG,
@@ -11,6 +11,10 @@ import {
 } from '../../../../../packages/contracts/src/index.js';
 import type { ChatMessage, ChatPart } from '../../auxiliary/gateway.js';
 import { estimateTokens } from '../../metrics/tokens.js';
+import { AppError } from '../../errors.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { contextTranscriptRows, type Projection } from '../shared/context-transcript.js';
+import { captureTranscriptFile, transcriptLines } from '../shared/transcript-file.js';
 
 /*
  * A model chat's own record (docs/QUICK-CHAT.md): one JSONL file per conversation, appended and
@@ -77,32 +81,113 @@ export function resolveEffectiveParentId(records: readonly ChatRecord[], targetI
   return undefined;
 }
 
-/** Records in file order; a line that does not parse is left out. */
+// perf-rules: allow evicted by entry count and SERVER_BUDGET.parsedTranscriptBytes after each read
+const parsed = new Map<string, { stamp: string; bytes: number; records: ChatRecord[] }>();
+const stampOf = (info: ReturnType<typeof fstatSync>): string => `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+
+function tooLarge(share = false): AppError {
+  return new AppError(share ? 'SHARE_HISTORY_TOO_LARGE' : 'NATIVE_HISTORY_TOO_LARGE', 'The model chat history exceeds the read limit', 413);
+}
+
+function chatRecord(text: string): ChatRecord | undefined {
+  if (!text.trim()) return undefined;
+  try {
+    const item = JSON.parse(text) as ChatRecord | null;
+    if (!item || typeof item.id !== 'string' || typeof item.kind !== 'string') return undefined;
+    return item;
+  } catch { return undefined; } // A crash can leave a torn record.
+}
+
+/** Model Chat's synchronous mutations resolve parents and append in the same event-loop turn. */
 export function readRecords(file: string): ChatRecord[] {
-  let text: string;
-  try { text = readFileSync(file, 'utf8'); } catch (error) {
+  let fd: number;
+  try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) throw new AppError('NATIVE_HISTORY_UNAVAILABLE', 'The model chat history is not a regular file', 409);
+    const stamp = stampOf(info);
+    const cached = parsed.get(file);
+    if (cached?.stamp === stamp && stamp === stampOf(statSync(file))) return cached.records;
+    const records: ChatRecord[] = [];
+    const deadline = performance.now() + SERVER_BUDGET.transcriptReadMs;
+    const chunk = Buffer.alloc(64 * 1024);
+    let parts: Buffer[] = [];
+    let pending = 0, bytes = 0, offset = 0;
+    const complete = () => {
+      const record = chatRecord(Buffer.concat(parts, pending).toString('utf8'));
+      if (record) {
+        bytes += pending + 1;
+        if (bytes > SERVER_BUDGET.parsedTranscriptBytes || records.length >= SERVER_BUDGET.transcriptIndexEntries) throw tooLarge();
+        records.push(record);
+      }
+      parts = [];
+      pending = 0;
+    };
+    while (offset < info.size) {
+      if (performance.now() >= deadline) throw new AppError('NATIVE_HISTORY_READ_TIMEOUT', 'Reading the model chat history took too long', 503);
+      const count = readSync(fd, chunk, 0, Math.min(chunk.length, info.size - offset), offset);
+      if (!count) break;
+      offset += count;
+      for (let start = 0; start < count;) {
+        const newline = chunk.subarray(start, count).indexOf(0x0a);
+        const end = newline < 0 ? count : start + newline;
+        pending += end - start;
+        if (pending > SERVER_BUDGET.transcriptLineBytes) throw tooLarge();
+        if (end > start) parts.push(Buffer.from(chunk.subarray(start, end)));
+        if (newline >= 0) complete();
+        start = end + 1;
+      }
+    }
+    if (pending) complete();
+    if (offset !== info.size || stamp !== stampOf(fstatSync(fd)) || stamp !== stampOf(statSync(file))) {
+      throw new AppError('NATIVE_HISTORY_CHANGED', 'The model chat history changed while reading', 409);
+    }
+    parsed.delete(file);
+    parsed.set(file, { stamp, bytes, records });
+    let held = 0;
+    for (const entry of parsed.values()) held += entry.bytes;
+    while (parsed.size > 32 || held > SERVER_BUDGET.parsedTranscriptBytes) {
+      const [oldest, entry] = parsed.entries().next().value!;
+      held -= entry.bytes;
+      parsed.delete(oldest);
+    }
+    return records;
+  } finally { closeSync(fd); }
+}
+
+export async function readRecordsAsync(file: string, signal?: AbortSignal, share = false): Promise<ChatRecord[]> {
   const records: ChatRecord[] = [];
-  const lines = text.split('\n');
-  lines.forEach(line => {
-    if (!line.trim()) return;
-    // A torn line is skipped: the last one may still be being written, any other was left by a crash and written past.
-    try { records.push(JSON.parse(line) as ChatRecord); } catch { /* see above */ }
-  });
+  let bytes = 0;
+  try {
+    for await (const line of transcriptLines(file, { includeUnterminated: true, signal })) {
+      if (line.text === undefined) throw tooLarge(share);
+      const record = chatRecord(line.text);
+      if (!record) continue;
+      bytes += line.end - line.start;
+      if (bytes > (share ? SERVER_BUDGET.shareTranscriptBytes : SERVER_BUDGET.parsedTranscriptBytes)
+        || records.length >= SERVER_BUDGET.transcriptIndexEntries) throw tooLarge(share);
+      records.push(record);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
   return records;
 }
 
 export function appendRecord(file: string, record: ChatRecord): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   // A write a crash cut short leaves a torn last line; starting a fresh line keeps it from swallowing this record.
-  appendFileSync(file, `${endsTorn(file) ? '\n' : ''}${JSON.stringify(record)}\n`, { mode: 0o600 });
+  const text = JSON.stringify(record);
+  if (Buffer.byteLength(text) > SERVER_BUDGET.transcriptLineBytes) throw tooLarge();
+  appendFileSync(file, `${endsTorn(file) ? '\n' : ''}${text}\n`, { mode: 0o600 });
 }
 
 function endsTorn(file: string): boolean {
   let fd: number;
-  try { fd = openSync(file, 'r'); } catch { return false; }
+  try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); } catch { return false; }
   try {
     const { size } = fstatSync(fd);
     if (!size) return false;
@@ -420,6 +505,48 @@ export function activeRecordsOf(records: readonly ChatRecord[], defaultConfig: M
   const tree = buildChatTree(records, defaultConfig);
   const path = activePathOf(tree.nodes, tree.activeLeafId);
   return path.map(node => nodeToTurnRecord(node));
+}
+
+const contextTree = {
+  kind: true, id: true, parentId: true, turnId: true, runId: true, at: true, status: true, compareGroupId: true,
+  commandId: true, editedFrom: true, rootFork: true, leafId: true, targetId: true,
+} satisfies Record<string, Projection>;
+const contextBodies = { text: true, attachments: { '*': { id: true, name: true, mimeType: true } } } satisfies Record<string, Projection>;
+
+/** Select the saved branch and its latest assistant edits before retaining message content. */
+export async function readContextRecords(file: string, options: { maxBytes: number; signal: AbortSignal }): Promise<TurnRecord[]> {
+  options.signal.throwIfAborted();
+  const readOptions = { ...options, stamp: await captureTranscriptFile(file), includeUnterminated: true };
+  const budget = { bytes: 0, rows: 0 };
+  const records: ChatRecord[] = [];
+  const turns = new Map<string, { kind: TurnRecord['kind']; line: number }>();
+  for await (const { row, line } of contextTranscriptRows(file, contextTree, readOptions, budget, row => typeof row.id === 'string'
+    && ['user', 'assistant', 'clear', 'branch_select', 'assistant_edit'].includes(String(row.kind)))) {
+    const record = { ...row, text: '' } as ChatRecord;
+    records.push(record);
+    if (isTurnRecord(record)) turns.set(record.id, { kind: record.kind, line });
+    else if (record.kind === 'assistant_edit' && turns.get(record.targetId)?.kind === 'assistant') {
+      turns.set(record.targetId, { kind: 'assistant', line });
+    }
+  }
+  const active = activeRecordsOf(records);
+  const visible = new Map<number, Exclude<TurnRecord, { kind: 'clear' }>>();
+  for (const record of active) {
+    if (record.kind === 'clear') continue;
+    visible.set(turns.get(record.id)!.line, record);
+  }
+  if (visible.size) {
+    for await (const { row, line } of contextTranscriptRows(file, index => visible.has(index) ? contextBodies : undefined, readOptions, budget)) {
+      const record = visible.get(line)!;
+      if (typeof row.text === 'string') record.text = row.text;
+      if (record.kind === 'user' && Array.isArray(row.attachments)) {
+        record.attachments = row.attachments.filter((a): a is ChatAttachment => !!a && typeof a.id === 'string'
+          && typeof a.name === 'string' && typeof a.mimeType === 'string');
+      }
+    }
+  }
+  options.signal.throwIfAborted();
+  return active;
 }
 
 export interface AssembleContextOptions {

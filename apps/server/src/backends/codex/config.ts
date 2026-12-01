@@ -12,8 +12,6 @@ import { versionAtLeast } from '../shared/cli-version.js';
 import type { NativeBackendProfileConfig } from '../types.js';
 import { asRecord, str } from './util.js';
 
-/** A rollout larger than this is not read whole for statistics. */
-export const MAX_ROLLOUT_BYTES = 64 * 1024 * 1024;
 const probes = new Map<string, Promise<AppServerProbe>>();
 const PROFILE_PREFERENCE_FIELDS = new Set(['id', 'backendId', 'name', 'description', 'isDefault', 'defaultModel', 'enabledModels', 'modelInputModalities']);
 type CodexPermissionId = 'on-request' | 'dontAsk' | 'read-only' | 'danger-full-access';

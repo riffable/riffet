@@ -1,15 +1,15 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os, { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.js';
-import { CLIENT_FEATURES_HEADER, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO } from '../../../packages/contracts/src/index.js';
+import { CLIENT_FEATURES_HEADER, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SESSION_REFERENCE_BUDGET } from '../../../packages/contracts/src/index.js';
 import { nextCronTime, parseCron } from './orchestration/cron.js';
 import { resolveNativeSessionInput } from './native/session-input.js';
 import { WorkspaceService } from './workspace/index.js';
@@ -58,6 +58,74 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
 }
 
 describe('app route surface after ACP removal', () => {
+  it('captures a small reference through a large mixed native row and falls back to projected journal content', async () => {
+    const { app, cookie, csrf, store, projectDir, stateDir, nativeBackends, dispatch, contextReferences } = await boot();
+    const kick = vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
+    const available = vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
+    const capability = vi.spyOn(nativeBackends, 'assertSessionReferences').mockResolvedValue();
+    const project = store.createProject(projectDir, 'Reference projection');
+    const nativeSessionId = randomUUID();
+    const source = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId });
+    const recipient = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+    const previousCodexHome = process.env.CODEX_HOME;
+    const codexHome = join(stateDir, 'reference-codex');
+    process.env.CODEX_HOME = codexHome;
+    const directory = join(codexHome, 'sessions', '2026', '12', '01');
+    const file = join(directory, `rollout-media-${nativeSessionId}.jsonl`);
+    const headers = { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf, [CLIENT_FEATURES_HEADER]: 'session-references-v1' };
+    const send = (commandId: string) => app.inject({ method: 'POST', url: `/api/sessions/${recipient.id}/native/send`, headers,
+      payload: { commandId, text: 'Refer to the source', references: [{ kind: 'session', sessionId: source.id }] } });
+    const captured = (response: Awaited<ReturnType<typeof send>>) => {
+      expect(response.statusCode, response.body).toBe(202);
+      const run = store.getRun(response.json().id);
+      return contextReferences.snapshot(recipient.id, run.native!.contextSnapshots![0]!.snapshotRef);
+    };
+    try {
+      await mkdir(directory, { recursive: true });
+      const handle = await open(file, 'w');
+      try {
+        await handle.write(`${JSON.stringify({ type: 'session_meta', payload: { id: nativeSessionId } })}\n`);
+        await handle.write('{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,');
+        const chunk = Buffer.alloc(SESSION_REFERENCE_BUDGET.messageBytes, 'A');
+        for (let remaining = SESSION_REFERENCE_BUDGET.scanBytes; remaining > 0; remaining -= chunk.length) await handle.write(chunk);
+        await handle.write(`"},{"type":"input_text","text":${JSON.stringify('看图说话 📷，保留引号 " 和换行\n。')}}]}}\n`);
+        await handle.write('{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Saved answer after image"}]}}\n');
+        await handle.write('{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Uncommitted answer"}]}}');
+      } finally { await handle.close(); }
+      const native = captured(await send('media-native'));
+      expect(native.source.coverage.source).toBe('native');
+      expect(native.messages.map(message => message.text)).toEqual(['看图说话 📷，保留引号 " 和换行\n。', 'Saved answer after image']);
+
+      const oversizedRow = JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant',
+        content: [{ type: 'output_text', text: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }] } });
+      await writeFile(file, oversizedRow + '\n');
+      const oversized = await send('oversized-native-text');
+      expect(oversized.json().error.code).toBe('SESSION_REFERENCE_TOO_LARGE');
+      const sourceRun = store.acceptNativeRun(source.id, 'large-confirmed-run', { text: 'Original saved prompt', attachmentIds: [], context: [] }, { mode: 'agent' });
+      store.updateRun(sourceRun.id, { native: { ...sourceRun.native!, delivery: 'observed', timings: { observedAt: Date.now() - 1000 },
+        renderedText: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) } });
+      const log = new NativeEventLog(store.journal, source.id);
+      log.assign({ sessionId: source.id, nativeId: 'journal-message', sequence: 1, type: 'agent_message_chunk', createdAt: new Date().toISOString(),
+        data: { content: { text: 'Saved journal answer' }, attachments: [{ name: 'preview.png', type: 'image', data: 'A'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }] } });
+      const hidden = { sessionId: source.id, nativeId: 'hidden-journal', sequence: 2, type: 'agent_message_chunk', createdAt: new Date().toISOString(),
+        data: { content: { text: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }, hidden: true } };
+      log.assign(hidden);
+      // A legacy inline raw blob can exceed the serialized snapshot budget even when the saved prompt is short.
+      const echo = { ...hidden, nativeId: 'echo-journal', type: 'user_message_chunk', data: { content: hidden.data.content, commandId: sourceRun.commandId } };
+      log.assign(echo);
+      const row = store.journal.db.prepare('SELECT blob_ref FROM journal_events WHERE session_id=? AND native_id=?').get(source.id, echo.nativeId) as { blob_ref: string };
+      const raw = store.journal.getBlob(row.blob_ref)!;
+      store.journal.db.prepare("UPDATE blobs SET external=0,codec='raw',stored_size=?,bytes=? WHERE hash=?").run(raw.length, raw, row.blob_ref);
+      const journal = captured(await send('media-journal'));
+      expect(journal.source.coverage.source).toBe('journal');
+      expect(journal.messages.map(message => message.text)).toEqual(['Saved journal answer', 'Original saved prompt']);
+      expect(journal.messages[0]?.attachments).toEqual([{ name: 'preview.png', type: 'image' }]);
+    } finally {
+      if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
+      kick.mockRestore(); available.mockRestore(); capability.mockRestore();
+    }
+  });
+
   it('freezes session references across retries, queue conversion, restart and journal rebuild', async () => {
     const { app, cookie, csrf, store, projectDir, stateDir, nativeBackends, dispatch, contextReferences } = await boot();
     const kick = vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);

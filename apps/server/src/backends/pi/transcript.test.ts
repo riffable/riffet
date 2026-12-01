@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { JournalLaneWriter, pullLane } from '../../journal/ingest.js';
 import {
   assertUnchanged, checkSession, runIngestContract, snapshot, visibleLanes, type IngestContractFixture,
@@ -96,6 +97,29 @@ async function importAll(source: PiTranscriptSource, journal: Journal): Promise<
 }
 
 describe('pi transcript source', () => {
+  it('imports subsequent answers and rewinds across an oversized tool result', async () => {
+    const main = new SessionFile(join(workspace(), 's1.jsonl'), 's1');
+    main.prompt('u1')
+      .assistant('call', [{ type: 'toolCall', id: 'read1', name: 'read', arguments: { path: '/repo/file' } }], 'toolUse')
+      .toolResult('result', 'read1', 'x'.repeat(SERVER_BUDGET.transcriptLineBytes))
+      .assistant('a1', [{ type: 'text', text: 'answer' }]);
+    const source = new PiTranscriptSource({ sessionId: 'wb', nativeSessionId: () => 's1', locate: async () => main.path });
+    const db = new DatabaseSync(':memory:');
+    try {
+      const journal = new Journal(db);
+      const writer = JournalLaneWriter.open(journal, 'wb');
+      await source.drain(writer);
+      expect(journal.locate('wb', 'tool:read1:result')?.kind).toBe('tool_call_update');
+      expect(journal.locate('wb', 'msg:a1:0')?.kind).toBe('agent_message_chunk');
+
+      main.leaf = 'result';
+      main.assistant('a2', [{ type: 'text', text: 'revised' }]);
+      await source.drain(writer);
+      expect(journal.locate('wb', 'msg:a1:0')?.kind).toBe(TOMBSTONE_KIND);
+      expect(journal.locate('wb', 'msg:a2:0')?.kind).toBe('agent_message_chunk');
+    } finally { db.close(); }
+  });
+
   it('holds the journal write contract across replay, append, update, terminal drain and identity change', async () => {
     const dir = workspace();
     const feed = new FakeFeed();

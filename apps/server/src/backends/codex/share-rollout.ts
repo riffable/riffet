@@ -1,86 +1,90 @@
-import { open, stat } from 'node:fs/promises';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { projectTranscript } from '../shared/context-transcript.js';
+import { captureTranscriptFile, transcriptChunks, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { AppError } from '../../errors.js';
-import { MAX_ROLLOUT_BYTES } from './config.js';
+import { codexContextProjection } from './context-transcript.js';
 import { findCodexRollout } from './rollout-usage.js';
 import { asRecord, str } from './util.js';
 
-interface RolloutFile { path: string; ino: number; dev: number; end: number; observedSize: number; observedMtime: number; allowIncompleteTail: boolean; parent?: RolloutFile }
+interface RolloutFile { path: string; stamp: TranscriptFileStamp; end: number; allowIncompleteTail: boolean; parent?: RolloutFile }
+type Visit = (row: Record<string, unknown>, projected?: boolean) => void;
+
+const SHARE_PROJECTION = {
+  ...codexContextProjection,
+  payload: {
+    ...codexContextProjection.payload,
+    model_name: true,
+    item: {
+      ...codexContextProjection.payload.item,
+      savedPath: true, saved_path: true, status: true, revisedPrompt: true, revised_prompt: true,
+      transparentBackground: true, transparent_background: true, generationId: true, generation_id: true,
+      inputImages: { '*': { path: true } }, input_images: { '*': { path: true } },
+      failure: { '': true, type: true, message: true, error: true, code: true },
+    },
+  },
+} as const;
 
 const unavailable = () => new AppError('SHARE_HISTORY_UNAVAILABLE', 'The conversation history contains a corrupted record', 409);
 const changed = () => new AppError('SHARE_HISTORY_CHANGED', 'The conversation history changed; generate the preview again', 409);
 export const shareHistoryTooLarge = () => new AppError('SHARE_HISTORY_TOO_LARGE', 'The selected conversation is too large; share less', 413);
 
-function observe(file: RolloutFile, info: { ino: number; dev: number; size: number; mtimeMs: number } | undefined): void {
-  if (!info || info.ino !== file.ino || info.dev !== file.dev || info.size < file.observedSize
-    || (info.size === file.observedSize && info.mtimeMs !== file.observedMtime)) throw changed();
-  file.observedSize = info.size; file.observedMtime = info.mtimeMs;
+function observe(file: RolloutFile, current: TranscriptFileStamp | undefined): void {
+  const previous = file.stamp;
+  if (!current || current.dev !== previous.dev || current.ino !== previous.ino || current.size < previous.size
+      || (current.size === previous.size && (current.mtimeMs !== previous.mtimeMs || current.ctimeMs !== previous.ctimeMs))) throw changed();
+  file.stamp = current;
 }
 
-/** The line cap bounds JSON parsing too; a large file never becomes one large in-memory string. */
-async function* lines(file: RolloutFile, signal?: AbortSignal): AsyncGenerator<Record<string, unknown>> {
-  signal?.throwIfAborted();
-  const handle = await open(file.path, 'r');
+/** Preserve strict validation for ordinary committed rows and project only the oversized ones. */
+async function* lines(file: RolloutFile, signal: AbortSignal): AsyncGenerator<{ row: Record<string, unknown>; projected?: true }> {
   try {
-    const before = await handle.stat();
-    observe(file, before);
-    const chunk = Buffer.allocUnsafe(256 * 1024);
-    let position = 0, bytes = 0;
-    let parts: Buffer[] = [];
-    while (position < file.end) {
-      signal?.throwIfAborted();
-      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, file.end - position), position);
-      if (!bytesRead) throw changed();
-      position += bytesRead;
-      let start = 0;
-      for (let index = 0; index < bytesRead; index++) {
-        if (chunk[index] !== 10) continue;
-        const part = chunk.subarray(start, index);
-        bytes += part.length;
-        if (bytes > MAX_ROLLOUT_BYTES) throw shareHistoryTooLarge();
-        const body = Buffer.concat([...parts, part], bytes).toString('utf8');
-        parts = []; bytes = 0; start = index + 1;
-        if (!body.trim()) continue;
-        let row: Record<string, unknown> | undefined;
-        try { row = asRecord(JSON.parse(body)); } catch { throw unavailable(); }
-        if (row) yield row;
+    observe(file, await captureTranscriptFile(file.path));
+    for await (const line of transcriptLines(file.path, { stamp: file.stamp, end: file.end, signal, maxLineBytes: SERVER_BUDGET.shareTranscriptBytes, includeUnterminated: true, allowAppend: true })) {
+      if (line.text === undefined) {
+        // Text, tool identity and file paths fit even when the same record stores inline media.
+        const chunks = transcriptChunks(file.path, { stamp: file.stamp, start: line.start, end: line.end, signal, allowAppend: true });
+        let projectable = false;
+        for await (const result of projectTranscript(chunks, SHARE_PROJECTION, { includeUnterminated: true, maxRowBytes: SERVER_BUDGET.shareTranscriptBytes })) {
+          if (result.overflow) throw shareHistoryTooLarge();
+          projectable = true;
+          yield { row: result.row, projected: true };
+        }
+        if (!projectable && (line.terminated || !file.allowIncompleteTail)) throw unavailable();
+        continue;
       }
-      if (start < bytesRead) {
-        const part = Buffer.from(chunk.subarray(start, bytesRead));
-        bytes += part.length;
-        if (bytes > MAX_ROLLOUT_BYTES) throw shareHistoryTooLarge();
-        parts.push(part);
-      }
-    }
-    // Only the actual file EOF may contain a pending append. A fork cutoff is a committed prefix.
-    if (bytes) {
-      const body = Buffer.concat(parts, bytes).toString('utf8');
+      if (!line.text.trim()) continue;
       let row: Record<string, unknown> | undefined;
-      try { row = asRecord(JSON.parse(body)); } catch { if (!file.allowIncompleteTail) throw unavailable(); }
-      if (row) yield row;
+      try { row = asRecord(JSON.parse(line.text)); }
+      catch { if (line.terminated || !file.allowIncompleteTail) throw unavailable(); }
+      if (row) yield { row };
     }
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'NATIVE_HISTORY_CHANGED') throw changed();
+    throw error;
   } finally {
-    const after = await handle.stat();
-    await handle.close();
-    const current = await stat(file.path).catch(() => undefined);
-    observe(file, after);
-    observe(file, current);
+    observe(file, await captureTranscriptFile(file.path).catch(() => undefined));
   }
 }
 
 /** Resolve each inherited prefix once, fixing its byte boundary for every catalog/content pass. */
 export async function shareRolloutReader(stateHome: string, threadId: string, signal?: AbortSignal, includeInherited = true): Promise<{
-  scan(visit: (row: Record<string, unknown>) => void): Promise<void>;
+  scan(visit: Visit): Promise<void>;
 }> {
+  const scanSignal = signal ?? AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
   const resolve = async (id: string, ancestors = new Set<string>(), limit?: number): Promise<RolloutFile> => {
-    signal?.throwIfAborted();
+    scanSignal.throwIfAborted();
     if (ancestors.has(id) || ancestors.size > 32) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The conversation history inheritance is invalid', 409);
-    const path = await findCodexRollout(stateHome, id);
+    const path = await findCodexRollout(stateHome, id, scanSignal);
     if (!path) throw new AppError(ancestors.size ? 'SHARE_HISTORY_UNAVAILABLE' : 'SHARE_HISTORY_NOT_FOUND', 'The conversation history file does not exist', 409);
-    const info = await stat(path);
+    const info = await captureTranscriptFile(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!info) throw new AppError(ancestors.size ? 'SHARE_HISTORY_UNAVAILABLE' : 'SHARE_HISTORY_NOT_FOUND', 'The conversation history file does not exist', 409);
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0 || limit > info.size)) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The inherited conversation history is incomplete', 409);
-    const file: RolloutFile = { path, ino: info.ino, dev: info.dev, end: limit ?? info.size, observedSize: info.size, observedMtime: info.mtimeMs, allowIncompleteTail: limit === undefined };
+    const file: RolloutFile = { path, stamp: info, end: limit ?? info.size, allowIncompleteTail: limit === undefined };
     let meta: Record<string, unknown> | undefined;
-    for await (const row of lines(file, signal)) {
+    for await (const { row } of lines(file, scanSignal)) {
       if (row.type === 'session_meta') { meta = asRecord(row.payload); break; }
     }
     if (str(meta?.id ?? meta?.session_id) !== id) throw new AppError('SHARE_HISTORY_SCOPE_MISMATCH', 'The conversation history id does not match', 409);
@@ -92,9 +96,9 @@ export async function shareRolloutReader(stateHome: string, threadId: string, si
     return file;
   };
   const root = await resolve(threadId);
-  const scan = async (file: RolloutFile, visit: (row: Record<string, unknown>) => void): Promise<void> => {
+  const scan = async (file: RolloutFile, visit: Visit): Promise<void> => {
     if (file.parent) await scan(file.parent, visit);
-    for await (const row of lines(file, signal)) visit(row);
+    for await (const { row, projected } of lines(file, scanSignal)) visit(row, projected);
   };
   return { scan: visit => scan(root, visit) };
 }

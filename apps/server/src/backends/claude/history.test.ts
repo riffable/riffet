@@ -1,8 +1,9 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { ClaudeTranscript } from './history.js';
 import { taskOutputPath } from './activity.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
@@ -67,6 +68,21 @@ describe('complete read-only Claude exports', () => {
     const ordinary = new ClaudeTranscript(session, 'native-session');
     await ordinary.setFile(file);
     expect((ordinary.allEvents().find(event => event.type === 'agent_message_chunk')?.data.content as { text: string }).text.length).toBeLessThan(text.length);
+  });
+
+  it('keeps a reading share prompt beside oversized inline media', async () => {
+    const file = transcriptFile([{
+      type: 'user', uuid: 'question', message: { role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(SERVER_BUDGET.transcriptLineBytes) } },
+        { type: 'text', text: 'Summarize the reference image.' },
+      ] },
+    }]);
+    const transcript = new ClaudeTranscript(session, 'native-session', { unbounded: true }, { messagesOnly: true });
+    await transcript.setFile(file);
+    expect(transcript.state).toBe('ok');
+    expect(transcript.allEvents()).toContainEqual(expect.objectContaining({
+      type: 'user_message_chunk', data: expect.objectContaining({ content: { type: 'text', text: 'Summarize the reference image.' } }),
+    }));
   });
 
   it('refuses an unavailable earlier transcript in a full export', async () => {
@@ -1384,7 +1400,10 @@ describe('Claude system activities', () => {
       { type: 'user', uuid: 'u2', parentUuid: 'a2', promptId: 'p2', sessionId: srcId, cwd: sourceRepo, timestamp: at(5), message: { role: 'user', content: 'second prompt' } },
       { type: 'assistant', uuid: 'a3', parentUuid: 'u2', promptId: 'p2', sessionId: srcId, cwd: sourceRepo, timestamp: at(6), message: { role: 'assistant', content: [{ type: 'text', text: 'second answer' }] } },
     ];
-    writeFileSync(join(srcFolder, `${srcId}.jsonl`), rows.map(item => JSON.stringify(item)).join('\n') + '\n');
+    const source = join(srcFolder, `${srcId}.jsonl`);
+    writeFileSync(source, rows.map(item => JSON.stringify(item)).join('\n') + '\n');
+    // The later part of the source can exceed the disk budget without affecting this fork.
+    truncateSync(source, SERVER_BUDGET.forkTranscriptBytes + 1);
 
     const { forkClaudeTranscript, findClaudeTranscript } = await import('./history.js');
     const forked = await forkClaudeTranscript(configDir, srcId, sourceRepo, targetRepo, { upToNativeTurnId: 'p1' });

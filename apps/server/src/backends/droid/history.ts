@@ -4,10 +4,11 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
-import { messageFromJsonl, projectDroidMessage, projectDroidTurnEnd, type DroidMessage, type DroidProjectionOptions } from './events.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { captureTranscriptFile, transcriptChunks, transcriptLines, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
+import { projectTranscript, type Projection } from '../shared/context-transcript.js';
+import { droidSubagentReport, isDroidPrompt, isHiddenMessage, messageFromJsonl, projectDroidMessage, projectDroidTurnEnd, type DroidMessage, type DroidProjectionOptions } from './events.js';
 
-/** Messages in the window a fresh read returns, and in each older page after it. */
-const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
 const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface DroidTurnOutcome { reason: string; lastSeq?: number; createdAt: string }
@@ -51,10 +52,11 @@ export function droidProjectSessionDir(cwd: string, root = droidSessionsRoot()):
 const located = new Map<string, string>();
 
 /** The JSONL file of a session, or `undefined` when Droid has not written one. */
-export async function findDroidTranscript(nativeSessionId: string, cwd: string, root = droidSessionsRoot()): Promise<string | undefined> {
+export async function findDroidTranscript(nativeSessionId: string, cwd: string, root = droidSessionsRoot(), signal?: AbortSignal): Promise<string | undefined> {
+  signal?.throwIfAborted();
   validateDroidSessionId(nativeSessionId);
   const remembered = located.get(nativeSessionId);
-  if (remembered && await exists(remembered)) return remembered;
+  if (remembered && await exists(remembered)) { signal?.throwIfAborted(); return remembered; }
   const candidates = [join(droidProjectSessionDir(cwd, root), `${nativeSessionId}.jsonl`)];
   try {
     for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -62,10 +64,13 @@ export async function findDroidTranscript(nativeSessionId: string, cwd: string, 
     }
   } catch { /* no sessions directory yet */ }
   for (const candidate of candidates) {
+    signal?.throwIfAborted();
     if (!await exists(candidate)) continue;
+    signal?.throwIfAborted();
     located.set(nativeSessionId, candidate);
     return candidate;
   }
+  signal?.throwIfAborted();
   return undefined;
 }
 
@@ -73,21 +78,134 @@ async function exists(path: string): Promise<boolean> {
   try { return (await stat(path)).isFile(); } catch { return false; }
 }
 
-const parsed = new Map<string, { size: number; mtimeMs: number; transcript: DroidTranscript }>();
+const droidBlockMetadata = {
+  type: true, id: true, name: true, tool_use_id: true, toolUseId: true, is_error: true, isError: true,
+  mediaType: true, mimeType: true, source: { media_type: true },
+} as const;
 
-/** Parses a session file, reusing the previous parse while the file is unchanged. */
-export async function readDroidTranscript(path: string, nativeSessionId: string): Promise<DroidTranscript> {
-  const info = await stat(path);
-  if (info.size > MAX_TRANSCRIPT_BYTES) throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The Droid session file is too large to read', 413);
-  const cached = parsed.get(path);
-  if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.transcript;
-  const transcript = parseDroidTranscript(await readFile(path, 'utf8'), path, nativeSessionId);
-  parsed.set(path, { size: info.size, mtimeMs: info.mtimeMs, transcript });
-  if (parsed.size > 32) parsed.delete(parsed.keys().next().value!);
+const droidRecordMetadata = {
+  type: true, id: true, parentId: true, seq: true, timestamp: true,
+  cwd: true, title: true, turnId: true, reason: true,
+  message: { role: true, visibility: true, content: { '*': droidBlockMetadata } },
+} as const satisfies Record<string, Projection>;
+
+/** A tool may write a very large result in a single row. Keep its identity and result status. */
+export async function projectOversizedDroidRecord(path: string, line: TranscriptLine, stamp: TranscriptFileStamp, signal?: AbortSignal, allowAppend = false): Promise<Record<string, unknown> | undefined> {
+  const range = { stamp, start: line.start, end: line.end, signal, allowAppend };
+  const read = async (schema: Record<string, Projection>) => {
+    let row: Record<string, unknown> | undefined;
+    for await (const result of projectTranscript(transcriptChunks(path, range), schema, { maxRowBytes: SERVER_BUDGET.transcriptLineBytes, includeUnterminated: true })) {
+      if (result.overflow) throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'A Droid history record exceeds the read limit', 413);
+      row = result.row;
+    }
+    return row;
+  };
+  const row = await read(droidRecordMetadata);
+  const message = messageFromJsonl(row);
+  if (!message || isHiddenMessage(message) || (!isDroidPrompt(message) && message.role !== 'assistant' && message.visibility !== 'user_only')) return row;
+  return read({ ...droidRecordMetadata, message: { ...droidRecordMetadata.message, content: { '*': { ...droidBlockMetadata, text: true } } } });
+}
+
+const parsed = new Map<string, { stamp: TranscriptFileStamp; bytes: number; transcript: DroidTranscript }>();
+
+/** Parses a stable file; only normal runtime reads reuse the bounded cache. */
+export async function readDroidTranscript(
+  path: string,
+  nativeSessionId: string,
+  options: { share?: boolean; messagesOnly?: boolean; signal?: AbortSignal } = {},
+): Promise<DroidTranscript> {
+  options.signal?.throwIfAborted();
+  const stamp = await captureTranscriptFile(path);
+  options.signal?.throwIfAborted();
+  const key = `${path}\0${nativeSessionId}`;
+  const cached = !options.share && parsed.get(key);
+  if (cached && cached.stamp.dev === stamp.dev && cached.stamp.ino === stamp.ino
+    && cached.stamp.size === stamp.size && cached.stamp.mtimeMs === stamp.mtimeMs && cached.stamp.ctimeMs === stamp.ctimeMs) return cached.transcript;
+  const tooLarge = () => new AppError(options.share ? 'SHARE_HISTORY_TOO_LARGE' : 'NATIVE_HISTORY_TOO_LARGE', 'The Droid conversation history exceeds the read limit', 413);
+  const entries: unknown[] = [];
+  let bytes = 0;
+  for await (const line of transcriptLines(path, { stamp, signal: options.signal, includeUnterminated: true })) {
+    let item: Record<string, unknown> | undefined;
+    if (line.text === undefined) {
+      try { item = await projectOversizedDroidRecord(path, line, stamp, options.signal); }
+      catch (error) {
+        if (error instanceof AppError && error.code === 'NATIVE_HISTORY_TOO_LARGE') throw tooLarge();
+        throw error;
+      }
+      if (options.share && !item && line.terminated) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The Droid conversation history contains a corrupted record', 409);
+      const message = messageFromJsonl(item);
+      if (options.share && !options.messagesOnly && message && !isHiddenMessage(message)) throw tooLarge();
+    } else {
+      if (!line.text.trim()) continue;
+      try { item = historyRecord(JSON.parse(line.text)); }
+      catch {
+        if (options.share && line.terminated) {
+          throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The Droid conversation history contains a corrupted record', 409);
+        }
+        continue;
+      }
+    }
+    if (!item) continue;
+    if (item.type === 'message') {
+      const message = messageFromJsonl(item);
+      const body = historyRecord(item.message);
+      if (!message || !body) continue;
+      if (isHiddenMessage(message)) body.content = [];
+      else if (options.messagesOnly) {
+        body.content = message.content.map(value => {
+          const block = historyRecord(value);
+          if (block?.type === 'text') return { type: 'text', text: block.text };
+          if (block?.type === 'image' && message.role === 'user') return { type: 'image', mediaType: block.mediaType ?? block.mimeType, source: { media_type: historyRecord(block.source)?.media_type } };
+          // A user-role tool result still keeps its role in the native branch, but must not turn into a prompt.
+          if (block?.type === 'tool_result') {
+            const report = typeof block.content === 'string' ? droidSubagentReport(block.content) : undefined;
+            return {
+              type: 'tool_result', tool_use_id: block.tool_use_id, toolUseId: block.toolUseId, is_error: block.is_error, isError: block.isError,
+              ...(report ? { content: `session_id: ${report.childId}\n` } : {}),
+            };
+          }
+          if (block?.type === 'tool_use') return { type: 'tool_use', id: block.id, name: block.name };
+          if (block?.type === 'thinking') return { type: 'thinking', thinking: block.thinking ? '…' : undefined };
+          return null; // Preserve the native content index in projected message ids.
+        });
+      }
+      const { id, parentId, seq, timestamp } = item;
+      item = { type: item.type, id, parentId, seq, timestamp, message: { role: body.role, content: body.content, visibility: body.visibility } };
+    } else if (!['session_start', 'agent_turn_outcome', 'session_title_updated'].includes(String(item.type))) continue;
+    bytes += Buffer.byteLength(JSON.stringify(item));
+    if (bytes > (options.share ? SERVER_BUDGET.shareTranscriptBytes : SERVER_BUDGET.parsedTranscriptBytes)
+      || entries.length >= SERVER_BUDGET.transcriptIndexEntries) throw tooLarge();
+    entries.push(item);
+  }
+  const transcript = parseDroidEntries(entries, path, nativeSessionId);
+  if (!options.share) {
+    parsed.delete(key);
+    parsed.set(key, { stamp, bytes, transcript });
+    let held = 0;
+    for (const entry of parsed.values()) held += entry.bytes;
+    while (parsed.size > 32 || held > SERVER_BUDGET.parsedTranscriptBytes) {
+      const [oldest, entry] = parsed.entries().next().value!;
+      held -= entry.bytes;
+      parsed.delete(oldest);
+    }
+  }
   return transcript;
 }
 
+function historyRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
 export function parseDroidTranscript(content: string, path: string, nativeSessionId: string): DroidTranscript {
+  return parseDroidEntries((function* () {
+    for (const line of content.split('\n')) {
+      if (!line.trim()) continue;
+      try { yield JSON.parse(line); } catch { /* a partial append */ }
+    }
+  })(), path, nativeSessionId);
+}
+
+export function parseDroidEntries(records: Iterable<unknown>, path: string, nativeSessionId: string): DroidTranscript {
   const byId = new Map<string, DroidMessage>();
   const outcomes = new Map<string, DroidTurnOutcome>();
   let leaf: DroidMessage | undefined;
@@ -95,11 +213,7 @@ export function parseDroidTranscript(content: string, path: string, nativeSessio
   let lastTime = new Date(0).toISOString();
   let title: string | undefined;
   let cwd: string | undefined;
-  for (const line of content.split('\n')) {
-    if (!line.trim()) continue;
-    let value: unknown;
-    // The last line can be half-written while Droid is appending to it.
-    try { value = JSON.parse(line); } catch { continue; }
+  for (const value of records) {
     const entry = value !== null && typeof value === 'object' ? value as Record<string, unknown> : undefined;
     if (!entry) continue;
     if (entry.type === 'session_start') {

@@ -18,6 +18,7 @@ verify:
 - `command-actions.ts#commandActions`：只读的 shell 命令读了、搜了什么，形状同 Codex 的 `commandActions`；词法在 `shell-words.ts#shellSegments`，与 `readsOnly` 共用。
 - `model-source.ts#prepareSource`：把已存的模型源名称加上配置覆盖解析成启动所需的事实。
 - `trace-requests.ts#TraceRequestsBuilder`：各驱动读请求内容（docs/TRACE.md §2.1）的公共部分：按内容去重、按预算截断、流式只解析含关键字的行。
+- `transcript-batch.ts#transcriptBatch`：先完成一批 JSONL 的文件身份校验，再供 journal 使用。投影跳过用不到的载荷，保留行号、容量和结构都受预算约束。
 - `hook-server.ts`、`turn-tracker.ts`、`deferred-steer.ts` 只是对 `packages/plugin-api/src/kit/` 的再导出，改行为到那里改。
 
 ## 不变量
@@ -34,6 +35,7 @@ verify:
 
 ## 外部行为
 
+- 请求追踪以候选记录字节与整个读取的时限限制扫描，按条数和保留字节限制结果。跳过超长行或淘汰记录后，结果标记截断。
 - App Server 的启动器可能先于原生进程退出。只有确认整个进程组已退出，才向会话报告进程死亡。
 
 - Claude 和 DSH 的版本、帮助探测经 `cli-check.ts#runCliProbe` 执行。到期后先向进程组发 SIGTERM，500 ms 后仍未退出就发 SIGKILL；启动器退出也要回收仍占着输出管道的子进程。

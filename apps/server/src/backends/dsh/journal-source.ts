@@ -318,8 +318,8 @@ export class DshTranscriptSource implements TranscriptSource {
 
   async pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> {
     const id = this.identity();
-    const main = await this.load(id, total => nextOf(w.cursor) < total || (w.scratch !== undefined && nextOf(w.scratch.cursor) < total));
-    if (signal.aborted) return { caughtUp: false };
+    const main = await this.load(id, total => nextOf(w.cursor) < total || (w.scratch !== undefined && nextOf(w.scratch.cursor) < total), signal);
+    if (signal.aborted) { this.held = undefined; return { caughtUp: false }; }
     if (!main) return { caughtUp: true };
     const { log, seen } = main;
     if (log) {
@@ -335,7 +335,7 @@ export class DshTranscriptSource implements TranscriptSource {
     if (this.expected.id === id && seen.total < this.expected.total && this.expected.retries++ < WAKE_RETRIES) this.schedule();
     const caughtUp = !signal.aborted && nextOf(w.cursor) >= seen.total;
     // Read to its end, the log is read again only once it changes: nothing of it need stay in memory.
-    if (caughtUp) this.held = undefined;
+    if (caughtUp || signal.aborted) this.held = undefined;
     return { caughtUp };
   }
 
@@ -404,6 +404,7 @@ export class DshTranscriptSource implements TranscriptSource {
       this.wake = undefined;
       if (this.timer) clearTimeout(this.timer);
       this.timer = undefined;
+      this.held = undefined;
       this.jobs.dispose();
     };
   }
@@ -430,8 +431,9 @@ export class DshTranscriptSource implements TranscriptSource {
    * The log of DSH session `id` when it changed since it was last read, or when `needs` its records
    * (a lane has not read them all); otherwise only what is known of it. Undefined when DSH stores none.
    */
-  private async load(id: string, needs: (total: number) => boolean): Promise<{ seen: Seen; log?: DshLog } | undefined> {
-    const revision = await this.options.logs.revision(id);
+  private async load(id: string, needs: (total: number) => boolean, signal?: AbortSignal): Promise<{ seen: Seen; log?: DshLog } | undefined> {
+    const revision = await this.options.logs.revision(id, signal);
+    signal?.throwIfAborted();
     if (revision === undefined) return undefined;
     const known = this.seen.get(id);
     if (known?.revision === revision && known.failure !== undefined) throw known.failure;
@@ -440,11 +442,14 @@ export class DshTranscriptSource implements TranscriptSource {
     const started = performance.now();
     let log: DshLog | undefined;
     try {
-      log = await this.options.logs.read(id);
+      log = await this.options.logs.read(id, signal);
+      signal?.throwIfAborted();
       if (log && (log.cwd === undefined || resolve(log.cwd) !== resolve(this.options.cwd()))) {
         throw new AppError('NATIVE_SESSION_SCOPE_MISMATCH', 'DeepSeek Harness history is not bound to this workbench session and workspace.', 409);
       }
     } catch (failure) {
+      signal?.throwIfAborted();
+      if (failure instanceof DOMException && (failure.name === 'AbortError' || failure.name === 'TimeoutError')) throw failure;
       this.seen.set(id, { revision, total: 0, links: [], failure });
       throw failure;
     }
@@ -468,7 +473,7 @@ export class DshTranscriptSource implements TranscriptSource {
       const child = owner.child(link.toolCallId, link.childId);
       let loaded: Awaited<ReturnType<DshTranscriptSource['load']>>;
       // A child DSH cannot read is left out of the session, as a share leaves it out, until its log changes.
-      try { loaded = await this.load(link.childId, total => nextOf(child.cursor) < total); } catch { continue; }
+      try { loaded = await this.load(link.childId, total => nextOf(child.cursor) < total, signal); } catch { continue; }
       if (!loaded || signal.aborted) continue;
       if (loaded.log) {
         if (!continues(child.cursor, loaded.log)) child.rebuild('identity-changed');

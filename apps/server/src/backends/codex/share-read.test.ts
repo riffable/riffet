@@ -2,9 +2,11 @@ import { appendFile, mkdir, mkdtemp, rm, stat, truncate, utimes, writeFile } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Session } from '../../../../../packages/contracts/src/index.js';
+import { SESSION_REFERENCE_BUDGET, type Session } from '../../../../../packages/contracts/src/index.js';
 import { projectShareRollout, readCodexShare } from './share-read.js';
 import { shareRolloutReader } from './share-rollout.js';
+import { codexFlavor } from './flavors.js';
+import { readContextTranscript } from './stored-reads.js';
 import { Store } from '../../store.js';
 import { NativeEventLog } from '../../journal/native-log.js';
 import { CodexBackendAdapter } from './index.js';
@@ -15,6 +17,25 @@ const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 
 describe('complete Codex share reads', () => {
+  it('reads visible context after oversized internal prompts and reasoning', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'riffet-context-rollout-')); dirs.push(root);
+    const day = join(root, 'sessions', '2026', '10', '23'); await mkdir(day, { recursive: true });
+    const id = '01a11b9b-9b5d-7303-8091-b6e4d2afeb00';
+    const large = 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1);
+    await writeFile(join(day, `rollout-${at}-${id}.jsonl`), [
+      line('session_meta', { id }),
+      line('response_item', { type: 'message', role: 'developer', content: large }),
+      line('event_msg', { type: 'item_completed', item: { type: 'Reasoning', content: [{ type: 'text', text: large }] } }),
+      line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Visible answer' }] }),
+      '',
+    ].join('\n'));
+    const session = { id: 'session', nativeSessionId: id } as Session;
+    const events = await readContextTranscript(codexFlavor, session, { id: 'test', backendId: 'codex', name: 'Codex test', config: { configDir: root } }, {
+      maxBytes: SESSION_REFERENCE_BUDGET.scanBytes, signal: new AbortController().signal,
+    });
+    expect(events.map(event => [event.type, event.data.content])).toEqual([['agent_message_chunk', { type: 'text', text: 'Visible answer' }]]);
+  });
+
   it.each(['app-server', 'native-item', 'legacy-event', 'native-empty'] as const)('preserves review-only %s output through cold shares, selection and context reads', async form => {
     const root = await mkdtemp(join(tmpdir(), 'riffet-share-review-')); dirs.push(root);
     const day = join(root, 'sessions', '2026', '10', '23'); await mkdir(day, { recursive: true });
@@ -99,6 +120,10 @@ describe('complete Codex share reads', () => {
           type: type!, data: { content: { type: 'text', text }, ...(type === 'agent_message_chunk' ? { phase: 'final_answer' } : {}) }, createdAt: at,
         });
       }
+      // The catalog and the selected messages stay readable when an unselected tool blob was pruned.
+      log.assign({ sequence: 0, sessionId: session.id, nativeId: 'old-tool', nativeTurnId: 'old', type: 'tool_call',
+        data: { rawInput: { command: 'x'.repeat(8192) } }, createdAt: at });
+      store.journal.db.prepare("DELETE FROM blobs WHERE hash=(SELECT blob_ref FROM journal_events WHERE session_id=? AND native_id='old-tool')").run(session.id);
       store.journal.setCursor(session.id, JSON.stringify({ v: 1, phase: 'ready', threadId: session.nativeSessionId }));
       const result = await readCodexShare({ journal: store.journal } as never, session, root, { messagesOnly: true, selection: { mode: 'recent', count: 1 } });
       expect(result.events.map(event => event.data.content)).toEqual([{ type: 'text', text: 'Question' }, { type: 'text', text: 'Final answer' }]);
@@ -530,15 +555,21 @@ describe('complete Codex share reads', () => {
     const day = join(root, 'sessions', '2026', '11', '26'); await mkdir(day, { recursive: true });
     const id = '01a202a6-7a0c-7792-9d61-5c2757d98ea4';
     const savedPath = join(root, 'generated_images', id, 'exec-img.png');
-    await writeFile(join(day, `rollout-${at}-${id}.jsonl`), [
+    const path = join(day, `rollout-${at}-${id}.jsonl`);
+    const records = [
       line('session_meta', { id }),
       line('event_msg', { type: 'task_started', turn_id: 'gen-turn' }),
       line('event_msg', { type: 'item_completed', item: { type: 'UserMessage', id: 'u', content: [{ type: 'text', text: 'Draw a meme' }] } }),
       line('event_msg', { type: 'item_completed', item: { type: 'Extension', kind: 'web.search', id: 'exec-ws', query: 'penguin meme' } }),
-      line('event_msg', { type: 'item_completed', item: { type: 'Extension', kind: 'image_gen.generation', id: 'exec-img', status: 'completed', revisedPrompt: 'Cartoon penguin at sea', savedPath, result: `iVBORw0KGgo=${'A'.repeat(60_000)}`, failure: null, generationId: 'g1' } }),
+      line('event_msg', { type: 'item_completed', item: { type: 'Extension', kind: 'image_gen.generation', id: 'exec-img', status: 'completed', revisedPrompt: 'Cartoon penguin at sea', savedPath, result: 'iVBORw0KGgo=', failure: null, generationId: 'g1' } }),
       line('event_msg', { type: 'item_completed', item: { type: 'AgentMessage', id: 'a', text: 'Done.', phase: 'final_answer' } }),
       '',
-    ].join('\n'));
+    ];
+    const [before, after] = records[4]!.split('iVBORw0KGgo=');
+    await writeFile(path, `${records.slice(0, 4).join('\n')}\n${before}iVBORw0KGgo=`);
+    const image = Buffer.alloc(1024 * 1024, 'A');
+    for (let chunk = 0; chunk < 65; chunk += 1) await appendFile(path, image);
+    await appendFile(path, `${after}\n${records.slice(5).join('\n')}`);
     const result = await readCodexShare({} as never, { id: 'session', nativeSessionId: id } as Session, root);
     const search = result.events.find(event => event.type === 'tool_call' && event.data.toolCallId === 'exec-ws');
     const genCall = result.events.find(event => event.type === 'tool_call' && event.data.toolCallId === 'exec-img');

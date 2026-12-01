@@ -103,7 +103,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     resumeCommand: (session, profile) => resumeCommand(this.launchContext(), session, profile),
   };
   readonly stored: NativeDriverStored = {
-    usage: (_host, session, profile, known) => usageTranscript(this.flavor, session, profile, known),
+    usage: (_host, session, profile, known, signal) => usageTranscript(this.flavor, session, profile, known, signal),
     context: (_host, session, profile, options) => readContextTranscript(this.flavor, session, profile, options),
     share: (host, session, profile, options) => readShareTranscript(this.flavor, host, session, profile, options),
     requests: (_host, session, profile, options) => readCodexRequests(this.flavor.id, session, this.flavor.stateHome(profile.config), options.lane, options.agentId, options.signal),

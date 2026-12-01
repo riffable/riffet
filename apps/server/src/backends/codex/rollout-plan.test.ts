@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { normalizePlanEntries, parseRolloutPlan } from './rollout-plan.js';
+import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { captureTranscriptFile } from '../shared/transcript-file.js';
+import { compactionProjection, lastRolloutCompaction, readLatestRolloutValue } from './rollout-records.js';
+import { occupancyProjection, parseRolloutContext } from './rollout-usage.js';
+import { normalizePlanEntries, parseRolloutPlan, readRolloutPlan } from './rollout-plan.js';
 
 const row = (type: string, timestamp: string, payload: Record<string, unknown>, ordinal?: number) => JSON.stringify({
   type, timestamp, ...(ordinal === undefined ? {} : { ordinal }), payload,
@@ -46,6 +52,30 @@ describe('Codex rollout plans', () => {
       callId: 'plan-2',
       turnId: 'turn-1',
     });
+  });
+
+  it('recovers plans, summary and earlier occupancy through a 65 MiB replacement history', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'riffet-rollout-plan-'));
+    try {
+      const path = join(dir, 'rollout.jsonl');
+      const at = '2026-10-10T10:01:00.000Z';
+      const call = row('response_item', at, { type: 'function_call', name: 'update_plan', call_id: 'plan', arguments: { plan: [{ step: 'Save plan', status: 'completed' }] } });
+      const output = row('response_item', at, { type: 'function_call_output', call_id: 'plan', output: 'Plan updated' });
+      const occupancy = row('event_msg', at, { type: 'token_count', info: { last_token_usage: { total_tokens: 50 }, model_context_window: 100 } });
+      await writeFile(path, `${occupancy}\n${row('event_msg', at, { type: 'task_started', turn_id: 'turn' })}\n{"type":"compacted","timestamp":"${at}","payload":{"replacement_history":[{"data":"`);
+      const image = Buffer.alloc(1024 * 1024, 'A');
+      for (let chunk = 0; chunk < 65; chunk += 1) await appendFile(path, image);
+      await appendFile(path, `"}],"message":"Summary after inline media"}}\n${call}\n${output.slice(0, 20)}`);
+      const first = await readRolloutPlan(path, await captureTranscriptFile(path));
+      expect(first.snapshot).toBeUndefined();
+      await appendFile(path, `${output.slice(20)}\n`);
+      const second = await readRolloutPlan(path, await captureTranscriptFile(path), first);
+      expect(second.snapshot).toMatchObject({ entries: [{ content: 'Save plan', status: 'completed' }], callId: 'plan', turnId: 'turn' });
+      expect(await readLatestRolloutValue(path, '"compacted"', 1024 * 1024, compactionProjection, lastRolloutCompaction)).toEqual({ message: 'Summary after inline media', timestamp: at });
+      expect(await readLatestRolloutValue(path, '"token_count"', 1024 * 1024, occupancyProjection, parseRolloutContext)).toEqual({ used: 50, size: 100 });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('keeps an explicit empty snapshot and maps app-server status casing', () => {

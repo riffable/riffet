@@ -33,6 +33,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { crc32 as zlibCrc32, deflateSync } from 'node:zlib';
 import type { NativeActivity, NativeInteraction, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session, SyncFrame, TimelineRow } from '../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../packages/contracts/src/budgets.js';
 import { createApp } from '../apps/server/src/app.js';
 import { JournalFeed, latestEvents } from '../apps/server/src/journal/feed.js';
 import { ClaudeHookBridge } from '../apps/server/src/backends/claude/hook-bridge.js';
@@ -43,6 +44,7 @@ import {
 } from '../apps/server/src/adapters/cli/claude-code.js';
 import { localRedactions } from './terminal-fixture-guards.js';
 import { copyRiffetProfile, initProbeProject, openLane, requireCli, type LaneStream } from './probe-sync-e2e-lib.js';
+import { readTranscriptRecords, type TranscriptCursor } from './transcript-records.js';
 
 // The probe may itself be launched from inside a Claude Code / Riffet session; those variables would
 // make the CLI it starts behave like a nested child instead of the standalone launch Riffet does.
@@ -221,6 +223,7 @@ class Recorder {
    */
   cards: Array<{ at: number; when: number; tool?: string; id: string; kind: string; requestId?: string; texts: string[]; toolUseOnDisk: boolean; held: string; heldTop: number; landed: string[] }> = [];
   private seenCards = new Set<string>();
+  private readonly cardWatches = new Map<NodeJS.Timeout, NodeJS.Timeout>();
   private poll?: NodeJS.Timeout;
   private unwatchStore?: () => void;
   constructor(readonly sessionId: string) {}
@@ -298,7 +301,12 @@ class Recorder {
       } catch { /* ignore */ }
     }, 50);
     watch.unref?.();
-    setTimeout(() => clearInterval(watch), 40_000).unref?.();
+    const timeout = setTimeout(() => {
+      clearInterval(watch);
+      this.cardWatches.delete(watch);
+    }, 40_000);
+    timeout.unref?.();
+    this.cardWatches.set(watch, timeout);
   }
   private onFrame(frame: SyncFrame): void {
     const at = Date.now() - this.t0;
@@ -328,6 +336,8 @@ class Recorder {
   detach(): void {
     this.stream?.close(); this.unwatchStore?.();
     if (this.poll) clearInterval(this.poll);
+    for (const [watch, timeout] of this.cardWatches) { clearInterval(watch); clearTimeout(timeout); }
+    this.cardWatches.clear();
     this.stream = this.unwatchStore = this.poll = undefined;
   }
   /** Time (ms from t0) the run first showed a label starting with `prefix`. */
@@ -365,15 +375,40 @@ function transcriptFile(nativeSessionId: string | undefined): string | undefined
   return undefined;
 }
 interface Row { i: number; at: number; row: any }
+const sampledRows = new Map<string, { file: string; cursor: TranscriptCursor; rows: Row[]; bytes: number }>();
 function readRows(sessionId: string): Row[] {
   const file = transcriptFile(services.store.getSession(sessionId).nativeSessionId);
   if (!file) return [];
-  const rows: Row[] = [];
-  readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
-    if (!line.trim()) return;
-    try { const row = JSON.parse(line); rows.push({ i, at: Date.parse(row.timestamp ?? '') || 0, row }); } catch { /* partial line */ }
+  const previous = sampledRows.get(sessionId);
+  const known = previous?.file === file ? previous : undefined;
+  const appended: Row[] = [];
+  let bytes = 0, tail: Row | undefined, tailBytes = 0;
+  const { cursor, reset } = readTranscriptRecords(file, {
+    cursor: known?.cursor,
+    includeUnterminated: true,
+    visit(text, i, terminated) {
+      if (!text.trim()) return;
+      let row: any;
+      try { row = JSON.parse(text); } catch { return; }
+      if (!row || typeof row !== 'object') return;
+      const item = { i, at: Date.parse(row.timestamp ?? '') || 0, row };
+      const size = Buffer.byteLength(text);
+      if (terminated) { appended.push(item); bytes += size; }
+      else { tail = item; tailBytes = size; }
+      if (bytes + tailBytes > SERVER_BUDGET.parsedTranscriptBytes || appended.length + Number(Boolean(tail)) > SERVER_BUDGET.transcriptIndexEntries) {
+        throw new Error('The probe transcript sample exceeds its retained record budget');
+      }
+    },
   });
-  return rows;
+  const prior = !reset ? known : undefined;
+  const base = prior?.rows ?? [];
+  bytes += prior?.bytes ?? 0;
+  if (bytes + tailBytes > SERVER_BUDGET.parsedTranscriptBytes || base.length + appended.length + Number(Boolean(tail)) > SERVER_BUDGET.transcriptIndexEntries) {
+    throw new Error('The probe transcript sample exceeds its retained record budget');
+  }
+  const rows = appended.length ? [...base, ...appended] : base;
+  sampledRows.set(sessionId, { file, cursor, rows, bytes });
+  return tail ? [...rows, tail] : rows;
 }
 function rowKey(row: any): string {
   const parts = [String(row.type)];
@@ -1696,7 +1731,10 @@ try {
       timelines, notes: ctx.notes, rows: [`transcript record kinds: ${rowsAll}`, ...ctx.rows], ms: Date.now() - ctx.t0,
     });
     for (const recorder of ctx.recorders) recorder.detach();
-    for (const id of ctx.sessions) await disposeSession(id);
+    for (const id of ctx.sessions) {
+      sampledRows.delete(id);
+      await disposeSession(id);
+    }
     log(`=== Scenario ${scenario.n}: ${results.at(-1)!.pass ? 'PASS' : 'FAIL'} (${rel(Date.now() - ctx.t0)})`);
   }
 } catch (error) {

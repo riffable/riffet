@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
-import { TRACE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { SERVER_BUDGET, TRACE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { projectTranscript, type Projection } from './context-transcript.js';
+import { captureTranscriptFile, transcriptChunks, transcriptLines } from './transcript-file.js';
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
 import type { TraceContextMessage, TracePrompt, TracePromptBlock, TraceRequest, TraceRequests, TraceToolDefinition } from '../../../../../packages/contracts/src/trace.js';
 
@@ -28,12 +27,52 @@ export function contextLabel(text: string): string | undefined {
   return heading?.trim();
 }
 
+/** Keeps the newest records by count and serialized size while reading a lane. */
+export class TraceRetained<T> {
+  private readonly records = new Map<string, { value: T; bytes: number }>();
+  private bytes = 0;
+  truncated = false;
+
+  constructor(
+    private readonly entries: number = TRACE_BUDGET.requestRecords,
+    private readonly cap = TRACE_BUDGET.requestRetainedBytes / 6,
+  ) {}
+
+  has(id: string): boolean { return this.records.has(id); }
+  get(id: string): T | undefined { return this.records.get(id)?.value; }
+
+  *values(): IterableIterator<T> {
+    for (const { value } of this.records.values()) yield value;
+  }
+
+  set(id: string, value: T): void {
+    const bytes = Buffer.byteLength(JSON.stringify(id)) + Buffer.byteLength(JSON.stringify(value)) + 2;
+    if (bytes > this.cap) { this.truncated = true; return; }
+    this.remove(id);
+    this.records.set(id, { value, bytes });
+    this.bytes += bytes;
+    while (this.bytes > this.cap || this.records.size > this.entries) {
+      this.remove(this.records.keys().next().value!);
+      this.truncated = true;
+    }
+  }
+
+  private remove(id: string): void {
+    const prior = this.records.get(id);
+    if (!prior) return;
+    this.records.delete(id);
+    this.bytes -= prior.bytes;
+  }
+}
+
 export class TraceRequestsBuilder {
-  private readonly prompts = new Map<string, TracePrompt>();
-  private readonly params = new Map<string, Record<string, unknown>>();
-  private readonly context = new Map<string, TraceContextMessage>();
-  private readonly requests: TraceRequest[] = [];
+  private readonly prompts = new TraceRetained<TracePrompt>(TRACE_BUDGET.requestPrompts);
+  private readonly params = new TraceRetained<Record<string, unknown>>();
+  private readonly context = new TraceRetained<TraceContextMessage>(TRACE_BUDGET.requestRecords, TRACE_BUDGET.requestRetainedBytes / 2);
+  private readonly requests = new TraceRetained<TraceRequest>();
+  private requestCount = 0;
   version?: string;
+  truncated = false;
 
   constructor(private readonly lane: SyncLane, private readonly backendId: string, private readonly granularity: 'request' | 'turn') {}
 
@@ -61,28 +100,27 @@ export class TraceRequestsBuilder {
 
   hasContext(id: string): boolean { return this.context.has(id); }
 
-  request(request: TraceRequest): void { this.requests.push(request); }
-
-  get last(): TraceRequest | undefined { return this.requests.at(-1); }
+  request(request: TraceRequest): void { this.requests.set(String(++this.requestCount), request); }
 
   build(): TraceRequests {
-    // The newest requests, as many as the budget takes, stopping before one whose prompt would be past the prompt budget:
-    // every kept request finds its prompt.
-    const promptIds = new Set<string>();
-    let first = this.requests.length;
-    while (first > 0 && this.requests.length - first < TRACE_BUDGET.requestRecords) {
-      const prompt = this.requests[first - 1]!.prompt;
-      if (prompt && !promptIds.has(prompt) && promptIds.size >= TRACE_BUDGET.requestPrompts) break;
-      if (prompt) promptIds.add(prompt);
-      first -= 1;
+    const requests = [...this.requests.values()].map(request => {
+      const { prompt, params, ...rest } = request;
+      return {
+        ...rest,
+        ...(prompt && this.prompts.has(prompt) ? { prompt } : {}),
+        ...(params && this.params.has(params) ? { params } : {}),
+      };
+    });
+    const promptIds = new Set(requests.flatMap(request => request.prompt ? [request.prompt] : []));
+    const prompts = [...this.prompts.values()].filter(prompt => promptIds.has(prompt.id) || !requests.length);
+    const paramIds = new Set(requests.flatMap(request => request.params ? [request.params] : []));
+    const params = new Map<string, Record<string, unknown>>();
+    for (const id of paramIds) {
+      const value = this.params.get(id);
+      if (value) params.set(id, value);
     }
-    const requests = this.requests.slice(first);
-    const truncated = first > 0;
-    // Only what the kept requests point at, so dropped history does not ride along.
-    const prompts = [...this.prompts.values()].filter((prompt) => promptIds.has(prompt.id) || !requests.length);
-    const paramIds = new Set(requests.flatMap((request) => request.params ? [request.params] : []));
-    const contextIds = new Set(requests.flatMap((request) => (request.added ?? []).filter((id): id is string => id !== null)));
-    // Injected texts in all, newest first: past the budget an older message keeps its label and length, not its text.
+    const contextIds = new Set(requests.flatMap(request => (request.added ?? []).filter((id): id is string => id !== null)));
+    // Injected texts in all, newest first: past the budget an older message keeps its label and length.
     let room = TRACE_BUDGET.requestContextChars;
     const context = new Map<string, TraceContextMessage>();
     for (const id of [...contextIds].reverse()) {
@@ -100,9 +138,9 @@ export class TraceRequestsBuilder {
       granularity: this.granularity,
       prompts,
       requests,
-      params: Object.fromEntries([...this.params].filter(([id]) => paramIds.has(id))),
+      params: Object.fromEntries(params),
       context: Object.fromEntries(context),
-      ...(truncated ? { truncated: true as const } : {}),
+      ...(this.truncated || this.prompts.truncated || this.params.truncated || this.context.truncated || this.requests.truncated ? { truncated: true as const } : {}),
     };
   }
 }
@@ -113,37 +151,53 @@ export function noRequests(lane: SyncLane, status: Exclude<TraceRequests['status
 }
 
 /**
- * Streams the files' lines in order to `line`, skipping lines without any of `needles` unparsed: a transcript runs
- * to hundreds of megabytes and only a few kinds of line matter (docs/guide/performance.md §3.8). `missing` when a file
- * is gone, `tooLarge` when the files together are past the budget.
+ * Reads only the records needed by a trace. Raw transcript bytes use a fixed-size scan buffer.
+ * The work budget applies to candidate JSON bytes, and one deadline covers every input file.
  */
-export async function readRecordLines(files: readonly string[], needles: readonly string[], line: (record: Record<string, unknown>) => void, signal: AbortSignal): Promise<'read' | 'missing' | 'tooLarge'> {
+export async function readRecordLines(
+  files: readonly string[], needles: readonly string[], line: (record: Record<string, unknown>) => void, signal: AbortSignal,
+  project?: { schema: Record<string, Projection>; accept: (record: Record<string, unknown>) => boolean; ignore?: (record: Record<string, unknown>) => boolean },
+): Promise<'read' | 'partial' | 'missing' | 'tooLarge'> {
   let bytes = 0;
-  for (const file of files) {
-    // Gone since it was found (a moved or removed transcript): the lane has none to read.
-    const info = await stat(file).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
-    if (!info) return 'missing';
-    bytes += info.size;
-  }
-  if (bytes > TRACE_BUDGET.requestFileBytes) return 'tooLarge';
-  for (const file of files) {
-    signal.throwIfAborted();
-    const input = createReadStream(file, { encoding: 'utf8' });
-    const abort = () => input.destroy();
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      for await (const text of createInterface({ input, crlfDelay: Infinity })) {
-        if (!needles.some((needle) => text.includes(needle))) continue;
+  let partial = false;
+  const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+  const scanSignal = AbortSignal.any([signal, deadline]);
+  try {
+    for (const file of files) {
+      const stamp = await captureTranscriptFile(file);
+      for await (const { text, start, end } of transcriptLines(file, { stamp, signal: scanSignal, includeUnterminated: true, allowAppend: true })) {
+        if (text === undefined) {
+          let recovered = false;
+          if (project) {
+            const chunks = transcriptChunks(file, { stamp, signal: scanSignal, start, end, allowAppend: true });
+            for await (const result of projectTranscript(chunks, project.schema, { includeUnterminated: true })) {
+              if (!result.row) continue;
+              if (project.ignore?.(result.row)) { recovered = true; continue; }
+              if (!project.accept(result.row)) continue;
+              bytes += result.bytes;
+              if (bytes > TRACE_BUDGET.requestFileBytes) return 'tooLarge';
+              line(result.row);
+              recovered = true;
+            }
+          }
+          partial ||= !recovered;
+          continue;
+        }
+        if (!needles.some(needle => text.includes(needle))) continue;
+        bytes += end - start;
+        if (bytes > TRACE_BUDGET.requestFileBytes) return 'tooLarge';
         let value: unknown;
         try { value = JSON.parse(text); } catch { continue; }
-        if (value && typeof value === 'object' && !Array.isArray(value)) line(value as Record<string, unknown>);
+        if (isRecord(value)) line(value);
       }
-    } finally {
-      signal.removeEventListener('abort', abort);
     }
+  } catch (error) {
     signal.throwIfAborted();
+    if (deadline.aborted) return 'tooLarge';
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    throw error;
   }
-  return 'read';
+  return partial ? 'partial' : 'read';
 }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);

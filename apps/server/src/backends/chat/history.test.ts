@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MODEL_CHAT_DEFAULT_CONFIG } from '../../../../../packages/contracts/src/index.js';
 import {
@@ -6,6 +9,7 @@ import {
   assembleContext,
   buildChatTree,
   contextOf,
+  readContextRecords,
   resolveEffectiveParentId,
   type ChatRecord,
 } from './history.js';
@@ -33,6 +37,25 @@ describe('contextOf', () => {
 });
 
 describe('buildChatTree, activePathOf and activeRecordsOf', () => {
+  it('reads only selected comparison answers and their latest edit for a session reference', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'riffet-chat-context-'));
+    try {
+      const file = join(directory, 'chat.jsonl');
+      const large = 'long '.repeat(1000);
+      const records: ChatRecord[] = [
+        { kind: 'user', id: 'u1', turnId: 't1', at, text: 'question', commandId: 'c1' },
+        { kind: 'assistant', id: 'a1', parentId: 'u1', turnId: 't1', at, text: large, status: 'completed', compareGroupId: 'compare' },
+        { kind: 'assistant', id: 'a2', parentId: 'u1', turnId: 't1', at, text: large, status: 'completed', compareGroupId: 'compare' },
+        { kind: 'assistant_edit', id: 'e1', at, targetId: 'a1', text: 'selected edit' },
+      ];
+      await writeFile(file, records.map(record => JSON.stringify(record)).join('\n'));
+      await expect(readContextRecords(file, { maxBytes: 1024, signal: new AbortController().signal })).resolves.toEqual([
+        expect.objectContaining({ id: 'u1', text: 'question' }),
+        expect.objectContaining({ id: 'a1', text: 'selected edit' }),
+      ]);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
   it('reconstructs branches, overlays assistant_edit and turn_flag, and respects branch_select', () => {
     const records: ChatRecord[] = [
       { kind: 'user', id: 'u1', turnId: 't1', at, text: 'root q', commandId: 'c1' },

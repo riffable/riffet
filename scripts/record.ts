@@ -35,11 +35,14 @@
  * dropped (`redact`). Read the diff before committing; `pnpm check:privacy` scans it too.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { open, rename, rm } from 'node:fs/promises';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { CodexAppServer } from '../apps/server/src/backends/shared/codex-app-server.js';
 import { resolveCliExecutable } from '../apps/server/src/backends/shared/cli-resolve.js';
+import { transcriptLines } from '../apps/server/src/backends/shared/transcript-file.js';
 import { probeAppServer } from '../apps/server/src/backends/codex/config.js';
 import type { CodexAppServerClient } from '../apps/server/src/backends/shared/codex-app-server.js';
 import { CODEX_SCENARIOS, RECORDED_CLIS, formatRecording, hookProblems, parseRecording, recordHooks, recordingFactory, recordingHarness, replayFactory, runScenario, scenarioProblems, type RecordedCli, type RecordedMessage, type Recording } from '../apps/server/src/backends/codex/recording.js';
@@ -150,25 +153,36 @@ const ROLLOUT_EVENTS = /^(task_started|task_complete|turn_aborted|item_completed
 /** Parts of a user message the CLI injected (environment, instructions) rather than the user typed. */
 const INJECTED = /^\s*(<[a-z_ ]+>|<[a-z_]+ |# AGENTS\.md)/i;
 
-function redactRollout(content: string, { walk }: ReturnType<typeof redactor>): string {
-  const out: string[] = [];
-  for (const line of content.split('\n')) {
-    if (!line.trim()) continue;
-    const record = JSON.parse(line) as { type?: string; payload?: Record<string, unknown> };
-    if (!ROLLOUT_KEEP.has(record.type ?? '')) continue;
-    const payload = record.payload ?? {};
-    if (record.type === 'event_msg' && !ROLLOUT_EVENTS.test(String(payload.type))) continue;
-    if (record.type === 'response_item') {
-      if (payload.role === 'developer' || payload.role === 'system' || payload.type === 'additional_tools') continue;
-      if (payload.type === 'message' && payload.role === 'user' && Array.isArray(payload.content)) {
-        const typed = (payload.content as Array<{ text?: unknown }>).filter(part => !(typeof part.text === 'string' && INJECTED.test(part.text)));
-        if (!typed.length) continue;
-        record.payload = { ...payload, content: typed };
+async function redactRollout(source: string, target: string, { walk }: ReturnType<typeof redactor>): Promise<void> {
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  const out = await open(temporary, 'wx', 0o600);
+  try {
+    try {
+      let written = false;
+      for await (const { text, start } of transcriptLines(source, { includeUnterminated: true })) {
+        if (text === undefined) throw new Error(`Rollout record at byte ${start} exceeds the recording line budget`);
+        if (!text.trim()) continue;
+        const record = JSON.parse(text) as { type?: string; payload?: Record<string, unknown> };
+        if (!ROLLOUT_KEEP.has(record.type ?? '')) continue;
+        const payload = record.payload ?? {};
+        if (record.type === 'event_msg' && !ROLLOUT_EVENTS.test(String(payload.type))) continue;
+        if (record.type === 'response_item') {
+          if (payload.role === 'developer' || payload.role === 'system' || payload.type === 'additional_tools') continue;
+          if (payload.type === 'message' && payload.role === 'user' && Array.isArray(payload.content)) {
+            const typed = (payload.content as Array<{ text?: unknown }>).filter(part => !(typeof part.text === 'string' && INJECTED.test(part.text)));
+            if (!typed.length) continue;
+            record.payload = { ...payload, content: typed };
+          }
+        }
+        await out.writeFile(`${JSON.stringify(walk(record))}\n`);
+        written = true;
       }
-    }
-    out.push(JSON.stringify(walk(record)));
+      if (!written) await out.writeFile('\n');
+    } finally { await out.close(); }
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true });
   }
-  return out.join('\n') + '\n';
 }
 
 const codexHome = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex');
@@ -230,10 +244,15 @@ for (const name of names) {
     writeFileSync(file, content);
     console.log(`[${name}] wrote ${file}`);
   };
-  write('app-server', formatRecording(recording));
+  const formatted = formatRecording(recording);
   const rollout = threadPathOf(sink);
-  if (rollout && existsSync(rollout)) write('rollout', redactRollout(readFileSync(rollout, 'utf8'), redaction));
-  else console.log(`[${name}] no rollout file found; the rollout channel is not recorded`);
+  if (rollout && existsSync(rollout)) {
+    const target = join(outBase, 'rollout', versionDir, `${name}.jsonl`);
+    mkdirSync(dirname(target), { recursive: true });
+    await redactRollout(rollout, target, redaction);
+    console.log(`[${name}] wrote ${target}`);
+  } else console.log(`[${name}] no rollout file found; the rollout channel is not recorded`);
+  write('app-server', formatted);
 }
 if (check) process.exit(await drift() ? 1 : 0);
 process.exit(0);

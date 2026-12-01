@@ -17,6 +17,8 @@ Mac：W 类，会话列表与基础对话经现有线性投影同步；参数/�
 | Journal 投影 | `ChatTranscriptSource` | 只把**当前活动分支**投射进 `Journal`（切换分支或编辑助手回复时重建投影），保证全局消息搜索、收藏夹、统计、分享与旧客户端自动兼容 |
 | 模型 | `<backend>:<profile>:<model>[effort=…,fast=…,search=…]` | 列表即 `GET /api/auxiliary-models`，显示为「接入方 · 模型」；单轮最多同时向 `MODEL_CHAT_BUDGET.maxCompareModels`（3）个模型并行发送 |
 
+会话文件逐行读取。消息树需要保留各分支的有效记录，单条记录与一次完整读取得到的有效记录分别受服务端历史预算约束。附件文件和 Wire 正文经各自入口读取。
+
 ## 2 一轮对话与网关协议
 
 1. `auxiliary/gateway.ts` 的 `streamChat` 统一 Anthropic Messages、OpenAI Chat、OpenAI Responses 三种协议，扩展支持：

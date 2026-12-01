@@ -38,7 +38,7 @@ describe('StatsBackfill', () => {
 
     read.mockClear();
     expect(await backfill.runOnce()).toBe(0);
-    expect(read).toHaveBeenCalledWith(codex.id, 'g1');
+    expect(read).toHaveBeenCalledWith(codex.id, 'g1', expect.any(AbortSignal));
   });
 
   it('retries a failed read later without losing its previous generation', async () => {
@@ -51,8 +51,28 @@ describe('StatsBackfill', () => {
     const backfill = new StatsBackfill({ store, ledger, backendIds: () => ['codex', 'claude'], read });
     await backfill.runOnce();
     await backfill.runOnce();
-    expect(read.mock.calls.filter(call => call[0] === codex.id)).toEqual([[codex.id, 'g0'], [codex.id, 'g0']]);
+    const calls = read.mock.calls.filter(call => call[0] === codex.id);
+    expect(calls).toEqual([[codex.id, 'g0', expect.any(AbortSignal)], [codex.id, 'g0', expect.any(AbortSignal)]]);
     expect(ledger.getCursor(codex.id)).toEqual({ generation: 'g0' });
+  });
+
+  it('cancels an active read on close without updating its cursor', async () => {
+    const { store, ledger, codex } = setup();
+    let started: (signal: AbortSignal) => void = () => undefined;
+    const reading = new Promise<AbortSignal>(resolve => { started = resolve; });
+    const read = vi.fn(async (_sessionId: string, _known: string | undefined, signal: AbortSignal) => {
+      return await new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        started(signal);
+      });
+    });
+    const backfill = new StatsBackfill({ store, ledger, backendIds: () => ['codex'], read });
+    const running = backfill.runOnce();
+    const signal = await reading;
+    backfill.close();
+    expect(signal.aborted).toBe(true);
+    expect(await running).toBe(0);
+    expect(ledger.getCursor(codex.id)).toBeUndefined();
   });
 
   it('does nothing when no backend can backfill', async () => {

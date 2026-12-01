@@ -1,7 +1,8 @@
-import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { AGENT_CALL_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { captureTranscriptFile, transcriptChunks } from '../shared/transcript-file.js';
 import { resolve } from 'node:path';
 import { rm } from 'node:fs/promises';
-import { readContextFile } from '../../context-references/read-file.js';
+import { contextTranscriptRows, projectTranscript, type Projection } from '../shared/context-transcript.js';
 import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
   NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
@@ -17,7 +18,7 @@ import type {
   NativeDriverStored,
 } from '../types.js';
 import { PiExternalSessions, collectOwnPiPanePids } from './external.js';
-import { findPiTranscript, forkPiTranscript, piEntryUsage, parsePiTranscript, readPiTranscript, validatePiSessionId, type PiEntry } from './history.js';
+import { findPiTranscript, forkPiTranscript, piEntryUsage, piMessageRole, parsePiEntries, readPiTranscript, validatePiSessionId, type PiEntry } from './history.js';
 import { parseNativeModelSelection } from '../shared/model-selection.js';
 import { splitModel } from './runtime-shared.js';
 import { streamPiDiscussion } from './discussion.js';
@@ -28,6 +29,13 @@ import { piCustomEndpoint, piProviderId } from './provider.js';
 
 const BACKEND_ID: NativeBackendId = 'pi';
 const PROFILE_ID = 'local';
+
+const contextContent = { '': true, '*': { type: true, text: true, mimeType: true } } as const;
+const contextTree = {
+  type: true, id: true, parentId: true, timestamp: true, cwd: true,
+  display: true, customType: true, message: { role: true },
+} satisfies Record<string, Projection>;
+const contextBodies = { content: contextContent, message: { role: true, content: contextContent } } satisfies Record<string, Projection>;
 
 function envValue(name: string): string | undefined {
   const value = process.env[name]?.trim();
@@ -58,6 +66,17 @@ export const PI_TRAITS: NativeBackendTraits = {
 /** The Pi release range supported by this adapter. */
 export const PI_CLI_VERSIONS: CliVersionRange = { minimum: PI_MINIMUM_VERSION, testedThrough: '1.7.0' };
 
+const PI_USAGE_TOTALS = {
+  input: true, output: true, cacheRead: true, cacheWrite: true, totalTokens: true,
+  cost: { '': true, total: true, input: true, output: true, cacheRead: true, cacheWrite: true },
+} as const;
+
+const PI_USAGE_PROJECTION = {
+  type: true, id: true, parentId: true, timestamp: true, version: true,
+  provider: true, modelId: true, usage: PI_USAGE_TOTALS,
+  message: { provider: true, model: true, usage: PI_USAGE_TOTALS },
+} as const;
+
 /** The provider/model an assistant entry recorded, when it names one. */
 function modelOf(entry: PiEntry): string | undefined {
   const message = entry.message;
@@ -72,7 +91,7 @@ function modelOf(entry: PiEntry): string | undefined {
 export class PiBackendAdapter implements NativeBackendDriver {
   readonly stored: NativeDriverStored = {
     readOnly: true,
-    usage: (host, session, profile, known) => this.usageTranscript(host, session, profile, known),
+    usage: (host, session, profile, known, signal) => this.usageTranscript(host, session, profile, known, signal),
     context: (host, session, profile, options) => this.readContextTranscript(host, session, profile, options),
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
   };
@@ -253,13 +272,35 @@ export class PiBackendAdapter implements NativeBackendDriver {
 
   private async readContextTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }) {
     if (!session.nativeSessionId) return [];
-    const file = await findPiTranscript(session.nativeSessionId, host.getProject(session.projectId).cwd, typeof profile.config.configDir === 'string' ? profile.config.configDir : undefined);
+    const file = await findPiTranscript(session.nativeSessionId, host.getProject(session.projectId).cwd, typeof profile.config.configDir === 'string' ? profile.config.configDir : undefined, options.signal);
     if (!file) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'The native history file is unavailable', 409);
-    const transcript = parsePiTranscript(await readContextFile(file, options.maxBytes, options.signal), file, session.nativeSessionId);
-    return projectPiChain(transcript, { sessionId: session.id, unbounded: true }, entryId => {
-      const runId = host.findRunIdByNativeMessage(session.id, `msg:${entryId}`);
-      return runId ? { runId } : undefined;
-    }).filter(event => event.type === 'user_message_chunk' || event.type === 'agent_message_chunk');
+    const stamp = await captureTranscriptFile(file);
+    const readOptions = { ...options, stamp };
+    const budget = { bytes: 0, rows: 0 };
+    const rows: Array<Record<string, unknown>> = [], lineOf = new Map<string, number>();
+    for await (const { row, line } of contextTranscriptRows(file, contextTree, readOptions, budget, row => typeof row.id === 'string')) {
+      rows.push(row);
+      lineOf.set(row.id as string, line);
+    }
+    const transcript = parsePiEntries(rows, file, session.nativeSessionId);
+    if (transcript.chain[0]?.parentId) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'The pi conversation history is missing a parent message', 409);
+    // Pi tool results also store their output in `content[].text`. Select on the complete branch
+    // and message role before decoding text, including when the role follows content in a row.
+    const visible = new Map<number, PiEntry>();
+    for (const entry of transcript.chain) {
+      const role = piMessageRole(entry);
+      const line = lineOf.get(entry.id);
+      if (line !== undefined && (role === 'user' || role === 'assistant' || (role === 'custom' && entry.display === true))) visible.set(line, entry);
+    }
+    if (!visible.size) { options.signal.throwIfAborted(); return []; }
+    for await (const { row, line } of contextTranscriptRows(file, line => visible.has(line) ? contextBodies : undefined, readOptions, budget)) {
+      const entry = visible.get(line)!;
+      entry.message = row.message;
+      entry.content = row.content;
+    }
+    options.signal.throwIfAborted();
+    return projectPiChain(transcript, { sessionId: session.id, unbounded: true }, false)
+      .filter(event => event.type === 'user_message_chunk' || event.type === 'agent_message_chunk');
   }
 
   /** A frozen export reads pi's own file only; it never starts the conversation. */
@@ -267,11 +308,12 @@ export class PiBackendAdapter implements NativeBackendDriver {
     options.signal?.throwIfAborted();
     if (!session.nativeSessionId) return { events: [], subagents: [] };
     const cwd = host.getProject(session.projectId).cwd;
-    const file = await findPiTranscript(session.nativeSessionId, cwd, typeof profile.config.configDir === 'string' ? profile.config.configDir : undefined);
+    const file = await findPiTranscript(session.nativeSessionId, cwd, typeof profile.config.configDir === 'string' ? profile.config.configDir : undefined, options.signal);
     options.signal?.throwIfAborted();
     if (!file) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The pi conversation history file does not exist', 409);
-    const transcript = await readPiTranscript(file, session.nativeSessionId);
+    const transcript = await readPiTranscript(file, session.nativeSessionId, { share: true, messagesOnly: options.messagesOnly, signal: options.signal });
     options.signal?.throwIfAborted();
+    if (transcript.chain[0]?.parentId) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The pi conversation history is missing a parent message', 409);
     const events = projectPiChain(transcript, { sessionId: session.id, unbounded: true }, entryId => {
       const runId = host.findRunIdByNativeMessage(session.id, `msg:${entryId}`);
       return runId ? { runId } : undefined;
@@ -280,15 +322,28 @@ export class PiBackendAdapter implements NativeBackendDriver {
   }
 
   /** Settled provider requests from pi's stored transcript, for the statistics backfill. */
-  private async usageTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string): Promise<UsageTranscript | undefined> {
+  private async usageTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined> {
+    signal?.throwIfAborted();
     if (!session.nativeSessionId) return known === 'none' ? undefined : { generation: 'none', entries: [] };
-    const file = await findPiTranscript(session.nativeSessionId, host.getProject(session.projectId).cwd, typeof profile.config.configDir === 'string' ? profile.config.configDir : undefined);
+    const file = await findPiTranscript(session.nativeSessionId, host.getProject(session.projectId).cwd, typeof profile.config.configDir === 'string' ? profile.config.configDir : undefined, signal);
     if (!file) return known === 'none' ? undefined : { generation: 'none', entries: [] };
-    const transcript = await readPiTranscript(file, session.nativeSessionId);
-    const generation = `pi:${transcript.generation}`;
+    const stamp = await captureTranscriptFile(file);
+    signal?.throwIfAborted();
+    const generation = `pi:${stamp.dev}:${stamp.ino}:${stamp.size}:${stamp.mtimeMs}:${stamp.ctimeMs}`;
     if (generation === known) return undefined;
+    const rows: Record<string, unknown>[] = [];
+    let bytes = 0;
+    for await (const result of projectTranscript(transcriptChunks(file, { stamp, signal, allowAppend: true }), PI_USAGE_PROJECTION)) {
+      bytes += result.bytes;
+      if (result.overflow || bytes > SERVER_BUDGET.backgroundReadBytes || rows.length >= SERVER_BUDGET.transcriptIndexEntries) {
+        throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The pi usage index exceeds its budget', 413);
+      }
+      rows.push(result.row);
+    }
+    const transcript = parsePiEntries(rows, file, session.nativeSessionId);
     const entries: UsageEntry[] = [];
     for (const entry of transcript.entries) {
+      signal?.throwIfAborted();
       const usage = piEntryUsage(entry);
       if (!usage) continue;
       const runId = host.findRunIdByNativeMessage(session.id, `msg:${entry.id}`);

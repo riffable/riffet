@@ -701,7 +701,7 @@ export async function createApp(options: AppOptions = {}) {
   registerStatsRoutes(app,{store,auth,subscribe:listener=>stats.subscribe(listener),streams,
     profileLabel:(backendId,profileId)=>isNativeBackendId(backendId)?settings.getNativeBackendProfiles(backendId).profiles.find(profile=>profile.id===profileId)?.name:undefined,
     backendLabel:backendId=>isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined});
-  const statsBackfill=new StatsBackfill({store,ledger:stats,backendIds:()=>nativeBackends.usageTranscriptBackendIds(),read:(sessionId,known)=>nativeBackends.usageTranscript(sessionId,known),busy:()=>eventLoopBusy()});
+  const statsBackfill=new StatsBackfill({store,ledger:stats,backendIds:()=>nativeBackends.usageTranscriptBackendIds(),read:(sessionId,known,signal)=>nativeBackends.usageTranscript(sessionId,known,signal),busy:()=>eventLoopBusy()});
   // Not app.log: the daemon runs without a Fastify logger, and a stall nobody sees is the problem this reports.
   const loopHealthMonitor=startLoopHealth({warn:(fields,message)=>console.warn(`[riffet] ${message}`,fields)},options.profileStalls?join(stateDir,'diagnostics'):undefined);
   monitor.start();

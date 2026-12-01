@@ -1,14 +1,16 @@
-import { readContextFile } from '../../context-references/read-file.js';
+import { captureTranscriptFile } from '../shared/transcript-file.js';
+import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { randomUUID } from 'node:crypto';
 import { rm, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session } from '../../../../../packages/contracts/src/index.js';
-import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
+import { AGENT_CALL_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { activityId } from '../../journal/activity.js';
 import { ClaudeActivities } from './activity.js';
+import { claudeContextProjection } from './context-transcript.js';
 import { leadsWithCommand, leadWithInlineSkill, probeClaudeSlashItems } from './slash.js';
 import { slashTokens } from '../shared/slash-tokens.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
@@ -27,7 +29,7 @@ import { findClaudeTranscript, forkClaudeTranscript } from './history.js';
 import { readClaudeImage } from './image-snapshots.js';
 import { readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
-import { claudeSamePrompt, parseRow, type ClaudeRow } from './rows.js';
+import { claudeSamePrompt, type ClaudeRow } from './rows.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 import { ClaudeScreenFeed } from './live/feed.js';
 import { claudeHolders, scanClaudeSessions } from './external.js';
@@ -168,7 +170,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     follow: (host, session, profile) => this.followExternal(host, session, profile),
   };
   readonly stored: NativeDriverStored = {
-    usage: (host, session, profile, known) => this.usageTranscript(host, session, profile, known),
+    usage: (host, session, profile, known, signal) => this.usageTranscript(host, session, profile, known, signal),
     context: (host, session, profile, options) => this.readContextTranscript(host, session, profile, options),
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
     image: (host, session, profile, snapshot, maxBytes) => readClaudeImage(host.journal, session, configDirOf(profile), snapshot, maxBytes, host.getProject(session.projectId).cwd),
@@ -512,22 +514,38 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   private async readContextTranscript(_host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }): Promise<NativeWorkbenchEvent[]> {
     if (!session.nativeSessionId) return [];
     const events: NativeWorkbenchEvent[] = [];
-    let remaining = options.maxBytes, sequence = 0;
+    const budget = { bytes: 0, rows: 0 };
+    let sequence = 0;
     for (const id of [...(session.previousNativeSessionIds ?? []), session.nativeSessionId]) {
       options.signal.throwIfAborted();
-      const file = await findClaudeTranscript(configDirOf(profile), id);
+      const file = await findClaudeTranscript(configDirOf(profile), id, undefined, options.signal);
       if (!file) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'The native history file is unavailable', 409);
-      const content = await readContextFile(file, remaining, options.signal);
-      remaining -= Buffer.byteLength(content);
       const state: MapperState = { turnAt: session.createdAt, calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(session.id) };
-      for (const [line, text] of content.split('\n').entries()) {
-        options.signal.throwIfAborted();
-        if (!text.trim()) continue;
-        const row = parseRow(text, true);
-        if (!row) continue;
+      const originIdentity = { kind: true, handback: true } as const;
+      const overflowProjection = {
+        type: true, isSidechain: true, isMeta: true, isCompactSummary: true, agentId: true, sessionId: true, turnOrigin: true,
+        origin: originIdentity, attachment: { type: true, origin: originIdentity },
+      } as const;
+      const eligible = (row: ClaudeRow) => {
+        if (row.isSidechain === true || row.agentId !== undefined || row.isCompactSummary === true
+          || row.sessionId !== undefined && row.sessionId !== id) return false;
+        if (row.type === 'assistant') return true;
+        const attachment = asRecord(row.attachment);
+        const origin = asRecord(row.type === 'attachment' ? attachment?.origin : row.origin);
+        if (origin?.handback === true || origin?.kind === 'task-notification') return false;
+        const peer = origin?.kind === 'peer' || origin?.kind === 'coordinator';
+        if (row.type === 'attachment') return attachment?.type === 'queued_command' && peer;
+        return row.type === 'user' && (row.isMeta !== true || peer || row.turnOrigin === 'scheduled');
+      };
+      for await (const { row, line } of contextTranscriptRows(file, claudeContextProjection, { ...options, allowAppend: true, overflowProjection }, budget, eligible)) {
         for (const event of mapRow(row, line, { ...session, nativeSessionId: id }, state, { unbounded: true, skipSubagents: true })) {
-          if (event.type === 'user_message_chunk' || event.type === 'agent_message_chunk') events.push({ ...event, sequence: ++sequence });
+          if (event.type !== 'user_message_chunk' && event.type !== 'agent_message_chunk') continue;
+          if (events.length >= SESSION_REFERENCE_BUDGET.scanRows) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'The native transcript projection exceeds the scan budget', 409);
+          events.push({ ...event, sequence: ++sequence });
         }
+        // Reference capture drops tool results and summaries made from them. The stored tool map
+        // exists for timeline projection and must not retain an unneeded call for every row here.
+        state.calls.clear();
       }
     }
     return events;
@@ -584,23 +602,25 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
    * the stream's emission state. The trailing response counts only once the file has gone quiet:
    * until a later row supersedes it, it may still be streaming.
    */
-  private async usageTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string): Promise<UsageTranscript | undefined> {
+  private async usageTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined> {
+    signal?.throwIfAborted();
     // A watched conversation hands every settled response to the ledger as it reads the file; a second
     // full parse here (hundreds of ms for a long one) would only find the same rows. Reported as
     // unchanged, it is read once the runtime is gone and the generation has moved on.
     if (this.runtimes.get(session.id)?.recordsUsage) return undefined;
     const nativeSessionId = session.nativeSessionId;
-    const file = nativeSessionId ? await findClaudeTranscript(configDirOf(profile), nativeSessionId) : undefined;
+    const file = nativeSessionId ? await findClaudeTranscript(configDirOf(profile), nativeSessionId, undefined, signal) : undefined;
+    signal?.throwIfAborted();
     if (!nativeSessionId || !file) return known === 'none' ? undefined : { generation: 'none', entries: [] };
-    const info = await stat(file);
+    const info = await captureTranscriptFile(file);
     const quiet = Date.now() - info.mtimeMs >= TRANSCRIPT_QUIET_MS;
-    const generation = `metrics-v3:${info.size}:${Math.round(info.mtimeMs)}:${quiet ? 'quiet' : 'busy'}`;
+    const generation = `metrics-v4:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${quiet ? 'quiet' : 'busy'}`;
     if (generation === known) return undefined;
     const steering = new DeferredSteerInputs(host, { backendId, sessionId: session.id, currentTarget: () => undefined });
     // Streamed: a transcript runs to hundreds of megabytes, and only the meter's state is kept (docs/guide/performance.md §3.8).
     const measured = await readClaudeMeasurements(file, session, {
       additionalContext: (text, nativeId, createdAt) => steering.receiptEvents(text, nativeId, createdAt),
-    });
+    }, info, signal);
     const steps = measured.filter(step => step.agentKind === 'subagent' || !step.live || quiet);
     claudeHistoryMetrics(host, session, steps);
     const entries = steps

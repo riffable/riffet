@@ -26,17 +26,19 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { SERVER_BUDGET } from '../packages/contracts/src/budgets.js';
 import { createApp } from '../apps/server/src/app.js';
 import { ClaudeHookBridge } from '../apps/server/src/backends/claude/hook-bridge.js';
 import {
-  CLAUDE_SCENARIOS, OWNER_TOKEN, RECORDED_MODEL, RECORDED_SECOND_SESSION_ID, RECORDED_SESSION_ID, SECOND_SESSION_PREFIX, TRANSCRIPTS_TOKEN, formatRecording, parseRecording, recordingVocabulary, replayRecording, scenarioProblems,
+  CLAUDE_SCENARIOS, OWNER_TOKEN, RECORDED_MODEL, RECORDED_SECOND_SESSION_ID, RECORDED_SESSION_ID, SECOND_SESSION_PREFIX, TRANSCRIPTS_TOKEN, parseRecording, recordingVocabulary, replayRecording, scenarioProblems,
   type ClaudeRecordedEvent, type ClaudeRecording,
 } from '../apps/server/src/backends/claude/recording.js';
 import { localRedactions } from './terminal-fixture-guards.js';
 import { copyRiffetProfile } from './probe-sync-e2e-lib.js';
+import { readTranscriptRecords, type TranscriptCursor } from './transcript-records.js';
 
 // Started from inside a Claude Code / Riffet session, these would make the CLI a nested child instead of the standalone launch Riffet does.
 for (const name of Object.keys(process.env)) {
@@ -120,16 +122,31 @@ process.on('SIGTERM', () => { void cleanup().finally(() => process.exit(143)); }
 // ---------------------------------------------------------------------------------------------
 // The timeline of one run
 // ---------------------------------------------------------------------------------------------
-type RawEvent = ClaudeRecordedEvent;
+interface TranscriptRange {
+  kind: 'transcript-range';
+  file: string;
+  path: string;
+  from: TranscriptCursor;
+  end: number;
+}
+
+type RawEvent = ClaudeRecordedEvent | TranscriptRange;
+
+function readRange(range: TranscriptRange, visit: (text: string, line: number, terminated: boolean) => void): void {
+  readTranscriptRecords(range.path, { cursor: range.from, end: range.end, includeUnterminated: true, requireAppend: true, visit });
+}
+
 class Timeline {
   readonly events: RawEvent[] = [];
   readonly phases: string[] = [];
   /** The session this timeline belongs to, once it exists. */
   riffetId = '';
-  private offsets = new Map<string, number>();
-  private carry = new Map<string, string>();
+  private cursors = new Map<string, TranscriptCursor>();
   private metas = new Map<string, string>();
   private lastScreen = '';
+  private samplingError?: unknown;
+  firstAssistantOnDisk = false;
+  transcriptAuthError = false;
   /** Bytes written to any transcript file of the session so far (to tell when it went quiet). */
   lastGrowth = Date.now();
   private size = 0;
@@ -177,24 +194,42 @@ class Timeline {
   }
   /** What reached the disk since the last snapshot, as events: whole lines only, a half-written line waits. */
   snapshotTranscript(final = false): void {
+    if (this.samplingError) {
+      if (final) throw this.samplingError;
+      return;
+    }
     let total = 0;
     for (const { key, path } of this.files()) {
-      let bytes: Buffer;
-      try { bytes = readFileSync(path); } catch { continue; }
-      total += bytes.length;
-      if (key.endsWith('.meta.json')) {
-        const text = bytes.toString('utf8');
-        if (this.metas.get(key) !== text && text.trim()) { this.metas.set(key, text); this.events.push({ kind: 'transcript', file: key, text }); }
-        continue;
+      try {
+        if (key.endsWith('.meta.json')) {
+          const text = readFileSync(path, 'utf8');
+          total += Buffer.byteLength(text);
+          if (this.metas.get(key) !== text && text.trim()) { this.metas.set(key, text); this.events.push({ kind: 'transcript', file: key, text }); }
+          continue;
+        }
+        const previous = this.cursors.get(key);
+        let assistant = false, authError = false;
+        const { cursor } = readTranscriptRecords(path, {
+          cursor: previous, includeUnterminated: final, requireAppend: true,
+          visit(text) {
+            assistant ||= key === 'main' && /"type":"assistant"/.test(text) && /"type":"text"/.test(text);
+            authError ||= /"isApiErrorMessage":true/.test(text) && failedOnAuth(text);
+          },
+        });
+        this.firstAssistantOnDisk ||= assistant;
+        this.transcriptAuthError ||= authError;
+        total += cursor.stamp.size;
+        this.cursors.set(key, cursor);
+        const start = previous?.offset ?? 0;
+        const end = final ? cursor.stamp.size : cursor.offset;
+        if (end > start) this.events.push({ kind: 'transcript-range', file: key, path, from: { ...cursor, offset: start, line: previous?.line ?? 0 }, end });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        // Sampling runs in the hook callback. Let the hook proceed and fail the recording before writing a fixture.
+        this.samplingError = error;
+        if (final) throw error;
+        return;
       }
-      const from = this.offsets.get(key) ?? 0;
-      if (bytes.length <= from) continue;
-      this.offsets.set(key, bytes.length);
-      let text = (this.carry.get(key) ?? '') + bytes.subarray(from).toString('utf8');
-      const cut = final ? text.length : text.lastIndexOf('\n') + 1;
-      this.carry.set(key, text.slice(cut));
-      text = text.slice(0, cut);
-      if (text) this.events.push({ kind: 'transcript', file: key, text });
     }
     if (total !== this.size) { this.size = total; this.lastGrowth = Date.now(); }
   }
@@ -347,16 +382,16 @@ function redactRow(row: Record<string, any>, r: Redactor): Record<string, unknow
   return r.deep(kept) as Record<string, unknown>;
 }
 
-function redactTranscript(file: string, text: string, r: Redactor): string {
-  if (file.endsWith('.meta.json')) return JSON.stringify(r.deep(JSON.parse(text)));
+function redactTranscript(range: TranscriptRange, r: Redactor, budget: { bytes: number }): string {
   const out: string[] = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
+  readRange(range, line => {
+    if (!line.trim()) return;
     let row: Record<string, any>;
-    try { row = JSON.parse(line); } catch { continue; }
+    try { row = JSON.parse(line); } catch { return; }
     if (typeof row.uuid === 'string') r.parentOf.set(row.uuid, typeof row.parentUuid === 'string' ? row.parentUuid : null);
+    if (r.parentOf.size > SERVER_BUDGET.transcriptIndexEntries) throw new Error('The recording exceeds its parent index budget');
     const kept = redactRow(row, r);
-    if (!kept) continue;
+    if (!kept) return;
     // The driver finds the prompt an end record belongs to through the chain of parents, so a row whose parent was dropped points at its nearest kept ancestor.
     if (typeof row.parentUuid === 'string') {
       let parent: string | null = row.parentUuid;
@@ -364,8 +399,11 @@ function redactTranscript(file: string, text: string, r: Redactor): string {
       if (parent) kept.parentUuid = parent; else delete kept.parentUuid;
     }
     if (typeof row.uuid === 'string') r.keptIds.add(row.uuid);
-    out.push(JSON.stringify(kept));
-  }
+    const text = JSON.stringify(kept);
+    budget.bytes += Buffer.byteLength(text) + 1;
+    if (budget.bytes > SERVER_BUDGET.parsedTranscriptBytes) throw new Error('The recording exceeds its redacted transcript budget');
+    out.push(text);
+  });
   return out.length ? `${out.join('\n')}\n` : '';
 }
 
@@ -385,15 +423,18 @@ function redactHook(payload: Record<string, unknown>, r: Redactor): Record<strin
 function redactEvents(timeline: Timeline, nativeIds: string[], transcriptDir: string, models: string[]): ClaudeRecordedEvent[] {
   const r = redactor(timeline, nativeIds, transcriptDir, models);
   const out: ClaudeRecordedEvent[] = [];
+  const budget = { bytes: 0 };
   let lastScreen = '';
   for (const event of timeline.events) {
     if (event.kind === 'hook') {
       const id = event.payload.session_id;
       if (typeof id !== 'string' || !nativeIds.includes(id)) continue;
       out.push({ kind: 'hook', payload: redactHook(event.payload, r) });
-    } else if (event.kind === 'transcript') {
-      const text = redactTranscript(event.file, event.text, r);
+    } else if (event.kind === 'transcript-range') {
+      const text = redactTranscript(event, r, budget);
       if (text) out.push({ kind: 'transcript', file: event.file, text });
+    } else if (event.kind === 'transcript') {
+      out.push({ ...event, text: JSON.stringify(r.deep(JSON.parse(event.text))) });
     } else if (event.kind === 'screen') {
       const text = r.screen(event.text);
       if (text !== lastScreen) { lastScreen = text; out.push({ kind: 'screen', text }); }
@@ -401,6 +442,29 @@ function redactEvents(timeline: Timeline, nativeIds: string[], transcriptDir: st
     else out.push(event);
   }
   return out;
+}
+
+function writeRecordingFile(path: string, contents: (write: (text: string) => void) => void): void {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const fd = openSync(temporary, 'wx', 0o600);
+  try {
+    try { contents(text => writeFileSync(fd, text)); } finally { closeSync(fd); }
+    renameSync(temporary, path);
+  } finally { rmSync(temporary, { force: true }); }
+}
+
+function writeRawRecording(path: string, timeline: Timeline, nativeId: string, dir: string): void {
+  writeRecordingFile(path, write => {
+    write('{"events":[');
+    for (const [index, event] of timeline.events.entries()) {
+      if (index) write(',');
+      if (event.kind !== 'transcript-range') { write(JSON.stringify(event)); continue; }
+      write(`{"kind":"transcript","file":${JSON.stringify(event.file)},"text":"`);
+      readRange(event, (text, _line, terminated) => write(JSON.stringify(terminated ? `${text}\n` : text).slice(1, -1)));
+      write('"}');
+    }
+    write(`],"nativeId":${JSON.stringify(nativeId)},"dir":${JSON.stringify(dir)}}`);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -487,8 +551,7 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
         // The first assistant text on disk (this route does not stream, so it lands whole, with the tool call behind it) or on the pane.
         const shown = scenario.stopAtApproval || await until('the first assistant text', () => {
           timeline.snapshotTranscript();
-          const onDisk = timeline.events.some(event => event.kind === 'transcript' && event.file === 'main' && event.text.split('\n').some(line => /"type":"assistant"/.test(line) && /"type":"text"/.test(line)));
-          return onDisk || /^⏺ \S/m.test(timeline.screen());
+          return timeline.firstAssistantOnDisk || /^⏺ \S/m.test(timeline.screen());
         }, 120_000);
         if (!shown) throw new Error('the model produced no text to interrupt');
         const session = services.store.getSession(id);
@@ -528,9 +591,9 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
     events: redactEvents(timeline, [...timeline.known], dir, [chosenModel, scenario.model ?? '']),
   };
   const raw = process.env.RECORD_CLAUDE_RAW;
-  if (raw) { mkdirSync(raw, { recursive: true }); writeFileSync(join(raw, `${name}.raw.json`), JSON.stringify({ events: timeline.events, nativeId, dir })); }
+  if (raw) { mkdirSync(raw, { recursive: true }); writeRawRecording(join(raw, `${name}.raw.json`), timeline, nativeId, dir); }
   // A turn that failed on the route reads as an assistant error row.
-  if (!scenario.failure && timeline.events.some(event => event.kind === 'transcript' && /"isApiErrorMessage":true/.test(event.text) && failedOnAuth(event.text))) throw new AuthError('the transcript holds an authentication error');
+  if (!scenario.failure && timeline.transcriptAuthError) throw new AuthError('the transcript holds an authentication error');
   await ok('POST', `/api/sessions/${id}/cancel`, { requestId: randomUUID() }).catch(() => undefined);
   current = undefined;
   return { recording, phases: [...timeline.phases] };
@@ -559,13 +622,16 @@ try {
   for (const name of names) {
     try {
       const result = await record(name);
-      fresh.set(name, result);
+      if (check) fresh.set(name, result);
       const events = result.recording.events;
       const count = (kind: string) => events.filter(event => event.kind === kind).length;
       log(`[${name}] ${count('hook')} hooks, ${count('transcript')} transcript chunks, ${count('screen')} screens; phases ${result.phases.join('>')}`);
       const file = join(outBase, version, `${name}.jsonl`);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, formatRecording(result.recording));
+      writeRecordingFile(file, write => {
+        write(`${JSON.stringify(result.recording.meta)}\n`);
+        for (const event of events) write(`${JSON.stringify(event)}\n`);
+      });
       log(`[${name}] wrote ${file}`);
     } catch (error) {
       if (error instanceof AuthError) { console.error(`profile ${profileName} was refused (401 or authentication): ${error.message.slice(0, 160)}`); exitCode = 3; break; }

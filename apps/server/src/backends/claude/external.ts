@@ -1,7 +1,8 @@
-import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExternalSessionEntry, ExternalHolder, ExternalSessionScan } from '../types.js';
 import { processAlive, processStarts, sameStart } from '../shared/process-identity.js';
+import { captureTranscriptFile, transcriptChunks, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { stripPastedContent, stripPastedSpans } from './rows.js';
 
 /** Bytes read from each end of a transcript: the first prompt lives in the head, renames and the branch in the tail. */
@@ -72,20 +73,18 @@ function* jsonRows(chunk: string, dropFirst: boolean): Generator<Record<string, 
   }
 }
 
-async function readEdges(file: string, size: number): Promise<Array<{ chunk: string; partial: boolean }>> {
-  if (size <= EDGE_BYTES * 2) return [{ chunk: await readFile(file, 'utf8'), partial: false }];
-  const handle = await open(file, 'r');
-  try {
-    const head = Buffer.alloc(EDGE_BYTES);
-    const tail = Buffer.alloc(EDGE_BYTES);
-    await handle.read(head, 0, EDGE_BYTES, 0);
-    await handle.read(tail, 0, EDGE_BYTES, size - EDGE_BYTES);
-    // The head's last line is cut as well, so it is dropped with its torn JSON by the parse.
-    return [{ chunk: head.toString('utf8'), partial: false }, { chunk: tail.toString('utf8'), partial: true }];
-  } finally { await handle.close(); }
+async function readEdges(file: string, stamp: TranscriptFileStamp, signal: AbortSignal): Promise<Array<{ chunk: string; partial: boolean }>> {
+  const read = async (start: number, end: number, partial: boolean) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of transcriptChunks(file, { stamp, start, end, signal, allowAppend: true })) chunks.push(chunk);
+    return { chunk: Buffer.concat(chunks).toString('utf8'), partial };
+  };
+  if (stamp.size <= EDGE_BYTES * 2) return [await read(0, stamp.size, false)];
+  // The head's last line is cut as well, so it is dropped with its torn JSON by the parse.
+  return [await read(0, EDGE_BYTES, false), await read(stamp.size - EDGE_BYTES, stamp.size, true)];
 }
 
-async function parseTranscript(file: string, nativeSessionId: string, size: number): Promise<Parsed | null> {
+async function parseTranscript(file: string, nativeSessionId: string, stamp: TranscriptFileStamp, signal: AbortSignal): Promise<Parsed | null> {
   let cwd: string | undefined;
   let gitBranch: string | undefined;
   let entrypoint: string | undefined;
@@ -93,7 +92,7 @@ async function parseTranscript(file: string, nativeSessionId: string, size: numb
   let ai: string | undefined;
   let summary: string | undefined;
   let first: string | undefined;
-  for (const { chunk, partial } of await readEdges(file, size)) {
+  for (const { chunk, partial } of await readEdges(file, stamp, signal)) {
     for (const row of jsonRows(chunk, partial)) {
       cwd ??= text(row.cwd);
       gitBranch = text(row.gitBranch) ?? gitBranch;
@@ -146,13 +145,13 @@ export async function scanClaudeSessions(configDir: string, options: ExternalSes
     signal.throwIfAborted();
     if (++handled % YIELD_EVERY === 0) await new Promise<void>(resolve => setImmediate(resolve));
     let info;
-    try { info = await stat(file); } catch { continue; }
-    const key = `${info.ino}:${info.size}:${info.mtimeMs}`;
+    try { info = await captureTranscriptFile(file); } catch { continue; }
+    const key = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
     let cached = parsedFiles.get(file);
     if (cached?.key !== key) {
       const id = file.slice(file.lastIndexOf('/') + 1, -6);
       let parsed: Parsed | null;
-      try { parsed = await parseTranscript(file, id, info.size); } catch { continue; }
+      try { parsed = await parseTranscript(file, id, info, signal); } catch { signal.throwIfAborted(); continue; }
       cached = { key, parsed };
       parsedFiles.delete(file);
       parsedFiles.set(file, cached);

@@ -123,7 +123,10 @@ export function piAssistantStatus(message: RecordValue | undefined, cold: boolea
 /** The outcome of one user turn on a chain, inferred from its last assistant message. */
 export function piTurnOutcome(chain: readonly PiEntry[], turnId: string, cold: boolean): PiTurnOutcome | undefined {
   const start = chain.findIndex(entry => entry.id === turnId && isPiPrompt(entry));
-  if (start < 0) return undefined;
+  return start < 0 ? undefined : turnOutcomeAt(chain, start, cold);
+}
+
+function turnOutcomeAt(chain: readonly PiEntry[], start: number, cold: boolean): PiTurnOutcome | undefined {
   let last: PiEntry | undefined;
   let lastAssistant: RecordValue | undefined;
   for (let index = start + 1; index < chain.length; index += 1) {
@@ -139,7 +142,7 @@ export function piTurnOutcome(chain: readonly PiEntry[], turnId: string, cold: b
   if (!status) return undefined;
   const error = text(lastAssistant?.errorMessage);
   return {
-    turnId,
+    turnId: chain[start]!.id,
     status,
     at: (last ?? chain[start]!).timestamp,
     ...(error ? { error } : {}),
@@ -308,8 +311,9 @@ export function projectPiChain(
 
   const events: NativeWorkbenchEvent[] = [];
   turn = undefined;
+  let turnStart = 0;
   transcript.chain.forEach((entry, index) => {
-    if (isPiPrompt(entry)) turn = entry.id;
+    if (isPiPrompt(entry)) { turn = entry.id; turnStart = index; }
     const command = turn ? commands.get(turn) : undefined;
     const projected = projectPiEntry(entry, {
       ...options,
@@ -319,7 +323,7 @@ export function projectPiChain(
     });
     events.push(...projected);
     if (!commandFor || !turn || !command || lastOfTurn.get(turn) !== index) return;
-    const outcome = piTurnOutcome(transcript.chain, turn, true);
+    const outcome = turnOutcomeAt(transcript.chain, turnStart, true);
     if (outcome) events.push(projectPiTurnEnd({ ...outcome, ...(command.commandId ? { commandId: command.commandId } : {}), ...(command.runId ? { runId: command.runId } : {}) }, {
       ...options,
       turnId: turn,

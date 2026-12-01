@@ -1,18 +1,23 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { NativeActivity, NativeHistoryState, NativeWorkbenchEvent, Session, SessionGoal } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { captureTranscriptFile, transcriptChunks, transcriptLines as readTranscriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { projectTranscript, type Projection } from '../shared/context-transcript.js';
+import { claudeContextProjection, projectOversizedClaudeRow } from './context-transcript.js';
+import type { NativeShareReadOptions } from '../types.js';
 import { activeTurnOf, initialState, reduce, type BackgroundAgent, type ClaudeSessionState, type ClaudeSignal } from './session-state.js';
 import { ClaudeActivities, outputPreview, readTaskOutputTail, stoppable, type ClaudeTaskKind } from './activity.js';
 import { ActivityLedger, activityEvent, activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
 import { firstHumanMessage } from '../../session-title.js';
 import { claudeGoalChange } from './goal.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
-import { MAX_TRANSCRIPT_BYTES, record, string, CLAUDE_TURN_FAILED, INTERRUPTED_MARKER, isTerminalType, isTranscriptOnly, promptIdOf, rowText, type ClaudeRow, subagentWake, subagentSettles, claudeRowOwesStep, claudeRowSignals, parseRow, transcriptLines } from './rows.js';
-import { type MapperState, type ClaudeTranscriptHooks, mapRow } from './row-mapper.js';
+import { record, string, CLAUDE_TURN_FAILED, isTerminalType, isTranscriptOnly, leadingRowType, MAPPED_TYPES, promptIdOf, type ClaudeRow, subagentWake, subagentSettles, claudeRowOwesStep, claudeRowSignals, parseRow, readableThinking } from './rows.js';
+import { type MapperState, type ClaudeTranscriptHooks, mapRow, EDIT_LIMIT } from './row-mapper.js';
 import { type ClaudeStepMeasurement, ClaudeStepMeter } from './step-meter.js';
+import { findClaudeTranscript } from './transcript-files.js';
+
+export { findClaudeTranscript, forkClaudeTranscript } from './transcript-files.js';
 /** Bytes just before the read offset that must still match, or the file was rewritten in place. */
 const TRANSCRIPT_PROBE_BYTES = 256;
 const SNAPSHOT_EVENTS = 500;
@@ -23,6 +28,19 @@ const SUBAGENT_LIMIT = 64;
 const SUBAGENT_SNAPSHOT_BYTES = 96 * 1024;
 /** How often the subagents directory is listed; child files themselves are read only when they grow. */
 const SUBAGENT_SCAN_MS = 1_000;
+const HISTORY_TYPES = new Set([...MAPPED_TYPES, 'ai-title', 'custom-title', 'api-request']);
+type IndexedRow = { index: number; value: ClaudeRow };
+const readingProjection = {
+  ...claudeContextProjection, parentUuid: true, subtype: true,
+  message: {
+    ...claudeContextProjection.message,
+    content: {
+      '': true,
+      '*': { ...claudeContextProjection.message.content['*'], signature: true, source: { media_type: true } },
+    },
+  },
+} as const satisfies Record<string, Projection>;
+
 /**
  * A child transcript followed so its spawning tool row can open it.
  *
@@ -46,8 +64,11 @@ interface ClaudeSubagentState {
   /** The child file's identity at the last read, so an unchanged child is not parsed again. */
   size: number;
   mtimeMs: number;
+  ctimeMs?: number;
   /** What has been read of the child file, as for the parent: a grown file is read from `offset` on. */
+  dev?: number;
   ino?: number;
+  bytes?: number;
   offset: number;
   probe: Buffer;
   /** Where mapping the child's rows stands, so an append maps only its new rows. */
@@ -166,12 +187,6 @@ function trackOpenToolUses(open: Map<string, OpenToolUse>, row: ClaudeRow): void
   }
 }
 
-/** The bytes just before the new read offset, after reading [read] from [from]. */
-function nextProbe(previous: Buffer, from: number, read: Buffer): Buffer {
-  return Buffer.from(read.length >= TRANSCRIPT_PROBE_BYTES ? read.subarray(read.length - TRANSCRIPT_PROBE_BYTES)
-    : Buffer.concat([from === 0 ? Buffer.alloc(0) : previous, read]).subarray(-TRANSCRIPT_PROBE_BYTES));
-}
-
 /** Whether [next] keeps every event of [previous] as it was, in place: then only its tail is news. */
 function startsWithEvents(next: readonly NativeWorkbenchEvent[], previous: readonly NativeWorkbenchEvent[]): boolean {
   if (previous.length > next.length) return false;
@@ -189,15 +204,16 @@ export class ClaudeTranscript {
   /** The CLI-owned file this reader has already located, for the pre-write input fence. */
   get path(): string | undefined { return this.file; }
   /**
-   * What has been read of the parent file: the byte offset after its last complete line, every row
-   * up to there (`undefined` for a line that is not an object), the bytes just before the offset,
+   * What has been read of the parent file: the byte offset after its last complete line, the row
+   * count and retained size, the bytes just before the offset,
    * and the stat it was read at. A poll that finds the same stat reads nothing; one that finds the
    * file grown reads only the new tail. A file that shrank or was replaced is read again in full.
    */
   private offset = 0;
-  private rows: Array<ClaudeRow | undefined> = [];
+  private rowCount = 0;
+  private rowBytes = 0;
   private probe: Buffer = Buffer.alloc(0);
-  private fileStamp?: { ino: number; size: number; mtimeMs: number };
+  private fileStamp?: TranscriptFileStamp;
   /** Where the mapping of the rows read so far stands, so an append maps only the rows it adds. */
   private progress?: ParentProgress;
   private loaded = false;
@@ -234,7 +250,12 @@ export class ClaudeTranscript {
   private readonly tailed = new Set<string>();
   private readonly blobRefs = new Map<string, string>();
 
-  constructor(private readonly session: Session, private readonly nativeSessionId: string, private readonly hooks: ClaudeTranscriptHooks = {}) {
+  constructor(
+    private readonly session: Session,
+    private readonly nativeSessionId: string,
+    private readonly hooks: ClaudeTranscriptHooks = {},
+    private readonly readOptions: Pick<NativeShareReadOptions, 'messagesOnly' | 'signal'> = {},
+  ) {
     this.generation = `claude:${nativeSessionId}`;
   }
 
@@ -252,32 +273,72 @@ export class ClaudeTranscript {
   /** The conversation's `/goal` as its rows leave it. */
   get goal(): SessionGoal | undefined { return this.goalValue; }
 
-  /** Rows of the conversation's earlier provider sessions, oldest first; unreadable ones are skipped. */
-  private async precedingRows(): Promise<Array<ClaudeRow | undefined>> {
+  /** Rows of the conversation's earlier provider sessions, oldest first. */
+  private async precedingRows(): Promise<{ rows: IndexedRow[]; bytes: number; count: number }> {
     const configDir = this.hooks.precedingConfigDir;
-    const rows: Array<ClaudeRow | undefined> = [];
-    if (!configDir) return rows;
-    let budget = MAX_TRANSCRIPT_BYTES;
+    const rows: IndexedRow[] = [];
+    let bytes = 0, count = 0;
+    if (!configDir) return { rows, bytes, count };
     for (const id of this.session.previousNativeSessionIds ?? []) {
-      const file = await findClaudeTranscript(configDir, id);
+      this.readOptions.signal?.throwIfAborted();
+      const file = await findClaudeTranscript(configDir, id, undefined, this.readOptions.signal);
       if (!file) {
         if (this.hooks.unbounded) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The previous Claude Code conversation history file does not exist', 409);
         continue;
       }
       try {
-        const info = await stat(file);
-        if (info.size > budget) {
-          if (this.hooks.unbounded) throw new AppError('SHARE_HISTORY_TOO_LARGE', 'The previous Claude Code conversation history exceeds the read limit', 413);
-          continue;
-        }
-        budget -= info.size;
-        for (const line of transcriptLines(await readFile(file))) {
-          try { rows.push(parseRow(line, this.hooks.unbounded)); }
-          catch (error) { if (this.hooks.unbounded) throw error; /* a torn line of a finished session */ }
-        }
-      } catch (error) { if (this.hooks.unbounded) throw error; /* an earlier session's file that cannot be read leaves a gap, not an error */ }
+        const preceding = await this.readRows(file, await captureTranscriptFile(file), 0, bytes, count, !this.hooks.unbounded);
+        bytes = preceding.bytes;
+        count = preceding.count;
+        for (const row of preceding.rows) rows.push(row);
+      } catch (error) {
+        this.readOptions.signal?.throwIfAborted();
+        if (this.hooks.unbounded || (error instanceof AppError && error.code === 'NATIVE_HISTORY_TOO_LARGE')) throw error;
+      }
     }
-    return rows;
+    return { rows, bytes, count };
+  }
+
+  private async readRows(file: string, stamp: TranscriptFileStamp, from: number, bytes: number, count: number, ignoreInvalid = false) {
+    const rows: IndexedRow[] = [];
+    let offset = from;
+    const tooLarge = () => new AppError(this.hooks.unbounded ? 'SHARE_HISTORY_TOO_LARGE' : 'NATIVE_HISTORY_TOO_LARGE', 'The Claude Code conversation history exceeds the read limit', 413);
+    for await (const line of readTranscriptLines(file, { stamp, start: from, signal: this.readOptions.signal, allowAppend: !this.hooks.unbounded })) {
+      offset = line.end;
+      const head = line.prefix ?? line.text?.slice(0, TRANSCRIPT_PROBE_BYTES) ?? '';
+      const type = leadingRowType(head);
+      if (type && !HISTORY_TYPES.has(type)) { count += 1; continue; }
+      let row: ClaudeRow | undefined;
+      if (line.text === undefined) {
+        row = claudeRequestRow(line.prefix ?? '');
+        if (!row && this.readOptions.messagesOnly) {
+          const chunks = transcriptChunks(file, { stamp, start: line.start, end: line.end, signal: this.readOptions.signal });
+          for await (const result of projectTranscript(chunks, readingProjection, { maxRowBytes: SERVER_BUDGET.transcriptLineBytes })) {
+            if (result.overflow) throw tooLarge();
+            row = result.row as ClaudeRow;
+          }
+        }
+        if (!row && !this.hooks.unbounded) row = await projectOversizedClaudeRow(file, stamp, line, this.readOptions.signal);
+        if (!row) throw tooLarge();
+      } else {
+        if (!line.text.length) continue;
+        row = claudeRequestRow(line.text);
+        if (!row) {
+          try { row = parseRow(line.text, this.hooks.unbounded); }
+          catch (error) { if (ignoreInvalid) continue; throw error; }
+          if (row?.type === 'api-request') row = { type: row.type, timestamp: row.timestamp };
+          else if (row?.type && !HISTORY_TYPES.has(row.type)) row = undefined;
+        }
+      }
+      count += 1;
+      if (!row) continue;
+      if (this.readOptions.messagesOnly) trimClaudeReadingRow(row);
+      else if (!this.hooks.unbounded) trimClaudeRuntimeResult(row);
+      bytes += Buffer.byteLength(JSON.stringify(row));
+      if (bytes > SERVER_BUDGET.parsedTranscriptBytes) throw tooLarge();
+      rows.push({ index: count, value: row });
+    }
+    return { rows, bytes, offset, count };
   }
 
   /** Reads the whole file again on the next refresh, e.g. to re-map rows once the caller can tell more about them. */
@@ -304,7 +365,8 @@ export class ClaudeTranscript {
     this.titleRenamedValue = false;
     this.goalValue = undefined;
     this.offset = 0;
-    this.rows = [];
+    this.rowCount = 0;
+    this.rowBytes = 0;
     this.probe = Buffer.alloc(0);
     this.fileStamp = undefined;
     this.progress = undefined;
@@ -344,39 +406,28 @@ export class ClaudeTranscript {
     if (!this.file) { this.transcriptState = 'unavailable'; return { ...EMPTY_PARENT }; }
     const generation = this.fileGeneration;
     try {
-      const info = await stat(this.file);
+      const stamp = await captureTranscriptFile(this.file);
       if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
-      if (info.size > MAX_TRANSCRIPT_BYTES) throw new Error('transcript exceeds read limit');
-      const stamp = { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
-      if (this.loaded && this.fileStamp && this.fileStamp.ino === stamp.ino && this.fileStamp.size === stamp.size && this.fileStamp.mtimeMs === stamp.mtimeMs) {
+      if (this.loaded && this.fileStamp?.dev === stamp.dev && this.fileStamp.ino === stamp.ino
+        && this.fileStamp.size === stamp.size && this.fileStamp.mtimeMs === stamp.mtimeMs && this.fileStamp.ctimeMs === stamp.ctimeMs) {
         return { ...EMPTY_PARENT, steps: this.steps };
       }
-      const tail = await readTail(this.file, this.offset, this.probe, info.size, info.ino, this.fileStamp?.ino);
+      const from = await tailOffset(this.file, this.offset, this.probe, stamp, this.fileStamp, this.readOptions.signal);
+      const full = from === 0;
+      const changed = full && this.offset > 0;
+      const preceding = full ? await this.precedingRows() : undefined;
       if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
-      // Anything but an append — shrunk, replaced, or rewritten under the bytes already read — is a
-      // new file as far as the events are concerned.
-      const changed = tail.from === 0 && this.offset > 0;
-      const completeBytes = tail.bytes.lastIndexOf(0x0a) + 1;
-      if (!changed && completeBytes === 0) {
+      const tail = await this.readRows(this.file, stamp, from, preceding?.bytes ?? this.rowBytes, preceding?.count ?? this.rowCount);
+      if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
+      if (!changed && tail.offset === from && !preceding?.rows.length) {
         this.loaded = true;
         this.fileStamp = stamp;
         return { ...EMPTY_PARENT, steps: this.steps };
       }
-      const newRows: Array<ClaudeRow | undefined> = tail.from === 0 ? await this.precedingRows() : [];
-      if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
-      for (const line of transcriptLines(tail.bytes.subarray(0, completeBytes))) {
-        try { newRows.push(parseRow(line, this.hooks.unbounded)); }
-        catch {
-          this.transcriptState = 'unparsed';
-          return { ...EMPTY_PARENT };
-        }
-      }
+      const newRows = preceding ? [...preceding.rows, ...tail.rows] : tail.rows;
       const liveAppend = this.loaded && !changed;
-      const offset = tail.from + completeBytes;
-      const probe = nextProbe(this.probe, tail.from, tail.bytes.subarray(0, completeBytes));
-      // An append continues the mapping where the last read left it; anything read from the start
-      // (a first read, a rewritten file, a `rescan`) maps every row again.
-      const full = tail.from === 0;
+      const probe = await probeAt(this.file, stamp, tail.offset, this.readOptions.signal, !this.hooks.unbounded);
+      if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
       if (!full && !this.progress) { this.fileStamp = undefined; return { ...EMPTY_PARENT, steps: this.steps }; }
       const progress = full ? newProgress(this.session.id, text => this.blob(text)) : this.progress!;
       const mapped: NativeWorkbenchEvent[] = full ? [] : this.mapped;
@@ -392,11 +443,8 @@ export class ClaudeTranscript {
           placed += 1;
         }
       };
-      let index = full ? 0 : this.rows.length;
       try {
-        for (const value of newRows) {
-          index += 1;
-          if (!value) continue;
+        for (const { index, value } of newRows) {
           const rowSignals = claudeRowSignals(value, progress.parents, activeTurnOf(progress.turnState.mainTurn)?.promptId);
           signals.push(...rowSignals);
           if (value.type === 'user' && typeof value.uuid === 'string') userIds.add(value.uuid);
@@ -453,8 +501,9 @@ export class ClaudeTranscript {
       // Only a full mapping can disagree with what was sent: an append leaves every earlier event as it was.
       const eventReset = full && (changed || !startsWithEvents(mapped, this.mapped));
       const append = eventReset ? mapped : mapped.slice(full ? this.mapped.length : before);
-      this.offset = offset;
-      if (full) this.rows = newRows; else for (const row of newRows) this.rows.push(row);
+      this.offset = tail.offset;
+      this.rowCount = tail.count;
+      this.rowBytes = tail.bytes;
       this.probe = probe;
       this.fileStamp = stamp;
       this.progress = progress;
@@ -473,6 +522,9 @@ export class ClaudeTranscript {
     } catch (error) {
       if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
       this.transcriptState = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'unavailable' : 'unparsed';
+      this.readOptions.signal?.throwIfAborted();
+      if (this.hooks.unbounded && error instanceof AppError
+        && ['SHARE_HISTORY_TOO_LARGE', 'NATIVE_HISTORY_CHANGED'].includes(error.code)) throw error;
       return { ...EMPTY_PARENT };
     }
   }
@@ -494,7 +546,8 @@ export class ClaudeTranscript {
   }
 
   private async scanSubagents(file: string): Promise<void> {
-    const metas = await this.discovery.read(file);
+    const metas = await this.discovery.read(file, this.readOptions.signal, !this.hooks.unbounded);
+    this.readOptions.signal?.throwIfAborted();
     for (const [toolCallId, state] of this.subagents) {
       if (this.discovery.invalidates(state.agentId, toolCallId)) this.subagents.delete(toolCallId);
     }
@@ -529,9 +582,10 @@ export class ClaudeTranscript {
    */
   private async readSubagent(state: ClaudeSubagentState): Promise<ClaudeSubagentFrame | undefined> {
     let info;
-    try { info = await stat(state.file); } catch { return undefined; }
+    try { info = await captureTranscriptFile(state.file); } catch { return undefined; }
     state.over = this.agentsOver.has(state.agentId);
-    if (state.loaded && info.size === state.size && info.mtimeMs === state.mtimeMs) {
+    if (state.loaded && info.dev === state.dev && info.ino === state.ino && info.size === state.size
+      && info.mtimeMs === state.mtimeMs && info.ctimeMs === state.ctimeMs) {
       // Metadata or the parent's task report can end a child without changing its transcript.
       // A quiet tool call still owes its result and cannot prove an end by elapsed time alone.
       const running = subagentRunning(state);
@@ -543,16 +597,25 @@ export class ClaudeTranscript {
         reset: false, events: [], running, ...liveSubagentTurn(state, running),
       };
     }
-    if (info.size > MAX_TRANSCRIPT_BYTES) return undefined;
-    let tail: { from: number; bytes: Buffer };
-    try { tail = await readTail(state.file, state.offset, state.probe, info.size, info.ino, state.ino); } catch { return undefined; }
-    const completeBytes = tail.bytes.lastIndexOf(0x0a) + 1;
-    const rows: Array<ClaudeRow | undefined> = [];
-    for (const line of transcriptLines(tail.bytes.subarray(0, completeBytes))) {
-      try { rows.push(parseRow(line, this.hooks.unbounded)); } catch { return undefined; }
+    let tail: Awaited<ReturnType<ClaudeTranscript['readRows']>>;
+    let from: number;
+    let probe: Buffer;
+    try {
+      from = await tailOffset(state.file, state.offset, state.probe, info, state, this.readOptions.signal);
+      let retained = this.rowBytes;
+      for (const child of this.subagents.values()) if (child !== state) retained += child.bytes ?? 0;
+      const previousBytes = from === 0 ? 0 : state.bytes ?? 0;
+      tail = await this.readRows(state.file, info, from, retained + previousBytes, from === 0 ? 0 : state.progress?.lines ?? 0);
+      tail.bytes -= retained;
+      probe = await probeAt(state.file, info, tail.offset, this.readOptions.signal, !this.hooks.unbounded);
+    } catch (error) {
+      this.readOptions.signal?.throwIfAborted();
+      if (this.hooks.unbounded && error instanceof AppError
+        && ['SHARE_HISTORY_TOO_LARGE', 'NATIVE_HISTORY_CHANGED'].includes(error.code)) throw error;
+      return undefined;
     }
     // Only what was added since the last read is mapped; a child rewritten in place is mapped again whole.
-    const full = tail.from === 0;
+    const full = from === 0;
     if (!full && !state.progress) { state.ino = undefined; return undefined; }
     // A child file is entirely sidechain rows, and its tool calls are its own: the conversation
     // hooks (permissions, model, command matching) belong to the parent and are not run here.
@@ -561,9 +624,8 @@ export class ClaudeTranscript {
     const added: NativeWorkbenchEvent[] = [];
     const mapper = progress.mapper;
     try {
-      for (const value of rows) {
-        progress.lines += 1;
-        if (!value) continue;
+      for (const { index, value } of tail.rows) {
+        progress.lines = index;
         progress.owesStep = claudeRowOwesStep(value) ?? progress.owesStep;
         // A wake after the child's answer is hidden context, not a prompt row, yet the work after it is a new round.
         if (progress.settled && subagentWake(value)) {
@@ -586,9 +648,12 @@ export class ClaudeTranscript {
     }
     const mapped = full ? added : base;
     if (!full) for (const event of added) mapped.push(event);
+    progress.lines = tail.count;
+    state.dev = info.dev;
     state.ino = info.ino;
-    state.offset = tail.from + completeBytes;
-    state.probe = nextProbe(state.probe, tail.from, tail.bytes.subarray(0, completeBytes));
+    state.bytes = tail.bytes;
+    state.offset = tail.offset;
+    state.probe = probe;
     state.progress = progress;
     const owesStep = progress.owesStep;
     state.turnId = mapper.turnId;
@@ -601,6 +666,7 @@ export class ClaudeTranscript {
     const becameRunning = state.loaded && running !== state.running;
     state.size = info.size;
     state.mtimeMs = info.mtimeMs;
+    state.ctimeMs = info.ctimeMs;
     state.mapped = mapped;
     state.lastAt = lastAt;
     state.running = running;
@@ -843,158 +909,69 @@ export class ClaudeTranscript {
   userMessageIds(): Set<string> { return new Set(this.userIds); }
 }
 
-/**
- * The part of a transcript after `offset`. When the file is not the one read before (another inode,
- * shorter than the offset, or other bytes than `probe` just before the offset) the whole file is
- * returned from 0 instead.
- */
-async function readTail(file: string, offset: number, probe: Buffer, size: number, ino: number, knownIno: number | undefined): Promise<{ from: number; bytes: Buffer }> {
-  const handle = await open(file, 'r');
-  try {
-    const read = async (from: number, to: number): Promise<Buffer> => {
-      const buffer = Buffer.alloc(Math.max(0, to - from));
-      let filled = 0;
-      while (filled < buffer.length) {
-        const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, from + filled);
-        if (!bytesRead) break;
-        filled += bytesRead;
-      }
-      return buffer.subarray(0, filled);
-    };
-    if (offset > 0 && knownIno === ino && size >= offset) {
-      const chunk = await read(offset - probe.length, size);
-      if (chunk.subarray(0, probe.length).equals(probe)) return { from: offset, bytes: chunk.subarray(probe.length) };
+/** Recognize request telemetry before parsing or holding its model input in memory. */
+function claudeRequestRow(prefix: string): ClaudeRow | undefined {
+  const type = leadingRowType(prefix);
+  if (type !== 'api-request') return undefined;
+  const timestamp = /"timestamp"\s*:\s*"([^"]{1,64})"/.exec(prefix.slice(0, TRANSCRIPT_PROBE_BYTES))?.[1];
+  return { type, ...(timestamp ? { timestamp } : {}) } as ClaudeRow;
+}
+
+/** Keep the message and the process markers the reading share uses to find the final answer. */
+function trimClaudeReadingRow(row: ClaudeRow): void {
+  if (row.type !== 'assistant' && row.type !== 'user') return;
+  const message = record(row.message);
+  if (!message || !Array.isArray(message.content)) return;
+  message.content = message.content.map(value => {
+    const block = record(value);
+    if (block?.type === 'text') return { type: 'text', text: block.text };
+    if (block?.type === 'image') return { type: 'image', source: { media_type: record(block.source)?.media_type } };
+    if (block?.type === 'thinking' || block?.type === 'reasoning') {
+      const text = string(block.thinking) ?? string(block.text);
+      return { type: block.type, thinking: text !== undefined && readableThinking(text).trim() ? '…' : undefined, signature: string(block.signature)?.slice(0, 64) };
     }
-    return { from: 0, bytes: await read(0, size) };
-  } finally { await handle.close(); }
+    if (block?.type === 'tool_use') return { type: 'tool_use', id: block.id, name: block.name,
+      ...(block.name === 'SubagentHandback' ? { input: { message: record(block.input)?.message } } : {}) };
+    if (block?.type === 'tool_result') return { type: 'tool_result', tool_use_id: block.tool_use_id, is_error: block.is_error };
+    return null;
+  });
+  delete row.toolUseResult;
 }
 
-/** Search only Claude's own project transcript directory for an exact native UUID. */
-export async function findClaudeTranscript(configDir: string, nativeSessionId: string, cwd?: string): Promise<string | undefined> {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nativeSessionId)) return undefined;
-  const projectRoot = join(configDir, 'projects');
-  const fileIn = async (directory: string) => {
-    const path = join(projectRoot, directory, `${nativeSessionId}.jsonl`);
-    return stat(path).then(info => info.isFile() ? path : undefined, () => undefined);
-  };
-  // Imported conversations can live under another cwd.
-  const local = cwd && await fileIn(claudeProjectSlug(cwd));
-  if (local) return local;
-  let directories: string[];
-  try { directories = await readdir(projectRoot); } catch { return undefined; }
-  for (const directory of directories) {
-    if (directory.includes('/') || directory === '.' || directory === '..') continue;
-    const found = await fileIn(directory);
-    if (found) return found;
+/** Legacy runtime mapping displays a preview; duplicated native stdout and stderr stay on disk. */
+function trimClaudeRuntimeResult(row: ClaudeRow): void {
+  const result = record(row.toolUseResult);
+  if (result) {
+    delete result.stdout;
+    delete result.stderr;
   }
-  return undefined;
-}
-
-function claudeProjectSlug(cwd: string): string {
-  return cwd.replace(/[^A-Za-z0-9-]/g, '-');
-}
-
-/**
- * Extracts a raw Claude row UUID from Riffet's persisted event/turn identifiers:
- * - `claude:<nativeSessionId>:<uuid>[:<part>]` (from `row-mapper.ts` / `transcript-source.ts`)
- * - `claude-turn:<uuid>` (fallback turn id when a row has no `promptId`)
- */
-function normalizeClaudeRowUuid(value: string | undefined, sourceNativeSessionId: string): string | undefined {
-  if (!value) return undefined;
-  const prefix = `claude:${sourceNativeSessionId}:`;
-  if (value.startsWith(prefix)) {
-    const rest = value.slice(prefix.length);
-    return rest.split(':')[0] || undefined;
-  }
-  if (value.startsWith('claude-turn:')) return value.slice('claude-turn:'.length) || undefined;
-  return value;
-}
-
-function isClaudeHumanTurnRow(row: ClaudeRow): boolean {
-  if (row.type !== 'user' || row.isMeta === true || row.isSidechain === true || row.agentId !== undefined
-    || row.isCompactSummary === true || isTranscriptOnly(row)) return false;
-  const content = record(row.message)?.content;
-  if (Array.isArray(content) && content.some(block => record(block)?.type === 'tool_result')) return false;
-  const text = rowText(content);
-  if (text.startsWith(INTERRUPTED_MARKER)) return false;
-  return true;
-}
-
-/**
- * Clones a Claude Code JSONL transcript into a new UUID session under `configDir/projects/...`,
- * optionally truncated through the turn matching `upToNativeTurnId` (`promptId` or `claude-turn:<uuid>`)
- * or `upToNativeMessageId` (`uuid` or `claude:<sid>:<uuid>:<part>`). Rewrites `sessionId` and `cwd`
- * on each copied row so Claude CLI resumes it cleanly as an independent conversation.
- */
-export async function forkClaudeTranscript(
-  configDir: string,
-  sourceNativeSessionId: string,
-  sourceCwd: string,
-  targetCwd: string,
-  options: { upToNativeTurnId?: string; upToNativeMessageId?: string } = {},
-): Promise<{ nativeSessionId: string; path: string } | undefined> {
-  const sourcePath = await findClaudeTranscript(configDir, sourceNativeSessionId);
-  if (!sourcePath) return undefined;
-  const info = await stat(sourcePath).catch(() => undefined);
-  if (!info?.isFile() || info.size === 0 || info.size > SERVER_BUDGET.forkTranscriptBytes) return undefined;
-  const raw = await readFile(sourcePath, 'utf8');
-  const lines = raw.split('\n');
-  if (!raw.endsWith('\n')) lines.pop();
-  const parsed: Array<{ row: ClaudeRow; raw: string }> = [];
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    try {
-      const value = JSON.parse(line) as unknown;
-      const obj = record(value);
-      if (obj) parsed.push({ row: obj as ClaudeRow, raw: line });
-    } catch { /* ignore truncated trailing line */ }
-  }
-  if (!parsed.length) return undefined;
-
-  let selected = parsed;
-  const turnTarget = options.upToNativeTurnId;
-  const turnUuid = normalizeClaudeRowUuid(turnTarget, sourceNativeSessionId);
-  const messageUuid = normalizeClaudeRowUuid(options.upToNativeMessageId, sourceNativeSessionId);
-  if (turnTarget || messageUuid) {
-    const startIndex = parsed.findIndex(({ row }) =>
-      (turnTarget !== undefined && (promptIdOf(row) === turnTarget || (turnUuid !== undefined && row.uuid === turnUuid)))
-      || (messageUuid !== undefined && row.uuid === messageUuid));
-    if (startIndex < 0) return undefined;
-    const matchedPromptId = promptIdOf(parsed[startIndex]!.row) ?? (turnTarget && !turnTarget.startsWith('claude-turn:') ? turnTarget : undefined);
-    let endIndex = parsed.length;
-    for (let index = startIndex + 1; index < parsed.length; index += 1) {
-      const row = parsed[index]!.row;
-      if (!isClaudeHumanTurnRow(row)) continue;
-      const pid = promptIdOf(row);
-      if (matchedPromptId && pid === matchedPromptId) continue;
-      endIndex = index;
-      break;
+  const content = row.message?.content;
+  if (!Array.isArray(content)) return;
+  for (const item of content) {
+    const block = record(item);
+    if (block?.type !== 'tool_result') continue;
+    if (typeof block.content === 'string' && block.content.length > EDIT_LIMIT) {
+      const half = EDIT_LIMIT / 2;
+      // The first part feeds the preview. Launch reports may put the saved-output path at the end.
+      block.content = `${block.content.slice(0, half)}\n…\n${block.content.slice(-half)}`;
     }
-    selected = parsed.slice(0, endIndex);
   }
+}
 
-  const canonicalSource = await realpath(sourceCwd).catch(() => resolve(sourceCwd));
-  const canonicalTarget = await realpath(targetCwd).catch(() => resolve(targetCwd));
-  const sameDirectory = canonicalSource === canonicalTarget;
-  const targetDir = sameDirectory ? dirname(sourcePath) : join(configDir, 'projects', claudeProjectSlug(canonicalTarget));
-  await mkdir(targetDir, { recursive: true, mode: 0o700 });
+async function tailOffset(
+  path: string, offset: number, probe: Buffer, stamp: TranscriptFileStamp,
+  known?: { dev?: number; ino?: number; size: number; mtimeMs: number; ctimeMs?: number }, signal?: AbortSignal,
+): Promise<number> {
+  if (!offset || known?.dev !== stamp.dev || known?.ino !== stamp.ino || stamp.size < known.size
+    || (stamp.size === known.size && (stamp.mtimeMs !== known.mtimeMs || stamp.ctimeMs !== known.ctimeMs))) return 0;
+  const before = await probeAt(path, stamp, offset, signal, true);
+  return before.equals(probe) ? offset : 0;
+}
 
-  const newSessionId = randomUUID();
-  const destPath = join(targetDir, `${newSessionId}.jsonl`);
-  const tempPath = `${destPath}.${randomUUID()}.tmp`;
-  const rewritten = selected.map(({ row }) => {
-    const copy: Record<string, unknown> = { ...row };
-    if (typeof copy.sessionId === 'string') copy.sessionId = newSessionId;
-    if (typeof copy.cwd === 'string') copy.cwd = canonicalTarget;
-    return JSON.stringify(copy);
-  }).join('\n') + '\n';
-
-  try {
-    await writeFile(tempPath, rewritten, { mode: 0o600, flag: 'wx' });
-    await rename(tempPath, destPath);
-  } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => undefined);
-    throw error;
+/** Read just the preceding bytes; the next poll uses them to detect in-place rewrites. */
+async function probeAt(path: string, stamp: TranscriptFileStamp, end: number, signal: AbortSignal | undefined, allowAppend: boolean): Promise<Buffer> {
+  for await (const chunk of transcriptChunks(path, { stamp, start: Math.max(0, end - TRANSCRIPT_PROBE_BYTES), end, signal, allowAppend })) {
+    return chunk;
   }
-  return { nativeSessionId: newSessionId, path: destPath };
+  return Buffer.alloc(0);
 }

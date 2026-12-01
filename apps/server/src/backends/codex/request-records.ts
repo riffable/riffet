@@ -1,7 +1,9 @@
+import { TRACE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
-import type { TracePromptBlock, TraceRequests, TraceToolDefinition } from '../../../../../packages/contracts/src/trace.js';
+import type { TracePromptBlock, TraceRequest, TraceRequests, TraceToolDefinition } from '../../../../../packages/contracts/src/trace.js';
 import type { Session } from '../../../../../packages/contracts/src/index.js';
 import { isRecord, noRequests, readRecordLines, stringOf, TraceRequestsBuilder } from '../shared/trace-requests.js';
+import { codexContextProjection } from './context-transcript.js';
 import { findCodexRollout } from './rollout-usage.js';
 
 /*
@@ -44,6 +46,7 @@ export class CodexRequestRecords {
   private promptId?: string;
   /** Context and conversation written since the last turn began, for the next turn to carry. */
   private pending: Array<string | null> = [];
+  private current?: TraceRequest;
   private turns = 0;
 
   constructor(lane: SyncLane, backendId = 'codex') { this.builder = new TraceRequestsBuilder(lane, backendId, 'turn'); }
@@ -64,14 +67,15 @@ export class CodexRequestRecords {
       this.promptId ??= this.system.length || this.tools.length ? this.builder.prompt(at, this.system, this.tools) : undefined;
       const model = stringOf(payload.model);
       this.turns += 1;
-      this.builder.request({
+      if (this.current) this.builder.request(this.current);
+      this.current = {
         id: turnId ?? `turn-${this.turns}`, at,
         ...(turnId ? { turnId } : {}),
         ...(this.promptId ? { prompt: this.promptId } : {}),
         params: this.builder.paramSet(params),
         ...(model ? { model } : {}),
         added: this.pending,
-      });
+      };
       this.pending = [];
       return;
     }
@@ -84,19 +88,23 @@ export class CodexRequestRecords {
     if (payload.type !== 'message') return;
     const role = stringOf(payload.role);
     if (role !== 'developer' && role !== 'user') return;
-    const added: Array<string | null> = [];
+    // Written after its turn began: that turn carries it. Before any turn: the first turn does.
+    const added = this.current?.added ?? this.pending;
     for (const text of partsOf(payload.content)) {
       // The base instructions are also sent as the first developer message; they are the prompt's, not context.
       if (role === 'developer' && this.system.some((block) => block.text === text)) continue;
+      if (added.length >= TRACE_BUDGET.requestRecords) { this.builder.truncated = true; break; }
       added.push(role === 'developer' || injected(text) ? this.builder.contextMessage(role, text) : null);
     }
-    if (!added.length) return;
-    // Written after its turn began: that turn carries it. Before any turn: the first turn does.
-    const last = this.builder.last;
-    if (last?.added) last.added.push(...added); else this.pending.push(...added);
   }
 
-  result(): TraceRequests { return this.builder.build(); }
+  result(): TraceRequests {
+    if (this.current) {
+      this.builder.request(this.current);
+      this.current = undefined;
+    }
+    return this.builder.build();
+  }
 }
 
 /** The lane's rollout: the thread's own for the main lane, the child thread's (its `agentId`) for a subagent lane. */
@@ -104,10 +112,18 @@ export async function readCodexRequests(backendId: string, session: Session, cod
   const threadIds = lane === 'main'
     ? [...(session.previousNativeSessionIds ?? []), ...(session.nativeSessionId ? [session.nativeSessionId] : [])]
     : agentId ? [agentId] : [];
-  const files = (await Promise.all(threadIds.map((id) => findCodexRollout(codexHome, id)))).filter((file): file is string => Boolean(file));
+  const files = (await Promise.all(threadIds.map((id) => findCodexRollout(codexHome, id, signal)))).filter((file): file is string => Boolean(file));
   if (!files.length) return noRequests(lane, 'missing', backendId);
   const records = new CodexRequestRecords(lane, backendId);
-  const read = await readRecordLines(files, NEEDLES, (record) => records.line(record), signal);
-  if (read !== 'read') return noRequests(lane, read, backendId);
-  return records.result();
+  const read = await readRecordLines(files, NEEDLES, record => records.line(record), signal, {
+    schema: codexContextProjection,
+    accept: row => row.type === 'response_item' && isRecord(row.payload) && row.payload.type === 'message'
+      && (row.payload.role === 'user' || row.payload.role === 'developer'),
+    ignore: row => row.type === 'event_msg' || row.type === 'compacted'
+      || (row.type === 'response_item' && isRecord(row.payload) && typeof row.payload.type === 'string'
+        && (row.payload.type !== 'message' ? row.payload.type !== 'additional_tools' : row.payload.role === 'assistant')),
+  });
+  if (read === 'missing' || read === 'tooLarge') return noRequests(lane, read, backendId);
+  const result = records.result();
+  return read === 'partial' ? { ...result, truncated: true } : result;
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { activityOfEvent } from '../../journal/activity.js';
 import { JournalLaneWriter, pullLane } from '../../journal/ingest.js';
 import { checkSession, runIngestContract, visibleLanes, type IngestContractFixture } from '../../journal/ingest-contract.js';
@@ -138,6 +139,21 @@ function historyIds(path: string, id: string, main: boolean): string[] {
 }
 
 describe('Droid transcript source', () => {
+  it('commits the tool outcome and subsequent answer when one result exceeds the row decode limit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-droid-transcript-'));
+    dirs.push(dir);
+    const file = new SessionFile(join(dir, 's1.jsonl'), 's1')
+      .turn('u1', lane => lane.tool('read1', 'Read', { file_path: '/repo/a.ts' }, 'x'.repeat(SERVER_BUDGET.transcriptLineBytes)));
+    const source = new DroidTranscriptSource({ sessionId: 'wb', nativeSessionId: () => 's1', locate: async () => file.path });
+    const db = new DatabaseSync(':memory:');
+    try {
+      const journal = new Journal(db);
+      await source.drain(JournalLaneWriter.open(journal, 'wb'));
+      expect(journal.locate('wb', 'tool:read1:result')?.kind).toBe('tool_call_update');
+      expect(journal.locate('wb', 'msg:u1-answer:1')?.kind).toBe('agent_message_chunk');
+    } finally { db.close(); }
+  });
+
   it('holds the journal write contract', async () => {
     const report = await runIngestContract(scenario().fixture, { sessionId: 'wb' });
     expect(report.served.map(item => item.scratch)).toEqual([true, false]);

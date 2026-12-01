@@ -1,8 +1,10 @@
-import { stat } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import type { NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
 import { ClaudeActivities } from './activity.js';
-import { MAX_TRANSCRIPT_BYTES, record, string, readableThinking, isClaudeSyntheticPlaceholder, type ClaudeRow, isTranscriptOnly, hiddenTurnPrompt, parseRow } from './rows.js';
+import { projectOversizedClaudeRow } from './context-transcript.js';
+import { OpenCalls, RETAIN_ENDED } from './lane-read.js';
+import { record, string, readableThinking, isClaudeSyntheticPlaceholder, type ClaudeRow, isTranscriptOnly, hiddenTurnPrompt, leadingRowType, parseRow, MAPPED_TYPES } from './rows.js';
 import { type MapperState, type ClaudeTranscriptHooks, mapRow } from './row-mapper.js';
 
 /** One assistant response of a Claude turn, measured from the transcript's own records. */
@@ -233,6 +235,8 @@ export class ClaudeStepMeter {
     }
   }
 
+  get retainedEntries(): number { return this.open.size + this.toolParents.size + this.subagents.length; }
+
   /** The same array until a row changes a measurement, so a caller can tell nothing moved. */
   steps(): ClaudeStepMeasurement[] {
     if (this.cache) return this.cache;
@@ -261,35 +265,38 @@ export class ClaudeStepMeter {
  * for a later read, as in `ClaudeTranscript`. Throws `Claude transcript is unparsed` where a full read
  * would leave the transcript unparsed, and `… is unavailable` when the file is gone.
  */
-export async function readClaudeMeasurements(file: string, session: Session, hooks: ClaudeTranscriptHooks = {}): Promise<ClaudeStepMeasurement[]> {
+export async function readClaudeMeasurements(file: string, session: Session, hooks: ClaudeTranscriptHooks = {}, observed?: TranscriptFileStamp, abort?: AbortSignal): Promise<ClaudeStepMeasurement[]> {
   const meter = new ClaudeStepMeter(false);
-  const state: MapperState = { turnAt: '', calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(session.id, { putBlob: () => undefined }) };
+  const state: MapperState = {
+    turnAt: '', calls: new OpenCalls(), tasks: new Map(),
+    activities: new ClaudeActivities(session.id, { putBlob: () => undefined }, { retainEnded: RETAIN_ENDED }),
+  };
   let index = 0;
-  const take = (bytes: Buffer, start: number, end: number) => {
-    if (end <= start) return;
-    index += 1;
-    const row = parseRow(bytes.toString('utf8', start, end), hooks.unbounded);
-    if (row) meter.add(row, mapRow(row, index, session, state, hooks));
+  const take = (row: ClaudeRow | undefined) => {
+    if (!row) return;
+    meter.add(row, mapRow(row, index, session, state, hooks));
+    if (meter.retainedEntries + state.calls.size + state.tasks.size > SERVER_BUDGET.transcriptIndexEntries) {
+      throw new Error('Claude usage has too many entries to backfill');
+    }
   };
   try {
-    const info = await stat(file);
-    if (info.size > MAX_TRANSCRIPT_BYTES) throw new Error('transcript exceeds read limit');
-    if (info.size === 0) return [];
-    // A line longer than a chunk waits as a list and is joined once its newline arrives, not re-copied per chunk.
-    let pending: Buffer[] = [];
-    for await (const read of createReadStream(file, { start: 0, end: info.size - 1 })) {
-      const chunk = read as Buffer;
-      if (chunk.indexOf(0x0a) < 0) { pending.push(chunk); continue; }
-      const bytes = pending.length ? Buffer.concat([...pending, chunk]) : chunk;
-      let start = 0;
-      for (let end = bytes.indexOf(0x0a); end >= 0; end = bytes.indexOf(0x0a, start)) {
-        take(bytes, start, end);
-        start = end + 1;
-      }
-      pending = start < bytes.length ? [bytes.subarray(start)] : [];
+    const timeout = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+    const signal = abort ? AbortSignal.any([abort, timeout]) : timeout;
+    signal.throwIfAborted();
+    const stamp = observed ?? await captureTranscriptFile(file);
+    for await (const line of transcriptLines(file, { stamp, signal, allowAppend: true })) {
+      if (line.text === '') continue;
+      index += 1;
+      const type = leadingRowType(line.prefix ?? line.text?.slice(0, SERVER_BUDGET.transcriptIdChars) ?? '');
+      if (type && type !== 'api-request' && !MAPPED_TYPES.has(type)) continue;
+      if (line.text !== undefined) { take(parseRow(line.text, hooks.unbounded)); continue; }
+      // Oversized media and tool envelopes can share a row with usage or a prompt. Read the
+      // same pinned byte range again with just the fields the meter and turn mapper need.
+      take(await projectOversizedClaudeRow(file, stamp, line, signal));
     }
   } catch (error) {
-    throw new Error(`Claude transcript is ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'unavailable' : 'unparsed'}`);
+    abort?.throwIfAborted();
+    throw new Error(`Claude transcript is ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'unavailable' : 'unparsed'}`, { cause: error });
   }
   return meter.steps();
 }

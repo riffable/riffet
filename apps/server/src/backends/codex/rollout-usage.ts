@@ -1,7 +1,12 @@
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { NativeContext } from '../../../../../packages/contracts/src/index.js';
 import type { UsageRecord } from '../../stats/types.js';
+import { AppError } from '../../errors.js';
+import { projectTranscript } from '../shared/context-transcript.js';
+import { transcriptChunks, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { rolloutRows, type RolloutRows } from './rollout-records.js';
 import { codexTokenBreakdown } from './transcript.js';
 
 const USAGE_FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens'] as const;
@@ -21,6 +26,10 @@ interface RolloutTurn {
 
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined;
+const short = (value: unknown): string | undefined => {
+  const str = text(value);
+  return str && str.length <= SERVER_BUDGET.transcriptIdChars ? str : undefined;
+};
 const count = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
 function usageOf(value: unknown): Usage | undefined {
@@ -46,11 +55,31 @@ function minus(total: Usage, baseline: Usage | undefined): Usage {
 /** Only these rows carry usage; any other line is passed over without being parsed. */
 const USAGE_MARKERS = ['"turn_context"', '"token_usage_record"', '"task_started"', '"token_count"', '"task_complete"', '"turn_aborted"'];
 
+const usageFields = Object.fromEntries(USAGE_FIELDS.map(field => [field, true as const]));
+const USAGE_PROJECTION = {
+  type: true, timestamp: true,
+  payload: {
+    type: true, thread_id: true, turn_id: true, model: true, started_at: true,
+    turn_token_usage: usageFields, info: { total_token_usage: usageFields },
+  },
+} as const;
+
+/** A turn's final event can carry the full response beside its turn ID. Keep just usage metadata. */
+export async function readRolloutUsage(path: string, threadId: string, stamp: TranscriptFileStamp, quiet: boolean, signal?: AbortSignal): Promise<UsageRecord[]> {
+  const reader = new RolloutUsageReader(threadId);
+  const chunks = transcriptChunks(path, { stamp, signal, allowAppend: true });
+  for await (const result of projectTranscript(chunks, USAGE_PROJECTION, { includeUnterminated: true })) {
+    if (result.overflow) throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The Codex usage record exceeds its budget', 413);
+    reader.row(result.row);
+  }
+  return reader.records(quiet);
+}
+
 /**
  * [parseRolloutUsage] one line at a time, so a long rollout can be read as a stream: the reader
  * holds the per-turn totals, never the file (docs/guide/performance.md §3.8).
  */
-export class RolloutUsageReader {
+class RolloutUsageReader {
   private readonly turns = new Map<string, RolloutTurn>();
   private current: string | undefined;
   private threadTotal: Usage | undefined;
@@ -59,7 +88,11 @@ export class RolloutUsageReader {
 
   private turnFor(id: string): RolloutTurn {
     let turn = this.turns.get(id);
-    if (!turn) { turn = { settled: false }; this.turns.set(id, turn); }
+    if (!turn) {
+      if (this.turns.size >= SERVER_BUDGET.transcriptIndexEntries) throw new Error('Codex usage has too many turns to backfill');
+      turn = { settled: false };
+      this.turns.set(id, turn);
+    }
     return turn;
   }
 
@@ -67,17 +100,21 @@ export class RolloutUsageReader {
     if (!line.trim() || !USAGE_MARKERS.some((marker) => line.includes(marker))) return;
     let row: Record<string, unknown> | undefined;
     try { row = record(JSON.parse(line)); } catch { return; }
-    const payload = record(row?.payload);
-    if (!row || !payload) return;
+    if (row) this.row(row);
+  }
+
+  row(row: Record<string, unknown>): void {
+    const payload = record(row.payload);
+    if (!payload) return;
     const at = Date.parse(String(row.timestamp ?? ''));
     if (row.type === 'turn_context') {
-      const id = text(payload.turn_id);
-      const model = text(payload.model);
+      const id = short(payload.turn_id);
+      const model = short(payload.model);
       if (id && model) this.turnFor(id).model = model;
       return;
     }
     if (row.type === 'token_usage_record') {
-      const id = text(payload.turn_id);
+      const id = short(payload.turn_id);
       const thread = text(payload.thread_id);
       const usage = usageOf(payload.turn_token_usage);
       if (id && usage && (!thread || thread === this.threadId)) this.turnFor(id).recorded = usage;
@@ -86,7 +123,7 @@ export class RolloutUsageReader {
     if (row.type !== 'event_msg') return;
     const kind = payload.type;
     if (kind === 'task_started') {
-      const id = text(payload.turn_id);
+      const id = short(payload.turn_id);
       if (!id) return;
       this.current = id;
       const turn = this.turnFor(id);
@@ -100,7 +137,7 @@ export class RolloutUsageReader {
       this.threadTotal = total;
       if (this.current) this.turnFor(this.current).latest = total;
     } else if (kind === 'task_complete' || kind === 'turn_aborted') {
-      const id = text(payload.turn_id) ?? this.current;
+      const id = short(payload.turn_id) ?? this.current;
       if (id) this.turnFor(id).settled = true;
       if (id === this.current) this.current = undefined;
     }
@@ -160,15 +197,21 @@ export function parseRolloutUsage(content: string, threadId: string, quiet: bool
  */
 export interface RolloutContext { used: number; size: number; breakdown?: NativeContext['breakdown'] }
 
-export function parseRolloutContext(content: string): RolloutContext | undefined {
+export const occupancyProjection = {
+  type: true,
+  payload: {
+    type: true,
+    info: {
+      last_token_usage: { ...usageFields, total_tokens: true },
+      model_context_window: true,
+    },
+  },
+} as const;
+
+export function parseRolloutContext(content: RolloutRows): RolloutContext | undefined {
   let found: RolloutContext | undefined;
-  for (const line of content.split('\n')) {
-    // A cheap pre-filter: a rollout is mostly message text, and parsing every line would cost more
-    // than the tail read that produced this string.
-    if (!line.includes('token_count')) continue;
-    let row: Record<string, unknown> | undefined;
-    try { row = record(JSON.parse(line)); } catch { continue; }
-    const payload = record(row?.payload);
+  for (const row of rolloutRows(content)) {
+    const payload = record(row.payload);
     if (!payload || payload.type !== 'token_count') continue;
     const info = record(payload.info);
     const last = record(info?.last_token_usage);
@@ -181,18 +224,23 @@ export function parseRolloutContext(content: string): RolloutContext | undefined
   return found;
 }
 
-const rolloutPaths = new Map<string, string>();/**
+const rolloutPaths = new Map<string, string>();
+
+/**
  * The rollout file of one thread under `<codex home>/sessions/YYYY/MM/DD/`, newest day first.
  * Found paths are remembered: a rollout never moves while its thread is in use.
  */
-export async function findCodexRollout(codexHome: string, threadId: string): Promise<string | undefined> {
+export async function findCodexRollout(codexHome: string, threadId: string, signal?: AbortSignal): Promise<string | undefined> {
+  signal?.throwIfAborted();
   if (!/^[0-9a-f-]{16,64}$/i.test(threadId)) return undefined;
   const cacheKey = `${codexHome}\u0000${threadId}`;
   const cached = rolloutPaths.get(cacheKey);
   if (cached) return cached;
   const suffix = `-${threadId}.jsonl`;
   const list = async (path: string) => {
-    try { return (await readdir(path)).filter(name => !name.startsWith('.')).sort().reverse(); } catch { return []; }
+    const names = await readdir(path).catch(() => []);
+    signal?.throwIfAborted();
+    return names.filter(name => !name.startsWith('.')).sort().reverse();
   };
   const root = join(codexHome, 'sessions');
   for (const year of await list(root)) {

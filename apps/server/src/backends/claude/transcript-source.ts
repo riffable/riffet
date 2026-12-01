@@ -1,16 +1,20 @@
 import { stat } from 'node:fs/promises';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { transcriptBatch } from '../shared/transcript-batch.js';
+import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
 import type { NativeActivity, NativeWorkbenchEvent, Run, Session } from '../../../../../packages/contracts/src/index.js';
 import { SYNC_BUDGET } from '../../../../../packages/contracts/src/sync.js';
 import { activityId, activityOfEvent } from '../../journal/activity.js';
 import { subagentMetaId, turnMetaId, type LaneWriter, type TranscriptSource, type TurnEndStatus } from '../../journal/ingest.js';
 import { ClaudeActivities, type ClaudeActivitiesState } from './activity.js';
+import { projectOversizedClaudeRow } from './context-transcript.js';
 import { activeTurnOf, initialState, isNotificationText, reduce } from './session-state.js';
 import { ClaudeSubagentDiscovery, type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, readImageSnapshot, type ClaudeTranscriptHooks, type MapperState } from './row-mapper.js';
-import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, leadingRowType, MAPPED_TYPES, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
 import { ClaudeLiveDrafts, type LiveDrift } from './live/drafts.js';
 import type { ClaudeScreenFeed } from './live/feed.js';
-import { EMPTY, LaneRead, NO_TIME, OpenCalls, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLine, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
+import { LaneRead, NO_TIME, OpenCalls, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLine, parseLineText, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
 
 /*
  * Claude Code's transcript as the session journal reads it (docs/SYNC-V3.md, 写入契约). The CLI only
@@ -62,17 +66,15 @@ export interface ClaudeTranscriptSourceOptions {
   };
 }
 
-/** The complete lines of `bytes`, which start at file offset `from`; a fragment before the first newline is dropped when `partial`. */
-function linesOf(bytes: Buffer, from: number, partial: boolean): Array<{ start: number; bytes: Buffer }> {
-  const lines: Array<{ start: number; bytes: Buffer }> = [];
-  let at = partial ? bytes.indexOf(0x0a) + 1 : 0;
-  if (partial && at === 0) return lines;
-  for (let newline = bytes.indexOf(0x0a, at); newline >= 0; newline = bytes.indexOf(0x0a, at)) {
-    lines.push({ start: from + at, bytes: bytes.subarray(at, newline + 1) });
-    at = newline + 1;
-  }
-  return lines;
+/** Receipt and repair scans use the same bounded projection as normal journal reads. */
+function parseScannedRow(file: string, stamp: TranscriptFileStamp, line: TranscriptLine, signal?: AbortSignal, types = MAPPED_TYPES): ClaudeRow | undefined | Promise<ClaudeRow> {
+  if (line.text !== undefined) return parseLineText(line.text);
+  const type = leadingRowType(line.prefix ?? '');
+  return type && !types.has(type) ? undefined : projectOversizedClaudeRow(file, stamp, line, signal);
 }
+
+const INPUT_ROWS = new Set(['user', 'queue-operation']);
+const LATER_TURN_ROWS = new Set(['user', 'queue-operation', 'system']);
 
 /** What a receipt scan keeps of a transcript suffix, in file order: the CLI's queue moves and its prompt rows. */
 type SuffixStep =
@@ -137,24 +139,30 @@ function suffixPrompts(steps: readonly SuffixStep[]): SuffixPrompt[] {
  * Where a first import's tail window starts (G4): at a prompt, so every turn in it is whole, holding at
  * least the rows or bytes of the largest snapshot; 0 when the whole file is that small.
  */
-async function tailStart(path: string): Promise<number> {
+async function tailStart(path: string, signal?: AbortSignal): Promise<number> {
+  if (signal?.aborted) return 0;
   const handle = await openFile(path);
   if (!handle) return 0;
   try {
     const { size } = await handle.stat();
     for (let span = PULL_BYTES; ; span *= 2) {
+      if (signal?.aborted) return 0;
       const from = Math.max(0, size - span);
-      const lines = linesOf(await readRange(handle, from, size), from, from > 0);
+      const window = await readRange(handle, from, size);
       let rows = 0, bytes = 0, earliest = 0, since = performance.now();
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
+      for (let end = window.lastIndexOf(0x0a); end > 0;) {
         if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); }
-        const line = lines[index]!;
-        const row = parseLine(line.bytes);
+        if (signal?.aborted) return 0;
+        const begin = window.lastIndexOf(0x0a, end - 1) + 1;
+        if (begin === 0 && from > 0) break;
+        const line = window.subarray(begin, end + 1);
+        end = begin - 1;
+        const row = parseLine(line);
         if (!row || row.isSidechain === true) continue;
-        if (row.type === 'user' || row.type === 'assistant') { rows += 1; bytes += line.bytes.length; }
+        if (row.type === 'user' || row.type === 'assistant') { rows += 1; bytes += line.length; }
         if (!claudeRowSignals(row).some(signal => signal.type === 'prompt')) continue;
-        earliest = line.start;
-        if (rows >= TAIL_ROWS || bytes >= TAIL_BYTES) return line.start;
+        earliest = from + begin;
+        if (rows >= TAIL_ROWS || bytes >= TAIL_BYTES) return earliest;
       }
       if (from === 0) return 0;
       if (span >= TAIL_SCAN_BYTES) return earliest;
@@ -342,7 +350,8 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     const handle = await openFile(path);
     if (!handle) return false;
     try {
-      const { ino, size } = await handle.stat();
+      const stamp = await handle.stat();
+      const { ino, size } = stamp;
       const from = fence.offset as number;
       if ((fence.inode !== undefined && fence.inode !== ino) || from > size) return false;
       // Match `recoverInputs`: any compatible fence on this inode beyond EOF means the file was truncated.
@@ -361,56 +370,51 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       const explicitlyEnded = new Set<string>();
       const promptIdsByNativeId = new Map<string, string>();
       let currentPromptNativeId: string | undefined;
-      let at = from, buffer = EMPTY, skipPartial = partial;
-      while (at < size) {
-        const chunk = await readRange(handle, at, Math.min(size, at + Math.max(READ_CHUNK, buffer.length)));
-        if (!chunk.length) break;
-        const joined = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
-        const start = at - buffer.length;
-        for (const line of linesOf(joined, start, skipPartial)) {
-          const row = parseLine(line.bytes);
-          if (!row || row.isSidechain === true || row.agentId !== undefined
-            || (row.sessionId !== undefined && row.sessionId !== nativeSessionId)) continue;
-          if (row.type === 'queue-operation') {
-            const text = typeof row.content === 'string' ? row.content : undefined;
-            if (row.operation === 'enqueue') steps.push({ op: 'enqueue', offset: line.start, at: Date.parse(String(row.timestamp)), ...(text !== undefined ? { text } : {}) });
-            else if (row.operation === 'dequeue') steps.push({ op: 'dequeue' });
-            else if (row.operation === 'popAll') steps.push({ op: 'popAll' });
-            else if (row.operation === 'remove') steps.push({ op: 'remove', ...(text !== undefined ? { text } : {}) });
-            continue;
-          }
-          const signals = claudeRowSignals(row);
-          if (row.type === 'system') {
-            if (currentPromptNativeId && signals.some(signal => signal.type === 'turn_end' && (signal.reason === 'duration' || signal.reason === 'stop'))) {
-              explicitlyEnded.add(currentPromptNativeId);
-              currentPromptNativeId = undefined;
-            }
-            continue;
-          }
-          if (row.type !== 'user') continue;
-          const prompt = signals.some(signal => signal.type === 'prompt');
-          const human = typeof row.uuid === 'string' && row.isMeta !== true && row.isCompactSummary !== true && row.isVisibleInTranscriptOnly !== true
-            && (record(row.origin)?.kind === undefined || record(row.origin)?.kind === 'human');
-          const mapper: MapperState = { turnAt: '', calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(this.sessionId) };
-          const event = human ? mapRow(row, line.start, { ...this.session(), nativeSessionId }, mapper, { unbounded: true }, false).find(item => item.type === 'user_message_chunk') : undefined;
-          const content = record(row.message)?.content;
-          const notification = record(row.origin)?.kind === 'task-notification' || (typeof content === 'string' && isNotificationText(content));
-          if (event) {
-            currentPromptNativeId = event.nativeId;
-            const pid = promptIdOf(row);
-            if (pid) promptIdsByNativeId.set(event.nativeId, pid);
-          } else if (prompt) {
+      let held = 0;
+      for await (const line of transcriptLines(path, { stamp, start: from, allowAppend: true })) {
+        if (partial && line.start === from) continue;
+        const row = await parseScannedRow(path, stamp, line, undefined, LATER_TURN_ROWS);
+        if (steps.length >= SERVER_BUDGET.transcriptIndexEntries) return false;
+        if (!row || row.isSidechain === true || row.agentId !== undefined
+          || (row.sessionId !== undefined && row.sessionId !== nativeSessionId)) continue;
+        if (row.type === 'queue-operation') {
+          const text = typeof row.content === 'string' ? row.content : undefined;
+          if (text) held += Buffer.byteLength(text);
+          if (held > SERVER_BUDGET.parsedTranscriptBytes) return false;
+          if (row.operation === 'enqueue') steps.push({ op: 'enqueue', offset: line.start, at: Date.parse(String(row.timestamp)), ...(text !== undefined ? { text } : {}) });
+          else if (row.operation === 'dequeue') steps.push({ op: 'dequeue' });
+          else if (row.operation === 'popAll') steps.push({ op: 'popAll' });
+          else if (row.operation === 'remove') steps.push({ op: 'remove', ...(text !== undefined ? { text } : {}) });
+          continue;
+        }
+        const signals = claudeRowSignals(row);
+        if (row.type === 'system') {
+          if (currentPromptNativeId && signals.some(signal => signal.type === 'turn_end' && (signal.reason === 'duration' || signal.reason === 'stop'))) {
+            explicitlyEnded.add(currentPromptNativeId);
             currentPromptNativeId = undefined;
           }
-          if (prompt || event || notification) {
-            steps.push({ op: 'prompt', offset: line.start, ...(event ? { event: { ...event, sequence: 0 } } : {}), ...(notification ? { notification: true as const } : {}) });
-          }
+          continue;
         }
-        const last = joined.lastIndexOf(0x0a);
-        if (last >= 0) { buffer = joined.subarray(last + 1); skipPartial = false; }
-        else buffer = joined;
-        at += chunk.length;
-        await giveWay();
+        if (row.type !== 'user') continue;
+        const prompt = signals.some(signal => signal.type === 'prompt');
+        const human = typeof row.uuid === 'string' && row.isMeta !== true && row.isCompactSummary !== true && row.isVisibleInTranscriptOnly !== true
+          && (record(row.origin)?.kind === undefined || record(row.origin)?.kind === 'human');
+        const mapper: MapperState = { turnAt: '', calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(this.sessionId) };
+        const event = human ? mapRow(row, line.start, { ...this.session(), nativeSessionId }, mapper, { unbounded: true }, false).find(item => item.type === 'user_message_chunk') : undefined;
+        const content = record(row.message)?.content;
+        const notification = record(row.origin)?.kind === 'task-notification' || (typeof content === 'string' && isNotificationText(content));
+        if (event) {
+          currentPromptNativeId = event.nativeId;
+          const pid = promptIdOf(row);
+          if (pid) promptIdsByNativeId.set(event.nativeId, pid);
+        } else if (prompt) {
+          currentPromptNativeId = undefined;
+        }
+        if (prompt || event || notification) {
+          if (event) held += Buffer.byteLength(JSON.stringify(event));
+          if (held > SERVER_BUDGET.parsedTranscriptBytes) return false;
+          steps.push({ op: 'prompt', offset: line.start, ...(event ? { event: { ...event, sequence: 0 } } : {}), ...(notification ? { notification: true as const } : {}) });
+        }
       }
       const rendered = native.renderedText ?? native.input.text;
       // Replay queue operations so inputs queued before the fence cannot count as later turns.
@@ -463,7 +467,8 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     const handle = await openFile(path);
     if (!handle) return [];
     try {
-      const { ino, size, mtimeMs } = await handle.stat();
+      const stamp = await handle.stat();
+      const { ino, size, mtimeMs } = stamp;
       const compatible = fences.filter(fence => fence.inode === undefined || fence.inode === ino);
       // A later fence beyond EOF means this inode was truncated; no earlier fence remains proof.
       if (compatible.some(fence => fence.offset > size)) { this.inputCommands.clear(); this.inputScan = undefined; return []; }
@@ -494,44 +499,37 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       // A fence captured in the middle of an unfinished JSONL row must not make that row claimable.
       const partial = from > 0 && (await readRange(handle, from - 1, from))[0] !== 0x0a;
       const steps: SuffixStep[] = [];
-      let at = from, buffer = EMPTY, skipPartial = partial;
-      while (at < size) {
-        if (signal?.aborted) return [];
-        const chunk = await readRange(handle, at, Math.min(size, at + Math.max(READ_CHUNK, buffer.length)));
-        if (!chunk.length) break;
-        const joined = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
-        const start = at - buffer.length;
-        const lines = linesOf(joined, start, skipPartial);
-        for (const line of lines) {
-          const row = parseLine(line.bytes);
-          if (!row || row.isSidechain === true || row.agentId !== undefined
-            || (row.sessionId !== undefined && row.sessionId !== nativeSessionId)) continue;
-          if (row.type === 'queue-operation') {
-            const text = typeof row.content === 'string' ? row.content : undefined;
-            if (row.operation === 'enqueue') steps.push({ op: 'enqueue', offset: line.start, at: Date.parse(String(row.timestamp)), ...(text !== undefined ? { text } : {}) });
-            else if (row.operation === 'dequeue') steps.push({ op: 'dequeue' });
-            else if (row.operation === 'popAll') steps.push({ op: 'popAll' });
-            else if (row.operation === 'remove') steps.push({ op: 'remove', ...(text !== undefined ? { text } : {}) });
-            continue;
-          }
-          if (row.type !== 'user') continue;
-          const prompt = claudeRowSignals(row).some(signal => signal.type === 'prompt');
-          const human = typeof row.uuid === 'string' && row.isMeta !== true && row.isCompactSummary !== true && row.isVisibleInTranscriptOnly !== true
-            && (record(row.origin)?.kind === undefined || record(row.origin)?.kind === 'human');
-          const mapper: MapperState = { turnAt: '', calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(this.sessionId) };
-          const event = human ? mapRow(row, line.start, { ...this.session(), nativeSessionId }, mapper, { unbounded: true }, false).find(event => event.type === 'user_message_chunk') : undefined;
-          // A report that only settles background work opens no turn, yet still took its entry off the queue.
-          const content = record(row.message)?.content;
-          const notification = record(row.origin)?.kind === 'task-notification' || (typeof content === 'string' && isNotificationText(content));
-          if (prompt || event || notification) {
-            steps.push({ op: 'prompt', offset: line.start, ...(event ? { event: { ...event, sequence: 0 } } : {}), ...(notification ? { notification: true as const } : {}) });
-          }
+      let held = 0;
+      for await (const line of transcriptLines(path, { stamp, start: from, signal, allowAppend: true })) {
+        if (partial && line.start === from) continue;
+        const row = await parseScannedRow(path, stamp, line, signal, INPUT_ROWS);
+        if (steps.length >= SERVER_BUDGET.transcriptIndexEntries) return [];
+        if (!row || row.isSidechain === true || row.agentId !== undefined
+          || (row.sessionId !== undefined && row.sessionId !== nativeSessionId)) continue;
+        if (row.type === 'queue-operation') {
+          const text = typeof row.content === 'string' ? row.content : undefined;
+          if (text) held += Buffer.byteLength(text);
+          if (held > SERVER_BUDGET.parsedTranscriptBytes) return [];
+          if (row.operation === 'enqueue') steps.push({ op: 'enqueue', offset: line.start, at: Date.parse(String(row.timestamp)), ...(text !== undefined ? { text } : {}) });
+          else if (row.operation === 'dequeue') steps.push({ op: 'dequeue' });
+          else if (row.operation === 'popAll') steps.push({ op: 'popAll' });
+          else if (row.operation === 'remove') steps.push({ op: 'remove', ...(text !== undefined ? { text } : {}) });
+          continue;
         }
-        const last = joined.lastIndexOf(0x0a);
-        if (last >= 0) { buffer = joined.subarray(last + 1); skipPartial = false; }
-        else buffer = joined;
-        at += chunk.length;
-        await giveWay();
+        if (row.type !== 'user') continue;
+        const prompt = claudeRowSignals(row).some(signal => signal.type === 'prompt');
+        const human = typeof row.uuid === 'string' && row.isMeta !== true && row.isCompactSummary !== true && row.isVisibleInTranscriptOnly !== true
+          && (record(row.origin)?.kind === undefined || record(row.origin)?.kind === 'human');
+        const mapper: MapperState = { turnAt: '', calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(this.sessionId) };
+        const event = human ? mapRow(row, line.start, { ...this.session(), nativeSessionId }, mapper, { unbounded: true }, false).find(event => event.type === 'user_message_chunk') : undefined;
+        // A report that only settles background work opens no turn, yet still took its entry off the queue.
+        const content = record(row.message)?.content;
+        const notification = record(row.origin)?.kind === 'task-notification' || (typeof content === 'string' && isNotificationText(content));
+        if (prompt || event || notification) {
+          if (event) held += Buffer.byteLength(JSON.stringify(event));
+          if (held > SERVER_BUDGET.parsedTranscriptBytes) return [];
+          steps.push({ op: 'prompt', offset: line.start, ...(event ? { event: { ...event, sequence: 0 } } : {}), ...(notification ? { notification: true as const } : {}) });
+        }
       }
       if (nativeSessionId !== this.options.nativeSessionId()) { this.inputCommands.clear(); return []; }
       const users = suffixPrompts(steps);
@@ -607,10 +605,13 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   private async window(w: LaneWriter, files: ReadonlyArray<string | undefined>, metas: readonly SubagentMeta[], signal?: AbortSignal): Promise<boolean> {
     const current = files.at(-1)!;
     if (w.cursor === null && !w.scratch && await this.totalSize(files) > PULL_BYTES) {
-      const start = await tailStart(current);
+      const start = await tailStart(current, signal);
+      if (signal?.aborted) return false;
       if (start > 0 || files.length > 1) await this.read(w.openScratch(), files, fresh(files.length - 1, start), Infinity, metas, signal);
     } else if (w.scratch) {
-      await this.read(w.scratch, files, decode(w.scratch.cursor) ?? fresh(files.length - 1, await tailStart(current)), Infinity, metas, signal);
+      const cursor = decode(w.scratch.cursor) ?? fresh(files.length - 1, await tailStart(current, signal));
+      if (signal?.aborted) return false;
+      await this.read(w.scratch, files, cursor, Infinity, metas, signal);
     }
     return w.scratch !== undefined;
   }
@@ -637,58 +638,54 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       const path = files[f];
       const snapshotFile = path && imageSnapshotFile(path, w.lane);
       if (!path || !snapshotFile) continue;
-      const handle = await openFile(path);
-      if (!handle) continue;
-      try {
-        const { size } = await handle.stat();
-        const end = f === cursor.f ? Math.min(size, cursor.o) : size;
-        let position = 0, buffer = EMPTY, partial = false, since = performance.now();
-        while (position < end) {
-          if (signal?.aborted) return false;
-          const chunkSize = Math.min(MAX_IMAGE_SNAPSHOT_ROW_BYTES - buffer.length, Math.max(READ_CHUNK, buffer.length));
-          const chunk = await readRange(handle, position, Math.min(end, position + chunkSize));
-          if (!chunk.length) break;
-          const bytes = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
-          const changes: NativeWorkbenchEvent[] = [];
-          for (const line of linesOf(bytes, position - buffer.length, partial)) {
-            if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); if (signal?.aborted) return false; }
-            if (!line.bytes.includes('"image"')) continue;
-            const row = parseLine(line.bytes);
-            if (!row || w.lane === 'main' && (row.isSidechain === true || row.agentId !== undefined)) continue;
-            const uuid = string(row.uuid) ?? `line-${line.start}`;
-            const snapshotRef = snapshotFile(line.start, line.bytes.length);
-            if (!snapshotRef) continue;
-            for (const [resultIndex, part] of toolResultsOf(row).entries()) {
-              const toolUseId = string(part.tool_use_id);
-              if (!toolUseId || part.is_error === true) continue;
-              const nativeId = `claude:${sessionId ?? this.sessionId}:${uuid}:${resultIndex}`;
-              const event = w.event(nativeId);
-              if (event?.type !== 'tool_call_update' || event.data.toolName !== 'Read'
-                || event.data.toolCallId !== toolUseId || event.data.status !== 'completed' || !Array.isArray(event.data.content)) continue;
-              const images = toolResultImages(part.content).slice(0, 4);
-              let imageIndex = 0, changed = false;
-              const content = event.data.content.map((item: unknown) => {
-                const wrapper = record(item);
-                const image = record(wrapper?.content);
-                if (image?.type !== 'image') return item;
-                const index = imageIndex++;
-                if (image.snapshot) return item;
-                const snapshot = readImageSnapshot(record(images[index]?.source), () => snapshotRef(uuid, toolUseId, index, nativeId), image);
-                if (!snapshot) return item;
-                changed = true;
-                return { ...wrapper, content: snapshot };
-              });
-              if (changed) changes.push({ ...event, data: { ...event.data, content } });
-            }
+      const stamp = await captureTranscriptFile(path).catch(() => undefined);
+      if (!stamp) continue;
+      const end = f === cursor.f ? Math.min(stamp.size, cursor.o) : stamp.size;
+      let position = 0, since = performance.now();
+      const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+      const scanSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      while (position < end) {
+        if (signal?.aborted) return false;
+        const batch = await transcriptBatch(path, position, Math.min(end - position, READ_CHUNK), scanSignal, () => true, {
+          stamp, maxLineBytes: MAX_IMAGE_SNAPSHOT_ROW_BYTES,
+        });
+        const changes: NativeWorkbenchEvent[] = [];
+        for (const line of batch.lines) {
+          if (line.end > end) break;
+          if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); if (signal?.aborted) return false; }
+          if (!line.text?.includes('"image"')) continue;
+          const row = parseLineText(line.text);
+          if (!row || w.lane === 'main' && (row.isSidechain === true || row.agentId !== undefined)) continue;
+          const uuid = string(row.uuid) ?? `line-${line.start}`;
+          const snapshotRef = snapshotFile(line.start, line.end - line.start);
+          if (!snapshotRef) continue;
+          for (const [resultIndex, part] of toolResultsOf(row).entries()) {
+            const toolUseId = string(part.tool_use_id);
+            if (!toolUseId || part.is_error === true) continue;
+            const nativeId = `claude:${sessionId ?? this.sessionId}:${uuid}:${resultIndex}`;
+            const event = w.event(nativeId);
+            if (event?.type !== 'tool_call_update' || event.data.toolName !== 'Read'
+              || event.data.toolCallId !== toolUseId || event.data.status !== 'completed' || !Array.isArray(event.data.content)) continue;
+            const images = toolResultImages(part.content).slice(0, 4);
+            let imageIndex = 0, changed = false;
+            const content = event.data.content.map((item: unknown) => {
+              const wrapper = record(item);
+              const image = record(wrapper?.content);
+              if (image?.type !== 'image') return item;
+              const index = imageIndex++;
+              if (image.snapshot) return item;
+              const snapshot = readImageSnapshot(record(images[index]?.source), () => snapshotRef(uuid, toolUseId, index, nativeId), image);
+              if (!snapshot) return item;
+              changed = true;
+              return { ...wrapper, content: snapshot };
+            });
+            if (changed) changes.push({ ...event, data: { ...event.data, content } });
           }
-          if (changes.length) w.commit({ events: changes, cursor: w.cursor, reproject: true });
-          const newline = bytes.lastIndexOf(0x0a);
-          // A record larger than the budget cannot produce a snapshot. Drop its fragments through its newline.
-          partial = newline < 0 && (partial || bytes.length >= MAX_IMAGE_SNAPSHOT_ROW_BYTES);
-          buffer = partial ? EMPTY : newline >= 0 ? bytes.subarray(newline + 1) : bytes;
-          position += chunk.length;
         }
-      } finally { await handle.close(); }
+        if (changes.length) w.commit({ events: changes, cursor: w.cursor, reproject: true });
+        position = batch.end;
+        if (batch.eof) break;
+      }
     }
     if (signal?.aborted) return false;
     w.commit({ events: [], cursor: JSON.stringify({ ...cursor, imageSnapshots: 1 }) });
@@ -708,28 +705,16 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     for (let f = 0; f <= cursor.f; f += 1) {
       const file = files[f];
       if (!file) continue;
-      const handle = await openFile(file);
-      if (!handle) return false;
-      try {
-        const { size } = await handle.stat();
-        const end = f === cursor.f ? Math.min(size, cursor.o) : size;
-        let position = 0, buffer = EMPTY, since = performance.now();
-        while (position < end) {
-          if (signal?.aborted) return false;
-          const chunk = await readRange(handle, position, Math.min(end, position + READ_CHUNK));
-          if (!chunk.length) return false;
-          const bytes = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
-          for (const line of linesOf(bytes, position - buffer.length, false)) {
-            const row = parseLine(line.bytes);
-            if (row && row.isSidechain !== true && row.agentId === undefined) mapRow(row, line.start, this.session(), mapper, {});
-            if (performance.now() - since >= STEP_MS) { await giveWay(); since = performance.now(); }
-            if (signal?.aborted) return false;
-          }
-          const newline = bytes.lastIndexOf(0x0a);
-          buffer = newline >= 0 ? bytes.subarray(newline + 1) : bytes;
-          position += chunk.length;
-        }
-      } finally { await handle.close(); }
+      const stamp = await captureTranscriptFile(file).catch(() => undefined);
+      if (!stamp) return false;
+      const end = f === cursor.f ? Math.min(stamp.size, cursor.o) : stamp.size;
+      let since = performance.now();
+      for await (const line of transcriptLines(file, { stamp, end, signal, allowAppend: true })) {
+        const row = await parseScannedRow(file, stamp, line, signal);
+        if (row && row.isSidechain !== true && row.agentId === undefined) mapRow(row, line.start, this.session(), mapper, {});
+        if (performance.now() - since >= STEP_MS) { await giveWay(); since = performance.now(); }
+        if (signal?.aborted) return false;
+      }
     }
     const exited = this.options.exited?.();
     for (const { meta } of targets) {
@@ -778,85 +763,73 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     for (let f = 0; f <= cursor.f; f += 1) {
       const path = files[f];
       if (!path) continue;
-      const handle = await openFile(path);
-      if (!handle) continue;
-      try {
-        const { size } = await handle.stat();
-        const end = f === cursor.f ? Math.min(cursor.o, size) : size;
-        let position = 0, buffer = EMPTY, since = performance.now();
-        while (position < end) {
-          if (signal?.aborted) return false;
-          const chunk = await readRange(handle, position, Math.min(end, position + READ_CHUNK));
-          if (!chunk.length) break;
-          const bytes = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
-          for (const line of linesOf(bytes, position - buffer.length, false)) {
-            if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); if (signal?.aborted) return false; }
-            const row = parseLine(line.bytes);
-            if (!row || main && (row.isSidechain === true || row.agentId !== undefined)) continue;
-            const at = typeof row.timestamp === 'string' ? row.timestamp : NO_TIME;
-            const uuid = typeof row.uuid === 'string' ? row.uuid : `line-${line.start}`;
-            const before = activeTurnOf(state.mainTurn);
-            const signals = main ? claudeRowSignals(row, parents, before?.promptId) : [];
-            const failure = claudeApiFailure(row);
-            const message = record(row.message);
-            if (main && row.isApiErrorMessage === true && message?.stop_reason === 'tool_use' && before?.promptId) {
-              const content = message.content;
-              const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map(part => record(part)?.text ?? '').join('') : '';
-              if (w.turnFailedAt(before.promptId, at, claudeFailureText(text))) {
-                correction = { promptId: before.promptId, ...(mapper.turnId ? { runId: mapper.turnId } : {}) };
-                reopen.set(before.promptId, at);
-              }
-            }
-            if (!main && childSettled && subagentWake(row)) { childTurn = mapper.turnId = `claude-turn:${uuid}`; childSettled = false; }
-            if (!main) childSettled = subagentSettles(row) ?? childSettled;
-            const previousTurn = mapper.turnId;
-            const events = mapRow(row, line.start, this.session(), mapper, {}, !main);
-            if (!main && mapper.turnId && (!childTurn || previousTurn !== mapper.turnId)) childTurn = mapper.turnId;
-            for (const event of events) {
-              if (activityOfEvent(event)) continue;
-              if (correction) {
-                const saved = w.event(event.nativeId);
-                // Old readers opened an anonymous continuation after the false failure. Reassign
-                // only rows in that continuation or the original prompt, preserving their data.
-                const old = saved?.nativeTurnId;
-                const belongs = !signals.some(signal => signal.type === 'prompt') && (!old || old === correction.promptId || old.startsWith('claude-turn:'));
-                if (belongs) {
-                  if (old && old !== correction.promptId) {
-                    const status = w.turnEndStatus(old);
-                    if (status === 'cancelled' || status === 'interrupted') stopped.add(correction.promptId);
-                    continuations.set(old, correction.promptId);
-                    retire.add(turnMetaId(old, 'started')); retire.add(turnMetaId(old, 'ended'));
-                  }
-                  changes.push({ ...(saved ?? event), sequence: 0, nativeTurnId: correction.promptId,
-                    ...(correction.runId ? { runId: correction.runId } : {}) } as NativeWorkbenchEvent);
-                }
-              }
-            }
-            if (!main && failure) {
-              const id = `claude:${this.options.nativeSessionId()}:${uuid}:0`;
-              const turnId = w.event(id)?.nativeTurnId ?? childTurn;
-              if (turnId && w.turnEndStatus(turnId) === 'completed') {
-                ends.set(turnId, { status: 'failed', at, error: failure });
-                retire.add(id);
-              }
-            }
-            for (const signal of signals) {
-              const transition = reduce(state, signal);
-              state = transition.state;
-              const ended = transition.ended;
-              if (ended?.promptId && (correction?.promptId === ended.promptId || signal.type === 'turn_end' && signal.reason === 'stop' && w.turnEndStatus(ended.promptId) === undefined)) {
-                ends.set(ended.promptId, { status: ended.reason === 'stop_failure' ? 'failed' : ended.reason === 'interrupted' ? 'cancelled' : 'completed', at, ...(ended.error ? { error: ended.error } : {}) });
-              }
-              if (ended) correction = undefined;
-            }
-            const active = activeTurnOf(state.mainTurn);
-            boundary = active?.promptId ? { promptId: active.promptId, blocked: active.stopBlocked === true } : undefined;
+      const stamp = await captureTranscriptFile(path).catch(() => undefined);
+      if (!stamp) continue;
+      const end = f === cursor.f ? Math.min(cursor.o, stamp.size) : stamp.size;
+      let since = performance.now();
+      for await (const line of transcriptLines(path, { stamp, end, signal, allowAppend: true })) {
+        if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); if (signal?.aborted) return false; }
+        const row = await parseScannedRow(path, stamp, line, signal);
+        if (!row || main && (row.isSidechain === true || row.agentId !== undefined)) continue;
+        const at = typeof row.timestamp === 'string' ? row.timestamp : NO_TIME;
+        const uuid = typeof row.uuid === 'string' ? row.uuid : `line-${line.start}`;
+        const before = activeTurnOf(state.mainTurn);
+        const signals = main ? claudeRowSignals(row, parents, before?.promptId) : [];
+        const failure = claudeApiFailure(row);
+        const message = record(row.message);
+        if (main && row.isApiErrorMessage === true && message?.stop_reason === 'tool_use' && before?.promptId) {
+          const content = message.content;
+          const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map(part => record(part)?.text ?? '').join('') : '';
+          if (w.turnFailedAt(before.promptId, at, claudeFailureText(text))) {
+            correction = { promptId: before.promptId, ...(mapper.turnId ? { runId: mapper.turnId } : {}) };
+            reopen.set(before.promptId, at);
           }
-          const newline = bytes.lastIndexOf(0x0a);
-          buffer = newline >= 0 ? bytes.subarray(newline + 1) : bytes;
-          position += chunk.length;
         }
-      } finally { await handle.close(); }
+        if (!main && childSettled && subagentWake(row)) { childTurn = mapper.turnId = `claude-turn:${uuid}`; childSettled = false; }
+        if (!main) childSettled = subagentSettles(row) ?? childSettled;
+        const previousTurn = mapper.turnId;
+        const events = mapRow(row, line.start, this.session(), mapper, {}, !main);
+        if (!main && mapper.turnId && (!childTurn || previousTurn !== mapper.turnId)) childTurn = mapper.turnId;
+        for (const event of events) {
+          if (activityOfEvent(event)) continue;
+          if (correction) {
+            const saved = w.event(event.nativeId);
+            // Old readers opened an anonymous continuation after the false failure. Reassign
+            // only rows in that continuation or the original prompt, preserving their data.
+            const old = saved?.nativeTurnId;
+            const belongs = !signals.some(signal => signal.type === 'prompt') && (!old || old === correction.promptId || old.startsWith('claude-turn:'));
+            if (belongs) {
+              if (old && old !== correction.promptId) {
+                const status = w.turnEndStatus(old);
+                if (status === 'cancelled' || status === 'interrupted') stopped.add(correction.promptId);
+                continuations.set(old, correction.promptId);
+                retire.add(turnMetaId(old, 'started')); retire.add(turnMetaId(old, 'ended'));
+              }
+              changes.push({ ...(saved ?? event), sequence: 0, nativeTurnId: correction.promptId,
+                ...(correction.runId ? { runId: correction.runId } : {}) } as NativeWorkbenchEvent);
+            }
+          }
+        }
+        if (!main && failure) {
+          const id = `claude:${this.options.nativeSessionId()}:${uuid}:0`;
+          const turnId = w.event(id)?.nativeTurnId ?? childTurn;
+          if (turnId && w.turnEndStatus(turnId) === 'completed') {
+            ends.set(turnId, { status: 'failed', at, error: failure });
+            retire.add(id);
+          }
+        }
+        for (const signal of signals) {
+          const transition = reduce(state, signal);
+          state = transition.state;
+          const ended = transition.ended;
+          if (ended?.promptId && (correction?.promptId === ended.promptId || signal.type === 'turn_end' && signal.reason === 'stop' && w.turnEndStatus(ended.promptId) === undefined)) {
+            ends.set(ended.promptId, { status: ended.reason === 'stop_failure' ? 'failed' : ended.reason === 'interrupted' ? 'cancelled' : 'completed', at, ...(ended.error ? { error: ended.error } : {}) });
+          }
+          if (ended) correction = undefined;
+        }
+        const active = activeTurnOf(state.mainTurn);
+        boundary = active?.promptId ? { promptId: active.promptId, blocked: active.stopBlocked === true } : undefined;
+      }
     }
     if (signal?.aborted) return false;
     for (const promptId of stopped) { reopen.delete(promptId); ends.delete(promptId); }

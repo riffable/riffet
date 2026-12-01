@@ -2,25 +2,72 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SERVER_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import * as droidHistory from '../droid/history.js';
 import * as claudeHistory from '../claude/history.js';
-import { readContextFile } from '../../context-references/read-file.js';
+import { contextTranscriptRows, projectTranscript } from './context-transcript.js';
 import { readClaudeShare, readDroidShare } from './share-read.js';
 import { ClaudeBackendAdapter } from '../claude/index.js';
+import { PiBackendAdapter } from '../pi/index.js';
 
 const directories: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
 
 describe('strict static Droid history', () => {
+  it('projects the same saved fields when chunks split UTF-8, escapes, and ignored containers', async () => {
+    const source = { unread: [{ message: 'ignored \\" } ]' }], body: '转写 📷\n "结束"', image: 'data:image/png;base64,large' };
+    const bytes = Buffer.from(JSON.stringify(source) + '\n');
+    const chunks = async function* () { for (const byte of bytes) yield Buffer.from([byte]); };
+    const result = [];
+    for await (const row of projectTranscript(chunks(), { body: true, image: 'url' })) result.push(row);
+    expect(result).toMatchObject([{ row: { body: source.body }, line: 0 }]);
+    expect(result[0]?.row).not.toHaveProperty('image');
+  });
+
   it('reads only the committed native prefix and checks the byte budget before allocating', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'riffet-reference-read-')); directories.push(directory);
     const file = join(directory, 'history.jsonl');
     await writeFile(file, '{"saved":true}\n{"pending":');
     const signal = new AbortController().signal;
-    expect(await readContextFile(file, 100, signal)).toBe('{"saved":true}\n');
-    await expect(readContextFile(file, 3, signal)).rejects.toMatchObject({ code: 'SESSION_REFERENCE_TOO_LARGE' });
+    const rows = async (maxBytes: number, signalOfRead = signal) => {
+      const result = [];
+      for await (const row of contextTranscriptRows(file, { saved: true }, { maxBytes, signal: signalOfRead })) result.push(row);
+      return result;
+    };
+    expect(await rows(100)).toMatchObject([{ row: { saved: true }, line: 0 }]);
+    await expect(rows(3)).rejects.toMatchObject({ code: 'SESSION_REFERENCE_UNAVAILABLE' });
     const stopped = new AbortController(); stopped.abort();
-    await expect(readContextFile(file, 100, stopped.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(rows(100, stopped.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('budgets retained fields and containers without charging unrelated JSON keys', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'riffet-projected-keys-')); directories.push(directory);
+    const file = join(directory, 'history.jsonl');
+    await writeFile(file, `${JSON.stringify({ saved: true, ['x'.repeat(75_000)]: { ignored: true } })}\n${JSON.stringify({ records: Array.from({ length: SERVER_BUDGET.transcriptIndexEntries + 1 }, () => ({})) })}\n`);
+    const signal = new AbortController().signal;
+    const selected = contextTranscriptRows(file, { saved: true, records: { '*': {} } }, { maxBytes: 128, signal });
+    await expect(selected.next()).resolves.toMatchObject({ value: { row: { saved: true }, line: 0 } });
+    await expect(selected.next()).rejects.toMatchObject({ code: 'SESSION_REFERENCE_TOO_LARGE' });
+  });
+
+  it('keeps Pi branch and role identity while ignoring oversized tool results and abandoned messages', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'riffet-reference-pi-')); directories.push(directory);
+    const id = 'pi-context';
+    const at = '2026-10-23T10:00:00Z';
+    const large = 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1);
+    const entries = [
+      { type: 'session', id, cwd: directory, timestamp: at },
+      { type: 'message', id: 'u', timestamp: at, message: { role: 'user', content: 'Question' } },
+      { type: 'message', id: 'old', parentId: 'u', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: large }] } },
+      { type: 'message', id: 'tool', parentId: 'u', timestamp: at, message: { content: [{ type: 'text', text: large }], role: 'toolResult' } },
+      { type: 'message', id: 'a', parentId: 'tool', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Answer' }] } },
+    ];
+    await writeFile(join(directory, `${id}.jsonl`), entries.map(row => JSON.stringify(row)).join('\n') + '\n');
+    const adapter = new PiBackendAdapter();
+    const events = await adapter.stored.context!({ getProject: () => ({ cwd: directory }) } as never,
+      { id: 'session', nativeSessionId: id } as never, { config: { configDir: directory } } as never,
+      { maxBytes: 1024, signal: new AbortController().signal });
+    expect(events.map(event => event.data.content)).toEqual([{ type: 'text', text: 'Question' }, { type: 'text', text: 'Answer' }]);
   });
 
   it('associates each Claude response model with its own messages without exporting raw configuration', async () => {
@@ -38,6 +85,7 @@ describe('strict static Droid history', () => {
     const adapter = new ClaudeBackendAdapter();
     const original = await readFile(file, 'utf8');
     await writeFile(file, original + [
+      { message: { content: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }, type: 'api-request-blob' },
       { type: 'user', uuid: 'summary', isCompactSummary: true, message: { role: 'user', content: 'Synthetic compaction summary' } },
       { type: 'user', uuid: 'output', message: { role: 'user', content: '<local-command-stdout>Local output</local-command-stdout>' } },
     ].map(row => JSON.stringify({ ...row, timestamp: '2026-10-23T10:01:00Z' })).join('\n') + '\n');

@@ -83,6 +83,8 @@
 
 ### 修复
 
+- 引用会话时，即使内联图片、工具输出或原始请求让转写文件变得很大，也能提取其中已保存的对话正文。
+
 - 等待其他 Agent 的时间达到调用方上限时，会返回调用 ID。工具连接中断后，被调用的 Agent 会继续执行，并把答案发回原会话。
 - 调用方正常结束当前回合或取消单次等待请求时，被调用的 Agent 会继续执行而不再被误停，只有用户停止正在等待的调用方回合时才会联动停止。
 - 修复互联服务器在对端提前取消通道流时因 `ERR_HTTP2_INVALID_STREAM` 崩溃退出；服务端未捕获异常现会自动落盘至 `diagnostics/crash-*.json` 并在 `riffet status` 与 `riffet doctor` 中展示，已安装登录服务（`launchd`/`systemd`）时 `riffet start`/`stop`/`restart` 统一保持服务管理器托管，Linux systemd 单元默认启用 `KillMode=process` 以在崩溃或重启时保留运行中的 Agent。

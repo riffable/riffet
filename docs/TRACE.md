@@ -26,7 +26,7 @@
 | `GET /trace` | `TraceSummary` | 各车道的 generation、`lastSeq`、行数、子代理标题与模型；最近 `TRACE_BUDGET.usageSteps` 次模型请求 |
 | `GET /trace/rows?lane&generation&after&limit` | `TracePage` | 按 seq 的索引页，默认 `pageRows`、至多 `maxPageRows` 行；`next` 缺省表示读到头 |
 | `GET /trace/rows/:seq?lane&generation` | `TraceRowDetail` | 一行的完整载荷，blob 已解析；超过 `detailBytes` 时给 JSON 文本的开头并标 `truncated` |
-| `GET /trace/requests?lane` | `TraceRequests` | 车道的请求内容（§2.1），每次调用整份读一遍 |
+| `GET /trace/requests?lane` | `TraceRequests` | 车道的请求内容（§2.1），每次调用流式读原生记录 |
 
 - `generation` 与车道当前的不一致时回答 409 `TRACE_GENERATION_CHANGED`，视图从头重读。
 - 索引行的 `type`、`status`、`name`、`text` 等取自内联列。溢出到 blob 的行，内联列是 `previewOf` 留下的摘要，所以一页索引不读 blob。
@@ -47,7 +47,7 @@ Agent 在自己的转写里记下了每次请求带了什么，服务端按需�
 - 一份 `TraceRequests` 里，提示词（系统块加工具）和参数按内容各存一次，请求引用它们的 id；注入的消息按 id 存一次，请求的 `added` 按顺序列出 id，对话消息记为 `null`。
 - 子代理车道读子代理自己的转写：Claude 是 `<会话>/subagents/agent-<agentId>.jsonl`，Codex 是子线程的 rollout；`agentId` 取自日志里的 `meta:subagent:<toolCallId>`。会话换过话题（`previousNativeSessionIds`）时按先后读所有话题的文件。
 - 模型请求与记录的对应：Claude 按时间，取请求开始前后 5 秒内最近的一条（两者都在请求发出时记时间）；Codex 按回合。
-- 每次都整份读文件，所以视图不定时重读：打开视图时读一次，Reload 时再读；会话运行中选中的步比已读到的最新请求还新时重读，至多 10 秒一次。注入的消息合计超过 `requestContextChars` 时，较早的只留标签和长度。
+- 每次都按固定的文件边界流式扫描，所以视图不定时重读：打开视图时读一次，Reload 时再读；会话运行中选中的步比已读到的最新请求还新时重读，至多 10 秒一次。含媒体的记录会提取请求追踪用到的字段。无法提取的超长单行会被跳过并标记截断。解析预算只计候选请求记录，和读取时限一起限制扫描工作量。请求、提示词、参数和注入的消息在读取期间按条数和字节限制保留范围。注入的消息合计超过 `requestContextChars` 时，较早的只留标签和长度。
 - 这些记录是 Agent 的私有格式，没有文档承诺。认不出时回答 `unrecognized`，视图显示原因，不报错。
 - 不包括 HTTP 头和 Cursor：Cursor 的本地存储没有查到对应记录。
 

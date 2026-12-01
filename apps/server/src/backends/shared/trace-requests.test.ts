@@ -1,3 +1,8 @@
+import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { readRecordLines } from './trace-requests.js';
 import { describe, expect, it } from 'vitest';
 import { ClaudeRequestRecords } from '../claude/request-records.js';
 import { CodexRequestRecords } from '../codex/request-records.js';
@@ -65,4 +70,21 @@ describe('Codex request records', () => {
     expect(second!.added).toEqual([null, null]);
     expect(first!.params).toBe(second!.params);
   });
+});
+
+it('keeps request records before and after an oversized transcript row and reports the omission', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'riffet-trace-requests-'));
+  try {
+    const file = join(dir, 'trace.jsonl');
+    await writeFile(file, '{"type":"api-request","id":"first"}\n{"type":"assistant","data":"');
+    const chunk = Buffer.alloc(1024 * 1024, 'A');
+    for (let bytes = 0; bytes <= SERVER_BUDGET.transcriptLineBytes; bytes += chunk.length) await appendFile(file, chunk);
+    await appendFile(file, '"}\n{"type":"api-request","id":"last"}\n');
+    const ids: unknown[] = [];
+    const result = await readRecordLines([file], ['"api-request"'], row => ids.push(row.id), new AbortController().signal);
+    expect(result).toBe('partial');
+    expect(ids).toEqual(['first', 'last']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

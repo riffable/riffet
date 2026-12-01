@@ -1,4 +1,3 @@
-import { readFile, stat } from 'node:fs/promises';
 import type { NativeActivity, NativeStreamMessage, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { activityEvent } from '../../journal/activity.js';
 import { turnMetaId } from '../../journal/ingest.js';
@@ -12,14 +11,14 @@ import { CodexJournalSpace, journalOf, type CodexIngestState } from './journal-s
 import type { CodexObservation } from './observation.js';
 import { projectCodexItem, rowTextKey } from './project-item.js';
 import type { CodexQuestionHistory } from './question-history.js';
-import { parseRolloutPlan, type RolloutPlanSnapshot } from './rollout-plan.js';
+import { readRolloutPlan, type RolloutPlanRead, type RolloutPlanSnapshot } from './rollout-plan.js';
 import { MAX_EVENTS, RESIDENT_EVENTS } from './runtime-limits.js';
 import type { CodexSubagentFrame } from './subagents.js';
 import type { CodexLiveFeed } from './transcript-source.js';
 import { buildEvent, codexPlanNativeId, isFinalTurnStatus, isProvisionalItemId, nativeTurnIdOf, rolloutPlanNativeId, turnStatus, type ItemSpan } from './transcript.js';
 import type { CodexTurns } from './turns.js';
 import type { RpcItem, RpcTurn } from './types.js';
-import { MAX_ROLLOUT_BYTES } from './config.js';
+import { captureTranscriptFile } from '../shared/transcript-file.js';
 import { safeTurnError } from './errors.js';
 import { asArray, str, toIso } from './util.js';
 
@@ -79,7 +78,7 @@ export class CodexEventLog {
    */
   private provisionalRows = new Map<string, string[]>();
   private readonly livePlanSnapshots = new Map<string, NativeWorkbenchEvent>();
-  private rolloutPlanCache?: { generation: string; snapshot?: RolloutPlanSnapshot };
+  private rolloutPlanCache?: { path: string; generation: string; read: Promise<RolloutPlanRead> };
   /** When the conversation thread's items happened, as its rollout last read says (`item-spans.ts`). */
   private itemSpans?: { threadId: string; spans: ItemSpans };
   readonly listeners = new Set<(message: NativeControlMessage) => void>();
@@ -220,16 +219,18 @@ export class CodexEventLog {
     try {
       const path = await this.ctx.rolloutFile(threadId);
       if (!path) return undefined;
-      const info = await stat(path);
-      const generation = `${threadId}:${path}:${info.size}:${info.mtimeMs}`;
-      let snapshot: RolloutPlanSnapshot | undefined;
-      if (this.rolloutPlanCache?.generation === generation) snapshot = this.rolloutPlanCache.snapshot;
-      else {
-        snapshot = info.size <= MAX_ROLLOUT_BYTES ? parseRolloutPlan(await readFile(path, 'utf8')) : undefined;
-        this.rolloutPlanCache = { generation, snapshot };
+      const stamp = await captureTranscriptFile(path);
+      const generation = `${threadId}:${path}:${stamp.dev}:${stamp.ino}:${stamp.size}:${stamp.mtimeMs}:${stamp.ctimeMs}`;
+      if (this.rolloutPlanCache?.generation !== generation) {
+        const previous = this.rolloutPlanCache?.path === path ? this.rolloutPlanCache.read : undefined;
+        const read = (async () => readRolloutPlan(path, stamp, await previous?.catch(() => undefined)))().catch(error => {
+          if (this.rolloutPlanCache?.read === read) this.rolloutPlanCache = undefined;
+          throw error;
+        });
+        this.rolloutPlanCache = { path, generation, read };
       }
-      if (!snapshot) return undefined;
-      return planSnapshotForTurns(snapshot, turns);
+      const { snapshot } = await this.rolloutPlanCache.read;
+      return snapshot && planSnapshotForTurns(snapshot, turns);
     } catch {
       // Rollout history is an optional recovery source; unreadable or partial logs must not hide
       // the app-server transcript.

@@ -28,6 +28,9 @@ export function dshSubagentLink(eventValue: unknown): { toolCallId: string; chil
 export interface DshEventProjectionOptions {
   /** Preserve full payloads for a frozen export. */
   unbounded?: boolean;
+  /** Keep process markers and message bodies for a reading share. */
+  messagesOnly?: boolean;
+  omitRaw?: boolean;
   sessionId: string;
   runId?: string;
   commandId?: string;
@@ -84,7 +87,7 @@ function makeEvent(
     ...(options.runId ? { runId: options.runId } : {}),
     type,
     data: { sessionUpdate: type, ...data },
-    raw: rawOverride ?? event,
+    ...(options.omitRaw ? {} : { raw: rawOverride ?? event }),
     createdAt: timeOf(event),
     nativeId,
     ...(options.commandId ? { nativeAliases: [options.commandId] } : {}),
@@ -145,7 +148,7 @@ function projectAssistantMessage(event: RecordValue, data: RecordValue, options:
       if (projected) result.push(projected);
     } else if (block.type === 'reasoning' && typeof block.text === 'string') {
       // DeepSeek's reasoning is the model's raw chain of thought; DSH has no narration summary.
-      const projected = makeEvent(event, options, 'agent_thought_chunk', { content: { type: 'text', text: block.text }, channel: 'thinking' }, part++, messageId);
+      const projected = makeEvent(event, options, 'agent_thought_chunk', { ...(options.messagesOnly ? {} : { content: { type: 'text', text: block.text } }), channel: 'thinking' }, part++, messageId);
       if (projected) result.push(projected);
     }
   }
@@ -156,6 +159,11 @@ function projectToolCall(event: RecordValue, data: RecordValue, options: DshEven
   const callId = text(data.callId);
   const toolName = text(data.name);
   if (!callId || !toolName) return [];
+  if (options.messagesOnly) {
+    const kind = describeDshToolCall(toolName, undefined).kind;
+    const projected = makeEvent(event, options, 'tool_call', { toolCallId: callId, toolName, kind, status: 'in_progress' }, 0, callId);
+    return projected ? [projected] : [];
+  }
   const parsed = (() => {
     try { return JSON.parse(text(data.arguments) ?? '') as unknown } catch { return text(data.arguments) ?? '' }
   })();
@@ -384,8 +392,12 @@ function projectToolResult(event: RecordValue, data: RecordValue, options: DshEv
   const message = record(data.message);
   const callId = text(message?.toolCallId);
   if (!message || !callId) return [];
-  const content = visibleText(messageBlocks(message));
   const failed = message.isError === true || record(data.error) !== undefined;
+  if (options.messagesOnly) {
+    const projected = makeEvent(event, options, 'tool_call_update', { toolCallId: callId, status: failed ? 'failed' : 'completed' }, 0, callId);
+    return projected ? [projected] : [];
+  }
+  const content = visibleText(messageBlocks(message));
   const childId = dshSubagentLink(event)?.childId;
   const images = failed ? [] : toolImages(messageBlocks(message), content);
   // An update's `content` replaces the call's, so a file change's "has been updated successfully"

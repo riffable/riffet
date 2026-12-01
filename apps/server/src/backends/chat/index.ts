@@ -1,4 +1,3 @@
-import { readContextFile } from '../../context-references/read-file.js';
 import { randomUUID } from 'node:crypto';
 import {
   MODEL_CHAT_BUDGET,
@@ -38,7 +37,7 @@ import { chatDiscussionInstructions, quickChatSystemPrompt } from '../../prompts
 import { firstMessageTitlePatch } from '../../session-title.js';
 import type {
   NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost,
-  NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeShareTranscript,
+  NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeShareReadOptions, NativeShareTranscript,
   NativeDriverStored,
 } from '../types.js';
 import {
@@ -46,7 +45,9 @@ import {
   appendRecord,
   assembleContext,
   buildChatTree,
+  readContextRecords,
   readRecords,
+  readRecordsAsync,
   recordEvents,
   resolveEffectiveParentId,
   type ChatAttachment,
@@ -116,7 +117,7 @@ export class ChatBackendAdapter implements NativeBackendDriver {
   readonly stored: NativeDriverStored = {
     readOnly: true,
     context: (host, session, profile, options) => this.readContextTranscript(host, session, profile, options),
-    share: (host, session) => this.readShareTranscript(host, session),
+    share: (host, session, _profile, options) => this.readShareTranscript(host, session, options),
   };
   readonly id = BACKEND_ID;
   readonly label = '模型对话';
@@ -801,18 +802,14 @@ export class ChatBackendAdapter implements NativeBackendDriver {
   }
 
   private async readContextTranscript(_host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }) {
-    const content = await readContextFile(this.file(session.id), options.maxBytes, options.signal);
-    const records: ChatRecord[] = [];
-    for (const line of content.split('\n')) {
-      if (!line.trim()) continue;
-      try { records.push(JSON.parse(line) as ChatRecord); } catch { /* skip partial lines */ }
-    }
-    return activeRecordsOf(records).flatMap(record => recordEvents(session.id, record))
+    const records = await readContextRecords(this.file(session.id), options);
+    return records.flatMap(record => recordEvents(session.id, record))
       .filter(event => event.type === 'user_message_chunk' || event.type === 'agent_message_chunk');
   }
 
-  private async readShareTranscript(_host: NativeBackendHost, session: Session): Promise<NativeShareTranscript> {
-    return { events: activeRecordsOf(readRecords(this.file(session.id))).flatMap(record => recordEvents(session.id, record)), subagents: [] };
+  private async readShareTranscript(_host: NativeBackendHost, session: Session, options: NativeShareReadOptions = {}): Promise<NativeShareTranscript> {
+    const records = await readRecordsAsync(this.file(session.id), options.signal, true);
+    return { events: activeRecordsOf(records).flatMap(record => recordEvents(session.id, record)), subagents: [] };
   }
 
   interaction(): NativeInteraction | undefined { return undefined; }

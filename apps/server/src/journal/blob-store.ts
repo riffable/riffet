@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { constants as zlibConstants, createZstdDecompress, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { STORAGE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
 export type BlobCodec = 'raw' | 'zstd' | 'zstd-d1';
@@ -128,6 +130,40 @@ export function readStoredBlob(row: StoredBlobRow, blobsDir?: string): Buffer | 
   if (codec === 'zstd-d1') return zstdDecompressSync(encoded, { dictionary: JOURNAL_JSON_DICT_V1 });
   if (codec === 'zstd') return zstdDecompressSync(encoded);
   return encoded;
+}
+
+/** Yield decoded chunks for field projection and verify the immutable blob at the capture boundary. */
+export async function* storedBlobChunks(row: StoredBlobRow, blobsDir: string | undefined, expectedBytes: number, signal: AbortSignal, inline: Iterable<Uint8Array>): AsyncGenerator<Buffer> {
+  signal.throwIfAborted();
+  let codec: BlobCodec = row.codec === 'zstd-d1' ? 'zstd-d1' : row.codec === 'zstd' ? 'zstd' : 'raw';
+  let source: Readable;
+  if (row.external === 1 && blobsDir) {
+    const openBlob = () => open(externalBlobPath(blobsDir, row.hash, codec), constants.O_RDONLY | constants.O_NONBLOCK);
+    const handle = await openBlob().catch(async () => {
+      codec = codec === 'raw' ? 'zstd' : 'raw';
+      return openBlob();
+    });
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error('Journal blob is not a regular file');
+      source = handle.createReadStream({ signal });
+    } catch (error) { await handle.close(); throw error; }
+  } else if (row.external !== 1) source = Readable.from(inline, { signal, objectMode: false });
+  else throw new Error('Journal blob is unavailable');
+
+  const stream = codec === 'raw' ? source : source.compose(createZstdDecompress(codec === 'zstd-d1' ? { dictionary: JOURNAL_JSON_DICT_V1 } : undefined), { signal });
+  const digest = createHash('sha256');
+  let bytes = 0;
+  try {
+    for await (const part of stream) {
+      signal.throwIfAborted();
+      const chunk: Buffer = Buffer.isBuffer(part) ? part : Buffer.from(part);
+      bytes += chunk.length;
+      if (bytes > expectedBytes) throw new Error('Journal blob exceeds its stored size');
+      digest.update(chunk);
+      yield chunk;
+    }
+    if (bytes !== expectedBytes || digest.digest('hex') !== row.hash) throw new Error('Journal blob content changed');
+  } finally { stream.destroy(); source.destroy(); }
 }
 
 /** Removes a Tier-2 blob file after its database row is deleted. */

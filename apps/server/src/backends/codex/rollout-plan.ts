@@ -1,4 +1,7 @@
-import { rolloutRows } from './rollout-records.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { projectTranscript } from '../shared/context-transcript.js';
+import { transcriptChunks, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { rolloutRows, type RolloutRows } from './rollout-records.js';
 
 /**
  * The latest successful `update_plan` call persisted in a Codex rollout — or, for TRAE CLI's
@@ -29,93 +32,188 @@ export function normalizePlanEntries(value: unknown): Array<Record<string, unkno
 
 const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate']);
 
-interface PendingTaskCall { name: string; args: Record<string, unknown>; timestamp: string; turnId?: string }
+interface PendingTaskCall {
+  name: string;
+  subject?: string;
+  taskId?: string;
+  status?: string;
+  timestamp: string;
+  turnId?: string;
+}
 
-/** Parse the latest completed plan update, keeping its source turn and position in the rollout. */
-export function parseRolloutPlan(content: string): RolloutPlanSnapshot | undefined {
-  let activeTurnId: string | undefined;
-  let latest: RolloutPlanSnapshot | undefined;
-  const pending = new Map<string, RolloutPlanSnapshot>();
-  const tasks = new Map<string, { content: string; status: 'pending' | 'in_progress' | 'completed' }>();
-  const pendingTasks = new Map<string, PendingTaskCall>();
+type Pending = { plan: RolloutPlanSnapshot } | { task: PendingTaskCall };
 
-  for (const row of rolloutRows(content)) {
+/** Folds only the turn boundaries and plan calls needed to recover the latest structured plan. */
+class RolloutPlanReader {
+  private activeTurnId: string | undefined;
+  private readonly pending = new Map<string, { value: Pending; bytes: number }>();
+  private pendingBytes = 0;
+  private taskBytes = 0;
+  private readonly tasks = new Map<string, { content: string; status: 'pending' | 'in_progress' | 'completed' }>();
+  private last?: RolloutPlanSnapshot | Omit<RolloutPlanSnapshot, 'entries'>;
+
+  get latest(): RolloutPlanSnapshot | undefined {
+    const last = this.last;
+    return last && ('entries' in last ? last : { ...last, entries: taskEntries(this.tasks) });
+  }
+
+  constructor(previous?: RolloutPlanReader) {
+    if (!previous) return;
+    this.activeTurnId = previous.activeTurnId;
+    this.pending = new Map(previous.pending);
+    this.pendingBytes = previous.pendingBytes;
+    this.tasks = new Map(previous.tasks);
+    this.taskBytes = previous.taskBytes;
+    this.last = previous.last;
+  }
+
+  row(row: Record<string, unknown>): void {
     const payload = record(row.payload);
-    if (!payload) continue;
+    if (!payload) return;
 
     if (row.type === 'event_msg') {
-      if (payload.type === 'task_started') activeTurnId = string(payload.turn_id);
+      if (payload.type === 'task_started') this.activeTurnId = string(payload.turn_id);
       else if (payload.type === 'task_complete' || payload.type === 'turn_aborted') {
         const completedTurnId = string(payload.turn_id);
-        if (!completedTurnId || completedTurnId === activeTurnId) activeTurnId = undefined;
+        if (!completedTurnId || completedTurnId === this.activeTurnId) this.activeTurnId = undefined;
       }
-      continue;
+      return;
     }
 
-    if (row.type !== 'response_item') continue;
+    if (row.type !== 'response_item') return;
     if (payload.type === 'function_call' && payload.name === 'update_plan') {
       const callId = string(payload.call_id);
       const timestamp = string(row.timestamp);
-      if (!callId || !timestamp || !Number.isFinite(Date.parse(timestamp))) continue;
+      if (!callId || !timestamp || !Number.isFinite(Date.parse(timestamp))) return;
       const args = typeof payload.arguments === 'string' ? parseJson(payload.arguments) : record(payload.arguments);
       const entries = normalizePlanEntries(record(args)?.plan);
-      if (!entries) continue;
-      pending.set(callId, {
+      if (!entries) return;
+      this.addPending(callId, { plan: {
         entries,
         timestamp,
         callId,
         ...(typeof row.ordinal === 'number' && Number.isFinite(row.ordinal) ? { ordinal: row.ordinal } : {}),
-        ...(activeTurnId ? { turnId: activeTurnId } : {}),
-      });
-      continue;
+        ...(this.activeTurnId ? { turnId: this.activeTurnId } : {}),
+      } });
+      return;
     }
 
     if (payload.type === 'function_call' && TASK_TOOLS.has(String(payload.name))) {
       const callId = string(payload.call_id);
       const timestamp = string(row.timestamp);
       const args = record(typeof payload.arguments === 'string' ? parseJson(payload.arguments) : payload.arguments);
-      if (callId && timestamp && args) pendingTasks.set(callId, { name: String(payload.name), args, timestamp, ...(activeTurnId ? { turnId: activeTurnId } : {}) });
-      continue;
+      if (callId && timestamp && args) this.addPending(callId, { task: {
+        name: String(payload.name), subject: string(args.subject) ?? (payload.name === 'TaskCreate' ? string(args.description) : undefined),
+        taskId: typeof args.taskId === 'string' || typeof args.taskId === 'number' ? String(args.taskId) : undefined,
+        status: string(args.status), timestamp, turnId: this.activeTurnId,
+      } });
+      return;
     }
 
     if (payload.type === 'function_call_output') {
       const callId = string(payload.call_id);
-      if (!callId) continue;
-      const taskCall = pendingTasks.get(callId);
-      if (taskCall) {
-        pendingTasks.delete(callId);
-        if (applyTaskCall(tasks, taskCall, payload.output)) {
-          latest = { entries: taskEntries(tasks), timestamp: taskCall.timestamp, callId, ...(taskCall.turnId ? { turnId: taskCall.turnId } : {}) };
-        }
-        continue;
+      if (!callId) return;
+      const pending = this.takePending(callId);
+      if (!pending) return;
+      if ('plan' in pending) {
+        if (planOutputSucceeded(payload.output)) this.last = pending.plan;
+        return;
       }
-      const candidate = pending.get(callId);
-      pending.delete(callId);
-      if (candidate && planOutputSucceeded(payload.output)) latest = candidate;
+      const call = pending.task;
+      if (this.applyTaskCall(call, payload.output)) {
+        this.last = { timestamp: call.timestamp, callId, ...(call.turnId ? { turnId: call.turnId } : {}) };
+      }
     }
   }
-  return latest;
-}
 
-/** Folds one answered task call into the list; false when the call failed or changed nothing. */
-function applyTaskCall(tasks: Map<string, { content: string; status: 'pending' | 'in_progress' | 'completed' }>, call: PendingTaskCall, output: unknown): boolean {
-  const text = typeof output === 'string' ? output : safeStringify(output);
-  if (call.name === 'TaskCreate') {
-    const id = /\btask\s+#?([\w-]+)\s+created\b/i.exec(text)?.[1];
-    const content = string(call.args.subject) ?? string(call.args.description);
-    if (!id || !content?.trim()) return false;
-    tasks.set(id, { content, status: 'pending' });
+  private addPending(id: string, value: Pending): void {
+    const bytes = Buffer.byteLength(id) + Buffer.byteLength(JSON.stringify(value));
+    if (bytes > SERVER_BUDGET.rolloutPlanBytes) return;
+    this.takePending(id);
+    while (this.pendingBytes + bytes > SERVER_BUDGET.rolloutPlanBytes) this.takePending(this.pending.keys().next().value!);
+    this.pending.set(id, { value, bytes });
+    this.pendingBytes += bytes;
+  }
+
+  private takePending(id: string): Pending | undefined {
+    const found = this.pending.get(id);
+    if (!found) return undefined;
+    this.pending.delete(id);
+    this.pendingBytes -= found.bytes;
+    return found.value;
+  }
+
+  private applyTaskCall(call: PendingTaskCall, output: unknown): boolean {
+    const text = typeof output === 'string' ? output : safeStringify(output);
+    const create = call.name === 'TaskCreate';
+    const id = create ? /\btask\s+#?([\w-]+)\s+created\b/i.exec(text)?.[1] : call.taskId;
+    if (!id || (!create && !/\bupdated\b/i.test(text))) return false;
+    const existing = this.tasks.get(id);
+    const idBytes = Buffer.byteLength(id);
+    const previous = existing ? idBytes + Buffer.byteLength(existing.content) : 0;
+    if (!create && call.status === 'deleted') {
+      if (!this.tasks.delete(id)) return false;
+      this.taskBytes -= previous;
+      return true;
+    }
+    const content = call.subject ?? (!create ? existing?.content : undefined);
+    if (!content || (create && !content.trim())) return false;
+    const next = this.taskBytes - previous + idBytes + Buffer.byteLength(content);
+    if (next > SERVER_BUDGET.rolloutPlanBytes || (!existing && this.tasks.size >= SERVER_BUDGET.transcriptIndexEntries)) return false;
+    this.tasks.set(id, { content, status: create ? 'pending' : isKnownPlanStatus(call.status) ? planStatus(call.status) : existing?.status ?? 'pending' });
+    this.taskBytes = next;
     return true;
   }
-  if (!/\bupdated\b/i.test(text)) return false;
-  const id = call.args.taskId === undefined ? undefined : String(call.args.taskId);
-  if (!id) return false;
-  if (call.args.status === 'deleted') return tasks.delete(id);
-  const existing = tasks.get(id);
-  const content = string(call.args.subject) ?? existing?.content;
-  if (!content) return false;
-  tasks.set(id, { content, status: isKnownPlanStatus(call.args.status) ? planStatus(call.args.status) : existing?.status ?? 'pending' });
-  return true;
+}
+
+const PLAN_MARKERS = ['"task_started"', '"task_complete"', '"turn_aborted"', '"update_plan"', '"TaskCreate"', '"TaskUpdate"', '"function_call_output"'];
+const planCall = {
+  type: true, name: true, call_id: true,
+  arguments: { '': true, plan: { '*': { step: true, status: true } }, subject: true, description: true, taskId: true, status: true },
+  output: { '': true, '*': { type: true, text: true }, text: true, message: true },
+} as const;
+const PLAN_PROJECTION = {
+  type: true, timestamp: true, ordinal: true,
+  payload: { ...planCall, turn_id: true, items: { '*': planCall } },
+} as const;
+
+export interface RolloutPlanRead {
+  stamp: TranscriptFileStamp;
+  offset: number;
+  reader: RolloutPlanReader;
+  snapshot?: RolloutPlanSnapshot;
+}
+
+/** Folds only a pinned rollout's new committed records and publishes its cursor after validation. */
+export async function readRolloutPlan(path: string, stamp: TranscriptFileStamp, previous?: RolloutPlanRead): Promise<RolloutPlanRead> {
+  const append = previous && stamp.dev === previous.stamp.dev && stamp.ino === previous.stamp.ino && stamp.size > previous.stamp.size;
+  const reader = new RolloutPlanReader(append ? previous.reader : undefined);
+  const signal = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+  let offset = append ? previous.offset : 0;
+  let snapshot: RolloutPlanSnapshot | undefined;
+  for await (const { text, start, end, terminated } of transcriptLines(path, { stamp, start: offset, signal, includeUnterminated: true, allowAppend: true })) {
+    if (terminated) offset = end;
+    // A closed transcript can end without LF. Preview it without advancing the append cursor.
+    const target = terminated ? reader : new RolloutPlanReader(reader);
+    if (text !== undefined) {
+      if (!PLAN_MARKERS.some(marker => text.includes(marker))) continue;
+      for (const row of rolloutRows(text)) target.row(row);
+    } else {
+      const chunks = transcriptChunks(path, { stamp, signal, start, end, allowAppend: true });
+      for await (const result of projectTranscript(chunks, PLAN_PROJECTION, { includeUnterminated: true, maxRowBytes: SERVER_BUDGET.rolloutPlanBytes })) {
+        if (result.row) for (const row of rolloutRows([result.row])) target.row(row);
+      }
+    }
+    if (!terminated) snapshot = target.latest;
+  }
+  return { stamp, offset, reader, snapshot: snapshot ?? reader.latest };
+}
+
+/** Parse the latest completed plan update, keeping its source turn and position in the rollout. */
+export function parseRolloutPlan(content: RolloutRows): RolloutPlanSnapshot | undefined {
+  const reader = new RolloutPlanReader();
+  for (const row of rolloutRows(content)) reader.row(row);
+  return reader.latest;
 }
 
 /** Tasks in their numeric order when every id is a number, which is how the CLI numbers them. */

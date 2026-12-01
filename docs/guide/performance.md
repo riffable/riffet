@@ -96,7 +96,7 @@
 
 ### 3.8 大文件流式读取，后台任务限量
 
-- 后台任务（用量补算、标题、索引）单次读取不超过 `SERVER_BUDGET.backgroundReadBytes`；超出的跳过或分段读取，不整读进内存。
+- 原生会话转写按块读取。用量补录只保留用量及其归属字段，并限制行数、保留字节数和读取时间。服务关闭时取消扫描。Pi 用量投影和 Droid、Pi 的尾部探测窗口使用 `SERVER_BUDGET.backgroundReadBytes`。
 - 启动后的后台任务错峰执行，并在事件循环繁忙时让出（`eventLoopBusy()`）。
 - 事件循环一次阻塞超过 `SERVER_BUDGET.loopBlockMs` 视为缺陷，`loop-health.ts` 记录并抓取 CPU profile。
 

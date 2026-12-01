@@ -7,16 +7,16 @@ import { INLINE_IMAGE_LIMIT } from '../shared/tool-images.js';
 import { type ClaudeSignal, type ClaudeTurnOrigin } from './session-state.js';
 import { compactedOutput, localCommandOutput, shellInputOf, shellOutputOf, taskNotification } from './activity.js';
 
-/**
- * The largest transcript read. Rows are kept without the base64 no transcript shows (see
- * `parseRow`), so what stays in memory is far smaller than the file: a long session of screenshots
- * is mostly pictures, and its conversation must not vanish once the file outgrows a limit.
- */
-export const MAX_TRANSCRIPT_BYTES = 512 * 1024 * 1024;
-
 export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export const FINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
+
+/** Every other type is Claude's own bookkeeping and maps to no journal event. */
+export const MAPPED_TYPES = new Set(['user', 'assistant', 'system', 'attachment', 'queue-operation']);
+
+export function leadingRowType(prefix: string): string | undefined {
+  return /^\s*\{\s*"type"\s*:\s*"([^"\\]+)"/.exec(prefix)?.[1];
+}
 
 export const clip = (value: string, limit = 24 * 1024) => value.length > limit ? `${value.slice(0, limit)}\n…` : value;
 
@@ -400,14 +400,4 @@ export function parseRow(line: string, unbounded = false): ClaudeRow | undefined
   const row = record(JSON.parse(line)) as ClaudeRow | undefined;
   if (!unbounded && row && line.length > INLINE_IMAGE_LIMIT) slim(row);
   return row;
-}
-
-/** The complete lines of [bytes], decoded one at a time rather than as one string the size of the file. */
-export function* transcriptLines(bytes: Buffer): Generator<string> {
-  for (let start = 0; start < bytes.length;) {
-    let end = bytes.indexOf(0x0a, start);
-    if (end < 0) end = bytes.length;
-    if (end > start) yield bytes.toString('utf8', start, end);
-    start = end + 1;
-  }
 }

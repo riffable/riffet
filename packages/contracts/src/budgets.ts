@@ -182,8 +182,9 @@ export const SESSION_REFERENCE_BUDGET = {
   bytes: 8 * MIB,
   snapshotBytes: 12 * MIB,
   totalBytes: 16 * MIB,
-  /** Journal bytes and rows one capture scans before giving up. */
+  /** Bytes of native fields retained after projection during a context read. */
   scanBytes: 64 * MIB,
+  /** Maximum retained native records, journal message rows or confirmed runs scanned per capture. */
   scanRows: 100_000,
   /** Tool-call events: the largest one summarized, and the total scanned per capture. */
   toolEventBytes: 256 * KIB,
@@ -209,11 +210,25 @@ export const SERVER_BUDGET = {
   idleTrimMs: 5 * 60_000,
   /** Idle duration (ms) before the one-shot command worker (`exec.ts`) exits to free its V8 isolate. */
   execWorkerIdleMs: 120_000,
-  /** Largest single native transcript a background job (usage backfill) reads; larger ones are skipped. */
+  /** Retained background usage projection or scanned window for a native transcript tail. */
   backgroundReadBytes: 32 * MIB,
-  /** Native transcripts kept parsed in memory for reuse, counted by file size. */
+  /** Retained native history records in one complete read or in each shared parsed-history cache. */
   parsedTranscriptBytes: 64 * MIB,
-  /** Largest Claude Code transcript a native fork copies; a larger one is not forked natively. */
+  /** Largest native record decoded as a single JSON value. Larger records need a field projection. */
+  transcriptLineBytes: 32 * MIB,
+  /** Time available for a complete on-demand native history read (ms). */
+  transcriptReadMs: 30_000,
+  /** Maximum entries in a native history metadata index. */
+  transcriptIndexEntries: 100_000,
+  /** Maximum characters of an identifier kept in a native history metadata index. */
+  transcriptIdChars: 512,
+  /** Content retained while building a single conversation share. */
+  shareTranscriptBytes: 64 * MIB,
+  /** Rows decoded at once by the share journal fallback. */
+  shareJournalPageRows: 8,
+  /** Maximum payload retained in a Codex rollout plan. */
+  rolloutPlanBytes: 1 * MIB,
+  /** Maximum selected history a native fork copies to disk. */
   forkTranscriptBytes: 64 * MIB,
   /** An event-loop block this long is a defect: it is logged and profiled (`loop-health.ts`). */
   loopBlockMs: 200,
@@ -741,8 +756,10 @@ export const TRACE_BUDGET = {
   requestTextChars: 256 * 1024,
   /** Characters of injected messages one requests read carries in all, the newest first; older ones keep their label only. */
   requestContextChars: 4 * 1024 * 1024,
-  /** Largest stored transcript the requests read parses; a larger one answers `tooLarge`. */
+  /** Candidate request-record bytes one trace scan parses. */
   requestFileBytes: 1024 * MIB,
+  /** Retained request and prompt material for one trace response. */
+  requestRetainedBytes: 12 * MIB,
 } as const;
 
 /** The code index of a project's declarations (`apps/server/src/workspace/symbols/`). */

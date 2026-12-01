@@ -439,12 +439,14 @@ export class NativeBackendService {
     return driver.stored.requests(this.host, session, profile, { lane, ...(agentId ? { agentId } : {}), signal });
   }
 
-  async usageTranscript(sessionId: string, known?: string): Promise<UsageTranscript | undefined | null> {
+  async usageTranscript(sessionId: string, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined | null> {
+    signal?.throwIfAborted();
     const session = this.options.store.getSession(sessionId);
     if (this.unavailable(this.backendId(session))) return null;
     const { driver, profile } = await this.resolve(session);
     if (!driver.stored?.usage) return null;
-    return driver.stored.usage(this.host, session, profile, known);
+    signal?.throwIfAborted();
+    return driver.stored.usage(this.host, session, profile, known, signal);
   }
 
   usageTranscriptBackendIds(): NativeBackendId[] { return this.registry.list().filter((driver) => driver.stored?.usage).map((driver) => driver.id); }

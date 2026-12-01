@@ -6,13 +6,13 @@ import {
   ACTIVITY_BLOB_LIMIT, ACTIVITY_DETAIL_LIMIT, ActivityLedger, activityId, activityOfEvent, activityTitle, clipDetail, isLiveActivity,
 } from '../../journal/activity.js';
 import type { CodexFlavor } from './flavors.js';
-import { lastRolloutCompaction } from './rollout-records.js';
+import { compactionProjection, lastRolloutCompaction, readLatestRolloutValue } from './rollout-records.js';
 import { turnStatus } from './transcript.js';
 import type { CodexSubagentWatch, RpcItem, RpcTurn } from './types.js';
-import { asArray, asRecord, readFileTail, str } from './util.js';
+import { asArray, asRecord, str } from './util.js';
 
 /** Bytes of the rollout's tail read for the compaction summary: a `compacted` row carries the replacement history. */
-const SUMMARY_TAIL_BYTES = 4 * 1024 * 1024;
+const SUMMARY_SCAN_BLOCK_BYTES = 4 * 1024 * 1024;
 /** Fewest ms between two `thread/backgroundTerminals/list` calls, and how often a live one is looked at again. */
 const LIST_MIN_MS = 500;
 const LIVE_POLL_MS = 3_000;
@@ -232,7 +232,7 @@ export class CodexActivities {
         const file = await this.host.rolloutFile(threadId);
         const current = this.ledger.get(id);
         if (!file || !current) return;
-        const summary = lastRolloutCompaction(await readFileTail(file, SUMMARY_TAIL_BYTES));
+        const summary = await readLatestRolloutValue(file, '"compacted"', SUMMARY_SCAN_BLOCK_BYTES, compactionProjection, lastRolloutCompaction);
         const wrote = summary?.timestamp ? Date.parse(summary.timestamp) : Number.NaN;
         const started = current.startedAt ? Date.parse(current.startedAt) : Number.NaN;
         if (!summary?.message || (Number.isFinite(wrote) && Number.isFinite(started) && wrote < started - 1_000)) continue;

@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
-import { readContextFile } from '../../context-references/read-file.js';
+import { contextTranscriptRows, type Projection } from '../shared/context-transcript.js';
+import { captureTranscriptFile } from '../shared/transcript-file.js';
 import { parseNativeModelSelection } from '../shared/model-selection.js';
 import { streamDroidDiscussion } from './discussion.js';
 import { queryDirectory } from '../shared/query-directory.js';
@@ -17,12 +18,21 @@ import type {
   NativeDriverStored,
 } from '../types.js';
 import { DroidExternalSessions } from './external.js';
-import { droidSessionsRoot, findDroidTranscript, parseDroidTranscript, projectDroidChain, validateDroidSessionId } from './history.js';
+import { isDroidPrompt, isHiddenMessage, type DroidMessage } from './events.js';
+import { droidSessionsRoot, findDroidTranscript, parseDroidEntries, projectDroidChain, validateDroidSessionId } from './history.js';
 import { closeDroidRuntime, DROID_AUTONOMY_LEVELS, DROID_MODES, getDroidRuntime, listDroidModels, listDroidSlashItems, probeDroidCli } from './runtime.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
 
 const BACKEND_ID: NativeBackendId = 'droid';
 const PROFILE_ID = 'local';
+
+const contextTree = {
+  type: true, id: true, parentId: true, timestamp: true, seq: true,
+  message: { role: true, visibility: true, content: { '*': { type: true } } },
+} satisfies Record<string, Projection>;
+const contextBodies = {
+  message: { content: { '*': { type: true, text: true, mediaType: true, mimeType: true, source: { media_type: true } } } },
+} satisfies Record<string, Projection>;
 
 function envValue(name: string): string | undefined {
   const value = process.env[name]?.trim();
@@ -208,13 +218,33 @@ export class DroidBackendAdapter implements NativeBackendDriver {
 
   private async readContextTranscript(host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }) {
     if (!session.nativeSessionId) return [];
-    const file = await findDroidTranscript(session.nativeSessionId, host.getProject(session.projectId).cwd);
+    const file = await findDroidTranscript(session.nativeSessionId, host.getProject(session.projectId).cwd, undefined, options.signal);
     if (!file) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'The native history file is unavailable', 409);
-    const transcript = parseDroidTranscript(await readContextFile(file, options.maxBytes, options.signal), file, session.nativeSessionId);
-    return projectDroidChain(transcript, { sessionId: session.id, unbounded: true }, messageId => {
-      const runId = host.findRunIdByNativeMessage(session.id, messageId);
-      return runId ? { runId, commandId: '' } : undefined;
-    }).filter(event => event.type === 'user_message_chunk' || event.type === 'agent_message_chunk');
+    const readOptions = { ...options, stamp: await captureTranscriptFile(file), includeUnterminated: true };
+    const budget = { bytes: 0, rows: 0 };
+    const rows: Array<Record<string, unknown>> = [], lineOf = new Map<string, number>();
+    for await (const { row, line } of contextTranscriptRows(file, contextTree, readOptions, budget, row => row.type === 'message')) {
+      rows.push(row);
+      if (typeof row.id === 'string') lineOf.set(row.id, line);
+    }
+    const transcript = parseDroidEntries(rows, file, session.nativeSessionId);
+    const visible = new Map<number, DroidMessage>();
+    for (const message of transcript.chain) {
+      const line = lineOf.get(message.id);
+      if (line !== undefined && (isDroidPrompt(message) || (message.role === 'assistant' && !isHiddenMessage(message)))) visible.set(line, message);
+    }
+    if (!visible.size) { options.signal.throwIfAborted(); return []; }
+    for await (const { row, line } of contextTranscriptRows(file, index => visible.has(index) ? contextBodies : undefined, readOptions, budget)) {
+      const content = (row.message as { content?: unknown } | undefined)?.content;
+      if (Array.isArray(content)) visible.get(line)!.content = content;
+    }
+    options.signal.throwIfAborted();
+    return projectDroidChain(transcript, { sessionId: session.id, unbounded: true }, false).flatMap(event => {
+      if (event.type === 'agent_message_chunk') return [event];
+      if (event.type !== 'user_message_chunk') return [];
+      const id = (event.raw as { id?: unknown } | undefined)?.id;
+      return typeof id === 'string' ? [{ ...event, nativeAliases: [id] }] : [event];
+    });
   }
 
   private readShareTranscript(host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, options?: NativeShareReadOptions) {

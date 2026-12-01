@@ -527,8 +527,8 @@ export interface NativeDriverStored {
    * equals `known` returns `undefined` unparsed; a missing one is an empty result, and a failed
    * read throws so the caller retries later.
    */
-  usage?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string): Promise<UsageTranscript | undefined>;
-  /** Bounded cold history used by explicit references; must not start a runtime or follow children. */
+  usage?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined>;
+  /** Bounded cold history for explicit references. `maxBytes` bounds projected fields; raw bytes are streamed within `signal`. */
   context?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }): Promise<NativeWorkbenchEvent[]>;
   /** Bytes returned by one tool call in this session's stored transcript. The driver owns and validates the reference. */
   image?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, snapshot: string, maxBytes: number): Promise<Buffer | undefined>;

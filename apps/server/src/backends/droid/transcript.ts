@@ -1,13 +1,16 @@
-import { open } from 'node:fs/promises';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { transcriptBatch } from '../shared/transcript-batch.js';
+import { captureTranscriptFile, transcriptLines, type TranscriptLine } from '../shared/transcript-file.js';
 import { dirname, join } from 'node:path';
 import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { activityId } from '../../journal/activity.js';
+import { AppError } from '../../errors.js';
 import type { LaneWriter, SubagentInfo, TranscriptSource, TurnEndStatus } from '../../journal/ingest.js';
 import {
   droidBackgroundActivity, droidBackgroundEnd, droidBlockEventId, droidFireAndForgetResult, droidTurnEndId, isDroidPrompt, isHiddenMessage,
   messageFromJsonl, projectDroidMessage, projectDroidTurnEnd, type DroidMessage,
 } from './events.js';
-import { validateDroidSessionId } from './history.js';
+import { projectOversizedDroidRecord, validateDroidSessionId } from './history.js';
 
 /*
  * Droid's transcript as the session journal reads it (docs/SYNC-V3.md, 写入契约). Droid only appends to a
@@ -26,7 +29,6 @@ const TAIL_BYTES = 1024 * 1024;
 const COMMIT_EVENTS = 256;
 /** Droid may report a message just before its line reaches the file, so a report is followed by one more look. */
 const SETTLE_MS = 250;
-const READ_CHUNK = 1024 * 1024;
 /** A read gives the event loop back after about this long, between lines. */
 const SLICE_MS = 20;
 const COMPACTION_TITLE = '上下文压缩';
@@ -59,6 +61,8 @@ export interface DroidTranscriptOptions {
 interface ReadState {
   /** Byte offset of the next line. */
   o: number;
+  /** Old cursors have no file identity until the next committed read. */
+  file?: { dev: number; ino: number };
   /** Starting byte offset of this lane's read window (non-zero only for a tail scratch window). */
   start?: number;
   /** The last message read; a message naming another parent starts a new branch (a rewind). */
@@ -85,9 +89,9 @@ interface ReadState {
 }
 
 function encode(state: ReadState, offset: number): string {
-  const { start, leaf, turn, open, run, auto, pending, cue, at, ff, kids, sa } = state;
+  const { start, file, leaf, turn, open, run, auto, pending, cue, at, ff, kids, sa } = state;
   return JSON.stringify({
-    o: offset, ...(start ? { start } : {}), leaf, turn, open, run, auto, ...(pending?.length ? { pending } : {}), cue, at,
+    o: offset, file, ...(start ? { start } : {}), leaf, turn, open, run, auto, ...(pending?.length ? { pending } : {}), cue, at,
     ...(ff && Object.keys(ff).length ? { ff } : {}), ...(kids && Object.keys(kids).length ? { kids } : {}),
     ...(sa && Object.keys(sa).length ? { sa } : {}),
   });
@@ -123,64 +127,27 @@ function turnStatus(reason: string): TurnEndStatus {
   return reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed';
 }
 
-interface Line { text: string; start: number; end: number }
-
-/**
- * The complete lines of `path` from byte `from`, about `limit` bytes of them (a longer line is read
- * whole). A last line without its newline is still being written and is left for the next read.
- */
-async function readLines(path: string, from: number, limit: number): Promise<{ lines: Line[]; end: number; eof: boolean }> {
-  let file;
-  try { file = await open(path, 'r'); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { lines: [], end: from, eof: true };
-    throw error;
-  }
-  try {
-    const { size } = await file.stat();
-    const lines: Line[] = [];
-    let offset = from, position = from, pending = Buffer.alloc(0);
-    while (position < size && offset - from < limit) {
-      // Grows with an unfinished line, so a huge one costs linear time.
-      const chunk = Buffer.allocUnsafe(Math.min(Math.max(READ_CHUNK, pending.length), size - position));
-      const { bytesRead } = await file.read(chunk, 0, chunk.length, position);
-      if (!bytesRead) break;
-      position += bytesRead;
-      pending = pending.length ? Buffer.concat([pending, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead);
-      let at = 0;
-      for (let newline = pending.indexOf(10); newline >= 0 && offset - from < limit; newline = pending.indexOf(10, at)) {
-        lines.push({ text: pending.toString('utf8', at, newline), start: offset, end: offset + newline + 1 - at });
-        offset += newline + 1 - at;
-        at = newline + 1;
-      }
-      pending = pending.subarray(at);
-    }
-    return { lines, end: offset, eof: offset >= size || offset - from < limit };
-  } finally {
-    await file.close();
-  }
-}
+type Line = Pick<TranscriptLine, 'start' | 'end'>;
 
 async function sizeOf(path: string): Promise<number | undefined> {
-  try {
-    const file = await open(path, 'r');
-    try { return (await file.stat()).size; } finally { await file.close(); }
-  } catch {
-    return undefined;
-  }
+  try { return (await captureTranscriptFile(path)).size; } catch { return undefined; }
 }
 
 /** Where a tail window of about {@link TAIL_BYTES} starts: at a prompt, so every turn in it is whole; 0 when none is later than the start. */
-async function tailStart(path: string, size: number): Promise<number> {
-  for (let span = TAIL_BYTES; ; span *= 2) {
+async function tailStart(path: string, size: number, signal: AbortSignal): Promise<number> {
+  const stamp = await captureTranscriptFile(path);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs)]);
+  for (let span = TAIL_BYTES; span <= SERVER_BUDGET.backgroundReadBytes; span *= 2) {
     const from = Math.max(0, size - span);
-    const { lines } = await readLines(path, from, size - from);
-    // A window that starts mid-line has a fragment for its first line.
-    for (const line of from > 0 ? lines.slice(1) : lines) {
+    for await (const line of transcriptLines(path, { stamp, start: from, signal: deadline, allowAppend: true })) {
+      // A window that starts mid-line has a fragment for its first line.
+      if (line.text === undefined || (from > 0 && line.start === from)) continue;
       const message = messageFromJsonl(entryOf(line.text));
       if (message && isDroidPrompt(message)) return line.start;
     }
-    if (from === 0) return 0;
+    if (from === 0) break;
   }
+  return 0;
 }
 
 /** Droid's session file of one conversation, read into its lanes. */
@@ -200,13 +167,17 @@ export class DroidTranscriptSource implements TranscriptSource {
     if (Math.max(decode(w.cursor)?.o ?? 0, decode(w.scratch?.cursor ?? null)?.o ?? 0) > size) w.rebuild('identity-changed');
     let window: number | undefined;
     if (w.cursor === null && !w.scratch && size > PULL_BYTES) {
-      window = await tailStart(path, size);
+      window = await tailStart(path, size, signal);
       if (window > 0) w.openScratch();
     }
     const scratch = w.scratch;
     if (scratch) {
-      const start = window ?? await tailStart(path, size);
-      if (!await this.read(scratch, path, decode(scratch.cursor) ?? { o: start, start }, Infinity, signal, true, true)) return { caughtUp: false };
+      let state = decode(scratch.cursor);
+      if (!state) {
+        const start = window ?? await tailStart(path, size, signal);
+        state = { o: start, start };
+      }
+      if (!await this.read(scratch, path, state, Infinity, signal, true, true)) return { caughtUp: false };
     }
     const caughtUp = await this.read(w, path, decode(w.cursor) ?? { o: 0 }, PULL_BYTES, signal, !scratch, false);
     return { caughtUp: caughtUp && !signal.aborted };
@@ -307,25 +278,43 @@ class LaneRead {
   ) {}
 
   async run(limit: number, live: boolean): Promise<boolean> {
-    const { lines, end, eof } = await readLines(this.path, this.state.o, limit);
-    let slice = performance.now();
-    for (const line of lines) {
-      if (this.signal?.aborted) { this.flush(line.start); return false; }
-      const entry = entryOf(line.text);
-      if (entry?.type === 'agent_turn_outcome') this.outcome(entry, line);
-      else if (entry?.type === 'compaction_state') this.compaction(entry, line);
-      else {
-        const message = messageFromJsonl(entry);
-        if (message && !await this.message(message, line)) return false;
+    let end = this.state.o;
+    let eof: boolean;
+    const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+    const signal = this.signal ? AbortSignal.any([this.signal, deadline]) : deadline;
+    do {
+      const batch = await transcriptBatch(this.path, end, Math.min(limit, PULL_BYTES), signal, () => true);
+      if (batch.stamp) {
+        const { dev, ino, size } = batch.stamp;
+        if (end > size || this.state.file && (dev !== this.state.file.dev || ino !== this.state.file.ino)) {
+          this.w.rebuild('identity-changed');
+          return false;
+        }
+        this.state.file = { dev, ino };
       }
-      if (this.events.length >= COMMIT_EVENTS || performance.now() - slice >= SLICE_MS) this.flush(line.end);
-      if (performance.now() - slice >= SLICE_MS) {
-        await new Promise(resolve => setImmediate(resolve));
-        slice = performance.now();
+      end = batch.end;
+      eof = batch.eof;
+      let slice = performance.now();
+      for (const line of batch.lines) {
+        if (this.signal?.aborted) { this.flush(line.start); return false; }
+        const entry = line.text === undefined
+          ? await projectOversizedDroidRecord(this.path, line, batch.stamp!, signal, true)
+          : entryOf(line.text);
+        if (entry?.type === 'agent_turn_outcome') this.outcome(entry, line);
+        else if (entry?.type === 'compaction_state') this.compaction(entry, line);
+        else {
+          const message = messageFromJsonl(entry);
+          if (message && !await this.message(message, line)) return false;
+        }
+        if (this.events.length >= COMMIT_EVENTS || performance.now() - slice >= SLICE_MS) this.flush(line.end);
+        if (performance.now() - slice >= SLICE_MS) {
+          await new Promise(resolve => setImmediate(resolve));
+          slice = performance.now();
+        }
       }
-    }
-    this.flush(end);
-    this.state.o = end;
+      this.flush(end);
+      this.state.o = end;
+    } while (!eof && limit === Infinity);
     const types = new Map<string, string>();
     if (live && eof && this.main) {
       this.drafts();
@@ -457,15 +446,29 @@ class LaneRead {
    * tail scratch window), rebuild the lane and replay only the kept ancestor chain in order.
    */
   private async rewind(message: DroidMessage, at: number): Promise<boolean> {
-    const { lines } = await readLines(this.path, 0, at);
-    const byId = new Map<string, { message: DroidMessage; start: number }>();
-    for (const line of lines) {
-      const known = messageFromJsonl(entryOf(line.text));
-      if (known) byId.set(known.id, { message: known, start: line.start });
+    const stamp = await captureTranscriptFile(this.path);
+    const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+    const signal = this.signal ? AbortSignal.any([this.signal, deadline]) : deadline;
+    type Ancestor = { start: number; parentId?: string; prompt: boolean; eventIds: string[] };
+    const byId = new Map<string, Ancestor>();
+    let bytes = 0;
+    for await (const line of transcriptLines(this.path, { stamp, end: at, signal, allowAppend: true })) {
+      const entry = line.text === undefined
+        ? await projectOversizedDroidRecord(this.path, line, stamp, signal, true)
+        : entryOf(line.text);
+      const message = messageFromJsonl(entry);
+      if (!message) continue;
+      const eventIds = projectDroidMessage({ ...message, seq: message.seq ?? 0 }, { sessionId: this.source.sessionId }).map(event => event.nativeId);
+      const ancestor = { start: line.start, parentId: message.parentId, prompt: isDroidPrompt(message), eventIds };
+      bytes += Buffer.byteLength(message.id) + Buffer.byteLength(JSON.stringify(ancestor));
+      if (bytes > SERVER_BUDGET.parsedTranscriptBytes || byId.size >= SERVER_BUDGET.transcriptIndexEntries) {
+        throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The Droid branch index exceeds the history read limit', 413);
+      }
+      byId.set(message.id, ancestor);
     }
     const kept = new Set([message.id]);
-    const ancestors: Array<{ message: DroidMessage; start: number }> = [];
-    for (let id = message.parentId; id && !kept.has(id); id = byId.get(id)?.message.parentId) {
+    const ancestors: Ancestor[] = [];
+    for (let id = message.parentId; id && !kept.has(id); id = byId.get(id)?.parentId) {
       kept.add(id);
       const found = byId.get(id);
       if (found) ancestors.push(found);
@@ -473,17 +476,9 @@ class LaneRead {
     const windowStart = this.state.start ?? 0;
     const buffered = new Set(this.events.map(event => event.nativeId));
     const parentRow = message.parentId ? byId.get(message.parentId) : undefined;
-    let missingAncestor = Boolean(parentRow && parentRow.start < windowStart);
-    if (!missingAncestor) {
-      for (const { message: ancestor, start } of ancestors) {
-        if (start < windowStart || isHiddenMessage(ancestor)) continue;
-        const projected = projectDroidMessage({ ...ancestor, seq: ancestor.seq ?? 0 }, { sessionId: this.source.sessionId });
-        if (projected.some(event => !buffered.has(event.nativeId) && !this.w.event(event.nativeId))) {
-          missingAncestor = true;
-          break;
-        }
-      }
-    }
+    const missingAncestor = Boolean(parentRow && parentRow.start < windowStart)
+      || ancestors.some(ancestor => ancestor.start >= windowStart
+        && ancestor.eventIds.some(id => !buffered.has(id) && !this.w.event(id)));
     if (missingAncestor) {
       this.w.rebuild('identity-changed');
       if (this.isScratch) return false;
@@ -491,9 +486,12 @@ class LaneRead {
       this.retired = [];
       for (const key of Object.keys(this.state) as Array<keyof ReadState>) delete this.state[key];
       this.state.o = 0;
+      this.state.file = { dev: stamp.dev, ino: stamp.ino };
       let onKeptBranch = false;
-      for (const line of lines) {
-        const entry = entryOf(line.text);
+      for await (const line of transcriptLines(this.path, { stamp, end: at, signal, allowAppend: true })) {
+        const entry = line.text === undefined
+          ? await projectOversizedDroidRecord(this.path, line, stamp, signal, true)
+          : entryOf(line.text);
         if (entry?.type === 'agent_turn_outcome') {
           const turnId = str(entry.turnId);
           if (turnId && kept.has(turnId)) this.outcome(entry, line);
@@ -511,16 +509,18 @@ class LaneRead {
       this.flush(at);
       return true;
     }
-    const left: DroidMessage[] = [];
-    for (let id = this.state.leaf, seen = new Set<string>(); id && !kept.has(id) && !seen.has(id); id = byId.get(id)?.message.parentId) {
+    const prompts = new Set<string>();
+    const retired: string[] = [];
+    for (let id = this.state.leaf, seen = new Set<string>(); id && !kept.has(id) && !seen.has(id); id = byId.get(id)?.parentId) {
       seen.add(id);
-      const gone = byId.get(id)?.message;
-      if (gone) left.push(gone);
+      const gone = byId.get(id);
+      if (!gone) continue;
+      if (gone.prompt) prompts.add(id);
+      for (const eventId of gone.eventIds) retired.push(eventId);
     }
-    if (!left.length) return true;
-    const prompts = new Set(left.filter(isDroidPrompt).map(item => item.id));
-    for (const item of left) this.retired.push(...projectDroidMessage({ ...item, seq: item.seq ?? 0 }, { sessionId: this.source.sessionId }).map(event => event.nativeId));
-    this.retired.push(...[...prompts].map(droidTurnEndId));
+    if (!retired.length && !prompts.size) return true;
+    for (const eventId of retired) this.retired.push(eventId);
+    for (const prompt of prompts) this.retired.push(droidTurnEndId(prompt));
     this.flush(at);
     const { state, w } = this;
     const when = state.at ?? message.createdAt;

@@ -1,6 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { prepareBlob, readStoredBlob, writeExternalBlob, type PreparedBlob, type StoredBlobRow } from './blob-store.js';
+import { STORAGE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { prepareBlob, readStoredBlob, storedBlobChunks, writeExternalBlob, type PreparedBlob, type StoredBlobRow } from './blob-store.js';
 import { foldProjection, emptyProjection, projectionCheck, type JournalFoldRow, type SessionProjection } from './projection.js';
 import {
   compactJournalDrafts, compactJournalSuperseded, recompressSmallJournalBlobs,
@@ -307,6 +308,25 @@ export class Journal {
     return row ? readStoredBlob(row, this.blobsDir) : undefined;
   }
 
+  async *blobChunks(hash: string, signal: AbortSignal): AsyncGenerator<Buffer> {
+    const row = this.sql('SELECT hash,codec,external,size,length(bytes) AS encodedSize FROM blobs WHERE hash=?')
+      .get(hash) as (StoredBlobRow & { size: number; encodedSize: number | null }) | undefined;
+    if (!row) throw new Error('Journal blob is unavailable');
+    yield* storedBlobChunks(row, this.blobsDir, row.size, signal, this.inlineBlobChunks(hash, row.encodedSize ?? 0, signal));
+  }
+
+  // Older databases and in-memory stores may keep the entire encoded blob in SQLite.
+  private *inlineBlobChunks(hash: string, encodedSize: number, signal: AbortSignal): Generator<Uint8Array> {
+    const read = this.sql('SELECT substr(bytes,?,?) AS part FROM blobs WHERE hash=? AND external=0');
+    for (let start = 0; start < encodedSize;) {
+      signal.throwIfAborted();
+      const row = read.get(start + 1, STORAGE_BUDGET.blobExternalBytes, hash) as { part: Uint8Array } | undefined;
+      if (!row?.part?.length) throw new Error('Journal blob changed while reading');
+      start += row.part.length;
+      yield row.part;
+    }
+  }
+
   blobSize(hash: string): number | undefined {
     const row = this.sql('SELECT size FROM blobs WHERE hash=?').get(hash) as { size: number } | undefined;
     return row?.size;
@@ -414,6 +434,21 @@ export class Journal {
         seq: raw.seq, kind: raw.kind, nativeId: raw.native_id, rev: raw.rev, ...(raw.turn_id ? { turnId: raw.turn_id } : {}), at: raw.at, inline: raw.payload,
         ...(raw.blob_ref ? { blobRef: raw.blob_ref, ...(raw.blob_size !== null ? { blobSize: raw.blob_size } : {}) } : {}),
       }));
+  }
+
+  /** First-seen order, latest revision at the fixed sequence. Only previews and blob lengths cross into JS. */
+  storedEntityPage(key: string, after: number, through: number, limit: number): Array<StoredJournalRow & { identity: number }> {
+    const rows = this.sql(`SELECT first.seq AS identity,e.seq,e.kind,e.native_id,e.rev,e.turn_id,e.at,e.payload,e.blob_ref,b.size AS blob_size
+      FROM journal_events first JOIN journal_events e ON e.session_id=first.session_id AND e.seq=(
+        SELECT seq FROM journal_events WHERE session_id=first.session_id AND native_id=first.native_id AND seq<=? ORDER BY rev DESC LIMIT 1)
+      ${EVENT_JOIN}
+      WHERE first.session_id=? AND first.rev=1 AND first.seq>? AND first.seq<=? ORDER BY first.seq LIMIT ?`)
+      .all(through, key, after, through, limit) as unknown as Array<RawRow & { identity: number; blob_size: number | null }>;
+    return rows.map(row => ({
+      identity: row.identity, seq: row.seq, kind: row.kind, nativeId: row.native_id, rev: row.rev,
+      ...(row.turn_id ? { turnId: row.turn_id } : {}), at: row.at, inline: row.payload,
+      ...(row.blob_ref ? { blobRef: row.blob_ref, ...(row.blob_size !== null ? { blobSize: row.blob_size } : {}) } : {}),
+    }));
   }
 
   storedRow(key: string, seq: number): (StoredJournalRow & { digest: string; text: string; blobMissing?: true }) | undefined {

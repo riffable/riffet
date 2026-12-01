@@ -49,6 +49,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 - App Server JSON-RPC：入口是 `runtime.ts#onNotification` 和 `runtime.ts#onServerRequest`。录制数据按 CLI 版本存放在 `fixtures/app-server/` 下，场景见 `recording.ts#CODEX_SCENARIOS`；TRAE CLI（`traex`）录制 answer 与 command，放在 `fixtures/traex/`，不含 hook，用 `pnpm record traex <场景>`。
 - Codex 0.172.0 和 TRAE CLI 0.217.0 的录制使用真实 CLI 和回环模型服务。Codex 场景包括命令、审批、中断和 App Server 重连，TRAE 包括回复和 Bash。两者都用新版继续过上一版本写入的线程，历史条目 id 保留。
 - rollout JSONL（`$CODEX_HOME/sessions/`）：用量、计划与分享读取，解析入口 `rollout-records.ts#rolloutRows`。录制数据在 `fixtures/rollout/`，只保留解析器读取的记录类型。
+- 计划按 rollout 的已提交行增量恢复。补录、分享和请求追踪按固定的文件边界读取，文件更换或缩小时重新读取。用量补录只取计数和回合边界，即使结束记录附带长回答也能结算。上下文占用和压缩摘要从尾部向前定位，压缩记录里的替换历史不进入摘要。
 - `imageGeneration`（rollout 中为 `Extension` + `kind: 'image_gen.generation'`，app-server 提升为顶层 `ThreadItem`）：按 `kind: 'image_generation'` 工具项投影，优先引用 `savedPath`，在 `raw` 与分享 rollout 中剥离超大内联 `result` base64；计入 `metering.ts` 的工具等待，完成通知补写 `title`/`rawInput`/`locations` 与实时项对齐。
 - 打断后，未完成的回答不在 CLI 的定稿副本里（`thread/turns/list` 只返回用户消息），会话日志里也就没有这段回答。
 - hook（PreToolUse / PostToolUse，只处理 Bash）：`observation.ts#CodexObservation`，记录命令改动的文件。hook 载荷与 App Server 消息录在同一份录制里；回放不投递它们（算改动需要真实的工作区），由 `recording.ts#hookProblems` 检查观察依赖的约定：每条命令有一对 hook，`tool_use_id` 是 item id，`session_id` 是线程，PreToolUse 先于 item 完成。

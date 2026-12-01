@@ -1,8 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { findCodexRollout, parseRolloutContext, parseRolloutUsage } from './rollout-usage.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { captureTranscriptFile } from '../shared/transcript-file.js';
+import { findCodexRollout, parseRolloutContext, parseRolloutUsage, readRolloutUsage } from './rollout-usage.js';
 
 const THREAD = '01a11b9b-9b5d-7303-8091-b6e4d2afea96';
 const usage = (input: number, cached: number, output: number, reasoning = 0) => ({
@@ -50,6 +52,18 @@ describe('parseRolloutUsage', () => {
       { stepId: 'turn:t1', inputTokens: 100, cacheReadTokens: 0, outputTokens: 10 },
       { stepId: 'turn:t2', inputTokens: 200 - 140, cacheReadTokens: 140, outputTokens: 20 },
     ]);
+  });
+
+  it('settles usage when a committed turn boundary also carries an oversized response', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'riffet-rollout-usage-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'rollout.jsonl');
+    await writeFile(path, `${started('t1', '2026-10-08T13:02:25.000Z')}\n${recorded('t1', usage(10, 2, 5))}\n{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"`);
+    const chunk = Buffer.alloc(1024 * 1024, 'A');
+    for (let bytes = 0; bytes <= SERVER_BUDGET.transcriptLineBytes; bytes += chunk.length) await appendFile(path, chunk);
+    await appendFile(path, '","turn_id":"t1"}}');
+    const stamp = await captureTranscriptFile(path);
+    expect(await readRolloutUsage(path, THREAD, stamp, false)).toMatchObject([{ stepId: 'turn:t1', inputTokens: 8, outputTokens: 5 }]);
   });
 });
 

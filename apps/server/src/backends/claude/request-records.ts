@@ -1,9 +1,10 @@
 import { access } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { TRACE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
 import type { TracePromptBlock, TraceRequests, TraceToolDefinition } from '../../../../../packages/contracts/src/trace.js';
 import type { Session } from '../../../../../packages/contracts/src/index.js';
-import { contentText, isRecord, noRequests, readRecordLines, stringOf, TraceRequestsBuilder } from '../shared/trace-requests.js';
+import { contentText, isRecord, noRequests, readRecordLines, stringOf, TraceRequestsBuilder, TraceRetained } from '../shared/trace-requests.js';
 import { findClaudeTranscript } from './history.js';
 
 /*
@@ -17,6 +18,10 @@ import { findClaudeTranscript } from './history.js';
  */
 
 const NEEDLES = ['"api-request'];
+const BLOB_PROJECTION = {
+  type: true, hash: true,
+  message: { role: true, content: { '': true, '*': { type: true, text: true } } },
+} as const;
 
 /** The tool's group: the MCP server of an `mcp__<server>__<tool>` name. */
 const groupOf = (name: string): string | undefined => /^mcp__([^_]+(?:_[^_]+)*?)__/.exec(name)?.[1];
@@ -43,8 +48,9 @@ function systemOf(value: unknown): TracePromptBlock[] {
 /** Parses the lines of one lane's transcripts, in the order they were written. */
 export class ClaudeRequestRecords {
   private readonly builder: TraceRequestsBuilder;
-  private readonly shapes = new Map<string, { system: TracePromptBlock[]; tools: TraceToolDefinition[] }>();
-  private readonly pending: Array<{ id: string; at: string; shape?: string; params?: Record<string, unknown>; source?: string; messages?: number; tail: string[] }> = [];
+  private readonly shapes = new TraceRetained<{ system: TracePromptBlock[]; tools: TraceToolDefinition[] }>(TRACE_BUDGET.requestPrompts);
+  private readonly pending = new TraceRetained<{ id: string; at: string; shape?: string; params?: Record<string, unknown>; source?: string; messages?: number; tail: string[] }>();
+  private requestCount = 0;
 
   constructor(lane: SyncLane) { this.builder = new TraceRequestsBuilder(lane, 'claude', 'request'); }
 
@@ -65,23 +71,31 @@ export class ClaudeRequestRecords {
       const at = stringOf(record.timestamp);
       if (!id || !at) return;
       this.builder.version = stringOf(record.version) ?? this.builder.version;
-      const tail = Array.isArray(record.tail) ? record.tail.filter((hash): hash is string => typeof hash === 'string') : [];
+      const tail: string[] = [];
+      let messages = 0;
+      if (Array.isArray(record.tail)) for (const hash of record.tail) {
+        if (typeof hash !== 'string') continue;
+        messages += 1;
+        if (tail.length < TRACE_BUDGET.requestRecords) tail.push(hash);
+      }
+      if (messages > tail.length) this.builder.truncated = true;
       const keep = typeof record.keep === 'number' && record.keep >= 0 ? record.keep : undefined;
       const shape = stringOf(record.shapeHash);
       const source = stringOf(record.querySource);
-      this.pending.push({
+      this.pending.set(String(++this.requestCount), {
         id, at, tail,
         ...(shape ? { shape } : {}),
         ...(isRecord(record.params) ? { params: record.params } : {}),
         ...(source ? { source } : {}),
-        ...(keep !== undefined ? { messages: keep + tail.length } : {}),
+        ...(keep !== undefined ? { messages: keep + messages } : {}),
       });
     }
   }
 
   /** Built once every line is read: a blob may be written after the request that carries it. */
   result(): TraceRequests {
-    for (const request of this.pending) {
+    this.builder.truncated ||= this.pending.truncated || this.shapes.truncated;
+    for (const request of this.pending.values()) {
       const shape = request.shape ? this.shapes.get(request.shape) : undefined;
       const prompt = shape && request.shape ? this.builder.prompt(request.at, shape.system, shape.tools, request.shape) : undefined;
       const model = stringOf(request.params?.model);
@@ -107,19 +121,32 @@ const exists = (path: string) => access(path).then(() => true, () => false);
  */
 export async function readClaudeRequests(session: Session, configDir: string, lane: SyncLane, agentId: string | undefined, signal: AbortSignal): Promise<TraceRequests> {
   const ids = [...(session.previousNativeSessionIds ?? []), ...(session.nativeSessionId ? [session.nativeSessionId] : [])];
-  const transcripts = (await Promise.all(ids.map((id) => findClaudeTranscript(configDir, id)))).filter((file): file is string => Boolean(file));
+  const transcripts: string[] = [];
+  for (const id of ids) {
+    signal.throwIfAborted();
+    const file = await findClaudeTranscript(configDir, id, undefined, signal);
+    if (file) transcripts.push(file);
+  }
   let files = transcripts;
   if (lane !== 'main') {
     // The id names a file; one that is not a plain id (from a damaged or imported journal) must not walk out of the folder.
     if (!agentId || !/^[\w-]{1,128}$/.test(agentId)) return noRequests(lane, 'missing', 'claude');
     const children = transcripts.map((file) => join(dirname(file), basename(file, '.jsonl'), 'subagents', `agent-${agentId}.jsonl`));
     const found: string[] = [];
-    for (const child of children) if (await exists(child)) found.push(child);
+    for (const child of children) {
+      signal.throwIfAborted();
+      if (await exists(child)) found.push(child);
+    }
     files = found;
   }
+  signal.throwIfAborted();
   if (!files.length) return noRequests(lane, 'missing', 'claude');
   const records = new ClaudeRequestRecords(lane);
-  const read = await readRecordLines(files, NEEDLES, (record) => records.line(record), signal);
-  if (read !== 'read') return noRequests(lane, read, 'claude');
-  return records.result();
+  const read = await readRecordLines(files, NEEDLES, record => records.line(record), signal, {
+    schema: BLOB_PROJECTION, accept: row => row.type === 'api-request-blob',
+    ignore: row => typeof row.type === 'string' && !row.type.startsWith('api-request'),
+  });
+  if (read === 'missing' || read === 'tooLarge') return noRequests(lane, read, 'claude');
+  const result = records.result();
+  return read === 'partial' ? { ...result, truncated: true } : result;
 }

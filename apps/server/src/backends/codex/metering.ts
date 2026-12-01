@@ -4,10 +4,11 @@ import { isPlausibleSpeed, measuredWindow, runTracker, type RunMetricsTracker } 
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
 import type { CodexTurnMeter, RpcItem } from './types.js';
 import { isCodexToolItem, codexNativeContext } from './transcript.js';
-import { parseRolloutContext } from './rollout-usage.js';
-import { CONTEXT_TAIL_BYTES, CONTEXT_WINDOW_RETRY_MS } from './runtime-limits.js';
+import { readLatestRolloutValue } from './rollout-records.js';
+import { occupancyProjection, parseRolloutContext } from './rollout-usage.js';
+import { CONTEXT_SCAN_BLOCK_BYTES, CONTEXT_WINDOW_RETRY_MS } from './runtime-limits.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
-import { asArray, asRecord, finiteToken, readFileTail, str, titleCase } from './util.js';
+import { asArray, asRecord, finiteToken, str, titleCase } from './util.js';
 
 /** What the metering reads from the runtime it measures. */
 export interface CodexMeteringContext {
@@ -542,8 +543,8 @@ export class CodexContextMeter {
    * `modelContextWindow` is optional and is null for a provider whose model catalog does not say —
    * and a resumed thread reports no usage at all until its next turn. The rollout has both the
    * window and the last request's occupancy, so it is read for whichever of the two the live frames
-   * cannot supply. Only the tail is read, and the lookup is throttled: a provider that never states
-   * a window must not turn every snapshot into a megabyte of file reads.
+   * cannot supply. The search starts at the end, skips oversized rows and is throttled so a
+   * provider that never states a window does not make every snapshot scan the rollout.
    */
   async seedContextWindow(): Promise<void> {
     if (this.contextWindow !== undefined || this.host.bindingScopeMismatch()) return;
@@ -555,7 +556,7 @@ export class CodexContextMeter {
     try {
       const file = await this.host.rolloutFile(threadId);
       if (!file) return;
-      const parsed = parseRolloutContext(await readFileTail(file, CONTEXT_TAIL_BYTES));
+      const parsed = await readLatestRolloutValue(file, '"token_count"', CONTEXT_SCAN_BLOCK_BYTES, occupancyProjection, parseRolloutContext);
       if (!parsed) return;
       this.contextWindow = parsed.size;
       this.noteContext({ used: parsed.used, size: parsed.size, breakdown: parsed.breakdown ?? [] });

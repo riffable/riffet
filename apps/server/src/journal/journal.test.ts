@@ -315,6 +315,18 @@ describe('session journal', () => {
       expect(extMeta.bytes).toBeNull();
       expect(journal.sessionBlob('s', extHash)?.bytes().equals(incompressible)).toBe(true);
 
+      const readChunks = async (hash: string, signal = new AbortController().signal) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of journal.blobChunks(hash, signal)) chunks.push(chunk);
+        return Buffer.concat(chunks);
+      };
+      for (const hash of [mRow!.blobRef!, rows[1]!.blobRef!, extHash]) {
+        expect(await readChunks(hash)).toEqual(journal.getBlob(hash));
+      }
+      await expect(readChunks(extHash, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+      db.prepare('UPDATE blobs SET size=size+1 WHERE hash=?').run(extHash);
+      await expect(readChunks(extHash)).rejects.toThrow('Journal blob content changed');
+
       // GC fence prevents sweeping referenced/unreferenced blobs while a backup snapshot is running.
       journal.drop('s');
       const releaseFence = journal.holdBlobGc();

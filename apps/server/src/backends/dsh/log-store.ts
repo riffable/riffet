@@ -3,6 +3,7 @@ import { watch as watchFiles } from 'node:fs';
 import { readdir, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../../errors.js';
 import { resolveExecutable, type DshRuntimeSettings } from './settings.js';
 import { asRecord } from './util.js';
@@ -17,9 +18,9 @@ export interface DshLog {
 /** DSH's stored session logs, read only. */
 export interface DshLogReader {
   /** A token that changes whenever the stored log does; undefined when DSH stores no such session. */
-  revision(id: string): Promise<string | undefined>;
+  revision(id: string, signal?: AbortSignal): Promise<string | undefined>;
   /** The whole stored log, or undefined when DSH stores no such session. */
-  read(id: string): Promise<DshLog | undefined>;
+  read(id: string, signal?: AbortSignal): Promise<DshLog | undefined>;
   /**
    * Calls `listener` with the id of each stored session whose files change, whoever writes them; with
    * undefined, now and then, where the store cannot tell. Returns how to stop.
@@ -31,10 +32,11 @@ export interface DshLogReader {
 const UNWATCHED_POLL_MS = 5_000;
 
 interface StoredHeader { id?: unknown; cwd?: unknown; createdAt?: unknown }
-interface SessionHandle { readonly header: StoredHeader; read(): Promise<{ events: readonly unknown[] }>; close(): Promise<void> }
+type PersistenceReadOptions = { signal?: AbortSignal };
+interface SessionHandle { readonly header: StoredHeader; read(offset?: number, length?: number, options?: PersistenceReadOptions): Promise<{ events: readonly unknown[] }>; close(): Promise<void> }
 interface SessionPersistence {
-  stat(id: string): Promise<{ revision: string; header: StoredHeader } | undefined>;
-  open(id: string, access: 'read'): Promise<SessionHandle>;
+  stat(id: string, options?: PersistenceReadOptions): Promise<{ revision: string; header: StoredHeader } | undefined>;
+  open(id: string, access: 'read', options?: PersistenceReadOptions): Promise<SessionHandle>;
 }
 interface ReadContext { fiber: { dispose(): Promise<void> }; sessionPersistence: SessionPersistence }
 
@@ -93,6 +95,10 @@ function withImagePaths(event: unknown, attachments: string): unknown {
 const isNotFound = (error: unknown): boolean => (error as { name?: unknown } | undefined)?.name === 'SessionPersistenceNotFoundError'
   || (error as { constructor?: { name?: unknown } } | undefined)?.constructor?.name === 'SessionPersistenceNotFoundError';
 
+const journalRecords = new Set([
+  'turn/start', 'turn/end', 'job/registered', 'job/settled', 'user/message', 'assistant/message', 'tool/call', 'tool/result', 'todo/write',
+]);
+
 /**
  * The profile's stored sessions through DSH's own persistence backend (`dsh-session-persistence-jsonl`),
  * mounted once and kept: only read handles are opened, which never take ownership and work while DSH
@@ -133,23 +139,48 @@ export class DshLogStore implements DshLogReader {
     }
   }
 
-  async revision(id: string): Promise<string | undefined> {
+  async revision(id: string, signal?: AbortSignal): Promise<string | undefined> {
+    signal?.throwIfAborted();
     const { sessionPersistence } = await this.persistence();
-    return (await sessionPersistence.stat(id))?.revision;
+    signal?.throwIfAborted();
+    return (await sessionPersistence.stat(id, { signal }))?.revision;
   }
 
-  async read(id: string): Promise<DshLog | undefined> {
+  async read(id: string, signal?: AbortSignal): Promise<DshLog | undefined> {
+    const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+    signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    signal.throwIfAborted();
     const { sessionPersistence } = await this.persistence();
+    signal.throwIfAborted();
     let handle: SessionHandle;
-    try { handle = await sessionPersistence.open(id, 'read'); } catch (error) { if (isNotFound(error)) return undefined; throw error; }
+    try { handle = await sessionPersistence.open(id, 'read', { signal }); }
+    catch (error) { signal.throwIfAborted(); if (isNotFound(error)) return undefined; throw error; }
     try {
-      const { events } = await handle.read();
+      // The JSONL SDK currently validates and decodes the full generation before slicing a page.
+      const { events } = await handle.read(0, undefined, { signal });
+      signal.throwIfAborted();
+      if (events.length > SERVER_BUDGET.transcriptIndexEntries) throw historyTooLarge();
       const attachments = join(this.settings.profileHome, 'attachments', 'v1');
       const { createdAt, cwd } = handle.header;
+      const records: unknown[] = [];
+      let bytes = 0;
+      for (const [index, event] of events.entries()) {
+        if (index % 128 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+        signal.throwIfAborted();
+        // Other records still carry the time used by the journal's job display threshold.
+        const record = asRecord(event);
+        const retained = typeof record?.type === 'string' && journalRecords.has(record.type)
+          ? withImagePaths(record, attachments)
+          : record ? { time: record.time } : undefined;
+        if (!retained) { records.push(undefined); continue; }
+        bytes += Buffer.byteLength(JSON.stringify(retained));
+        if (bytes > SERVER_BUDGET.parsedTranscriptBytes) throw historyTooLarge();
+        records.push(retained);
+      }
       return {
         ...(typeof createdAt === 'number' ? { createdAt } : {}),
         ...(typeof cwd === 'string' ? { cwd } : {}),
-        events: events.map(event => withImagePaths(event, attachments)),
+        events: records,
       };
     } finally { await handle.close().catch(() => undefined); }
   }
@@ -201,4 +232,8 @@ export class DshLogStore implements DshLogReader {
     const context = await mounting?.catch(() => undefined);
     await context?.fiber.dispose();
   }
+}
+
+function historyTooLarge(): AppError {
+  return new AppError('NATIVE_HISTORY_TOO_LARGE', 'The DSH conversation history exceeds the journal read limit', 413);
 }

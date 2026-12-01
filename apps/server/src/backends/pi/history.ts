@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/index.js';
+import { captureTranscriptFile, transcriptChunks, transcriptLines, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
+import { projectTranscript, type Projection } from '../shared/context-transcript.js';
 
 /*
  * pi's own session file (docs/PI.md): an append-only JSONL tree. The first line is a session header
@@ -14,7 +17,6 @@ import { SERVER_BUDGET } from '../../../../../packages/contracts/src/index.js';
 
 /** The same characters pi accepts for a session id; the file name adds a timestamp before it. */
 const SAFE_SESSION_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
-const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
 const HEADER_BYTES = 64 * 1024;
 
 type RecordValue = Record<string, unknown>;
@@ -127,11 +129,12 @@ async function directoryExists(path: string): Promise<boolean> {
 /** The first line of a session file, without reading a long conversation. */
 async function readHeader(path: string): Promise<PiSessionHeader | undefined> {
   let file;
-  try { file = await open(path, 'r'); } catch (error) {
+  try { file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK); } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
   try {
+    if (!(await file.stat()).isFile()) return undefined;
     const buffer = Buffer.alloc(HEADER_BYTES);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     const end = buffer.subarray(0, bytesRead).indexOf(10);
@@ -170,7 +173,8 @@ const located = new Map<string, string>();
  * directory of session files (a project's session directory, or a `sessions` root); a profile's
  * agent directory is accepted too, since `readPiShare` hands over its configured config dir.
  */
-export async function findPiTranscript(nativeSessionId: string, cwd: string, sessionDir?: string): Promise<string | undefined> {
+export async function findPiTranscript(nativeSessionId: string, cwd: string, sessionDir?: string, signal?: AbortSignal): Promise<string | undefined> {
+  signal?.throwIfAborted();
   validatePiSessionId(nativeSessionId);
   const roots: string[] = [];
   const addRoot = (root: string) => { if (!roots.includes(root)) roots.push(root); };
@@ -189,13 +193,17 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
   const cacheKey = JSON.stringify([roots, resolve(cwd), nativeSessionId]);
   const remembered = located.get(cacheKey);
   if (remembered && await exists(remembered) && await verify(remembered, nativeSessionId, cwd)
-    && (await Promise.all(roots.map(root => inside(root, remembered)))).some(Boolean)) return remembered;
+    && (await Promise.all(roots.map(root => inside(root, remembered)))).some(Boolean)) {
+    signal?.throwIfAborted();
+    return remembered;
+  }
 
   const matches = (name: string) => name.endsWith(`_${nativeSessionId}.jsonl`) || name === `${nativeSessionId}.jsonl`;
   const candidates: string[] = [];
   const seen = new Set<string>();
   const add = (path: string) => { if (!seen.has(path)) { seen.add(path); candidates.push(path); } };
   for (const root of roots) {
+    signal?.throwIfAborted();
     // A configured root may itself be one session file.
     if (await exists(root)) { if (matches(basename(root))) add(root); continue; }
     if (!await directoryExists(root)) continue;
@@ -211,6 +219,7 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
     }
     try {
       for (const entry of await readdir(root, { withFileTypes: true })) {
+        signal?.throwIfAborted();
         if (!entry.isDirectory()) continue;
         const directory = join(root, entry.name);
         if (directory === preferred) continue;
@@ -218,42 +227,154 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
           for (const name of await readdir(directory)) if (matches(name)) add(join(directory, name));
         } catch { /* unreadable project directory */ }
       }
-    } catch { /* no sessions directory yet */ }
+    } catch { signal?.throwIfAborted(); }
   }
 
   for (const candidate of candidates) {
+    signal?.throwIfAborted();
     if (!await exists(candidate)) continue;
     if (!await verify(candidate, nativeSessionId, cwd)) continue;
     // A symlink inside the sessions root may still point elsewhere; only the real file is read.
     if (!(await Promise.all(roots.map(root => inside(root, candidate)))).some(Boolean)) continue;
+    signal?.throwIfAborted();
     located.set(cacheKey, candidate);
     return candidate;
   }
+  signal?.throwIfAborted();
   return undefined;
 }
 
-const parsed = new Map<string, { size: number; mtimeMs: number; transcript: PiTranscript }>();
+const readingContent = { '': true, '*': { type: true, text: true, mimeType: true, id: true, name: true, argumentsError: true } } as const;
+const usageProjection = { input: true, output: true, cacheRead: true, cacheWrite: true, totalTokens: true,
+  cost: { '': true, total: true, input: true, output: true, cacheRead: true, cacheWrite: true } } as const;
+const historyProjection = {
+  type: true, id: true, parentId: true, timestamp: true,
+  version: true, cwd: true, parentSession: true, name: true, provider: true, modelId: true,
+  thinkingLevel: true, display: true, customType: true, usage: usageProjection,
+  message: { role: true, provider: true, model: true, stopReason: true, errorMessage: true, timestamp: true,
+    toolCallId: true, toolName: true, isError: true, usage: usageProjection },
+} as const satisfies Record<string, Projection>;
 
-/** Parses a session file, reusing the previous parse while the file is unchanged. */
-export async function readPiTranscript(path: string, nativeSessionId: string): Promise<PiTranscript> {
-  const info = await stat(path);
-  if (info.size > MAX_TRANSCRIPT_BYTES) throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The pi session file is too large to read', 413);
+/** Preserve route, branch and turn status even when a tool result cannot be decoded whole. */
+export async function projectOversizedPiRecord(path: string, line: TranscriptLine, stamp: TranscriptFileStamp, options: {
+  signal?: AbortSignal; allowAppend?: boolean; content?: 'messages' | 'prompts' | 'none';
+} = {}): Promise<RecordValue | undefined> {
+  const range = { stamp, start: line.start, end: line.end, signal: options.signal, allowAppend: options.allowAppend };
+  const read = async (schema: Record<string, Projection>) => {
+    let row: RecordValue | undefined;
+    for await (const result of projectTranscript(transcriptChunks(path, range), schema, { maxRowBytes: SERVER_BUDGET.transcriptLineBytes })) {
+      if (result.overflow) throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'A pi history record exceeds the read limit', 413);
+      row = result.row;
+    }
+    return row;
+  };
+  const row = await read(historyProjection);
+  if (options.content === 'none') return row;
+  const role = record(row?.message)?.role;
+  const otherMessage = role === 'assistant' || (row?.type === 'custom_message' && row.display === true);
+  if (role !== 'user' && (options.content === 'prompts' || !otherMessage)) return row;
+  return read({ ...historyProjection, content: readingContent, message: { ...historyProjection.message, content: readingContent } });
+}
+
+const parsed = new Map<string, { stamp: TranscriptFileStamp; bytes: number; transcript: PiTranscript }>();
+
+/** Parses rows after reducing them to what the runtime or share actually needs. */
+export async function readPiTranscript(
+  path: string,
+  nativeSessionId: string,
+  options: { share?: boolean; messagesOnly?: boolean; signal?: AbortSignal } = {},
+): Promise<PiTranscript> {
+  options.signal?.throwIfAborted();
+  const stamp = await captureTranscriptFile(path);
+  options.signal?.throwIfAborted();
   // One file under another native session is another conversation: the header check belongs to the cache key.
   const key = `${path}\0${nativeSessionId}`;
-  const cached = parsed.get(key);
-  if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.transcript;
-  const transcript = parsePiTranscript(await readFile(path, 'utf8'), path, nativeSessionId);
-  parsed.delete(key);
-  parsed.set(key, { size: info.size, mtimeMs: info.mtimeMs, transcript });
-  // Oldest first, past 32 files or the parsed-transcript budget (docs/guide/performance.md §3.1).
-  let held = 0;
-  for (const entry of parsed.values()) held += entry.size;
-  while (parsed.size > 1 && (parsed.size > 32 || held > SERVER_BUDGET.parsedTranscriptBytes)) {
-    const [oldest, entry] = parsed.entries().next().value!;
-    held -= entry.size;
-    parsed.delete(oldest);
+  const cached = !options.share && parsed.get(key);
+  if (cached && cached.stamp.dev === stamp.dev && cached.stamp.ino === stamp.ino
+    && cached.stamp.size === stamp.size && cached.stamp.mtimeMs === stamp.mtimeMs && cached.stamp.ctimeMs === stamp.ctimeMs) return cached.transcript;
+  const tooLarge = () => new AppError(options.share ? 'SHARE_HISTORY_TOO_LARGE' : 'NATIVE_HISTORY_TOO_LARGE', 'The pi conversation history exceeds the read limit', 413);
+  const entries: RecordValue[] = [];
+  let bytes = 0;
+  for await (const line of transcriptLines(path, { stamp, signal: options.signal })) {
+    let item: RecordValue | undefined;
+    if (line.text === undefined) {
+      if (options.share && !options.messagesOnly) throw tooLarge();
+      try { item = await projectOversizedPiRecord(path, line, stamp, { signal: options.signal, content: options.messagesOnly ? 'messages' : 'prompts' }); }
+      catch (error) {
+        if (error instanceof AppError && error.code === 'NATIVE_HISTORY_TOO_LARGE') throw tooLarge();
+        throw error;
+      }
+    } else {
+      if (!line.text.trim()) continue;
+      try { item = record(JSON.parse(line.text)); }
+      catch {
+        if (options.share) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The pi conversation history contains a corrupted record', 409);
+        continue;
+      }
+    }
+    if (!item && options.share) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The pi conversation history contains a corrupted record', 409);
+    if (!item || typeof item.id !== 'string' || typeof item.type !== 'string') continue;
+    const row = options.share && !options.messagesOnly ? item : reducePiHistoryEntry(item, options.messagesOnly === true);
+    bytes += Buffer.byteLength(JSON.stringify(row));
+    if (bytes > (options.share ? SERVER_BUDGET.shareTranscriptBytes : SERVER_BUDGET.parsedTranscriptBytes)
+      || entries.length >= SERVER_BUDGET.transcriptIndexEntries) throw tooLarge();
+    entries.push(row);
+  }
+  const transcript = parsePiEntries(entries, path, nativeSessionId);
+  if (!options.share) {
+    parsed.delete(key);
+    parsed.set(key, { stamp, bytes, transcript });
+    let held = 0;
+    for (const entry of parsed.values()) held += entry.bytes;
+    while (parsed.size > 32 || held > SERVER_BUDGET.parsedTranscriptBytes) {
+      const [oldest, entry] = parsed.entries().next().value!;
+      held -= entry.bytes;
+      parsed.delete(oldest);
+    }
   }
   return transcript;
+}
+
+function reducePiHistoryEntry(item: RecordValue, messagesOnly: boolean): RecordValue {
+  const { type, id, parentId, timestamp, usage } = item;
+  const row = { type, id, parentId, timestamp, usage };
+  const contents = (content: unknown) => Array.isArray(content)
+    ? content.map(value => {
+      const block = record(value);
+      if (block?.type === 'text') return { type: 'text', text: block.text };
+      if (block?.type === 'image') return { type: 'image', mimeType: block.mimeType };
+      if (block?.type === 'thinking') return { type: 'thinking', thinking: block.thinking ? '…' : undefined };
+      if (block?.type === 'toolCall') return { type: 'toolCall', id: block.id, name: block.name };
+      return null; // Preserve provider block indexes.
+    })
+    : typeof content === 'string' ? content : undefined;
+  switch (type) {
+    case 'session':
+      return { ...row, version: item.version, cwd: item.cwd, parentSession: item.parentSession };
+    case 'session_info':
+      return { ...row, name: item.name };
+    case 'model_change':
+      return { ...row, provider: item.provider, modelId: item.modelId };
+    case 'thinking_level_change':
+      return { ...row, thinkingLevel: item.thinkingLevel };
+    case 'custom_message':
+      return { ...row, display: item.display, customType: item.customType, ...(item.display === true && messagesOnly ? { content: contents(item.content) } : {}) };
+    case 'custom':
+      return { ...row, customType: item.customType, ...(item.customType === 'riffet-native-input' ? { data: item.data } : {}) };
+    case 'message': {
+      const message = record(item.message);
+      if (!message) return row;
+      const { role, provider, model, stopReason, errorMessage, usage: messageUsage } = message;
+      const keepContent = role === 'user' || (messagesOnly && role === 'assistant');
+      return { ...row, message: {
+        role, provider, model, stopReason, errorMessage, usage: messageUsage, timestamp: message.timestamp,
+        content: keepContent ? contents(message.content) : role === 'assistant' ? [] : undefined,
+        ...(messagesOnly && role === 'toolResult' ? { toolCallId: message.toolCallId, toolName: message.toolName, isError: message.isError } : {}),
+      } };
+    }
+    default:
+      return row;
+  }
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -319,19 +440,23 @@ function branchTitle(chain: readonly PiEntry[]): string | undefined {
 }
 
 export function parsePiTranscript(content: string, path: string, nativeSessionId: string): PiTranscript {
+  return parsePiEntries((function* () {
+    const lines = content.split('\n');
+    lines.pop(); // Only LF-terminated lines are committed.
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try { yield JSON.parse(line); } catch { /* a partial append */ }
+    }
+  })(), path, nativeSessionId);
+}
+
+export function parsePiEntries(records: Iterable<unknown>, path: string, nativeSessionId: string): PiTranscript {
   let header: PiSessionHeader | undefined;
   let lastTime = new Date(0).toISOString();
   const entries: PiEntry[] = [];
   const byId = new Map<string, PiEntry>();
   let leaf: PiEntry | undefined;
-  // Only LF-terminated lines are committed; the last one may still be a partial append.
-  const lines = content.split('\n');
-  if (!content.endsWith('\n')) lines.pop();
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    let value: unknown;
-    // The last line can be half-written while pi is appending to it.
-    try { value = JSON.parse(line); } catch { continue; }
+  for (const value of records) {
     const item = record(value);
     if (!item) continue;
     if (item.type === 'session' && typeof item.id === 'string') {
@@ -408,9 +533,11 @@ async function piSessionDirectory(cwd: string, sessionDir?: string): Promise<str
 export async function createPiTranscript(
   cwd: string,
   sessionDir?: string,
-  entries: readonly PiEntry[] = [],
+  entries: Iterable<PiEntry> | AsyncIterable<PiEntry> = [],
   parentSession?: string,
+  signal?: AbortSignal,
 ): Promise<{ nativeSessionId: string; path: string }> {
+  signal?.throwIfAborted();
   const nativeSessionId = randomUUID();
   const timestamp = new Date().toISOString();
   const resolvedCwd = await canonical(cwd);
@@ -422,13 +549,24 @@ export async function createPiTranscript(
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, `${timestamp.replace(/[:.]/g, '-')}_${nativeSessionId}.jsonl`);
   const temporary = `${path}.${randomUUID()}.tmp`;
-  const lines = [header, ...entries].map(entry => JSON.stringify(entry)).join('\n') + '\n';
+  const output = await open(temporary, 'wx', 0o600);
   try {
-    await writeFile(temporary, lines, { mode: 0o600, flag: 'wx' });
+    const head = JSON.stringify(header) + '\n';
+    let bytes = Buffer.byteLength(head);
+    await output.writeFile(head, { signal });
+    for await (const entry of entries) {
+      signal?.throwIfAborted();
+      const line = JSON.stringify(entry) + '\n';
+      bytes += Buffer.byteLength(line);
+      if (bytes > SERVER_BUDGET.forkTranscriptBytes) throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The pi fork exceeds the history copy limit', 413);
+      await output.writeFile(line, { signal });
+    }
+    await output.close();
+    signal?.throwIfAborted();
     await rename(temporary, path);
-  } catch (error) {
+  } finally {
+    await output.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
   }
   return { nativeSessionId, path };
 }
@@ -447,27 +585,74 @@ export async function forkPiTranscript(
   sourceNativeSessionId: string,
   sourceCwd: string,
   targetCwd: string,
-  options: { sessionDir?: string; upToNativeTurnId?: string; upToNativeMessageId?: string } = {},
+  options: { sessionDir?: string; upToNativeTurnId?: string; upToNativeMessageId?: string; signal?: AbortSignal } = {},
 ): Promise<{ nativeSessionId: string; path: string } | undefined> {
-  const sourcePath = await findPiTranscript(sourceNativeSessionId, sourceCwd, options.sessionDir);
+  const sourcePath = await findPiTranscript(sourceNativeSessionId, sourceCwd, options.sessionDir, options.signal);
   if (!sourcePath) return undefined;
-  const transcript = await readPiTranscript(sourcePath, sourceNativeSessionId);
-  if (!transcript.chain.length) return undefined;
-
-  let entries = transcript.chain;
+  const stamp = await captureTranscriptFile(sourcePath);
+  const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  const metadata: RecordValue[] = [];
+  const positions = new Map<string, { start: number; length: number }>();
+  let bytes = 0;
+  for await (const line of transcriptLines(sourcePath, { stamp, signal })) {
+    let item: RecordValue | undefined;
+    if (line.text === undefined) {
+      const chunks = transcriptChunks(sourcePath, { stamp, signal, start: line.start, end: line.end });
+      for await (const result of projectTranscript(chunks, {
+        type: true, id: true, parentId: true, timestamp: true, message: { role: true },
+      })) {
+        if (result.overflow) return undefined;
+        item = result.row;
+      }
+      if (!item) return undefined;
+    } else {
+      try { item = record(JSON.parse(line.text)); } catch { continue; }
+    }
+    if (!item || typeof item.id !== 'string' || typeof item.type !== 'string') continue;
+    const row = {
+      id: item.id, type: item.type, parentId: item.parentId, timestamp: item.timestamp,
+      message: { role: record(item.message)?.role },
+    };
+    bytes += Buffer.byteLength(JSON.stringify(row));
+    if (bytes > SERVER_BUDGET.parsedTranscriptBytes || metadata.length >= SERVER_BUDGET.transcriptIndexEntries) return undefined;
+    metadata.push(row);
+    positions.set(item.id, { start: line.start, length: line.end - line.start });
+  }
+  let entries = parsePiEntries(metadata, sourcePath, sourceNativeSessionId).chain;
+  if (!entries.length || entries[0]?.parentId) return undefined;
   const targetId = normalizePiEntryId(options.upToNativeTurnId) ?? normalizePiEntryId(options.upToNativeMessageId);
   if (targetId) {
     const startIndex = entries.findIndex(entry => entry.id === targetId);
     if (startIndex < 0) return undefined;
-    let endIndex = entries.length;
-    for (let index = startIndex + 1; index < entries.length; index += 1) {
-      if (piMessageRole(entries[index]!) === 'user') {
-        endIndex = index;
-        break;
-      }
-    }
-    entries = entries.slice(0, endIndex);
+    const nextTurn = entries.findIndex((entry, index) => index > startIndex && piMessageRole(entry) === 'user');
+    if (nextTurn >= 0) entries = entries.slice(0, nextTurn);
+  }
+  const selected = new Map<number, PiEntry>();
+  let previous = -1, copyBytes = 0;
+  for (const entry of entries) {
+    const position = positions.get(entry.id)!;
+    if (position.start <= previous || position.length - 1 > SERVER_BUDGET.transcriptLineBytes) return undefined;
+    previous = position.start;
+    copyBytes += position.length;
+    if (copyBytes > SERVER_BUDGET.forkTranscriptBytes) return undefined;
+    selected.set(position.start, entry);
   }
 
-  return await createPiTranscript(targetCwd, options.sessionDir, entries, sourcePath);
+  const copy = async function* (): AsyncGenerator<PiEntry> {
+    for await (const line of transcriptLines(sourcePath, { stamp, signal })) {
+      const entry = selected.get(line.start);
+      if (entry && line.text !== undefined) {
+        yield { ...JSON.parse(line.text) as RecordValue, id: entry.id, type: entry.type, parentId: entry.parentId, timestamp: entry.timestamp };
+        selected.delete(line.start);
+      }
+      if (!selected.size) break;
+    }
+    if (selected.size) throw new AppError('NATIVE_HISTORY_CHANGED', 'The selected pi history changed while forking', 409);
+    signal.throwIfAborted();
+  };
+  try { return await createPiTranscript(targetCwd, options.sessionDir, copy(), sourcePath, signal); } catch (error) {
+    if (error instanceof AppError && error.code === 'NATIVE_HISTORY_TOO_LARGE') return undefined;
+    throw error;
+  }
 }

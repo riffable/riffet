@@ -1,11 +1,13 @@
-import { open, readdir, readFile, stat, type FileHandle } from 'node:fs/promises';
+import { opendir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { captureTranscriptFile, transcriptChunks, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { projectOversizedClaudeRow } from './context-transcript.js';
 
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 const id = (value: unknown): string | undefined => typeof value === 'string' && /^[\w-]+$/.test(value) ? value : undefined;
 const NO_TIME = new Date(0).toISOString();
-const CHUNK = 1024 * 1024;
 const PROBE = 64;
 
 /** A successful Skill fork is a child; only an explicit background launch outlives its caller. */
@@ -40,21 +42,31 @@ export interface ClaudeSubagentMeta {
 }
 
 interface Scan {
-  ino: number; size: number; mtimeMs: number; offset: number; probe: Buffer;
+  stamp: TranscriptFileStamp; offset: number; probe: Buffer;
   valid: boolean;
   calls: Map<string, { name: string; input: Record<string, unknown> }>;
   forks: Map<string, Fork | null>;
 }
 
-async function range(handle: FileHandle, from: number, to: number): Promise<Buffer> {
-  const bytes = Buffer.alloc(to - from);
-  let filled = 0;
-  while (filled < bytes.length) {
-    const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, from + filled);
-    if (!bytesRead) break;
-    filled += bytesRead;
-  }
-  return bytes.subarray(0, filled);
+async function metadata(path: string, stamp: TranscriptFileStamp, signal?: AbortSignal): Promise<Record<string, unknown> | undefined> {
+  if (stamp.size > SERVER_BUDGET.transcriptLineBytes) return undefined;
+  try {
+    const chunks: Buffer[] = [];
+    for await (const chunk of transcriptChunks(path, { stamp, signal })) chunks.push(chunk);
+    const data = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    if (!data) return undefined;
+    const fields: Record<string, unknown> = {};
+    for (const key of ['parentAgentId', 'toolUseId', 'name', 'description', 'agentType', 'model', 'requestShape']) {
+      const value = data[key];
+      if (typeof value !== 'string') {
+        if (key === 'parentAgentId' && value !== undefined) return undefined;
+        continue;
+      }
+      if (value.length > SERVER_BUDGET.transcriptIdChars && ['parentAgentId', 'toolUseId'].includes(key)) return undefined;
+      fields[key] = value.slice(0, SERVER_BUDGET.transcriptIdChars);
+    }
+    return { ...fields, finished: data.finished === true, stoppedByUser: data.stoppedByUser === true };
+  } catch { signal?.throwIfAborted(); return undefined; }
 }
 
 /**
@@ -75,21 +87,28 @@ export class ClaudeSubagentDiscovery {
     return this.bindings.has(agentId) && this.bindings.get(agentId) !== toolUseId;
   }
 
-  async read(file: string, signal?: AbortSignal): Promise<ClaudeSubagentMeta[]> {
+  async read(file: string, signal?: AbortSignal, allowAppend = true): Promise<ClaudeSubagentMeta[]> {
     if (this.file !== file) { this.clear(); this.file = file; }
     const root = join(dirname(file), basename(file).replace(/\.jsonl$/, ''), 'subagents');
-    const entries = await readdir(root).catch(() => [] as string[]);
-    const agents = new Set(entries.flatMap(entry => /^agent-([\w-]+)\.(?:meta\.json|jsonl)$/.exec(entry)?.[1] ?? []));
+    const pending = await opendir(root).catch(() => undefined);
+    if (!pending) return [];
+    const agents = new Set<string>();
+    for await (const entry of pending) {
+      if (signal?.aborted) return [];
+      const agentId = /^agent-([\w-]+)\.(?:meta\.json|jsonl)$/.exec(entry.name)?.[1];
+      if (agentId) agents.add(agentId);
+      if (agents.size >= SERVER_BUDGET.transcriptIndexEntries) return [];
+    }
     const values: Array<{ agentId: string; value: Record<string, unknown>; at: string; metadata: boolean }> = [];
     for (const agentId of agents) {
       if (signal?.aborted) return [];
       const path = join(root, `agent-${agentId}.meta.json`);
-      const info = await stat(path).catch(() => undefined);
+      const info = await captureTranscriptFile(path).catch(() => undefined);
       if (!info) { values.push({ agentId, value: {}, at: NO_TIME, metadata: false }); continue; }
-      const stamp = `${info.ino}:${info.size}:${info.mtimeMs}`;
+      const stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
       let held = this.metas.get(path);
       if (!held || held.stamp !== stamp) {
-        const value = await readFile(path, 'utf8').then(bytes => { try { return record(JSON.parse(bytes)); } catch { return undefined; } }, () => undefined);
+        const value = await metadata(path, info, signal);
         this.metas.set(path, held = { stamp, value });
       }
       // A partial metadata file cannot tell us which parent owns a nested child yet.
@@ -105,7 +124,7 @@ export class ClaudeSubagentDiscovery {
     const complete = new Set<string>();
     for (const [owner, parent] of owners) {
       if (signal?.aborted) return [];
-      if (await this.scan(owner, parent, signal)) complete.add(owner);
+      if (await this.scan(owner, parent, signal, allowAppend)) complete.add(owner);
     }
     if (signal?.aborted) return [];
     const metas: ClaudeSubagentMeta[] = [];
@@ -141,50 +160,53 @@ export class ClaudeSubagentDiscovery {
       .sort((a, b) => a.depth - b.depth || (a.meta.agentId < b.meta.agentId ? -1 : a.meta.agentId > b.meta.agentId ? 1 : 0)).map(({ meta }) => meta);
   }
 
-  private async scan(file: string, parentAgentId: string | undefined, signal?: AbortSignal): Promise<boolean> {
-    const handle = await open(file, 'r').catch(() => undefined);
-    if (!handle) return false;
+  private async scan(file: string, parentAgentId: string | undefined, signal: AbortSignal | undefined, allowAppend: boolean): Promise<boolean> {
     try {
-      const info = await handle.stat();
-      let scan = this.scans.get(file);
-      if (scan && scan.ino === info.ino && scan.size === info.size && scan.mtimeMs === info.mtimeMs) return scan.valid && scan.offset === info.size;
-      if (scan && (scan.ino !== info.ino || info.size < scan.size
-        || info.size === scan.size && info.mtimeMs !== scan.mtimeMs
-        || !(await range(handle, Math.max(0, scan.offset - PROBE), scan.offset)).equals(scan.probe))) scan = undefined;
-      if (!scan) {
-        scan = { ino: info.ino, size: 0, mtimeMs: 0, offset: 0, probe: Buffer.alloc(0), valid: true, calls: new Map(), forks: new Map() };
-        this.scans.set(file, scan);
-      }
-      let position = scan.offset, buffer: Buffer = Buffer.alloc(0), since = performance.now();
-      while (position < info.size) {
-        if (signal?.aborted) return false;
-        const chunk = await range(handle, position, Math.min(info.size, position + CHUNK));
-        if (!chunk.length) break;
-        buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
-        position += chunk.length;
-        let start = 0;
-        for (let end = buffer.indexOf(0x0a); end >= 0; end = buffer.indexOf(0x0a, start)) {
-          const line = buffer.subarray(start, end + 1);
-          this.row(scan, line, parentAgentId);
-          scan.offset += line.length;
-          scan.probe = Buffer.from(Buffer.concat([scan.probe, line.subarray(-PROBE)]).subarray(-PROBE));
-          start = end + 1;
-          if (performance.now() - since >= 25) { await new Promise<void>(resolve => setImmediate(resolve)); since = performance.now(); }
-          if (signal?.aborted) return false;
+      const stamp = await captureTranscriptFile(file);
+      const read = { stamp, signal, allowAppend };
+      let previous = this.scans.get(file);
+      if (previous) {
+        const old = previous.stamp;
+        const same = old.dev === stamp.dev && old.ino === stamp.ino;
+        if (same && old.size === stamp.size && old.mtimeMs === stamp.mtimeMs && old.ctimeMs === stamp.ctimeMs) {
+          return previous.valid && previous.offset === stamp.size;
         }
-        buffer = buffer.subarray(start);
+        const from = previous.offset - previous.probe.length;
+        if (!same || stamp.size <= old.size) previous = undefined;
+        else {
+          const { offset, probe } = previous;
+          for await (const chunk of transcriptChunks(file, { ...read, start: from, end: offset })) {
+            if (!chunk.equals(probe)) previous = undefined;
+          }
+        }
       }
-      scan.size = info.size;
-      scan.mtimeMs = info.mtimeMs;
-      return scan.valid && scan.offset === info.size;
-    } catch { return false; } finally { await handle.close(); }
+      const scan: Scan = {
+        stamp, offset: previous?.offset ?? 0, probe: previous?.probe ?? Buffer.alloc(0), valid: previous?.valid ?? true,
+        calls: new Map(previous?.calls), forks: new Map(previous?.forks),
+      };
+      let since = performance.now();
+      for await (const line of transcriptLines(file, { ...read, start: scan.offset, probeBytes: PROBE })) {
+        if (line.text === undefined) {
+          const projected = await projectOversizedClaudeRow(file, stamp, line, signal, allowAppend);
+          this.row(scan, projected, parentAgentId);
+        } else if (line.text.includes('"tool_use"') || line.text.includes('"tool_result"')) {
+          let parsed: Record<string, unknown> | undefined;
+          try { parsed = record(JSON.parse(line.text)); } catch { scan.valid = false; }
+          if (parsed) this.row(scan, parsed, parentAgentId);
+        }
+        if (scan.forks.size > SERVER_BUDGET.transcriptIndexEntries) return false;
+        scan.offset = line.end;
+        const tail = line.tail!;
+        scan.probe = tail.length === PROBE ? tail : Buffer.concat([scan.probe, tail]).subarray(-PROBE);
+        if (performance.now() - since >= 25) { await new Promise<void>(resolve => setImmediate(resolve)); since = performance.now(); }
+      }
+      this.scans.set(file, scan);
+      return scan.valid && scan.offset === stamp.size;
+    } catch { signal?.throwIfAborted(); this.scans.delete(file); return false; }
   }
 
-  private row(scan: Scan, bytes: Buffer, parentAgentId: string | undefined): void {
-    if (!bytes.includes('"tool_use"') && !bytes.includes('"tool_result"')) return;
-    let row: Record<string, unknown> | undefined;
-    try { row = record(JSON.parse(bytes.toString('utf8'))); } catch { scan.valid = false; return; }
-    if (!row || row.type !== 'assistant' && row.type !== 'user') return;
+  private row(scan: Scan, row: Record<string, unknown>, parentAgentId: string | undefined): void {
+    if (row.type !== 'assistant' && row.type !== 'user') return;
     if (parentAgentId ? row.agentId !== undefined && row.agentId !== parentAgentId : row.isSidechain === true || row.agentId !== undefined) return;
     const content = record(row.message)?.content;
     if (!Array.isArray(content)) return;

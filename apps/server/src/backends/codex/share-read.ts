@@ -1,18 +1,18 @@
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { fileURLToPath } from 'node:url';
 import type { NativeWorkbenchEvent, Session, ShareModelInfo, ShareSelection, ShareTurn } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
-import { NativeEventLog } from '../../journal/native-log.js';
-import type { Journal } from '../../journal/journal.js';
+import { isHiddenKind, type Journal, type JournalHead, type StoredJournalRow } from '../../journal/journal.js';
+import { projectTranscript, type Projection } from '../shared/context-transcript.js';
 import type { NativeBackendHost, NativeShareReadOptions, NativeShareTranscript } from '../types.js';
 import { readIngestState } from './journal-space.js';
-import { rolloutRows } from './rollout-records.js';
+import { rolloutRows, type RolloutRows } from './rollout-records.js';
 import { parseRolloutPlan } from './rollout-plan.js';
 import { projectToolItem, isCodexToolItem, isSpawnAgentItem, isSubagentStart, subagentName, userItemText } from './transcript.js';
 import { codexQuestionReply, CodexQuestionHistory } from './question-history.js';
 import { commandIdOfMessageId } from './message-tag.js';
 import { asRecord, asArray, firstLine, str, safeJson } from './util.js';
 import type { RpcItem } from './types.js';
-import { MAX_ROLLOUT_BYTES } from './config.js';
 import { shareHistoryTooLarge, shareRolloutReader } from './share-rollout.js';
 import { shareModelInfo } from '../shared/share-model.js';
 import { projectCodexItem } from './project-item.js';
@@ -105,7 +105,7 @@ function responseUserItem(payload: Record<string, unknown>): RpcItem | undefined
 }
 
 /** Reuses the tool and question projections which the live timeline receives. */
-export function projectShareRollout(content: string, sessionId: string, threadId: string, messagesOnly = false): ProjectedRollout {
+export function projectShareRollout(content: RolloutRows, sessionId: string, threadId: string, messagesOnly = false): ProjectedRollout {
   const rows = [...rolloutRows(content)];
   const modelInfo: Record<string, ShareModelInfo> = Object.create(null);
   const canonicalTurns = new Set<string>();
@@ -234,7 +234,7 @@ export function projectShareRollout(content: string, sessionId: string, threadId
       }
     }
   }
-  const plan = messagesOnly ? undefined : parseRolloutPlan(content);
+  const plan = messagesOnly ? undefined : parseRolloutPlan(rows);
   if (plan) events.push({ sequence: ++sequence, sessionId, runId: plan.turnId ?? turnId, nativeTurnId: plan.turnId ?? turnId, nativeId: `${threadId}:plan:${plan.callId ?? sequence}`, type: 'plan', data: { entries: plan.entries }, createdAt: plan.timestamp });
   events.sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.sequence - right.sequence);
   events.forEach((event, index) => { event.sequence = index + 1; });
@@ -242,9 +242,9 @@ export function projectShareRollout(content: string, sessionId: string, threadId
 }
 
 /** Assign legacy logs stable user-turn boundaries while preserving native turn IDs and steering. */
-function scopedRows(threadId: string, visit: (row: Record<string, unknown>, turnId: string) => void): (row: Record<string, unknown>) => void {
+function scopedRows(threadId: string, visit: (row: Record<string, unknown>, turnId: string, projected?: boolean) => void): (row: Record<string, unknown>, projected?: boolean) => void {
   let turnId = `rollout:${threadId}`, explicit = false, legacyUser = 0, pendingResponseUser = false;
-  return raw => {
+  return (raw, projected) => {
     const payload = asRecord(raw.payload);
     const rows = raw.type === 'history_mutation'
       ? asArray<Record<string, unknown>>(payload?.items).map(item => ({ type: 'response_item', timestamp: raw.timestamp, payload: item }))
@@ -264,7 +264,7 @@ function scopedRows(threadId: string, visit: (row: Record<string, unknown>, turn
           pendingResponseUser = false;
         }
       }
-      visit(row, turnId);
+      visit(row, turnId, projected);
     }
   };
 }
@@ -328,6 +328,17 @@ function messageOnlyRow(row: Record<string, unknown>, turnId: string, canonicalU
   }
 }
 
+const journalShareIdentity = {
+  type: true, createdAt: true, nativeTurnId: true, runId: true,
+  data: { phase: true, commandId: true, activity: {}, subagent: {} },
+} satisfies Record<string, Projection>;
+const journalShareMessage = {
+  ...journalShareIdentity, data: { ...journalShareIdentity.data,
+    content: { '': true, text: true, '*': { text: true } },
+    attachments: { '*': { id: true, name: true, mimeType: true, type: true, path: 'url', width: true, height: true } },
+  },
+} satisfies Record<string, Projection>;
+
 function messageOnlyJournalEvent(event: NativeWorkbenchEvent): NativeWorkbenchEvent | undefined {
   const identity: NativeWorkbenchEvent = {
     sequence: event.sequence, sessionId: event.sessionId, runId: event.runId,
@@ -350,14 +361,16 @@ function messageOnlyJournalEvent(event: NativeWorkbenchEvent): NativeWorkbenchEv
   }
 }
 
-async function readSelectedRollout(stateHome: string, threadId: string, options: NativeShareReadOptions, includeInherited = true, excludedRootTurns?: Set<string>): Promise<{ content: string; turns: ShareTurn[]; selectedTurnIds: string[]; allTurnIds: Set<string>; turnModels?: Record<string, ShareModelInfo>; ambiguousModelTurns?: string[] }> {
+async function readSelectedRollout(stateHome: string, threadId: string, options: NativeShareReadOptions, includeInherited = true, excludedRootTurns?: Set<string>): Promise<{ content: Record<string, unknown>[]; bytes: number; omittedMedia?: boolean; turns: ShareTurn[]; selectedTurnIds: string[]; allTurnIds: Set<string>; turnModels?: Record<string, ShareModelInfo>; ambiguousModelTurns?: string[] }> {
   const reader = await shareRolloutReader(stateHome, threadId, options.signal, includeInherited);
   const allTurnIds = new Set<string>();
   const canonicalReviews = new Set<string>();
   const catalog = new Map<string, { fallback?: ShareTurn; canonical?: ShareTurn; assistant?: ShareTurn; assistantFallback?: ShareTurn; tool?: ShareTurn; hasCanonical?: boolean; canonicalAgent?: boolean; canonicalReasoning?: boolean }>();
   await reader.scan(scopedRows(threadId, (row, turnId) => {
     if (excludedRootTurns?.has(turnId)) return;
+    if (turnId.length > SERVER_BUDGET.transcriptIdChars) throw shareHistoryTooLarge();
     allTurnIds.add(turnId);
+    if (allTurnIds.size > SERVER_BUDGET.transcriptIndexEntries) throw shareHistoryTooLarge();
     const payload = asRecord(row.payload);
     if (!payload) return;
     const item = row.type === 'event_msg' ? rolloutItem(payload, turnId) : undefined;
@@ -370,7 +383,7 @@ async function readSelectedRollout(stateHome: string, threadId: string, options:
     if (type === 'agentMessage' || (type === 'exitedReviewMode' && str(item?.review)?.trim())) entry.canonicalAgent = true;
     else if (type === 'reasoning') entry.canonicalReasoning = true;
     const normalized = type === 'userMessage' ? item : undefined;
-    const summary = (text: string): ShareTurn => ({ id: turnId, text: text.trim().replace(/\s+/g, ' ').slice(0, 240), createdAt: str(row.timestamp) ?? new Date(0).toISOString() });
+    const summary = (text: string): ShareTurn => ({ id: turnId, text: text.trimStart().slice(0, 480).replace(/\s+/g, ' ').trimEnd().slice(0, 240), createdAt: str(row.timestamp) ?? new Date(0).toISOString() });
     const user = normalized?.type === 'userMessage' ? normalized
       : row.type === 'response_item' && payload.type === 'message' && payload.role === 'user' ? responseUserItem(payload) : undefined;
     if (user) {
@@ -391,14 +404,15 @@ async function readSelectedRollout(stateHome: string, threadId: string, options:
   }));
   const turns = [...catalog.values()].flatMap(entry => entry.canonical ?? entry.fallback ?? entry.assistant ?? entry.assistantFallback ?? (options.messagesOnly ? undefined : entry.tool) ?? []);
   const selectedTurnIds = chooseTurns(turns, options.selection);
-  if (options.catalogOnly) return { content: '', turns, selectedTurnIds, allTurnIds };
+  if (options.catalogOnly) return { content: [], bytes: 0, turns, selectedTurnIds, allTurnIds };
   const selected = options.messagesOnly || (options.selection && options.selection.mode !== 'all') ? new Set(selectedTurnIds) : undefined;
   const turnModels: Record<string, ShareModelInfo> = Object.create(null);
   const ambiguousModels = new Set<string>();
-  const lines: string[] = [];
+  const content: Record<string, unknown>[] = [];
   const planCalls = new Set<string>();
+  let omittedMedia = false;
   let bytes = 0, previousTurn: string | undefined, previousBoundaryTurn: string | undefined;
-  await reader.scan(scopedRows(threadId, (row, turnId) => {
+  await reader.scan(scopedRows(threadId, (row, turnId, projected) => {
     if (excludedRootTurns?.has(turnId)) return;
     if (selected && !selected.has(turnId)) return;
     let retained = row;
@@ -421,6 +435,12 @@ async function readSelectedRollout(stateHome: string, threadId: string, options:
       const messageRow = messageOnlyRow(row, turnId, !!entry?.canonical, !!entry?.canonicalAgent);
       if (!messageRow) return;
       retained = messageRow;
+      if (projected && asRecord(asRecord(retained.payload)?.item)?.type === 'userMessage') {
+        const original = asRecord(payload.item) ?? payload;
+        omittedMedia ||= asArray<Record<string, unknown>>(original.content).some(part =>
+          ['local_image', 'localImage', 'image', 'input_image'].includes(String(part.type)) && !str(part.path ?? part.url ?? part.image_url),
+        );
+      }
       const boundary = asRecord(asRecord(retained.payload)?.item)?.type === 'shareProcessBoundary';
       if (boundary && previousBoundaryTurn === turnId) return;
       previousBoundaryTurn = boundary ? turnId : undefined;
@@ -430,7 +450,9 @@ async function readSelectedRollout(stateHome: string, threadId: string, options:
         if (!['task_started', 'item_completed', 'task_complete', 'turn_aborted', 'entered_review_mode', 'exited_review_mode'].includes(String(payload.type))) return;
         // Strip multi-megabyte inline PNG base64 from image_gen rollout items once savedPath is known.
         const completed = payload.type === 'item_completed' ? asRecord(payload.item) : undefined;
-        if (completed && completed.type === 'Extension' && completed.kind === 'image_gen.generation' && str(completed.savedPath ?? completed.saved_path) && typeof completed.result === 'string') {
+        const savedImage = completed?.type === 'Extension' && completed.kind === 'image_gen.generation' && str(completed.savedPath ?? completed.saved_path);
+        if (projected && payload.type === 'item_completed' && !savedImage) throw shareHistoryTooLarge();
+        if (completed && savedImage && typeof completed.result === 'string') {
           const { result: _omitted, ...compactItem } = completed;
           retained = { ...row, payload: { ...payload, item: compactItem } };
         }
@@ -449,21 +471,24 @@ async function readSelectedRollout(stateHome: string, threadId: string, options:
             retained = { type: row.type, timestamp: row.timestamp, payload: { type: payload.type, call_id: callId, output: typeof payload.output === 'string' ? payload.output.slice(0, 4096) : payload.output } };
           } else return;
         }
+        if (projected && ['message', 'reasoning', 'function_call', 'custom_tool_call', 'function_call_output', 'custom_tool_call_output'].includes(String(payload.type))) throw shareHistoryTooLarge();
       } else return;
     }
     if (turnId !== previousTurn) {
-      const context = JSON.stringify({ type: 'turn_context', payload: { turn_id: turnId } });
-      lines.push(context); bytes += Buffer.byteLength(context) + 1; previousTurn = turnId;
+      const context = { type: 'turn_context', payload: { turn_id: turnId } };
+      content.push(context); bytes += Buffer.byteLength(JSON.stringify(context)) + 1; previousTurn = turnId;
     }
     const line = JSON.stringify(retained);
     bytes += Buffer.byteLength(line) + 1;
-    if (bytes > MAX_ROLLOUT_BYTES) throw shareHistoryTooLarge();
-    lines.push(line);
+    if (bytes > SERVER_BUDGET.shareTranscriptBytes || content.length >= SERVER_BUDGET.transcriptIndexEntries) throw shareHistoryTooLarge();
+    content.push(retained);
   }));
-  return { content: lines.join('\n'), turns, selectedTurnIds, allTurnIds, turnModels, ambiguousModelTurns: [...ambiguousModels] };
+  return { content, bytes, omittedMedia, turns, selectedTurnIds, allTurnIds, turnModels, ambiguousModelTurns: [...ambiguousModels] };
 }
 
 export async function readCodexShare(host: NativeBackendHost, session: Session, stateHome: string, options: NativeShareReadOptions = {}): Promise<NativeShareTranscript> {
+  const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+  options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline };
   const threadId = session.nativeSessionId;
   if (!threadId) return { events: [], subagents: [], turns: [], selectedTurnIds: [] };
   if (options.selection?.mode === 'selected' && options.selection.nativeChatId && options.selection.nativeChatId !== threadId) throw new AppError('SHARE_SELECTION_INVALID', 'The selected messages do not belong to this conversation', 409, undefined, { reason: 'session' });
@@ -471,37 +496,117 @@ export async function readCodexShare(host: NativeBackendHost, session: Session, 
   // `ready` carries no rollout watermark, so it cannot prove that an external CLI has not appended more history.
   const journal = host.journal, state = journal ? readIngestState(journal, session.id) : undefined;
   const head = state?.phase === 'ready' && state.threadId === threadId ? journal?.peek(session.id) : undefined;
-  const retainedShare = (journal: Journal, lastSeq: number, warnings: string[]): NativeShareTranscript => {
-    const retained = new NativeEventLog(journal, session.id).tail(lastSeq + 1);
-    const events = options.messagesOnly ? retained.flatMap(event => messageOnlyJournalEvent(event) ?? []) : retained;
-    const byTurn = new Map<string, ShareTurn>(), userTurns = new Set<string>();
-    for (const event of events) if (event.type === 'user_message_chunk' || (options.messagesOnly && event.type === 'agent_message_chunk')) {
-      const id = event.nativeTurnId ?? event.runId;
-      if (id && (!byTurn.has(id) || (event.type === 'user_message_chunk' && !userTurns.has(id)))) {
-        byTurn.set(id, { id, text: contentText(event.data.content).replace(/\s+/g, ' ').slice(0, 240), createdAt: event.createdAt });
+  const retainedShare = async (journal: Journal, boundary: JournalHead, warnings: string[]): Promise<NativeShareTranscript> => {
+    const signal = options.signal!;
+    const check = () => {
+      signal.throwIfAborted();
+      if (journal.peek(session.id)?.generation !== boundary.generation) throw new AppError('SHARE_HISTORY_CHANGED', 'The saved conversation changed; generate the preview again', 409);
+    };
+    async function* storedEntities() {
+      let cursor = 0;
+      while (cursor < boundary.lastSeq) {
+        check();
+        const page = journal.storedEntityPage(session.id, cursor, boundary.lastSeq, SERVER_BUDGET.shareJournalPageRows);
+        if (!page.length) break;
+        for (const row of page) {
+          cursor = row.identity;
+          if (isHiddenKind(row.kind)) continue;
+          const preview = JSON.parse(row.inline) as NativeWorkbenchEvent;
+          if (!preview.type || !preview.data) throw new AppError('SHARE_HISTORY_CHANGED', 'The saved conversation history is unavailable', 409);
+          preview.sessionId = session.id;
+          preview.nativeId = row.nativeId;
+          preview.sequence = row.identity;
+          preview.nativeTurnId = row.turnId ?? preview.nativeTurnId;
+          yield { row, preview };
+        }
+        await new Promise<void>(resolve => setImmediate(resolve));
       }
-      if (id && event.type === 'user_message_chunk') userTurns.add(id);
+      check();
     }
-    const turns = [...byTurn.values()], selectedTurnIds = chooseTurns(turns, options.selection);
-    const selected = new Set(selectedTurnIds);
+    const readEvent = async (row: StoredJournalRow, preview: NativeWorkbenchEvent, projection?: Record<string, Projection>, remaining: number = SERVER_BUDGET.shareTranscriptBytes) => {
+      if (!row.blobRef) return preview;
+      const chunks = journal.blobChunks(row.blobRef, signal);
+      let event: NativeWorkbenchEvent | undefined;
+      if (projection) {
+        for await (const item of projectTranscript(chunks, projection, { includeUnterminated: true, maxRowBytes: SERVER_BUDGET.shareTranscriptBytes })) {
+          if (item.overflow) throw shareHistoryTooLarge();
+          if (event) throw new Error('Invalid journal event');
+          event = item.row as unknown as NativeWorkbenchEvent;
+        }
+      } else {
+        if (row.blobSize === undefined || row.blobSize > remaining) throw shareHistoryTooLarge();
+        const parts: Buffer[] = [];
+        for await (const chunk of chunks) parts.push(chunk);
+        event = JSON.parse(Buffer.concat(parts).toString('utf8')) as NativeWorkbenchEvent;
+      }
+      if (!event?.data) throw new AppError('SHARE_HISTORY_CHANGED', 'The saved conversation history is unavailable', 409);
+      return { ...event, sessionId: session.id, sequence: preview.sequence, nativeId: row.nativeId, nativeTurnId: row.turnId ?? event.nativeTurnId };
+    };
+    const byTurn = new Map<string, { turn: ShareTurn; sequence: number; user: boolean }>();
+    let hasSubagent = false;
+    for await (const { row, preview } of storedEntities()) {
+      // The stored preview supplies the turn label. Recover identities and child flags clipped out of large rows.
+      const isMessage = row.kind === 'user_message_chunk' || (options.messagesOnly && row.kind === 'agent_message_chunk' && preview.data.phase !== 'commentary');
+      const previewContent = asRecord(preview.data.content)?.text;
+      const needsLabel = row.blobRef && isMessage && (typeof previewContent !== 'string' || (!previewContent.trimStart() && previewContent.length > 240));
+      const needsIdentity = row.blobRef && ((!hasSubagent && !options.messagesOnly) || (!row.turnId && preview.runId));
+      let metadata = preview;
+      if (needsLabel) {
+        try { metadata = await readEvent(row, preview, journalShareMessage); }
+        catch (error) {
+          if (!(error instanceof AppError) || error.code !== 'SHARE_HISTORY_TOO_LARGE') throw error;
+          metadata = await readEvent(row, preview, journalShareIdentity);
+        }
+      } else if (needsIdentity) metadata = await readEvent(row, preview, journalShareIdentity);
+      const event = { ...preview, runId: metadata.runId, data: { ...preview.data, ...metadata.data } };
+      if (metadata.data.subagent) hasSubagent = true;
+      const user = event.type === 'user_message_chunk';
+      if (!user && !(options.messagesOnly && event.type === 'agent_message_chunk' && event.data.phase !== 'commentary')) continue;
+      const id = event.nativeTurnId ?? event.runId;
+      if (!id) continue;
+      const existing = byTurn.get(id);
+      if (id.length > SERVER_BUDGET.transcriptIdChars || (!existing && byTurn.size >= SERVER_BUDGET.transcriptIndexEntries)) throw shareHistoryTooLarge();
+      if (existing && (existing.user || !user)) continue;
+      byTurn.set(id, { turn: { id, text: contentText(event.data.content).trimStart().slice(0, 480).replace(/\s+/g, ' ').trimEnd().slice(0, 240), createdAt: event.createdAt }, sequence: existing?.sequence ?? event.sequence, user });
+    }
+    const turns = [...byTurn.values()].sort((a, b) => a.sequence - b.sequence).map(value => value.turn);
+    const selectedTurnIds = chooseTurns(turns, options.selection);
+    const selected = options.messagesOnly || (options.selection && options.selection.mode !== 'all') ? new Set(selectedTurnIds) : undefined;
+    const events: NativeWorkbenchEvent[] = [];
+    let bytes = 0;
+    if (!options.catalogOnly) for await (const { row, preview } of storedEntities()) {
+      const identity = selected && row.blobRef && !row.turnId && preview.runId
+        ? await readEvent(row, preview, journalShareIdentity) : preview;
+      if (selected && !selected.has(identity.nativeTurnId ?? identity.runId ?? '')) continue;
+      const withText = row.kind === 'user_message_chunk' || (row.kind === 'agent_message_chunk' && preview.data.phase !== 'commentary');
+      const fields = options.messagesOnly ? (withText ? journalShareMessage : journalShareIdentity) : undefined;
+      const event = await readEvent(row, preview, fields, SERVER_BUDGET.shareTranscriptBytes - bytes);
+      const retained = options.messagesOnly ? messageOnlyJournalEvent(event) : event;
+      if (!retained) continue;
+      bytes += Buffer.byteLength(JSON.stringify(retained));
+      if (bytes > SERVER_BUDGET.shareTranscriptBytes || events.length >= SERVER_BUDGET.transcriptIndexEntries) throw shareHistoryTooLarge();
+      events.push(retained);
+    }
     return {
-      events: options.catalogOnly ? [] : options.messagesOnly || (options.selection && options.selection.mode !== 'all') ? events.filter(event => selected.has(event.nativeTurnId ?? event.runId ?? '')) : events,
-      subagents: [], turns, selectedTurnIds,
-      warnings: [...warnings, ...(events.some(event => event.data.subagent) ? ['子 Agent 的历史不可用'] : [])],
+      events, subagents: [], turns, selectedTurnIds,
+      warnings: [...warnings, ...(hasSubagent && !options.messagesOnly ? ['子 Agent 的历史不可用'] : [])],
     };
   };
   // A conversation that went on in new threads (`/new`) spans several rollouts; the journal holds them all in order.
-  if (session.previousNativeSessionIds?.length && head && journal) return retainedShare(journal, head.lastSeq, []);
+  if (session.previousNativeSessionIds?.length && head && journal) return retainedShare(journal, head, []);
   let source: Awaited<ReturnType<typeof readSelectedRollout>>;
   try { source = await readSelectedRollout(stateHome, threadId, options); }
   catch (error) {
     // A retained complete journal also supports sessions whose provider pruned its rollout.
     if (!(error instanceof AppError) || error.code !== 'SHARE_HISTORY_NOT_FOUND' || !head || !journal) throw error;
-    return retainedShare(journal, head.lastSeq, ['原生历史文件已清理，分享使用本地保留记录']);
+    return retainedShare(journal, head, ['原生历史文件已清理，分享使用本地保留记录']);
   }
   if (options.catalogOnly) return { events: [], subagents: [], turns: source.turns, selectedTurnIds: source.selectedTurnIds };
-  const root = projectShareRollout(source.content, session.id, threadId, options.messagesOnly), warnings: string[] = [], subagents: NativeShareTranscript['subagents'] = [];
+  const root = projectShareRollout(source.content, session.id, threadId, options.messagesOnly);
+  const warnings = source.omittedMedia ? ['部分内联附件超出分享上限，已保留消息正文'] : [];
+  const subagents: NativeShareTranscript['subagents'] = [];
   if (options.messagesOnly) return { events: root.events, subagents, warnings, turns: source.turns, selectedTurnIds: source.selectedTurnIds, modelInfo: root.modelInfo, turnModels: source.turnModels, ambiguousModelTurns: source.ambiguousModelTurns };
+  let bytes = source.bytes;
   const pending = [...root.children], visited = new Set([threadId]);
   const partial = options.selection && options.selection.mode !== 'all';
   for (let index = 0; index < pending.length && index < 128; index++) {
@@ -513,10 +618,13 @@ export async function readCodexShare(host: NativeBackendHost, session: Session, 
       // Some versions copied the parent rollout into the child's own file rather than recording
       // history_base. Filter every root turn before projection, including before child discovery.
       const childSource = await readSelectedRollout(stateHome, child.agentId, { signal: options.signal }, !partial, partial ? source.allTurnIds : undefined);
+      bytes += childSource.bytes;
+      if (bytes > SERVER_BUDGET.shareTranscriptBytes) throw shareHistoryTooLarge();
       const projected = projectShareRollout(childSource.content, session.id, child.agentId);
       subagents.push({ ...child, events: projected.events }); pending.push(...projected.children);
-    } catch {
+    } catch (error) {
       options.signal?.throwIfAborted();
+      if (error instanceof AppError && error.code === 'SHARE_HISTORY_TOO_LARGE') throw error;
       warnings.push(`子 Agent ${child.agentId} 的历史不可用`);
     }
   }

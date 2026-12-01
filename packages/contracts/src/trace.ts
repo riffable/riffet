@@ -122,7 +122,7 @@ export interface TraceRequests {
   /**
    * `ok`, or why there is nothing: `unsupported` (the agent keeps no such record), `missing` (no stored
    * transcript for the lane), `unrecognized` (a transcript without any record this server understands), or
-   * `tooLarge` (past `TRACE_BUDGET.requestFileBytes`).
+   * `tooLarge` (past the candidate-record byte budget or the scan deadline).
    */
   status: 'ok' | 'unsupported' | 'missing' | 'unrecognized' | 'tooLarge';
   backendId?: string;
@@ -137,7 +137,7 @@ export interface TraceRequests {
   params: Record<string, Record<string, unknown>>;
   /** Messages the agent added, by id; a request lists the ones it carried first. */
   context: Record<string, TraceContextMessage>;
-  /** Older requests or prompts were left out at the budget. */
+  /** Some records or record details were omitted at the budget. */
   truncated?: true;
 }
 

@@ -1,5 +1,11 @@
+import { constants } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { AppError } from '../../errors.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { transcriptBatch } from '../shared/transcript-batch.js';
+import { captureTranscriptFile, transcriptChunks } from '../shared/transcript-file.js';
+import { projectOversizedClaudeRow } from './context-transcript.js';
 import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
 import { type LaneWriter, type TurnEndStatus } from '../../journal/ingest.js';
@@ -7,7 +13,7 @@ import { ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from
 import { activeTurnOf, initialState, reduce } from './session-state.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
-import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, parseRow, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, leadingRowType, MAPPED_TYPES, parseRow, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
 import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
@@ -47,9 +53,6 @@ export const QUEUE_RECEIPTS = 64;
 
 /** Rows without a time of their own (rare) are stamped with this, never with when they were read. */
 export const NO_TIME = new Date(0).toISOString();
-
-/** Every other row type is Claude's own bookkeeping (requests, modes, titles) and maps to nothing; such lines are not parsed. */
-export const MAPPED_TYPES = new Set(['user', 'assistant', 'system', 'attachment', 'queue-operation']);
 
 export const EMPTY = Buffer.alloc(0);
 
@@ -125,11 +128,13 @@ export class OpenCalls extends Map<string, ToolCall> {
 
 /** One line: unparsed when its type leads it and is one that maps to nothing, `undefined` when it is not a row. */
 export function parseLine(bytes: Buffer): ClaudeRow | undefined {
-  if (bytes.length > 9 && bytes.toString('latin1', 0, 9) === '{"type":"') {
-    const close = bytes.indexOf(0x22, 9);
-    if (close > 9 && close < 64 && !MAPPED_TYPES.has(bytes.toString('latin1', 9, close))) return undefined;
-  }
-  const text = bytes.toString('utf8').trimEnd();
+  return parseLineText(bytes.toString('utf8'));
+}
+
+export function parseLineText(value: string): ClaudeRow | undefined {
+  const type = leadingRowType(value.slice(0, 64));
+  if (type && !MAPPED_TYPES.has(type)) return undefined;
+  const text = value.trimEnd();
   if (!text) return undefined;
   try { return parseRow(text); } catch { return undefined; }
 }
@@ -146,10 +151,19 @@ export async function readRange(handle: FileHandle, from: number, to: number): P
 }
 
 export async function openFile(path: string): Promise<FileHandle | undefined> {
-  try { return await open(path, 'r'); } catch (error) {
+  let handle: FileHandle;
+  try { handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK); } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
+  try {
+    if ((await handle.stat()).isFile()) return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+  await handle.close();
+  return undefined;
 }
 
 /**
@@ -282,47 +296,48 @@ export class LaneRead {
   }
 
   private async file(path: string, budget: number, signal?: AbortSignal): Promise<{ eof: boolean; read: number }> {
-    const handle = await openFile(path);
-    if (!handle) return { eof: true, read: 0 };
+    this.snapshotFile = imageSnapshotFile(path, this.w.lane);
+    let read = 0, since = performance.now();
+    const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+    const scanSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     try {
-      const { size, ino } = await handle.stat();
-      this.ino = ino;
-      this.snapshotFile = imageSnapshotFile(path, this.w.lane);
-      let read = 0, buffer = EMPTY, at = this.o, position = this.o, since = performance.now();
-      for (;;) {
-        if (signal?.aborted) return { eof: false, read };
-        let start = 0;
-        for (let newline = buffer.indexOf(0x0a); newline >= 0; newline = buffer.indexOf(0x0a, start)) {
-          const line = buffer.subarray(start, newline + 1);
-          this.line(line, at + start);
-          start = newline + 1;
-          read += line.length;
-          if (read >= budget) return { eof: this.o >= size, read };
-          // Between two rows the lane is as a stop would leave it; reads of a session never overlap (`pullLane`).
-          if (performance.now() - since > STEP_MS) {
-            await giveWay();
-            since = performance.now();
-            if (signal?.aborted) return { eof: false, read };
-          }
+      const stamp = await captureTranscriptFile(path).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (!stamp) return { eof: true, read };
+      const changed = () => new AppError('NATIVE_HISTORY_CHANGED', 'The Claude Code conversation history changed while reading', 409);
+      if ((this.ino !== undefined && this.ino !== stamp.ino) || this.o > stamp.size) throw changed();
+      if (this.probe.length) {
+        for await (const bytes of transcriptChunks(path, { stamp, start: this.o - this.probe.length, end: this.o, signal: scanSignal, allowAppend: true })) {
+          if (!bytes.equals(this.probe)) throw changed();
         }
-        buffer = buffer.subarray(start);
-        at += start;
-        // A last line without its newline is still being written; it is read once it is whole.
-        if (position >= size) return { eof: true, read };
-        const chunk = await readRange(handle, position, Math.min(size, position + Math.max(READ_CHUNK, buffer.length)));
-        since = performance.now();
-        if (!chunk.length) return { eof: true, read };
-        position += chunk.length;
-        buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
       }
-    } finally { await handle.close(); }
+      this.ino = stamp.ino;
+      for (;;) {
+        const batch = await transcriptBatch(path, this.o, Math.min(budget - read, READ_CHUNK), scanSignal, () => true, { stamp, probeBytes: PROBE_BYTES });
+        for (const line of batch.lines) {
+          scanSignal.throwIfAborted();
+          const type = line.prefix !== undefined ? leadingRowType(line.prefix) : undefined;
+          const row = line.text !== undefined ? parseLineText(line.text)
+            : type && !MAPPED_TYPES.has(type) ? undefined : await projectOversizedClaudeRow(path, stamp, line, scanSignal);
+          scanSignal.throwIfAborted();
+          this.line(row, line.start, line.end, line.tail!);
+          read += line.end - line.start;
+          if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); }
+        }
+        if (batch.eof || read >= budget) return { eof: batch.eof, read };
+      }
+    } catch (error) {
+      if (signal?.aborted) return { eof: false, read };
+      throw error;
+    }
   }
 
-  private line(bytes: Buffer, start: number): void {
-    const row = parseLine(bytes);
-    if (row) { if (this.main) this.mainRow(row, start, bytes.length); else this.childRow(row, start, bytes.length); }
-    this.o = start + bytes.length;
-    this.probe = Buffer.from(bytes.length >= PROBE_BYTES ? bytes.subarray(-PROBE_BYTES) : Buffer.concat([this.probe, bytes]).subarray(-PROBE_BYTES));
+  private line(row: ClaudeRow | undefined, start: number, end: number, tail: Buffer): void {
+    if (row) { if (this.main) this.mainRow(row, start, end - start); else this.childRow(row, start, end - start); }
+    this.o = end;
+    this.probe = tail.length === PROBE_BYTES ? tail : Buffer.concat([this.probe, tail]).subarray(-PROBE_BYTES);
     if (this.ops.length) { this.flush(); this.apply(); }
     else if (this.events.length >= COMMIT_EVENTS) this.flush();
   }

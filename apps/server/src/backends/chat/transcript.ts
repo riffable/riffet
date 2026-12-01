@@ -6,7 +6,7 @@ import {
   answerEvent,
   appendRecord,
   buildChatTree,
-  readRecords,
+  readRecordsAsync,
   recordEvents,
   type ChatRecord,
   type TurnRecord,
@@ -57,15 +57,16 @@ export class ChatTranscriptSource implements TranscriptSource {
 
   identity(): string { return this.nativeSessionId(); }
 
-  async pull(w: LaneWriter): Promise<{ caughtUp: boolean }> {
-    this.read(w);
-    return { caughtUp: true };
+  async pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> {
+    await this.read(w, signal);
+    return { caughtUp: !signal.aborted };
   }
 
-  async drain(w: LaneWriter): Promise<void> { this.read(w.scratch ?? w); }
+  async drain(w: LaneWriter): Promise<void> { await this.read(w.scratch ?? w); }
 
-  private read(w: LaneWriter): void {
-    let records = readRecords(this.file);
+  private async read(w: LaneWriter, signal?: AbortSignal): Promise<void> {
+    const records = await readRecordsAsync(this.file, signal);
+    if (signal?.aborted) return;
     const sessionLive = this.live.get(this.sessionId);
     const liveTurnIds = new Set<string>();
     const liveParentIds = new Set<string>();
@@ -76,11 +77,19 @@ export class ChatTranscriptSource implements TranscriptSource {
       }
     }
     // A question this process is not answering was cut off by a restart (or a write that failed); each is closed where it stopped.
-    const unanswered = records.filter((record, index): record is Extract<ChatRecord, { kind: 'user' }> =>
-      record.kind === 'user'
-      && !liveTurnIds.has(record.turnId)
-      && !liveParentIds.has(record.id)
-      && !records.slice(index + 1).some(later => later.kind === 'assistant' && (later.turnId === record.turnId || later.parentId === record.id)));
+    const unanswered: Array<Extract<ChatRecord, { kind: 'user' }>> = [];
+    const answeredTurns = new Set<string>(), answeredParents = new Set<string>();
+    for (let index = records.length - 1; index >= 0; index--) {
+      const record = records[index]!;
+      if (record.kind === 'assistant') {
+        answeredTurns.add(record.turnId);
+        if (record.parentId) answeredParents.add(record.parentId);
+      } else if (record.kind === 'user' && !liveTurnIds.has(record.turnId) && !liveParentIds.has(record.id)
+        && !answeredTurns.has(record.turnId) && !answeredParents.has(record.id)) {
+        unanswered.push(record);
+      }
+    }
+    unanswered.reverse();
     for (const open of unanswered) {
       const closed: ChatRecord = {
         kind: 'assistant', id: randomUUID(), parentId: open.id, turnId: open.turnId,
@@ -89,7 +98,7 @@ export class ChatTranscriptSource implements TranscriptSource {
         error: 'Riffet restarted while the answer was being written',
       };
       appendRecord(this.file, closed);
-      records = [...records, closed];
+      records.push(closed);
     }
 
     const tree = buildChatTree(records, MODEL_CHAT_DEFAULT_CONFIG);
