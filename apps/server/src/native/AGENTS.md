@@ -19,7 +19,7 @@ verify:
 
 ## 不变量
 
-- 一条消息写入 CLI 至多一次，超时、重启、收敛都不重写；不确定的投递记为 `uncertain` 并占住队列（`lane.ts#holdsUnconfirmed`），由用户确认后才继续。契约见 docs/DELIVERY.md §2。
+- 一条消息写入 CLI 至多一次，超时、重启、收敛都不重写；不确定的投递记为 `uncertain` 并占住队列（`lane.ts#holdsUnconfirmed`），可由用户确认，也可凭后端证据写入 `queueReleasedAt`。放行只解除队列阻塞，历史结果仍可由带标回执更正。契约见 docs/DELIVERY.md §2。
 - CLI 不在提示符、也没有在跑回合时，消息只允许反复被拒 `session-actor.ts#CLI_BUSY_LIMIT_MS`；排在活跃回合后面不计时。只有待处理的设置重启可以暂停这个计时，后台任务不行。
 - 画面空闲不指明回合，不结算任何 Run：完成、失败、取消只来自带 `commandId` 或回合 ID 的结束事件（docs/TURN-LIFECYCLE.md T4）。只能看画面判断结束的后端，在驱动里判断并指明回合后再报。
 - 证据按回合归属（docs/TURN-LIFECYCLE.md T5）：`busyAt`、`firstOutputAt` 只认写入之后、属于本回合的状态和输出（`actor-observations.ts#ownTurn`）；状态点名我们更早一条消息的回合时，它落后于那一回合的结束，不触发「被后续回合取代」（`actor-observations.ts#earlierTurn`）。「直接发送」紧跟在停止之后，前一回合的尾部输出和滞后的状态都会出现。
@@ -52,6 +52,7 @@ verify:
 - 消息一直是 `running` 而 CLI 早已空闲：回合在回执到达前就结束、期间没有收到过 busy 状态时出现过，原因是只对见过输出或 busy 的消息读状态。现在有回执就读（`session-actor.ts#SessionActor` 的 `watchDeliveries`），空闲满 `session-actor.ts#IDLE_RECONCILE_MS` 后按「结果未确认」关闭。
 - 补充消息（hook steer）一直停在 `input_sent` 且前端看起来像已送达：hook 返回 `additional_context` 但 CLI 未写入 transcript 时，父轮次原本就处于 `busy`，不能用 `busy`/`attention` 跳过 `confirmationMs` 超时（仅带 `providerAcceptedAt` 的直接 RPC steer 豁免），且客户端判定 steer `received` 时不能采信父轮次的 `hasTurnOutput` 或 `running`。
 - 上一轮早已结束但后续消息卡在「等待上一条消息确认」或终端离线后不再拉起：旧的未确认 steer（`steer_stopped` 或回执超时）若未在目标回合结束时持久化 `queueReleasedAt`，CLI 在线 `idle` 时会被 `steerTurnEnded` 暂时放行，但 CLI 退出/服务重启进入 `offline` 后会重新触发 `unconfirmed` 死锁；同时 `lane.ts` 对 `queueReleasedAt` 历史记录的放行判断需允许 `offline` 状态下放行拉起终端。现已在 `session-actor.ts#SessionActor` 与 `apps/server/src/store.ts#Store` 的重启恢复中按 `isSteerTargetTurnEnded` 持久化释放，且空闲回收、终端接管、编排忙碌与删除校验均忽略已释放的历史记录。
+- 自动放行首次核对失败后，actor 用同一个定时器在 `SERVER_BUDGET` 的次数和间隔内重查。次数用尽后等待新证据或人工检查。Claude 的 CLI 队列清空，或用于放行的终端读屏恢复后，都会触发核对。
 - 普通的 `uncertain` 消息（回执超时、CLI 退出或重启恢复）在之后已有更晚回合正常完成且 CLI 回到空闲时，不会再永久阻塞队列：调度器通过后端的 `canReleaseAfterLaterTurn`（如 Cursor 校验存在严格晚于该发送时刻的独立已完成回合、store root 一致、提示符空闲且无浏览器草稿/未决排队）自动写入 `queueReleasedAt` 释放队列，同时浏览器释放终端控制权或终端重连时也会唤醒派发器；已释放记录的迟到带标回执仍经全局事件通道纠正历史，但不再参与无标签文本回显匹配。
 - 第一次停止未确认（`NATIVE_STOP_UNCONFIRMED`）后，再点停止仍然无效：客户端会带同一个 `requestId` 重试，服务端看到回执就只核对旧回合结束没有（`actor-interrupt.ts#recoverStop`），不再动 CLI。只有声明了 `repeatableStop` 的后端（Claude）在回执带 `error`、是纯停止、目标回合仍在运行时才再发一次（`actor-interrupt.ts#beginInterrupt` 的 `pressAgain`）。其他后端结果不明的停止仍然绝不重发（`dispatch.test.ts` 的 `never repeats a stop whose provider response was lost`）。
 - `agent_stop` 用调用轮次的 `runId` 撤销排队或发起停止，停止重试沿用该轮次的回执。已发送的调用在会话锁里核对当前执行身份，驱动写入前通过 `beforeWrite` 再核对一次。只有旧格式 `activeTurnId` 时，同一终端需空出控制权，ID 需匹配当前调用。后端缺少当前回合 ID 时，须是同一终端租约内唯一已收到回执的运行中主消息。后端不支持指明目标时，在被调用会话里停止当前任务。

@@ -444,7 +444,7 @@ export class ClaudeSessionRuntime {
   }
 
   /** Publish everything but the phase, which always comes from the state. */
-  private setStatus(requested: Omit<NativeStatus, 'phase'>): void {
+  private setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery = false): void {
     const phase = this.phase();
     if (phase !== 'starting') this.readyGate.clear();
     // The launch failure is only true while the launch has not recovered.
@@ -465,9 +465,9 @@ export class ClaudeSessionRuntime {
       ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...(this.nativeTurn && (phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn } : {}),
       ...(runtimeControl ? { runtimeControl } : {}) },
     this.state.process === 'exited' ? [] : this.transcript.activities(), { upgradePhase: false });
-    if (JSON.stringify(this.status) === JSON.stringify(status)) return;
+    if (!recheckDelivery && JSON.stringify(this.status) === JSON.stringify(status)) return;
     this.current = status;
-    this.emit({ type: 'status', status });
+    this.emit({ type: 'status', status, ...(recheckDelivery ? { recheckDelivery: true } : {}) });
     this.watch.schedulePolling();
   }
 
@@ -477,6 +477,8 @@ export class ClaudeSessionRuntime {
    */
   private dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition {
     const transition = reduce(this.state, signal);
+    // The CLI queue can drain while the reported phase stays idle, including after screen convergence.
+    const queueDrained = this.state.cliQueue.length > 0 && transition.state.cliQueue.length === 0;
     this.state = transition.state;
     if (transition.ended) this.onTurnEnded(transition.ended);
     if (transition.started) this.onTurnStarted(transition.started);
@@ -493,7 +495,7 @@ export class ClaudeSessionRuntime {
     }
     // The callbacks above publish on their own (a turn that ends clears the card it left open): the status that goes out
     // is the one they left, not the one from before them.
-    this.setStatus(status ?? this.status);
+    this.setStatus(status ?? this.status, queueDrained);
     for (const wake of [...this.statusWaiters]) wake();
     return transition;
   }

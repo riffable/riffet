@@ -3,6 +3,7 @@ import { eventLoopBusy } from '../loop-health.js';
 import { restartObservation } from '../session-identity.js';
 import { optimizeDatabase, reclaimFreePages } from '../sqlite-storage.js';
 import { maintainDerivedSearch } from './derived-search.js';
+import { isRetiredUnconfirmed } from './runs.js';
 import { ACTIVE_SESSION_STATES, now, SESSION_SNAPSHOTS_KEPT, type StorePort } from './shared.js';
 
 /** Schema v2 cleanup: drop the ACP-only `interactions` table and every non-native conversation with its runs and events. */
@@ -294,7 +295,8 @@ export function recoverInterruptedRuns(port: StorePort): void {
             port.transitionNativeRun(run.id, [delivery], { delivery: 'observed', stage: 'executing' }, {
               state: 'running', error: undefined,
             });
-          } else if (delivery === 'uncertain' && run.native.intent === 'steer' && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
+          } else if (isRetiredUnconfirmed(session, run.native)
+            || delivery === 'uncertain' && run.native.intent === 'steer' && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
             port.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
           }
         } else if (run.state === 'running') {

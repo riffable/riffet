@@ -232,6 +232,9 @@ export const SERVER_BUDGET = {
   forkTranscriptBytes: 64 * MIB,
   /** An event-loop block this long is a defect: it is logged and profiled (`loop-health.ts`). */
   loopBlockMs: 200,
+  /** Spacing and limit for automatic release retries while the dispatch evidence stays unchanged. */
+  deliveryReleaseRetryMs: 2_000,
+  deliveryReleaseMaxRetries: 2,
   /** A starting server that logs nothing new for this long is reported as stuck by the launching CLI, which leaves it running. */
   startupStallMs: 60_000,
   /** Server crash reports (`diagnostics/crash-*.json`) retained on disk. */

@@ -232,6 +232,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   setHookWake(wake: (nativeSessionId: string) => Promise<boolean>): void { this.bridge.setWake(wake); }
   private readonly runtimes = new Map<string, ClaudeSessionRuntime>();
   private readonly creating = new Map<string, Promise<ClaudeSessionRuntime>>();
+  private readonly clearing = new Set<string>();
   /** Whom a running conversation wakes when its CLI may have written to the transcript (see `transcript`). */
   private readonly changes = new ClaudeTranscriptChanges();
 
@@ -354,13 +355,19 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         // `--resume` keeps failing at once, so the saved conversation is what the CLI chokes on. Start
         // under a new id instead, and keep the old ones on the session: their transcripts still lead
         // the conversation the reader sees (see `ClaudeTranscript`).
-        // A watch can still be attaching to the exited CLI. Retire it before publishing the replacement.
+        const previousId = current.nativeSessionId;
+        // A watch can still be attaching to the exited CLI. Drain before retiring its input fences.
         await this.creating.get(session.id)?.catch(() => undefined);
-        await this.dispose(host, session.id);
-        current = host.updateSession(session.id, { previousNativeSessionIds: [...(current.previousNativeSessionIds ?? []), current.nativeSessionId].slice(-MAX_PREVIOUS_NATIVE_SESSIONS), quickExitCount: 0, nativeSessionId: undefined });
-        launchNotice = `Claude Code 已连续 ${QUICK_EXIT_LIMIT} 次在启动后 ${QUICK_EXIT_MS / 1000} 秒内退出，这次放弃 --resume，以全新的 Claude 会话启动；之前的对话记录仍会显示在本会话中。`;
+        await host.transcript?.drain(session.id, { deliver: true });
+        current = host.getSession(session.id);
+        if (current.nativeSessionId === previousId && !this.clearing.has(session.id)) {
+          await this.dispose(host, session.id);
+          current = host.updateSession(session.id, { previousNativeSessionIds: [...(current.previousNativeSessionIds ?? []), previousId].slice(-MAX_PREVIOUS_NATIVE_SESSIONS), quickExitCount: 0, nativeSessionId: undefined });
+          launchNotice = `Claude Code 已连续 ${QUICK_EXIT_LIMIT} 次在启动后 ${QUICK_EXIT_MS / 1000} 秒内退出，这次放弃 --resume，以全新的 Claude 会话启动；之前的对话记录仍会显示在本会话中。`;
+        }
       }
       if (current.nativeSessionId) this.validateNativeSessionId(current.nativeSessionId);
+      if (this.clearing.has(session.id)) throw new AppError('NATIVE_LAUNCH_ABORTED', 'Claude Code is switching conversations', 409);
       const runtime = await this.ensureRuntime(host, current, project, profile, true, launchNotice);
       return { nativeSessionId: runtime.nativeSessionId, ...(runtime.terminalId ? { terminalId: runtime.terminalId } : {}), status: runtime.status };
     });
@@ -369,19 +376,26 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void> {
     await host.withSessionLock(request.session.id, async () => {
       const session = host.getSession(request.session.id);
+      if (this.clearing.has(session.id)) throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
       const runtime = await this.ensureRuntime(host, session, request.project, request.profile, true);
+      const guardedRequest: NativeBackendSendRequest = { ...request, commitDispatchFence: binding => {
+        if (this.clearing.has(session.id) || host.getSession(session.id).nativeSessionId !== runtime.nativeSessionId) {
+          throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
+        }
+        return request.commitDispatchFence(binding);
+      } };
       await runtime.start();
       // Only a message naming a `/token` needs the catalog; one that cannot be listed is sent as
       // typed and judged by its text alone.
       const sourceText = request.sourceText ?? request.input.text;
       // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
-      if (host.standing?.newTopic?.(request.session.id, sourceText)) { await runtime.send(request, { deliverText: '/clear', command: true }); return; }
+      if (host.standing?.newTopic?.(request.session.id, sourceText)) { await runtime.send(guardedRequest, { deliverText: '/clear', command: true }); return; }
       const items = slashTokens(sourceText).length
         ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, standingArgs(host, request.project, session)).catch(() => undefined)
         : undefined;
       const leading = items ? leadWithInlineSkill(sourceText, items) : sourceText;
       const text = leading === sourceText ? request.input.text : `${leading}${request.input.text.slice(sourceText.length)}`;
-      await runtime.send(request, {
+      await runtime.send(guardedRequest, {
         ...(text === request.input.text ? {} : { deliverText: text }),
         ...(items ? { command: leadsWithCommand(sourceText, items) } : {}),
       });
@@ -639,6 +653,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   }
 
   status(_host: NativeBackendHost, session: Session): NativeStatus {
+    if (this.clearing.has(session.id)) return { phase: 'starting' };
     const runtime = this.runtimes.get(session.id);
     if (runtime) return runtime.status;
     // status() is synchronous, so defer the cold terminal read to subscribe/snapshot. Never
@@ -756,15 +771,23 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   /** The CLI keeps its terminal across /clear. Retire the old reader before publishing the id that rebinds watches. */
   private async adoptClear(host: NativeBackendHost, runtime: ClaudeSessionRuntime, sessionId: string, nextId: string, project: Project, profile: NativeBackendProfileConfig): Promise<ClaudeSessionRuntime | undefined> {
     const stored = host.getSession(sessionId);
-    if (this.runtimes.get(sessionId) !== runtime || stored.nativeSessionId !== runtime.nativeSessionId
+    if (this.closing || this.clearing.has(sessionId) || this.runtimes.get(sessionId) !== runtime || stored.nativeSessionId !== runtime.nativeSessionId
       || !isClaudeSessionId(nextId) || stored.previousNativeSessionIds?.includes(nextId)) return;
-    this.creating.delete(sessionId);
-    const retiring = this.dispose(host, sessionId);
-    host.updateSession(sessionId, { previousNativeSessionIds: [...stored.previousNativeSessionIds ?? [], runtime.nativeSessionId].slice(-MAX_PREVIOUS_NATIVE_SESSIONS) });
-    const next = host.setNativeSessionId(sessionId, nextId);
-    // A terminal-only conversation can have no watcher. Register its next hook route before answering Claude.
-    const [, replacement] = await Promise.all([retiring, this.ensureRuntime(host, next, project, profile, false)]);
-    return replacement;
+    this.clearing.add(sessionId);
+    try {
+      // An input already fenced may still be waiting for its receipt. Stop its key retries while
+      // the old transcript still names its native session, so the final read can recognize it.
+      if (runtime.pendingSend?.text.trim() !== '/clear') runtime.requestInterrupt();
+      await host.transcript?.drain(sessionId, { deliver: true });
+      const current = host.getSession(sessionId);
+      if (this.closing || this.runtimes.get(sessionId) !== runtime || current.nativeSessionId !== runtime.nativeSessionId) return;
+      this.creating.delete(sessionId);
+      const retiring = this.dispose(host, sessionId);
+      const next = host.setNativeSessionId(sessionId, nextId, [...current.previousNativeSessionIds ?? [], runtime.nativeSessionId].slice(-MAX_PREVIOUS_NATIVE_SESSIONS));
+      // A terminal-only conversation can have no watcher. Register its next hook route before answering Claude.
+      const [, replacement] = await Promise.all([retiring, this.ensureRuntime(host, next, project, profile, false)]);
+      return replacement;
+    } finally { this.clearing.delete(sessionId); }
   }
 
   private async ensureRuntime(host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig, start: boolean, launchNotice?: string): Promise<ClaudeSessionRuntime> {

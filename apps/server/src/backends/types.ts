@@ -89,7 +89,11 @@ export interface NativeDispatchBinding {
  * through the session journal (`transcript`).
  */
 export type NativeControlMessage =
-  | Extract<NativeStreamMessage, { type: 'status' | 'context' | 'metrics' | 'job' | 'session' }>
+  | (Extract<NativeStreamMessage, { type: 'status' }> & {
+    /** A dispatch condition changed even when the displayed status stayed the same. */
+    recheckDelivery?: true;
+  })
+  | Extract<NativeStreamMessage, { type: 'context' | 'metrics' | 'job' | 'session' }>
   | { type: 'subagent'; toolCallId: string; agentId: string; running?: boolean };
 
 /** A caller-owned, complete transcript read which neither starts nor observes an execution runtime. */
@@ -145,8 +149,8 @@ export interface NativeBackendHost {
   updateSession(sessionId: string, patch: Partial<Session>): Session;
   /** A settings change of meaning: applies `patch` and moves `configRevision` in one store write. */
   bumpConfig(sessionId: string, patch: Partial<Session>): Session;
-  /** Writes the provider-owned id; the store keeps Cursor's legacy mirror of it in step. */
-  setNativeSessionId(sessionId: string, nativeSessionId: string | undefined): Session;
+  /** Writes the provider-owned id and, on a handoff, the ids of the earlier conversations in the same write. */
+  setNativeSessionId(sessionId: string, nativeSessionId: string | undefined, previousNativeSessionIds?: string[]): Session;
   emit(sessionId: string, message: NativeControlMessage): void;
   /** An event outside the transcript (a steer receipt, a hook-reported turn end), for the dispatcher. */
   emitEvent(sessionId: string, event: NativeWorkbenchEvent): void;
@@ -272,8 +276,8 @@ export interface NativeRiffetMcpHost {
  * Every call runs between the conversation's reads, never during one.
  */
 export interface NativeTranscriptHost {
-  /** Reads what is on disk into the log (G6). */
-  drain(sessionId: string): Promise<void>;
+  /** Reads what is on disk into the log (G6), optionally waiting for journal readers to observe it. */
+  drain(sessionId: string, options?: { deliver?: boolean }): Promise<void>;
   /** A turn the transcript will not end: drains first, then ends it on the log that serves, unless what was read ended it. */
   endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string, error?: string): Promise<void>;
   /** Runs `task` with the conversation's source and main lane writer; undefined when it has no source or the task failed. */

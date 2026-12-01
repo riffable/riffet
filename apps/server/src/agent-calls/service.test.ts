@@ -143,6 +143,37 @@ describe('AgentCallService', () => {
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(1);
   });
 
+  it.each(['completion', 'release'])('keeps the answer owed until an unconfirmed call reaches %s', async outcome => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+    h.store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent' }, { state: 'running' });
+    h.store.transitionNativeRun(run.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    h.store.updateSession(call, { state: 'idle' });
+
+    await expect(h.service.agentWait(caller, { call, wait: 0 })).resolves.toMatchObject({ state: 'working' });
+    await h.settle();
+    expect(h.messages).toHaveLength(0);
+    expect(h.service.list(caller.id)[0]?.state).toBe('working');
+
+    if (outcome === 'completion') {
+      h.store.transitionNativeRun(run.id, ['uncertain'], { delivery: 'observed', nativeMessageId: 'late-receipt' }, { state: 'running' });
+      h.finish(run, 'Recovered answer.');
+    } else {
+      h.store.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: new Date().toISOString() });
+    }
+    await vi.waitFor(() => expect(h.messages).toEqual([{
+      sessionId: caller.id, commandId: `call-${run.id}`,
+      text: expect.stringContaining(outcome === 'completion' ? 'Recovered answer.' : '没有完成'),
+    }]));
+    const expectedState = outcome === 'completion' ? 'completed' : 'failed';
+    expect(h.service.list(caller.id)[0]?.state).toBe(expectedState);
+    await expect(h.service.agentWait(caller, { call, wait: 0 })).resolves.toMatchObject({
+      state: expectedState, note: expect.stringContaining('already sent'),
+    });
+  });
+
   it('opens a check on behalf of a conversation that is listed under it and never handed back to it', async () => {
     const h = open = harness();
     const caller = h.caller();
@@ -604,7 +635,8 @@ describe('AgentCallService', () => {
     const interrupted = h.store.listRuns(calls[0]!.call)[0]!;
     h.store.transitionNativeRun(interrupted.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     h.store.updateSession(calls[0]!.call, { state: 'idle' });
-    await expect(h.service.agentStop(caller, { call: calls[0]!.call })).resolves.toMatchObject({ state: 'failed' });
+    await expect(h.service.agentStop(caller, { call: calls[0]!.call })).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+    expect(h.interruptRun).not.toHaveBeenCalled();
     await expect(follow(calls[0]!.call)).rejects.toMatchObject({ code: 'CALL_BUSY' });
 
     const [resumed, extra] = await Promise.allSettled([follow(previous.call), start()]);

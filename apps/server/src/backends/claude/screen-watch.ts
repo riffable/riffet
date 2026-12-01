@@ -45,6 +45,11 @@ const BACKGROUND_SCREEN_SETTLE_MS = 5_000;
 
 const BACKGROUND_SCREEN_MIN_READS = 2;
 
+function releaseScreenReady(screen: string | undefined): boolean {
+  return Boolean(screen && !claudeScreenBusy(screen) && !claudeViewsSubagent(screen) && !claudeFooterFocused(screen)
+    && !claudeTasksEntryShown(screen) && claudeComposerVisible(screen) && claudeComposerText(screen) === '');
+}
+
 function screenAnswer(question: NativeInteraction, response: NativeInteractionResponse): ScreenAnswer {
   const text = (response.otherText ?? '').replace(/\s+/g, ' ').trim().slice(0, 2000);
   const choice = response.selectedIds?.length === 1 ? question.options.findIndex(option => option.id === response.selectedIds![0]) : -1;
@@ -76,7 +81,7 @@ export interface ClaudeScreenWatchDeps {
   idleForRelaunch(): boolean;
   screenConvergenceSupported(): Promise<boolean>;
   setScreenAttention(shown: boolean): void;
-  setStatus(requested: Omit<NativeStatus, 'phase'>): void;
+  setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery?: boolean): void;
 }
 
 /** Polling and the screen: how often to look, the dialogs the CLI draws itself, and holding the records against an idle screen. */
@@ -91,6 +96,8 @@ export class ClaudeScreenWatch {
   private readonly questionHooksDue = new Map<string, number>();
   /** Since when consecutive screen reads show no background work while the records still count some. */
   private backgroundScreen?: { since: number; reads: number };
+  /** An automatic check waited for a reading from this terminal. The poll signals recovery once per outage. */
+  private releaseScreen?: { runId: string; terminalId: string; epoch: number; state: 'waiting' | 'notified' | 'waiting_after_notification' };
 
   constructor(private readonly deps: ClaudeScreenWatchDeps) {}
 
@@ -183,16 +190,24 @@ export class ClaudeScreenWatch {
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!terminal || terminal.kind !== 'native' || terminal.sessionId !== current.id || terminal.projectId !== current.projectId
       || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
+    const pendingScreen = this.releaseScreen;
     const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
-    if (!screen || claudeScreenBusy(screen) || claudeViewsSubagent(screen) || claudeFooterFocused(screen) || claudeTasksEntryShown(screen)
-      || !claudeComposerVisible(screen) || claudeComposerText(screen) !== '') return false;
+    if (requireLaterTurn && !screen && !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.binding.terminalId === terminalId) {
+      const previous = this.releaseScreen;
+      if (previous?.runId !== run.id || previous.terminalId !== terminalId || previous.epoch !== terminal.epoch) {
+        this.releaseScreen = { runId: run.id, terminalId, epoch: terminal.epoch, state: 'waiting' };
+      } else if (previous.state === 'notified') this.releaseScreen = { ...previous, state: 'waiting_after_notification' };
+    }
+    if (!releaseScreenReady(screen)) return false;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited' || checked.kind !== 'native'
       || checked.sessionId !== current.id || checked.projectId !== current.projectId
       || (requireLaterTurn && checked.ownerId)) return false;
     const latest = this.deps.host.getSession(this.deps.session().id);
-    return !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.idleForRelaunch() && !this.deps.sends.pendingSend && !this.deps.interactions.hasPending()
+    const ready = !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.idleForRelaunch() && !this.deps.sends.pendingSend && !this.deps.interactions.hasPending()
       && latest.terminalId === terminalId && latest.nativeSessionId === this.deps.nativeSessionId;
+    if (ready && requireLaterTurn && this.releaseScreen === pendingScreen) this.releaseScreen = undefined;
+    return ready;
   }
 
   /**
@@ -210,8 +225,15 @@ export class ClaudeScreenWatch {
     const task = (async () => {
       const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
       if (!terminal || terminal.state === 'exited' || !current()) return;
+      const pendingScreen = this.releaseScreen;
       const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
-      if (!current() || screen === undefined) return;
+      if (!current()) return;
+      const pending = pendingScreen === this.releaseScreen && pendingScreen?.terminalId === terminalId
+        && pendingScreen.epoch === terminal.epoch ? pendingScreen : undefined;
+      // After a wake, only a fresh failure seen by this poll can re-arm it. If the probe's read
+      // repeatedly fails while polling succeeds, the dispatcher's retry budget still runs out.
+      if (!screen && pending?.state === 'waiting_after_notification') this.releaseScreen = { ...pending, state: 'waiting' };
+      if (screen === undefined) return;
       void this.convergeBackground(screen).catch(() => undefined);
       const drawn = claudeScreenInteraction(screen, terminal);
       // A dialog the shared terminal observer lifts and answers (see `claudeScreenInteraction`): the
@@ -243,7 +265,12 @@ export class ClaudeScreenWatch {
         this.deps.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined, interaction: undefined });
         return;
       }
-      if (cleared) this.deps.setStatus({ ...this.deps.status(), interaction: isClaudeScreenInteraction(this.deps.status().interaction) ? undefined : this.deps.status().interaction });
+      const recheckDelivery = pending?.state === 'waiting' && !terminal.ownerId && releaseScreenReady(screen);
+      if (recheckDelivery) this.releaseScreen = { ...pending, state: 'notified' };
+      if (cleared || recheckDelivery) {
+        const status = this.deps.status();
+        this.deps.setStatus(cleared && isClaudeScreenInteraction(status.interaction) ? { ...status, interaction: undefined } : status, recheckDelivery);
+      }
     })();
     this.screenDialogTask = task;
     try { await task; }

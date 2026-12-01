@@ -23,6 +23,12 @@ const isCancelledRun = (run: Run): boolean =>
   run.state === 'cancelled' || (run.state === 'interrupted' && run.native?.delivery === 'cancelled'
     && (run.native.stage === 'interrupted' || run.native.stage === 'provider_cancelled'));
 
+/** An interrupted turn frees a call slot while an unconfirmed send can still recover its answer. */
+function resultReady(run: Run): boolean {
+  return ENDED.has(run.state) && (run.state !== 'interrupted'
+    || run.native?.delivery !== 'uncertain' || Boolean(run.native.queueReleasedAt));
+}
+
 export interface AgentCallDeps {
   store: Store;
   timeline: Pick<TimelineService, 'ready' | 'outline' | 'page' | 'turnText'>;
@@ -376,15 +382,13 @@ export class AgentCallService {
     return next;
   }
 
-  private ended(runId: string): boolean {
-    try { return ENDED.has(this.deps.store.getRun(runId).state); } catch { return true; }
-  }
+  private runOf(runId: string): Run | undefined { try { return this.deps.store.getRun(runId); } catch { return undefined; } }
+
+  private ended(runId: string): boolean { const run = this.runOf(runId); return !run || ENDED.has(run.state); }
 
   private callerWaitState(runId: string): 'active' | 'stopped' | 'ended' {
-    let run: Run;
-    try { run = this.deps.store.getRun(runId); } catch { return 'ended'; }
-    if (!ENDED.has(run.state)) return 'active';
-    return isCancelledRun(run) ? 'stopped' : 'ended';
+    const run = this.runOf(runId);
+    return !run ? 'ended' : !ENDED.has(run.state) ? 'active' : isCancelledRun(run) ? 'stopped' : 'ended';
   }
 
   private stop(turn: CallTurnRow, session: Session): Promise<TurnResult> {
@@ -393,8 +397,10 @@ export class AgentCallService {
     // A background answer may settle before the provider acknowledges Stop. Let this request take
     // the result once it finishes, or resume normal delivery if it fails.
     const task = Promise.resolve().then(async () => {
-      if (this.ended(turn.runId)) return await this.await(turn, 0, undefined);
-      const run = this.deps.store.getRun(turn.runId);
+      const run = this.runOf(turn.runId);
+      if (!run || resultReady(run)) return await this.await(turn, 0, undefined);
+      const unconfirmed = () => new AppError('NATIVE_STOP_UNCONFIRMED', 'The call has not confirmed that it stopped', 409);
+      if (run.state === 'interrupted') throw unconfirmed();
       const delivery = run.native?.delivery;
       try {
         if (delivery === 'queued' || delivery === 'preparing') this.deps.cancel(turn.callId, run.id);
@@ -403,9 +409,13 @@ export class AgentCallService {
         // The named task may finish while the dispatcher waits for the session lock.
         if (!(error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED' && this.ended(run.id))) throw error;
       }
-      if (!this.ended(run.id)) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The call has not confirmed that it stopped', 409);
+      const latest = this.runOf(run.id);
+      if (latest && !resultReady(latest)) throw unconfirmed();
+      await this.deps.timeline.ready(session.id, 'main');
+      const result = this.result(turn, session);
+      if (!result) throw unconfirmed();
       this.calls.deliver(run.id, new Date().toISOString());
-      return await this.result(turn, session);
+      return result;
     }).finally(() => {
       this.stopping.delete(turn.runId);
       this.schedule();
@@ -713,7 +723,10 @@ export class AgentCallService {
   private byServer(callId: string): boolean { return Boolean(this.calls.turns(callId)[0]?.byServer); }
 
   /** The answer of a turn of a called conversation, once it has ended. */
-  answerOf(sessionId: string, runId: string): Promise<string> { return this.answer(sessionId, runId); }
+  async answerOf(sessionId: string, runId: string): Promise<string> {
+    await this.deps.timeline.ready(sessionId, 'main');
+    return this.answer(sessionId, runId);
+  }
 
   /** A called conversation of this caller. */
   private owned(caller: Session, callId: string): Session {
@@ -774,9 +787,10 @@ export class AgentCallService {
     if (outcome === 'ended') {
       this.reading.set(turn.runId, (this.reading.get(turn.runId) ?? 0) + 1);
       try {
-        const result = await this.result(turn, session);
+        await this.deps.timeline.ready(session.id, 'main');
+        const result = this.result(turn, session);
         // The transport can disconnect while the timeline is being read.
-        if (!signal?.aborted) {
+        if (result && !signal?.aborted) {
           const first = this.calls.deliver(turn.runId, new Date().toISOString());
           // Taken after it was handed back as a message: the same answer, said so it is not read as a second one.
           return first || !this.calls.get(turn.runId)?.background ? result : { ...result, note: [result.note, 'This answer was already sent to you as a message.'].filter(Boolean).join(' ') };
@@ -823,9 +837,8 @@ export class AgentCallService {
           if (state === 'stopped') { finish('aborted'); return; }
           if (state === 'ended') { finish('disconnected'); return; }
         }
-        let run: Run;
-        try { run = store.getRun(turn.runId); } catch { finish('ended'); return; }
-        if (ENDED.has(run.state)) { finish('ended'); return; }
+        const run = this.runOf(turn.runId);
+        if (!run || resultReady(run)) { finish('ended'); return; }
         try { if (store.getSession(turn.callId).state === 'waiting') finish('input'); } catch { finish('ended'); }
       };
       const onAbort = () => finish(waitingRunId && this.callerWaitState(waitingRunId) === 'stopped' ? 'aborted' : 'disconnected');
@@ -840,12 +853,13 @@ export class AgentCallService {
     });
   }
 
-  private async result(turn: CallTurnRow, session: Session): Promise<TurnResult> {
+  /** Read after the timeline is ready, since a run can recover while the timeline is being read. */
+  private result(turn: CallTurnRow, session: Session): TurnResult | undefined {
     const agent = this.agentName(session);
-    let run: Run | undefined;
-    try { run = this.deps.store.getRun(turn.runId); } catch { /* deleted */ }
+    const run = this.runOf(turn.runId);
+    if (run && !resultReady(run)) return undefined;
     const state = run ? this.turnState(run, session) : 'failed';
-    const answer = run ? await this.answer(session.id, run.id) : '';
+    const answer = run ? this.answer(session.id, run.id) : '';
     const work = turn.mode === 'work' ? this.deps.store.getProject(session.projectId).worktree : undefined;
     return {
       call: session.id, agent, ...(session.model ? { model: session.model } : {}), state,
@@ -859,7 +873,7 @@ export class AgentCallService {
   private turnState(run: Run, session: Session): AgentCallState {
     if (run.state === 'completed') return 'completed';
     if (isCancelledRun(run)) return 'cancelled';
-    if (ENDED.has(run.state)) return 'failed';
+    if (resultReady(run)) return 'failed';
     return session.state === 'waiting' ? 'input-required' : 'working';
   }
 
@@ -871,14 +885,8 @@ export class AgentCallService {
     return session.backendId ? this.deps.label(session.backendId) : 'Agent';
   }
 
-  /** The turn of the run, once the timeline has folded what the journal holds. */
-  private async turnOf(sessionId: string, runId: string) {
-    await this.deps.timeline.ready(sessionId, 'main');
-    return this.deps.timeline.outline(sessionId, 'main').turns.findLast(turn => turn.runId === runId);
-  }
-
-  private async answer(sessionId: string, runId: string): Promise<string> {
-    const turn = await this.turnOf(sessionId, runId);
+  private answer(sessionId: string, runId: string): string {
+    const turn = this.deps.timeline.outline(sessionId, 'main').turns.findLast(turn => turn.runId === runId);
     if (!turn) return '';
     const answer = this.deps.timeline.turnText(sessionId, turn.turn)?.answer;
     if (answer) return answer.trim();
@@ -908,7 +916,7 @@ export class AgentCallService {
         let caller: Session;
         try { caller = store.getSession(turn.callerSessionId); } catch { this.calls.deliver(turn.runId, new Date().toISOString()); continue; }
         const callee = store.getSession(turn.callId);
-        if (!ENDED.has(run.state)) {
+        if (!resultReady(run)) {
           if (callee.state === 'waiting' && !this.told.has(turn.runId)) {
             this.told.add(turn.runId);
             this.deps.notify({ sessionId: caller.id, title: callee.displayTitle ?? callee.title, body: `${this.agentName(callee)} 在等你确认` });
@@ -923,8 +931,10 @@ export class AgentCallService {
         const idle = () => !this.closed && !this.stopping.has(turn.runId) && !this.reading.has(turn.runId)
           && !this.active(caller.id) && !this.calls.get(turn.runId)?.deliveredAt;
         if (!idle()) continue;
-        const result = await this.result(turn, callee);
+        await this.deps.timeline.ready(callee.id, 'main');
         if (!idle()) continue;
+        const result = this.result(turn, callee);
+        if (!result) continue;
         this.deps.orchestration.message(caller.id, this.deliveryText(result), `call-${turn.runId}`);
         this.calls.deliver(turn.runId, new Date().toISOString());
       } catch (error) {

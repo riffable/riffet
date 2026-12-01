@@ -545,6 +545,14 @@ export class Store {
         this.assertNativeIdentityAvailable(item, id, id);
       }
       this.replace('sessions', id, item);
+      if (item.backendId === 'claude' && current.nativeSessionId && current.nativeSessionId !== item.nativeSessionId
+        && item.previousNativeSessionIds?.includes(current.nativeSessionId)) {
+        for (const run of this.listUnfinishedNativeRuns(id)) {
+          if (run.native && runsApi.isRetiredUnconfirmed(item, run.native)) {
+            this.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
+          }
+        }
+      }
       this.sessionsChanged([id]);
       if (item.state !== current.state) for (const listener of this.stateListeners) { try { listener(item, current.state); } catch { /* derived records must not fail the write */ } }
       if (item.title !== current.title && this.sql('SELECT 1 AS found FROM marks WHERE session_id=? LIMIT 1').get(id)) this.marksChanged();

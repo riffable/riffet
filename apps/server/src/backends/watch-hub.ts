@@ -1,6 +1,6 @@
 import type {
   NativeBackendId, NativeContext, NativeJob, NativeStatus,
-  NativeStreamMessage, NativeWorkbenchEvent, Session, SessionState,
+  NativeWorkbenchEvent, Session, SessionState,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { activityOfEvent, summarizeActivities } from '../journal/activity.js';
@@ -14,7 +14,7 @@ import type { NativeBackendRegistry } from './registry.js';
 import type { TerminalDialogObserver } from './shared/terminal-dialogs.js';
 import type { NativeBackendDriver, NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage } from './types.js';
 
-export type ControlMessage = Extract<NativeStreamMessage, { type: 'status' | 'context' | 'metrics' }>;
+export type ControlMessage = Extract<NativeControlMessage, { type: 'status' | 'context' | 'metrics' }>;
 
 export interface BackendWatch {
   driver: NativeBackendDriver;
@@ -339,7 +339,7 @@ export class WatchHub {
     if (rawStatus && loaded && !this.deps.catalog.traits(backendIdOf(loaded)).ownsSessionObservation) {
       const current = loaded;
       const status = this.deps.terminalDialogs.merge(current, rawStatus);
-      if (message.type === 'status') delivered = { type: 'status', status };
+      if (message.type === 'status') delivered = { ...message, status };
       const targetState = this.deps.deriveSessionState({
         current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch),
         terminalLive: Boolean(current.terminalId && this.liveNativeTerminal(current)),

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   CapturedSessionReference, NativeDeliveryState, NativeRunConfig,
-  NativeRunDetails, NativeRunInput, NativeTurnTarget, Run, RunMetrics,
+  NativeRunDetails, NativeRunInput, NativeTurnTarget, Run, RunMetrics, Session,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { NATIVE_MODEL_LIMIT, restartObservation, type IdentifiedRun } from '../session-identity.js';
@@ -225,10 +225,21 @@ export function updateRun(port: StorePort, id: string, patch: Partial<Run>): Ide
   return item;
 }
 
+/** A confirmed Claude handoff ends this input's claim on the queue, while its delivery stays unknown. */
+export function isRetiredUnconfirmed(session: Session, native: NativeRunDetails): boolean {
+  return native.delivery === 'uncertain' && !native.nativeMessageId && !native.queueReleasedAt
+    && session.backendId === 'claude' && native.backendId === session.backendId
+    && !!native.nativeSessionId && native.nativeSessionId !== session.nativeSessionId
+    && session.previousNativeSessionIds?.includes(native.nativeSessionId) === true;
+}
+
 export function transitionNativeRun(port: StorePort, id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
   return port.transaction(() => {
     const current = getRun(port, id);
     if (!current.native || !expectedDelivery.includes(current.native.delivery)) return undefined;
+    const native = { ...current.native, ...nativePatch };
+    // A send crossing the handoff can first become uncertain after the binding has already moved.
+    if (native.delivery === 'uncertain' && isRetiredUnconfirmed(port.getSession(current.sessionId), native)) native.queueReleasedAt = now();
     const run = port.identified({
       ...current,
       ...runPatch,
@@ -237,7 +248,7 @@ export function transitionNativeRun(port: StorePort, id: string, expectedDeliver
       commandId: current.commandId,
       prompt: current.prompt,
       updatedAt: now(),
-      native: { ...current.native, ...nativePatch },
+      native,
     });
     port.replace('runs', id, run);
     port.appendEvent(run.sessionId, 'run_updated', { run }, { runId: run.id });

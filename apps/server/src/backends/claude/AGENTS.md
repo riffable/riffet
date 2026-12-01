@@ -13,9 +13,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 
 - `index.ts#ClaudeBackendAdapter`：驱动接口的实现，预热池、hook 桥的启动与重试。
 - `runtime.ts#ClaudeSessionRuntime`：每个会话一个，状态枢纽。持有状态与发布的状态，执行转移的副作用，组装下面七组；适配器与测试只经它访问各组。
-- `interactions.ts#ClaudeInteractions`：审批与提问的待答请求、应答与确认。
-- `sends.ts#ClaudeSends`：发送、回执、CLI 自己的队列、转录行的认领。
-- `stops.ts#ClaudeStops`：停止当前回合、后台任务与单个活动。
+- 审批和提问经 `interactions.ts#ClaudeInteractions`，发送与回执经 `sends.ts#ClaudeSends`，中断回合和后台任务经 `stops.ts#ClaudeStops`。
 - `binding.ts#ClaudeTerminalBinding`：启动、接管已有终端、观察退出、为配置变更重启。
 - `transcript-reads.ts#ClaudeTranscriptReads`：转录读取（同一时刻只有一次）与随之而来的标题、活动。
 - `screen-watch.ts#ClaudeScreenWatch`：轮询节奏、CLI 自己画的对话框、拿空闲屏幕核对记录。
@@ -48,7 +46,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 ## 外部行为
 
 - Riffet 的 `--mcp-config` 给 HTTP 和 stdio 连接都写入毫秒级 `timeout`。Claude Code 也用它抬高 HTTP 首字节和工具空闲超时的下限。
-- `/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。发送要等这个 hook 确认，再把下一条消息写入同一终端。新转写可能还没创建，替换后的读取器要接收 hook 里的路径。
+- `/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。交接时先从旧转写认领回执，再让旧 ID 下仍未认领的 `uncertain` 消息让出队列。下一条消息等 hook 确认后写入同一终端。新转写可能还没创建，替换后的读取器要接收 hook 里的路径。
 - 屏幕：输入框、页脚 agent 列表与任务入口见 `apps/server/src/adapters/cli/claude-code.ts#claudeComposer`，对话框见 `screen-dialog.ts`。各版本录制在 `fixtures/screens/`，测试 `screen-fixtures.test.ts`。打开页脚的任务入口时，2.1.332 只有一项任务会直接显示详情页，多项才打开列表。
 - 表格在屏幕上有两种画法（2.1.322 渲染器）：放得下时是框线表，表头居中、单元格按列折行并在行内上下居中；比窗格宽或单元格折行超过 4 行时改成逐条记录，每行 `列名: 值`，续行缩进 2 格，记录间是一行 `─`。流式中途从框线表改成记录时，已滚出的框线行留在上方。`live/markdown.ts#drawnTables` 把两种画法及这种拼接还原成 Markdown 表格，读不出就仍放代码块。
 - 新版本验证：`node --import tsx scripts/probe-claude-e2e.ts --capture apps/server/src/backends/claude/fixtures/screens`，让 `screen-fixtures.test.ts` 在新录制上通过，再提高 `launch.ts#CLAUDE_CLI_VERSIONS` 的 `testedThrough`，多键走屏只在该版本以内进行；2.1.332 已用真实 CLI 和本地模型桩验过首次发送、审批、提问、前台中断、停止后台任务及重启接管。
@@ -73,7 +71,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 ## 排障
 
 - 新会话菜单里找不到 Claude Code：`launch.ts#claudeAvailability` 会在启动探测收到 `ENOENT` 后核对可执行文件是否存在。安装后探测会重新读取可执行文件。
-- 回合一直忙、模型或服务商切换被拒：看 `session-state.ts` 的 `cliQueue` 是否残留，`riffet logs --scope claude` 中有 `cli queue converged from screen` 或 `background converged from screen` 说明靠屏幕才收敛。
+- 回合一直忙、模型或服务商切换被拒：看 `session-state.ts` 的 `cliQueue` 是否残留，`riffet logs --scope claude` 中有 `cli queue converged from screen` 或 `background converged from screen` 说明靠屏幕才收敛。清空 CLI 队列时也会通知调度器，即使对外阶段一直是 `idle`。
 - 切换模型或服务商后消息一直排队、会话却空闲：切换要重启 CLI 才生效（`configPending`），重启等主回合和后台任务都结束，期间排队消息被 `apps/server/src/native/lane.ts#admission` 以 `turn_running` 挡住。后台跑着开发服务这类不会自己结束的任务时，`runtime.ts#relaunchControl` 发布「新设置在后台任务结束后生效」和「结束后台任务并应用」（`runtimeControl`），由使用者决定是否结束它们。
 - 流式草稿与最终答案不一致或出现两份：日志 `live draft differs from its transcript text` 是版面漂移信号，按 `live/screen.ts` 顶部的步骤补录新版本屏幕。
 - 发送长期显示等待确认：`riffet logs --scope claude` 中的 `paste not shown within the window` 与 `first prompt after dispatch does not read as the message sent`（附 `sentLength`、`hookLength`、`firstDiffOffset`），对应 `composer.ts`、`sends.ts#awaitReceipt` 的粘贴回执等待。

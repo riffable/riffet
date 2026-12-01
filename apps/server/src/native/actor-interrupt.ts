@@ -167,6 +167,7 @@ export async function continueRecovery(deps: ActorControlDeps, sessionId: string
     return await deps.runtime.withSession(sessionId, async () => {
       if (isWorkerActive()) throw new AppError('NATIVE_RECOVERY_UNSAFE', 'The original input cannot yet be safely released', 409);
       const checked = await readRecovery(deps, sessionId, runId);
+      if (checked.run.native?.queueReleasedAt) return checked.run;
       if (!checked.canContinue) throw new AppError('NATIVE_RECOVERY_UNSAFE', 'The original input cannot yet be safely released', 409);
       if (JSON.stringify(checked.queuedRunIds) !== JSON.stringify(expectedQueuedRunIds)) throw new AppError('NATIVE_QUEUE_CHANGED', 'The queued messages changed; review them before continuing', 409);
       return deps.store.transitionNativeRun(runId, ['uncertain'], { queueReleasedAt: new Date().toISOString() })

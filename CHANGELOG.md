@@ -85,7 +85,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Session references now keep the saved conversation text when embedded images, tool output, or raw requests make the transcript large.
-
+- After a manual `/clear` in Claude Code, an unconfirmed message from the previous conversation can no longer block new messages. If a later turn finishes and the first idle-screen check fails, Riffet checks again before releasing the queue.
+- Agent calls wait for delivery recovery before reporting an interrupted turn as failed. A late receipt can still lead to the actual answer being returned to the caller.
 - Agent calls now return a call ID when the caller’s wait budget runs out. If the tool connection drops, the called Agent keeps working and sends its answer back to the calling conversation.
 - Agent calls now keep running when the calling conversation finishes its turn normally or cancels an individual wait request, and only stop automatically when the user stops the waiting turn.
 - Linked servers no longer crash with `ERR_HTTP2_INVALID_STREAM` when a peer cancels a tunnel stream before the server answers; unexpected server crashes are now saved under `diagnostics/crash-*.json` and surfaced in `riffet status` and `riffet doctor`, and `riffet start`/`stop`/`restart` keep login-service installations (`launchd`/`systemd`) supervised with `KillMode=process` on Linux so running agents survive restarts.

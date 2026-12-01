@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { NativeDeliveryState, NativeStatus, NativeWorkbenchEvent, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
@@ -10,6 +10,7 @@ import type { NativeBackendTraits } from '../backends/types.js';
 import { CLAUDE_TRAITS } from '../backends/claude/index.js';
 import { CODEX_TRAITS } from '../backends/codex/index.js';
 import { DSH_TRAITS } from '../backends/dsh/index.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
 /** The traits the Cursor plugin declares (`plugins/riffet/cursor/backend.ts`): the dispatcher reads traits, never a backend id. */
 const CURSOR_TRAITS: NativeBackendTraits = { settlesSlashOnSubmit: true, untaggedEcho: true, ownsSessionObservation: true, resumesByNativeId: true, terminalName: 'Cursor' };
@@ -2355,7 +2356,7 @@ describe('message recovery and targeted stop', () => {
     } finally { await send.close(); store.close(); }
   });
 
-  it('auto-releases an uncertain run after a later turn completes (even after terminal recreation) and dispatches queued messages', async () => {
+  it('rechecks auto-release on a same-idle notification and retries a transient failure within a bounded window', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const created = createSession();
     const session = store.updateSession(created.id, { terminalId: 'terminal-new', nativeSessionId: created.cursorSessionId });
@@ -2367,28 +2368,49 @@ describe('message recovery and targeted stop', () => {
     }, { state: 'interrupted', error: '暂时无法确认是否已发送' });
     const queued = accept(session.id, 'next-queued', 'follow-up prompt');
     let probeCount = 0;
-    let allowRelease = false;
+    let queueDrained = false;
+    let screenReadFails = true;
     const native = Object.assign(new FakeNative(store), {
-      canReleaseAfterLaterTurn: async () => { probeCount += 1; return allowRelease; },
+      canReleaseAfterLaterTurn: async () => {
+        probeCount += 1;
+        if (!queueDrained) return false;
+        if (screenReadFails) throw new Error('screen temporarily unavailable');
+        return true;
+      },
     });
     native.argvInitialPrompt = false;
     native.currentStatus = { phase: 'idle' };
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const send = dispatcher(store, native, makeRuntime(), workspace);
+    const delay = SERVER_BUDGET.deliveryReleaseRetryMs;
+    const attempts = 1 + SERVER_BUDGET.deliveryReleaseMaxRetries;
     try {
-      send.kick(session.id);
-      await until(() => probeCount === 1, 'initial later-turn probe runs once');
-      // Repeated settle/wake without a state change must not spam probes.
-      await new Promise(resolve => setTimeout(resolve, 40));
+      native.initialStatus = native.currentStatus;
+      await vi.advanceTimersByTimeAsync(delay - 1);
       expect(probeCount).toBe(1);
+      native.emit(session.id, { type: 'status', status: { phase: 'idle' } });
+      await vi.advanceTimersByTimeAsync(delay * (attempts + 1));
+      expect(probeCount).toBe(attempts);
       expect(native.writes).toEqual([]);
 
-      // When a later turn completes or terminal input becomes available (kick), the probe runs again and unblocks the queue.
-      allowRelease = true;
-      send.kick(session.id);
-      await until(() => Boolean(store.getRun(old.id).native?.queueReleasedAt) && native.writes.length === 1, 'auto-release unblocks queued send');
+      // New work is an external wake for this conversation even after its previous retry budget ran out.
+      const later = accept(session.id, 'later-queued', 'another follow-up');
+      send.kick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probeCount).toBe(attempts + 1);
+
+      queueDrained = true;
+      native.emit(session.id, { type: 'status', status: { phase: 'idle' }, recheckDelivery: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probeCount).toBe(attempts + 2);
+      expect(store.getRun(old.id).native?.queueReleasedAt).toBeUndefined();
+      screenReadFails = false;
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(store.getRun(old.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'uncertain', queueReleasedAt: expect.any(String) } });
       expect(native.writes).toEqual([{ sessionId: session.id, text: 'follow-up prompt' }]);
       expect(store.getRun(queued.id).native?.delivery).not.toBe('queued');
-    } finally { await send.close(); store.close(); }
+      expect(store.getRun(later.id).native?.delivery).toBe('queued');
+    } finally { await send.close(); vi.useRealTimers(); store.close(); }
   });
 
   it('keeps the queued run when send-now rejects a changed stop target before the write', async () => {

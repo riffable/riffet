@@ -275,7 +275,8 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
     getProject: () => project,
     updateSession: (_id: string, patch: Partial<Session>) => update(patch),
     bumpConfig: (_id: string, patch: Partial<Session>) => update({ ...patch, configRevision: (session.configRevision ?? 0) + 1 }),
-    setNativeSessionId: (_id: string, value: string | undefined) => update({ nativeSessionId: value, cursorSessionId: value }),
+    setNativeSessionId: (_id: string, value: string | undefined, previousNativeSessionIds?: string[]) =>
+      update({ nativeSessionId: value, cursorSessionId: value, ...(previousNativeSessionIds ? { previousNativeSessionIds } : {}) }),
     emit: () => undefined,
     emitEvent: () => undefined,
     saveRunMetrics: () => undefined,

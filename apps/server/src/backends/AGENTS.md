@@ -23,7 +23,7 @@ verify:
 - 会话的运行状态只由 `service.ts#deriveSessionState` 根据证据推出；插件传来的状态不能直接写入，否则会与核心的证据竞争（`plugin-backend.ts#PluginBackendDriver` 的 `host.view` 写入处）。
 - 日志里的事件号以第一行为准，围栏的 `baselineSequence` 用同一套编号（`service.ts#journalBaseline`）。
 - 回合的结束就是它那次运行的结果：`dispatch-feed.ts#DispatchFeed` 先读并发出转写里记下的结局，再处理指名下一回合的状态，使前一回合自己的结局先于较新的回合把它判为未确认。
-- Claude Code 的结束行成批写入而 hook 立即到达，所以状态指向下一回合时要再读一小段时间（`dispatch-feed.ts#TURN_END_WAIT_MS`）。
+- Claude Code 的结束行成批写入而 hook 立即到达，所以状态指向下一回合时要再读一小段时间（`dispatch-feed.ts#TURN_END_WAIT_MS`）。切换原生会话 ID 前用 `host.transcript.drain(sessionId, { deliver: true })`，让调度器在旧 ID 下收到这批回执。
 - 插件被关闭后，它的 host 在激活释放前仍可被调用，之后一律拒绝；已关闭的驱动不会再注册，新激活建新驱动（`plugin-backend.ts#PluginBackendDriver`）。
 - 驱动不在时，等它的工作按插件激活的时限排队而不是立即失败（`registry.ts#NativeBackendRegistry` 的 `pending`）；撤回后新请求立刻失败。
 - 会话绑定的原生会话 id 只因能对应到本次启动的证据改变：Riffet 指定的 id、协议返回的 id、带本次启动归属的 hook 或进程信号。按工作区、目录或修改时间推断的候选不算，问不到就保持原绑定，也不把「无法确认」报给用户（[NATIVE-BINDING.md](../../../../docs/NATIVE-BINDING.md) §3；`plugins/riffet/cursor/native/service.ts#scan` 曾按修改时间猜，成员的 `/new` 会认回刚归档的 chat）。

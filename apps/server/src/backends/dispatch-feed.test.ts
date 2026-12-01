@@ -51,14 +51,14 @@ function setup(backendId: 'claude' | 'codex' | 'cursor', send: (request: NativeB
     registry: { require: () => driver, list: () => [driver], isPending: () => false } as never,
   });
   const ingest = new TranscriptIngest({ journal: store.journal, source: id => service.transcriptSource(id) });
-  service.attachIngest(ingest);
   const feed = new JournalFeed(store.journal);
+  service.attachIngest(ingest, feed);
   const runtime = { withSession: async <T>(_id: string, operation: () => Promise<T>) => await operation(), ensure: async () => undefined };
   const dispatcher = () => new NativeDispatcher(store, new DispatchFeed({ service, feed, store }).backend(), runtime, { readAttachment: async () => { throw new Error('none'); } } as never, { intervalMs: 60_000 });
   const close = async () => { ingest.close(); feed.close(); await service.closeAll().catch(() => undefined); store.close(); };
   const setStatus = (next: NativeStatus) => { status = next; for (const pump of pumps) pump({ type: 'status', status: next }); };
   const emitEvent = async (sessionId: string, event: NativeWorkbenchEvent) => { if (!driverHost) await service.transcriptSource(sessionId); driverHost!.emitEvent(sessionId, event); };
-  return { store, session: session as Session, writer, dispatcher, close, setStatus, emitEvent, unread, driver };
+  return { store, session: session as Session, writer, dispatcher, close, setStatus, emitEvent, unread, driver, host: service.host };
 }
 
 const cleanups: Array<() => unknown> = [];
@@ -66,6 +66,75 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 const waitFor = (check: () => void) => vi.waitFor(check, { timeout: 2_000, interval: 5 });
 
 describe('dispatcher fed by the journal', () => {
+  it('settles a drained receipt before releasing only the unresolved inputs of the retired Claude session', async () => {
+    const sent = vi.fn((request: NativeBackendSendRequest) => {
+      request.commitDispatchFence({ backendId: 'claude', nativeSessionId: 'chat-2', renderedText: request.input.text });
+    });
+    const env = setup('claude', sent);
+    cleanups.push(env.close);
+    const { store, session, host, writer } = env;
+    const accept = (commandId: string) => store.acceptNativeRun(session.id, commandId, input(commandId), { mode: 'agent' }, 0);
+    const receipted = accept('receipted');
+    const missed = accept('missed');
+    const inFlight = accept('in-flight');
+    const bound = accept('bound');
+    const queued = accept('queued');
+    for (const run of [receipted, missed, bound]) {
+      store.transitionNativeRun(run.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', nativeSessionId: 'chat-1',
+        ...(run === bound ? { nativeMessageId: 'bound-message' } : {}) }, { state: 'interrupted', error: 'Unknown input' });
+    }
+    store.transitionNativeRun(inFlight.id, ['queued'], { delivery: 'input_sent', nativeSessionId: 'chat-1' });
+    const dispatcher = env.dispatcher();
+    cleanups.push(() => dispatcher.close());
+    dispatcher.kick();
+    expect(dispatcher.queue(session.id, { phase: 'idle' }).held?.reason).toBe('unconfirmed');
+    env.unread.push(() => {
+      writer.turnStarted('old-turn', at(0), receipted.id);
+      writer.commit({ events: [row(session.id, 'old-user', 'user_message_chunk', 'old-turn', {
+        commandId: receipted.commandId, content: { type: 'text', text: receipted.prompt },
+      })], cursor: '1' });
+      writer.turnEnded('old-turn', 'completed', at(2));
+    });
+    await host.transcript!.drain(session.id, { deliver: true });
+    host.setNativeSessionId(session.id, 'chat-2', ['chat-1']);
+    const released = store.getRun(missed.id);
+    expect(store.getRun(receipted.id)).toMatchObject({
+      state: 'completed', native: { delivery: 'observed', nativeSessionId: 'chat-1', nativeMessageId: 'old-user' },
+    });
+    expect(store.getRun(receipted.id).native!.queueReleasedAt).toBeUndefined();
+    expect(released).toMatchObject({ state: 'interrupted', error: 'Unknown input',
+      native: { delivery: 'uncertain', stage: 'confirmation', nativeSessionId: 'chat-1', queueReleasedAt: expect.any(String) } });
+    expect(store.getRun(bound.id).native!.queueReleasedAt).toBeUndefined();
+    // A failed worker can reach interrupted after its native id was already retired.
+    store.transitionNativeRun(inFlight.id, ['input_sent'], { delivery: 'uncertain' }, { state: 'interrupted' });
+    expect(store.getRun(inFlight.id).native!.queueReleasedAt).toEqual(expect.any(String));
+    expect(await dispatcher.check(session.id, missed.id)).toMatchObject({ run: released, canContinue: false });
+    expect(await dispatcher.continue(session.id, missed.id, [queued.id])).toEqual(released);
+    store.recoverInterruptedRuns();
+    expect(store.getRun(missed.id).native!.queueReleasedAt).toBe(released.native!.queueReleasedAt);
+    expect(sent).not.toHaveBeenCalled();
+    store.transitionNativeRun(bound.id, ['uncertain'], { delivery: 'observed' }, { state: 'completed' });
+    env.setStatus({ phase: 'idle' });
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(sent.mock.calls[0]?.[0].commandId).toBe(queued.commandId);
+  });
+
+  it('releases a legacy unconfirmed Claude input after restart only when the session lists its id as previous', () => {
+    const env = setup('claude');
+    cleanups.push(env.close);
+    const { store, session, host } = env;
+    const previous = store.acceptNativeRun(session.id, 'previous', input('old'), { mode: 'agent' }, 0);
+    const other = store.acceptNativeRun(session.id, 'other', input('other'), { mode: 'agent' }, 0);
+    store.transitionNativeRun(previous.id, ['queued'], { delivery: 'uncertain', nativeSessionId: 'chat-1' }, { state: 'interrupted' });
+    store.transitionNativeRun(other.id, ['queued'], { delivery: 'uncertain', nativeSessionId: 'unknown' }, { state: 'interrupted' });
+    host.setNativeSessionId(session.id, 'chat-2');
+    store.updateSession(session.id, { previousNativeSessionIds: ['chat-1'] });
+    expect(store.getRun(previous.id).native!.queueReleasedAt).toBeUndefined();
+    store.recoverInterruptedRuns();
+    expect(store.getRun(previous.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'uncertain', queueReleasedAt: expect.any(String) } });
+    expect(store.getRun(other.id).native!.queueReleasedAt).toBeUndefined();
+  });
+
   it('stops the targeted known turn without cancelling an earlier unbound native command', async () => {
     const env = setup('codex');
     cleanups.push(env.close);

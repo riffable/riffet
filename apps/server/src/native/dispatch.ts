@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
+import type { NativeBackendTraits, NativeControlMessage, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
 import { admission, queueOf } from './lane.js';
@@ -24,7 +24,7 @@ type DeliverFence = (info: { terminalId: string; epoch: number; chatId?: string;
  * What the dispatcher hears of a conversation (`backends/dispatch-feed.ts`): events that settle its runs —
  * prompts echoed with their command id, input receipts, turn outcomes — and the provider's status.
  */
-export type DispatchObservation = { type: 'events'; events: NativeWorkbenchEvent[] } | { type: 'status'; status: NativeStatus };
+export type DispatchObservation = { type: 'events'; events: NativeWorkbenchEvent[] } | Extract<NativeControlMessage, { type: 'status' }>;
 
 /** The newest events of a conversation and its status, read without waiting for anything to change. */
 export interface DispatchSnapshot { events: NativeWorkbenchEvent[]; status: NativeStatus; nativeSessionId?: string }

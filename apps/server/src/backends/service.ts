@@ -127,10 +127,10 @@ export class NativeBackendService {
       findProfile: (backendId, profileId) => this.catalog.profiles(options.registry.require(backendId)).find(profile => profile.id === profileId),
       updateSession: (id, patch) => options.store.updateSession(id, patch),
       bumpConfig: (id, patch) => options.store.bumpConfig(id, patch),
-      setNativeSessionId: (id, nativeSessionId) => {
+      setNativeSessionId: (id, nativeSessionId, previousNativeSessionIds) => {
         const session = options.store.getSession(id);
         if (session.nativeSessionId === nativeSessionId) return session;
-        const updated = options.store.updateSession(id, { nativeSessionId });
+        const updated = options.store.updateSession(id, { nativeSessionId, ...(previousNativeSessionIds ? { previousNativeSessionIds } : {}) });
         options.store.appendEvent(id, 'session', { session: updated });
         if (nativeSessionId && (this.watches.watches.has(id) || this.watches.controlReaders.get(id)?.size)) {
           try {
@@ -374,10 +374,13 @@ export class NativeBackendService {
 
   hasListeners(sessionId: string): boolean { return this.watches.hasListeners(sessionId); }
 
-  attachIngest(ingest: TranscriptIngest): void {
+  attachIngest(ingest: TranscriptIngest, feed?: JournalFeed): void {
     this.ingest = ingest;
     this.host.transcript = {
-      drain: sessionId => ingest.drain(sessionId),
+      drain: async (sessionId, options) => {
+        await ingest.drain(sessionId);
+        if (options?.deliver) await feed?.delivered();
+      },
       endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
       withSource: (sessionId, task) => ingest.control(sessionId, task),
       wake: sessionId => ingest.wake(sessionId),

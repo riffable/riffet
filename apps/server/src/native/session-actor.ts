@@ -1,4 +1,5 @@
 import { isAssistantBackend } from '../../../../packages/contracts/src/assistant-choice.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
@@ -116,8 +117,7 @@ export class SessionActor {
   private subscribing = false;
   private idleQueued = false;
   private releaseCheck: Promise<void> | undefined;
-  private lastReleaseProbe: string | undefined;
-  private releaseEndSequence = 0;
+  private lastReleaseProbe: { key: string; checkedAt: number; attempts: number } | undefined;
   private lastStatusIdle = false;
   private readonly traced: DispatchTrace | undefined;
   private readonly adapter: ExecutionAdapter;
@@ -218,6 +218,7 @@ export class SessionActor {
    */
   resumed(): void {
     this.idleSince.clear();
+    this.lastReleaseProbe = undefined;
     const status = this.readStatus(this.sessionId);
     if (status) this.observe(this.sessionId, { type: 'status', status });
     this.step();
@@ -304,20 +305,20 @@ export class SessionActor {
     if (runs.some(runNeedsDispatchWatch) && !this.workspaceBlocked()) this.ensureObserver();
     if (!this.attached()) { this.clearTimer(); return; }
     runs = this.store.listUnfinishedNativeRuns(this.sessionId);
-    this.scheduleTimer(runs, checkedAt);
+    const dispatch = !this.mailbox.pending && this.shouldDispatch(runs);
+    const releaseAt = !this.mailbox.pending && !dispatch ? this.maybeReleaseAfterLaterTurn(runs) : undefined;
+    this.scheduleTimer(runs, checkedAt, releaseAt);
     this.traced?.record(runs, this.phase(runs), cause, id => { try { return this.store.getRun(id); } catch { return undefined; } });
     if (this.mailbox.pending) return;
-    if (this.shouldDispatch(runs)) this.wakeSoon();
-    else {
-      this.maybeReleaseAfterLaterTurn(runs);
-      if (this.isIdle(runs)) {
-        if (evictNow) this.host.onIdle(this.sessionId, this);
-        else this.deferIdle();
-      }
+    if (dispatch) this.wakeSoon();
+    else if (this.isIdle(runs)) {
+      if (evictNow) this.host.onIdle(this.sessionId, this);
+      else this.deferIdle();
     }
   }
 
-  private maybeReleaseAfterLaterTurn(runs: readonly Run[]): void {
+  /** Start a check, or return the deadline of a bounded retry for a transient provider read failure. */
+  private maybeReleaseAfterLaterTurn(runs: readonly Run[]): number | undefined {
     if (this.host.closed || !this.attached() || !this.native.canReleaseAfterLaterTurn
       || this.worker !== undefined || this.interrupting || this.recoveryActive || this.releaseCheck !== undefined) return;
     const candidate = runs.find(awaitingLaterTurn);
@@ -326,15 +327,24 @@ export class SessionActor {
     try { session = this.store.getSession(this.sessionId); } catch { return; }
     if (session.archivedAt || !session.nativeSessionId || !session.terminalId
       || this.host.workspaceReserved(session) || this.native.pending?.(session.backendId ?? '')) return;
-    const status = this.readStatus(this.sessionId);
-    if (!idleForRecovery(status)) return;
-    const probeKey = JSON.stringify([candidate.id, session.nativeSessionId, session.terminalId, this.releaseEndSequence]);
-    if (probeKey === this.lastReleaseProbe) return;
-    this.lastReleaseProbe = probeKey;
+    const latestQueued = runs.findLast(run => run.native?.delivery === 'queued' && run.native.intent !== 'steer');
+    const key = JSON.stringify([candidate.id, session.nativeSessionId, session.terminalId, latestQueued?.id]);
+    const previous = this.lastReleaseProbe?.key === key ? this.lastReleaseProbe : undefined;
+    const attempts = (previous?.attempts ?? 0) + 1;
+    if (attempts > 1 + SERVER_BUDGET.deliveryReleaseMaxRetries) return;
+    if (!idleForRecovery(this.readStatus(this.sessionId))) return;
+    const at = now();
+    if (previous) {
+      const left = SERVER_BUDGET.deliveryReleaseRetryMs - this.clock.elapsedSince(previous.checkedAt, at);
+      if (left > 0) return at + left;
+    }
+    const probe = { key, checkedAt: at, attempts };
+    this.lastReleaseProbe = probe;
     let released = false;
     let release!: (result: Promise<void>) => void;
     const gate = new Promise<Promise<void>>(resolve => { release = resolve; });
     const task = gate.then(inner => inner).finally(() => {
+      probe.checkedAt = now();
       if (this.releaseCheck === task) this.releaseCheck = undefined;
       if (!this.host.closed && this.attached()) {
         if (released) { this.lastReleaseProbe = undefined; this.step(); }
@@ -423,12 +433,13 @@ export class SessionActor {
     this.timerAt = undefined;
   }
 
-  private scheduleTimer(runs: readonly Run[], checkedAt?: number): void {
+  private scheduleTimer(runs: readonly Run[], checkedAt?: number, releaseAt?: number): void {
     if (this.host.closed || !this.attached()) { this.clearTimer(); return; }
     const idleWindow = () => this.options.idleReconcileMs ?? IDLE_RECONCILE_MS;
-    const at = nextLook({ runs, now: checkedAt ?? now(), intervalMs: this.options.intervalMs ?? 500, confirmationMs: this.options.confirmationMs ?? 30_000,
+    let at = nextLook({ runs, now: checkedAt ?? now(), intervalMs: this.options.intervalMs ?? 500, confirmationMs: this.options.confirmationMs ?? 30_000,
       elapsedSince: (since, at) => this.clock.elapsedSince(since, at),
       retryAt: id => this.nextAttempt.get(id) ?? 0, idleSince: id => this.idleSince.get(id), idleWindow, held: () => this.providerHold(runs) });
+    if (releaseAt !== undefined && (at === undefined || releaseAt < at)) at = releaseAt;
     if (at === undefined) { this.clearTimer(); return; }
     if (this.timer && this.timerAt !== undefined && this.timerAt <= at) return;
     this.clearTimer();
@@ -686,14 +697,10 @@ export class SessionActor {
 
   private apply(sessionId: string, message: DispatchObservation): void {
     if (message.type === 'events' && message.events.some(event => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) {
-      this.releaseEndSequence += 1;
       this.lastReleaseProbe = undefined;
     } else if (message.type === 'status') {
       const idle = idleForRecovery(message.status);
-      if (idle && !this.lastStatusIdle) {
-        this.releaseEndSequence += 1;
-        this.lastReleaseProbe = undefined;
-      }
+      if (message.recheckDelivery || (idle && !this.lastStatusIdle)) this.lastReleaseProbe = undefined;
       this.lastStatusIdle = idle;
     }
     applyObservation(this.obsDeps, sessionId, message);

@@ -384,7 +384,7 @@ export async function createApp(options: AppOptions = {}) {
   // runs at the first await below): a runtime built without it believes it writes the journal itself, and a
   // Codex one then logs its own draft chunks over the ones the transcript reads.
   const ingest=new TranscriptIngest({journal:store.journal,source:id=>nativeBackends.transcriptSource(id)});
-  nativeBackends.attachIngest(ingest);
+  nativeBackends.attachIngest(ingest,journalFeed);
   // T1 (docs/TURN-LIFECYCLE.md): before the dispatcher resumes anything, so no fence is committed unrecorded.
   const stopJournalingInputs=journalSentInputs(store,ingest);
   // Evaluated only once the backends exist, since turning a plugin on refreshes their catalogs.
