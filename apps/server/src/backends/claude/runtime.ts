@@ -717,6 +717,7 @@ export class ClaudeSessionRuntime {
   /** Reads the saved terminal now, as the tests ask for it. */
   refreshTerminalStatus(force?: boolean): Promise<void> { return this.binding.refreshTerminalStatus(force); }
   canReleaseInput(run: Run): Promise<boolean> { return this.watch.canReleaseInput(run); }
+  canReleaseAfterLaterTurn(run: Run): Promise<boolean> { return this.watch.canReleaseAfterLaterTurn(run); }
   endorsesDialog(dialog: NativeInteraction): boolean { return this.watch.endorsesDialog(dialog); }
   /** The screen read in flight and the two reads the tests drive by hand. */
   get screenDialogTask(): Promise<void> | undefined { return this.watch.screenDialogTask; }

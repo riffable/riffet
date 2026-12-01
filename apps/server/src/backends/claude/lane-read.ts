@@ -7,10 +7,18 @@ import { ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from
 import { activeTurnOf, initialState, reduce } from './session-state.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
-import { claudeApiFailure, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, parseRow, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, parseRow, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
 import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
+
+function queueKey(text: string): string {
+  return createHash('sha256').update(claudePromptKey(text)).digest('hex');
+}
+
+function legacyQueueKey(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
 
 /** Rows per commit within a stretch that has no turn boundary or activity. */
 export const COMMIT_EVENTS = 256;
@@ -382,8 +390,11 @@ export class LaneRead {
     // absorbed mid-turn must not open an anonymous turn or close the turn still producing output.
     if (this.main && row.type === 'queue-operation' && row.isSidechain !== true && row.agentId === undefined) {
       const text = typeof row.content === 'string' ? row.content : undefined;
-      const key = text === undefined ? undefined : createHash('sha256').update(text).digest('hex');
-      let index = row.operation === 'remove' && key ? this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued && input.key === key) : -1;
+      const key = text === undefined ? undefined : queueKey(text);
+      const rawKey = text === undefined ? undefined : legacyQueueKey(text);
+      let index = row.operation === 'remove' && key
+        ? this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued && (input.key === key || input.key === rawKey))
+        : -1;
       if (row.operation === 'remove' && index < 0) index = this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued && input.key === undefined);
       if (row.operation === 'dequeue') index = this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued);
       const receipt = index >= 0 ? this.queuedInputs[index]!.receipt : undefined;
@@ -413,14 +424,18 @@ export class LaneRead {
       // Notifications and hidden peer prompts consume the native queue too; their message
       // need not render as a human bubble. Use the same classification that opened the turn.
       if (prompt || signals.some(signal => signal.type === 'prompt') || visible.some(event => event.type === 'task_notification')) {
-        const key = typeof content?.text === 'string' ? createHash('sha256').update(content.text).digest('hex') : undefined;
+        const rawText = rowText(record(row.message)?.content);
+        const key = typeof content?.text === 'string' ? queueKey(content.text) : undefined;
+        const legacyContentKey = typeof content?.text === 'string' ? legacyQueueKey(content.text) : undefined;
+        const legacyRawKey = rawText ? legacyQueueKey(rawText) : undefined;
         const index = this.queuedInputs.findIndex(input => !input.consumed && input.dequeued);
         const input = this.queuedInputs[index];
         if (input) {
           if (prompt) {
+            const matched = input.key !== undefined && (input.key === key || input.key === legacyRawKey || input.key === legacyContentKey);
             // The durable queue order is authoritative over a runtime's provisional text claim.
             const { commandId: _claim, ...data } = prompt.data;
-            prompt.data = { ...data, ...(input.key === key && input.receipt ? { commandId: input.receipt.commandId } : {}) };
+            prompt.data = { ...data, ...(matched && input.receipt ? { commandId: input.receipt.commandId } : {}) };
           }
           this.consumeQueuedInput(index);
         }

@@ -95,6 +95,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Antigravity now submits multiline messages that contain horizontal rules, and Stop works while its first reply is streaming.
 - Stop now works while Codex waits for approval and before Claude Code's first output.
 - Codex conversations can stop individual background agents and background terminals. If the Codex app-server exits unexpectedly, the current turn is marked interrupted and the message is not resent.
+- Messages sent to Claude Code that contain literal `<pasted_content>` tags or terminal replacement characters are now confirmed on delivery (including when queued by Claude Code) instead of staying unconfirmed and blocking later messages or background Agent call results; Claude Code also releases stale unconfirmed queue locks automatically once a later turn completes and the terminal is idle.
 
 ## 0.11.0 - 2026-11-27
 

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { samePromptText } from '@contracts';
 
 export const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -47,5 +48,7 @@ export const composerHolds = (composer: string, text: string): boolean => {
  */
 export const sameInput = (body: unknown, rendered: string | undefined): boolean => {
   if (typeof body !== 'string' || rendered === undefined) return false;
-  return body === rendered || (body.endsWith(rendered) && /^\/[a-z][a-z-]* $/.test(body.slice(0, body.length - rendered.length)));
+  if (samePromptText(rendered, body)) return true;
+  const prefix = /^\/[a-z][a-z-]* /.exec(body);
+  return Boolean(prefix && samePromptText(rendered, body.slice(prefix[0].length)));
 };

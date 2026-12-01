@@ -27,7 +27,7 @@ import { findClaudeTranscript, forkClaudeTranscript } from './history.js';
 import { readClaudeImage } from './image-snapshots.js';
 import { readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
-import { claudePromptKey, parseRow, type ClaudeRow } from './rows.js';
+import { claudeSamePrompt, parseRow, type ClaudeRow } from './rows.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 import { ClaudeScreenFeed } from './live/feed.js';
 import { claudeHolders, scanClaudeSessions } from './external.js';
@@ -85,8 +85,11 @@ function queuedInputEvents(host: NativeBackendHost, session: Session, row: Claud
   // A newer write fences all earlier candidates. Equal boundaries cannot identify one command.
   const selected = candidates[0];
   // The queue holds the prompt as the CLI recorded it, a multi-line paste in its paste wrapper.
+  // A released uncertain run still fences earlier runs, but must not claim future inputs by text.
   const sent = selected?.run.native!.renderedText;
-  if (!selected || candidates[1]?.offset === selected.offset || sent === undefined || claudePromptKey(sent) !== claudePromptKey(text)) return [];
+  if (!selected || candidates[1]?.offset === selected.offset
+    || (selected.run.native!.queueReleasedAt && !selected.run.native!.nativeMessageId)
+    || sent === undefined || !claudeSamePrompt(sent, text)) return [];
   const { run } = selected;
   const prefix = `claude:${nativeSessionId}:queue:`;
   const receiptId = `${prefix}${position.offset}:enqueue`;
@@ -425,6 +428,16 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       const runtime = this.runtimes.get(session.id)
         ?? await this.ensureRuntime(host, session, host.getProject(session.projectId), profile, false);
       return await runtime.canReleaseInput(run);
+    } catch { return false; }
+  }
+
+  async canReleaseAfterLaterTurn(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    if (!session.nativeSessionId || !session.terminalId || run.native?.backendId !== backendId
+      || run.native.nativeSessionId !== session.nativeSessionId) return false;
+    try {
+      const runtime = this.runtimes.get(session.id)
+        ?? await this.ensureRuntime(host, session, host.getProject(session.projectId), profile, false);
+      return await runtime.canReleaseAfterLaterTurn(run);
     } catch { return false; }
   }
 

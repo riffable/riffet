@@ -150,33 +150,46 @@ export class ClaudeScreenWatch {
   }
 
   /** Passive safety check: neither acquiring an observer nor reading the composer submits input. */
-  async canReleaseInput(run: Run): Promise<boolean> {
+  canReleaseInput(run: Run): Promise<boolean> {
+    return this.checkInputRelease(run, false);
+  }
+
+  /** Automatic release check: requires the same idle/empty-composer proof plus a strictly later completed turn. */
+  canReleaseAfterLaterTurn(run: Run): Promise<boolean> {
+    return this.checkInputRelease(run, true);
+  }
+
+  private async checkInputRelease(run: Run, requireLaterTurn: boolean): Promise<boolean> {
     await this.deps.binding.refreshTerminalStatus(true);
     await this.deps.reads.refreshTranscript();
     if (!this.deps.host.transcript) return false;
     await this.deps.host.transcript.drain(this.deps.session().id);
-    const open = await this.deps.host.transcript.withSource(this.deps.session().id, (source, writer) =>
-      source instanceof ClaudeTranscriptSource && (writer.scratch ?? writer).cursor !== null ? source.activeTurn(writer) !== undefined : true);
-    if (open !== false) return false;
+    const transcriptReady = await this.deps.host.transcript.withSource(this.deps.session().id, async (source, writer) => {
+      if (!(source instanceof ClaudeTranscriptSource) || (writer.scratch ?? writer).cursor === null) return false;
+      if (source.activeTurn(writer) !== undefined) return false;
+      return requireLaterTurn ? await source.hasLaterCompletedTurn(writer, run) : true;
+    });
+    if (transcriptReady !== true) return false;
     const current = this.deps.host.getSession(this.deps.session().id);
     const terminalId = this.deps.binding.terminalId;
     const binding = run.native;
     if (this.deps.disposed() || this.deps.binding.terminalExited || !terminalId || !binding
       || current.nativeSessionId !== this.deps.nativeSessionId || binding.nativeSessionId !== this.deps.nativeSessionId
-      || current.terminalId !== terminalId || binding.terminalId !== terminalId
+      || current.terminalId !== terminalId || (!requireLaterTurn && binding.terminalId !== terminalId)
       || this.deps.transcript.state !== 'ok' || !this.deps.idleForRelaunch() || this.deps.interactions.hasPending() || this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping
       || this.deps.transcript.activities().some(isLiveActivity)) return false;
     // The epoch the send was bound to is not asked for: every reader who opens the terminal to look moves it, which is
     // what an unconfirmed send asks them to do. What is proven here is the terminal now, so it only has to hold still.
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!terminal || terminal.kind !== 'native' || terminal.sessionId !== current.id || terminal.projectId !== current.projectId
-      || terminal.state === 'exited') return false;
+      || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
     const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
     if (!screen || claudeScreenBusy(screen) || claudeViewsSubagent(screen) || claudeFooterFocused(screen) || claudeTasksEntryShown(screen)
       || !claudeComposerVisible(screen) || claudeComposerText(screen) !== '') return false;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited' || checked.kind !== 'native'
-      || checked.sessionId !== current.id || checked.projectId !== current.projectId) return false;
+      || checked.sessionId !== current.id || checked.projectId !== current.projectId
+      || (requireLaterTurn && checked.ownerId)) return false;
     const latest = this.deps.host.getSession(this.deps.session().id);
     return !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.idleForRelaunch() && !this.deps.sends.pendingSend && !this.deps.interactions.hasPending()
       && latest.terminalId === terminalId && latest.nativeSessionId === this.deps.nativeSessionId;

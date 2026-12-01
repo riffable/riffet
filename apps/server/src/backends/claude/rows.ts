@@ -1,5 +1,6 @@
 import { basename, dirname } from 'node:path';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { samePromptText } from '../../../../../packages/contracts/src/prompt-match.js';
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
 import { MEDIA_MAX_BYTES } from '../../timeline/media.js';
 import { INLINE_IMAGE_LIMIT } from '../shared/tool-images.js';
@@ -318,23 +319,48 @@ export function rowText(content: unknown): string {
   }).join('\n');
 }
 
+const PASTED_SPAN = /<pasted_content\s+id="([^"]+)">\r?\n?([\s\S]*?)\r?\n?<\/pasted_content\s+id="\1">|<pasted_content>\r?\n?([\s\S]*?)\r?\n?<\/pasted_content>/g;
+const ESCAPED_PASTED_TAG = /<\\(\/?pasted_content\b)/gi;
+
+function unescapePastedBody(body: string): string {
+  return body.replace(ESCAPED_PASTED_TAG, '<$1');
+}
+
 /**
  * Claude Code 2.1.302 wraps a multi-line bracketed paste, once submitted, in
  * `<pasted_content id="x">\n…\n</pasted_content id="x">` (the closing tag repeats the attribute, each
- * tag sits on its own line, and the wrapper may be preceded by newlines). The wrapper is transport,
- * not something the reader typed: it is removed wherever the text is shown or compared against what
- * was sent. Any number of spans may sit among ordinary text; an unpaired tag is left as written.
+ * tag sits on its own line, and the wrapper may be preceded by newlines). Before wrapping, the CLI
+ * escapes literal `<pasted_content` / `</pasted_content` tags inside the pasted body with a backslash
+ * (`<\pasted_content`, `<\/pasted_content`) so they cannot break out of the wrapper. The wrapper and
+ * its inner tag escapes are transport, not something the reader typed: they are reversed in a single
+ * pass wherever the text is shown or compared against what was sent, so restored literal tags inside
+ * a paste are never stripped a second time. An unpaired tag is left as written.
  */
 export function stripPastedContent(text: string): string {
-  return text.replace(/<pasted_content\b[^>]*>\n?([\s\S]*?)\n?<\/pasted_content\b[^>]*>/g, '$1');
+  return text.replace(PASTED_SPAN, (_match, _id: string | undefined, idBody: string | undefined, bareBody: string | undefined) =>
+    unescapePastedBody(idBody ?? bareBody ?? ''));
+}
+
+/** Replaces every paired `<pasted_content>` wrapper span with `replacement` in a single pass. */
+export function stripPastedSpans(text: string, replacement: string): string {
+  return text.replace(PASTED_SPAN, replacement);
 }
 
 /**
  * A prompt as compared between what was sent and what the CLI recorded (its queue, its transcript,
- * its hook): no paste wrapper, one run of whitespace. Every such comparison goes through this one key.
+ * its hook): no paste wrapper, one run of whitespace.
  */
 export function claudePromptKey(text: string): string {
   return stripPastedContent(text).replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Compare raw text Riffet sent (or already-unwrapped prompt text) against what Claude recorded
+ * (hook, queue, or transcript). Unwraps Claude's paste envelope on `observed` only, then applies
+ * the cross-app `samePromptText` contract (whitespace normalization + U+FFFD mangling tolerance).
+ */
+export function claudeSamePrompt(sent: string, observed: string): boolean {
+  return samePromptText(sent, stripPastedContent(observed));
 }
 
 /**

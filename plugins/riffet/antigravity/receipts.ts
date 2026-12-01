@@ -10,8 +10,12 @@ export async function receipts(runtime: Runtime): Promise<void> {
   const sessionId = runtime.context.session.id;
   const pending = await runtime.host.runs.find(sessionId, { unfinished: true });
   const mapped = mapLiveSnapshot(snapshot, sessionId).events.filter(event => event.type === 'user_message_chunk');
+  const claimedIds = new Set(pending.map(run => run.nativeMessageId).filter((id): id is string => Boolean(id)));
+  const current = userBoundary(snapshot);
+  const candidatesByRun: Array<{ run: (typeof pending)[number]; matches: Array<{ event: (typeof mapped)[number] }> }> = [];
   for (const run of pending) {
-    if (!run.nativeInputBoundary || run.nativeMessageId) continue;
+    // A released uncertain run must not claim a future prompt by text (native/AGENTS.md).
+    if (!run.nativeInputBoundary || run.nativeMessageId || run.queueReleasedAt) continue;
     let boundary: AgyRecord;
     try {
       boundary = JSON.parse(run.nativeInputBoundary);
@@ -26,7 +30,6 @@ export async function receipts(runtime: Runtime): Promise<void> {
     ) {
       continue;
     }
-    const current = userBoundary(snapshot);
     if (
       (boundary.trajectoryId && boundary.trajectoryId !== snapshot.trajectoryId) ||
       boundary.users.length > current.length ||
@@ -51,16 +54,25 @@ export async function receipts(runtime: Runtime): Promise<void> {
       ) {
         return [];
       }
-      const event = mapped.find(item => item.nativeTurnId === step.metadata.executionId && item.nativeId === `agy:${identity}:user`);
-      return event ? [{ step, index, event }] : [];
+      const nativeId = `agy:${identity}:user`;
+      if (claimedIds.has(nativeId)) return [];
+      const event = mapped.find(item => item.nativeTurnId === step.metadata.executionId && item.nativeId === nativeId);
+      return event ? [{ event }] : [];
     });
+    candidatesByRun.push({ run, matches });
+  }
+  for (const { run, matches } of candidatesByRun) {
     if (matches.length !== 1) continue;
     const match = matches[0]!;
+    const nativeId = match.event.nativeId;
+    if (claimedIds.has(nativeId)) continue;
+    if (candidatesByRun.filter(other => other.matches.some(candidate => candidate.event.nativeId === nativeId)).length !== 1) continue;
+    claimedIds.add(nativeId);
     runtime.host.emitEvent(sessionId, {
       type: 'native_input_receipt',
       // The receipt carries the native user message's own id: the run's `nativeMessageId` is taken from it, and the
       // timeline pairs that message with the run's row by it. Any other id shows the prompt twice.
-      nativeId: match.event.nativeId,
+      nativeId,
       nativeTurnId: match.event.nativeTurnId,
       runId: run.id,
       createdAt: match.event.createdAt,

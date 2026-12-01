@@ -160,7 +160,12 @@ describe('Claude skill invocations', () => {
     expect(await prompts([
       user({ uuid: 'u1', at: '2026-10-04T05:00:00.000Z', text: `\n${wrapped('1', 'line one\nline two')}` }),
       user({ uuid: 'u2', at: '2026-10-04T05:00:01.000Z', text: `before\n${wrapped('2', 'a\nb')}\nafter` }),
-    ])).toEqual(['line one\nline two', 'before\na\nb\nafter']);
+      user({ uuid: 'u3', at: '2026-10-04T05:00:02.000Z', text: `\r\n<pasted_content id="8366">\r\n首轮 mock 把 \`<\\/pasted_content …>\` 识别为末行\r\n以及 <\\pasted_content id="1">inner<\\/pasted_content id="1"> 和 <\\pasted_content>literal<\\/pasted_content>\r\n</pasted_content id="8366">\r\n` }),
+    ])).toEqual([
+      'line one\nline two',
+      'before\na\nb\nafter',
+      '首轮 mock 把 `</pasted_content …>` 识别为末行\r\n以及 <pasted_content id="1">inner</pasted_content id="1"> 和 <pasted_content>literal</pasted_content>',
+    ]);
   });
 
   it('leaves a prompt that only quotes the markup as written', async () => {

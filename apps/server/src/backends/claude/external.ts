@@ -2,6 +2,7 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExternalSessionEntry, ExternalHolder, ExternalSessionScan } from '../types.js';
 import { processAlive, processStarts, sameStart } from '../shared/process-identity.js';
+import { stripPastedContent, stripPastedSpans } from './rows.js';
 
 /** Bytes read from each end of a transcript: the first prompt lives in the head, renames and the branch in the tail. */
 const EDGE_BYTES = 256 * 1024;
@@ -29,11 +30,9 @@ function text(value: unknown): string | undefined {
 }
 
 /** Text a client pasted in is wrapped in a tag; the words typed around it say what the conversation is about. */
-const PASTED = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content>/g;
-
 function clip(value: string): string {
-  const typed = value.replace(PASTED, ' ').trim();
-  const text = typed || value.replace(/<\/?pasted_content\b[^>]*>/g, ' ');
+  const typed = stripPastedSpans(value, ' ').trim();
+  const text = typed || stripPastedContent(value);
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > TEXT_LIMIT ? `${flat.slice(0, TEXT_LIMIT - 1)}…` : flat;
 }

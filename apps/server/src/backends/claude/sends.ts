@@ -6,7 +6,7 @@ import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
 import { claudeComposer, claudeComposerHoldsPrompt, claudeComposerVisible, claudeFooterFocused, claudeScreenBusy, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { ClaudeTranscript } from './history.js';
-import { claudePromptKey } from './rows.js';
+import { claudePromptKey, claudeSamePrompt, stripPastedContent } from './rows.js';
 import { claudeScreenInteraction } from './screen-dialog.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { type ClaudeSessionState, type Transition } from './session-state.js';
@@ -65,16 +65,43 @@ function isSyntheticPrompt(prompt: string | undefined, payload: Record<string, u
   return prompt !== undefined && /^\s*<task-notification\b/i.test(prompt);
 }
 
+/** Whether `seen` contains `want` as a complete wrapped segment (delimited by start/end, whitespace, or XML tag angle brackets). */
+function isWrappedPrompt(want: string, seen: string): boolean {
+  if (!want || seen.length <= want.length) return false;
+  for (let at = seen.indexOf(want); at >= 0; at = seen.indexOf(want, at + 1)) {
+    const before = at === 0 ? '' : seen[at - 1]!;
+    const after = at + want.length === seen.length ? '' : seen[at + want.length]!;
+    const leftOk = !before || before === ' ' || before === '>';
+    const rightOk = !after || after === ' ' || after === '<';
+    if (leftOk && rightOk) return true;
+  }
+  return false;
+}
+
+/** Length and first mismatch offset for mismatch diagnostics (never logs prompt content). */
+function promptDiffSummary(sent: string, hook: string | undefined): { sentLength: number; hookLength: number; firstDiffOffset: number } {
+  const a = sent.replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
+  const b = hook === undefined ? '' : claudePromptKey(hook);
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return { sentLength: a.length, hookLength: b.length, firstDiffOffset: i };
+}
+
 /**
- * Whether what the CLI says it was given could be what was sent: the same text, or the sent text
- * inside a wrapper or a rewrite (or the reverse, a shortened echo). Only an unrelated prompt is refused.
+ * Whether what the CLI says it was given could be what was sent: the same text (through the verified
+ * paste-unwrapping + `samePromptText` transform), or the sent text enclosed in a hook/IDE wrapper.
+ * Arbitrary edit distance and shortened substrings are refused so a similar manual prompt typed in
+ * the terminal cannot be misbound to this run.
  */
 function promptConsistent(hook: string | undefined, sent: Pick<PendingSend, 'text' | 'echo'>): boolean {
-  const seen = hook === undefined ? '' : claudePromptKey(hook);
+  if (hook === undefined) return true;
+  const unwrapped = stripPastedContent(hook);
+  const seen = unwrapped.replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
   if (!seen) return true;
   return [sent.text, sent.echo].some(expected => {
-    const want = claudePromptKey(expected);
-    return !want || seen === want || seen.includes(want) || want.includes(seen);
+    const want = expected.replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
+    return !want || claudeSamePrompt(expected, hook) || isWrappedPrompt(want, seen);
   });
 }
 
@@ -218,12 +245,12 @@ export class ClaudeSends {
       if (pending.baselineUserIds.has(message.uuid) || pending.claimedRow) continue;
       if (pending.promptSeen) {
         if (pending.promptId && message.promptId && pending.promptId !== message.promptId) continue;
-        if (!message.promptId && claudePromptKey(message.text) !== claudePromptKey(pending.echo)) continue;
+        if (!message.promptId && !claudeSamePrompt(pending.echo, message.text)) continue;
       } else {
         // No hook claimed this send (it is lost, late, or showed something else): only a row that no hook
         // has seen and that reads as the sent text can be it.
         if (message.promptId && this.seenPromptIds.has(message.promptId)) continue;
-        if (claudePromptKey(message.text) !== claudePromptKey(pending.echo)) continue;
+        if (!claudeSamePrompt(pending.echo, message.text)) continue;
       }
       pending.claimedRow = message.uuid;
       this.claimedRows.set(message.uuid, pending.commandId);
@@ -508,10 +535,12 @@ export class ClaudeSends {
       if (promptId !== undefined) {
         if (this.seenPromptIds.has(promptId)) return undefined;
         if (promptConsistent(prompt, send)) return send;
-        console.warn('[riffet] claude: the first prompt after dispatch does not read as the message sent; left unclaimed', { session: this.deps.session().id, promptId, commandId: send.commandId });
+        console.warn('[riffet] claude: the first prompt after dispatch does not read as the message sent; left unclaimed', {
+          session: this.deps.session().id, promptId, commandId: send.commandId, ...promptDiffSummary(send.text, prompt),
+        });
         return undefined;
       }
-      if (prompt !== undefined && claudePromptKey(prompt) === claudePromptKey(send.text)) return send;
+      if (prompt !== undefined && claudeSamePrompt(send.text, prompt)) return send;
     }
     return undefined;
   }

@@ -7,7 +7,7 @@ import { ClaudeActivities, type ClaudeActivitiesState } from './activity.js';
 import { activeTurnOf, initialState, isNotificationText, reduce } from './session-state.js';
 import { ClaudeSubagentDiscovery, type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, readImageSnapshot, type ClaudeTranscriptHooks, type MapperState } from './row-mapper.js';
-import { claudeApiFailure, claudeFailureText, claudePromptKey, claudeRowSignals, clip, imageSnapshotFile, MAX_IMAGE_SNAPSHOT_ROW_BYTES, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
 import { ClaudeLiveDrafts, type LiveDrift } from './live/drafts.js';
 import type { ClaudeScreenFeed } from './live/feed.js';
 import { EMPTY, LaneRead, NO_TIME, OpenCalls, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLine, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
@@ -122,7 +122,7 @@ function suffixPrompts(steps: readonly SuffixStep[]): SuffixPrompt[] {
         const text = step.event && promptText(step.event);
         if (!step.event || text === undefined) continue;
         if (!input) users.push({ event: step.event, offset: step.offset, at: Date.parse(step.event.createdAt) });
-        else if (input.offset !== undefined && input.text !== undefined && claudePromptKey(input.text) === claudePromptKey(text)) {
+        else if (input.offset !== undefined && input.text !== undefined && claudeSamePrompt(text, input.text)) {
           users.push({ event: step.event, offset: input.offset, at: input.at!, queued: true });
         }
       }
@@ -318,6 +318,129 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   }
 
   /**
+   * Read-only proof for `canReleaseAfterLaterTurn`: verifies no open turn remains in the serving lane,
+   * the file was not truncated past any known fence on this inode, the uncertain run itself is absent
+   * after its durable fence, and at least one independently attributed later human turn (either owned
+   * by another Run or strictly after an earlier post-fence human prompt) ended via its own explicit
+   * `turn_duration` / `stop_hook_summary` and is `completed` in the journal.
+   */
+  async hasLaterCompletedTurn(w: LaneWriter, run: Run): Promise<boolean> {
+    const native = run.native;
+    const nativeSessionId = this.options.nativeSessionId();
+    if (!native || native.backendId !== 'claude' || !nativeSessionId || native.nativeSessionId !== nativeSessionId || !native.nativeInputBoundary) return false;
+    const sentAt = native.timings?.inputSentAt ?? native.timings?.dispatchAt;
+    if (sentAt === undefined || !Number.isFinite(sentAt)) return false;
+    let fence: Record<string, unknown> | undefined;
+    try { fence = record(JSON.parse(native.nativeInputBoundary)); } catch { return false; }
+    if (fence?.type !== 'claude-transcript' || fence.nativeSessionId !== nativeSessionId
+      || !Number.isSafeInteger(fence.offset) || (fence.offset as number) < 0
+      || (fence.inode !== undefined && typeof fence.inode !== 'number')) return false;
+    const target = w.scratch ?? w;
+    if (target.cursor === null || this.activeTurn(w) !== undefined) return false;
+    const path = (await this.files()).at(-1);
+    if (!path) return false;
+    const handle = await openFile(path);
+    if (!handle) return false;
+    try {
+      const { ino, size } = await handle.stat();
+      const from = fence.offset as number;
+      if ((fence.inode !== undefined && fence.inode !== ino) || from > size) return false;
+      // Match `recoverInputs`: any compatible fence on this inode beyond EOF means the file was truncated.
+      const knownRuns = this.options.hooks?.inputRuns?.() ?? [run];
+      for (const candidate of knownRuns) {
+        const cn = candidate.native;
+        if (cn?.backendId !== 'claude' || cn.nativeSessionId !== nativeSessionId || !cn.nativeInputBoundary) continue;
+        let cf: Record<string, unknown> | undefined;
+        try { cf = record(JSON.parse(cn.nativeInputBoundary)); } catch { continue; }
+        if (cf?.type !== 'claude-transcript' || cf.nativeSessionId !== nativeSessionId
+          || !Number.isSafeInteger(cf.offset) || (cf.offset as number) < 0) continue;
+        if ((cf.inode === undefined || cf.inode === ino) && (cf.offset as number) > size) return false;
+      }
+      const partial = from > 0 && (await readRange(handle, from - 1, from))[0] !== 0x0a;
+      const steps: SuffixStep[] = [];
+      const explicitlyEnded = new Set<string>();
+      const promptIdsByNativeId = new Map<string, string>();
+      let currentPromptNativeId: string | undefined;
+      let at = from, buffer = EMPTY, skipPartial = partial;
+      while (at < size) {
+        const chunk = await readRange(handle, at, Math.min(size, at + Math.max(READ_CHUNK, buffer.length)));
+        if (!chunk.length) break;
+        const joined = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+        const start = at - buffer.length;
+        for (const line of linesOf(joined, start, skipPartial)) {
+          const row = parseLine(line.bytes);
+          if (!row || row.isSidechain === true || row.agentId !== undefined
+            || (row.sessionId !== undefined && row.sessionId !== nativeSessionId)) continue;
+          if (row.type === 'queue-operation') {
+            const text = typeof row.content === 'string' ? row.content : undefined;
+            if (row.operation === 'enqueue') steps.push({ op: 'enqueue', offset: line.start, at: Date.parse(String(row.timestamp)), ...(text !== undefined ? { text } : {}) });
+            else if (row.operation === 'dequeue') steps.push({ op: 'dequeue' });
+            else if (row.operation === 'popAll') steps.push({ op: 'popAll' });
+            else if (row.operation === 'remove') steps.push({ op: 'remove', ...(text !== undefined ? { text } : {}) });
+            continue;
+          }
+          const signals = claudeRowSignals(row);
+          if (row.type === 'system') {
+            if (currentPromptNativeId && signals.some(signal => signal.type === 'turn_end' && (signal.reason === 'duration' || signal.reason === 'stop'))) {
+              explicitlyEnded.add(currentPromptNativeId);
+              currentPromptNativeId = undefined;
+            }
+            continue;
+          }
+          if (row.type !== 'user') continue;
+          const prompt = signals.some(signal => signal.type === 'prompt');
+          const human = typeof row.uuid === 'string' && row.isMeta !== true && row.isCompactSummary !== true && row.isVisibleInTranscriptOnly !== true
+            && (record(row.origin)?.kind === undefined || record(row.origin)?.kind === 'human');
+          const mapper: MapperState = { turnAt: '', calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(this.sessionId) };
+          const event = human ? mapRow(row, line.start, { ...this.session(), nativeSessionId }, mapper, { unbounded: true }, false).find(item => item.type === 'user_message_chunk') : undefined;
+          const content = record(row.message)?.content;
+          const notification = record(row.origin)?.kind === 'task-notification' || (typeof content === 'string' && isNotificationText(content));
+          if (event) {
+            currentPromptNativeId = event.nativeId;
+            const pid = promptIdOf(row);
+            if (pid) promptIdsByNativeId.set(event.nativeId, pid);
+          } else if (prompt) {
+            currentPromptNativeId = undefined;
+          }
+          if (prompt || event || notification) {
+            steps.push({ op: 'prompt', offset: line.start, ...(event ? { event: { ...event, sequence: 0 } } : {}), ...(notification ? { notification: true as const } : {}) });
+          }
+        }
+        const last = joined.lastIndexOf(0x0a);
+        if (last >= 0) { buffer = joined.subarray(last + 1); skipPartial = false; }
+        else buffer = joined;
+        at += chunk.length;
+        await giveWay();
+      }
+      const rendered = native.renderedText ?? native.input.text;
+      // Replay queue operations so inputs queued before the fence cannot count as later turns.
+      const users = suffixPrompts(steps);
+      const postFence: SuffixPrompt[] = [];
+      for (const user of users) {
+        const pid = promptIdsByNativeId.get(user.event.nativeId);
+        if (native.nativeMessageId && native.nativeMessageId === user.event.nativeId) return false;
+        if (native.nativeTurnId && (native.nativeTurnId === pid || native.nativeTurnId === user.event.nativeAliases?.[0])) return false;
+        const text = promptText(user.event);
+        if (rendered && text && claudeSamePrompt(rendered, text)) return false;
+        if (native.input.text && native.input.text !== rendered && text && claudeSamePrompt(native.input.text, text)) return false;
+        if (user.offset >= from && Number.isFinite(user.at) && user.at > sentAt) postFence.push(user);
+      }
+      return postFence.some((user, index) => {
+        if (!explicitlyEnded.has(user.event.nativeId)) return false;
+        const committed = target.event(user.event.nativeId);
+        if (committed?.type !== 'user_message_chunk') return false;
+        const turnId = committed.nativeTurnId;
+        if (!turnId || turnId === native.nativeTurnId || target.turnEndStatus(turnId) !== 'completed') return false;
+        const committedCommand = typeof committed.data.commandId === 'string' ? committed.data.commandId : undefined;
+        // Require independent attribution: either another confirmed Run owns this turn, or at least
+        // one earlier post-fence human prompt preceded it (so an unclaimed rewritten own-turn alone
+        // cannot self-release without explicit user confirmation).
+        return (committedCommand !== undefined && committedCommand !== run.commandId) || index >= 1;
+      });
+    } finally { await handle.close(); }
+  }
+
+  /**
    * A receipt is established from the complete file suffix, never the row currently being mapped.
    * Every later write (including cancelled/acknowledged writes) fences off the previous input.
    * Both sides must be unique: two native prompts or equal Run boundaries are left unresolved.
@@ -345,13 +468,13 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       // A later fence beyond EOF means this inode was truncated; no earlier fence remains proof.
       if (compatible.some(fence => fence.offset > size)) { this.inputCommands.clear(); this.inputScan = undefined; return []; }
       const key = JSON.stringify([nativeSessionId, ino, size, mtimeMs, compatible.map(({ run, offset }) =>
-        [run.id, offset, run.native!.nativeMessageId, run.native!.delivery, run.native!.stage])]);
+        [run.id, offset, run.native!.nativeMessageId, run.native!.delivery, run.native!.stage, Boolean(run.native!.queueReleasedAt)])]);
       if (key === this.inputScan) return [];
       const eligible = compatible.filter(({ run }) => !run.native!.slashCommand && run.native!.intent !== 'steer'
         && (run.native!.nativeMessageId
           ? run.native!.nativeMessageId.startsWith(`claude:${nativeSessionId}:`) && !run.native!.nativeMessageId.startsWith(`claude:${nativeSessionId}:queue:`)
             && !this.repairedInputs.has(`${run.id}:${run.native!.nativeMessageId}`)
-          : ['dispatching', 'input_sent', 'uncertain'].includes(run.native!.delivery)));
+          : !run.native!.queueReleasedAt && ['dispatching', 'input_sent', 'uncertain'].includes(run.native!.delivery)));
       this.inputCommands.clear();
       for (const { run } of compatible) {
         const id = run.native!.nativeMessageId;
@@ -425,7 +548,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
             // A queued input is the queue receipt's to claim; this only settles one whose send was left unknown.
             || user.queued && native.delivery !== 'uncertain') return false;
           const text = promptText(user.event);
-          return text !== undefined && claudePromptKey(text) === claudePromptKey(native.renderedText ?? native.input.text);
+          return text !== undefined && claudeSamePrompt(native.renderedText ?? native.input.text, text);
         });
         return { run: fence.run, candidates };
       });

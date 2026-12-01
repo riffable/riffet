@@ -1866,6 +1866,46 @@ describe('Claude status while a turn runs', () => {
     expect(runtime.pendingSend?.promptSeen).toBe(true);
   });
 
+  it('claims a fenced send wrapped with IDE metadata and escaped pasted_content tags, but rejects near-match or shortened manual prompts', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    const text = 'Compare configuration A for production release\n首轮 mock 把 `</pasted_content …>` 识别为末行\n以及 <pasted_content>literal</pasted_content> ok';
+    void h.adapter.send(h.host, {
+      session, project: h.host.getProject(session.projectId), profile: h.profile,
+      commandId: 'command-escaped-paste', runId: 'run-escaped-paste',
+      input: { text, attachmentIds: [], context: [] },
+      config: { mode: 'agent' },
+      commitDispatchFence: () => ({} as Run),
+    }).catch(() => undefined);
+    await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { pendingSend?: { promptSeen: boolean; promptId?: string } }> }).runtimes.get(session.id)!;
+
+    // A near-match manual prompt differing by a single character (A -> B) must NOT be misbound.
+    await h.deliver({
+      hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
+      prompt: text.replace('configuration A', 'configuration B'), prompt_id: 'prompt-near-miss', permission_mode: 'default',
+    });
+    expect(runtime.pendingSend?.promptSeen).toBe(false);
+
+    // A short manual prompt that happens to be a substring of the sent text must NOT be misbound.
+    await h.deliver({
+      hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
+      prompt: 'ok', prompt_id: 'prompt-short-substring', permission_mode: 'default',
+    });
+    expect(runtime.pendingSend?.promptSeen).toBe(false);
+
+    // Claude wraps the paste in <pasted_content id="8366"> with inner tag escapes, even alongside an IDE wrapper.
+    const escaped = text.replace(/<(\/?pasted_content\b)/gi, '<\\$1');
+    await h.deliver({
+      hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
+      prompt: `<ide_opened_file>a.ts</ide_opened_file>\n<pasted_content id="8366">\n${escaped}\n</pasted_content id="8366">\n`,
+      prompt_id: 'prompt-escaped-paste', permission_mode: 'default',
+    });
+    expect(runtime.pendingSend).toMatchObject({ promptSeen: true, promptId: 'prompt-escaped-paste' });
+  });
+
   it('does not call a turn finished when the Stop of an earlier prompt arrives while the next one is already running', async () => {
     const h = await makeHarness();
     await h.open();
@@ -2830,8 +2870,8 @@ describe('Claude prompt claiming and late confirmation', () => {
     config: { mode: 'agent' },
     commitDispatchFence: () => ({} as Run),
   });
-  const userRow = (uuid: string, promptId: string, text: string) => `${JSON.stringify({
-    type: 'user', uuid, promptId, timestamp: new Date().toISOString(), message: { role: 'user', content: text },
+  const userRow = (uuid: string, promptId: string, text: string, timestamp = new Date().toISOString()) => `${JSON.stringify({
+    type: 'user', uuid, promptId, timestamp, message: { role: 'user', content: text },
   })}\n`;
   const taggedRows = (h: FakeHarness) => rows(h).filter(event => event.type === 'user_message_chunk' && event.data.commandId === 'command-1');
   const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
@@ -3048,6 +3088,160 @@ describe('Claude prompt claiming and late confirmation', () => {
       expect(h.control.keys).toEqual([]);
       expect(h.terminals.stopped).toEqual([]);
     });
+
+  it('recovers a persisted uncertain receipt when the transcript has escaped pasted_content tags or U+FFFD mangling', async () => {
+    const h = await makeHarness();
+    const session = h.getSession();
+    const file = await stat(h.transcriptPath);
+    const text = '第一行\n首轮 mock 把 `</pasted_content …>` 识别为末行\n查看日志';
+    const run: Run = { id: 'escaped-run', commandId: 'escaped-command', sessionId: session.id,
+      createdAt: '', updatedAt: '', prompt: text, state: 'interrupted', native: {
+        backendId: 'claude', nativeSessionId: session.nativeSessionId, terminalId: session.terminalId,
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: session.nativeSessionId, inode: file.ino, offset: file.size }),
+        input: { text, attachmentIds: [], context: [] }, renderedText: text, config: { mode: 'agent' }, fingerprint: text,
+        attempt: 1, configRevision: 4, delivery: 'uncertain', timings: { dispatchAt: Date.now() - 1_000 },
+      } };
+    const stored = '\n\n<pasted_content id="8366">\n第一行\n首轮 mock 把 `<\\/pasted_content …>` 识别为末行\n查\uFFFD日志\n</pasted_content id="8366">\n\n';
+    await appendFile(h.transcriptPath, userRow('escaped-user', 'escaped-prompt', stored)
+      + `${JSON.stringify({ type: 'system', subtype: 'turn_duration', durationMs: 1, timestamp: new Date().toISOString() })}\n`);
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const receipts: NativeWorkbenchEvent[] = [];
+    h.host.listRuns = () => [run];
+    h.host.emitEvent = (_id, event) => { receipts.push(event); run.native!.nativeMessageId = event.nativeId; run.native!.delivery = 'observed'; };
+    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
+    cleaning.push(async () => { ingest.close(); });
+    await ingest.drain(session.id);
+    expect(receipts).toMatchObject([{
+      type: 'native_input_receipt',
+      nativeId: `claude:${session.nativeSessionId}:escaped-user:0`,
+      nativeTurnId: 'escaped-prompt',
+      runId: run.id,
+      data: { commandId: run.commandId, nativeSessionId: session.nativeSessionId },
+    }]);
+  });
+
+  it('preserves commandId across queued wrapped pasted_content rows and never re-claims a queueReleasedAt run by text', async () => {
+    const h = await makeHarness();
+    const session = h.getSession();
+    const file = await stat(h.transcriptPath);
+    const text = '第一行\n首轮 mock 把 `</pasted_content …>` 识别为末行';
+    const releasedRun: Run = { id: 'released-run', commandId: 'released-cmd', sessionId: session.id,
+      createdAt: '', updatedAt: '', prompt: text, state: 'interrupted', native: {
+        backendId: 'claude', nativeSessionId: session.nativeSessionId, terminalId: session.terminalId,
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: session.nativeSessionId, inode: file.ino, offset: file.size }),
+        input: { text, attachmentIds: [], context: [] }, renderedText: text, config: { mode: 'agent' }, fingerprint: text,
+        attempt: 1, configRevision: 4, delivery: 'uncertain', queueReleasedAt: new Date().toISOString(),
+        timings: { dispatchAt: Date.now() - 2_000 },
+      } };
+    const stored = '\n\n<pasted_content id="8366">\n第一行\n首轮 mock 把 `<\\/pasted_content …>` 识别为末行\n</pasted_content id="8366">\n\n';
+    const queued = [
+      { type: 'queue-operation', operation: 'enqueue', content: stored, timestamp: new Date().toISOString() },
+      { type: 'queue-operation', operation: 'dequeue', timestamp: new Date().toISOString() },
+    ].map(row => `${JSON.stringify(row)}\n`).join('');
+    await appendFile(h.transcriptPath, queued + userRow('queued-user', 'queued-prompt', stored)
+      + `${JSON.stringify({ type: 'system', subtype: 'turn_duration', durationMs: 1, timestamp: new Date().toISOString() })}\n`);
+
+    // 1. Released run must NOT claim the new identical input via enqueue or recoverInputs.
+    const journal1 = new Journal(new DatabaseSync(':memory:'));
+    const receipts1: NativeWorkbenchEvent[] = [];
+    h.host.listRuns = () => [releasedRun];
+    h.host.emitEvent = (_id, event) => { receipts1.push(event); };
+    const ingest1 = new TranscriptIngest({ journal: journal1, source: () => h.adapter.transcript(h.host, session, h.profile) });
+    cleaning.push(async () => { ingest1.close(); });
+    await ingest1.drain(session.id);
+    expect(receipts1).toEqual([]);
+    expect((journal1.entity(session.id, `claude:${session.nativeSessionId}:queued-user:0`)!.payload as NativeWorkbenchEvent).data).not.toHaveProperty('commandId');
+
+    // 2. Unreleased run claims the queued wrapped paste and keeps its commandId on the dequeued user row.
+    const activeRun: Run = { ...releasedRun, id: 'active-run', commandId: 'active-cmd', native: { ...releasedRun.native!, queueReleasedAt: undefined } };
+    const journal2 = new Journal(new DatabaseSync(':memory:'));
+    const receipts2: NativeWorkbenchEvent[] = [];
+    h.host.listRuns = () => [activeRun];
+    h.host.emitEvent = (_id, event) => { receipts2.push(event); activeRun.native!.nativeMessageId = event.nativeId; activeRun.native!.delivery = 'observed'; };
+    const ingest2 = new TranscriptIngest({ journal: journal2, source: () => h.adapter.transcript(h.host, session, h.profile) });
+    cleaning.push(async () => { ingest2.close(); });
+    await ingest2.drain(session.id);
+    expect((journal2.entity(session.id, `claude:${session.nativeSessionId}:queued-user:0`)!.payload as NativeWorkbenchEvent).data).toMatchObject({ commandId: activeRun.commandId });
+  });
+
+  it.each([
+    'later-confirmed-run',
+    'two-manual-turns',
+    'recreated-terminal',
+    'single-unattributed-turn',
+    'superseded-without-end',
+    'prefence-queued',
+    'same-prompt-recorded',
+    'browser-owned',
+  ])('proves canReleaseAfterLaterTurn only for an independently attributed explicitly completed later turn: %s', async mode => {
+    const h = await makeHarness({ screen: IDLE_SCREEN });
+    const session = h.getSession();
+    const baseAt = Date.now() - 5_000;
+    await appendFile(h.transcriptPath, userRow('before-user', 'before-prompt', 'earlier message', new Date(baseAt - 2_000).toISOString())
+      + `${JSON.stringify({ type: 'system', subtype: 'turn_duration', durationMs: 1, timestamp: new Date(baseAt - 1_000).toISOString() })}\n`);
+    const fenceFile = await stat(h.transcriptPath);
+    const turnEnd = (ts: number) => `${JSON.stringify({ type: 'system', subtype: 'turn_duration', durationMs: 1, timestamp: new Date(ts).toISOString() })}\n`;
+    const otherRun = mode === 'later-confirmed-run' || mode === 'recreated-terminal' ? {
+      id: 'later-run', commandId: 'later-cmd', sessionId: session.id,
+      createdAt: '', updatedAt: '', prompt: 'a distinct later message', state: 'completed',
+      native: {
+        backendId: 'claude', nativeSessionId: session.nativeSessionId, terminalId: session.terminalId,
+        nativeMessageId: `claude:${session.nativeSessionId}:later-user:0`,
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: session.nativeSessionId, inode: fenceFile.ino, offset: fenceFile.size + 1 }),
+        input: { text: 'a distinct later message', attachmentIds: [], context: [] },
+        renderedText: 'a distinct later message', config: { mode: 'agent' }, fingerprint: 'fp-later',
+        attempt: 1, configRevision: 0, delivery: 'observed', timings: { dispatchAt: baseAt + 500 },
+      },
+    } as Run : undefined;
+
+    if (mode === 'prefence-queued') {
+      // Dequeued after the fence from an unknown pre-fence queue entry: must not count as a later turn.
+      await appendFile(h.transcriptPath, `${JSON.stringify({ type: 'queue-operation', operation: 'dequeue', timestamp: new Date(baseAt + 500).toISOString() })}\n`
+        + userRow('later-user', 'later-prompt', 'queued before fence', new Date(baseAt + 1_000).toISOString())
+        + turnEnd(baseAt + 2_000));
+    } else if (mode === 'superseded-without-end') {
+      // First post-fence turn superseded without its own turn_duration/Stop; second is ended by turn_duration only if mode wasn't superseded.
+      await appendFile(h.transcriptPath, userRow('later-1', 'prompt-1', 'first post-fence', new Date(baseAt + 1_000).toISOString())
+        + userRow('later-2', 'prompt-2', 'second post-fence', new Date(baseAt + 2_000).toISOString()));
+    } else if (mode === 'two-manual-turns') {
+      await appendFile(h.transcriptPath, userRow('later-1', 'prompt-1', 'first post-fence', new Date(baseAt + 1_000).toISOString())
+        + turnEnd(baseAt + 1_500)
+        + userRow('later-2', 'prompt-2', 'second post-fence', new Date(baseAt + 2_000).toISOString())
+        + turnEnd(baseAt + 2_500));
+    } else {
+      const laterText = mode === 'same-prompt-recorded' ? 'uncertain message text' : 'a distinct later message';
+      await appendFile(h.transcriptPath, userRow('later-user', 'later-prompt', laterText, new Date(baseAt + 1_000).toISOString())
+        + turnEnd(baseAt + 2_000));
+    }
+    if (mode === 'browser-owned') {
+      const get = h.host.terminal.get;
+      h.host.terminal.get = async id => ({ ...(await get(id)), ...(id === session.terminalId ? { ownerId: 'browser-1' } : {}) });
+    }
+    const run = {
+      id: 'uncertain-run', commandId: 'uncertain-cmd', sessionId: session.id,
+      createdAt: '', updatedAt: '', prompt: 'uncertain message text', state: 'interrupted',
+      native: {
+        backendId: 'claude', nativeSessionId: session.nativeSessionId,
+        terminalId: mode === 'recreated-terminal' ? 'old-terminal' : session.terminalId,
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: session.nativeSessionId, inode: fenceFile.ino, offset: fenceFile.size }),
+        input: { text: 'uncertain message text', attachmentIds: [], context: [] },
+        renderedText: 'uncertain message text', config: { mode: 'agent' }, fingerprint: 'fp',
+        attempt: 1, configRevision: 0, delivery: 'uncertain', timings: { dispatchAt: baseAt },
+      },
+    } as Run;
+    h.host.listRuns = () => (otherRun ? [run, otherRun] : [run]);
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
+    cleaning.push(async () => { ingest.close(); });
+    h.host.transcript = {
+      drain: id => ingest.drain(id),
+      endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
+      withSource: (id, task) => ingest.control(id, task),
+      wake: id => ingest.wake(id),
+    };
+    expect(await h.adapter.canReleaseAfterLaterTurn(h.host, session, h.profile, run))
+      .toBe(mode === 'later-confirmed-run' || mode === 'two-manual-turns' || mode === 'recreated-terminal');
+  });
 
   it('claims the first new prompt after the fence even when its hook text is wrapped, but not a synthetic turn', async () => {
     const h = await makeHarness();
