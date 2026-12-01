@@ -4,8 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { SERVER_BUDGET, STORAGE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { FileChange } from '../../../../packages/contracts/src/sync.js';
 import { toolFileChanges } from '../../../../packages/timeline/src/lineDiff.js';
-import { openSqliteDatabase, storageLayoutForControlDb } from '../sqlite-storage.js';
-import { prepareBlob, writeExternalBlob } from './blob-store.js';
+import { openSqliteDatabase, storageLayoutForControlDb, type StorageLayoutPaths } from '../sqlite-storage.js';
+import { blobSha256, prepareBlob, readStoredBlob, writeExternalBlob, type StoredBlobRow } from './blob-store.js';
 import { DRAFT_KIND, JOURNAL_PAYLOAD_LIMIT, Journal, previewOf } from './journal.js';
 import { generationOf } from '../timeline/fold.js';
 import { TimelineTables } from '../timeline/tables.js';
@@ -53,14 +53,82 @@ function promoteTempDb(tempPath: string, targetPath: string): void {
   renameSync(tempPath, targetPath);
 }
 
+/** Compare the file we will keep without opening Journal (its constructor can create or upgrade tables). */
+function verifyMigratedJournal(path: string, layout: StorageLayoutPaths, srcTables: Set<string>, skippable: Set<string>): void {
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  try {
+    db.prepare('ATTACH DATABASE ? AS legacy').run(layout.control);
+    db.exec('BEGIN');
+    const targetTables = existingTables(db);
+    for (const table of LEGACY_L1_TABLES) {
+      if (!targetTables.has(table)) throw new Error(`journal.db is missing table ${table}`);
+    }
+    // Every source key must match below. Equal totals then also rule out extra target sessions or events.
+    for (const table of ['journal_heads', 'journal_events']) {
+      const expected = srcTables.has(table) ? `(SELECT count(*) FROM legacy.${table})` : '0';
+      if (db.prepare(`SELECT 1 WHERE (SELECT count(*) FROM main.${table}) <> ${expected}`).get()) {
+        throw new Error(`${table} row count differs`);
+      }
+    }
+    if (srcTables.has('journal_heads')) {
+      const hasIdentity = db.prepare('PRAGMA legacy.table_info(journal_heads)').all().some(c => c.name === 'identity');
+      const mismatch = db.prepare(`SELECT h.session_id FROM legacy.journal_heads h
+        LEFT JOIN main.journal_heads j USING(session_id)
+        WHERE j.session_id IS NULL OR (j.generation,j.last_seq,j.ingest_cursor,j.projection,j.projection_seq,j.updated_at,j.identity)
+        IS NOT (h.generation,h.last_seq,h.ingest_cursor,h.projection,h.projection_seq,h.updated_at,${hasIdentity ? 'h.identity' : 'NULL'}) LIMIT 1`).get();
+      if (mismatch) throw new Error(`journal head differs for session ${mismatch.session_id}`);
+    }
+    if (srcTables.has('journal_events')) {
+      db.function('payload_hash', { deterministic: true }, text => blobSha256(Buffer.from(String(text))));
+      const kinds = Array.from(COMPACTABLE_KINDS, () => '?').join(',');
+      const mismatch = db.prepare(`SELECT e.session_id,e.seq FROM legacy.journal_events e
+        LEFT JOIN main.journal_events j USING(session_id,seq)
+        WHERE j.seq IS NULL OR (j.kind,j.native_id,j.rev,j.turn_id,j.at,j.digest)
+          IS NOT (e.kind,e.native_id,e.rev,e.turn_id,e.at,e.digest)
+        OR CASE
+          WHEN e.kind IN (${kinds}) AND EXISTS (SELECT 1 FROM legacy.journal_events newer
+            WHERE newer.session_id=e.session_id AND newer.native_id=e.native_id AND newer.rev>e.rev AND newer.kind<>?)
+            THEN j.blob_ref IS NOT NULL OR j.payload IS NOT '{}'
+          WHEN e.blob_ref IS NOT NULL THEN j.blob_ref IS NOT e.blob_ref
+          WHEN octet_length(e.payload)>? THEN j.blob_ref IS NOT payload_hash(e.payload)
+          ELSE j.blob_ref IS NOT NULL OR j.payload IS NOT e.payload END
+        LIMIT 1`).get(...COMPACTABLE_KINDS, DRAFT_KIND, JOURNAL_PAYLOAD_LIMIT);
+      if (mismatch) throw new Error(`journal event differs for session ${mismatch.session_id} at seq ${mismatch.seq}`);
+    }
+    if (srcTables.has('session_blobs')) {
+      const missing = db.prepare(`SELECT s.session_id,s.hash,s.type FROM legacy.session_blobs s
+        LEFT JOIN main.session_blobs j USING(session_id,hash) WHERE j.type IS NOT s.type`);
+      for (const row of missing.iterate()) {
+        if (row.type === 'application/json' && skippable.has(String(row.hash))) continue;
+        throw new Error(`missing session blob ${row.hash} (${row.session_id})`);
+      }
+    }
+    // Check the bytes once per distinct reference, including external files left by an interrupted copy.
+    const referenced = db.prepare(`SELECT r.hash,b.codec,b.external,b.bytes FROM
+      (SELECT blob_ref AS hash FROM main.journal_events WHERE blob_ref IS NOT NULL UNION SELECT hash FROM main.session_blobs) r
+      LEFT JOIN main.blobs b USING(hash)`);
+    for (const row of referenced.iterate() as Iterable<StoredBlobRow>) {
+      if (!/^[0-9a-f]{64}$/.test(row.hash)) throw new Error(`invalid journal blob hash ${row.hash}`);
+      try {
+        const bytes = readStoredBlob(row, layout.blobsDir);
+        if (!bytes || blobSha256(bytes) !== row.hash) throw new Error('missing bytes or SHA-256 mismatch');
+      } catch (error) {
+        throw new Error(`cannot verify journal blob ${row.hash}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
+    }
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Atomically splits a legacy single-file `workbench.db` into the three-database layout:
  * - `workbench.db` (L0): control plane tables only, shrunk with VACUUM + INCREMENTAL auto-vacuum.
  * - `journal.db` + `blobs/` (L1): journal envelopes (<= 2 KiB), superseded revisions stripped, Zstd CAS blobs.
  * - `derived.db` (L2): hot timeline lanes + asymmetrically trimmed `message_index` (cold rows dropped).
  *
- * Crash-safe & idempotent: source `workbench.db` is read-only until both companion databases are
- * completely written, flushed and atomically renamed into place.
+ * Legacy tables stay under a single write lock until their companions are ready. A restart
+ * rechecks an already promoted journal before retiring the source tables.
  */
 export function migrateStorageLayout(controlDbPath: string, log: (line: string) => void = console.log): boolean {
   const layout = storageLayoutForControlDb(controlDbPath);
@@ -75,10 +143,21 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
     throw new Error(`Not enough free disk space to migrate storage layout: need at least ${(sourceBytes / 1048576).toFixed(1)} MiB, only ${(available / 1048576).toFixed(1)} MiB available`);
   }
 
-  const src = new DatabaseSync(controlDbPath, { readOnly: true, timeout: 5000 });
+  const src = new DatabaseSync(controlDbPath, { timeout: 5000 });
+  try {
+    // Keep the source stable through verification and cleanup, including concurrent direct Store opens.
+    src.exec('PRAGMA temp_store=FILE; PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
+    return migrateLocked(src, layout, log);
+  } finally {
+    src.close(); // Rolls back any uncommitted drops on failure.
+  }
+}
+
+function migrateLocked(src: DatabaseSync, layout: StorageLayoutPaths, log: (line: string) => void): boolean {
   const srcTables = existingTables(src);
   const hasL1 = LEGACY_L1_TABLES.some(name => srcTables.has(name));
   const hasL2 = LEGACY_L2_TABLES.some(name => srcTables.has(name));
+  if (!hasL1 && !hasL2) return false;
   const shouldMigrateL1 = hasL1 && !existsSync(layout.journal);
   const shouldMigrateL2 = hasL2 && !existsSync(layout.derived);
 
@@ -101,7 +180,7 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
     // `sourceIds`, not guarded/scalars-truncated, not status/job/pending), so legacy duplicate `RowContent`
     // JSON blobs are not carried forward into the new CAS store.
     const skippableTruncatedBlobs = new Set<string>();
-    if (shouldMigrateL1 && srcTables.has('timeline_rows')) {
+    if (hasL1 && srcTables.has('timeline_rows')) {
       const rows = src.prepare(`SELECT kind, payload FROM timeline_rows WHERE deleted=0 AND instr(payload,'"truncated":')>0`)
         .all() as Array<{ kind: string; payload: string }>;
       for (const row of rows) {
@@ -154,9 +233,21 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
         }
 
         // Helper to read a legacy blob's raw bytes.
-        const readLegacyBlob = srcTables.has('blobs')
+        const selectLegacyBlob = srcTables.has('blobs')
           ? src.prepare('SELECT bytes, created_at FROM blobs WHERE hash=?')
           : undefined;
+        let unreadableRefs = 0, firstFailure = '';
+        const readLegacyBlob = (sessionId: string, hash: string) => {
+          try {
+            const row = selectLegacyBlob?.get(hash) as { bytes: Uint8Array; created_at: string } | undefined;
+            if (row?.bytes instanceof Uint8Array) return row;
+            throw new Error('missing bytes');
+          } catch (error) {
+            unreadableRefs++;
+            firstFailure ||= `${hash} (session ${sessionId}): ${error instanceof Error ? error.message : String(error)}`;
+            return undefined;
+          }
+        };
         const writtenBlobs = new Set<string>();
         const storeBlob = (rawBytes: Buffer, mimeType: string | undefined, createdAt: string): string => {
           const prepared = prepareBlob(rawBytes, { mimeType, blobsDir: layout.blobsDir });
@@ -200,8 +291,8 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
                   }
                   let payload = row.payload;
                   let blobRef: string | null = null;
-                  if (row.blob_ref && readLegacyBlob) {
-                    const raw = readLegacyBlob.get(row.blob_ref) as { bytes: Uint8Array; created_at: string } | undefined;
+                  if (row.blob_ref !== null) {
+                    const raw = readLegacyBlob(sessionId, row.blob_ref);
                     if (raw) {
                       const buf = Buffer.from(raw.bytes);
                       blobRef = storeBlob(buf, 'application/json', raw.created_at || row.at);
@@ -227,7 +318,7 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
         }
 
         // 3. Copy durable session_blobs (images, activities, discussions, session references — skipping legacy reconstructible cut rows).
-        if (srcTables.has('session_blobs') && readLegacyBlob) {
+        if (srcTables.has('session_blobs')) {
           const allSessionBlobs = src.prepare('SELECT session_id, hash, type FROM session_blobs').all() as Array<{ session_id: string; hash: string; type: string }>;
           let kept = 0, skipped = 0;
           jdb.exec('BEGIN IMMEDIATE');
@@ -237,7 +328,7 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
                 skipped += 1;
                 continue;
               }
-              const raw = readLegacyBlob.get(sb.hash) as { bytes: Uint8Array; created_at: string } | undefined;
+              const raw = readLegacyBlob(sb.session_id, sb.hash);
               if (!raw) continue;
               const hash = storeBlob(Buffer.from(raw.bytes), sb.type, raw.created_at || new Date().toISOString());
               insertSessionBlob.run(sb.session_id, hash, sb.type);
@@ -250,6 +341,7 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
           }
           log(`[storage] migrated ${kept} session blobs (dropped ${skipped} redundant truncated-row copies)`);
         }
+        if (unreadableRefs) throw new Error(`could not read ${unreadableRefs} retained legacy blob reference(s); first: ${firstFailure}`);
       } finally {
         jdb.close();
       }
@@ -392,44 +484,44 @@ export function migrateStorageLayout(controlDbPath: string, log: (line: string) 
         ddb.close();
       }
     }
+    if (hasL1) verifyMigratedJournal(shouldMigrateL1 ? journalTemp : layout.journal, layout, srcTables, skippableTruncatedBlobs);
+    if (shouldMigrateL1) promoteTempDb(journalTemp, layout.journal);
+    if (shouldMigrateL2) promoteTempDb(derivedTemp, layout.derived);
+
+    if (hasL1) {
+      src.exec(`
+        DROP TABLE IF EXISTS session_blobs;
+        DROP TABLE IF EXISTS journal_events;
+        DROP TABLE IF EXISTS journal_heads;
+        DROP TABLE IF EXISTS blobs;
+      `);
+    }
+    if (hasL2) {
+      if (!statSync(layout.derived, { throwIfNoEntry: false })?.isFile()) throw new Error('derived.db is missing');
+      src.exec(`
+        DROP TRIGGER IF EXISTS message_index_fts_insert;
+        DROP TRIGGER IF EXISTS message_index_fts_update;
+        DROP TRIGGER IF EXISTS message_index_fts_delete;
+        DROP TABLE IF EXISTS message_index_fts;
+        DROP TABLE IF EXISTS message_index;
+        DROP TABLE IF EXISTS message_index_sessions;
+        DROP TABLE IF EXISTS timeline_rows;
+        DROP TABLE IF EXISTS timeline_turns;
+        DROP TABLE IF EXISTS timeline_heads;
+      `);
+    }
+    src.exec('COMMIT');
   } catch (error) {
-    src.close();
     removeDbFiles(journalTemp);
     removeDbFiles(derivedTemp);
-    throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    const message = `Storage migration stopped; legacy tables retained in ${layout.control}: ${detail}`;
+    log(`[storage] ${message}`);
+    throw new Error(message, { cause: error });
   }
-  src.close();
-
-  // Atomically promote migrated companion databases before touching the source control database.
-  if (shouldMigrateL1) promoteTempDb(journalTemp, layout.journal);
-  if (shouldMigrateL2) promoteTempDb(derivedTemp, layout.derived);
-
-  // Drop migrated legacy tables from L0 `workbench.db` and shrink it in place (only small L0 tables remain).
-  process.env.SQLITE_TMPDIR ??= layout.stateDir;
-  const control = new DatabaseSync(controlDbPath, { timeout: 5000 });
-  try {
-    control.exec('PRAGMA temp_store=FILE; PRAGMA foreign_keys=OFF;');
-    control.exec(`
-      DROP TRIGGER IF EXISTS message_index_fts_insert;
-      DROP TRIGGER IF EXISTS message_index_fts_update;
-      DROP TRIGGER IF EXISTS message_index_fts_delete;
-      DROP TABLE IF EXISTS message_index_fts;
-      DROP TABLE IF EXISTS message_index;
-      DROP TABLE IF EXISTS message_index_sessions;
-      DROP TABLE IF EXISTS timeline_rows;
-      DROP TABLE IF EXISTS timeline_turns;
-      DROP TABLE IF EXISTS timeline_heads;
-      DROP TABLE IF EXISTS session_blobs;
-      DROP TABLE IF EXISTS journal_events;
-      DROP TABLE IF EXISTS journal_heads;
-      DROP TABLE IF EXISTS blobs;
-    `);
-    control.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA journal_mode=WAL; PRAGMA wal_checkpoint(TRUNCATE);');
-  } finally {
-    control.close();
-  }
+  src.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA journal_mode=WAL; PRAGMA wal_checkpoint(TRUNCATE);');
   // Invalidate any pre-migration scan cache so the storage page reflects the new three-database layout immediately.
   rmSync(join(layout.stateDir, 'storage-scan.json'), { force: true });
-  log(`[storage] storage layout migration complete (${controlDbPath} -> L0 + journal.db + derived.db + blobs/)`);
+  log(`[storage] storage layout migration complete (${layout.control} -> L0 + journal.db + derived.db + blobs/)`);
   return true;
 }

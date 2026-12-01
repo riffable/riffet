@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { reclaimFreePages } from '../sqlite-storage.js';
 import { Store } from '../store.js';
 import { createBackup, restoreBackup } from '../system.js';
-import { externalBlobPath } from '../journal/blob-store.js';
+import { migrateStorageLayout } from '../journal/storage-migration.js';
+import { blobSha256, externalBlobPath } from '../journal/blob-store.js';
 import { deduplicateCheckpoints } from './checkpoints-dedup.js';
 import { compactionRunning, compactionState, runRequestedCompaction, scheduleCompaction } from './compaction.js';
 
@@ -23,6 +24,64 @@ function stateWithFreedPages(): string {
   db.exec('DELETE FROM t WHERE rowid % 2 = 0; PRAGMA wal_checkpoint(TRUNCATE)');
   db.close();
   return dir;
+}
+
+function legacyStorage() {
+  const dir = mkdtempSync(join(tmpdir(), 'riffet-migrate-'));
+  dirs.push(dir);
+  const controlPath = join(dir, 'workbench.db');
+  const nowIso = new Date().toISOString();
+  const coldIso = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const legacy = new DatabaseSync(controlPath);
+  legacy.exec(`
+    PRAGMA user_version=5;
+    CREATE TABLE projects (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, json TEXT NOT NULL);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, command_id TEXT NOT NULL, json TEXT NOT NULL);
+    CREATE TABLE events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, json TEXT NOT NULL);
+    CREATE TABLE terminals (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+    CREATE TABLE settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+    CREATE TABLE journal_heads (session_id TEXT PRIMARY KEY, generation TEXT NOT NULL, last_seq INTEGER NOT NULL, ingest_cursor TEXT, projection TEXT, projection_seq INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, identity TEXT);
+    CREATE TABLE journal_events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, native_id TEXT NOT NULL, rev INTEGER NOT NULL, turn_id TEXT, at TEXT NOT NULL, payload TEXT NOT NULL, blob_ref TEXT, digest TEXT NOT NULL, PRIMARY KEY (session_id, seq));
+    CREATE TABLE blobs (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE session_blobs (session_id TEXT NOT NULL, hash TEXT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (session_id, hash));
+    CREATE TABLE timeline_heads (session_id TEXT NOT NULL, lane TEXT NOT NULL, generation TEXT NOT NULL, journal_generation TEXT, scratch INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 0, head_seq INTEGER NOT NULL DEFAULT 0, fold_version INTEGER NOT NULL, folded_through INTEGER NOT NULL DEFAULT 0, journal_seq INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, lane));
+    CREATE TABLE timeline_rows (session_id TEXT NOT NULL, lane TEXT NOT NULL, key TEXT NOT NULL, pos INTEGER NOT NULL, turn TEXT NOT NULL, seq INTEGER NOT NULL, rev INTEGER NOT NULL, run_id TEXT, deleted INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (session_id, lane, key));
+    CREATE TABLE timeline_turns (session_id TEXT NOT NULL, lane TEXT NOT NULL, turn TEXT NOT NULL, start_pos INTEGER NOT NULL, cut INTEGER, payload TEXT NOT NULL, PRIMARY KEY (session_id, lane, turn));
+    CREATE TABLE message_index (session_id TEXT NOT NULL, message_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session_id, message_id));
+    CREATE TABLE message_index_sessions (session_id TEXT PRIMARY KEY, indexed_at TEXT NOT NULL);
+  `);
+  legacy.prepare('INSERT INTO projects VALUES (?, ?)').run('p1', JSON.stringify({ id: 'p1', name: 'Repo', cwd: '/tmp/repo', createdAt: nowIso }));
+  legacy.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run('cold-s', 'p1', JSON.stringify({ id: 'cold-s', projectId: 'p1', kind: 'native', backendId: 'codex', title: 'Cold', state: 'idle', tags: [], createdAt: coldIso, updatedAt: coldIso, lastActivityAt: coldIso }));
+  legacy.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run('hot-s', 'p1', JSON.stringify({ id: 'hot-s', projectId: 'p1', kind: 'native', backendId: 'codex', title: 'Hot', state: 'idle', tags: [], createdAt: nowIso, updatedAt: nowIso, lastActivityAt: nowIso }));
+  legacy.prepare('INSERT INTO journal_heads VALUES (?, ?, 2, NULL, NULL, 0, ?, NULL)').run('cold-s', 'gen-1', coldIso);
+  const bigTool = JSON.stringify({ type: 'tool_call_update', nativeId: 'tc1', data: { toolCallId: 'tc1', status: 'completed', output: 'z'.repeat(20_000) } });
+  legacy.prepare('INSERT INTO journal_events VALUES (?, 1, ?, ?, 1, ?, ?, ?, NULL, ?)').run('cold-s', 'tool_call_update', 'tc1', 't1', coldIso, JSON.stringify({ type: 'tool_call_update', nativeId: 'tc1', data: { toolCallId: 'tc1', status: 'in_progress', output: 'old '.repeat(1000) } }), 'd1');
+  legacy.prepare('INSERT INTO journal_events VALUES (?, 2, ?, ?, 2, ?, ?, ?, NULL, ?)').run('cold-s', 'tool_call_update', 'tc1', 't1', coldIso, bigTool, 'd2');
+  legacy.prepare('INSERT INTO timeline_heads VALUES (?, ?, ?, ?, 0, 0, 1, 11, 0, 2, ?)').run('cold-s', 'main', 'g1', 'gen-1', coldIso);
+  const cutBytes = Buffer.from('x'.repeat(20_000));
+  const cutHash = blobSha256(cutBytes);
+  legacy.prepare('INSERT INTO timeline_rows VALUES (?, ?, ?, 512, ?, 1, 1, NULL, 0, ?, ?, 100, ?)').run('cold-s', 'main', 'tool:tc1', 'turn:1', 'tool', 'dig', JSON.stringify({ key: 'tool:tc1', kind: 'tool', event: { sourceIds: ['tc1'] }, truncated: { blobRef: cutHash, bytes: 20_000 } }));
+  // Hot session with a soft-deleted empty-payload row and a live truncated row (regression for sqlite json_extract on '').
+  legacy.prepare('INSERT INTO timeline_heads VALUES (?, ?, ?, ?, 0, 0, 2, 11, 0, 2, ?)').run('hot-s', 'main', 'g-hot', 'gen-hot', nowIso);
+  legacy.prepare('INSERT INTO timeline_rows VALUES (?, ?, ?, 512, ?, 1, 1, NULL, 1, ?, ?, 0, ?)').run('hot-s', 'main', 'event:gone', 'turn:1', 'assistant', '', '');
+  legacy.prepare('INSERT INTO timeline_rows VALUES (?, ?, ?, 1024, ?, 2, 1, NULL, 0, ?, ?, 120, ?)').run('hot-s', 'main', 'event:live', 'turn:1', 'assistant', 'dig2', JSON.stringify({ key: 'event:live', kind: 'assistant', truncated: { blobRef: 'b'.repeat(64), bytes: 40_000 } }));
+  legacy.prepare('INSERT INTO blobs VALUES (?, 20000, ?, ?)').run(cutHash, cutBytes, coldIso);
+  legacy.prepare('INSERT INTO session_blobs VALUES (?, ?, ?)').run('cold-s', cutHash, 'application/json');
+  legacy.prepare('INSERT INTO message_index VALUES (?, ?, ?, ?, ?)').run('cold-s', 'tc1', 'tool', `Bash ${'arg '.repeat(500)}`, coldIso);
+  legacy.close();
+  return { dir, controlPath, cutHash };
+}
+
+/** Recreate the on-disk state after journal.db was renamed and before workbench.db was cleaned up. */
+function interruptedMigration() {
+  const state = legacyStorage();
+  const original = join(state.dir, 'original.db');
+  copyFileSync(state.controlPath, original);
+  migrateStorageLayout(state.controlPath);
+  copyFileSync(original, state.controlPath);
+  rmSync(join(state.dir, 'derived.db'));
+  return state;
 }
 
 describe('a compaction asked for on the settings page', () => {
@@ -58,47 +117,7 @@ describe('a compaction asked for on the settings page', () => {
   });
 
   it('migrates a legacy single-file workbench.db atomically into L0 + journal.db + derived.db while compacting history', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'riffet-migrate-'));
-    dirs.push(dir);
-    const controlPath = join(dir, 'workbench.db');
-    const nowIso = new Date().toISOString();
-    const coldIso = new Date(Date.now() - 14 * 86_400_000).toISOString();
-    const legacy = new DatabaseSync(controlPath);
-    legacy.exec(`
-      PRAGMA user_version=5;
-      CREATE TABLE projects (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-      CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, json TEXT NOT NULL);
-      CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, command_id TEXT NOT NULL, json TEXT NOT NULL);
-      CREATE TABLE events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, json TEXT NOT NULL);
-      CREATE TABLE terminals (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-      CREATE TABLE settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
-      CREATE TABLE journal_heads (session_id TEXT PRIMARY KEY, generation TEXT NOT NULL, last_seq INTEGER NOT NULL, ingest_cursor TEXT, projection TEXT, projection_seq INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, identity TEXT);
-      CREATE TABLE journal_events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, native_id TEXT NOT NULL, rev INTEGER NOT NULL, turn_id TEXT, at TEXT NOT NULL, payload TEXT NOT NULL, blob_ref TEXT, digest TEXT NOT NULL, PRIMARY KEY (session_id, seq));
-      CREATE TABLE blobs (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL);
-      CREATE TABLE session_blobs (session_id TEXT NOT NULL, hash TEXT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (session_id, hash));
-      CREATE TABLE timeline_heads (session_id TEXT NOT NULL, lane TEXT NOT NULL, generation TEXT NOT NULL, journal_generation TEXT, scratch INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 0, head_seq INTEGER NOT NULL DEFAULT 0, fold_version INTEGER NOT NULL, folded_through INTEGER NOT NULL DEFAULT 0, journal_seq INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, lane));
-      CREATE TABLE timeline_rows (session_id TEXT NOT NULL, lane TEXT NOT NULL, key TEXT NOT NULL, pos INTEGER NOT NULL, turn TEXT NOT NULL, seq INTEGER NOT NULL, rev INTEGER NOT NULL, run_id TEXT, deleted INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (session_id, lane, key));
-      CREATE TABLE timeline_turns (session_id TEXT NOT NULL, lane TEXT NOT NULL, turn TEXT NOT NULL, start_pos INTEGER NOT NULL, cut INTEGER, payload TEXT NOT NULL, PRIMARY KEY (session_id, lane, turn));
-      CREATE TABLE message_index (session_id TEXT NOT NULL, message_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session_id, message_id));
-      CREATE TABLE message_index_sessions (session_id TEXT PRIMARY KEY, indexed_at TEXT NOT NULL);
-    `);
-    legacy.prepare('INSERT INTO projects VALUES (?, ?)').run('p1', JSON.stringify({ id: 'p1', name: 'Repo', cwd: '/tmp/repo', createdAt: nowIso }));
-    legacy.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run('cold-s', 'p1', JSON.stringify({ id: 'cold-s', projectId: 'p1', kind: 'native', backendId: 'codex', title: 'Cold', state: 'idle', tags: [], createdAt: coldIso, updatedAt: coldIso, lastActivityAt: coldIso }));
-    legacy.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run('hot-s', 'p1', JSON.stringify({ id: 'hot-s', projectId: 'p1', kind: 'native', backendId: 'codex', title: 'Hot', state: 'idle', tags: [], createdAt: nowIso, updatedAt: nowIso, lastActivityAt: nowIso }));
-    legacy.prepare('INSERT INTO journal_heads VALUES (?, ?, 2, NULL, NULL, 0, ?, NULL)').run('cold-s', 'gen-1', coldIso);
-    const bigTool = JSON.stringify({ type: 'tool_call_update', nativeId: 'tc1', data: { toolCallId: 'tc1', status: 'completed', output: 'z'.repeat(20_000) } });
-    legacy.prepare('INSERT INTO journal_events VALUES (?, 1, ?, ?, 1, ?, ?, ?, NULL, ?)').run('cold-s', 'tool_call_update', 'tc1', 't1', coldIso, JSON.stringify({ type: 'tool_call_update', nativeId: 'tc1', data: { toolCallId: 'tc1', status: 'in_progress', output: 'old '.repeat(1000) } }), 'd1');
-    legacy.prepare('INSERT INTO journal_events VALUES (?, 2, ?, ?, 2, ?, ?, ?, NULL, ?)').run('cold-s', 'tool_call_update', 'tc1', 't1', coldIso, bigTool, 'd2');
-    legacy.prepare('INSERT INTO timeline_heads VALUES (?, ?, ?, ?, 0, 0, 1, 11, 0, 2, ?)').run('cold-s', 'main', 'g1', 'gen-1', coldIso);
-    legacy.prepare('INSERT INTO timeline_rows VALUES (?, ?, ?, 512, ?, 1, 1, NULL, 0, ?, ?, 100, ?)').run('cold-s', 'main', 'tool:tc1', 'turn:1', 'tool', 'dig', JSON.stringify({ key: 'tool:tc1', kind: 'tool', truncated: { blobRef: 'a'.repeat(64), bytes: 20_000 } }));
-    // Hot session with a soft-deleted empty-payload row and a live truncated row (regression for sqlite json_extract on '').
-    legacy.prepare('INSERT INTO timeline_heads VALUES (?, ?, ?, ?, 0, 0, 2, 11, 0, 2, ?)').run('hot-s', 'main', 'g-hot', 'gen-hot', nowIso);
-    legacy.prepare('INSERT INTO timeline_rows VALUES (?, ?, ?, 512, ?, 1, 1, NULL, 1, ?, ?, 0, ?)').run('hot-s', 'main', 'event:gone', 'turn:1', 'assistant', '', '');
-    legacy.prepare('INSERT INTO timeline_rows VALUES (?, ?, ?, 1024, ?, 2, 1, NULL, 0, ?, ?, 120, ?)').run('hot-s', 'main', 'event:live', 'turn:1', 'assistant', 'dig2', JSON.stringify({ key: 'event:live', kind: 'assistant', truncated: { blobRef: 'b'.repeat(64), bytes: 40_000 } }));
-    legacy.prepare('INSERT INTO blobs VALUES (?, 20000, ?, ?)').run('a'.repeat(64), Buffer.from('x'.repeat(20_000)), coldIso);
-    legacy.prepare('INSERT INTO session_blobs VALUES (?, ?, ?)').run('cold-s', 'a'.repeat(64), 'application/json');
-    legacy.prepare('INSERT INTO message_index VALUES (?, ?, ?, ?, ?)').run('cold-s', 'tc1', 'tool', `Bash ${'arg '.repeat(500)}`, coldIso);
-    legacy.close();
+    const { dir, controlPath, cutHash } = legacyStorage();
 
     // Opening Store migrates transparently and shrinks L0.
     const store = new Store(controlPath);
@@ -113,7 +132,7 @@ describe('a compaction asked for on the settings page', () => {
       expect((rows[1]!.payload as { data: { output: string } }).data.output).toBe('z'.repeat(20_000));
       expect(store.journalDb.prepare('SELECT codec FROM blobs WHERE hash=?').get(rows[1]!.blobRef!)).toEqual({ codec: 'zstd' });
       // Redundant legacy fitRow JSON blob was not carried forward.
-      expect(store.journal.getBlob('a'.repeat(64))).toBeUndefined();
+      expect(store.journal.getBlob(cutHash)).toBeUndefined();
       // Cold timeline rows were dropped during migration; hot rows (including soft-deleted '') were preserved with truncated_hash indexed.
       expect(store.derivedDb.prepare("SELECT COUNT(*) AS n FROM timeline_rows WHERE session_id='cold-s'").get()).toEqual({ n: 0 });
       expect(store.derivedDb.prepare("SELECT truncated_hash FROM timeline_rows WHERE session_id='hot-s' AND key='event:live'").get()).toEqual({ truncated_hash: 'b'.repeat(64) });
@@ -122,6 +141,58 @@ describe('a compaction asked for on the settings page', () => {
     } finally {
       store.close();
     }
+  });
+
+  it('keeps legacy tables on restart when an existing journal has matching watermarks but different events', () => {
+    const { dir, controlPath } = interruptedMigration();
+    const db = new DatabaseSync(join(dir, 'journal.db'));
+    db.exec("UPDATE journal_events SET payload='{}',blob_ref=NULL WHERE seq=2");
+    db.close();
+    const source = readFileSync(controlPath);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(() => new Store(controlPath)).toThrow(/legacy tables retained.*journal event differs for session cold-s at seq 2/);
+      expect(readFileSync(controlPath)).toEqual(source);
+    }
+  });
+
+  it('resumes after only journal.db was promoted and reads both layers after a second restart', () => {
+    const { controlPath } = interruptedMigration();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const store = new Store(controlPath);
+      try {
+        const rows = store.journal.range('cold-s', 0, 10);
+        expect(rows).toHaveLength(2);
+        expect(rows[1]?.payload).toMatchObject({ data: { output: 'z'.repeat(20_000) } });
+        expect(store.derivedDb.prepare("SELECT 1 FROM message_index WHERE message_id='tc1'").get()).toBeDefined();
+        expect(store.db.prepare("SELECT name FROM sqlite_master WHERE name IN ('journal_heads','journal_events','session_blobs','blobs','timeline_rows','message_index')").all()).toEqual([]);
+      } finally { store.close(); }
+    }
+  });
+
+  it('reports unreadable retained blob references and retries from the legacy tables once their bytes are restored', () => {
+    const { dir, controlPath } = legacyStorage();
+    const bytes = Buffer.from('{"message":"recovered"}');
+    const hash = blobSha256(bytes);
+    const db = new DatabaseSync(controlPath);
+    db.prepare("UPDATE journal_events SET blob_ref=? WHERE seq=2").run(hash);
+    db.prepare('INSERT INTO session_blobs VALUES (?,?,?)').run('cold-s', hash, 'application/json');
+    db.close();
+    const source = readFileSync(controlPath);
+    const logs: string[] = [];
+    expect(() => migrateStorageLayout(controlPath, line => logs.push(line))).toThrow(/could not read 2 retained legacy blob reference/);
+    expect(logs.at(-1)).toContain(hash);
+    expect(() => new Store(controlPath)).toThrow(/could not read 2 retained legacy blob reference/);
+    expect(readFileSync(controlPath)).toEqual(source);
+    expect(existsSync(join(dir, 'journal.db'))).toBe(false);
+
+    const restored = new DatabaseSync(controlPath);
+    restored.prepare('INSERT INTO blobs VALUES (?,?,?,?)').run(hash, bytes.length, bytes, new Date().toISOString());
+    restored.close();
+    const store = new Store(controlPath);
+    try {
+      expect(store.journal.range('cold-s', 0, 10)[1]?.payload).toEqual({ message: 'recovered' });
+      expect(store.journal.sessionBlob('cold-s', hash)?.bytes()).toEqual(bytes);
+    } finally { store.close(); }
   });
 
   it('reclaims freed pages online via bounded incremental_vacuum without a full rebuild', () => {

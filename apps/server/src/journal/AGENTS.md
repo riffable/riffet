@@ -54,4 +54,5 @@ co-change:
 - 会话页行重复或顺序错乱：查该会话 `journal_events` 中同一 `native_id` 是否有多个 `seq` 且 `rev` 不递增，以及后端是否在新实体落到已有实体之前、改名/扩充 part 或复活已 tombstone 槽位时未调用 `rebuild('identity-changed')`（`Journal` 按 `rev=1` 的 `seq` 永久固定 `identity` 排序）。
 - 回合不结束或被误判结束：查 `kind='meta.turn_ended'` 行与随后的 tombstone，对照 `ingest.ts#hasTurnEnded`。
 - 读回日志失败：`riffet logs --scope journal`（`reading <key> back failed`）；排查异常高频重建：`riffet logs --scope journal` 搜 `"event":"rebuild"`（`ingest.ts#JournalLaneWriter`）。
+- 启动时报 `legacy tables retained`：迁移发现日志事件、会话游标或应保留的 blob 无法核对，旧表仍在 `workbench.db`。在 `riffet logs --scope storage` 查看会话、序号或哈希。停服并备份整个数据目录；确认目标库来自别处时，把该库连同 WAL、SHM 移到备份目录后重启。源 blob 缺失时，先从备份补回。只提升了一个目标库时，重启会自动核对并续迁。
 - 存储迁移或整理问题：`riffet logs --scope storage`；`riffet doctor --compact` 整理数据库。

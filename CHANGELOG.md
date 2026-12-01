@@ -75,6 +75,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Linked servers no longer crash with `ERR_HTTP2_INVALID_STREAM` when a peer cancels a tunnel stream before the server answers; unexpected server crashes are now saved under `diagnostics/crash-*.json` and surfaced in `riffet status` and `riffet doctor`, and `riffet start`/`stop`/`restart` keep login-service installations (`launchd`/`systemd`) supervised with `KillMode=process` on Linux so running agents survive restarts.
 - Claude Code questions now show what was asked in the row title, and expanding the row lists each question with its options and the answer given, as Codex and Cursor questions do, instead of a fixed "Ask a question" and the raw reply.
+- Upgrading from the single-file storage layout no longer drops old conversation history when `journal.db` already exists but does not match it. Riffet checks the copy before removing the old tables, and if the check fails it stops with the reason in the log and keeps the old data.
 
 ## 0.11.0 - 2026-11-27
 
