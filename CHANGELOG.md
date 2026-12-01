@@ -88,6 +88,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Pi's slash menu now includes skills from project and personal `.agents/skills` directories.
 - Replies now appear in the current conversation when you send a message right after `/clear` in Claude Code.
 - Extensions now show DSH and Droid skills from the same directories DSH and Droid load, including `.agents/skills`.
+- Antigravity now submits multiline messages that contain horizontal rules, and Stop works while its first reply is streaming.
 
 ## 0.11.0 - 2026-11-27
 

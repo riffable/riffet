@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentContext, AgentHost, AgentStopOptions } from '@riffet/plugin-api/experimental/agent';
 import { required } from './lifecycle.js';
-import { changed, loadContext, owned, type Hub } from './runtime.js';
+import { changed, loadContext, nativeStatus, owned, type Hub } from './runtime.js';
 import { refresh } from './poll.js';
 import { mapLiveSnapshot } from './transcript.js';
 
@@ -30,34 +30,50 @@ export async function interrupt(hub: Hub, host: AgentHost, context: AgentContext
     throw host.error('TARGETED_STOP_UNSUPPORTED', 'Antigravity cannot atomically stop a specified execution', 409);
   }
   const runtime = await required(hub, host, context);
-  const id = host.view.session(context.session.id)?.nativeSessionId;
-  if (!id) return;
+  // On the first send, the model can already be streaming before the status hook binds its cascade.
+  let id = host.view.session(context.session.id)?.nativeSessionId;
+  if (!id) {
+    const pending = await host.runs.find(context.session.id, { unfinished: true });
+    if (!pending.some(run => run.nativeInputBoundary)) return;
+    for (let attempt = 0; !id && attempt < 15; attempt++) {
+      await delay(200);
+      await refresh(hub, runtime);
+      id = host.view.session(context.session.id)?.nativeSessionId;
+    }
+    if (!id) throw host.error('NATIVE_INTERRUPT_UNCONFIRMED', 'Antigravity has not identified the conversation to stop', 409);
+  }
+  const cascadeId = id;
   runtime.cancelling = true;
   try {
     await host.terminals.interact(runtime.launch.terminalId, async control => {
       await owned(runtime);
-      runtime.snapshot = await runtime.rpc!.snapshot(id);
+      if (runtime.stopped || (await nativeStatus(runtime))?.conversation_id !== cascadeId
+        || host.view.session(context.session.id)?.nativeSessionId !== cascadeId) {
+        throw host.error('AGY_IDENTITY_CONFLICT', 'The Antigravity terminal changed conversation', 409);
+      }
+      runtime.snapshot = await runtime.rpc!.snapshot(cascadeId);
       const execution = mapLiveSnapshot(runtime.snapshot, context.session.id).turns.findLast(turn => !turn.status)?.id;
       runtime.stream?.abort();
-      await runtime.rpc!.call('CancelCascadeInvocation', { cascadeId: id, killBackgroundTasks: true });
+      await runtime.rpc!.call('CancelCascadeInvocation', { cascadeId, killBackgroundTasks: true });
       // Cancellation acknowledgement may precede the executor's durable end. The pane stays
       // exclusive until that evidence arrives; no queued Riffet input can start in between.
       for (let attempt = 0; attempt < 15; attempt++) {
-        runtime.snapshot = await runtime.rpc!.snapshot(id);
+        runtime.snapshot = await runtime.rpc!.snapshot(cascadeId);
         const turns = mapLiveSnapshot(runtime.snapshot, context.session.id).turns;
         const active = turns.findLast(turn => !turn.status)?.id;
-        if (active && active !== execution) break;
+        if (active && execution && active !== execution) return;
         if (!active && runtime.snapshot.status === 'CASCADE_RUN_STATUS_IDLE') {
           const screen = await control.screen();
           if (/esc to cancel/i.test(screen ?? '')) await control.keys(['Escape']);
-          break;
+          return;
         }
         await delay(200);
       }
+      throw host.error('NATIVE_INTERRUPT_UNCONFIRMED', 'Antigravity has not confirmed that the task stopped', 409);
     });
   } finally {
     runtime.cancelling = false;
+    await refresh(hub, runtime);
+    changed(hub, runtime);
   }
-  await refresh(hub, runtime);
-  changed(hub, runtime);
 }

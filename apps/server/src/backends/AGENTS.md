@@ -44,6 +44,8 @@ verify:
 
 ## 排障
 
+- Antigravity 1.5.18 的输入框边框从第 1 列开始，正文续行缩进两格。首轮刚提交时模型可能已经在输出，status hook 还没绑定 cascade ID；此时停止要等本次启动的绑定，再调用取消 RPC。
+
 - 定向停止期间，驱动在每次写入停止按键前调用 `beforeWrite`（插件用 `host.checkStopTarget`）。该检查用写入时的状态核对调用轮次和当前终端租约；重试按键时也要重新核对。
 - 请求报 `NATIVE_BACKEND_UNAVAILABLE`：看原因文本，来自 `registry.ts#NativeBackendRegistry` 的 `describeUnavailable`；插件关闭或激活失败时 `riffet logs --scope riffet` 里有 `agent backend <id> of <owner> was not registered`。
 - 运行一直不结束或被判为未确认：先看该会话的 journal 里 `turn_ended` 是否已写，再看 `dispatch-feed.ts` 的 `outcomeType` 映射。

@@ -117,6 +117,22 @@ async function fixture() {
   return { backend, runtime, host, context, session, root, geminiDir, bridgeDir, cwd, pending, saved, emitEvent, emit, status, hook };
 }
 
+it('waits for the first submitted input to bind before cancelling its cascade', async () => {
+  const f = await fixture();
+  delete f.context.session.nativeSessionId;
+  f.pending.push({ id: 'run', sessionId: 'session', commandId: 'cmd', state: 'queued',
+    nativeInputBoundary: JSON.stringify({ root: f.geminiDir, nonce: f.runtime.launch.nonce, version: 1, users: [] }) });
+  f.host.setNativeSessionId = async (_sessionId, id) => {
+    f.context.session.nativeSessionId = id;
+    return f.context.session;
+  };
+  f.runtime.rpc.snapshot.mockResolvedValue(snapshot());
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ screen: async () => '', paste: vi.fn(), keys: vi.fn() }));
+  await f.backend.interrupt(f.host, f.context);
+  expect(f.runtime.rpc.call).toHaveBeenCalledWith('CancelCascadeInvocation', { cascadeId: conversationId, killBackgroundTasks: true });
+});
+
 it('lists home skills only for the default Gemini root and gives its native skills precedence', async () => {
   const { backend, host, context, cwd, root, geminiDir } = await fixture();
   vi.stubEnv('HOME', cwd);

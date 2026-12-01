@@ -25,3 +25,9 @@ it('does not take an earlier prompt in the transcript for the composer when a di
   const screen = [rule, '> hello there', '▸ Thought for 2s', rule, 'Allow this command?', '> Yes', '  No', rule].join('\n');
   expect(composerHolds(composerText(screen), 'hello there')).toBe(false);
 });
+
+it('keeps indented horizontal rules inside multiline input', () => {
+  const body = ['section one', '─'.repeat(40), 'section two', 'TAIL_SENTINEL_99'];
+  const prompt = '> ' + body.join('\n  ');
+  expect(composerHolds(composerText(withTasks(prompt)), body.join('\n'))).toBe(true);
+});

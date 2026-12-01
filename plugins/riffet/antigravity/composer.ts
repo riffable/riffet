@@ -12,7 +12,8 @@ const indentedRows = (block: string[]) => block.some(line => line.trim()) && blo
  */
 export const composerText = (screen: string | undefined): string => {
   const lines = (screen ?? '').split(/\r?\n/);
-  const borders = lines.flatMap((line, index) => (/^\s*[─━]{8,}\s*$/.test(line) ? [index] : []));
+  // agy draws borders at column zero and indents every continuation of pasted text.
+  const borders = lines.flatMap((line, index) => (/^[─━]{8,}[ \t]*$/.test(line) ? [index] : []));
   if (borders.length < 2) return '';
   const blocks = borders.slice(1).map((end, index) => lines.slice(borders[index]! + 1, end));
   const [above, last] = [blocks.at(-2), blocks.at(-1)!];
@@ -21,7 +22,7 @@ export const composerText = (screen: string | undefined): string => {
 };
 
 // An empty composer may still show the current mode's grey hint, e.g. "Plan mode: research & plan only (shift+tab to cycle)".
-const EMPTY_COMPOSER = /[─━]{8,}\r?\n[ \t]*>[ \t]*(?:[A-Z][A-Za-z-]* mode: [^\n]* \(shift\+tab to cycle\)[ \t]*)?\r?\n[─━]{8,}/;
+const EMPTY_COMPOSER = /^[─━]{8,}\r?\n[ \t]*>[ \t]*(?:[A-Z][A-Za-z-]* mode: [^\n]* \(shift\+tab to cycle\)[ \t]*)?\r?\n[─━]{8,}[ \t]*$/m;
 export const emptyComposer = (screen: string | undefined) => Boolean(screen && EMPTY_COMPOSER.test(screen));
 
 const compact = (value: string) => value.replace(/\s/g, '');
