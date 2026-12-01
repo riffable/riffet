@@ -241,10 +241,10 @@ describe('work items', () => {
     await expect(assistant.call('session_read', { session: 'a1' }, { sessionId: 'a1' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 
     // A planned change waits for the owner; starting it opens one conversation that carries the brief.
-    const planned = await assistant.call('task_create', { title: 'Fix the login', criteria: ['Tests pass'], project: 'Tasks', agent: 'cursor', start: false }) as { created: { task: number; status: string } };
+    const planned = await assistant.call('task_create', { title: 'Fix the login', criteria: ['Tests pass'], project: 'Tasks', agent: 'cursor', start: false }, { sessionId: 'a1' }) as { created: { task: number; status: string } };
     expect(planned.created).toMatchObject({ status: 'todo' });
     const item = (await items()).items.find(entry => entry.number === planned.created.task)!;
-    expect(item).toMatchObject({ source: 'assistant', projectId: project.id, assignee: { kind: 'agent', backendId: 'cursor' } });
+    expect(item).toMatchObject({ source: 'assistant', sourceSessionId: 'a1', projectId: project.id, assignee: { kind: 'agent', backendId: 'cursor' } });
     const before = store.listSessions().length;
     const [first, second] = await Promise.allSettled([call('POST', `/api/work-items/${item.id}/start`), assistant.call('task_start', { task: `#${item.number}` })]);
     expect([first, second].filter(result => result.status === 'fulfilled' && (!('statusCode' in result.value) || (result.value as { statusCode: number }).statusCode === 200))).toHaveLength(1);

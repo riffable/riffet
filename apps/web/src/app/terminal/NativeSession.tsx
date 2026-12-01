@@ -1175,6 +1175,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     if (ok) void followUps.refresh();
     return ok;
   }, [session.id, followUps.refresh, serverOffline, serverAvailability.sendDisabledReason, onError]);
+  const planDockEnabled = assistant || Boolean(session.agentMemberId);
   const dock = useMemo(() => (
     <ComposerDock
       planInAside={layout.plan === 'aside'}
@@ -1196,14 +1197,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       onRemoveQueued={removeQueued}
       onQueueShown={setQueueShown}
       followUps={followUpList}
-      plans={(assistant || memberRuns.length > 0) ? (
+      plans={(planDockEnabled || memberRuns.length > 0) ? (
         <div className="flex flex-col gap-2 empty:hidden">
           {memberRuns.length > 0 && <MemberRunReportsDock runs={memberRuns} onOpenSession={onOpenSession} />}
-          {assistant && <PlanDock />}
+          {planDockEnabled && <PlanDock sessionId={session.id} />}
         </div>
       ) : undefined}
     />
-    ), [assistant, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, serverOffline, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
+    ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, serverOffline, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
   // Without the backend's permissions there is no name to show, only an id.
   const approvalSummary = useMemo(() => (backendCapabilities?.permissions.length ? <ApprovalSummary mode={approval} options={backendCapabilities.permissions} /> : undefined), [approval, backendCapabilities]);
   const approvalPicker = useMemo(() => (backendCapabilities?.permissions.length ? (

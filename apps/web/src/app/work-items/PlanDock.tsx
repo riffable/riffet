@@ -25,16 +25,20 @@ function writeDismissed(ids: ReadonlySet<string>): void {
 }
 
 /**
- * The 助理's plan, above its composer (docs/TASK-BOARD.md §5.1): tasks it made that wait for 开始.
- * A task leaves once started, opened on the board, or dismissed here (staying in 待办 on the board).
+ * The conversation's planned tasks, above its composer (docs/TASK-BOARD.md §5.1): tasks created in
+ * this conversation via `task_create` that wait for 开始. A task leaves once started, opened on the
+ * board, or dismissed here (staying in 待办 on the board).
  */
-export function PlanDock() {
+export function PlanDock({ sessionId }: { sessionId: string }) {
   const { t } = useLingui();
   const { workItems, nav } = useStores();
   const items = useWorkItems((state) => state.items);
   useEffect(() => { workItems.ensureLoaded(); }, [workItems]);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(readDismissed);
-  const planned = useMemo(() => items?.filter((item) => item.source === 'assistant' && item.status === 'todo' && !dismissed.has(item.id)), [items, dismissed]);
+  const planned = useMemo(
+    () => items?.filter((item) => item.source === 'assistant' && item.sourceSessionId === sessionId && item.status === 'todo' && !dismissed.has(item.id)),
+    [items, sessionId, dismissed],
+  );
   const projects = useLists((state) => state.projects);
   const [starting, setStarting] = useState<string>();
   if (!planned?.length) return null;

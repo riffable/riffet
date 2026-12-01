@@ -239,7 +239,7 @@ export class WorkItemService {
     return (item.blockedBy ?? []).flatMap(id => { const other = this.items.get(id); return other && other.status !== 'done' ? [other] : []; });
   }
 
-  create(input: WorkItemCreate, extra: { source?: WorkItem['source']; titleSessionId?: string; originSessionId?: string } = {}): WorkItem {
+  create(input: WorkItemCreate, extra: { source?: WorkItem['source']; titleSessionId?: string; originSessionId?: string; sourceSessionId?: string } = {}): WorkItem {
     if (!input || typeof input !== 'object') throw invalid('A task is required');
     const id = clientId(input.id) ?? randomUUID();
     const initial = input.status === undefined ? 'todo' : status(input.status, ['todo', 'doing', 'watching']);
@@ -264,6 +264,7 @@ export class WorkItemService {
         labels: input.labels === undefined ? [] : labels(input.labels),
         ...(watch ? { watch } : {}),
         ...(extra.titleSessionId ? { titleSessionId: extra.titleSessionId } : {}),
+        ...(extra.sourceSessionId ? { sourceSessionId: extra.sourceSessionId } : {}),
         source: extra.source ?? 'board',
         statusAt: stamp, createdAt: stamp, updatedAt: stamp,
       };

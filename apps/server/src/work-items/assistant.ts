@@ -592,7 +592,7 @@ export class AssistantBoard {
           ...(optionalText(args, 'description') ? { description: optionalText(args, 'description')! } : {}),
           ...(args.criteria !== undefined ? { criteria: args.criteria as string[] } : {}),
           assignee: { kind: 'agent', backendId: agent as NativeBackendId, ...(use?.profileId ? { profileId: use.profileId } : {}), ...(use?.model ? { model: use.model } : {}) }, projectId,
-        }, { source: 'assistant' });
+        }, { source: 'assistant', ...(context?.sessionId ? { sourceSessionId: context.sessionId } : {}) });
         if (args.start !== true || this.deps.dispatch?.() === 'all') return { created: this.summary(item), next: args.start === true ? 'The owner starts every task you plan; it waits in this conversation as a card.' : 'It waits in this conversation for the owner to start it.' };
         const started = await this.deps.workItems.start(item.id);
         return { created: this.summary(started.item), ...(started.sessionId ? { started: true } : { queued: 'It starts once the tasks in after are done.' }) };

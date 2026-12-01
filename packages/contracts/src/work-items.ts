@@ -64,9 +64,11 @@ export interface WorkItem {
   /**
    * How it came to be. `composer`: with the first message of a conversation, before only the board,
    * the 助理 and 转为任务 made tasks; no longer created, and those left without activity were removed;
-   * `assistant`: planned by the 助理, waiting in its conversation for 开始 while still 待办.
+   * `assistant`: planned by the 助理 or a team member, waiting in its originating conversation for 开始 while still 待办.
    */
   source: 'board' | 'composer' | 'session' | 'assistant';
+  /** The conversation that created this task via `task_create`, scoping the composer's plan dock to that conversation. */
+  sourceSessionId?: string;
   /** Questions its conversations asked (`task_ask`) that nobody has answered yet, oldest first. */
   questions?: WorkItemQuestion[];
   /** The latest submission (`task_submit`); kept after review so the panel can show what was delivered. */
