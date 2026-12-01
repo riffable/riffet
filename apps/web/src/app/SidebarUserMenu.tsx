@@ -5,7 +5,7 @@ import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { ThemeSwatch } from '@/components/theme-swatch';
 import { IconChevronRight, IconCopy, IconInbox, IconLaptop, IconMonitor, IconMoon, IconServer, IconSettings, IconSun, IconSwatchBook } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { StatusDot } from '@/components/ui/controls';
+import { Badge, StatusDot } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { palettesOf, selectAppearanceItem, useAppearance } from '@/lib/appearance';
@@ -110,9 +110,9 @@ export function SidebarUserMenu({ owner, backend, stale, mobile, inboxCount = 0,
             <IconInbox />
             <span className="min-w-0 flex-1 truncate"><Trans>收件箱</Trans></span>
             {inboxCount > 0 && (
-              <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-danger px-1 text-2xs font-medium leading-none tabular-nums text-danger-fg">
+              <Badge tone="danger" className="min-w-5 justify-center rounded-full tabular-nums">
                 {badgeText}
-              </span>
+              </Badge>
             )}
           </DropdownMenuItem>
         )}
