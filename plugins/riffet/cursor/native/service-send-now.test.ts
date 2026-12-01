@@ -1,8 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@riffet/plugin-api/kit';
 import { type AgentSessionView, type AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
+import { CursorSteerBridge } from '../backend/steer.js';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
+import { chatStorePath, type ChatMessage } from './chat-store.js';
 import type { CursorLive, CursorLiveStep } from './live.js';
 import { NativeService, type NativeServiceOptions } from './service.js';
 
@@ -77,7 +84,7 @@ class FakeCursorCli {
 const services: NativeService[] = [];
 afterEach(() => { while (services.length) services.pop()!.closeAll(); });
 
-function harness(cli: FakeCursorCli, options: Pick<NativeServiceOptions, 'live' | 'pollMs'> = {}) {
+function harness(cli: FakeCursorCli, options: Partial<Pick<NativeServiceOptions, 'configDir' | 'live' | 'pollMs'>> = {}) {
   const session: AgentSessionView = {
     id: 'session-1', projectId: project.id, title: 'Conversation', state: 'running',
     model: 'gpt-5', mode: 'agent', approval: 'unrestricted', terminalId: 'terminal-1',
@@ -94,10 +101,37 @@ function harness(cli: FakeCursorCli, options: Pick<NativeServiceOptions, 'live' 
     paste: async (text: string) => { cli.bar += text; },
   };
   const service = new NativeService(cursorPort(host), {
-    configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', pollMs: options.pollMs ?? 25, ...(options.live ? { live: options.live } : {}),
+    configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', pollMs: 25, ...options,
   });
   services.push(service);
   return { service, session, host };
+}
+
+function writeToolResultChat(configDir: string, chatId: string, requestId: string) {
+  const store = chatStorePath(configDir, project.cwd, chatId);
+  mkdirSync(dirname(store), { recursive: true });
+  const db = new DatabaseSync(store);
+  try {
+    db.exec('CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);');
+    const put = (data: Buffer) => {
+      const id = createHash('sha256').update(data).digest('hex');
+      db.prepare('INSERT INTO blobs VALUES (?, ?)').run(id, data);
+      return id;
+    };
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'Run a tool', providerOptions: { cursor: { requestId } } },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'tool', toolName: 'Read', args: { path: 'README.md' } }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'tool', toolName: 'Read', result: 'Done' }] },
+    ];
+    // Each field 1 of the protobuf root carries one 32-byte message blob ID.
+    const root = Buffer.concat(messages.map(message => Buffer.concat([
+      Buffer.from([0x0a, 32]), Buffer.from(put(Buffer.from(JSON.stringify(message))), 'hex'),
+    ])));
+    const meta = { agentId: chatId, latestRootBlobId: put(root) };
+    db.prepare("INSERT INTO meta VALUES ('0', ?)").run(Buffer.from(JSON.stringify(meta)).toString('hex'));
+  } finally {
+    db.close();
+  }
 }
 
 async function settlePhase(service: NativeService, phase: string): Promise<void> {
@@ -109,6 +143,50 @@ async function settlePhase(service: NativeService, phase: string): Promise<void>
 }
 
 describe('NativeService.deliver', () => {
+  it.each([
+    { name: 'a recorded provider failure', stage: 'provider_failed', continued: false, sends: true },
+    { name: 'a failed delivery without a turn outcome', stage: 'prepare', continued: false, sends: false },
+    { name: 'an open continuation after a recorded provider failure', stage: 'provider_failed', continued: true, sends: false },
+  ])('handles a chat ending in a tool result with $name', async ({ stage, continued, sends }) => {
+    const configDir = mkdtempSync(join(tmpdir(), 'cursor-deliver-test-'));
+    const chatId = 'chat-1', turnId = 'original';
+    const cli = new FakeCursorCli();
+    const step: CursorLiveStep = {
+      turn: turnId, at: new Date(0).toISOString(), step: continued ? 'retry:1' : 'original:1',
+      ...(continued ? { request: 'retry' } : { broken: Date.now() }),
+      sealed: true, turnEnds: true, parts: [],
+    };
+    const live = { read: () => step } as unknown as CursorLive;
+    const { service, session, host } = harness(cli, { configDir, live });
+    session.nativeSessionId = chatId;
+    host.runRefs.push({
+      id: 'run-1', sessionId: session.id, commandId: 'command-1', state: 'failed', delivery: 'failed',
+      stage, nativeSessionId: chatId, nativeTurnId: turnId,
+    });
+    const bridge = new CursorSteerBridge(host, cursorPort(host), service, configDir, {
+      executable: 'cursor-agent', configDir, disableAutoUpdate: false, identityKey: 'test',
+    });
+    try {
+      writeToolResultChat(configDir, chatId, turnId);
+      await service.refreshStatus(session.id);
+      const beforeWrite = vi.fn();
+      const delivery = service.deliver(session, 'Follow up', beforeWrite);
+      if (sends) {
+        await delivery;
+        expect(beforeWrite).toHaveBeenCalledTimes(1);
+        expect(cli.sent).toEqual(['Follow up']);
+      } else {
+        await expect(delivery).rejects.toMatchObject({ code: 'CLI_BUSY' });
+        expect(beforeWrite).not.toHaveBeenCalled();
+        expect(cli.sent).toEqual([]);
+      }
+    } finally {
+      await bridge.close();
+      service.closeAll();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
   it('skips editing keys on an empty bar and waits for Ctrl+U to take effect when clearing a draft', async () => {
     const emptyCli = new FakeCursorCli();
     const empty = harness(emptyCli);
@@ -177,6 +255,20 @@ describe('NativeService.deliver', () => {
 });
 
 describe('NativeService.interrupt', () => {
+  it('refuses a stop for the previous turn while the successor is between steps', async () => {
+    const cli = new FakeCursorCli();
+    const step: CursorLiveStep = {
+      turn: 'successor', at: new Date(0).toISOString(), step: 'successor:1', sealed: true, turnEnds: true, parts: [],
+    };
+    const live = { read: () => step } as unknown as CursorLive;
+    const { service, session } = harness(cli, { live });
+    session.nativeSessionId = 'chat-1';
+    await expect(service.interrupt(session, {
+      expectedStop: { requestId: 'stop', nativeSessionId: 'chat-1', turnId: 'previous' },
+    })).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
+    expect(cli.keys).toEqual([]);
+  });
+
   it('does not erase a successor draft when the target changes between cleanup keys', async () => {
     const cli = new FakeCursorCli();
     cli.bar = 'old pending input';

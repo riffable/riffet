@@ -87,6 +87,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- After a Cursor turn fails during a tool call, you can send the next message as soon as the terminal is ready, including after a Riffet restart.
 - Restarting Riffet now keeps an active Codex or TRAE turn running when its attached terminal has closed and its app-server is still responding.
 - A newly opened TRAE CLI conversation can show an empty history while its first turn starts, without displaying a sync error.
 - In TRAE CLI conversations you can now stop a running child agent from its activity, including when several children are running.

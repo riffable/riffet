@@ -231,24 +231,31 @@ export class NativeService {
     return chat.turnState(target.turnId);
   }
 
-  /** Whether an unsealed live stream (not already abandoned by a stop) is running for `sessionId`. */
-  private hasActiveLiveStep(sessionId: string): boolean {
-    try {
-      const session = this.port.getSession(sessionId);
-      if (!session.nativeSessionId) return false;
-      const step = this.options.live?.read(session.nativeSessionId);
-      return Boolean(step && !step.sealed && this.stoppedLiveSteps.get(sessionId) !== step.step);
-    } catch { return false; }
+  /** A checkpoint seals a step while the same protocol stream can still be running. */
+  private activeLiveTurn(session: AgentSessionView): CursorLiveStep | undefined {
+    const step = session.nativeSessionId ? this.options.live?.read(session.nativeSessionId) : undefined;
+    if (!step) return undefined;
+    if (step.turnEnds) return this.openUnstopped(session.id, step) ? step : undefined;
+    return !step.sealed && this.stoppedLiveSteps.get(session.id) !== step.step ? step : undefined;
+  }
+
+  /** Tool results can be the last store rows of a failed turn even after its provider outcome was recorded. */
+  private storeAwaitsReply(session: AgentSessionView, chat: Transcript | undefined): boolean {
+    if (!chat || chat.status !== 'ok' || chat.chatId !== session.nativeSessionId || !chat.awaitingReply()) return false;
+    const turnId = chat.turnId();
+    if (!turnId) return true;
+    if (this.turnObserver?.recordedOutcome?.(session.id, { nativeSessionId: chat.chatId, turnId })) return false;
+    // The hook bridge loses its in-memory outcomes on restart. Only the projection of a named
+    // provider end counts here; a delivery failure or an unknown outcome leaves the turn unresolved.
+    const owner = this.port.runsOfTurn(session.id, chat.chatId, turnId).find(run => run.intent !== 'steer');
+    return !(owner?.state === 'failed' && owner.stage === 'provider_failed'
+      || owner?.state === 'interrupted' && owner.stage === 'provider_cancelled'
+      || owner?.state === 'completed' && owner.stage === 'completed');
   }
 
   /** Whether the hook bridge, live tap, or followed store currently shows an unfinished turn. */
-  hasOpenTurn(sessionId: string): boolean {
-    let session: AgentSessionView;
-    try { session = this.port.getSession(sessionId); } catch { return false; }
-    if (this.turnObserver?.activeTurn(session)) return true;
-    if (this.hasActiveLiveStep(sessionId)) return true;
-    const chat = this.watches.get(sessionId)?.chat;
-    return Boolean(chat && chat.status === 'ok' && chat.chatId === session.nativeSessionId && chat.awaitingReply());
+  private hasOpenTurn(session: AgentSessionView, live: CursorLiveStep | undefined): boolean {
+    return Boolean(live || this.turnObserver?.activeTurn(session)) || this.storeAwaitsReply(session, this.watches.get(session.id)?.chat);
   }
 
   /**
@@ -258,8 +265,8 @@ export class NativeService {
   refreshTurnIdentity(session: AgentSessionView, expectedStop?: NativeStopRequest): void {
     const chatId = session.nativeSessionId;
     if (!chatId) return;
-    const live = this.options.live?.read(chatId);
-    if (live && !live.sealed && live.turn && this.stoppedLiveSteps.get(session.id) !== live.step) {
+    const live = this.activeLiveTurn(session);
+    if (live) {
       const watched = this.watches.get(session.id)?.chat;
       this.turnObserver?.requestStarted?.(session.id, chatId, liveStoreTurn(live, watched?.chatId === chatId ? watched : undefined), false);
       // A re-sent request is the same turn (T7): a stop aimed at either id still stops it.
@@ -274,7 +281,7 @@ export class NativeService {
         this.refreshParentTranscript(watch, session, workspaceChatsDir(this.configDirFor(project, session), project.cwd));
       } catch { /* best effort when called from hook or test without a full project */ }
       if (expectedStop && expectedStop.nativeSessionId === chatId && expectedStop.turnId
-        && watch.chat.status === 'ok' && watch.chat.awaitingReply()) {
+        && this.storeAwaitsReply(session, watch.chat)) {
         const storeTurn = watch.chat.turnId();
         if (storeTurn && storeTurn !== expectedStop.turnId) {
           throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The running Cursor turn already changed', 409);
@@ -487,8 +494,9 @@ export class NativeService {
       if (interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection first', 409);
       if (!screen || parseScreen(screen).phase !== 'idle') throw new AppError('CLI_BUSY', 'The CLI is not idle yet; the message stays queued', 409);
       if (turnControls(screen).followUps) throw new AppError('CLI_BUSY', 'The CLI still has a queued follow-up; the message stays queued', 409);
-      this.refreshTurnIdentity(this.port.getSession(session.id));
-      if (this.hasOpenTurn(session.id)) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
+      const current = this.port.getSession(session.id);
+      this.refreshTurnIdentity(current);
+      if (this.hasOpenTurn(current, this.activeLiveTurn(current))) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
       await this.clearComposerInput(control, screen);
       await beforeWrite(await this.deliveryTarget(session.id, info));
       // Write, then submit: `paste(text, true)` presses Enter 80 ms after the bytes, and a press that
@@ -666,11 +674,13 @@ export class NativeService {
                 idleSamples = 0;
                 idleOpenSince = undefined;
               } else {
-                if (options.expectedStop) this.refreshTurnIdentity(this.port.getSession(session.id), options.expectedStop);
-                const openTurn = !sentInterrupt && !dismissed && this.hasOpenTurn(session.id);
+                const current = this.port.getSession(session.id);
+                if (options.expectedStop) this.refreshTurnIdentity(current, options.expectedStop);
+                const live = this.activeLiveTurn(current);
+                const openTurn = !sentInterrupt && !dismissed && this.hasOpenTurn(current, live);
                 if (openTurn) idleOpenSince ??= Date.now();
                 else idleOpenSince = undefined;
-                const waitingForOpenTurn = openTurn && (this.hasActiveLiveStep(session.id) || Date.now() - idleOpenSince! < CURSOR_INTERRUPT_OPEN_GRACE_MS);
+                const waitingForOpenTurn = openTurn && (live || Date.now() - idleOpenSince! < CURSOR_INTERRUPT_OPEN_GRACE_MS);
                 // After input, require two observations so an intermediate paint is not a stop receipt.
                 if (!waitingForOpenTurn && ((!sentInterrupt && !dismissed) || ++idleSamples >= 2)) {
                   if (options.clearPrompt) {
@@ -1301,11 +1311,12 @@ export class NativeService {
             const protocolOpen = this.openUnstopped(session.id, liveStep);
             const protocolKnowsTurn = Boolean(liveStep?.turnEnds && cursorLiveTurnIs(liveStep, turnId));
             const storeWorking = !protocolKnowsTurn && watch.chat !== undefined
-              && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt });
+              && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt })
+              && this.storeAwaitsReply(session, watch.chat);
             const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
               && (protocolOpen || (!outcomeKnown && (liveStreaming || storeWorking)));
             let phase: NativeStatus['phase'] = interaction ? 'attention'
-              : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
+              : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: this.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
               : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
             if (phase !== 'attention' || interaction || booting) watch.unrecognized = undefined;
             else {
@@ -1546,7 +1557,7 @@ export class NativeService {
     // terminal screen capture finishes; announce `busy` before waking the transcript reader.
     if ((change.reset || change.events.length || (change.draftChanged && chat.draft.length))
       && (watch.status.phase === 'offline' || watch.status.phase === 'starting')
-      && (chat.awaitingReply() || (change.draftChanged && chat.draft.length > 0))
+      && (this.storeAwaitsReply(session, chat) || (change.draftChanged && chat.draft.length > 0))
       && session.terminalId && !session.archivedAt
       && this.configBootTerminals.get(session.id) !== session.terminalId) {
       const info = this.port.findTerminal(session.terminalId);
@@ -1583,7 +1594,7 @@ export class NativeService {
       watch.emit({ type: 'draft' });
     }
     this.turnObserver?.transcript?.(session, change.events);
-    if (!change.reset && chat.awaitingReply()) {
+    if (!change.reset && this.storeAwaitsReply(session, chat)) {
       const storeTurn = chat.turnId();
       if (storeTurn) this.turnObserver?.requestStarted?.(session.id, chat.chatId, storeTurn, true);
     }
