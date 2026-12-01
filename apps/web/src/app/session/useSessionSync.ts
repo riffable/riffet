@@ -429,7 +429,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     });
 
     // Subagent lanes: streamed while a panel shows one, each published per frame like the main lane.
-    const watched = new Map<string, LaneSync>();
+    const watched = new Map<{ toolCallId: string; attach: () => void; detach: () => void }, LaneSync>();
     const panels = watchedPanels.current;
     subagents.lanes = {
       watch: (toolCallId) => {
@@ -447,7 +447,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         let resets = 0;
         let replaced = false;
         let epoch = identityEpoch.current;
-        let bound: { lane: LaneSync; name: SyncLane; agentId?: string; release: () => void } | undefined;
+        let bound: { lane: LaneSync; name: SyncLane; agentId?: string; release: () => void; releaseBody: () => void } | undefined;
         const update = coalesced(() => {
           const held = bound;
           // The lane has not answered yet (or the conversation identity moved): keep what is shown.
@@ -470,38 +470,53 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         });
         const detach = () => {
           update.cancel();
+          items = [];
+          replaced = false;
           const held = bound;
           bound = undefined;
           if (!held) return;
-          if (watched.get(toolCallId) === held.lane) watched.delete(toolCallId);
+          watched.delete(viewer);
           held.release();
+          held.releaseBody();
         };
         const attach = () => {
+          const id = canonicalId();
           const name = laneFor();
-          const agentId = subagents.get(canonicalId())?.agentId || undefined;
+          const agentId = subagents.get(id)?.agentId || undefined;
           if (bound?.name === name && bound.agentId === agentId) return;
           // The same lane name can be reclaimed by another agent; its old window is no more valid
           // than a retired alias. Release it and discard local row reuse before streaming the claim.
-          items = [];
-          replaced = false;
+          // Pin the new claim first so a lane move for the same child keeps what is still on screen.
+          const releaseBody = subagents.retainBody(id);
+          const reclaimed = bound?.name === name ? bound.lane : undefined;
+          // Releasing only this viewer would keep a reclaimed lane alive for another viewer.
+          const followers = reclaimed ? [...watched].flatMap(([other, lane]) => other !== viewer && lane === reclaimed ? [other] : []) : [];
+          for (const other of followers) other.detach();
           detach();
           epoch = identityEpoch.current;
           const opened = sync.openLane(name, (wasReplaced) => { replaced ||= wasReplaced; update.schedule(); });
-          bound = { ...opened, name, agentId };
-          watched.set(toolCallId, opened.lane);
+          bound = { ...opened, name, agentId, releaseBody };
+          watched.set(viewer, opened.lane);
+          for (const other of followers) other.attach();
         };
-        const panel = { attach, detach };
+        const viewer = { toolCallId, attach, detach };
         // A child the server re-binds to another lane is followed even before that lane sends a row.
         const unwatch = subagents.subscribe(toolCallId, () => { if (bound) attach(); });
-        panels.add(panel);
+        panels.add(viewer);
         attach();
         return () => {
           unwatch();
-          panels.delete(panel);
+          panels.delete(viewer);
           detach();
         };
       },
-      loadEarlier: (toolCallId) => watched.get(toolCallId)?.pageUp() ?? watched.get(subagents.canonical(toolCallId))?.pageUp() ?? Promise.resolve('none'),
+      loadEarlier: (toolCallId) => {
+        const id = subagents.canonical(toolCallId);
+        for (const [viewer, lane] of watched) {
+          if (subagents.canonical(viewer.toolCallId) === id) return lane.pageUp();
+        }
+        return Promise.resolve('none');
+      },
     };
 
     syncToolSummaries.current = hydrateSummaries;
@@ -515,7 +530,8 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       subagents.lanes = undefined;
       // The panels of this conversation are released with its streams; nothing of them may be
       // re-attached by the next conversation's effects.
-      watchedPanels.current.clear();
+      for (const panel of panels) panel.detach();
+      panels.clear();
       sync.close();
       if (engine.current === sync) engine.current = undefined;
       if (tracking.sessionId === session.id) tracking.sessionId = '';
@@ -572,13 +588,10 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   }, [synced.outline, rows, timeline]);
 
   // The hello carries the newest turns; the rail and outline list them all.
-  const outlineRead = useRef<string | undefined>(undefined);
+  const { outline, generation } = synced;
   useEffect(() => {
-    const { outline, generation } = synced;
-    if (!generation || outline.turnCount <= outline.turns.length || outlineRead.current === generation) return;
-    outlineRead.current = generation;
-    void engine.current?.loadOutline();
-  }, [synced]);
+    if (generation && outline.turnCount > outline.turns.length) void engine.current?.loadOutline();
+  }, [outline, generation]);
   const { timelineVersion, turns, turnsVersion } = derived.current;
   const turnStatusHeld = useRef<ReadonlyMap<string, TurnOutlineV3['status']>>(EMPTY_TURN_STATUS);
   const turnStatusByTurn = useMemo(() => {

@@ -9,16 +9,17 @@ import type { LaneHeld } from './lane';
 
 /** docs/SYNC-V3.md 预算, 客户端缓存. */
 export const CACHE_SESSIONS = 8;
+/** Maximum deleted conversation ids remembered per tab; oldest go first. */
+export const CACHE_DELETED_LIMIT = 512;
 
 export interface CachedLane extends LaneHeld { sessionId: string; savedAt: number; rows: TimelineRow[] }
 
-/** Where the copies live; `idbBackend` in the browser. Every method settles, never rejects. */
+/** Where the copies live; `idbBackend` in the browser. Writes apply in call order. */
 export interface CacheBackend {
   get(sessionId: string): Promise<CachedLane | undefined>;
-  put(record: CachedLane): Promise<void>;
+  /** Writes a copy and prunes the least recently saved copies in the same transaction. */
+  put(record: CachedLane, limit: number): Promise<void>;
   delete(sessionId: string): Promise<void>;
-  /** Every saved session with its save time. */
-  list(): Promise<Array<{ sessionId: string; savedAt: number }>>;
   clear(): Promise<void>;
 }
 
@@ -36,13 +37,19 @@ export class SyncCache {
   /** Bumped by `clear` (signing out): a view still open from before may not write its copy back. */
   epoch = 0;
   private memory = new Map<string, CachedLane>();
+  /** One read per session. Dropping its entry invalidates the result, even after its tombstone ages out. */
+  private readonly loading = new Map<string, Promise<LaneHeld | undefined>>();
   /** The context usage each recent conversation last reported, in this tab only: switching back shows it before the hello. */
   private contexts = new Map<string, NativeContext | undefined>();
-  /** Deleted conversations: no read answers for them and no write, in flight or later, puts them back. */
+  /** Recently deleted conversations: no new read or write for them. */
   private readonly deleted = new Set<string>();
   private lastSavedAt = 0;
 
-  constructor(private readonly backend?: CacheBackend, private readonly limit = CACHE_SESSIONS) {}
+  constructor(
+    private readonly backend?: CacheBackend,
+    private readonly limit = CACHE_SESSIONS,
+    private readonly deletedLimit = CACHE_DELETED_LIMIT,
+  ) {}
 
   /** This tab's copy, without waiting. */
   peek(sessionId: string): LaneHeld | undefined {
@@ -68,11 +75,24 @@ export class SyncCache {
     if (this.deleted.has(sessionId)) return undefined;
     const memory = this.memory.get(sessionId);
     if (memory) return held(memory);
-    const epoch = this.epoch;
-    const record = await this.backend?.get(sessionId).catch(() => undefined);
-    if (!valid(record) || epoch !== this.epoch || this.deleted.has(sessionId)) return undefined;
-    this.remember(record);
-    return held(record);
+    if (!this.backend) return undefined;
+    const pending = this.loading.get(sessionId);
+    if (pending) return pending;
+    const request = this.backend.get(sessionId).catch(() => undefined).then((record) => {
+      if (this.loading.get(sessionId) !== request) return undefined;
+      this.loading.delete(sessionId);
+      const current = this.memory.get(sessionId);
+      if (current) return held(current);
+      if (!valid(record)) return undefined;
+      this.remember(record);
+      return held(record);
+    });
+    this.loading.set(sessionId, request);
+    for (const key of this.loading.keys()) {
+      if (this.loading.size <= this.limit) break;
+      this.loading.delete(key);
+    }
+    return request;
   }
 
   async save(sessionId: string, lane: LaneHeld, epoch = this.epoch): Promise<void> {
@@ -81,39 +101,38 @@ export class SyncCache {
     const savedAt = this.lastSavedAt = Math.max(Date.now(), this.lastSavedAt + 1);
     const record: CachedLane = { sessionId, savedAt, generation: lane.generation, seq: lane.seq, hasBefore: lane.hasBefore, rows: lane.rows.slice() };
     this.remember(record);
-    if (!this.backend) return;
-    await this.backend.put(record).catch(() => undefined);
-    // Deleted while the write was in flight: take the copy back out.
-    if (this.deleted.has(sessionId)) { await this.backend.delete(sessionId).catch(() => undefined); return; }
-    const saved = await this.backend.list().catch(() => []);
-    const excess = saved.length - this.limit;
-    if (excess <= 0) return;
-    const oldest = saved.sort((a, b) => a.savedAt - b.savedAt).slice(0, excess);
-    await Promise.all(oldest.map(({ sessionId: id }) => this.backend!.delete(id).catch(() => undefined)));
+    await this.backend?.put(record, this.limit).catch(() => undefined);
   }
 
   /** The lane was rebuilt on the server: its copy can only mislead. */
   async drop(sessionId: string): Promise<void> {
+    this.loading.delete(sessionId);
     this.memory.delete(sessionId);
     await this.backend?.delete(sessionId).catch(() => undefined);
   }
 
-  /** The conversation was deleted on the server: drop its copy and refuse every later one. */
+  /** The conversation was deleted on the server: drop its copy and remember the deletion. */
   async forget(sessionId: string): Promise<void> {
+    this.deleted.delete(sessionId);
     this.deleted.add(sessionId);
+    while (this.deleted.size > this.deletedLimit) {
+      const oldest = this.deleted.values().next().value;
+      if (oldest === undefined) break;
+      this.deleted.delete(oldest);
+    }
     this.contexts.delete(sessionId);
     await this.drop(sessionId);
   }
 
   /** Frees this tab's copies; the stored ones stay and a later `load` reads them again. */
-  trimMemory(): void { this.memory.clear(); this.contexts.clear(); }
+  trimMemory(): void { this.loading.clear(); this.memory.clear(); this.contexts.clear(); }
 
   get memorySize(): number { return this.memory.size; }
 
   async clear(): Promise<void> {
     this.epoch += 1;
-    this.memory.clear();
-    this.contexts.clear();
+    this.trimMemory();
+    this.deleted.clear();
     await this.backend?.clear().catch(() => undefined);
   }
 
@@ -128,6 +147,7 @@ export class SyncCache {
 }
 
 const DB_NAME = 'riffet-sync';
+const DB_VERSION = 2;
 const STORE = 'lanes';
 
 /** The IndexedDB backend: one record per session, indexed by save time for the LRU cut. */
@@ -135,11 +155,20 @@ export function idbBackend(factory: IDBFactory = indexedDB): CacheBackend {
   let opening: Promise<IDBDatabase | undefined> | undefined;
   const open = () => opening ??= new Promise<IDBDatabase | undefined>((resolve) => {
     try {
-      const request = factory.open(DB_NAME, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'sessionId' }).createIndex('savedAt', 'savedAt');
+      const request = factory.open(DB_NAME, DB_VERSION);
+      request.onupgradeneeded = ({ oldVersion }) => {
+        if (oldVersion === 0) {
+          request.result.createObjectStore(STORE, { keyPath: 'sessionId' }).createIndex('savedAt', 'savedAt');
+        } else if (oldVersion === 1) {
+          // Old copies could contain expanded or oversized rows; rebuild them from the server.
+          request.transaction!.objectStore(STORE).clear();
+        }
+      };
       request.onsuccess = () => {
         const db = request.result;
         db.onversionchange = () => { db.close(); opening = undefined; };
+        // A blocked upgrade already let callers fall back to the server. Reuse the DB once it opens.
+        opening = Promise.resolve(db);
         resolve(db);
       };
       request.onerror = () => resolve(undefined);
@@ -160,25 +189,31 @@ export function idbBackend(factory: IDBFactory = indexedDB): CacheBackend {
   };
   return {
     get: async (sessionId) => await run('readonly', (store) => store.get(sessionId)) as CachedLane | undefined,
-    put: async (record) => { await run('readwrite', (store) => store.put(record)); },
-    delete: async (sessionId) => { await run('readwrite', (store) => store.delete(sessionId)); },
-    list: async () => {
+    put: async (record, limit) => {
       const db = await open();
-      if (!db) return [];
-      return await new Promise((resolve) => {
-        const found: Array<{ sessionId: string; savedAt: number }> = [];
+      if (!db) return;
+      await new Promise<void>((resolve) => {
         try {
-          const cursor = db.transaction(STORE, 'readonly').objectStore(STORE).index('savedAt').openKeyCursor();
-          cursor.onsuccess = () => {
-            const at = cursor.result;
-            if (!at) { resolve(found); return; }
-            found.push({ sessionId: String(at.primaryKey), savedAt: Number(at.key) });
-            at.continue();
+          const transaction = db.transaction(STORE, 'readwrite');
+          transaction.oncomplete = transaction.onabort = () => resolve();
+          const store = transaction.objectStore(STORE);
+          store.put(record);
+          const count = store.count();
+          count.onsuccess = () => {
+            let excess = count.result - limit;
+            if (excess <= 0) return;
+            const oldest = store.index('savedAt').openKeyCursor();
+            oldest.onsuccess = () => {
+              const cursor = oldest.result;
+              if (!cursor) return;
+              store.delete(cursor.primaryKey);
+              if (--excess > 0) cursor.continue();
+            };
           };
-          cursor.onerror = () => resolve(found);
-        } catch { resolve(found); }
+        } catch { resolve(); }
       });
     },
+    delete: async (sessionId) => { await run('readwrite', (store) => store.delete(sessionId)); },
     clear: async () => { await run('readwrite', (store) => store.clear()); },
   };
 }

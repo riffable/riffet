@@ -217,6 +217,7 @@ export function TerminalDock({
                 key={terminal.id}
                 terminal={terminal}
                 active={visible}
+                visible={visible}
                 toolbar={false}
                 autoFocus={isPrimary && !fullscreen}
                 className={cn(!visible && 'hidden', isSplit && (stackSplit ? 'edge-t' : 'edge-l'))}

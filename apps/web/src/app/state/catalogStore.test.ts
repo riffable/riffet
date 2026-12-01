@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { cacheSnapshot, clearCaches } from '@/lib/cache-registry';
 import { createCatalogStore } from './catalogStore';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -25,4 +26,26 @@ it.each(['', 'linked'])('reads the target again when its previous probe predates
   expect(recheck).toHaveBeenCalledTimes(2);
   const entries = serverId ? store.get().remoteBackends[serverId] : store.get().backends;
   expect(entries).toEqual([{ ...entry, available: true }]);
+});
+
+it('shows an oversized provider catalog without retaining it or evicting another provider', async () => {
+  const store = createCatalogStore({ offline: () => false });
+  const cache = () => cacheSnapshot().find(({ name }) => name === 'catalog-profiles')!;
+  const profiles = ['small', 'large'].map((id) => ({ id, name: id, backendId: 'pi' as const }));
+  const response = (description: string) => Response.json({
+    backendId: 'pi', label: 'pi', profiles, available: true, capabilities: {},
+    models: [{ value: 'm', name: 'model', configOptions: [{ description }] }],
+  });
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(response('short'))
+    .mockResolvedValueOnce(response('x'.repeat(cache().maxWeight! / 2))));
+  store.loadProfiles('project', 'pi', profiles.slice(0, 1), 'small');
+  await vi.waitFor(() => expect(store.get().profileCatalogs?.key).toBe('small'));
+  store.loadProfiles('project', 'pi', profiles.slice(1), 'large');
+  await vi.waitFor(() => expect(store.get().profileCatalogs?.key).toBe('large'));
+  expect(cache().size).toBe(1);
+  expect(store.peekProfiles('project', 'pi', profiles).map(({ profile }) => profile.id)).toEqual(['small']);
+  clearCaches();
+  expect(cache().weight).toBe(0);
+  expect(store.get().profileCatalogs?.entries[0]?.profile.id).toBe('large');
 });

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { boundedCache } from '@/lib/bounded-cache';
 import { useTheme } from '@/lib/theme';
@@ -9,35 +9,26 @@ import { PrintImage, PrintRenderingContext } from './printRendering';
 import { registerBounded } from '@/lib/cache-registry';
 
 interface Request { key: string; id: string; url: string }
-interface Result { key: string; image?: string; size?: PixelSize }
+interface Result { key: string; blob?: Blob; size?: PixelSize }
 
-/**
- * Rendered graphs by the key a result is pinned to, so a row the transcript window unmounts and
- * mounts again shows its graph at once instead of rebuilding the frame. The cache owns the object
- * URLs; bounded by count and by total SVG length. An evicted URL a mounted graph still shows is
- * revoked only once nothing shows it, since the viewer opens it again to zoom or save.
- */
-const imageUsers = new Map<string, number>();
-const evictedInUse = new Set<string>();
-const imageCache = boundedCache<string, { image: string; size: number; pixels?: PixelSize }>({
+// The cache owns encoded bytes. Each mounted image owns its URL, so eviction between React's
+// render and commit cannot revoke a URL that a diagram or its viewer is about to display.
+const imageCache = boundedCache<string, { blob: Blob; size?: PixelSize }>({
   limit: 32,
   maxWeight: 16_000_000,
-  weigh: (_, entry) => entry.size,
-  onEvict: (_, { image }) => { if (imageUsers.has(image)) evictedInUse.add(image); else URL.revokeObjectURL(image); },
+  weigh: (key, entry) => key.length * 2 + entry.blob.size,
 });
-registerBounded('mermaid-images', { get size() { return imageCache.size; }, get weight() { return imageCache.weight; }, clear: () => imageCache.clear() }, 32, 16_000_000);
+registerBounded('mermaid-images', imageCache, 32, 16_000_000);
 
-function useImage(image: string | undefined) {
-  useEffect(() => {
-    if (!image) return;
-    imageUsers.set(image, (imageUsers.get(image) ?? 0) + 1);
-    return () => {
-      const users = (imageUsers.get(image) ?? 1) - 1;
-      if (users) { imageUsers.set(image, users); return; }
-      imageUsers.delete(image);
-      if (evictedInUse.delete(image)) URL.revokeObjectURL(image);
-    };
-  }, [image]);
+function useImageUrl(blob: Blob | undefined) {
+  const [url, setUrl] = useState<string>();
+  useLayoutEffect(() => {
+    if (!blob) { setUrl(undefined); return; }
+    const current = URL.createObjectURL(blob);
+    setUrl(current);
+    return () => URL.revokeObjectURL(current);
+  }, [blob]);
+  return blob ? url : undefined;
 }
 
 /**
@@ -56,14 +47,61 @@ function svgSize(svg: string): PixelSize | undefined {
 }
 
 /** Caches a fresh render and returns what to show: an earlier one for the same key wins, since it may be on screen. */
-function rememberImage(key: string, sizeKey: string, svg: string): { image: string; size?: PixelSize } {
+function rememberImage(key: string, sizeKey: string, svg: string) {
   const previous = imageCache.get(key);
-  if (previous) return { image: previous.image, ...(previous.pixels ? { size: previous.pixels } : {}) };
-  const image = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  const pixels = svgSize(svg);
-  imageCache.set(key, { image, size: svg.length, ...(pixels ? { pixels } : {}) });
-  if (pixels) graphSizes.set(sizeKey, pixels);
-  return { image, ...(pixels ? { size: pixels } : {}) };
+  if (previous) return previous;
+  const size = svgSize(svg);
+  const entry = { blob: new Blob([svg], { type: 'image/svg+xml' }), size };
+  imageCache.set(key, entry);
+  if (size) graphSizes.set(sizeKey, size);
+  return entry;
+}
+
+/**
+ * Bounds concurrent diagram iframes so a long conversation with many uncached fences does not
+ * spin up a frame per block at once. Waiters are removed on grant, completion, source change,
+ * or unmount, so the queue only holds currently mounted uncached diagrams.
+ */
+const MAX_CONCURRENT_RENDERS = 2;
+let activeRenders = 0;
+let drainingRenderQueue = false;
+const renderWaiters: Array<() => void> = [];
+
+function drainRenderQueue() {
+  if (drainingRenderQueue) return;
+  drainingRenderQueue = true;
+  try {
+    while (activeRenders < MAX_CONCURRENT_RENDERS && renderWaiters.length > 0) {
+      renderWaiters.shift()?.();
+    }
+  } finally {
+    drainingRenderQueue = false;
+  }
+}
+
+function acquireRenderSlot(onGrant: (release: () => void) => void): () => void {
+  let state: 'waiting' | 'active' | 'released' = 'waiting';
+  const release = () => {
+    if (state === 'released') return;
+    const previous = state;
+    state = 'released';
+    if (previous === 'waiting') {
+      const index = renderWaiters.indexOf(grant);
+      if (index !== -1) renderWaiters.splice(index, 1);
+      return;
+    }
+    activeRenders = Math.max(0, activeRenders - 1);
+    drainRenderQueue();
+  };
+  const grant = () => {
+    if (state !== 'waiting') return;
+    state = 'active';
+    activeRenders += 1;
+    onGrant(release);
+  };
+  if (activeRenders < MAX_CONCURRENT_RENDERS) grant();
+  else renderWaiters.push(grant);
+  return release;
 }
 
 /** Render in an opaque frame, then keep only an inert SVG image and the existing image viewer. */
@@ -80,22 +118,46 @@ export default function MermaidDiagram({ code, fallback, language = 'mermaid' }:
   const key = useMemo(() => JSON.stringify([code, language, resolved, themeId, revision]), [code, language, resolved, themeId, revision]);
   const sizeKey = useMemo(() => JSON.stringify([code, language]), [code, language]);
   const cachedEntry = useMemo(() => imageCache.get(key), [key]);
-  const cached = cachedEntry?.image;
+  const cached = cachedEntry?.blob;
+  // A new source may already be cached and never produce another result for this instance.
+  if (result && result.key !== key) setResult(undefined);
+  const needsRender = Boolean(page && !cached && result?.key !== key);
 
   useEffect(() => {
-    if (!page || cached) return;
+    if (!needsRender) return;
+    let cancelled = false;
+    let release: (() => void) | undefined;
     // Streaming answers may rewrite a fence on every frame. Never show an older graph for new text.
     const timer = window.setTimeout(() => {
-      const styles = getComputedStyle(root.current ?? document.documentElement);
-      const id = newId();
-      const params = new URLSearchParams({ source: code, language, scheme: resolved, id, fontSize: '14' });
-      for (const [name, token] of [['color', '--fg'], ['background', '--bg-subtle'], ['line', '--fg-3'], ['accent', '--accent']]) {
-        params.set(name, styles.getPropertyValue(token).trim());
-      }
-      setRequest({ key, id, url: `${page}#${params}` });
+      if (cancelled) return;
+      release = acquireRenderSlot((releaseSlot) => {
+        const hit = imageCache.get(key);
+        if (hit) {
+          releaseSlot();
+          setResult({ key, ...hit });
+          return;
+        }
+        try {
+          const styles = getComputedStyle(root.current ?? document.documentElement);
+          const id = newId();
+          const params = new URLSearchParams({ source: code, language, scheme: resolved, id, fontSize: '14' });
+          for (const [name, token] of [['color', '--fg'], ['background', '--bg-subtle'], ['line', '--fg-3'], ['accent', '--accent']]) {
+            params.set(name, styles.getPropertyValue(token).trim());
+          }
+          setRequest({ key, id, url: `${page}#${params}` });
+        } catch {
+          releaseSlot();
+          setResult({ key });
+        }
+      });
     }, 200);
-    return () => window.clearTimeout(timer);
-  }, [code, language, key, resolved, page, cached]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      release?.();
+      setRequest(current => current?.key === key ? undefined : current);
+    };
+  }, [needsRender, code, language, key, resolved, page]);
 
   useEffect(() => {
     if (!request) return;
@@ -110,7 +172,9 @@ export default function MermaidDiagram({ code, fallback, language = 'mermaid' }:
       window.clearTimeout(timer);
       if (value.status !== 'ready' || !('svg' in value) || typeof value.svg !== 'string' || value.svg.length > 10_000_000) { failed(); return; }
       settled = true;
-      setResult({ key: request.key, ...rememberImage(request.key, sizeKey, value.svg) });
+      try {
+        setResult({ key: request.key, ...rememberImage(request.key, sizeKey, value.svg) });
+      } catch { failed(); }
     };
     window.addEventListener('message', receive);
     return () => {
@@ -121,9 +185,8 @@ export default function MermaidDiagram({ code, fallback, language = 'mermaid' }:
   }, [request, language, sizeKey]);
 
   const fresh = result?.key === key ? result : undefined;
-  const image = fresh ? fresh.image : cached;
-  const size = (fresh ? fresh.size : cachedEntry?.pixels) ?? (fresh ? undefined : graphSizes.get(sizeKey));
-  useImage(image);
+  const image = useImageUrl(fresh ? fresh.blob : cached);
+  const size = (fresh ? fresh.size : cachedEntry?.size) ?? (fresh ? undefined : graphSizes.get(sizeKey));
   return (
     <div ref={root} data-print-pending={printing && page && !fresh && !cached ? '' : undefined} className="relative share-diagram">
       {image ? (

@@ -11,6 +11,7 @@ import type { Budget, TimelineService } from '../timeline/service.js';
 import type { TurnSummaryService } from '../turn-summary/service.js';
 import type { RouteDeps } from './deps.js';
 import { recognizeOcrReply } from './ocr.js';
+import { parseImageMaxEdge, resizeImageForDisplay } from '../previews/image-resize.js';
 import { clientSupportsFeature, sessionReferenceRowsForClient } from '../native/client-features.js';
 
 /*
@@ -179,9 +180,10 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
     if (!image) throw new AppError('NOT_FOUND', 'Not found', 404);
     return image;
   }
-  app.get<{ Params: { id: string }; Querystring: ImageOcrMediaInput }>('/api/sessions/:id/media', async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: ImageOcrMediaInput & { maxEdge?: string } }>('/api/sessions/:id/media', async (request, reply) => {
     const image = await readSessionImage(request, request.query);
-    return reply.type(image.type).header('Cache-Control', 'private, max-age=60').header('X-Content-Type-Options', 'nosniff').send(image.bytes);
+    const output = await resizeImageForDisplay(image.bytes, image.type, parseImageMaxEdge(request.query.maxEdge));
+    return reply.type(image.type).header('Cache-Control', 'private, max-age=60').header('X-Content-Type-Options', 'nosniff').send(output);
   });
   app.post<{ Params: { id: string }; Body: ImageOcrMediaInput }>('/api/sessions/:id/media/ocr', { bodyLimit: 64 * 1024 }, (request, reply) =>
     recognizeOcrReply(reply, async () => {

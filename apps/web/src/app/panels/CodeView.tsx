@@ -2,10 +2,10 @@ import { useEffect, useRef } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
-import { copyLineDown, deleteLine, moveLineDown, moveLineUp, redo, toggleComment, undo } from '@codemirror/commands';
+import { copyLineDown, deleteLine, historyField, moveLineDown, moveLineUp, redo, redoDepth, toggleComment, undo, undoDepth } from '@codemirror/commands';
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap, selectNextOccurrence } from '@codemirror/search';
 import { unifiedMergeView } from '@codemirror/merge';
-import { bracketMatching, foldAll, foldCode, unfoldAll, unfoldCode } from '@codemirror/language';
+import { bracketMatching, foldAll, foldCode, foldedRanges, foldState, unfoldAll, unfoldCode } from '@codemirror/language';
 import type { FilePreview } from '@contracts';
 import type { PromptContextReference } from '@/lib/api';
 import { codeTokens } from '@/lib/code-tokens';
@@ -13,9 +13,11 @@ import { blameGutter, changeGutter, type BlameView } from './codeGutters';
 import { codeFoldingExtension } from './codeFolding';
 import { detectIndent, ideEditingExtensions, indentExtension, type CodeIndent } from './codeEditing';
 import { editorSessions } from './editorSessions';
+import { fileDrafts } from './fileDrafts';
 import { isApplePlatform } from '@/lib/platform';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import { useOptionalStores } from '../state/stores';
 
 /** An identifier in the shown file; `line` and `column` are 1-based. */
 export interface SymbolAt { word: string; line: number; column: number }
@@ -45,10 +47,17 @@ const modifier = (event: MouseEvent | KeyboardEvent) => (isApplePlatform ? event
 /** CodeMirror stores LF internally; normalize CRLF props before comparing against `state.doc`. */
 const normalizeLines = (value: string) => value.replace(/\r\n?/g, '\n');
 
-/**
- * Module-level compartments are stateless handles in CodeMirror 6: sharing them lets a detached
- * `EditorState` restored from `editorSessions` be reconfigured cleanly by a newly mounted `CodeView`.
- */
+/** Host file editors share the draft pool. Their session keys identify the project and file. */
+function draftProjectOf(key: string | undefined, path: string): string | undefined {
+  if (!key) return undefined;
+  if (key.startsWith('workspace:') && key.endsWith(`:${path}`)) {
+    return key.slice('workspace:'.length, -path.length - 1);
+  }
+  const start = key.indexOf('\0') + 1;
+  const end = key.indexOf('\0', start);
+  return start > 1 && end > start && key.slice(end + 1) === path ? key.slice(start, end) : undefined;
+}
+
 const themeCompartment = new Compartment();
 const editCompartment = new Compartment();
 const indentCompartment = new Compartment();
@@ -58,7 +67,7 @@ const changesCompartment = new Compartment();
 const blameCompartment = new Compartment();
 const readingCompartment = new Compartment();
 const foldingCompartment = new Compartment();
-const handlersCompartment = new Compartment();
+const sessionFields = { history: historyField, folds: foldState };
 
 const setSyntax = StateEffect.define<DecorationSet>();
 const syntax = StateField.define<DecorationSet>({
@@ -183,6 +192,7 @@ export function CodeView({
   onEscape?: () => void;
 }) {
   const { t } = useLingui();
+  const stores = useOptionalStores();
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | undefined>(undefined);
   const { resolved } = useTheme();
@@ -226,13 +236,13 @@ export function CodeView({
   editingRef.current = editing;
   const originalRef = useRef(original);
   originalRef.current = original;
+  const diskText = useRef(preview.content);
+  diskText.current = preview.content;
   const resolvedIndent: CodeIndent = indent ?? detectIndent(preview.content, preview.path);
   const indentRef = useRef(resolvedIndent);
   indentRef.current = resolvedIndent;
   const wordWrapRef = useRef(wordWrap);
   wordWrapRef.current = wordWrap;
-  const stateKeyRef = useRef(stateKey);
-  stateKeyRef.current = stateKey;
   /** True when the current mount restored its exact scroll offset from `editorSessions`. */
   const restoredScroll = useRef(false);
   /** Starts the document over from `text`, as a file read again; set while a view exists. */
@@ -329,7 +339,6 @@ export function CodeView({
       tokenTimer = window.setTimeout(() => tokenize(view), RETOKENIZE_MS);
     }
 
-    /** Per-instance handlers kept in a compartment so a restored `EditorState` always talks to the current mount. */
     const handlersExtension = (): Extension => [
       lineNumbers({ domEventHandlers: {
         mousedown(view, block, event) {
@@ -410,10 +419,11 @@ export function CodeView({
       wrapCompartment.of(wordWrapRef.current ? EditorView.lineWrapping : []),
       mergeCompartment.of(mergeExtension(originalRef.current)),
       themeCompartment.of(EditorView.theme({}, { dark: darkRef.current })),
+      EditorState.allowMultipleSelections.of(true),
       EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': preview.path }),
       highlightActiveLine(), readingCompartment.of(readingExtension()), search({ top: true }), keymap.of(searchKeymap), syntax, link, flash,
       blameCompartment.of(blameExtension(blameRef.current)),
-      handlersCompartment.of(handlersExtension()),
+      handlersExtension(),
       changesCompartment.of(changeGutter(baselineRef.current)),
       foldingCompartment.of(foldingExtension()),
       EditorView.theme({
@@ -444,26 +454,35 @@ export function CodeView({
       }),
     ];
 
-    const restored = stateKeyRef.current ? editorSessions.take(stateKeyRef.current, normalizeLines(text)) : undefined;
+    const config = extensions();
+    if (stateKey?.startsWith('workspace:') && stores) editorSessions.watchWorkspace(stores);
+    const sessionHandle = stateKey ? editorSessions.attach(stateKey) : undefined;
+    const restored = stateKey ? editorSessions.take(stateKey, normalizeLines(text)) : undefined;
     restoredScroll.current = Boolean(restored);
     const initialState = restored
-      ? restored.state.update({
-          effects: [
-            editCompartment.reconfigure(editExtension(editingRef.current)),
-            indentCompartment.reconfigure(indentExtension(indentRef.current)),
-            wrapCompartment.reconfigure(wordWrapRef.current ? EditorView.lineWrapping : []),
-            mergeCompartment.reconfigure(mergeExtension(originalRef.current)),
-            themeCompartment.reconfigure(EditorView.theme({}, { dark: darkRef.current })),
-            readingCompartment.reconfigure(readingExtension()),
-            foldingCompartment.reconfigure(foldingExtension()),
-            changesCompartment.reconfigure(changeGutter(baselineRef.current)),
-            blameCompartment.reconfigure(blameExtension(blameRef.current)),
-            handlersCompartment.reconfigure(handlersExtension()),
-          ],
-        }).state
-      : EditorState.create({ doc: text, extensions: extensions() });
+      ? EditorState.fromJSON(restored.state, { extensions: config }, reading.current.folding ? sessionFields : { history: historyField })
+      : EditorState.create({ doc: text, extensions: config });
 
-    const view = new EditorView({ parent: host.current, state: initialState });
+    const draftProject = draftProjectOf(stateKey, preview.path);
+    const view = new EditorView({
+      parent: host.current,
+      state: initialState,
+      dispatchTransactions: (transactions, target) => {
+        // Check at dispatch time: another editor can take the last draft slot after this one opened.
+        // Undo and redo also arrive here, including CodeMirror transactions that bypass change filters.
+        const last = transactions.at(-1);
+        if (last && draftProject && editingRef.current && transactions.some((transaction) => transaction.docChanged)
+          && fileDrafts.full() && !fileDrafts.get(draftProject, preview.path)) {
+          const next = last.newDoc.toString();
+          if (next !== normalizeLines(diskText.current)) {
+            // The file-editing handler already reports the full draft pool.
+            callbacks.current.onChange?.(next);
+            return;
+          }
+        }
+        target.update(transactions);
+      },
+    });
     editor.current = view;
     rebuild.current = (next) => { view.setState(EditorState.create({ doc: next, extensions: extensions() })); tokenize(view); };
     appliedDark.current = darkRef.current;
@@ -490,22 +509,31 @@ export function CodeView({
       topLine.current?.(first);
       viewport.current?.(first, doc.lineAt(view.lineBlockAtHeight(top + view.scrollDOM.clientHeight).from).number);
     };
-    requestAnimationFrame(() => { if (editor.current === view) reportView(); });
+    scrolled();
     view.scrollDOM.addEventListener('scroll', scrolled, { passive: true });
     if (!editingRef.current) view.dom.querySelector('.cm-lineNumbers')?.setAttribute('title', t`引用这一行`);
     tokenize(view);
-    const keyToSave = stateKeyRef.current;
     return () => {
       active = false;
       window.clearTimeout(tokenTimer);
       cancelAnimationFrame(frame);
       view.scrollDOM.removeEventListener('scroll', scrolled);
-      if (keyToSave) editorSessions.save(keyToSave, view);
+      if (sessionHandle) {
+        sessionHandle.release();
+        const selection = view.state.selection;
+        const hasInteractiveState = foldedRanges(view.state).size > 0 || selection.ranges.length > 1
+          || selection.main.from !== 0 || selection.main.to !== 0
+          || view.scrollDOM.scrollTop > 0 || view.scrollDOM.scrollLeft > 0
+          || undoDepth(view.state) > 0 || redoDepth(view.state) > 0;
+        if (!sessionHandle.dropped && hasInteractiveState) {
+          editorSessions.save(sessionHandle.key, view, sessionFields);
+        }
+      }
       editor.current = undefined;
       rebuild.current = undefined;
       view.destroy();
     };
-  }, [preview.path, stateKey]);
+  }, [preview.path, stateKey, stores]);
 
   useEffect(() => {
     const view = editor.current;

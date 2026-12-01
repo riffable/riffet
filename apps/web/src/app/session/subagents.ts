@@ -1,7 +1,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import type { NativeHistoryState, NativeJob, SyncLane, TurnOutlineV3, WorkbenchEvent } from '@contracts';
+import { AGENT_CALL_BUDGET, type NativeHistoryState, type NativeJob, type SyncLane, type TurnOutlineV3, type WorkbenchEvent } from '@contracts';
 import { chunkText, type TimelineItem } from './model';
 import type { EarlierLoad } from './useEarlierHistory';
 
@@ -39,6 +39,25 @@ function merged(held: SubagentTranscript, incoming: SubagentTranscript): Subagen
   };
 }
 
+function promptSummary(text: string): string {
+  // Copy the short label so a substring cannot hold on to the original prompt's allocation.
+  return [...text.slice(0, AGENT_CALL_BUDGET.latestChars)].join('');
+}
+
+function stripBody(transcript: SubagentTranscript): SubagentTranscript | undefined {
+  if (!transcript.events.length && !transcript.timeline && !transcript.history && !transcript.synced && !transcript.loadingEarlier) return;
+  const prompt = promptSummary(transcript.prompt?.trim() || promptFromTranscript(transcript.events));
+  const title = specificSubagentLabel(transcript.title) ?? specificSubagentLabel(prompt);
+  const { timeline: _timeline, history: _history, loadingEarlier: _loadingEarlier, ...rest } = transcript;
+  return {
+    ...rest,
+    events: [],
+    synced: false,
+    ...(title ? { title } : {}),
+    ...(prompt ? { prompt } : {}),
+  };
+}
+
 /** Stores transcripts by tool call so a child update wakes only its expanded panel. */
 export class SubagentStore {
   /** Set by sync v3, which streams a child's transcript only while it is open. */
@@ -49,6 +68,22 @@ export class SubagentStore {
   private listeners = new Map<string, Set<() => void>>();
   private allListeners = new Set<() => void>();
   private snapshot: readonly StoredSubagent[] = [];
+  /** Open panels currently viewing a child's transcript; their bodies are never evicted while watched. */
+  private watchers = new Set<{ id: string }>();
+
+  /** A live transcript keeps its body until its last viewer releases it. */
+  retainBody(toolCallId: string): () => void {
+    const token = { id: this.canonical(toolCallId) };
+    this.watchers.add(token);
+    return () => {
+      if (!this.watchers.delete(token)) return;
+      const id = this.canonical(token.id);
+      for (const viewer of this.watchers) if (this.canonical(viewer.id) === id) return;
+      const transcript = this.values.get(id);
+      const stripped = transcript && stripBody(transcript);
+      if (stripped) this.write(id, stripped);
+    };
+  }
 
   /**
    * The call a child is stored under. One spawn reaches the transcript twice: as the spawn call and
@@ -103,6 +138,7 @@ export class SubagentStore {
       // Only detach this call's claim. The former canonical entry and its other aliases still
       // belong to the old child; neither its history nor its listeners move to the new one.
       this.aliases.delete(own);
+      if (held.lane && held.lane === transcript.lane) this.write(id, { ...held, lane: `sub:${id}` });
       id = own;
       held = this.values.get(id);
     }
@@ -121,9 +157,10 @@ export class SubagentStore {
   }
 
   clear(): void {
+    this.watchers.clear();
+    this.aliases.clear();
     if (!this.values.size) return;
     this.values.clear();
-    this.aliases.clear();
     this.snapshot = [];
     this.listeners.forEach((listeners) => listeners.forEach((listener) => listener()));
     this.allListeners.forEach((listener) => listener());
@@ -135,6 +172,11 @@ export class SubagentStore {
   }
 
   private write(id: string, transcript: SubagentTranscript): void {
+    // Paging can release the child's prompt row before the panel closes.
+    if (transcript.synced && !transcript.prompt) {
+      const prompt = promptSummary(promptFromTranscript(transcript.events));
+      if (prompt) transcript = { ...transcript, prompt };
+    }
     this.values.set(id, transcript);
     this.snapshot = [...this.values].map(([toolCallId, value]) => ({ toolCallId, transcript: value }));
     // A panel subscribed under a retired duplicate still reads this child through `get`, even when
@@ -158,7 +200,10 @@ export function promptFromTranscript(events: readonly WorkbenchEvent[]): string 
   for (const event of events) {
     if (event.type !== 'user_message_chunk') continue;
     const text = chunkText(event);
-    if (text.trim()) return text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
+    const start = text.search(/\S/);
+    if (start < 0) continue;
+    const end = text.indexOf('\n', start);
+    return text.slice(start, end === -1 ? undefined : end).trimEnd();
   }
   return '';
 }
@@ -169,7 +214,8 @@ export function promptFromTranscript(events: readonly WorkbenchEvent[]): string 
  */
 export function subagentTitle(entry: StoredSubagent, brief?: SubagentBrief): string {
   return specificSubagentLabel(brief?.title) || specificSubagentLabel(entry.transcript.title)
-    || specificSubagentLabel(promptFromTranscript(entry.transcript.events)) || specificSubagentLabel(entry.transcript.subagentType) || i18n._(msg`子 Agent`);
+    || specificSubagentLabel(promptFromTranscript(entry.transcript.events)) || specificSubagentLabel(entry.transcript.prompt)
+    || specificSubagentLabel(entry.transcript.subagentType) || i18n._(msg`子 Agent`);
 }
 
 /** A job status update wakes only the tool card whose toolCallId owns that job. */

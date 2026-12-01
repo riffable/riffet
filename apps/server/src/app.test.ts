@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
 import { createApp } from './app.js';
 import { CLIENT_FEATURES_HEADER, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SESSION_REFERENCE_BUDGET } from '../../../packages/contracts/src/index.js';
 import { nextCronTime, parseCron } from './orchestration/cron.js';
@@ -896,6 +897,60 @@ describe('app route surface after ACP removal', () => {
     expect(vector.headers['content-type']).toContain('image/svg+xml');
     expect(vector.headers['content-security-policy']).toContain("sandbox; default-src 'none'");
     expect(vector.headers['content-security-policy']).not.toContain('allow-scripts');
+  });
+
+  it('caps project, attachment and tool snapshot display images while keeping original bytes for OCR', async () => {
+    const { call, store, projectDir, nativeBackends } = await boot();
+    const project = store.createProject(projectDir, 'Display images');
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+    const original = await sharp({ create: { width: 240, height: 120, channels: 3, background: '#ff0000' } }).png().toBuffer();
+    await writeFile(join(projectDir, 'picture.png'), original);
+    const uploaded = await call('POST', `/api/projects/${project.id}/attachments`, { name: 'picture.png', mimeType: 'image/png', dataBase64: original.toString('base64') });
+    expect(uploaded.statusCode).toBe(200);
+    const file = `/api/projects/${project.id}/file`;
+    const attachment = `/api/attachments/${uploaded.json().id}`;
+    const media = `/api/sessions/${session.id}/media`;
+    const snapshot = vi.spyOn(nativeBackends, 'readToolImage').mockResolvedValue(original);
+    const recognize = vi.spyOn(imageOcr, 'recognizeImage').mockResolvedValue({ width: 240, height: 120, lines: [], engine: 'vision' });
+    try {
+      for (const [url, ocr, body] of [
+        [`${file}/image?path=picture.png`, `${file}/ocr`, { path: 'picture.png' }],
+        [attachment, `${attachment}/ocr`, undefined],
+        [`${media}?snapshot=tool-image`, `${media}/ocr`, { snapshot: 'tool-image' }],
+      ] as const) {
+        for (const edge of [undefined, '1e2', '300']) {
+          const query = edge === undefined ? url : `${url}${url.includes('?') ? '&' : '?'}maxEdge=${edge}`;
+          expect((await call('GET', query)).rawPayload).toEqual(original);
+        }
+        const thumbnail = await call('GET', `${url}${url.includes('?') ? '&' : '?'}maxEdge=32`);
+        expect(thumbnail.statusCode).toBe(200);
+        expect(thumbnail.headers['content-type']).toBe('image/png');
+        expect(Number(thumbnail.headers['content-length'])).toBe(thumbnail.rawPayload.length);
+        expect(await sharp(thumbnail.rawPayload).metadata()).toMatchObject({ width: 32, height: 16 });
+        expect((await call('POST', ocr, body)).statusCode).toBe(200);
+      }
+      expect(recognize.mock.calls.map(([data]) => data)).toEqual([original, original, original]);
+
+      const frame = await sharp({ create: { width: 240, height: 120, channels: 3, background: '#0000ff' } }).png().toBuffer();
+      const animated = await sharp([original, frame], { join: { animated: true } }).gif({ delay: [20, 20] }).toBuffer();
+      const vector = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"></svg>');
+      for (const [name, bytes] of [
+        ['animated.gif', animated],
+        ['broken.png', original.subarray(0, 33)],
+        ['vector.svg', vector],
+      ] as const) {
+        await writeFile(join(projectDir, name), bytes);
+        const response = await call('GET', `${file}/image?path=${name}&maxEdge=32`);
+        expect(response.statusCode).toBe(200);
+        expect(response.rawPayload).toEqual(bytes);
+      }
+      const mislabeled = await call('POST', '/api/attachments', { name: 'vector.png', mimeType: 'image/png', dataBase64: vector.toString('base64') });
+      expect(mislabeled.statusCode).toBe(200);
+      expect((await call('GET', `/api/attachments/${mislabeled.json().id}?maxEdge=32`)).rawPayload).toEqual(vector);
+    } finally {
+      recognize.mockRestore();
+      snapshot.mockRestore();
+    }
   });
 
   it('keeps OCR inside the image readers’ permissions and rejects invalid draft input', async () => {

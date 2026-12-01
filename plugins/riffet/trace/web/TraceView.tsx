@@ -1,13 +1,13 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { isRunningSession, type SyncLane, type TraceRow } from '@contracts';
+import { isRunningSession, TRACE_BUDGET, type SyncLane } from '@contracts';
 import { Button, EmptyState, Input, Notice, Segmented, Select, Spinner, StatusDot, Tip, useMessages, useSessions, type ViewProps } from '@riffet/plugin-web';
 import { cn } from './cn';
-import { DetailCache, useTraceData, useTraceRequests } from './data';
-import { formatCount, formatExact, formatMs } from './format';
+import { DetailCache, LOAD_MORE_PAGES, useTraceData, useTraceRequests } from './data';
+import { formatBytes, formatCount, formatExact, formatMs } from './format';
 import { IconCircleAlert, IconRefreshCw, IconSearch } from './icons';
 import { Inspector, type Selection } from './Inspector';
 import { catalogs, type TraceMessages } from './messages';
-import { CATEGORIES, fold, indexRequests, logLines, promptChanges, spanLines, type Category, type Filter, type Folded } from './model';
+import { CATEGORIES, findRowBySeq, fold, indexRequests, logLines, promptChanges, spanLines, TRACE_INDEX_BYTE_BUDGET, type Category, type Filter, type Folded } from './model';
 import { CATEGORY_COLOR, TOKEN_COLOR } from './palette';
 import { SpanList } from './SpanList';
 import { Timeline } from './Timeline';
@@ -30,7 +30,7 @@ export default function TraceView({ context }: ViewProps) {
   const data = useTraceData(sessionId, lane, live, context.visible, context.signal);
   const cache = useMemo(() => new DetailCache(), []);
   useEffect(() => () => cache.clear(), [cache]);
-  useEffect(() => { cache.clear(); }, [cache, data.lane.generation]);
+  useEffect(() => { cache.clear(); }, [cache, sessionId, lane, data.lane.generation]);
 
   const [mode, setMode] = useState<'spans' | 'log'>('spans');
   const [categories, setCategories] = useState<ReadonlySet<Category>>(DEFAULT_CATEGORIES);
@@ -41,6 +41,13 @@ export default function TraceView({ context }: ViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string>();
   const [hoverId, setHoverId] = useState<string>();
+  useEffect(() => {
+    if (data.lane.generation !== undefined) return;
+    setSelectedId(undefined);
+    setHoverId(undefined);
+    setRange(undefined);
+    setCollapsed(new Set());
+  }, [lane, data.lane.generation]);
 
   const laneInfo = data.summary?.lanes.find((item) => item.lane === lane);
   const folded = useMemo(() => fold(data.lane.rows, data.summary?.steps ?? [], data.runs, laneInfo ?? { lane }), [data.lane.rows, data.summary?.steps, data.runs, laneInfo, lane]);
@@ -53,7 +60,6 @@ export default function TraceView({ context }: ViewProps) {
   const requestIndex = useMemo(() => requests.data?.status === 'ok' ? indexRequests(requests.data) : undefined, [requests.data]);
   const marks = useMemo(() => requestIndex ? promptChanges(requestIndex) : undefined, [requestIndex]);
   const reload = useCallback(() => { data.reload(); setRequestsEpoch((value) => value + 1); }, [data.reload]);
-  const rowsBySeq = useMemo(() => new Map<number, TraceRow>(data.lane.rows.map((row) => [row.seq, row])), [data.lane.rows]);
   const filter: Filter = useMemo(() => ({ categories, query: deferredQuery, errorsOnly, ...(range ? { range } : {}) }), [categories, deferredQuery, errorsOnly, range]);
   const lines = useMemo(() => mode === 'spans' ? spanLines(folded, filter, collapsed) : logLines(data.lane.rows, filter), [mode, folded, filter, collapsed, data.lane.rows]);
   const lanes = useMemo(() => new Set<string>((data.summary?.lanes ?? []).map((item) => item.lane)), [data.summary?.lanes]);
@@ -95,19 +101,22 @@ export default function TraceView({ context }: ViewProps) {
       return prompt ? { prompt } : undefined;
     }
     if (selectedId.startsWith('row:')) {
-      const row = rowsBySeq.get(Number(selectedId.slice(4)));
+      const row = findRowBySeq(data.lane.rows, Number(selectedId.slice(4)));
       if (!row) return undefined;
       const spanId = folded.spanOfSeq.get(row.seq);
       return spanId ? { row, spanId } : { row };
     }
     const node = folded.byId.get(selectedId);
     return node ? { node } : undefined;
-  }, [selectedId, rowsBySeq, folded, requestIndex]);
+  }, [selectedId, data.lane.rows, folded, requestIndex]);
 
-  const openLane = useCallback((next: SyncLane) => { setLane(next); setSelectedId(undefined); setRange(undefined); setCollapsed(new Set()); }, []);
+  const openLane = useCallback((next: SyncLane) => setLane(next), []);
 
-  const totalRows = laneInfo?.rows ?? 0;
-  const loading = !data.lane.complete && !data.lane.error;
+  const loadedRows = data.lane.rows.length;
+  // The row response can already be ahead of the summary during a live run.
+  const totalRows = Math.max(laneInfo?.rows ?? 0, data.lane.lastSeq, loadedRows);
+  const loading = !data.lane.complete;
+  const nextLoadCount = Math.min(LOAD_MORE_PAGES * TRACE_BUDGET.pageRows, TRACE_BUDGET.webRows - loadedRows, totalRows - loadedRows);
   const filtering = deferredQuery !== '' || errorsOnly || range !== undefined || categories.size !== DEFAULT_CATEGORIES.size || [...DEFAULT_CATEGORIES].some((category) => !categories.has(category));
   const clearFilters = () => { setQuery(''); setErrorsOnly(false); setRange(undefined); setCategories(DEFAULT_CATEGORIES); };
 
@@ -169,13 +178,24 @@ export default function TraceView({ context }: ViewProps) {
       </div>
 
       {(folded.turns.length > 0 || loading) && (
-        <Figures folded={folded} live={live} loading={loading} read={data.lane.read} total={Math.max(totalRows, data.lane.read)} rows={data.lane.rows.length} m={m} />
+        <Figures folded={folded} live={live} loading={loading || data.lane.loadingMore} read={data.lane.read} total={Math.max(totalRows, data.lane.read)} rows={loadedRows} m={m} />
       )}
 
-      {(data.lane.error || data.lane.capped || data.summary?.stepsTruncated || laneInfo?.importing) && (
+      {(data.lane.error || data.lane.capped || data.lane.hasMore || data.summary?.stepsTruncated || laneInfo?.importing) && (
         <div className="flex shrink-0 flex-col gap-1 px-3 pb-2">
           {data.lane.error && <Notice tone="danger" action={<Button size="xs" variant="secondary" onClick={reload}>{m.reload}</Button>}>{m.loadFailed}: {data.lane.error}</Notice>}
-          {data.lane.capped && <Notice tone="warning">{m.capped(formatExact(data.lane.rows.length))}</Notice>}
+          {data.lane.hasMore && !data.lane.capped && (
+            <Notice action={<Button size="xs" variant="secondary" busy={data.lane.loadingMore} onClick={data.loadMore}>{m.showMore(nextLoadCount)}</Button>}>
+              {`${formatExact(loadedRows)} / ${formatExact(totalRows)} ${m.rows.toLowerCase()}`}
+            </Notice>
+          )}
+          {data.lane.capped && (
+            <Notice tone="warning">
+              {data.lane.capReason === 'bytes'
+                ? `${m.capped(formatExact(loadedRows))} (${formatBytes(data.lane.bytes)} / ${formatBytes(TRACE_INDEX_BYTE_BUDGET)})`
+                : m.capped(formatExact(loadedRows))}
+            </Notice>
+          )}
           {data.summary?.stepsTruncated && <Notice>{m.stepsTruncated(formatExact(data.summary.steps.length))}</Notice>}
           {laneInfo?.importing && <Notice>{m.importing}</Notice>}
         </div>

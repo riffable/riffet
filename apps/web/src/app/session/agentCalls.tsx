@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { cachedCatalog } from '@/lib/catalog-cache';
 import { isActiveSession, isWaitingSession, sessionActivityAt } from '@/lib/session-order';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cleanLabel, isRecord, str } from '@/lib/utils';
 import { RowOutcome } from './Activities';
 import { useLists } from '../state/stores';
@@ -39,40 +40,62 @@ interface CallsSource {
   open(callId: string): void;
   /** A row that names no known call yet asks for the list again. */
   refresh(): void;
+  /** An active row can arrive before the call list includes it. */
+  watchMissing(): () => void;
 }
 
 export const AgentCallsContext = createContext<CallsSource | null>(null);
 
 const working = (call: AgentCall) => call.state === 'working' || call.state === 'input-required';
+const NO_CALLS: AgentCall[] = [];
 
 /**
  * The calls a conversation made, read while one of them runs or a row asks. Polled, at
- * `AGENT_CALL_BUDGET.cardPollMs`, only while a call is working and the page is shown.
+ * `AGENT_CALL_BUDGET.cardPollMs` while a call or an active row is unresolved and the page is shown.
  */
 export function AgentCallsProvider({ sessionId, projectId, onOpenSession, children }: { sessionId: string; projectId: string; onOpenSession?: (id: string) => void; children: ReactNode }) {
-  const [calls, setCalls] = useState<AgentCall[]>([]);
-  const [tick, setTick] = useState(0);
-  const asked = useRef(false);
-  useEffect(() => { setCalls([]); asked.current = false; }, [sessionId]);
-  const refresh = useCallback(() => setTick(value => value + 1), []);
-  const live = calls.some(working);
-  useEffect(() => {
-    if (!tick && !live) return;
+  const [loaded, setLoaded] = useState<{ sessionId: string; calls: AgentCall[] }>();
+  const [missing, setMissing] = useState(0);
+  const inFlight = useRef<{ sessionId: string; controller: AbortController }>(undefined);
+  const lastAsk = useRef<{ sessionId: string; at: number }>(undefined);
+  const refresh = useCallback(() => {
+    if (inFlight.current?.sessionId === sessionId) return;
+    inFlight.current?.controller.abort();
     const controller = new AbortController();
-    api.agentCalls(sessionId, controller.signal).then(setCalls, () => undefined);
-    return () => controller.abort();
-  }, [sessionId, tick, live]);
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, AGENT_CALL_BUDGET.cardPollMs);
-    return () => window.clearInterval(timer);
-  }, [live, refresh]);
+    const request = { sessionId, controller };
+    inFlight.current = request;
+    void api.agentCalls(sessionId, controller.signal).then(calls => {
+      if (!controller.signal.aborted) setLoaded({ sessionId, calls });
+    }, () => undefined).finally(() => {
+      if (inFlight.current === request) inFlight.current = undefined;
+    });
+  }, [sessionId]);
+  const ask = useCallback(() => {
+    const at = performance.now();
+    if (lastAsk.current?.sessionId === sessionId && at - lastAsk.current.at < AGENT_CALL_BUDGET.cardPollMs) return;
+    lastAsk.current = { sessionId, at };
+    refresh();
+  }, [sessionId, refresh]);
+  const calls = loaded?.sessionId === sessionId ? loaded.calls : NO_CALLS;
+  const watchMissing = useCallback(() => {
+    setMissing(count => count + 1);
+    return () => setMissing(count => count - 1);
+  }, []);
+  useEffect(() => () => {
+    if (lastAsk.current?.sessionId === sessionId) lastAsk.current = undefined;
+    if (inFlight.current?.sessionId === sessionId) {
+      inFlight.current.controller.abort();
+      inFlight.current = undefined;
+    }
+  }, [sessionId]);
+  useVisibleInterval(refresh, AGENT_CALL_BUDGET.cardPollMs, missing > 0 || calls.some(working));
   const value = useMemo<CallsSource>(() => ({
     calls,
     projectId,
     open: id => onOpenSession?.(id),
-    refresh: () => { if (!asked.current) { asked.current = true; refresh(); window.setTimeout(() => { asked.current = false; }, AGENT_CALL_BUDGET.cardPollMs); } },
-  }), [calls, projectId, onOpenSession, refresh]);
+    refresh: ask,
+    watchMissing,
+  }), [calls, projectId, onOpenSession, ask, watchMissing]);
   return <AgentCallsContext.Provider value={value}>{children}</AgentCallsContext.Provider>;
 }
 
@@ -99,10 +122,8 @@ function modelLine(call: AgentCall, projectId: string): string | undefined {
 }
 
 /** The call a row asked for: the id it named or was answered with, else the turn whose request it sent. */
-function callOf(calls: readonly AgentCall[], input: Record<string, unknown> | undefined, output: Record<string, unknown> | undefined): AgentCall | undefined {
-  const id = str(output?.call) ?? str(input?.call);
+function callOf(calls: readonly AgentCall[], id: string | undefined, prompt: string | undefined): AgentCall | undefined {
   if (id) return calls.find(call => call.id === id);
-  const prompt = str(input?.prompt)?.trim();
   if (!prompt) return undefined;
   return calls.findLast(call => call.turns.some(turn => turn.prompt === prompt));
 }
@@ -114,11 +135,17 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
   const view = useMemo(() => toolView(item.event), [item.event]);
   const input = isRecord(view.rawInput) ? view.rawInput : undefined;
   const output = useMemo(() => parsedOutput(view.rawOutput), [view.rawOutput]);
-  const call = source ? callOf(source.calls, input, output) : undefined;
+  const reportedCallId = str(output?.call) ?? str(input?.call);
+  const call = source ? callOf(source.calls, reportedCallId, str(input?.prompt)?.trim()) : undefined;
   const missing = Boolean(source) && !call;
-  const refresh = source?.refresh;
-  useEffect(() => { if (missing) refresh?.(); }, [missing, refresh]);
   const rowActive = activeToolStates.has(view.status) && !stale;
+  const refresh = source?.refresh;
+  const watchMissing = source?.watchMissing;
+  useEffect(() => {
+    if (!missing) return;
+    refresh?.();
+    if (rowActive) return watchMissing?.();
+  }, [missing, refresh, watchMissing, reportedCallId, rowActive]);
   const state = call?.state ?? (rowActive ? 'working' : str(output?.state) as AgentCall['state'] | undefined ?? (view.status === 'failed' ? 'failed' : 'completed'));
   const running = state === 'working';
   const teamMembers = useLists((state) => state.teamMembers);

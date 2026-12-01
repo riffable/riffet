@@ -7,6 +7,7 @@ import { Spinner } from '@/components/ui/controls';
 import type { NativeBackendId, NativeRunRecovery, Run } from '@contracts';
 import { cn } from '@/lib/utils';
 import { truncationOf } from '@/sync/rows';
+import { releaseRowExpansionOf } from '@/sync/window';
 import { ActivityRow } from './Activities';
 import { AgentCallRow, agentToolName } from './agentCalls';
 import { MarkSourceContext } from './marks';
@@ -110,7 +111,10 @@ function ToolRun({ items, entries, followedByContent, latestTurn, root, children
   useLayoutEffect(() => { if (reveal !== undefined) setChoice(true); }, [reveal, setChoice]);
   return (
     <div data-tool-run-open={open} data-tool-run-choice={choice === true ? 'true' : undefined} className="flex min-w-0 flex-col">
-      <button type="button" aria-expanded={open} aria-controls={open ? contentsId : undefined} onClick={() => setChoice(!open)}
+      <button type="button" aria-expanded={open} aria-controls={open ? contentsId : undefined} onClick={() => {
+        setChoice(!open);
+        if (open) for (const entry of entries) releaseRowExpansionOf(entry)?.();
+      }}
         className="group/tool-run flex min-h-[calc(24px*var(--text-scale))] w-fit max-w-full items-center gap-2 rounded-md text-left text-sm text-fg-3 transition-colors hover:text-fg-2 no-hover:min-h-9">
         <span className="grid size-4 shrink-0 place-items-center text-fg-4 [&_svg]:size-[15px]"><Icon /></span>
         <span className="min-w-0 truncate">{summary.label}</span>
@@ -330,12 +334,29 @@ export function parseCallDelivery(text: string): ParsedCallDelivery | undefined 
 function TruncatedMore({ item, expand }: { item: TimelineItem; expand?: (key: string) => Promise<boolean> }) {
   const { t } = useLingui();
   const [busy, setBusy] = useState(false);
-  if (!expand || !truncationOf(item)) return null;
+  const control = useRef<HTMLButtonElement>(null);
+  const release = releaseRowExpansionOf(item);
+  const preview = truncationOf(item);
+  useLayoutEffect(() => {
+    if (!release) return;
+    // Disclosure removes the detail after its closing animation. Let the close finish at full height.
+    return () => queueMicrotask(() => { if (!control.current) release(); });
+  }, [release]);
+  const full = Boolean(release && !preview);
+  if (!expand || (!preview && !full)) return null;
   return (
-    <Button size="xs" variant="quiet" className="mt-1 self-start text-fg-3" busy={busy} onClick={() => { setBusy(true); void expand(item.key).finally(() => setBusy(false)); }}>
-      <IconChevronDown />{t`显示全部`}
+    <Button ref={control} size="xs" variant="quiet" className="mt-1 self-start text-fg-3" busy={busy} aria-pressed={full} onClick={() => {
+      if (full) { release?.(); return; }
+      setBusy(true);
+      void expand(item.key).finally(() => setBusy(false));
+    }}>
+      <IconChevronDown className={full ? 'rotate-180' : undefined} />{t`显示全部`}
     </Button>
   );
+}
+
+function toolTruncationControl(item: TimelineItem, expand: RowContext['onExpandRow']) {
+  return expand && (truncationOf(item) || releaseRowExpansionOf(item)) ? <TruncatedMore item={item} expand={expand} /> : undefined;
 }
 
 /**
@@ -380,8 +401,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
   const tools = useMemo(() => run.filter(isToolRunItem), [run]);
   const grouped = useMemo(() => groupAdjacentToolRunEntries(run, root), [run, root]);
   const moreOf = useCallback(
-    (entry: Extract<TimelineItem, { kind: 'tool' }>) =>
-      onExpandRow && truncationOf(entry) ? <TruncatedMore item={entry} expand={onExpandRow} /> : undefined,
+    (entry: Extract<TimelineItem, { kind: 'tool' }>) => toolTruncationControl(entry, onExpandRow),
     [onExpandRow],
   );
   const firstKey = items[start]!.key;
@@ -467,7 +487,10 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
           canAutoFold={row.canAutoFold && (context.foldTiming === 'turn-end' || !latestTurn)}
           detailOpen={detailOpen}
           choice={processChoice}
-          onOpenChange={rememberProcessChoice}
+          onOpenChange={(open) => {
+            rememberProcessChoice(open);
+            if (!open) for (const item of items) releaseRowExpansionOf(item)?.();
+          }}
           reveal={reveal?.version}
           {...footerProgress}
         >
@@ -498,7 +521,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
             }
             let inner: ReactNode = null;
             switch (item.kind) {
-              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={context.onExpandRow && truncationOf(item) ? <TruncatedMore item={item} expand={context.onExpandRow} /> : undefined} />; break;
+              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={toolTruncationControl(item, context.onExpandRow)} />; break;
               case 'thought': inner = <ThoughtRow text={item.text} channel={item.channel} running={running && itemIndex === lastOutputIndex} />; break;
               case 'assistant': inner = <AssistantMessage text={item.text} showActions={false} streaming={running && itemIndex === lastOutputIndex} mark={markTargetOf(item, row.runId)} />; break;
               case 'plan': inner = <PlanBlock entries={item.entries} />; break;
@@ -573,7 +596,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
     content = (
       <div className="group/message flex min-w-0 flex-col gap-2.5">
         <RememberedScope.Provider value={item.key}><MarkSourceContext.Provider value={item.event}>
-          <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={row.footer !== 'held'} more={context.onExpandRow && truncationOf(item) ? <TruncatedMore item={item} expand={context.onExpandRow} /> : undefined} />
+          <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={row.footer !== 'held'} more={toolTruncationControl(item, context.onExpandRow)} />
           {hasTurnFooter && <MessageFooter text={row.answerText} showActions={settled} stopped={row.stopped && settled} time={settled ? timelineItemTime(item) || undefined : undefined} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} {...footerProgress} />}
         </MarkSourceContext.Provider></RememberedScope.Provider>
       </div>

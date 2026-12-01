@@ -36,6 +36,34 @@ export async function removeShare(share: SessionShare): Promise<SessionShare | u
   return shares.remove(share.id);
 }
 
+/** Keep the frame alive while a non-blocking print dialog still uses its document. */
+function printFrameDocument(reader: Window, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const media = reader.matchMedia('print');
+    let timer: number | undefined;
+    let finished = false;
+    const finish = () => {
+      finished = true;
+      window.clearTimeout(timer);
+      reader.removeEventListener('afterprint', done);
+      media.removeEventListener('change', mediaChanged);
+      signal.removeEventListener('abort', done);
+    };
+    const done = () => { finish(); resolve(); };
+    const mediaChanged = () => { if (!media.matches) done(); };
+    reader.addEventListener('afterprint', done, { once: true });
+    media.addEventListener('change', mediaChanged);
+    signal.addEventListener('abort', done, { once: true });
+    try {
+      reader.print();
+      // Some browsers suppress the dialog and never dispatch a print event.
+      if (!finished && !media.matches) {
+        timer = window.setTimeout(() => { if (!media.matches) done(); }, 60_000);
+      }
+    } catch (reason) { finish(); reject(reason); }
+  });
+}
+
 export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 'share' }: { sessionId: string; title: string; open: boolean; onOpenChange: (open: boolean) => void; purpose?: 'share' | 'pdf' }) {
   const { t } = useLingui();
   const pdf = purpose === 'pdf';
@@ -57,8 +85,8 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
   const [previewLoaded, setPreviewLoaded] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [previewRevision, setPreviewRevision] = useState(0);
-  const [printStatus, setPrintStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [printRevision, setPrintRevision] = useState(0);
+  const [printStatus, setPrintStatus] = useState<'idle' | 'loading' | 'printing' | 'error'>('idle');
+  const printMounted = printStatus === 'loading' || printStatus === 'printing';
   const [expiryDays, setExpiryDays] = useState(30);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ShareDraftProgress>();
@@ -79,7 +107,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
   const publishIntent = useRef<'create' | 'update' | undefined>(undefined);
   const previewFrame = useRef<HTMLIFrameElement>(null);
   const printFrame = useRef<HTMLIFrameElement>(null);
-  const printLoaded = pdf ? previewLoaded : printStatus === 'ready';
+  const printWaiter = useRef<((outcome: 'ready' | 'error' | 'aborted') => void) | undefined>(undefined);
   const loadingStatus = !pdf && (checking || share === undefined && !error);
   const accountName = [capability?.username, capability?.profile].filter(Boolean).join(' · ');
   const now = useNow(open && (loadingStatus || busy || Boolean(draft && !previewLoaded && !previewFailed)));
@@ -93,7 +121,8 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     const generation = ++epoch.current;
     const readRevision = ++statusRevision.current;
     const controller = new AbortController();
-    setChecking(true); setShare(undefined); setDraft(undefined); setPreviewLoaded(false); setPreviewFailed(false); setPrintStatus('loading'); setError(''); setBusy(false); setProgress(undefined); setStartedAt(Date.now());
+    setPrintStatus('idle');
+    setChecking(true); setShare(undefined); setDraft(undefined); setPreviewLoaded(false); setPreviewFailed(false); setError(''); setBusy(false); setProgress(undefined); setStartedAt(Date.now());
     actionBusy.current = false;
     publishIntent.current = undefined;
     setStatus(undefined);
@@ -111,7 +140,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       }).finally(() => { if (generation === epoch.current) setChecking(false); });
     }
     void syncThemeLibrary();
-    return () => { epoch.current += 1; statusRevision.current += 1; controller.abort(); actionAbort.current?.abort(); };
+    return () => { setPrintStatus('idle'); epoch.current += 1; statusRevision.current += 1; controller.abort(); actionAbort.current?.abort(); };
   }, [open, sessionId, purpose]);
 
   useEffect(() => {
@@ -161,12 +190,12 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       if (!value || typeof value !== 'object' || !('type' in value)) return;
       if (value.type === 'riffet-share-error' && (!('capturedAt' in value) || value.capturedAt === draft.capturedAt)) {
         if (preview) { setPreviewLoaded(false); setPreviewFailed(true); }
-        else setPrintStatus('error');
+        else printWaiter.current?.('error');
         return;
       }
       if (value.type !== 'riffet-share-ready' || !('capturedAt' in value) || value.capturedAt !== draft.capturedAt) return;
       if (preview) { setPreviewLoaded(true); setPreviewFailed(false); }
-      else setPrintStatus('ready');
+      else printWaiter.current?.('ready');
     };
     window.addEventListener('message', ready);
     return () => window.removeEventListener('message', ready);
@@ -177,12 +206,6 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     const timer = window.setTimeout(() => setPreviewFailed(true), pdf ? 45_000 : 30_000);
     return () => window.clearTimeout(timer);
   }, [open, draft, previewLoaded, previewFailed, previewRevision, pdf]);
-
-  useEffect(() => {
-    if (!open || !draft || pdf || printStatus !== 'loading') return;
-    const timer = window.setTimeout(() => setPrintStatus('error'), 45_000);
-    return () => window.clearTimeout(timer);
-  }, [open, draft, pdf, printStatus, printRevision]);
 
   const execute = async (action?: (signal: AbortSignal) => Promise<void>, fresh = false, refreshStatus = true) => {
     if (actionBusy.current) return;
@@ -204,6 +227,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     finally { if (generation === epoch.current) { if (fresh) setChecking(false); setBusy(false); setProgress(undefined); actionBusy.current = false; actionAbort.current = undefined; } }
   };
   const cancel = () => {
+    setPrintStatus('idle');
     epoch.current += 1; statusRevision.current += 1;
     actionAbort.current?.abort(); actionAbort.current = undefined; actionBusy.current = false;
     publishIntent.current = undefined;
@@ -232,7 +256,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
   const prepare = () => execute(async signal => {
     if (!selectionReady) return;
     const generation = epoch.current;
-    setPrintStatus('loading');
+    setPrintStatus('idle');
     setProgress({ stage: localOnly ? 'history' : 'auth' });
     const value = await (pdf ? shares.printDraft : shares.draft)(sessionId, value => { if (generation === epoch.current && !signal.aborted) setProgress(value); }, signal, selection, { themeId: appearance.themeId, mode: appearance.mode, ...(themeOption(appearance.themeId)?.builtin === false ? { themeRevision: themeOption(appearance.themeId)!.revision } : {}),
       ...(effective.uiFont ? { uiFont: effective.uiFont.id } : {}), ...(effective.monoFont ? { monoFont: effective.monoFont.id } : {}), ...(effective.background ? { background: effective.background.id } : {}) }, hasOwner && author);
@@ -242,18 +266,47 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     const generation = epoch.current;
     publishIntent.current = published ? 'update' : 'create';
     const result = await shares.publish(sessionId, draft.id, expiryDays);
-    if (generation === epoch.current) { setShare(result); setDraft(undefined); reportPublishOutcome(result); }
+    if (generation === epoch.current) { setPrintStatus('idle'); setShare(result); setDraft(undefined); reportPublishOutcome(result); }
   });
   const print = () => execute(async signal => {
     const generation = epoch.current;
-    if (!draft || !printLoaded) throw new Error(t`打印预览尚未就绪，请重试`);
-    // The printable document is prepared alongside the visible preview, from the same frozen draft.
-    const frame = pdf ? previewFrame : printFrame;
-    const reader = frame.current?.contentWindow;
-    if (!reader?.riffetPreparePrint) throw new Error(t`打印预览尚未就绪，请重试`);
-    await reader.riffetPreparePrint();
-    if (generation !== epoch.current || signal.aborted || frame.current?.contentWindow !== reader) return;
-    reader.print();
+    if (!draft) throw new Error(t`打印预览尚未就绪，请重试`);
+    if (pdf) {
+      if (!previewLoaded) throw new Error(t`打印预览尚未就绪，请重试`);
+      const reader = previewFrame.current?.contentWindow;
+      if (!reader?.riffetPreparePrint) throw new Error(t`打印预览尚未就绪，请重试`);
+      await reader.riffetPreparePrint();
+      if (generation !== epoch.current || signal.aborted || previewFrame.current?.contentWindow !== reader) return;
+      reader.print();
+      return;
+    }
+    setPrintStatus('loading');
+    const outcome = await new Promise<'ready' | 'error' | 'aborted'>(resolve => {
+      const finish = (result: 'ready' | 'error' | 'aborted') => {
+        window.clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        if (printWaiter.current === finish) printWaiter.current = undefined;
+        resolve(result);
+      };
+      const onAbort = () => finish('aborted');
+      const timer = window.setTimeout(() => finish('error'), 45_000);
+      signal.addEventListener('abort', onAbort, { once: true });
+      printWaiter.current = finish;
+    });
+    if (generation !== epoch.current || signal.aborted) return;
+    const reader = printFrame.current?.contentWindow;
+    if (outcome !== 'ready' || !reader) {
+      setPrintStatus('error');
+      return;
+    }
+    // The print reader posts "ready" after it has prepared its fonts, diagrams and images.
+    setPrintStatus('printing');
+    try {
+      await printFrameDocument(reader, signal);
+      if (generation === epoch.current && !signal.aborted) setPrintStatus('idle');
+    } catch {
+      if (generation === epoch.current && !signal.aborted) setPrintStatus('error');
+    }
   }, false, false);
   return (
     <Dialog open={open} onOpenChange={value => { if (!value) cancel(); onOpenChange(value); }}>
@@ -267,8 +320,8 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
           {publisher && <span>{publisher.audience}</span>}
           <div className="ml-auto flex items-center gap-2">
             {!pdf && printStatus === 'loading' && <span role="status" className="flex items-center gap-2"><Spinner /><Trans>正在准备 PDF…</Trans></span>}
-            {!pdf && printStatus === 'error' && <><span role="alert"><Trans>PDF 准备失败</Trans></span><Button variant="quiet" size="sm" disabled={pending} onClick={() => { setPrintStatus('loading'); setPrintRevision(value => value + 1); }}><Trans>重试</Trans></Button></>}
-            <Button className="shrink-0" size="sm" disabled={(pending && !(busy && !progress)) || !printLoaded} busy={busy && !progress} onClick={() => void print()}>
+            {!pdf && printStatus === 'error' && <><span role="alert"><Trans>PDF 准备失败</Trans></span><Button variant="quiet" size="sm" disabled={pending} onClick={() => void print()}><Trans>重试</Trans></Button></>}
+            <Button className="shrink-0" size="sm" disabled={(pending && !(busy && !progress)) || (pdf && !previewLoaded)} busy={busy && !progress} onClick={() => void print()}>
               <Trans>导出为 PDF</Trans>
             </Button>
           </div>
@@ -338,7 +391,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
                 {previewFailed ? <><Trans>无法加载预览</Trans><Button variant="quiet" size="sm" onClick={() => { setPreviewFailed(false); setPreviewStartedAt(Date.now()); setPreviewRevision(value => value + 1); }}><Trans>重试</Trans></Button></> : <><Spinner /><Trans>正在加载预览…</Trans><span className="text-xs tabular-nums">{formatDuration(now - previewStartedAt)}</span></>}
               </div>}
             </div>
-            {!pdf && <iframe ref={printFrame} key={`${draft.id}:${printRevision}`} title={t`PDF 预览`} src={`${draft.previewUrl}${draft.previewUrl.includes('?') ? '&' : '?'}print=1`} sandbox="allow-scripts allow-same-origin allow-modals" referrerPolicy="no-referrer" aria-hidden="true" tabIndex={-1} onError={event => { if (event.currentTarget === printFrame.current) setPrintStatus('error'); }} className="pointer-events-none fixed left-[-10000px] top-0 h-[297mm] w-[210mm] border-0" />}
+            {!pdf && printMounted && <iframe ref={printFrame} key={draft.id} title={t`PDF 预览`} src={`${draft.previewUrl}${draft.previewUrl.includes('?') ? '&' : '?'}print=1`} sandbox="allow-scripts allow-same-origin allow-modals" referrerPolicy="no-referrer" aria-hidden="true" tabIndex={-1} onError={event => { if (event.currentTarget === printFrame.current) printWaiter.current?.('error'); }} className="pointer-events-none fixed left-[-10000px] top-0 h-[297mm] w-[210mm] border-0" />}
           </>}
           {(error || share?.error) && <p role="alert" className="text-sm text-danger">{error || (share?.errorRef && textOf(share.errorRef, share.error)) || share?.error}</p>}
           {share?.operation && <p className="flex items-center gap-2 text-xs text-fg-3">{share.operation !== 'uncertain' && <Spinner />}{share.operation === 'publishing' ? t`正在发布…` : share.operation === 'removing' ? t`正在取消分享…` : t`操作结果待核对`}</p>}
@@ -352,7 +405,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
             <Button variant="quiet" size="sm" disabled={!status?.actions.reconcile || busy} onClick={() => void execute(async () => { const generation = epoch.current; const value = await shares.reconcile(share.id); if (generation === epoch.current) setShare(value); })}><Trans>核对状态</Trans></Button>
             <Button size="sm" disabled={!status?.actions.retry || busy} onClick={() => void execute(async () => { const generation = epoch.current; const value = await shares.retry(share.id); if (generation === epoch.current) setShare(value); })}><Trans>重试</Trans></Button>
           </> : draft ? <>
-            <Button size="sm" variant="quiet" disabled={pending} onClick={() => { setDraft(undefined); setPreviewLoaded(false); }}><Trans>返回</Trans></Button>
+            <Button size="sm" variant="quiet" disabled={pending} onClick={() => { setPrintStatus('idle'); setDraft(undefined); setPreviewLoaded(false); }}><Trans>返回</Trans></Button>
             {!localOnly && <>
               <div className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-fg-3"><span><Trans>有效期</Trans></span><Select label={t`分享有效期`} className="w-24" value={String(expiryDays)} disabled={pending} onChange={value => setExpiryDays(Number(value))} options={[7, 30, 90, 365].map(days => ({ value: String(days), label: t`${days} 天` }))} /></div>
               <Button size="sm" disabled={!status?.actions.publish || pending || !previewLoaded} onClick={() => void publish()}>{busy && !checking ? t`发布中…` : published ? t`更新链接` : t`创建链接`}</Button>

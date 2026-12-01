@@ -1,4 +1,4 @@
-import type { LaneFind, SessionOutputsSummary, SyncFrame, SyncLane, TimelinePage, TimelineRow, TurnOutlineV3 } from '@contracts';
+import { LANE_WINDOW, PENDING_ROW_POS, type LaneFind, type SessionOutputsSummary, type SyncFrame, type SyncLane, type TimelinePage, type TimelineRow, type TurnOutlineV3 } from '@contracts';
 import { reconnectDelay } from '@/lib/utils';
 import { blobPath, findUrl, outlineUrl, parseFrame, routeMissing, SYNC_PROTOCOL, syncUrl, timelineUrl, type Place, type SyncTransport } from './protocol';
 import { isRow, LaneWindow, type PageMode, type WindowLimit } from './window';
@@ -46,7 +46,7 @@ const WATCHDOG_MS = 10_000;
 /** A repeated gap within this long backs off instead of redialing at once. */
 const GAP_WINDOW_MS = 60_000;
 /** docs/SYNC-V3.md 预算, 客户端缓存: the newest rows a saved copy keeps, about two snapshots' worth. */
-const CACHED_TAIL: WindowLimit = { rows: 500, bytes: 1024 * 1024 };
+const CACHED_TAIL: WindowLimit = { rows: 500, bytes: Math.floor(LANE_WINDOW.web.bytes / 8) };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -96,15 +96,20 @@ export class LaneSync {
   private lastFrameAt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private watchdog: ReturnType<typeof setInterval> | undefined;
+  /** Window-scoped reads, aborted on jump/latest as well as reset/close. */
   private requests = new Set<AbortController>();
+  private expanding = new Map<string, { row: TimelineRow; controller: AbortController; bytes: number }>();
+  /** Lane/generation-scoped reads (outline, find), independent of pages within the same generation. */
+  private laneRequests = new Set<AbortController>();
+  private outlineRequest: Promise<LaneOutline | undefined> | undefined;
   /** The page request on its way at each end; one at a time per end. */
   private paging: { before?: AbortController; after?: AbortController } = {};
-  /** Bumped whenever answers already on their way stop being wanted: a reset, a jump, closing. */
+  /** Bumped whenever the stream's generation or snapshot boundary changes, or the lane closes. */
   private epoch = 0;
   private disposed = false;
 
   constructor(private readonly options: LaneOptions) {
-    this.window = new LaneWindow(options.limit);
+    this.window = new LaneWindow(options.limit, (key) => this.collapse(key));
   }
 
   get lane(): SyncLane { return this.options.lane; }
@@ -129,6 +134,8 @@ export class LaneSync {
   saved(): LaneHeld | undefined {
     if (!this.synced || !this.resumable || !this.generation || this.window.hasAfter) return undefined;
     const { rows, hasBefore } = this.window.tail(CACHED_TAIL);
+    // Do not persist a copy with no placed anchor when the newest row alone exceeded the cache budget.
+    if ((hasBefore && !rows.some((row) => row.pos < PENDING_ROW_POS)) || (!rows.length && this.window.count > 0)) return undefined;
     return { generation: this.generation, seq: this.held, rows, hasBefore };
   }
 
@@ -191,6 +198,7 @@ export class LaneSync {
     if (this.disposed || this.connection === 'outdated' || this.connection === 'failed' || this.connection === 'suspended') return;
     this.dropSource();
     this.stopWatchdog();
+    this.abortAllRequests();
     this.setConnection('suspended');
   }
 
@@ -209,7 +217,9 @@ export class LaneSync {
     this.epoch += 1;
     this.dropSource();
     this.stopWatchdog();
-    this.abortRequests();
+    this.abortAllRequests();
+    this.staging = undefined;
+    this.window.clear();
     this.connection = 'closed';
   }
 
@@ -218,7 +228,7 @@ export class LaneSync {
     if (this.disposed) return;
     this.dropSource();
     this.stopWatchdog();
-    this.abortRequests();
+    this.abortAllRequests();
     this.setConnection('outdated');
   }
 
@@ -249,15 +259,29 @@ export class LaneSync {
 
   /** The whole outline, beyond the newest turns the hello carried. */
   async loadOutline(): Promise<LaneOutline | undefined> {
-    const epoch = this.epoch;
+    if (this.disposed || this.connection === 'outdated' || this.connection === 'suspended') return undefined;
+    if (this.outlineRequest) return this.outlineRequest;
+    const controller = new AbortController();
+    this.laneRequests.add(controller);
+    const request = this.readOutline(this.generation, controller.signal);
+    this.outlineRequest = request;
     try {
-      const outline = await this.options.transport.get<LaneOutline & { generation?: string }>(outlineUrl(this.options.sessionId, this.options.lane, this.generation));
-      if (epoch !== this.epoch || !outline || !Array.isArray(outline.turns) || (outline.generation && outline.generation !== this.generation)) return undefined;
+      return await request;
+    } finally {
+      this.laneRequests.delete(controller);
+      if (this.outlineRequest === request) this.outlineRequest = undefined;
+    }
+  }
+
+  private async readOutline(generation: string | undefined, signal: AbortSignal): Promise<LaneOutline | undefined> {
+    try {
+      const outline = await this.options.transport.get<LaneOutline & { generation?: string }>(outlineUrl(this.options.sessionId, this.options.lane, generation), signal);
+      if (signal.aborted || !outline || !Array.isArray(outline.turns) || (outline.generation && outline.generation !== this.generation)) return undefined;
       this.outline = { turnCount: outline.turnCount, turns: outline.turns };
       this.emitState();
       return this.outline;
     } catch (error) {
-      if (routeMissing(error)) this.markOutdated();
+      if (!signal.aborted && routeMissing(error)) this.markOutdated();
       return undefined;
     }
   }
@@ -268,36 +292,65 @@ export class LaneSync {
    * counts the rows it holds instead.
    */
   async find(query: string, signal?: AbortSignal): Promise<LaneFind | undefined> {
-    const epoch = this.epoch, generation = this.generation;
+    if (this.disposed || this.connection === 'outdated' || this.connection === 'suspended' || signal?.aborted) return undefined;
+    const generation = this.generation;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    this.laneRequests.add(controller);
     try {
-      const found = await this.options.transport.get<LaneFind>(findUrl(this.options.sessionId, this.options.lane, query, generation), signal);
-      if (epoch !== this.epoch || !found || !Array.isArray(found.hits) || (generation && found.generation !== generation)) return undefined;
+      const found = await this.options.transport.get<LaneFind>(findUrl(this.options.sessionId, this.options.lane, query, generation), controller.signal);
+      if (controller.signal.aborted || !found || !Array.isArray(found.hits) || (generation && found.generation !== generation)) return undefined;
       return found;
     } catch {
       return undefined;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      this.laneRequests.delete(controller);
     }
   }
 
   /** Fetches the whole of a row that was sent cut to a preview. */
-  async expand(key: string): Promise<boolean> {
+  async expand(key: string, signal?: AbortSignal): Promise<boolean> {
+    if (this.disposed || this.connection === 'outdated' || this.connection === 'suspended' || !this.resumable || signal?.aborted || this.expanding.has(key)) return false;
     const row = this.window.get(key);
     if (!row?.truncated) return false;
-    const epoch = this.epoch;
+    const { blobRef, bytes } = row.truncated;
+    let reserved = bytes;
+    for (const pending of this.expanding.values()) reserved += pending.bytes;
+    if (!this.window.canExpand(reserved)) return false;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    const pending = { row, controller, bytes };
+    this.expanding.set(key, pending);
     try {
-      const body = await this.options.transport.get<unknown>(blobPath(this.options.sessionId, row.truncated.blobRef));
+      const body = await this.options.transport.get<unknown>(blobPath(this.options.sessionId, blobRef), controller.signal);
+      if (controller.signal.aborted || this.window.get(key) !== row) return false;
       const full = typeof body === 'string' ? JSON.parse(body) as unknown : body;
-      if (epoch !== this.epoch || !isRecord(full) || full.key !== key || !this.window.expand(key, row.seq, full)) return false;
+      if (!isRecord(full) || full.key !== key || !isRecord(full.event) || !this.window.expand(key, row.seq, full)) return false;
       this.options.events.rows?.(false);
       return true;
     } catch {
       return false;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      if (this.expanding.get(key) === pending) this.expanding.delete(key);
     }
+  }
+
+  /** Drops an expanded full row so the window returns to its compact preview. */
+  collapse(key: string): boolean {
+    this.abortExpansion(key);
+    if (!this.window.collapse(key)) return false;
+    this.options.events.rows?.(false);
+    return true;
   }
 
   private async page(place: Place, mode: PageMode, anchor?: number, signal?: AbortSignal): Promise<PageResult> {
     const end = mode === 'before' ? 'before' : 'after';
     const generation = this.generation;
-    if (signal?.aborted || this.disposed || !this.resumable || !generation || this.paging[end]) return 'none';
+    if (signal?.aborted || this.disposed || this.connection === 'outdated' || this.connection === 'suspended' || !this.resumable || !generation || this.paging[end]) return 'none';
     const epoch = this.epoch;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -315,6 +368,7 @@ export class LaneSync {
       const edges = `${this.window.hasBefore}:${this.window.hasAfter}`;
       const { added, full } = this.window.merge(page, mode);
       const replaced = mode === 'around' || mode === 'latest';
+      this.abortStaleExpansions();
       this.options.events.rows?.(replaced);
       // No room on that side while the reader is at the other: not a failure, nothing to retry.
       if (full) return 'none';
@@ -328,8 +382,7 @@ export class LaneSync {
       return 'failed';
     } finally {
       signal?.removeEventListener('abort', abort);
-      this.requests.delete(controller);
-      this.window.end();
+      if (this.requests.delete(controller)) this.window.end();
       if (this.paging[end] === controller) delete this.paging[end];
       this.emitState();
     }
@@ -388,6 +441,12 @@ export class LaneSync {
       this.awaitingSnapshot = false;
       this.synced = true;
     } else {
+      if (frame.generation !== this.generation) {
+        this.epoch += 1;
+        this.abortAllRequests();
+      } else {
+        this.abortRequests();
+      }
       this.generation = frame.generation;
       this.resumable = false;
       this.awaitingSnapshot = true;
@@ -431,6 +490,7 @@ export class LaneSync {
     const upserts = frame.upserts.filter((row) => isRow(row) && row.seq >= frame.from && row.seq <= frame.to && (this.window.get(row.key)?.seq ?? 0) <= row.seq);
     this.options.events.upserts?.(upserts);
     this.window.apply(upserts, Array.isArray(frame.deletes) ? frame.deletes : [], frame.to);
+    this.abortStaleExpansions();
     this.held = frame.to;
     this.recoverTranscriptRead();
     this.settle();
@@ -439,7 +499,7 @@ export class LaneSync {
 
   private reset(frame: Frame<'reset'>): void {
     this.epoch += 1;
-    this.abortRequests();
+    this.abortAllRequests();
     this.generation = frame.generation;
     this.held = 0;
     this.resumable = false;
@@ -460,6 +520,7 @@ export class LaneSync {
     if (!frame.retryable) {
       this.dropSource();
       this.stopWatchdog();
+      this.abortAllRequests();
       this.connection = 'failed';
     }
     this.emitState();
@@ -530,9 +591,32 @@ export class LaneSync {
   }
 
   private abortRequests(): void {
-    for (const controller of this.requests) controller.abort();
+    for (const controller of this.requests) {
+      controller.abort();
+      this.window.end();
+    }
     this.requests.clear();
+    for (const key of this.expanding.keys()) this.abortExpansion(key);
     this.paging = {};
+  }
+
+  private abortExpansion(key: string): void {
+    const pending = this.expanding.get(key);
+    this.expanding.delete(key);
+    pending?.controller.abort();
+  }
+
+  private abortStaleExpansions(): void {
+    for (const [key, pending] of this.expanding) {
+      if (this.window.get(key) !== pending.row) this.abortExpansion(key);
+    }
+  }
+
+  private abortAllRequests(): void {
+    this.abortRequests();
+    for (const controller of this.laneRequests) controller.abort();
+    this.laneRequests.clear();
+    this.outlineRequest = undefined;
   }
 
   private setConnection(connection: LaneConnection): void {

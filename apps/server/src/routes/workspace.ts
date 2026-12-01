@@ -12,6 +12,7 @@ import { previewImageData, readFileBounded } from '../workspace/index.js';
 import { MAX_VISUALIZATION_BYTES, renderVisualization, VISUALIZATION_CSP } from '../visualization.js';
 import { contentDisposition } from '../workspace/download.js';
 import { mediaPreviewPage, renderFilePreview } from '../previews/index.js';
+import { parseImageMaxEdge, resizeImageForDisplay } from '../previews/image-resize.js';
 import { MAX_PREVIEW_FILE_BYTES, previewKind } from '../previews/formats.js';
 import type { PreviewQuery } from '../previews/document.js';
 import { EMPTY_INDEX_MARKER, extractIndexable, likePattern, normalizeQuery, snippet } from '../search/messages.js';
@@ -97,12 +98,13 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     const generatedImageHomes=codexGeneratedImageHomes(nativeBackends.catalog.profileSettings('codex')?.profiles??[]);
     return workspace.readPreviewImage(store.getProject(request.params.id),requireString(filePath,'path',8192),{allowOutside:allowOutsideRead(request.headers),harnessImageHomes,generatedImageHomes});
   };
-  app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file/image',async(request,reply)=>{
+  app.get<{Params:{id:string};Querystring:{path:string;maxEdge?:string}}>('/api/projects/:id/file/image',async(request,reply)=>{
     const {mimeType,data}=await readProjectImage(request,request.query.path);
+    const output=await resizeImageForDisplay(data,mimeType,parseImageMaxEdge(request.query.maxEdge));
     reply.header('Content-Type',mimeType).header('Content-Disposition','inline').header('X-Content-Type-Options','nosniff');
     // SVG is inert as an image, but a direct document navigation must remain isolated too.
     if(mimeType==='image/svg+xml')reply.header('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'");
-    return reply.send(data);
+    return reply.send(output);
   });
   app.post<{Params:{id:string};Body:ImageOcrFileInput}>('/api/projects/:id/file/ocr',{bodyLimit:64*1024},(request,reply)=>
     recognizeOcrReply(reply,async()=>{
@@ -213,7 +215,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
       const {attachment,data}=await workspace.readAttachment(request.params.id);
       return {data,mimeType:attachment.mimeType};
     }));
-  app.get<{Params:{id:string};Querystring:{render?:string} & PreviewQuery}>('/api/attachments/:id',async(request,reply)=>{
+  app.get<{Params:{id:string};Querystring:{render?:string;maxEdge?:string} & PreviewQuery}>('/api/attachments/:id',async(request,reply)=>{
     const {attachment,data}=await workspace.readAttachment(request.params.id);
     if(request.query.render==='preview'){
       const page=await renderFilePreview(data,attachment.name,request.query,async source=>{
@@ -224,9 +226,11 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
         .header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store').send(page.html);
     }
     const inlineImage=/^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i.test(attachment.mimeType);
-    reply.header('Content-Type',attachment.mimeType).header('Content-Length',String(data.length)).header('X-Content-Type-Options','nosniff')
+    const maxEdge=inlineImage?parseImageMaxEdge(request.query.maxEdge):undefined;
+    const output=await resizeImageForDisplay(data,attachment.mimeType,maxEdge);
+    reply.header('Content-Type',attachment.mimeType).header('Content-Length',String(output.length)).header('X-Content-Type-Options','nosniff')
       .header('Content-Disposition',`${inlineImage?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(attachment.name)}`);
-    return reply.send(data);
+    return reply.send(output);
   });
 }
 /**

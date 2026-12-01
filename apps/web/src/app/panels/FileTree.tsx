@@ -10,10 +10,18 @@ const PAGE = 100;
 /** How deep a chain of single-folder directories is opened at once (`com/example/app`). */
 const MAX_CHAIN = 24;
 const INDENT = 14;
+/** Maximum cached directory listings kept across collapsed folders before LRU eviction. */
+const MAX_CACHED_DIRS = 64;
+/** Maximum total file entries kept across cached directory listings before evicting collapsed folders. */
+const MAX_CACHED_ENTRIES = 4_000;
 
 interface Listing { entries: FileEntry[]; hasMore: boolean }
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 const ancestors = (path: string) => path.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join('/'));
+/** True while `dir` is reachable through expanded ancestors (root is always visible). */
+const isVisibleDir = (dir: string, activeExpanded: ReadonlySet<string>) => (
+  dir === '' || (activeExpanded.has(dir) && ancestors(dir).every((parent) => activeExpanded.has(parent)))
+);
 
 /**
  * A project's folders as an IDE's explorer tree, read a folder at a time as it opens. A folder
@@ -40,20 +48,61 @@ export function FileTree({ projectId, active, reveal, refreshToken, icon, action
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set(['']));
   const known = useRef(new Map<string, Listing>());
   const pending = useRef(new Map<string, Promise<Listing | undefined>>());
+  const paging = useRef(new WeakSet<Listing>());
   const generation = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const [scrollTo, setScrollTo] = useState<string>();
   const fail = useRef(onError);
   fail.current = onError;
 
-  const store = (dir: string, listing: Listing) => {
+  const expandedRef = useRef(expanded);
+
+  /**
+   * Evicts least-recently-used collapsed directories once the directory count or total entry count
+   * exceeds budget, preserving currently visible expanded folders. Also removes any evicted folder
+   * from `expanded` so reopening an ancestor never leaves an orphaned loading spinner.
+   */
+  const pruneKnown = useCallback((activeExpanded: ReadonlySet<string>): { evicted: boolean; nextExpanded?: ReadonlySet<string> } => {
+    let totalEntries = 0;
+    for (const listing of known.current.values()) totalEntries += listing.entries.length;
+    if (known.current.size <= MAX_CACHED_DIRS && totalEntries <= MAX_CACHED_ENTRIES) return { evicted: false };
+    let evicted = false;
+    let nextExpanded: Set<string> | undefined;
+    for (const [dir, listing] of known.current) {
+      if (known.current.size <= MAX_CACHED_DIRS && totalEntries <= MAX_CACHED_ENTRIES) break;
+      if (isVisibleDir(dir, activeExpanded)) continue;
+      known.current.delete(dir);
+      totalEntries -= listing.entries.length;
+      evicted = true;
+      if (activeExpanded.has(dir)) {
+        nextExpanded ??= new Set(activeExpanded);
+        // A forgotten ancestor must not leave expanded descendants that lack a visible path.
+        for (const child of nextExpanded) {
+          if (child === dir || child.startsWith(`${dir}/`)) nextExpanded.delete(child);
+        }
+      }
+    }
+    return nextExpanded ? { evicted, nextExpanded } : { evicted };
+  }, []);
+
+  const store = useCallback((dir: string, listing: Listing) => {
+    known.current.delete(dir);
     known.current.set(dir, listing);
+    const { nextExpanded } = pruneKnown(expandedRef.current);
+    if (nextExpanded) {
+      expandedRef.current = nextExpanded;
+      setExpanded(nextExpanded);
+    }
     setListings(new Map(known.current));
-  };
+  }, [pruneKnown]);
 
   const load = useCallback((dir: string): Promise<Listing | undefined> => {
     const cached = known.current.get(dir);
-    if (cached) return Promise.resolve(cached);
+    if (cached) {
+      known.current.delete(dir);
+      known.current.set(dir, cached);
+      return Promise.resolve(cached);
+    }
     let request = pending.current.get(dir);
     if (!request) {
       const at = generation.current;
@@ -74,46 +123,73 @@ export function FileTree({ projectId, active, reveal, refreshToken, icon, action
     }
     return request;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` only words the error.
-  }, [projectId]);
+  }, [projectId, store]);
 
   /** Opens `dir`, and the folders below it while each holds only one folder. */
   const open = useCallback(async (dir: string) => {
-    const opened: string[] = [];
+    const at = generation.current;
     let current = dir;
     for (let depth = 0; depth < MAX_CHAIN; depth++) {
-      opened.push(current);
+      // Mark it visible before the request completes so the cache can keep its listing.
+      const next = new Set(expandedRef.current).add(current);
+      expandedRef.current = next;
+      setExpanded(next);
       const listing = await load(current);
+      if (at !== generation.current || !isVisibleDir(current, expandedRef.current)) return;
       const only = listing && !listing.hasMore && listing.entries.length === 1 ? listing.entries[0] : undefined;
       if (only?.kind !== 'directory') break;
       current = join(current, only.name);
     }
-    setExpanded((previous) => new Set([...previous, ...opened]));
   }, [load]);
 
-  const expandedRef = useRef(expanded);
-  expandedRef.current = expanded;
+  const collapse = (target: string) => {
+    if (!expandedRef.current.has(target)) return;
+    const next = new Set(expandedRef.current);
+    next.delete(target);
+    const { evicted, nextExpanded } = pruneKnown(next);
+    const finalExpanded = nextExpanded ?? next;
+    expandedRef.current = finalExpanded;
+    setExpanded(finalExpanded);
+    if (evicted) setListings(new Map(known.current));
+  };
+
   const listedProject = useRef(projectId);
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current += 1;
     known.current.clear(); pending.current.clear();
     setListings(new Map());
     // A refresh keeps what was open; another project starts closed.
-    const keep = listedProject.current === projectId ? expandedRef.current : new Set(['']);
+    const keep = new Set(['']);
+    if (listedProject.current === projectId) {
+      for (const dir of expandedRef.current) if (isVisibleDir(dir, expandedRef.current)) keep.add(dir);
+    } else {
+      setScrollTo(undefined);
+      if (list.current) { list.current.scrollTop = 0; list.current.scrollLeft = 0; }
+    }
     listedProject.current = projectId;
-    if (keep !== expandedRef.current) setExpanded(keep);
+    expandedRef.current = keep;
+    setExpanded(keep);
     void Promise.all([...keep].map((dir) => load(dir)));
+    return () => {
+      generation.current += 1;
+      known.current.clear();
+      pending.current.clear();
+    };
   }, [projectId, refreshToken, load]);
 
   useEffect(() => {
     if (!reveal) return;
+    const at = generation.current;
     let current = true;
     void (async () => {
-      const dirs = ancestors(reveal.path);
-      for (const dir of ['', ...dirs]) await load(dir);
-      if (!current) return;
-      setExpanded((previous) => new Set([...previous, '', ...dirs]));
+      const dirs = ['', ...ancestors(reveal.path)];
+      const next = new Set([...expandedRef.current, ...dirs]);
+      expandedRef.current = next;
+      setExpanded(next);
+      await Promise.all(dirs.map(load));
+      if (!current || at !== generation.current || !dirs.every((dir) => expandedRef.current.has(dir))) return;
       if (reveal.expand) await open(reveal.path);
-      if (!current) return;
+      if (!current || at !== generation.current) return;
       setScrollTo(reveal.path);
     })();
     return () => { current = false; };
@@ -130,11 +206,16 @@ export function FileTree({ projectId, active, reveal, refreshToken, icon, action
 
   const loadMore = (dir: string) => {
     const listing = known.current.get(dir);
-    if (!listing) return;
+    if (!listing?.hasMore || paging.current.has(listing)) return;
+    paging.current.add(listing);
+    const at = generation.current;
     void api.files(projectId, dir, PAGE, listing.entries.length).then((next) => {
+      if (at !== generation.current || known.current.get(dir) !== listing) return;
       const names = new Set(listing.entries.map((entry) => entry.name));
       store(dir, { entries: [...listing.entries, ...next.filter((entry) => !names.has(entry.name))], hasMore: next.length === PAGE });
-    }).catch((error) => onError(errorMessage(error, t`无法加载更多`)));
+    }).catch((error) => {
+      if (at === generation.current) onError(errorMessage(error, t`无法加载更多`));
+    }).finally(() => paging.current.delete(listing));
   };
 
   const rows: ReactNode[] = [];
@@ -156,7 +237,7 @@ export function FileTree({ projectId, active, reveal, refreshToken, icon, action
         const dimmed = entry.name.startsWith('.') || entry.name === 'build' || entry.name === 'node_modules' || entry.name === 'dist';
         rows.push(
           <div key={path} data-path={path} onContextMenu={(event) => { event.preventDefault(); onContextMenu(path); }} className="group/file flex h-6.5 items-center gap-1 rounded-md pr-1 hover:bg-hover" style={indent}>
-            <button type="button" aria-expanded={isOpen} onClick={() => { if (isOpen) setExpanded((previous) => { const next = new Set(previous); next.delete(path); return next; }); else void open(path); }} className={cn('flex h-full flex-1 items-center gap-1.5 text-left text-sm transition-colors hover:text-fg', dimmed ? 'text-fg-3' : 'text-fg-2')}>
+            <button type="button" aria-expanded={isOpen} onClick={() => { if (isOpen) collapse(path); else void open(path); }} className={cn('flex h-full flex-1 items-center gap-1.5 text-left text-sm transition-colors hover:text-fg', dimmed ? 'text-fg-3' : 'text-fg-2')}>
               <IconChevronRight className={cn('size-3 shrink-0 text-fg-4 transition-transform group-hover/file:text-fg-2', isOpen && 'rotate-90')} />
               {icon(entry, isOpen)}
               <span className="whitespace-nowrap">{label.join('/')}</span>

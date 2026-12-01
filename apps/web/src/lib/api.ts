@@ -138,7 +138,7 @@ import type {
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
 import { registerBounded } from './cache-registry';
-import { API, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_KINDS_PARAM, TERMINAL_APPEARANCE_HEADER, TERMINAL_BINARY_PROTOCOL } from '@contracts';
+import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_KINDS_PARAM, TERMINAL_APPEARANCE_HEADER, TERMINAL_BINARY_PROTOCOL } from '@contracts';
 import { pageTerminalAppearance } from './terminal-theme';
 import { HttpError } from './errors';
 import { newId } from './utils';
@@ -160,6 +160,32 @@ export function withClientFeatures(path: string): string {
   const separator = url.includes('?') ? '&' : '?';
   return `${url}${separator}features=${encodeURIComponent(CLIENT_FEATURES)}${hash ? `#${hash}` : ''}`;
 }
+
+const IMAGE_DISPLAY_ROUTE = /^(\/api\/(?:servers\/[^/?#]+\/)?(?:projects\/[^/?#]+\/file\/image|sessions\/[^/?#]+\/media|attachments\/[^/?#]+))(\?[^#]*)?(#.*)?$/;
+
+function withImageMaxEdge(src: string, maxEdge?: number): string {
+  const origin = typeof window !== 'undefined' ? window.location?.origin : undefined;
+  const prefix = origin && src.startsWith(`${origin}/api/`) ? origin : '';
+  const match = IMAGE_DISPLAY_ROUTE.exec(src.slice(prefix.length));
+  if (!match) return src;
+  const [, pathname, query, hash] = match;
+  const params = new URLSearchParams(query);
+  if (params.has('render')) return src;
+  if (maxEdge !== undefined) {
+    params.set('maxEdge', String(maxEdge));
+  } else {
+    if (!params.has('maxEdge')) return src;
+    params.delete('maxEdge');
+  }
+  const search = params.toString();
+  return `${prefix}${pathname}${search ? `?${search}` : ''}${hash ?? ''}`;
+}
+
+/** Server-served images use a capped URL inline. External and frozen share images keep their URL. */
+export const imageDisplayUrl = (src: string): string => withImageMaxEdge(src, IMAGE_DISPLAY_EDGE_PX.web);
+
+/** Opening or downloading a server-served image uses its original bytes. */
+export const imageOriginalUrl = (src: string): string => withImageMaxEdge(src);
 
 /** A project image decoded for display (`/file/image`); `version` is the preview's hash, so a changed file is fetched again. */
 export function projectImageUrl(projectId: string, path: string, version: string): string {
@@ -909,7 +935,7 @@ export const api = {
     return request<Attachment>(projectId ? `/api/projects/${encodeURIComponent(projectId)}/attachments` : '/api/attachments', { ...json('POST', body), ...(signal ? { signal } : {}) })
       .then((attachment) => { locate([attachment.id], server); return attachment; });
   },
-  attachmentMetadata: (id: string, ownerId?: string) => located(id, ownerId, request<Attachment>(`${attachmentPath(id, ownerId)}/metadata`)),
+  attachmentMetadata: (id: string, ownerId?: string, signal?: AbortSignal) => located(id, ownerId, request<Attachment>(`${attachmentPath(id, ownerId)}/metadata`, { signal })),
   attachment: (id: string, ownerId?: string) => located(id, ownerId, request<Attachment>(attachmentPath(id, ownerId))),
   /** `fresh` reads again even when the server is following the project and knows of no change. */
   gitStatus: (projectId: string, fresh = false) => request<GitStatus>(`/api/projects/${encodeURIComponent(projectId)}/git/status${fresh ? '?fresh=true' : ''}`),

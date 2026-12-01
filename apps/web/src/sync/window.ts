@@ -1,7 +1,7 @@
-import { PENDING_ROW_POS, type TimelinePage, type TimelineRow } from '@contracts';
+import { LANE_WINDOW, PENDING_ROW_POS, type TimelinePage, type TimelineRow } from '@contracts';
 
 /** docs/SYNC-V3.md 预算, 客户端窗口: what one lane keeps in memory on the web. */
-export const WINDOW_LIMIT = { rows: 2000, bytes: 8 * 1024 * 1024 } as const;
+export const WINDOW_LIMIT = LANE_WINDOW.web;
 export interface WindowLimit { readonly rows: number; readonly bytes: number }
 
 /**
@@ -11,13 +11,19 @@ export interface WindowLimit { readonly rows: number; readonly bytes: number }
 export type PageMode = 'before' | 'from' | 'around' | 'latest';
 
 const order = (a: TimelineRow, b: TimelineRow) => a.pos - b.pos || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-/** What a row costs the budget: its JSON length, near enough to its bytes for the mostly ASCII payloads. */
-const sizeOf = (row: TimelineRow) => JSON.stringify(row).length;
+const encoder = new TextEncoder();
+const sizeOf = (row: TimelineRow) => encoder.encode(JSON.stringify(row)).byteLength;
 export const isRow = (row: unknown): row is TimelineRow => {
   const value = row as Partial<TimelineRow> | undefined;
   return typeof value?.key === 'string' && typeof value.pos === 'number' && Number.isFinite(value.pos) && typeof value.seq === 'number' && typeof value.kind === 'string';
 };
 const pendingRow = (row: TimelineRow) => row.pos >= PENDING_ROW_POS;
+
+/** Display-only metadata carried through the row-to-item spread and omitted from JSON. */
+const rowExpansionRelease = Symbol('rowExpansionRelease');
+export function releaseRowExpansionOf(row: object): (() => void) | undefined {
+  return (row as { [rowExpansionRelease]?: () => void })[rowExpansionRelease];
+}
 
 /**
  * The rows of one lane this tab holds: a contiguous run of the lane's rows by `pos`, plus the pending
@@ -33,36 +39,57 @@ const pendingRow = (row: TimelineRow) => row.pos >= PENDING_ROW_POS;
 export class LaneWindow {
   hasBefore = false;
   hasAfter = false;
-  bytes = 0;
   /** The reader is nearer the window's bottom than its top; set by the view, true until it says otherwise. */
   readerAtEnd = true;
   /** The last page of older rows did not fit beside the reader's end; asking again would only repeat that. */
   olderFull = false;
   private placed: TimelineRow[] = [];
   private pending: TimelineRow[] = [];
-  private byKey = new Map<string, { row: TimelineRow; bytes: number }>();
+  private byKey = new Map<string, { row: TimelineRow; bytes: number; release?: () => void }>();
+  private baseBytes = 0;
+  /** Bounded LRU overlay of full rows expanded from truncated previews; oldest revert to preview first. */
+  private expanded = new Map<string, { row: TimelineRow; bytes: number }>();
+  private expandedBytes = 0;
   private view: readonly TimelineRow[] | undefined;
   /** While a page is on its way: the newest change the stream made to each key meanwhile. */
   private recent: Map<string, { seq: number; row?: TimelineRow }> | undefined;
   private requests = 0;
 
-  constructor(readonly limit: WindowLimit = WINDOW_LIMIT) {}
+  constructor(readonly limit: WindowLimit = WINDOW_LIMIT, private readonly releaseExpansion?: (key: string) => void) {}
+
+  get bytes(): number { return this.baseBytes + this.expandedBytes; }
 
   /** Every row, in order; the same array until something changes. */
   rows(): readonly TimelineRow[] {
-    return this.view ??= this.pending.length ? [...this.placed, ...this.pending] : this.placed.slice();
+    if (this.view) return this.view;
+    const base = this.pending.length ? [...this.placed, ...this.pending] : this.placed.slice();
+    if (this.expanded.size) {
+      for (let index = 0; index < base.length; index += 1) {
+        const full = this.expanded.get(base[index]!.key);
+        if (full) base[index] = full.row;
+      }
+    }
+    return this.view = base;
   }
 
   get count(): number { return this.placed.length + this.pending.length; }
-  get first(): TimelineRow | undefined { return this.placed[0]; }
-  get last(): TimelineRow | undefined { return this.placed.at(-1); }
-  get(key: string): TimelineRow | undefined { return this.byKey.get(key)?.row; }
+  get first(): TimelineRow | undefined {
+    const row = this.placed[0];
+    return row ? this.expanded.get(row.key)?.row ?? row : undefined;
+  }
+  get last(): TimelineRow | undefined {
+    const row = this.placed.at(-1);
+    return row ? this.expanded.get(row.key)?.row ?? row : undefined;
+  }
+  get(key: string): TimelineRow | undefined { return this.expanded.get(key)?.row ?? this.byKey.get(key)?.row; }
 
   clear(): void {
     this.placed = [];
     this.pending = [];
     this.byKey.clear();
-    this.bytes = 0;
+    this.baseBytes = 0;
+    this.expanded.clear();
+    this.expandedBytes = 0;
     this.hasBefore = false;
     this.hasAfter = false;
     this.view = undefined;
@@ -70,7 +97,7 @@ export class LaneWindow {
 
   /** The window becomes [rows]. `keepPending` holds on to the pending prompts, which a page from the middle of the lane does not carry. */
   replace(rows: readonly TimelineRow[], edges: { hasBefore: boolean; hasAfter: boolean }, keepPending = false): void {
-    const pending = keepPending ? this.pending : [];
+    const pending = keepPending ? this.pending.map((row) => this.byKey.get(row.key)!.row) : [];
     this.clear();
     this.olderFull = false;
     for (const row of rows) if (isRow(row) && !this.byKey.has(row.key)) this.insert(row);
@@ -145,11 +172,11 @@ export class LaneWindow {
     }
     if (mode === 'before') this.hasBefore = page.hasBefore;
     else this.hasAfter = page.hasAfter;
-    const edge = mode === 'before' ? this.first : this.last;
+    const edge = mode === 'before' ? this.placed[0] : this.placed.at(-1);
     this.evict(this.awayFromReader());
     const kept = added.filter((key) => this.byKey.has(key)).length;
     // The page's far end was given up again: the window is at its budget and the reader is at the other side.
-    const full = kept === 0 && (mode === 'before' ? this.first !== edge : this.last !== edge);
+    const full = kept === 0 && (mode === 'before' ? this.placed[0] !== edge : this.placed.at(-1) !== edge);
     if (mode === 'before') this.olderFull = full;
     return { added: kept, full };
   }
@@ -162,59 +189,104 @@ export class LaneWindow {
   /**
    * The newest rows within [limit], for a copy that only has to paint the first screen: the pending
    * prompts and the placed rows from the end, giving up whole places like the window does.
+   * Uses only the base (preview) rows and never exceeds [limit].
    */
   tail(limit: WindowLimit): { rows: readonly TimelineRow[]; hasBefore: boolean } {
     let rows = this.pending.length;
     let bytes = this.pending.reduce((sum, row) => sum + this.byKey.get(row.key)!.bytes, 0);
+    if (rows > limit.rows || bytes > limit.bytes) return { rows: [], hasBefore: this.placed.length > 0 || this.hasBefore };
     let start = this.placed.length;
     while (start > 0) {
       const pos = this.placed[start - 1]!.pos;
       let from = start;
       let cost = 0;
       while (from > 0 && this.placed[from - 1]!.pos === pos) { from -= 1; cost += this.byKey.get(this.placed[from]!.key)!.bytes; }
-      // At least one place stays, so the copy keeps its place in the lane.
-      if (start < this.placed.length && (rows + start - from > limit.rows || bytes + cost > limit.bytes)) break;
+      if (rows + start - from > limit.rows || bytes + cost > limit.bytes) break;
       rows += start - from;
       bytes += cost;
       start = from;
     }
-    if (start === 0) return { rows: this.rows(), hasBefore: this.hasBefore };
-    return { rows: [...this.placed.slice(start), ...this.pending], hasBefore: true };
+    return {
+      rows: [...this.placed.slice(start), ...this.pending].map((row) => this.byKey.get(row.key)!.row),
+      hasBefore: start > 0 || this.hasBefore,
+    };
   }
 
   /** The whole of a row that was sent cut, unless the row has changed since it was asked for. */
   expand(key: string, seq: number, full: Record<string, unknown>): boolean {
-    const held = this.byKey.get(key)?.row;
-    if (!held || held.seq !== seq || full.kind !== held.kind) return false;
+    const held = this.byKey.get(key);
+    if (!held || held.row.seq !== seq || full.kind !== held.row.kind) return false;
     const { truncated: _truncated, ...rest } = full;
-    this.remove(key);
-    this.insert({ ...rest, key, pos: held.pos, turn: held.turn, seq: held.seq, rev: held.rev } as TimelineRow);
+    const next = { ...rest, key, pos: held.row.pos, turn: held.row.turn, seq: held.row.seq, rev: held.row.rev } as TimelineRow;
+    const bytes = sizeOf(next);
+    if (!this.canExpand(bytes)) return false;
+    if (held.release) Object.assign(next, { [rowExpansionRelease]: held.release });
+    this.dropExpanded(key);
+    this.expanded.set(key, { row: next, bytes });
+    this.expandedBytes += bytes;
+    this.view = undefined;
+    this.trimExpanded();
     return true;
+  }
+
+  /** Expanding a row may replace older expanded overlays; it must keep all the preview rows and their places. */
+  canExpand(bytes: number): boolean {
+    return Number.isFinite(bytes) && bytes >= 0 && !this.over(this.count, this.baseBytes + bytes);
+  }
+
+  /** Drops an expanded full row so the window returns to its compact preview. */
+  collapse(key: string): boolean {
+    return this.dropExpanded(key);
   }
 
   private over(rows: number, bytes: number): boolean {
     return rows > this.limit.rows || bytes > this.limit.bytes;
   }
 
+  private trimExpanded(): void {
+    if (this.bytes <= this.limit.bytes) return;
+    for (const key of this.expanded.keys()) {
+      if (this.bytes <= this.limit.bytes) break;
+      this.dropExpanded(key);
+    }
+  }
+
+  private dropExpanded(key: string): boolean {
+    const held = this.expanded.get(key);
+    if (!held) return false;
+    this.expanded.delete(key);
+    this.expandedBytes -= held.bytes;
+    this.view = undefined;
+    return true;
+  }
+
   private evict(from: 'top' | 'bottom'): void {
+    this.trimExpanded();
     const list = this.placed;
     let rows = this.count;
     let bytes = this.bytes;
     let cut = 0;
-    // At least one row stays, so the window keeps its place in the lane.
+    // At least one place stays, so the window keeps its place in the lane.
     while (cut < list.length - 1 && this.over(rows, bytes)) {
       const at = (offset: number) => list[from === 'top' ? offset : list.length - 1 - offset]!;
       const pos = at(cut).pos;
-      while (cut < list.length - 1 && at(cut).pos === pos) {
-        rows -= 1;
-        bytes -= this.byKey.get(at(cut).key)!.bytes;
-        cut += 1;
+      let groupEnd = cut;
+      let groupBytes = 0;
+      while (groupEnd < list.length && at(groupEnd).pos === pos) {
+        const rowKey = at(groupEnd).key;
+        groupBytes += this.byKey.get(rowKey)!.bytes + (this.expanded.get(rowKey)?.bytes ?? 0);
+        groupEnd += 1;
       }
+      if (groupEnd >= list.length) break;
+      rows -= groupEnd - cut;
+      bytes -= groupBytes;
+      cut = groupEnd;
     }
     if (!cut) return;
     const gone = from === 'top' ? list.splice(0, cut) : list.splice(list.length - cut, cut);
     for (const row of gone) {
-      this.bytes -= this.byKey.get(row.key)!.bytes;
+      this.dropExpanded(row.key);
+      this.baseBytes -= this.byKey.get(row.key)!.bytes;
       this.byKey.delete(row.key);
     }
     if (from === 'top') this.hasBefore = true;
@@ -244,16 +316,20 @@ export class LaneWindow {
       if (order(list[middle]!, row) < 0) low = middle + 1;
       else high = middle;
     }
-    list.splice(low, 0, row);
+    const release: (() => void) | undefined = row.truncated && this.releaseExpansion ? () => {
+      if (this.byKey.get(row.key)?.release === release) this.releaseExpansion?.(row.key);
+    } : undefined;
+    list.splice(low, 0, release ? Object.assign({ ...row }, { [rowExpansionRelease]: release }) : row);
     const bytes = sizeOf(row);
-    this.byKey.set(row.key, { row, bytes });
-    this.bytes += bytes;
+    this.byKey.set(row.key, { row, bytes, release });
+    this.baseBytes += bytes;
     this.view = undefined;
   }
 
   private remove(key: string): boolean {
     const held = this.byKey.get(key);
     if (!held) return false;
+    this.dropExpanded(key);
     const list = pendingRow(held.row) ? this.pending : this.placed;
     let low = 0;
     let high = list.length;
@@ -265,7 +341,7 @@ export class LaneWindow {
     while (low < list.length && list[low]!.key !== key) low += 1;
     if (low < list.length) list.splice(low, 1);
     this.byKey.delete(key);
-    this.bytes -= held.bytes;
+    this.baseBytes -= held.bytes;
     this.view = undefined;
     return true;
   }

@@ -3,12 +3,13 @@ import type { NativeInteraction, Run, SessionControlSnapshot, SyncFrame, Timelin
 import { transformSync } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OutboxHandoff } from '@/app/session/nativeOutbox';
-import { NativeJobStore, SubagentStore, type SubagentTranscript } from '@/app/session/subagents';
+import { NativeJobStore, SubagentStore, subagentTitle, type SubagentTranscript } from '@/app/session/subagents';
 import { TurnCompletionNotifications } from '@/app/session/turnCompletionNotifications';
-import { SyncCache, type CacheBackend, type CachedLane } from './cache';
+import { idbBackend, SyncCache, type CacheBackend, type CachedLane } from './cache';
 import type { StreamListener, SyncTransport } from './protocol';
 import { timelineItems, withLocalOutbox } from './rows';
 import { HIDDEN_CLOSE_MS, SessionSync, type Visibility } from './session';
+import { releaseRowExpansionOf } from './window';
 
 /** One SSE stream the fake server holds open. */
 class FakeStream {
@@ -79,9 +80,14 @@ function memoryBackend(): CacheBackend & { records: Map<string, CachedLane> } {
   return {
     records,
     get: async (id) => records.get(id),
-    put: async (record) => { records.set(record.sessionId, structuredClone(record)); },
+    put: async (record, limit) => {
+      records.set(record.sessionId, structuredClone(record));
+      const excess = records.size - limit;
+      if (excess <= 0) return;
+      const oldest = [...records.values()].sort((a, b) => a.savedAt - b.savedAt).slice(0, excess);
+      for (const { sessionId } of oldest) records.delete(sessionId);
+    },
     delete: async (id) => { records.delete(id); },
-    list: async () => [...records.values()].map(({ sessionId, savedAt }) => ({ sessionId, savedAt })),
     clear: async () => { records.clear(); },
   };
 }
@@ -395,6 +401,132 @@ describe('sync v3 stream', () => {
     expect(server.reads.at(-1)).toBe('/api/sessions/s1/blobs/hash1');
     expect(sync.rows()[0]).toMatchObject({ text: 'the whole text', seq: 1, rev: 1 });
     expect(sync.rows()[0]!.truncated).toBeUndefined();
+    // Collapsing returns the compact preview without losing the row.
+    expect(sync.main.collapse('a')).toBe(true);
+    expect(sync.rows()[0]).toMatchObject({ text: 'preview', truncated: { blobRef: 'hash1', bytes: 90_000 } });
+  });
+
+  it('bounds expanded rows to the window byte budget, keeps saved copies compact, and aborts in-flight reads on close', async () => {
+    const backend = memoryBackend();
+    const sync = await started({ cache: new SyncCache(backend), limit: { rows: 10, bytes: 3_000 } });
+    server.live.open();
+    server.live.send(hello('G1', 3, 'snapshot'));
+    const mk = (key: string, pos: number, seq: number, ref: string): TimelineRow => ({
+      ...row(key, pos, seq, 'preview'),
+      truncated: { blobRef: ref, bytes: 1_200 },
+    });
+    server.live.send(snapshot('G1', 3, [mk('a', 1024, 1, 'h1'), mk('b', 2048, 2, 'h2'), mk('c', 3072, 3, 'h3')]));
+
+    const medium = 'x'.repeat(700);
+    server.answer('/blobs/h1', { ...row('a', 1024, 0, medium) });
+    server.answer('/blobs/h2', { ...row('b', 2048, 0, medium) });
+    server.answer('/blobs/h3', { ...row('c', 3072, 0, medium) });
+    expect(await sync.expand('a')).toBe(true);
+    expect(await sync.expand('b')).toBe(true);
+    expect(sync.main.window.bytes).toBeLessThanOrEqual(3_000);
+    // Expanding a third row exceeds the budget: the oldest expanded overlay reverts to its preview.
+    expect(await sync.expand('c')).toBe(true);
+    expect(sync.main.window.bytes).toBeLessThanOrEqual(3_000);
+    expect(keys(sync)).toEqual(['a', 'b', 'c']);
+    expect(sync.rows()[0]).toMatchObject({ text: 'preview', truncated: { blobRef: 'h1', bytes: 1_200 } });
+    expect(sync.rows()[1]).toMatchObject({ text: medium });
+    expect(sync.rows()[2]).toMatchObject({ text: medium });
+
+    // This response fits by itself but exceeds the budget with the previews. Its wire size matters, not its string length.
+    server.answer('/blobs/h1', { ...row('a', 1024, 0, '界'.repeat(700)) });
+    expect(await sync.expand('a')).toBe(false);
+    expect(keys(sync)).toEqual(['a', 'b', 'c']);
+    expect(sync.main.window.hasAfter).toBe(false);
+    expect(sync.main.window.bytes).toBeLessThanOrEqual(3_000);
+
+    // Saved copies keep only compact base previews, never expanded overlays.
+    const saved = sync.main.saved()!;
+    expect(saved.rows.map((item) => (item.kind === 'assistant' ? item.text : ''))).toEqual(['preview', 'preview', 'preview']);
+    const resetVersion = sync.store.get().resetVersion;
+    releaseRowExpansionOf(timelineItems(sync.rows(), 's1', [])[2]!)!();
+    expect(sync.rows()[2]).toMatchObject({ key: 'c', pos: 3072, text: 'preview' });
+    expect(sync.store.get().resetVersion).toBe(resetVersion);
+
+    // Closing the lane aborts in-flight expand and outline requests.
+    const signals: AbortSignal[] = [];
+    const origGet = server.get.bind(server);
+    vi.spyOn(server, 'get').mockImplementation(<T>(path: string, signal?: AbortSignal) => {
+      if (signal) signals.push(signal);
+      return origGet<T>(path, signal);
+    });
+    let releaseBlob!: () => void;
+    let releaseOutline!: () => void;
+    server.answer('/blobs/h1', { ...row('a', 1024, 0, 'late') }, new Promise((resolve) => { releaseBlob = resolve; }));
+    server.answer('/outline', { turnCount: 1, turns: [] }, new Promise((resolve) => { releaseOutline = resolve; }));
+    const pendingExpand = sync.expand('a');
+    const pendingOutline = sync.loadOutline();
+    expect(signals).toHaveLength(2);
+    expect(signals.every((signal) => !signal.aborted)).toBe(true);
+    sync.close();
+    expect(backend.records.get('s1')?.rows).toEqual(saved.rows);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    releaseBlob();
+    releaseOutline();
+    expect(await pendingExpand).toBe(false);
+    expect(await pendingOutline).toBeUndefined();
+  });
+
+  it('keeps an outline read through its own snapshot and aborts both reads at generation reset', async () => {
+    const sync = await started();
+    const stream = server.live;
+    stream.open();
+    stream.send(hello('G1', 1, 'snapshot'));
+    const signals: AbortSignal[] = [];
+    const get = server.get.bind(server);
+    vi.spyOn(server, 'get').mockImplementation(<T>(path: string, signal?: AbortSignal) => {
+      if (signal) signals.push(signal);
+      return get<T>(path, signal);
+    });
+    let finish!: () => void;
+    const outline = { generation: 'G1', turnCount: 1, turns: [] };
+    server.answer('/outline', outline, new Promise((resolve) => { finish = resolve; }));
+    const first = sync.loadOutline();
+    const same = sync.loadOutline();
+    stream.send(snapshot('G1', 1, [{ ...row('a', 1024, 1), truncated: { blobRef: 'first', bytes: 1024 } }]));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    finish();
+    expect(await first).toEqual({ turnCount: 1, turns: [] });
+    expect(await same).toEqual(await first);
+
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    server.answer('/outline', outline, gate);
+    server.answer('/blobs/first', row('a', 1024, 1, 'late'), gate);
+    const pending = sync.loadOutline();
+    const expand = sync.expand('a');
+    stream.send({ type: 'reset', generation: 'G2', reason: 'rebuilt' });
+    expect(signals.slice(1).map((signal) => signal.aborted)).toEqual([true, true]);
+    expect(await sync.expand('a')).toBe(false);
+    finish();
+    expect(await pending).toBeUndefined();
+    expect(await expand).toBe(false);
+  });
+
+  it('cancels an in-flight blob read when its preview is released', async () => {
+    const sync = await started();
+    const stream = server.live;
+    stream.open();
+    stream.send(hello('G1', 1, 'snapshot'));
+    stream.send(snapshot('G1', 1, [{ ...row('a', 1024, 1, 'preview'), truncated: { blobRef: 'first', bytes: 1024 } }]));
+    const get = server.get.bind(server);
+    let signal: AbortSignal | undefined;
+    let finish!: () => void;
+    vi.spyOn(server, 'get').mockImplementation(<T>(path: string, requestSignal?: AbortSignal) => {
+      signal = requestSignal;
+      return get<T>(path);
+    });
+    server.answer('/blobs/first', row('a', 1024, 1, 'late'), new Promise((resolve) => { finish = resolve; }));
+    const pending = sync.expand('a');
+    releaseRowExpansionOf(timelineItems(sync.rows(), 's1', [])[0]!)!();
+    expect(signal?.aborted).toBe(true);
+    finish();
+    expect(await pending).toBe(false);
+    expect(sync.rows()[0]).toMatchObject({ key: 'a', text: 'preview' });
   });
 });
 
@@ -693,6 +825,54 @@ describe('sync v3 session state', () => {
 describe('sync v3 cache', () => {
   const lane = (seq: number) => ({ generation: 'G', seq, rows: [row('a', 1024, seq)], hasBefore: false });
 
+  it('discards v1 copies and restores caching once a blocked database upgrade finishes', async () => {
+    const legacy: CachedLane = { ...lane(1), sessionId: 's1', savedAt: 1 };
+    const records = new Map([[legacy.sessionId, legacy]]);
+    const store = {
+      clear: vi.fn(() => records.clear()),
+      createIndex: vi.fn(),
+      get: (id: string) => {
+        const request = { result: records.get(id) } as IDBRequest<CachedLane | undefined>;
+        queueMicrotask(() => request.onsuccess?.(new Event('success')));
+        return request;
+      },
+    };
+    const transaction = { objectStore: vi.fn(() => store) };
+    const db = {
+      transaction: vi.fn(() => transaction), createObjectStore: vi.fn(() => store), close: vi.fn(),
+    } as unknown as IDBDatabase;
+    const upgrade = { result: db, transaction } as unknown as IDBOpenDBRequest;
+    const reopen = { result: db } as IDBOpenDBRequest;
+    const open = vi.fn().mockReturnValueOnce(upgrade).mockReturnValueOnce(reopen);
+    const backend = idbBackend({ open } as unknown as IDBFactory);
+
+    const blocked = backend.get('s1');
+    expect(open).toHaveBeenCalledWith('riffet-sync', 2);
+    upgrade.onblocked?.({ oldVersion: 1, newVersion: 2 } as IDBVersionChangeEvent);
+    expect(await blocked).toBeUndefined();
+    expect(db.transaction).not.toHaveBeenCalled();
+
+    upgrade.onupgradeneeded?.({ oldVersion: 1, newVersion: 2 } as IDBVersionChangeEvent);
+    upgrade.onsuccess?.(new Event('success'));
+    expect(transaction.objectStore).toHaveBeenCalledWith('lanes');
+    expect(store.clear).toHaveBeenCalledOnce();
+    expect(await backend.get('s1')).toBeUndefined();
+    const current: CachedLane = { ...lane(2), sessionId: 's1', savedAt: 2 };
+    records.set('s1', current);
+    expect(await backend.get('s1')).toEqual(current);
+    expect(open).toHaveBeenCalledOnce();
+
+    db.onversionchange?.({ oldVersion: 2, newVersion: null } as IDBVersionChangeEvent);
+    expect(db.close).toHaveBeenCalledOnce();
+    const fresh = backend.get('missing');
+    reopen.onupgradeneeded?.({ oldVersion: 0, newVersion: 2 } as IDBVersionChangeEvent);
+    reopen.onsuccess?.(new Event('success'));
+    expect(db.createObjectStore).toHaveBeenCalledWith('lanes', { keyPath: 'sessionId' });
+    expect(store.createIndex).toHaveBeenCalledWith('savedAt', 'savedAt');
+    expect(store.clear).toHaveBeenCalledOnce();
+    expect(await fresh).toBeUndefined();
+  });
+
   it('keeps the eight most recently saved conversations', async () => {
     const backend = memoryBackend();
     const cache = new SyncCache(backend);
@@ -731,6 +911,52 @@ describe('sync v3 cache', () => {
     expect(backend.records.size).toBe(0);
     expect(await cache.load('s1')).toBeUndefined();
   });
+
+  it('ignores a late load even when its tombstone has been evicted', async () => {
+    const backend = memoryBackend();
+    await backend.put({ ...lane(1), sessionId: 's1', savedAt: 1 }, 8);
+    const cache = new SyncCache(backend, 8, 1);
+    const get = backend.get.bind(backend);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    vi.spyOn(backend, 'get').mockImplementation(async (id) => {
+      const record = await get(id);
+      await gate;
+      return record;
+    });
+    const pending = cache.load('s1');
+    await cache.forget('s1');
+    await cache.forget('s2');
+    finish();
+    expect(await pending).toBeUndefined();
+    expect(cache.peek('s1')).toBeUndefined();
+  });
+
+  it('bounds deleted tombstones FIFO and clears them on sign out, and skips caching oversized tail rows', async () => {
+    const backend = memoryBackend();
+    const cache = new SyncCache(backend, 8, 2);
+    await cache.forget('s1');
+    await cache.forget('s2');
+    await cache.forget('s3');
+    // s1 was evicted from the tombstone set while s2 and s3 remain blocked.
+    await cache.save('s1', lane(1));
+    await cache.save('s2', lane(2));
+    await cache.save('s3', lane(3));
+    expect(cache.peek('s1')).toEqual(lane(1));
+    expect(cache.peek('s2')).toBeUndefined();
+    expect(cache.peek('s3')).toBeUndefined();
+    // Signing out clears tombstones so a subsequent sign-in can cache again.
+    await cache.clear();
+    await cache.save('s2', lane(4));
+    expect(cache.peek('s2')).toEqual(lane(4));
+
+    // A tail row exceeding the 1 MiB cache budget is not persisted as an oversized copy.
+    const sync = await started({ cache: new SyncCache(backend) });
+    server.live.open();
+    server.live.send(hello('G1', 1, 'snapshot'));
+    server.live.send(snapshot('G1', 1, [row('huge', 1024, 1, 'y'.repeat(1_200_000))], false));
+    expect(sync.main.saved()).toBeUndefined();
+  });
 });
 
 describe('sync v3 summary consistency', () => {
@@ -751,7 +977,7 @@ describe('sync v3 summary consistency', () => {
     const onUpserts = (rows) => {${section('      onUpserts: (rows) => {', '\n      },', true)}\n};
     const onControl = (frame) => {${section("      if (frame.type === 'hello' || frame.type === 'session') {", '\n      if (completed) {')}\nreturn completed;\n};
   `)}\nreturn { onUpserts, onControl, hydrateSummaries };`);
-  const bindLanes = new Function('sync', 'subagents', 'watchedPanels', 'identityEpoch', 'session', 'store', 'timelineItems', 'coalesced', compile(section('    const watched = new Map<string, LaneSync>();', '\n    syncToolSummaries.current')));
+  const bindLanes = new Function('sync', 'subagents', 'watchedPanels', 'identityEpoch', 'session', 'store', 'timelineItems', 'coalesced', compile(section('    const watched = new Map<', '\n    syncToolSummaries.current')));
   const tool = (call: string, seq: number, running: boolean, agentId = 'same-agent'): Extract<TimelineRow, { kind: 'tool' }> => ({
     ...row(`tool:${call}`, seq * 1024, seq), kind: 'tool',
     event: { ...row(call, 0, seq).event, type: 'tool_call', data: { toolCallId: call } },
@@ -835,12 +1061,14 @@ describe('sync v3 summary consistency', () => {
   it('separates a reclaimed alias from its old agent and follows its lane again after reset and rebinding', async () => {
     const { subagents, stream, stop } = await consumer();
     let unwatch: (() => void) | undefined;
+    let unwatchAgain: (() => void) | undefined;
     try {
       stream.open();
       stream.send(hello('G1', 1, 'snapshot', { session: thread('T1') }));
       stream.send(snapshot('G1', 1, [tool('call-1', 1, true, 'agent-A')]));
       stream.send(rowsFrame('G1', 2, 2, [tool('call-9', 2, true, 'agent-A')]));
       unwatch = subagents.lanes!.watch('call-9');
+      unwatchAgain = subagents.lanes!.watch('call-9');
       const oldLane = server.liveFor('sub:call-9')!;
       oldLane.open();
       oldLane.send(hello('CA', 1, 'snapshot', { lane: 'sub:call-9' }));
@@ -850,7 +1078,7 @@ describe('sync v3 summary consistency', () => {
 
       stream.send(rowsFrame('G1', 3, 3, [tool('call-9', 3, true, 'agent-B')]));
       expect(subagents.getSnapshot()).toHaveLength(2);
-      expect(subagents.get('call-1')).toMatchObject({ agentId: 'agent-A', events: [expect.objectContaining({ projectionKey: 'history-A' })] });
+      expect(subagents.get('call-1')).toMatchObject({ agentId: 'agent-A', lane: 'sub:call-1', events: [], synced: false });
       expect(subagents.get('call-9')).toMatchObject({ agentId: 'agent-B', lane: 'sub:call-9', events: [] });
       expect(subagents.get('call-9')?.timeline).toBeUndefined();
       expect(subagents.get('call-9')?.history).toBeUndefined();
@@ -861,7 +1089,7 @@ describe('sync v3 summary consistency', () => {
       stream.send(rowsFrame('G1', 5, 5, [tool('call-11', 5, true, 'agent-B')]));
       expect(subagents.canonical('call-11')).toBe('call-9');
       expect(subagents.get('call-11')).toMatchObject({ agentId: 'agent-B', lane: 'sub:call-11', events: [] });
-      expect(subagents.get('call-1')?.events).toHaveLength(1);
+      expect(subagents.get('call-1')?.events).toHaveLength(0);
       expect(subagents.getSnapshot()).toHaveLength(2);
 
       stream.send({ type: 'reset', generation: 'G2', reason: 'rebuilt' });
@@ -880,7 +1108,7 @@ describe('sync v3 summary consistency', () => {
       repaired.send(snapshot('CB', 1, [row('history-B', 1024, 1)]));
       await vi.advanceTimersByTimeAsync(0);
       expect(subagents.get('call-9')?.events).toEqual([expect.objectContaining({ projectionKey: 'history-B' })]);
-    } finally { unwatch?.(); stop(); }
+    } finally { unwatch?.(); unwatchAgain?.(); stop(); }
     expect(server.liveFor('sub:call-20')).toBeUndefined();
   });
 
@@ -917,6 +1145,45 @@ describe('sync v3 summary consistency', () => {
       expect(subagents.get('new-call')).toMatchObject({ running: false, status: 'completed' });
       expect(jobs.get('new-call')).toMatchObject({ status: 'succeeded' });
       expect(subagents.get('old-call')).toBeUndefined();
+    } finally { stop(); }
+  });
+
+  it('releases each closed subagent transcript body and reloads it on reopen', async () => {
+    const { subagents, stream, stop } = await consumer();
+    try {
+      stream.open();
+      stream.send(hello('G1', 1, 'snapshot', { session: thread('T1') }));
+      stream.send(snapshot('G1', 1, [tool('c1', 1, false, 'a1')]));
+      stream.send(rowsFrame('G1', 2, 3, [tool('c2', 2, false, 'a2'), tool('c3', 3, false, 'a3')]));
+      const openAndClose = async (call: string, text: string) => {
+        const unwatch = subagents.lanes!.watch(call);
+        const childStream = server.liveFor(`sub:${call}`)!;
+        childStream.open();
+        childStream.send(hello(`G-${call}`, 1, 'snapshot', { lane: `sub:${call}` }));
+        childStream.send(snapshot(`G-${call}`, 1, [row(`${call}:r1`, 1024, 1, text)]));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(subagents.get(call)?.events).toHaveLength(1);
+        unwatch();
+        expect(subagents.get(call)).toMatchObject({ lane: `sub:${call}`, events: [], synced: false });
+        expect(subagents.get(call)?.timeline).toBeUndefined();
+        expect(server.liveFor(`sub:${call}`)).toBeUndefined();
+      };
+      await openAndClose('c1', 'first child');
+      await openAndClose('c2', 'second child');
+      await openAndClose('c3', 'third child');
+      expect(subagents.get('c1')?.agentId).toBe('a1');
+
+      // Reopening c1 re-streams its lane and restores its transcript.
+      const unwatch = subagents.lanes!.watch('c1');
+      try {
+        const reopened = server.liveFor('sub:c1')!;
+        reopened.open();
+        reopened.send(hello('G-c1-2', 1, 'snapshot', { lane: 'sub:c1' }));
+        reopened.send(snapshot('G-c1-2', 1, [row('c1:r1', 1024, 1, 'first child')]));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(subagents.get('c1')).toMatchObject({ agentId: 'a1', synced: true });
+        expect(subagents.get('c1')?.events).toHaveLength(1);
+      } finally { unwatch(); }
     } finally { stop(); }
   });
 });
@@ -975,6 +1242,58 @@ describe('sync v3 subagent store', () => {
     expect(store.get('call_1')?.running).toBe(true);
     store.clear();
     expect(store.getSnapshot()).toEqual([]);
+  });
+
+  it('keeps a watched transcript and releases its body when the last viewer leaves', () => {
+    const store = new SubagentStore();
+    const promptRow = (key: string, text: string): TimelineRow => ({
+      key, pos: 1024, turn: 'turn:1', seq: 1, rev: 1,
+      kind: 'user',
+      text,
+      attachments: [],
+      event: { type: 'user_message_chunk', data: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text } }, createdAt: '2026-10-25T00:00:00Z', lastAt: '2026-10-25T00:00:00Z', sourceIds: [key] },
+    });
+    const loadChild = (id: string, agentId: string, prompt: string, over: Partial<SubagentTranscript> = {}) => {
+      const items = timelineItems([promptRow(`${id}:p`, prompt)], 's1', []);
+      store.set(id, transcript(agentId, {
+        lane: `sub:${id}`,
+        subagentType: 'explore',
+        status: 'completed',
+        running: false,
+        events: items.map((item) => item.event),
+        timeline: items,
+        history: { generation: 'C1', hasMore: false },
+        synced: true,
+        ...over,
+      }));
+    };
+
+    const unwatch1 = store.retainBody('call_1');
+    const unwatch1b = store.retainBody('call_1');
+    loadChild('call_1', 'agent-1', 'Investigate memory leak\nmore details');
+    // Closing one of two watchers on the same child keeps it pinned.
+    unwatch1();
+    const unwatch2 = store.retainBody('call_2');
+    loadChild('call_2', 'agent-2', 'Check cache eviction');
+    unwatch2();
+    expect(store.get('call_1')?.events).toHaveLength(1);
+    const evicted2 = store.get('call_2')!;
+    expect(evicted2.events).toEqual([]);
+    expect(evicted2.timeline).toBeUndefined();
+    expect(evicted2.history).toBeUndefined();
+    expect(evicted2.synced).toBe(false);
+    expect(evicted2).toMatchObject({ agentId: 'agent-2', lane: 'sub:call_2', subagentType: 'explore', status: 'completed' });
+    expect(subagentTitle({ toolCallId: 'call_2', transcript: evicted2 })).toBe('Check cache eviction');
+
+    // Paging can leave the prompt row outside the held window before the panel closes.
+    const watched = store.get('call_1')!;
+    store.set('call_1', { ...watched, events: [], timeline: [] });
+    unwatch1b();
+    const released = store.get('call_1')!;
+    expect(released.events).toEqual([]);
+    expect(released.timeline).toBeUndefined();
+    expect(released.synced).toBe(false);
+    expect(subagentTitle({ toolCallId: 'call_1', transcript: released })).toBe('Investigate memory leak');
   });
 });
 

@@ -1,4 +1,4 @@
-import type { Run, SyncLane, TraceLane, TracePrompt, TraceRequest, TraceRequests, TraceRow, TraceUsageStep } from '@contracts';
+import { TRACE_BUDGET, type Run, type SyncLane, type TraceLane, type TracePrompt, type TraceRequest, type TraceRequests, type TraceRow, type TraceUsageStep } from '@contracts';
 
 /*
  * The trace's two readings of one lane (docs/TRACE.md):
@@ -86,6 +86,111 @@ export function addStep(into: Tokens, step: TraceUsageStep): void {
   into.output += add(step.outputTokens);
   into.reasoning += add(step.reasoningTokens);
   if (step.tokens === 'estimated') into.estimated = true;
+}
+
+/** Maximum estimated bytes of index rows retained in one Trace view. */
+export const TRACE_INDEX_BYTE_BUDGET = TRACE_BUDGET.requestRetainedBytes;
+
+/** Fixed per-row JS heap estimate covering object slots, map entries, and folded span/line overhead. */
+const ROW_BASE_OVERHEAD_BYTES = 256;
+
+const stringBytes = (value: string | undefined): number => (value ? value.length * 2 : 0);
+
+/** Estimates the retained JS heap bytes of one `TraceRow` and its derived index structures. */
+export function estimateTraceRowBytes(row: TraceRow): number {
+  return ROW_BASE_OVERHEAD_BYTES
+    + stringBytes(row.kind)
+    + stringBytes(row.nativeId)
+    + stringBytes(row.turnId)
+    + stringBytes(row.at)
+    + stringBytes(row.type)
+    + stringBytes(row.runId)
+    + stringBytes(row.toolCallId)
+    + stringBytes(row.status)
+    + stringBytes(row.name)
+    + stringBytes(row.toolKind)
+    + stringBytes(row.text)
+    + stringBytes(row.lane);
+}
+
+export type TraceCapReason = 'rows' | 'bytes';
+
+export interface AppendTraceRowsResult {
+  rows: TraceRow[];
+  bytes: number;
+  added: number;
+  /** True when at least one incoming row was dropped due to the row or byte budget. */
+  capped: boolean;
+  capReason?: TraceCapReason;
+}
+
+/** True when no further row could fit inside the row or byte budget. */
+export function isTraceBudgetExhausted(
+  rowCount: number,
+  bytes: number,
+  maxRows: number = TRACE_BUDGET.webRows,
+  maxBytes: number = TRACE_INDEX_BYTE_BUDGET,
+): boolean {
+  return rowCount >= maxRows || bytes + ROW_BASE_OVERHEAD_BYTES > maxBytes;
+}
+
+/**
+ * Appends strictly newer rows (`row.seq > lastSeq`) without exceeding `maxRows` or `maxBytes`.
+ */
+export function appendTraceRowsWithinBudget(
+  existing: readonly TraceRow[],
+  existingBytes: number,
+  incoming: readonly TraceRow[],
+  maxRows: number = TRACE_BUDGET.webRows,
+  maxBytes: number = TRACE_INDEX_BYTE_BUDGET,
+): AppendTraceRowsResult {
+  let lastSeq = existing.at(-1)?.seq ?? 0;
+  let bytes = existingBytes;
+  let count = existing.length;
+  let capped = false;
+  let capReason: TraceCapReason | undefined;
+  let accepted: TraceRow[] | undefined;
+
+  for (const row of incoming) {
+    if (row.seq <= lastSeq) continue;
+    if (count >= maxRows) {
+      capped = true;
+      capReason = 'rows';
+      break;
+    }
+    const rowBytes = estimateTraceRowBytes(row);
+    if (bytes + rowBytes > maxBytes) {
+      capped = true;
+      capReason = 'bytes';
+      break;
+    }
+    accepted ??= [];
+    accepted.push(row);
+    bytes += rowBytes;
+    count += 1;
+    lastSeq = row.seq;
+  }
+
+  const rows = accepted ? existing.concat(accepted) : (existing as TraceRow[]);
+  return {
+    rows,
+    bytes,
+    added: accepted?.length ?? 0,
+    capped,
+    ...(capReason ? { capReason } : {}),
+  };
+}
+
+/** Binary search in a seq-ascending `TraceRow` list, avoiding a retained seq-to-row Map. */
+export function findRowBySeq(rows: readonly TraceRow[], seq: number): TraceRow | undefined {
+  let lo = 0, hi = rows.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const row = rows[mid]!;
+    if (row.seq === seq) return row;
+    if (row.seq < seq) lo = mid + 1; else hi = mid - 1;
+  }
+  return undefined;
 }
 
 export const timeOf = (row: TraceRow): number => Date.parse(row.at);
@@ -251,13 +356,12 @@ export function fold(rows: readonly TraceRow[], steps: readonly TraceUsageStep[]
   });
   const turnByRun = new Map<string, Turn>();
   for (const turn of turns) if (turn.runId) turnByRun.set(turn.runId, turn);
-  const sorted = [...turns].sort((a, b) => a.start - b.start);
-  const laneStart = sorted[0]?.start ?? Infinity, laneEnd = sorted.reduce((max, turn) => Math.max(max, turn.end), -Infinity);
+  const laneStart = turns[0]?.start ?? Infinity, laneEnd = turns.reduce((max, turn) => Math.max(max, turn.end), -Infinity);
   for (const step of wanted) {
     const at = step.startedAt ?? step.endedAt ?? step.at;
     if (lane !== 'main' && (at < laneStart - 1000 || at > laneEnd + 1000)) continue;
     let home = step.runId && lane === 'main' ? turnByRun.get(step.runId) : undefined;
-    if (!home) home = sorted.find((turn) => at >= turn.start - 1000 && at <= turn.end + 1000);
+    if (!home) home = turns.find((turn) => at >= turn.start - 1000 && at <= turn.end + 1000);
     if (!home) continue;
     const end = step.endedAt ?? at;
     const start = step.startedAt ?? (step.durationMs !== undefined ? end - step.durationMs : end);
@@ -314,12 +418,14 @@ export interface Filter {
 function haystackOf(item: Item | TraceRow): Array<string | undefined> {
   if ('seq' in item) return [item.kind, item.type, item.nativeId, item.text, item.name, item.toolCallId, item.status, String(item.seq)];
   if (item.type === 'step') return [item.step.model, item.step.requestedModel, item.step.key, item.step.nativeMessageId, item.step.runId];
-  return [item.title, item.name, item.kind, item.toolCallId, item.status, item.toolKind, ...item.rows.flatMap((row) => [row.nativeId, row.text])];
+  return [item.title, item.name, item.kind, item.toolCallId, item.status, item.toolKind];
 }
 
 function matchesQuery(item: Item | TraceRow, query: string): boolean {
   if (!query) return true;
-  return haystackOf(item).some((value) => value !== undefined && value.toLowerCase().includes(query));
+  const matches = (value: string | undefined) => value !== undefined && value.toLowerCase().includes(query);
+  return haystackOf(item).some(matches)
+    || (!('seq' in item) && item.type === 'span' && item.rows.some((row) => matches(row.nativeId) || matches(row.text)));
 }
 
 const inRange = (start: number, end: number, range: readonly [number, number] | undefined) => !range || (end >= range[0] && start <= range[1]);
@@ -361,10 +467,14 @@ export function spanLines(folded: Folded, filter: Filter, collapsed: ReadonlySet
   const filtering = filter.query !== '' || filter.errorsOnly || filter.range !== undefined;
   const all = folded.loose ? [folded.loose, ...folded.turns] : folded.turns;
   for (const turn of all) {
+    const expanded = !collapsed.has(turn.id);
     const items: Array<Extract<Line, { type: 'item' }>> = [];
+    let shown = 0;
     let request = 0, model: string | undefined, parent: string | undefined;
     for (const item of turn.children) {
       const visible = itemVisible(item, filter);
+      if (visible) shown += 1;
+      if (!expanded) continue;
       if (item.type === 'step') {
         request += 1;
         const name = item.step.model ?? item.step.requestedModel;
@@ -378,10 +488,9 @@ export function spanLines(folded: Folded, filter: Filter, collapsed: ReadonlySet
       items.push({ type: 'item', item, turn, ...(parent && isOutput(item) ? { parent } : {}) });
     }
     const turnMatches = filter.errorsOnly ? Boolean(turn.error || turn.status === 'failed') : false;
-    if (filtering && items.length === 0 && !turnMatches) continue;
-    const expanded = !collapsed.has(turn.id);
-    lines.push({ type: 'turn', turn, expanded, shown: items.length });
-    if (expanded) lines.push(...items);
+    if (filtering && shown === 0 && !turnMatches) continue;
+    lines.push({ type: 'turn', turn, expanded, shown });
+    for (const item of items) lines.push(item);
   }
   return lines;
 }

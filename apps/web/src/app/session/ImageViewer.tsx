@@ -6,7 +6,7 @@ import { IconDownload, IconImage, IconTextSelect, IconX } from '@/components/ico
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Tip } from '@/components/ui/tooltip';
-import { ocrCapabilities } from '@/lib/api';
+import { imageDisplayUrl, imageOriginalUrl, ocrCapabilities } from '@/lib/api';
 import { canReadOcrBlob, parseOcrTarget, recognizeImage } from './imageOcr';
 import { getImageOcrSelection } from './ImageOcrLayer';
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -150,13 +150,15 @@ interface ZoomableImageProps {
  */
 export function ZoomableImage(props: ZoomableImageProps) {
   const printing = useContext(PrintRenderingContext);
-  if (printing) return <PrintImage key={props.src} src={props.src} name={props.name} />;
+  const src = imageOriginalUrl(props.src);
+  if (printing) return <PrintImage key={src} src={src} name={props.name} />;
   // Keyed so whether the image started behind a placeholder, and how far it has loaded, belong to one URL.
-  return <ZoomableImageFrame key={props.src} {...props} />;
+  return <ZoomableImageFrame key={src} {...props} src={src} />;
 }
 
 function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight = 320, placeholder: reserve = 'small' }: ZoomableImageProps) {
   const { t } = useLingui();
+  const displaySrc = imageDisplayUrl(src);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   // While easing to the settled box: the explicit height being transitioned to.
@@ -169,7 +171,7 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
     const timer = window.setTimeout(() => setSettling(undefined), 320);
     return () => window.clearTimeout(timer);
   }, [settling]);
-  const known = size ?? loadedImageSize(src);
+  const known = size ?? loadedImageSize(displaySrc);
   // Only an image that was not ready on mount had a placeholder to fade out of.
   const [placeholder] = useState(!known);
   const pending = !known && !loaded;
@@ -212,7 +214,7 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
             )}
             style={{ maxHeight, ...style }}
             {...(known ? { width: known.width, height: known.height } : {})}
-            src={src}
+            src={displaySrc}
             alt={name}
             loading="lazy"
             decoding="async"
@@ -221,7 +223,7 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
               const natural = { width: image.naturalWidth, height: image.naturalHeight };
               setLoaded(true);
               if (natural.width <= 0 || natural.height <= 0 || !frame.current) return;
-              rememberImageSize(src, natural.width, natural.height);
+              rememberImageSize(displaySrc, natural.width, natural.height);
               const target = settledHeight(image, frame.current, natural, maxHeight);
               // The placeholder already holds an explicit height to ease from; while the page
               // assembles there is nothing to ease from, the image is part of what appears.
@@ -431,10 +433,12 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
       return () => { alive = false; settle.current?.(); settle.current = null; };
     }
 
-    const natural: Size | undefined =
+    const thumbSrc = thumbEl?.getAttribute('src');
+    const natural: Size | undefined = initialSize ?? (
       thumbEl instanceof HTMLImageElement && thumbEl.complete && thumbEl.naturalWidth > 0
         ? { w: thumbEl.naturalWidth, h: thumbEl.naturalHeight }
-        : initialSize;
+        : undefined);
+    const cappedThumb = !initialSize && thumbSrc && imageOriginalUrl(thumbSrc) !== thumbSrc;
 
     const isRealReady = () => real.complete && real.naturalWidth > 0 && real.dataset.zoomPanReady === 'true';
 
@@ -446,6 +450,8 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
       const box = { w: Math.max(0, Math.floor(frameEl.offsetWidth - 1)), h: Math.max(0, Math.floor(frameEl.offsetHeight - 1)) };
       if (box.w <= 0 || box.h <= 0) return undefined;
       const scale = fitScale(natural, box);
+      // A thumbnail can predict a fit that scales down. At 100%, the original may fill more of the viewer.
+      if (cappedThumb && scale === 1) return undefined;
       const width = natural.w * scale;
       const height = natural.h * scale;
       const innerW = Math.max(box.w, Math.floor(width + IMAGE_GUTTER * 2));
@@ -630,6 +636,7 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
   const closer = useRef<Closer | null>(null);
   const closing = useRef(false);
   const dialog = useRef<HTMLDivElement>(null);
+  const originalSrc = imageOriginalUrl(src);
   useEffect(() => {
     if (!open) closing.current = false;
   }, [open]);
@@ -664,8 +671,8 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
         onCloseAutoFocus={(event) => { if (pointer.current && !fromField.current) event.preventDefault(); pointer.current = false; }}
       >
         <ViewerBody
-          key={src}
-          src={src}
+          key={originalSrc}
+          src={originalSrc}
           name={name}
           thumb={() => thumb?.() ?? (trigger.current?.matches('img') ? trigger.current : (trigger.current?.querySelector('img[data-image-thumb]') ?? trigger.current?.querySelector('img')))}
           closer={closer}

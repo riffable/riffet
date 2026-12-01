@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ServerInfo } from '@contracts';
-import { requestResponse, subscribeServerReachability, type ServerReachabilityEvent } from '@/lib/api';
+import { api, requestResponse, subscribeServerReachability, type Bootstrap, type ServerReachabilityEvent } from '@/lib/api';
 import { HttpError } from '@/lib/errors';
 import { forgetServer, locate } from '@/lib/server-routing';
 import { isUncertainRequest } from '../session/nativeOutbox';
@@ -216,5 +216,51 @@ describe('server availability', () => {
     lists.fail('无法连接 Riffet 服务器', true);
     expect(lists.get().status).toBe('offline');
     expect(lists.get().bootUnreachable).toBe(true);
+  });
+
+  it('keeps the manual reconnect and discards deferred pushes from the old stream while bootstrap is pending', async () => {
+    let finishBootstrap!: (value: Bootstrap) => void;
+    vi.spyOn(api, 'bootstrap').mockReturnValue(new Promise((resolve) => { finishBootstrap = resolve; }));
+    vi.spyOn(api, 'sessionsIfChanged').mockResolvedValue({ unchanged: true });
+    vi.spyOn(api, 'terminalsIfChanged').mockResolvedValue({ unchanged: true });
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource extends EventTarget {
+      constructor() { super(); sources.push(this); }
+      close = vi.fn();
+      push(marks: number) { this.dispatchEvent(new MessageEvent('changed', { data: JSON.stringify({ marks }) })); }
+    }
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout, setInterval, clearInterval }));
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+
+    const lists = createListsStore({
+      settings: createSettingsStore({}), selectedSessionId: () => '', handlers: { selectSession() {}, reload() {} },
+      cache: { load: () => undefined, save() {}, refresh() {}, clear() {}, retire() {} },
+    });
+    const changed = vi.fn();
+    const unsubscribe = lists.onChanged(changed);
+    const bootstrap = lists.load();
+    const disconnect = lists.connect();
+    try {
+      expect(sources).toHaveLength(0);
+      lists.retryConnection();
+      sources[0]!.push(1);
+      lists.retryConnection();
+      expect(sources[0]!.close).toHaveBeenCalledOnce();
+      sources[0]!.push(2);
+      sources[1]!.push(3);
+      sources[1]!.push(4);
+      finishBootstrap({ projects: [], sessions: [], terminals: [], settings: {}, csrfToken: '' });
+      await bootstrap;
+
+      expect(sources).toHaveLength(2);
+      expect(sources[1]!.close).not.toHaveBeenCalled();
+      expect(changed.mock.calls).toEqual([[{ marks: 4 }]]);
+    } finally {
+      disconnect();
+      unsubscribe();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

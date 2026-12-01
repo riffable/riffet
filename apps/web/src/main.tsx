@@ -10,6 +10,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { installFocusRingPolicy } from './lib/focus-ring';
 import { startMainThreadMonitor } from './lib/main-thread-monitor';
 import { startClientMetrics } from './lib/client-metrics';
+import { startCacheIdleTrim } from './lib/cache-registry';
 import { toast } from './lib/toast';
 import './lib/theme';
 import './lib/display-settings';
@@ -22,6 +23,8 @@ import './styles/index.css';
 installFocusRingPolicy();
 startMainThreadMonitor();
 startClientMetrics();
+const stopCacheIdleTrim = startCacheIdleTrim();
+import.meta.hot?.dispose(stopCacheIdleTrim);
 
 // Development only: every layout shift no transition accounts for, and every spinner or disabled
 // state that came and went too fast to mean anything, is reported in the console (docs/WEB.md,

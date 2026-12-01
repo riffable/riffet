@@ -75,16 +75,17 @@ const SOCKET_AWAY_MS = 20_000;
 
 /** How many conversations' last requested colours are remembered. */
 const REQUESTED_APPEARANCE_LIMIT = 6;
-/** Set once a WebGL context is lost or cannot be made: later terminals in this page use the DOM renderer. */
-let webglUnavailable = false;
 /**
  * Capability-based WebGL2 check across desktop Chromium, Firefox, and Safari.
  * Touch / mobile WebViews keep the DOM renderer to respect tight GPU context limits and battery.
  */
-const useWebgl = () => !webglUnavailable
-  && !/CriOS|FxiOS|Android|Mobile/.test(navigator.userAgent)
+const useWebgl = () => !/CriOS|FxiOS|Android|Mobile/.test(navigator.userAgent)
   && !window.matchMedia('(pointer: coarse)').matches
   && typeof WebGL2RenderingContext !== 'undefined';
+
+function disposeWebgl(addon: WebglAddon): void {
+  try { addon.dispose(); } catch { /* xterm may already have disposed a lost renderer */ }
+}
 
 /** The colours this page last asked each conversation's pane for. */
 const requestedAppearances = boundedCache<string, { key: string } | null>({ limit: REQUESTED_APPEARANCE_LIMIT });
@@ -92,6 +93,8 @@ const requestedAppearances = boundedCache<string, { key: string } | null>({ limi
 interface Props {
   terminal: TerminalInfo;
   active: boolean;
+  /** Whether this terminal surface is currently shown; hidden keep-alive instances release WebGL. */
+  visible?: boolean;
   onChanged: (terminal: TerminalInfo) => void;
   onClose?: (terminal: TerminalInfo) => void;
   onError: (message: string) => void;
@@ -114,7 +117,8 @@ interface Props {
  */
 type LeaseMessage = 'checking' | 'control' | 'other-device' | 'readonly' | 'takeover' | 'requesting' | { text: string };
 
-export function TerminalView({ terminal, active, onChanged, onClose, onError, toolbar = true, showTitle = true, autoFocus = true, floatingDots = false, className, actions, leading }: Props) {  const { t } = useLingui();
+export function TerminalView({ terminal, active, visible = true, onChanged, onClose, onError, toolbar = true, showTitle = true, autoFocus = true, floatingDots = false, className, actions, leading }: Props) {
+  const { t } = useLingui();
   // Key names are UI labels for the on-screen keyboard; the key data stays exactly as xterm expects.
   const space = t`空格`;
   const up = t`上`;
@@ -178,7 +182,6 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     scrollOnInput: terminalScrollOnInput,
     scrollOnOutput: terminalScrollOnOutput,
     scrollSensitivity: terminalScrollSensitivity,
-    renderer: terminalRenderer,
     bell: terminalBell,
   });
   terminalOptionsRef.current = {
@@ -196,7 +199,6 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     scrollOnInput: terminalScrollOnInput,
     scrollOnOutput: terminalScrollOnOutput,
     scrollSensitivity: terminalScrollSensitivity,
-    renderer: terminalRenderer,
     bell: terminalBell,
   };
   const [bellFlash, setBellFlash] = useState(false);
@@ -379,7 +381,7 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
   const fit = useCallback(() => {
     const term = termRef.current;
     const fitAddon = fitRef.current;
-    if (!term || !fitAddon || !active || !hostRef.current?.clientWidth) return;
+    if (!term || !fitAddon || !active || !visible || document.visibilityState === 'hidden' || !hostRef.current?.clientWidth) return;
     try {
       if (controlRef.current) fitAddon.fit();
       else {
@@ -411,7 +413,7 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     } catch (error) {
       onErrorRef.current(errorMessage(error, t`无法调整终端尺寸`));
     }
-  }, [active, clientId, send]);
+  }, [active, visible, clientId, send]);
   fitCallbackRef.current = fit;
   useEffect(() => () => window.clearTimeout(resizeRetryRef.current), []);
   useEffect(() => {
@@ -569,21 +571,6 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     });
     termRef.current = term;
     fitRef.current = fitAddon;
-    if (initial.renderer === 'auto' && useWebgl()) {
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => {
-          webglUnavailable = true;
-          webgl.dispose();
-          if (webglRef.current === webgl) webglRef.current = null;
-          requestAnimationFrame(() => fitCallbackRef.current());
-        });
-        term.loadAddon(webgl);
-        webglRef.current = webgl;
-      } catch {
-        webglUnavailable = true;
-      }
-    }
     let copyTimer: number | undefined;
     const selectionSubscription = term.onSelectionChange(() => {
       if (!terminalOptionsRef.current.copyOnSelect) return;
@@ -645,8 +632,9 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
       host.removeEventListener('paste', onPaste, true);
       smoothScroll.dispose();
       resizeObserver.disconnect();
-      webglRef.current?.dispose();
+      const webgl = webglRef.current;
       webglRef.current = null;
+      if (webgl) disposeWebgl(webgl);
       clearPromptMarkers();
       term.dispose();
       pendingWriteCharsRef.current = 0;
@@ -673,7 +661,7 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     term.options.cursorBlink = terminalCursorBlink;
     term.options.macOptionIsMeta = terminalMacOptionIsMeta;
     term.options.scrollOnUserInput = terminalScrollOnInput;
-    webglRef.current?.clearTextureAtlas();
+    try { webglRef.current?.clearTextureAtlas(); } catch { /* context lost */ }
     fitCallbackRef.current();
   }, [
     terminalFontFamily, terminalFontSize, terminalLineHeight, terminalLetterSpacing,
@@ -685,35 +673,65 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     fitCallbackRef.current();
   }, [terminalPaddingHorizontal, terminalPaddingVertical]);
 
-  /** Switch between WebGL and DOM renderers live without tearing down the terminal or socket. */
+  /**
+   * Attach WebGL only while this terminal and the document are visible, and dispose it when hidden
+   * (e.g. inactive keep-alive dock tabs or backgrounded browser tabs) so scrollback and socket state
+   * stay intact without holding GPU contexts and glyph atlases.
+   */
   useEffect(() => {
     const term = termRef.current;
-    if (!term) return;
-    if (terminalRenderer === 'dom') {
-      if (webglRef.current) {
-        webglRef.current.dispose();
-        webglRef.current = null;
-        requestAnimationFrame(() => fitCallbackRef.current());
+    if (!term || !visible) return;
+    let rafId: number | undefined;
+    const cancelRefresh = () => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+      rafId = undefined;
+    };
+    const scheduleRefresh = () => {
+      cancelRefresh();
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined;
+        if (termRef.current !== term || document.visibilityState === 'hidden') return;
+        fitCallbackRef.current();
+        term.refresh(0, term.rows - 1);
+      });
+    };
+    const detach = () => {
+      const webgl = webglRef.current;
+      webglRef.current = null;
+      if (webgl) disposeWebgl(webgl);
+    };
+    const updateRenderer = () => {
+      if (document.visibilityState === 'hidden') {
+        cancelRefresh();
+        detach();
+        return;
       }
-      return;
-    }
-    if (!webglRef.current && useWebgl()) {
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => {
-          webglUnavailable = true;
-          webgl.dispose();
-          if (webglRef.current === webgl) webglRef.current = null;
-          requestAnimationFrame(() => fitCallbackRef.current());
-        });
-        term.loadAddon(webgl);
-        webglRef.current = webgl;
-        requestAnimationFrame(() => fitCallbackRef.current());
-      } catch {
-        webglUnavailable = true;
+      if (!webglRef.current && terminalRenderer !== 'dom' && useWebgl()) {
+        let webgl: WebglAddon | undefined;
+        try {
+          const addon = new WebglAddon();
+          webgl = addon;
+          addon.onContextLoss(() => {
+            if (webglRef.current !== addon) return;
+            detach();
+            scheduleRefresh();
+          });
+          term.loadAddon(addon);
+          webglRef.current = addon;
+        } catch {
+          if (webgl) disposeWebgl(webgl);
+        }
       }
-    }
-  }, [terminalRenderer]);
+      scheduleRefresh();
+    };
+    updateRenderer();
+    document.addEventListener('visibilitychange', updateRenderer);
+    return () => {
+      document.removeEventListener('visibilitychange', updateRenderer);
+      cancelRefresh();
+      detach();
+    };
+  }, [visible, terminalRenderer, clientId, send, stores]);
 
   useEffect(() => {
     viewGenerationRef.current += 1;
@@ -968,7 +986,15 @@ export function TerminalView({ terminal, active, onChanged, onClose, onError, to
     };
   }, [clientId, terminal.id]);
 
-  useEffect(() => { if (active) requestAnimationFrame(() => { fit(); if (autoFocus) termRef.current?.focus(); }); }, [active, autoFocus, fit]);
+  useEffect(() => {
+    if (!active || !visible) return;
+    const rafId = requestAnimationFrame(() => {
+      if (document.visibilityState === 'hidden') return;
+      fit();
+      if (autoFocus) termRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [active, visible, autoFocus, fit]);
 
   const claim = (takeover: boolean) => {
     if (socketRef.current?.readyState !== WebSocket.OPEN) { onError(t`终端正在重连，请稍后再试。`); return; }

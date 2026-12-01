@@ -13,6 +13,8 @@ import { Spinner } from '@/components/ui/controls';
 import { formatDuration } from '@/lib/format-duration';
 import { useNow } from '@/lib/use-now';
 import { cn, formatBytes, formatDateTime, isRecord, pixelEdge, str } from '@/lib/utils';
+import { truncationOf } from '@/sync/rows';
+import { releaseRowExpansionOf } from '@/sync/window';
 import { ActivityContext, ActivityDetails, BackgroundTaskMetadata, BackgroundTaskOutcome, BackgroundTaskStatus, finishedMs, RowOutcome, StopButton, TaskLaunchContext } from './Activities';
 import { useImageSource } from './imageSource';
 import { alignmentCached } from './lineDiff';
@@ -143,7 +145,7 @@ function toolContents(view: ToolView, listSeparator: string, root?: string, onOp
  * it keeps ticking after the turn that started it, and it is the same one row whether or not the
  * agent ever awaited it.
  */
-export function JobRow({ job, onOpenPath, root, more }: { job: NativeJob; onOpenPath?: (path: string, line?: number) => void; root?: string; more?: ReactNode }) {
+export function JobRow({ job, onOpenPath, root, more, onFold }: { job: NativeJob; onOpenPath?: (path: string, line?: number) => void; root?: string; more?: ReactNode; onFold?: () => void }) {
   const { t } = useLingui();
   const [open, setOpen] = useRemembered('job', false);
   const resources = useTranscriptResources();
@@ -165,7 +167,10 @@ export function JobRow({ job, onOpenPath, root, more }: { job: NativeJob; onOpen
       detail={<ToolTargetSlot presentation={presentation} />}
       inline={<ToolMetaSlot presentation={presentation} failed={failed} dangling={unknown} />}
       open={open}
-      onToggle={() => setOpen(!open)}
+      onToggle={() => {
+        if (open) onFold?.();
+        setOpen(!open);
+      }}
     >
       {job.title.trim() !== job.command.trim() && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{job.title}</p>}
       {job.command && <CodeBlock className="text-fg" copy={job.command} remember="command"><span className="select-none text-fg-4">$ </span>{job.command}</CodeBlock>}
@@ -184,11 +189,16 @@ export function JobRow({ job, onOpenPath, root, more }: { job: NativeJob; onOpen
   );
 }
 
+/** Cancel a pending read at the start of a fold; mounted full content stays for the close animation. */
+function cancelTruncatedRead(item: TimelineItem): void {
+  if (truncationOf(item)) releaseRowExpansionOf(item)?.();
+}
+
 export const ToolRow = memo(function ToolRow({ item, onOpenPath, onRevealPath, root, stale, more }: { item: Extract<TimelineItem, { kind: 'tool' }>; onOpenPath?: (path: string, line?: number) => void; onRevealPath?: (path: string) => void; root?: string; stale?: boolean; more?: ReactNode }) {
   const toolCallId = typeof item.event.data.toolCallId === 'string' ? item.event.data.toolCallId : '';
   const liveJob = useNativeJob(toolCallId);
   const job = liveJob ?? item.job;
-  if (job) return <JobRow job={job} onOpenPath={onOpenPath} root={root} more={more} />;
+  if (job) return <JobRow job={job} onOpenPath={onOpenPath} root={root} more={more} onFold={() => cancelTruncatedRead(item)} />;
   return <RegularToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={stale} more={more} />;
 });
 
@@ -395,7 +405,11 @@ const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onReveal
       inline={rowInline}
       status={activity ? <BackgroundTaskStatus activity={activity} /> : undefined}
       open={open}
-      onToggle={() => opensPage ? subagents!.open({ toolCallId: view.id, running, event: item.event }) : setOpen(!open)}
+      onToggle={() => {
+        if (opensPage) { subagents!.open({ toolCallId: view.id, running, event: item.event }); return; }
+        if (open) cancelTruncatedRead(item);
+        setOpen(!open);
+      }}
     >
       {backgroundTask && <>
         {!taskIsCommand && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{taskTitle}</p>}
@@ -484,7 +498,10 @@ export const MergedToolRow = memo(function MergedToolRow({ items, presentation, 
       detail={<ToolTargetSlot presentation={presentation} merged />}
       inline={<ToolMetaSlot presentation={presentation} stats={stats} mergedCount={items.length} failed={failed} />}
       open={open}
-      onToggle={() => setOpen(!open)}
+      onToggle={() => {
+        if (open) for (const item of items) cancelTruncatedRead(item);
+        setOpen(!open);
+      }}
     >
       <MergedToolBody items={items} views={views} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} moreOf={moreOf} />
     </Disclosure>
@@ -561,7 +578,10 @@ export const TaskNotificationRow = memo(function TaskNotificationRow({ item, mor
         </span>
       )}
       open={open}
-      onToggle={() => setOpen(!open)}
+      onToggle={() => {
+        if (open) cancelTruncatedRead(item);
+        setOpen(!open);
+      }}
     >
       {name?.primaryKind === 'prose' && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{name.primary}</p>}
       {command && <CodeBlock className="text-fg" copy={command} remember="command"><span className="select-none text-fg-4">$ </span>{command}</CodeBlock>}

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { createPortal } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowDownToLine, IconArrowLeft, IconBinary, IconChevronRight, IconCopy, IconCornerUpRight, IconDownload, IconEllipsis, IconExternalLink, IconEye, IconFile, IconFileCode2, IconFilePlus, IconFolder, IconFolderPlus, IconImage, IconPencilLine, IconPlus, IconRefreshCw, IconSearch, IconSquareArrowOutUpRight, IconStar, IconTarget, IconTrash2, IconX } from '@/components/icons';
-import type { CodeLocation, FileEntry, FilePreview, SearchHit } from '@contracts';
+import { WORKSPACE_PANE_BUDGET, type CodeLocation, type FileEntry, type FilePreview, type SearchHit } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { ContentPreview } from '@/components/ContentPreview';
 import { EmptyState, Segmented, Spinner } from '@/components/ui/controls';
@@ -11,6 +11,8 @@ import { ResizeHandle } from '@/components/ui/resize-handle';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
+import { boundedCache } from '@/lib/bounded-cache';
+import { registerBounded } from '@/lib/cache-registry';
 import { isAssistantProject } from '@/lib/project-family';
 import { isApplePlatform, shortcutLabel } from '@/lib/platform';
 import { matches, useShortcutHint } from '../shortcuts';
@@ -34,7 +36,8 @@ import { DirectoryHint, FileIcon, Matched, splitPath } from './fileVisuals';
 import { QuickOpen, type QuickOpenMode } from './QuickOpen';
 import { useRecentFiles } from './recentFiles';
 import { HexView, TailView } from './ByteViews';
-import { useDraftPaths, useDraftsGuard } from './fileDrafts';
+import { fileDrafts, useDraftPaths, useDraftsGuard } from './fileDrafts';
+import { editorSessions } from './editorSessions';
 import { useFileEditing } from './useFileEditing';
 import { useFileOperations } from './useFileOperations';
 import { useServerAvailability } from '../state/serverAvailability';
@@ -104,11 +107,27 @@ function FileMenu({ projectId, root, path, kind, open, onOpenChange, onReference
 }
 
 interface DirectoryVisit { entries: FileEntry[]; hasMore: boolean; scrollTop: number }
+/** Lightweight per-project navigation state kept across panel unmounts so reopening restores location without holding file contents. */
+interface PanelViewState {
+  path: string;
+  previewPath?: string;
+  temporaryTab?: string;
+  topLine?: number;
+  tabs?: string[];
+}
 /** `site` is the page a rendered HTML page was reached from, whose folder its site stays rooted at. */
 interface Place { path: string; line?: number | undefined; site?: string | undefined }
 /** A symbol's usages: the module's first, then the project's; `origin` is where it was asked for. */
 interface Usages { word: string; origin: Place; locations: CodeLocation[]; complete: boolean; searching: boolean; history: Place[] }
 const MAX_HISTORY = 50;
+/** Narrow-mode directory listing LRU caps so browsing deep trees cannot grow memory without bound. */
+const MAX_DIRECTORY_VISITS = 32;
+const MAX_DIRECTORY_VISIT_ENTRIES = 4_000;
+const MAX_TOP_LINES = 200;
+const MAX_REMEMBERED_PROJECTS = 16;
+const panelViewStates = boundedCache<string, PanelViewState>({ limit: MAX_REMEMBERED_PROJECTS });
+registerBounded('files-panel-view-state', panelViewStates, MAX_REMEMBERED_PROJECTS);
+const panelEditorKey = (projectId: string, path: string) => `panel\0${projectId}\0${path}`;
 const TREE_WIDTH = { key: 'riffet.files.treeWidth.v1', default: 320, min: 200, max: 640 };
 const savedTreeWidth = () => { const value = Number(localStorage.getItem(TREE_WIDTH.key)); return value >= TREE_WIDTH.min && value <= TREE_WIDTH.max ? value : TREE_WIDTH.default; };
 const modifier = (event: { metaKey: boolean; ctrlKey: boolean }) => (isApplePlatform ? event.metaKey : event.ctrlKey);
@@ -125,7 +144,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const panelOpen = useUi((state) => state.panelOpen);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [path, setPath] = useState('');
+  const [path, setPath] = useState(() => panelViewStates.get(project.id)?.path ?? '');
   const [entries, setEntries] = useState<FileEntry[]>([]);
   /** This project's favorite folders, relative to its root; read while the files view shows. */
   const favorites = useFolderFavorites(project.id, panelOpen && shown);
@@ -243,6 +262,49 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const searchScroll = useRef(0);
   const focusSearch = useRef(false);
   const handledPreviewToken = useRef<number | undefined>(undefined);
+  const pendingRestore = useRef<{ projectId: string; saved: PanelViewState | undefined } | undefined>(undefined);
+  const syncedProject = useRef<string | undefined>(undefined);
+  const justRestored = useRef(false);
+
+  const getDirectoryVisit = useCallback((dir: string): DirectoryVisit | undefined => {
+    const visit = directoryVisits.current.get(dir);
+    if (!visit) return undefined;
+    directoryVisits.current.delete(dir);
+    directoryVisits.current.set(dir, visit);
+    return visit;
+  }, []);
+
+  const setDirectoryVisit = useCallback((dir: string, visit: DirectoryVisit) => {
+    directoryVisits.current.delete(dir);
+    // An oversized listing can remain on screen, but returning to it starts from the first page.
+    if (visit.entries.length > MAX_DIRECTORY_VISIT_ENTRIES) return;
+    directoryVisits.current.set(dir, visit);
+    let totalEntries = 0;
+    for (const item of directoryVisits.current.values()) totalEntries += item.entries.length;
+    if (directoryVisits.current.size <= MAX_DIRECTORY_VISITS && totalEntries <= MAX_DIRECTORY_VISIT_ENTRIES) return;
+    for (const [key, item] of [...directoryVisits.current.entries()]) {
+      if (directoryVisits.current.size <= MAX_DIRECTORY_VISITS && totalEntries <= MAX_DIRECTORY_VISIT_ENTRIES) break;
+      if (key === dir) continue;
+      directoryVisits.current.delete(key);
+      totalEntries -= item.entries.length;
+    }
+  }, []);
+
+  const rememberTopLine = useCallback((file: string, line: number) => {
+    topLines.current.delete(file);
+    topLines.current.set(file, line);
+    while (topLines.current.size > MAX_TOP_LINES) {
+      const oldest = topLines.current.keys().next().value;
+      if (oldest === undefined) break;
+      topLines.current.delete(oldest);
+    }
+    if (syncedProject.current === project.id) {
+      const current = panelViewStates.get(project.id);
+      if (current && current.previewPath === file && current.topLine !== line) {
+        panelViewStates.set(project.id, { ...current, topLine: line });
+      }
+    }
+  }, [project.id]);
 
   /** Bumped whenever an in-flight search or listing page stops belonging to what is on screen. */
   const searchRequest = useRef(0);
@@ -256,11 +318,18 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     setReveal(undefined); setSiteEntry(undefined); setViewAs(undefined); setPreviewMissing(false); setPreviewBlocked(false); setImageLoadError(false);
     topLines.current.clear();
     directoryVisits.current.clear(); searchScroll.current = 0; focusSearch.current = false;
-    setFetching(false); setPreviewLoading(false); setSearching(false); setLoadingMore(false); setPath(''); setPreviewPath(undefined); setPreview(undefined);
+    const saved = panelViewStates.get(project.id);
+    if (saved?.previewPath && saved.topLine) topLines.current.set(saved.previewPath, saved.topLine);
+    pendingRestore.current = { projectId: project.id, saved };
+    syncedProject.current = undefined;
+    setFetching(false); setPreviewLoading(false); setSearching(false); setLoadingMore(false); setPath(saved?.path ?? ''); setPreviewPath(undefined); setPreview(undefined);
     setEntries([]); setHasMore(false); setSearchOpen(false); setQuery(''); setFound(undefined); setHits(undefined); setMenuPath(undefined);
     return () => {
       previewRequest.current += 1; searchRequest.current += 1; listingRequest.current += 1; usagesRequest.current += 1; definitionRequest.current += 1;
       for (const holder of [usagesAbort, definitionAbort, searchAbort]) holder.current?.abort();
+      syncedProject.current = undefined;
+      directoryVisits.current.clear();
+      topLines.current.clear();
     };
   }, [project.id]);
 
@@ -268,9 +337,8 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     const request = ++listingRequest.current;
     paginationRequest.current = undefined;
     setLoadingMore(false);
-    // A closed panel stays mounted on a wide screen; reopening it revalidates what it shows.
     if (!panelOpen || !shown || wide) return;
-    const cached = directoryVisits.current.get(path);
+    const cached = getDirectoryVisit(path);
     setEntries(cached?.entries ?? []);
     setHasMore(cached?.hasMore ?? false);
     setFetching(true);
@@ -285,13 +353,13 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
           result.push(...page);
           more = page.length === PAGE;
         } while (more && result.length < (cached?.entries.length ?? PAGE));
-        directoryVisits.current.set(path, { entries: result, hasMore: more, scrollTop: directoryVisits.current.get(path)?.scrollTop ?? 0 });
+        setDirectoryVisit(path, { entries: result, hasMore: more, scrollTop: directoryVisits.current.get(path)?.scrollTop ?? 0 });
         setEntries(result); setHasMore(more);
       } catch (error) { if (request === listingRequest.current) onError(errorMessage(error, t`无法读取目录`)); }
       finally { if (request === listingRequest.current) { setFetching(false); setListedKey(listingKey); } }
     })();
     return () => { if (request === listingRequest.current) listingRequest.current += 1; };
-  }, [project.id, path, listingKey, shown, panelOpen, refreshToken, onError, wide]);
+  }, [project.id, path, listingKey, shown, panelOpen, refreshToken, onError, wide, getDirectoryVisit, setDirectoryVisit]);
 
   const rememberScroll = useCallback(() => {
     const visit = directoryVisits.current.get(path);
@@ -309,9 +377,16 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   }, []);
   clearPreviewRef.current = clearPreview;
 
+  const closePreviewTab = (file: string) => {
+    if (fileTabs.preview === file && !fileDrafts.get(project.id, file)) {
+      editorSessions.drop(panelEditorKey(project.id, file));
+    }
+    fileTabs.closePreview(file);
+  };
+
   const openDirectory = (next: string) => {
     rememberScroll();
-    if (previewFilePath !== undefined) fileTabs.closePreview(previewFilePath);
+    if (previewFilePath !== undefined) closePreviewTab(previewFilePath);
     clearPreview();
     searchRequest.current += 1;
     setSearchOpen(false); setSearching(false); setMenuPath(undefined);
@@ -319,7 +394,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     if (next === path) return;
     // Invalidate before the next render, including a pending "load more" response.
     listingRequest.current += 1; paginationRequest.current = undefined;
-    const cached = directoryVisits.current.get(next);
+    const cached = getDirectoryVisit(next);
     setEntries(cached?.entries ?? []); setHasMore(cached?.hasMore ?? false); setLoadingMore(false);
     setPath(next);
   };
@@ -329,7 +404,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     setMenuPath(undefined);
     if (previewPath !== undefined && history.length) back();
     else if (previewPath !== undefined) {
-      if (previewFilePath !== undefined) fileTabs.closePreview(previewFilePath);
+      if (previewFilePath !== undefined) closePreviewTab(previewFilePath);
       clearPreview();
     } else if (usages) closeUsages();
     else if (searchOpen) {
@@ -348,10 +423,18 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     if (searchListRef.current) searchListRef.current.scrollTop = searchScroll.current;
   }, [path, shown, previewPath, searchOpen, entries, found, hits, loading, searching]);
 
-  const openPreview = useCallback(async (filePath: string, line?: number, column?: number, mode: TabOpenMode = 'preview') => {
+  const openFileTab = useCallback((file: string, mode: TabOpenMode) => {
+    const temporary = fileTabs.preview;
+    if (mode === 'preview' && temporary !== undefined && !fileTabs.tabs.includes(file) && !fileDrafts.get(project.id, temporary)) {
+      editorSessions.drop(panelEditorKey(project.id, temporary));
+    }
+    fileTabs.open(file, mode);
+  }, [fileTabs.open, fileTabs.preview, fileTabs.tabs, project.id]);
+
+  const openPreview = useCallback(async (filePath: string, line?: number, column?: number, mode: TabOpenMode = 'preview', revealTab = true) => {
     rememberScroll();
     focusSearch.current = false;
-    fileTabs.open(filePath, mode);
+    openFileTab(filePath, mode);
     const request = ++previewRequest.current;
     // A definition still being looked up belonged to the file being left.
     definitionRequest.current += 1; definitionAbort.current?.abort(); setNavigating(false);
@@ -368,7 +451,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     setViewAs(undefined);
     setRendered(!line);
     setPreviewLoading(true);
-    show();
+    if (revealTab) show();
     try {
       const result = await api.preview(project.id, filePath);
       if (request === previewRequest.current) {
@@ -393,7 +476,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       onError(errorMessage(error, t`无法打开文件`));
     }
     finally { if (request === previewRequest.current) setPreviewLoading(false); }
-  }, [project.id, onError, show, rememberScroll, recent.touch, fileTabs.open, fileTabs.normalize]);
+  }, [project.id, onError, show, rememberScroll, recent.touch, openFileTab, fileTabs.normalize]);
   openPreviewRef.current = (file, mode) => openPreview(file, undefined, undefined, mode);
 
   /** Opens `to`, remembering the place it was asked from for Back. */
@@ -417,7 +500,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     else if (from) setHistory((previous) => [...previous, { ...from, site }].slice(-MAX_HISTORY));
     here.current = { path: page, site };
     setSiteEntry(site);
-    fileTabs.open(page, 'preview');
+    openFileTab(page, 'preview');
     const request = ++previewRequest.current;
     setPreviewPath(page);
     try {
@@ -523,6 +606,43 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     await copyWithToast(text, t`已复制文件内容`);
   };
 
+  // Restore lightweight location (open tabs, preview file path and draft tabs) after the panel remounts.
+  useEffect(() => {
+    const pending = pendingRestore.current;
+    if (!pending || pending.projectId !== project.id) return;
+    pendingRestore.current = undefined;
+    syncedProject.current = project.id;
+    justRestored.current = true;
+    const saved = pending.saved;
+    const restoredTabs = saved?.tabs ?? [];
+    for (const file of restoredTabs) {
+      fileTabs.open(file, file === saved?.temporaryTab && !fileDrafts.get(project.id, file) ? 'preview' : 'keep');
+    }
+    for (const draftPath of fileDrafts.pathsOf(project.id)) fileTabs.open(draftPath, 'keep');
+    const incomingPreview = previewTarget && handledPreviewToken.current !== previewTarget.token;
+    if (!incomingPreview && saved?.previewPath) {
+      const mode: TabOpenMode = (restoredTabs.includes(saved.previewPath) && saved.temporaryTab !== saved.previewPath)
+        || Boolean(fileDrafts.get(project.id, saved.previewPath)) ? 'keep' : 'preview';
+      void openPreview(saved.previewPath, undefined, undefined, mode, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per project mount after layout reset
+  }, [project.id]);
+
+  // Persist lightweight paths so closing and reopening the desktop panel returns to the same folder/file.
+  useEffect(() => {
+    if (syncedProject.current !== project.id) return;
+    if (justRestored.current) { justRestored.current = false; return; }
+    const tabs = fileTabs.tabs.slice(0, WORKSPACE_PANE_BUDGET.maxTabsPerPane);
+    const topLine = previewFilePath ? topLines.current.get(previewFilePath) : undefined;
+    panelViewStates.set(project.id, {
+      path,
+      ...(previewFilePath !== undefined ? { previewPath: previewFilePath } : {}),
+      ...(fileTabs.preview !== undefined ? { temporaryTab: fileTabs.preview } : {}),
+      ...(topLine !== undefined ? { topLine } : {}),
+      ...(tabs.length > 0 ? { tabs } : {}),
+    });
+  }, [project.id, path, previewFilePath, fileTabs.tabs, fileTabs.preview]);
+
   // An external preview request opens the file here and jumps to the requested line.
   // Clear it from UI state once consumed so a later remount cannot reopen a closed file.
   useEffect(() => {
@@ -600,7 +720,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       if (request !== listingRequest.current) return;
       const combined = [...entries, ...next.filter((entry) => !entries.some((item) => item.name === entry.name))];
       const more = next.length === PAGE;
-      directoryVisits.current.set(path, { entries: combined, hasMore: more, scrollTop: directoryVisits.current.get(path)?.scrollTop ?? 0 });
+      setDirectoryVisit(path, { entries: combined, hasMore: more, scrollTop: directoryVisits.current.get(path)?.scrollTop ?? 0 });
       setEntries(combined); setHasMore(more);
     }).catch((error) => { if (request === listingRequest.current) onError(errorMessage(error, t`无法加载更多`)); })
       .finally(() => { if (paginationRequest.current === request) { paginationRequest.current = undefined; setLoadingMore(false); } });
@@ -717,6 +837,8 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   /** Closing the shown tab shows the one viewed before it. */
   const closeTab = async (file: string) => {
     if (!await edit.discard(file)) return;
+    editorSessions.drop(panelEditorKey(project.id, file));
+    if (syncedProject.current !== project.id) return;
     const next = fileTabs.close(file);
     topLines.current.delete(file);
     if (file !== previewFilePathRef.current) return;
@@ -891,8 +1013,8 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
             </Notice>
           )}
           <Suspense fallback={previewFallback}><CodeView
-            preview={preview} text={edit.text} editing={edit.editing} original={edit.original}
-            target={jump?.path === preview.path ? jump : undefined} onReference={onReference} onSymbol={onSymbol} onTopLine={(line) => topLines.current.set(preview.path, line)}
+            preview={preview} text={edit.text} editing={edit.editing} original={edit.original} stateKey={panelEditorKey(project.id, preview.path)}
+            target={jump?.path === preview.path ? jump : undefined} onReference={onReference} onSymbol={onSymbol} onTopLine={(line) => rememberTopLine(preview.path, line)}
             onChange={edit.change} onSave={() => { if (server.offline) { onError(server.actionDisabledReason); return; } void edit.save(); }} onEscape={edit.escape}
           /></Suspense>
           {preview.truncated && (

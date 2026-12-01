@@ -36,8 +36,7 @@ export function useComposerUploads({
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>(initialPendingUploads);
   const attachmentsRef = useRef(attachments);
   const pendingUploadsRef = useRef(pendingUploads);
-  const uploadFilesRef = useRef(new Map<string, File>());
-  const activeUploadKeysRef = useRef(new Set<string>());
+  const uploadFilesRef = useRef(new Map<string, { file: File; batch: symbol }>());
   const reselectUploadKeyRef = useRef<string | undefined>(undefined);
   /**
    * Dedupe key per accepted attachment id. Draft attachments are plain `Attachment` records, which
@@ -45,12 +44,24 @@ export function useComposerUploads({
    * `File` produced — kept here rather than on the record so nothing downstream has to know about it.
    */
   const attachmentKeysRef = useRef(new Map<string, string>());
-  const pendingAttachmentKeysRef = useRef(new Set<string>());
   const uploadControllersRef = useRef(new Map<string, AbortController>());
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => {
-    for (const controller of uploadControllersRef.current.values()) controller.abort();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const controller of uploadControllersRef.current.values()) controller.abort();
+      uploadControllersRef.current.clear();
+      uploadFilesRef.current.clear();
+    };
   }, []);
+
+  const isUploadStillPending = (key: string, generation: number) =>
+    mountedRef.current
+    && generation === draftGenerationRef.current
+    && uploadFilesRef.current.has(key)
+    && pendingUploadsRef.current.some(item => item.key === key);
 
   const updatePendingUploads = (update: (current: PendingUpload[]) => PendingUpload[]) => {
     pendingUploadsRef.current = update(pendingUploadsRef.current);
@@ -68,8 +79,8 @@ export function useComposerUploads({
   };
 
   const uploadFile = async (key: string, original: File, generation = draftGenerationRef.current) => {
-    if (activeUploadKeysRef.current.has(key)) return;
-    activeUploadKeysRef.current.add(key);
+    if (!isUploadStillPending(key, generation)) return;
+    if (uploadControllersRef.current.has(key)) return;
     const controller = new AbortController();
     uploadControllersRef.current.set(key, controller);
     updatePendingUploads(current => current.map(item => item.key === key ? { ...item, error: undefined } : item));
@@ -77,26 +88,22 @@ export function useComposerUploads({
       const mimeType = attachmentMimeType(original);
       const file = mimeType === original.type ? original : new File([original], original.name, { type: mimeType, lastModified: original.lastModified });
       const data = await readUploadData(file);
+      if (controller.signal.aborted || !isUploadStillPending(key, generation)) return;
       const attachment = await api.upload(projectId, {
         name: uploadName(file, data.mimeType), mimeType: data.mimeType, dataBase64: data.dataBase64,
         ...(data.width && data.height ? { width: data.width, height: data.height } : {}),
       }, controller.signal);
-      if (controller.signal.aborted) return;
-      if (generation !== draftGenerationRef.current) return;
+      if (controller.signal.aborted || !isUploadStillPending(key, generation)) return;
       attachmentKeysRef.current.set(attachment.id, key);
       updateAttachments(current => [...current, attachment]);
       updatePendingUploads(current => current.filter(item => item.key !== key));
       uploadFilesRef.current.delete(key);
     } catch (error) {
-      if (generation === draftGenerationRef.current && !controller.signal.aborted) {
+      if (!controller.signal.aborted && isUploadStillPending(key, generation)) {
         updatePendingUploads(current => current.map(item => item.key === key ? { ...item, error: errorMessage(error, t`上传失败`) } : item));
       }
     } finally {
       if (uploadControllersRef.current.get(key) === controller) uploadControllersRef.current.delete(key);
-      if (generation === draftGenerationRef.current) {
-        pendingAttachmentKeysRef.current.delete(key);
-        activeUploadKeysRef.current.delete(key);
-      }
     }
   };
 
@@ -109,51 +116,65 @@ export function useComposerUploads({
    * the user learns now instead of after 19 files have uploaded and the server rejects the message.
    */
   const ingestFiles = async (list: FileList | File[] | null, replaceKey?: string) => {
-    if (disabled || attachmentsAllowed === false) return;
+    if (!mountedRef.current || disabled || attachmentsAllowed === false) return;
     const items = list ? Array.from(list) : [];
+    list = null;
     if (!items.length) return;
     const candidates: CandidateFile[] = items.map((file) => ({ name: file.name, size: file.size, type: file.type, lastModified: file.lastModified }));
-    const pending = pendingAttachmentKeysRef.current;
+    if (replaceKey && !pendingUploadsRef.current.some(item => item.key === replaceKey)) return;
+    const pending = pendingUploadsRef.current.filter(upload => upload.key !== replaceKey);
     const generation = draftGenerationRef.current;
-    const plan = planIntake(candidates, attachmentsRef.current.length + pendingUploadsRef.current.filter(upload => upload.key !== replaceKey).length, new Set([...attachmentKeysRef.current.values(), ...pending]));
+    const plan = planIntake(candidates, attachmentsRef.current.length + pending.length,
+      new Set([...attachmentKeysRef.current.values(), ...pending.map(upload => upload.key)]));
     if (plan.kind === 'rejected') { onError(plan.reason); return; }
     if (plan.kind === 'empty') return;
-    if (replaceKey) { uploadFilesRef.current.delete(replaceKey); pending.delete(replaceKey); }
+    if (replaceKey) {
+      uploadControllersRef.current.get(replaceKey)?.abort();
+      uploadControllersRef.current.delete(replaceKey);
+      uploadFilesRef.current.delete(replaceKey);
+    }
     // Reserve the whole batch before the first await, including its dedupe keys.
-    for (const entry of plan.entries) pending.add(entry.key);
+    const batch = Symbol();
     updatePendingUploads(current => [...current.filter(upload => upload.key !== replaceKey), ...plan.entries.map(entry => {
       const file = items[entry.index]!;
-      uploadFilesRef.current.set(entry.key, file);
+      uploadFilesRef.current.set(entry.key, { file, batch });
       return { key: entry.key, name: file.name, size: file.size, image: attachmentMimeType(file).startsWith('image/') };
     })]);
+    // Drop the local File[] reference so removing an item or unmounting releases queued Files immediately.
+    items.length = 0;
     // Each file settles independently. A failed neighbour never discards an uploaded attachment.
     for (const entry of plan.entries) {
-      if (generation !== draftGenerationRef.current) return;
-      await uploadFile(entry.key, items[entry.index]!, generation);
+      if (!mountedRef.current || generation !== draftGenerationRef.current) return;
+      const queued = uploadFilesRef.current.get(entry.key);
+      if (queued?.batch === batch) await uploadFile(entry.key, queued.file, generation);
     }
   };
 
   const retryUpload = async (key: string) => {
-    const file = uploadFilesRef.current.get(key);
-    if (file) { await uploadFile(key, file); return; }
+    if (!mountedRef.current) return;
+    const queued = uploadFilesRef.current.get(key);
+    if (queued) { await uploadFile(key, queued.file); return; }
     const upload = pendingUploadsRef.current.find(item => item.key === key);
-    if (upload?.attachmentId) {
+    if (!upload || uploadControllersRef.current.has(key)) return;
+    if (upload.attachmentId) {
       const generation = draftGenerationRef.current;
-      if (activeUploadKeysRef.current.has(key)) return;
-      activeUploadKeysRef.current.add(key);
+      const controller = new AbortController();
+      uploadControllersRef.current.set(key, controller);
       try {
-        const attachment = await api.attachmentMetadata(upload.attachmentId, projectId);
-        if (generation !== draftGenerationRef.current || !pendingUploadsRef.current.some(item => item.key === key)) return;
+        const attachment = await api.attachmentMetadata(upload.attachmentId, projectId, controller.signal);
+        if (controller.signal.aborted || generation !== draftGenerationRef.current) return;
         updateAttachments(current => current.some(item => item.id === attachment.id) ? current : [...current, attachment]);
         updatePendingUploads(current => current.filter(item => item.key !== key));
         return;
       } catch (error) {
-        if (generation !== draftGenerationRef.current) return;
+        if (controller.signal.aborted || generation !== draftGenerationRef.current) return;
         if (!(error instanceof HttpError && error.status === 404)) {
           updatePendingUploads(current => current.map(item => item.key === key ? { ...item, error: errorMessage(error, t`无法读取附件`) } : item));
           return;
         }
-      } finally { activeUploadKeysRef.current.delete(key); }
+      } finally {
+        if (uploadControllersRef.current.get(key) === controller) uploadControllersRef.current.delete(key);
+      }
     }
     // Browser reloads retain metadata, but cannot promise access to the original local file.
     reselectUploadKeyRef.current = key;
@@ -164,7 +185,6 @@ export function useComposerUploads({
     uploadControllersRef.current.get(key)?.abort();
     uploadControllersRef.current.delete(key);
     uploadFilesRef.current.delete(key);
-    pendingAttachmentKeysRef.current.delete(key);
     updatePendingUploads(current => current.filter(item => item.key !== key));
   };
 
@@ -176,9 +196,10 @@ export function useComposerUploads({
   };
 
   const resetForDraft = (nextAttachments: Attachment[], nextPendingUploads: PendingUpload[], keys?: Record<string, string>) => {
-    pendingAttachmentKeysRef.current = new Set();
+    for (const controller of uploadControllersRef.current.values()) controller.abort();
+    uploadControllersRef.current.clear();
     uploadFilesRef.current.clear();
-    activeUploadKeysRef.current.clear();
+    reselectUploadKeyRef.current = undefined;
     updatePendingUploads(() => nextPendingUploads);
     updateAttachments(nextAttachments);
     if (keys) {

@@ -580,7 +580,7 @@ export function createListsStore(deps: ListsDeps) {
             if (terminals !== current.terminals) { store.set({ terminals }); saveSoon(); }
           })
           .catch(onReadError)
-          .finally(() => { terminalsInFlight = false; if (terminalsAgain) { terminalsAgain = false; readTerminals(); } });
+          .finally(() => { terminalsInFlight = false; if (active && terminalsAgain) { terminalsAgain = false; readTerminals(); } });
       };
       const poll = (lists: { sessions: boolean; terminals: boolean } = { sessions: true, terminals: true }) => {
         if (!active) return;
@@ -594,6 +594,22 @@ export function createListsStore(deps: ListsDeps) {
         lastPoll = Date.now();
         if (lists.sessions) readSessions();
         if (lists.terminals) readTerminals();
+      };
+      type DeferredChange = { bootstrap: Promise<Bootstrap>; read?: () => void };
+      let deferredChange: DeferredChange | undefined;
+      const readAfterBootstrap = (read: () => void) => {
+        const bootstrap = pendingBootstrap?.result;
+        if (!bootstrap) { deferredChange = undefined; read(); return; }
+        if (deferredChange?.bootstrap === bootstrap) { deferredChange.read = read; return; }
+        const waiting: DeferredChange = { bootstrap, read };
+        deferredChange = waiting;
+        const complete = () => {
+          if (deferredChange !== waiting) return;
+          deferredChange = undefined;
+          const next = waiting.read;
+          if (next) readAfterBootstrap(next);
+        };
+        void bootstrap.then(complete, complete);
       };
       /** Each domain advances separately; legacy servers may omit some or all revisions. */
       const changed = (event: Event) => {
@@ -623,7 +639,7 @@ export function createListsStore(deps: ListsDeps) {
           const terminals = terminalsPushed === undefined || terminalsPushed !== etagRevision(etags.terminals);
           if (sessions || terminals) poll({ sessions, terminals });
         };
-        if (pendingBootstrap) void pendingBootstrap.result.then(readMoved, readMoved); else readMoved();
+        readAfterBootstrap(readMoved);
       };
       const task = (event: Event) => {
         try { const parsed = JSON.parse((event as MessageEvent<string>).data) as Partial<TaskEvent>; if (typeof parsed.id === 'string' && typeof parsed.projectId === 'string') announceTask(parsed as TaskEvent); } catch { /* not a task event */ }
@@ -657,13 +673,29 @@ export function createListsStore(deps: ListsDeps) {
       let retries = 0;
       let nextSocketAttempt = 0;
       let usingSse = false;
+      let streamGeneration = 0;
       const supportsWebSocket = () => negotiatedProtocol?.features.includes('list-stream-ws') === true;
       let stableTimer: number | undefined;
       let reconnectedTimer: number | undefined;
-      const streamOpened = () => {
+      const dropStream = () => {
+        streamGeneration += 1;
+        if (deferredChange) deferredChange.read = undefined;
+        window.clearTimeout(retryTimer);
+        retryTimer = undefined;
+        window.clearTimeout(stableTimer);
+        stableTimer = undefined;
+        window.clearTimeout(reconnectedTimer);
+        reconnectedTimer = undefined;
+        const close = closeStream;
+        closeStream = undefined;
+        pushed = false;
+        close?.();
+      };
+      const streamOpened = (generation: number) => {
+        if (!active || generation !== streamGeneration) return;
         // A flapping stream keeps its backoff; the counter resets only once it has stayed open.
         window.clearTimeout(stableTimer);
-        stableTimer = window.setTimeout(() => { retries = 0; }, STREAM_STABLE_MS);
+        stableTimer = window.setTimeout(() => { if (active && generation === streamGeneration) retries = 0; }, STREAM_STABLE_MS);
         pushed = true;
         if (store.get().status === 'offline' && !sessionsInFlight && !pendingBootstrap) readSessions();
         if (opened) {
@@ -685,17 +717,18 @@ export function createListsStore(deps: ListsDeps) {
       const events: Record<string, (event: Event) => void> = linked ? { changed } : {
         changed, task, owner, team: refreshTeam, integrations: announcePlugins, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, servers: announceServers, security: announceSecurity,
       };
-      const retry = (probeNow = false) => {
-        pushed = false;
-        window.clearTimeout(stableTimer);
-        closeStream?.();
-        closeStream = undefined;
+      const retry = (probeNow: boolean, expectedGeneration: number) => {
+        if (expectedGeneration !== streamGeneration) return;
+        dropStream();
+        const retryGeneration = streamGeneration;
         if (probeNow && active && document.visibilityState === 'visible') readSessions();
-        if (active) retryTimer = window.setTimeout(connect, reconnectDelay(++retries));
+        if (active) retryTimer = window.setTimeout(() => connect(retryGeneration), reconnectDelay(++retries));
       };
-      const connect = () => {
-        retryTimer = undefined;
+      const connect = (expectedGeneration?: number) => {
         if (!active) return;
+        if (expectedGeneration !== undefined && expectedGeneration !== streamGeneration) return;
+        dropStream();
+        const generation = streamGeneration;
         // WebSockets leave the browser's limited HTTP/1.1 connections for sync and commands.
         usingSse = false;
         if (supportsWebSocket() && Date.now() >= nextSocketAttempt) {
@@ -705,10 +738,11 @@ export function createListsStore(deps: ListsDeps) {
             const socket = new WebSocket(url);
             let established = false;
             const disconnected = () => {
+              if (!active || generation !== streamGeneration) return;
               // A proxy may block upgrades. Keep its SSE stream until a later
               // foreground activity or a reconnect can try WebSocket again.
               if (!established) nextSocketAttempt = Date.now() + PUSHED_POLL_MS;
-              retry(established);
+              retry(established, generation);
             };
             const handshakeTimer = window.setTimeout(disconnected, SYNC_BUDGET.pingMs);
             closeStream = () => {
@@ -718,7 +752,7 @@ export function createListsStore(deps: ListsDeps) {
               socket.close();
             };
             socket.onmessage = ({ data }) => {
-              if (!active || typeof data !== 'string') return;
+              if (!active || generation !== streamGeneration || typeof data !== 'string') return;
               let frame: { event?: unknown; data?: unknown } | null;
               try { frame = JSON.parse(data); } catch { return; }
               if (!frame || typeof frame.event !== 'string' || !Object.hasOwn(events, frame.event)) return;
@@ -726,7 +760,7 @@ export function createListsStore(deps: ListsDeps) {
                 if (frame.event !== 'changed') return;
                 established = true;
                 window.clearTimeout(handshakeTimer);
-                streamOpened();
+                streamOpened(generation);
               }
               events[frame.event]!(new MessageEvent(frame.event, { data: JSON.stringify(frame.data) }));
             };
@@ -736,15 +770,20 @@ export function createListsStore(deps: ListsDeps) {
         }
         usingSse = true;
         const source = new EventSource(listsStreamUrl(deps.server));
-        closeStream = () => { source.onerror = null; source.close(); };
-        source.onopen = streamOpened;
+        closeStream = () => { source.onopen = null; source.onerror = null; source.close(); };
+        source.onopen = () => streamOpened(generation);
         source.onerror = () => {
+          if (!active || generation !== streamGeneration) return;
           const wasPushed = pushed;
           pushed = false;
-          if (active && source.readyState === EventSource.CLOSED) retry(wasPushed);
-          else if (wasPushed && active && document.visibilityState === 'visible') readSessions();
+          window.clearTimeout(stableTimer);
+          stableTimer = undefined;
+          if (source.readyState === EventSource.CLOSED) retry(wasPushed, generation);
+          else if (wasPushed && document.visibilityState === 'visible') readSessions();
         };
-        for (const [type, listener] of Object.entries(events)) source.addEventListener(type, listener);
+        for (const [type, listener] of Object.entries(events)) {
+          source.addEventListener(type, (event) => { if (active && generation === streamGeneration) listener(event); });
+        }
       };
       const stopReachability = subscribeServerReachability((event) => {
         if (!active || event.serverId !== deps.server) return;
@@ -762,16 +801,15 @@ export function createListsStore(deps: ListsDeps) {
         if (!active) return;
         retries = 0;
         lastRefresh = 0;
-        window.clearTimeout(retryTimer);
-        closeStream?.();
-        closeStream = undefined;
-        pushed = false;
         connect();
         readSessions();
         readTerminals();
       };
-      if (pendingBootstrap) void pendingBootstrap.result.then(connect, connect);
-      else connect();
+      if (pendingBootstrap) {
+        const initialGeneration = streamGeneration;
+        const connectAfterBootstrap = () => connect(initialGeneration);
+        void pendingBootstrap.result.then(connectAfterBootstrap, connectAfterBootstrap);
+      } else connect();
       const timer = window.setInterval(() => { if (missed || !pushed || Date.now() - lastPoll >= PUSHED_POLL_MS) poll(); }, 5000);
       // While the stream is up it has told every project change; without it the projects are read again.
       let lastRefresh = 0;
@@ -783,10 +821,6 @@ export function createListsStore(deps: ListsDeps) {
         poll();
         if (!pushed) refreshProjects(true);
         if (usingSse && supportsWebSocket() && Date.now() >= nextSocketAttempt) {
-          closeStream?.();
-          closeStream = undefined;
-          pushed = false;
-          window.clearTimeout(retryTimer);
           connect();
         }
       };
@@ -797,7 +831,7 @@ export function createListsStore(deps: ListsDeps) {
       window.addEventListener('online', onOnline);
       document.addEventListener('visibilitychange', onVisibility);
       return () => {
-        active = false; reconnectNow = undefined; stopReachability(); closeStream?.(); window.clearTimeout(retryTimer); window.clearTimeout(stableTimer); window.clearTimeout(reconnectedTimer); window.clearTimeout(saveTimer); window.clearInterval(timer);
+        active = false; reconnectNow = undefined; stopReachability(); dropStream(); window.clearTimeout(saveTimer); window.clearInterval(timer);
         window.removeEventListener('focus', refresh); window.removeEventListener('online', onOnline);
         document.removeEventListener('visibilitychange', onVisibility);
       };

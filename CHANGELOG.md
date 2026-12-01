@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Lowered long-running Web memory usage: closing subagent panels, side discussions, the desktop side panel, or share previews now releases their content; inline images load at display resolution while the viewer and OCR keep originals; hidden terminals release WebGL contexts; Trace loads pages on demand; and caches trim automatically after idling in the background (Web).
 - Foreground commands run in Antigravity no longer appear as spinning items under Background tasks in the session sidebar, and detached background commands clear once finished.
 - In the Web image viewer, choose “Recognize text” to select text directly on an image or copy all recognized lines.
 - Switching back to a team member on the Web now reopens the last conversation you viewed for that member (across visits and reloads) instead of resetting to its main or newest conversation; archived or deleted conversations fall back to the member's default (Web).

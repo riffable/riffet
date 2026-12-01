@@ -394,13 +394,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const tabChrome = useContext(TabChromeContext);
   const recipientAlive = useRef(true);
   useEffect(() => { recipientAlive.current = true; return () => { recipientAlive.current = false; }; }, [session.id]);
-  const [discussionOpen, setDiscussionOpen] = useState(false);
-  const [discussionMounted, setDiscussionMounted] = useState(false);
+  // Keep the selected discussion and its unsent draft once the panel has been opened.
+  const [discussionOpen, setDiscussionOpen] = useState<boolean>();
   const [discussionSource, setDiscussionSource] = useState<DiscussionSource>();
   const [discussionFocus, setDiscussionFocus] = useState<MessageFocus>();
   // A discussion chosen in 会话信息; the panel opens on it.
   const [discussionRequest, setDiscussionRequest] = useState<{ session: Session; nonce: number }>();
-  useEffect(() => { if (discussionOpen) setDiscussionMounted(true); }, [discussionOpen]);
   useEffect(() => { setDiscussionFocus(undefined); }, [focus]);
   // The 个人助理's conversation is not work in a project: no side chats, forks, rewinds, hand-offs, view pager
   // or file mentions, which all act on a project's code or open another conversation there (docs/ASSISTANT.md §3).
@@ -460,14 +459,24 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const native = useSessionSync(session, { onSessionChanged, onError, notificationsEnabled, initialRun }, view === 'chat');
   const marks = useSessionMarks(session.id, native.history?.generation);
   const discuss = useCallback((source: DiscussionSource) => {
+    setDiscussionRequest(undefined);
     setDiscussionSource({ ...source, anchor: { ...source.anchor, ...(native.history?.generation ? { generation: native.history.generation } : {}) } });
     setDiscussionOpen(true);
   }, [native.history?.generation]);
   const openDiscussion = useCallback((thread: Session) => {
     setView('chat');
+    setDiscussionSource(undefined);
     setDiscussionRequest({ session: thread, nonce: Date.now() });
     setDiscussionOpen(true);
   }, []);
+  const consumeDiscussionRequest = useCallback(() => {
+    setDiscussionSource(undefined);
+    setDiscussionRequest(undefined);
+  }, []);
+  const closeDiscussion = useCallback(() => {
+    setDiscussionOpen(false);
+    consumeDiscussionRequest();
+  }, [consumeDiscussionRequest]);
   const [drawer, setDrawer] = useState(false);
   /**
    * Fullscreen editing, owned here because it changes two things at once: the composer's layout, and
@@ -665,7 +674,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     setConfigSwitchSeq((seq) => seq + 1);
     void api.nativeSetMode(session.id, next)
       .then(onSessionChanged)
-      .catch((error) => { setPickedMode(undefined); setConfigRelaunching(false); onError(errorMessage(error, t`无法切换模式`)); })
+      .catch((error) => { setPickedMode(undefined); setConfigRelaunching(false); onError(errorMessage(error, t`无法切换工作模式`)); })
       .finally(() => { setSwitchingConfig(false); });
   }, [session.id, onSessionChanged, onError, t]);
 
@@ -1819,23 +1828,23 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       )}
       {/* 黑马跑酷, opened from the palette: in the room right of the composer, measured against this pane. */}
       {!composerFullscreen && !subagentOpen && <RunnerDock working={working} needsYou={needsYou} />}
-      {(discussionMounted || discussionOpen) && discussionAllowed &&
+      {discussionOpen !== undefined && discussionAllowed &&
         <DiscussionPanel
           parent={session}
-          active={discussionOpen}
+          active={Boolean(discussionOpen)}
           source={discussionSource}
-          onSourceConsumed={() => setDiscussionSource(undefined)}
+          onRequestConsumed={consumeDiscussionRequest}
           openRequest={discussionRequest}
           enterBehavior={enterBehavior}
-          onClose={() => setDiscussionOpen(false)}
+          onClose={closeDiscussion}
           onSessionChanged={onSessionChanged}
           onOpenSource={(source) => {
             setDiscussionFocus({ ...source.anchor, quote: source.quote });
-            setDiscussionOpen(false);
+            closeDiscussion();
           }}
           onBringBack={(text) => {
             setRestoreDraft({ text: text.split('\n').map(line => `> ${line}`).join('\n') + '\n\n', attachments: [], nonce: Date.now() });
-            setDiscussionOpen(false);
+            closeDiscussion();
           }}
         />}
       </div>

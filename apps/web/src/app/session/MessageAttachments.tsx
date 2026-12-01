@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { mayPreviewFile, usePreviewTheme } from '@/lib/content-preview';
-import { api, attachmentPath } from '@/lib/api';
+import { api, attachmentPath, imageDisplayUrl, imageOriginalUrl } from '@/lib/api';
 import { MessageCommandsContext } from './messageCommands';
 import { boundedCache } from '@/lib/bounded-cache';
 import { cn, formatBytes, pixelEdge } from '@/lib/utils';
@@ -123,20 +123,20 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
     // upload metadata on disk does. Fetching it lets the thumbnail reserve its exact box before the
     // image decodes instead of resizing afterwards. Older id-only receipts need it regardless.
     if (attachment.mimeType && attachment.width && attachment.height) return;
-    let active = true;
-    void api.attachmentMetadata(attachment.id, ownerId).then((value) => {
+    const controller = new AbortController();
+    void api.attachmentMetadata(attachment.id, ownerId, controller.signal).then((value) => {
+      if (controller.signal.aborted) return;
       const declared = declaredSize(value);
       const next: UserAttachment = { id: value.id, name: value.name, mimeType: value.mimeType, size: value.size, ...(declared ?? {}) };
       metadataCache.set(attachment.id!, next);
-      if (!active) return;
       setMetadata(next);
       if (declared) setSize(declared);
     }).catch(() => {
       // A known attachment is still renderable without its metadata; only an id-only receipt is
       // genuinely unusable, so it alone reports the failure.
-      if (active && !attachment.mimeType) setUnavailable(true);
+      if (!controller.signal.aborted && !attachment.mimeType) setUnavailable(true);
     });
-    return () => { active = false; };
+    return () => controller.abort();
   }, [attachment.id, attachment.name, attachment.mimeType, attachment.width, attachment.height, attachment.path, attachment.type, retry, resources, frozen, ownerId]);
 
   const name = metadata.name === metadata.id ? t`附件` : metadata.name;
@@ -149,9 +149,11 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
   if (unavailable) return <Tip label={t`重新读取附件`}><button type="button" className={`${attachmentChip} hover:bg-hover`} aria-label={t`重新读取附件`} onClick={() => setRetry(value => value + 1)}><IconPaperclip className="size-3 shrink-0" /><span><Trans>附件不可用</Trans></span></button></Tip>;
 
   if (source && isImage) {
-    if (printing) return <PrintImage key={source} src={source} name={name} />;
+    const originalSource = resources ? source : imageOriginalUrl(source);
+    if (printing) return <PrintImage key={originalSource} src={originalSource} name={name} />;
+    const displaySource = resources ? source : imageDisplayUrl(originalSource);
     // An image that loaded before shows at once in the box it settled in.
-    const seen = loadedImageSize(source);
+    const seen = loadedImageSize(displaySource);
     const box = imageBox(variant, size ?? seen);
     if (imageFailed) {
       // Bytes that did not arrive keep the thumbnail's box, so the message does not shrink to a chip;
@@ -173,7 +175,7 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
     }
     const shown = loaded || seen !== undefined;
     return (
-      <ImageViewer src={source} name={name}>
+      <ImageViewer src={originalSource} name={name}>
           {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
           <button
             type="button"
@@ -184,14 +186,14 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
           >
             <img
               className={cn('size-full object-cover', !shown && 'opacity-0')}
-              src={source}
+              src={displaySource}
               alt={name}
               loading="lazy"
               decoding="async"
               style={{ objectPosition: box.objectPosition }}
               onLoad={(event) => {
                 const { naturalWidth, naturalHeight } = event.currentTarget;
-                rememberImageSize(source, naturalWidth, naturalHeight);
+                rememberImageSize(displaySource, naturalWidth, naturalHeight);
                 // Self-heal legacy or wrong metadata, and a remembered size the file no longer has
                 // (a native path rewritten in place), but never re-measure a box we already trust.
                 if (naturalWidth && naturalHeight && !size) {

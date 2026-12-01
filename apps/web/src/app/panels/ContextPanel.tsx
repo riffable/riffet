@@ -49,11 +49,14 @@ export function ContextPanel({ project, sessionId, previewTarget, tab, onTabChan
   const views = useSidebarViews(project, sessionId);
   const current = shownView(views, tab);
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
-  /** Own views that keep their state once shown. */
+  /** Own views that keep their state once shown until the panel closes or the project changes. */
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
+  const currentId = current?.id;
   useEffect(() => {
-    if (current && hostSidebarBodies[current.id]?.keepAlive) setKept((previous) => previous.has(current.id) ? previous : new Set(previous).add(current.id));
-  }, [current]);
+    if (currentId && hostSidebarBodies[currentId]?.keepAlive) {
+      setKept((previous) => previous.has(currentId) ? previous : new Set(previous).add(currentId));
+    }
+  }, [currentId]);
 
   return (
     <aside className="flex h-full min-h-0 w-full flex-col bg-transparent" aria-label={t`项目上下文`}>

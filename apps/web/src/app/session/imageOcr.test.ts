@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ocrCapabilities } from '@/lib/api';
+import { IMAGE_DISPLAY_EDGE_PX } from '@contracts';
+import { api, imageDisplayUrl, imageOriginalUrl, ocrCapabilities } from '@/lib/api';
 import { clearCaches } from '@/lib/cache-registry';
 import { parseOcrTarget, recognizeImage } from './imageOcr';
 
@@ -13,13 +14,21 @@ describe('image viewer OCR sources', () => {
   it('sends a linked tool snapshot only to the server in its image URL', async () => {
     const read = vi.spyOn(api, 'sessionImageOcr').mockResolvedValue({ engine: 'vision', width: 1, height: 1, lines: [] });
     const signal = new AbortController().signal;
-    await recognizeImage('/api/servers/peer/sessions/id/media?snapshot=ref%2F1', signal);
+    const original = 'https://entry.test/api/servers/peer/sessions/id/media?snapshot=ref%2F1#image';
+    const thumbnail = imageDisplayUrl(original);
+    expect(thumbnail).toBe(`https://entry.test/api/servers/peer/sessions/id/media?snapshot=ref%2F1&maxEdge=${IMAGE_DISPLAY_EDGE_PX.web}#image`);
+    const viewer = imageOriginalUrl(thumbnail);
+    expect(viewer).toBe(original);
+    await recognizeImage(viewer, signal);
     expect(read).toHaveBeenCalledWith('id', { snapshot: 'ref/1' }, signal, 'peer');
     for (const src of [
       'https://other.test/api/attachments/id', 'blob:https://other.test/id', 'data:image/svg+xml,<svg/>',
       '/api/projects/id/file/image?path=diagram.svg', '/api/sessions/id/media?path=a&snapshot=b',
       '/api/projects/id/file/raw?path=image.png', '/api/attachments/%FF',
     ]) expect(parseOcrTarget(src)).toBeUndefined();
+    for (const src of ['https://other.test/api/attachments/id', './attachments/frozen.png', '/api/attachments/id?render=preview']) {
+      expect(imageDisplayUrl(src)).toBe(src);
+    }
   });
 
   it('reads mutable project files again and reuses an immutable attachment until caches clear', async () => {

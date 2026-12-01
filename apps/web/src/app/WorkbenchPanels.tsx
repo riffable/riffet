@@ -5,10 +5,11 @@ import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { ResizeHandle } from '@/components/ui/resize-handle';
-import type { TerminalInfo } from '@contracts';
+import { MOTION_DURATION, type TerminalInfo } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import type { PromptContextReference } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
+import { animationsOf, settled } from '@/lib/motion';
 import { serverOfObject } from '@/lib/server-routing';
 import { cn } from '@/lib/utils';
 import { FloatingPanelFrame } from './panels/FloatingPanelFrame';
@@ -67,15 +68,19 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
   const sidebarCollapsed = useUi((state) => state.sidebarCollapsed);
   const projectId = useNav((state) => state.projectId);
   const selectedSessionId = useNav((state) => state.sessionId);
-  /** Mounted lazily on first open, then kept so it can animate closed. */
-  const [mounted, setMounted] = useState(false);
+  /** Mounted lazily on first open, then unmounted after the close transition finishes so heavy views release. */
+  const [mounted, setMounted] = useState(panelOpen);
   /** Starts the panel's slide after its first layout, including the initial mount. */
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => { if (panelOpen) setMounted(true); }, [panelOpen]);
+  const spacerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!panelOpen) { setExpanded(false); return; }
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setExpanded(true)); });
-    return () => cancelAnimationFrame(frame);
+    if (panelOpen) {
+      setMounted(true);
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setExpanded(true)); });
+      return () => cancelAnimationFrame(frame);
+    }
+    setExpanded(false);
+    return undefined;
   }, [panelOpen]);
   // Fullscreen covers the conversation and its terminal dock, so anything that asks for those back
   // (another conversation, the stats page, the dock itself) or closes the panel ends it.
@@ -83,10 +88,44 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
   useEffect(() => { ui.set({ panelFullscreen: false }); }, [projectId, selectedSessionId, ui]);
 
   // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
-  const maximized = fullscreen && desktop;
+  const lastFullscreen = useRef(fullscreen);
+  if (panelOpen) lastFullscreen.current = fullscreen;
+  // Keep the closing frame in its current layout until its contents unmount.
+  const maximized = desktop && (panelOpen ? fullscreen : lastFullscreen.current);
   // Side docking requires a wide single-pane desktop; narrow/portrait desktops and split view auto-float so the canvas stays interactive.
   const canDock = desktop && wide && !splitActive;
   const floating = desktop && !maximized && (floatingPref || !canDock);
+  const hasProject = Boolean(project);
+  useEffect(() => {
+    if (panelOpen || !mounted) return;
+    if (!desktop || !hasProject || pageOpen) { setMounted(false); return; }
+    // Wait until `expanded === false` has committed so the closing transition starts on the frame.
+    if (expanded) return;
+    let active = true;
+    const finish = () => {
+      if (!active || ui.get().panelOpen) return;
+      active = false;
+      window.clearTimeout(fallbackTimer);
+      setMounted(false);
+    };
+    const fallbackMs = (floating ? MOTION_DURATION.base : MOTION_DURATION.slow) + 150;
+    const fallbackTimer = window.setTimeout(finish, fallbackMs);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (!active) return;
+        const panelEl = spacerRef.current?.nextElementSibling;
+        if (!panelEl) { finish(); return; }
+        const running = animationsOf(panelEl);
+        if (running.length === 0) { finish(); return; }
+        void settled(running).then(finish);
+      });
+    });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [panelOpen, mounted, expanded, desktop, hasProject, pageOpen, floating, ui]);
   const customOnChrome = customPanel?.onChrome;
   const customOnSlot = customPanel?.onSlot;
   useEffect(() => {
@@ -100,7 +139,7 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
   const panel = (current: ProjectRecord) => customPanel ? (
     <div ref={customOnSlot} className="flex h-full min-h-0 min-w-0 w-full flex-col" />
   ) : (
-    <ErrorBoundary resetKey={`${current.id}:${panelTab}`}><Suspense fallback={loadingPanel}><ContextPanel
+    <ErrorBoundary resetKey={`${current.id}:${panelTab}`}><Suspense fallback={loadingPanel}><ContextPanel key={current.id}
       project={current} sessionId={sessionId} previewTarget={previewTarget} tab={panelTab} onTabChange={(tab) => ui.set({ panelTab: tab })} onReference={onReference} onError={onError}
       onClose={() => ui.setPanelOpen(false)} onOpenWorktree={onOpenWorktree} onWorktreeMerged={onWorktreeMerged}
       {...(desktop && (!floating || !canDock) ? { fullscreen: maximized, onToggleFullscreen: () => ui.set((state) => ({ panelFullscreen: !state.panelFullscreen, panelFloating: false })) } : {})}
@@ -110,12 +149,12 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
   return (
     <>
       {/* Desktop keeps one mounted frame across docked, floating and fullscreen; phones use a full-screen sheet. */}
-      {desktop && project && mounted && !pageOpen && (
+      {desktop && project && (panelOpen || mounted) && !pageOpen && (
         <>
           {/* Settle the reading column in one layout pass: animating this width repeatedly
               invalidates transcript measurements and crosses the session overview breakpoint.
               The reservation stays fixed while the panel goes fullscreen. */}
-          <div className={cn('relative shrink-0', canDock && panelOpen && !floating ? 'w-[calc(var(--panel-w)+8px)]' : 'w-0')}>
+          <div ref={spacerRef} className={cn('relative shrink-0', canDock && panelOpen && !floating ? 'w-[calc(var(--panel-w)+8px)]' : 'w-0')}>
             {canDock && panelOpen && !maximized && !floating && (
               // In the gap before the panel, overlapping each side a little.
               <ResizeHandle
@@ -143,7 +182,7 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
               'absolute bottom-2 right-2 z-(--z-panel) overflow-hidden rounded-xl transition-[translate,width] duration-[var(--duration-slow)] ease-out-soft [[data-resizing]_&]:transition-none',
               belowTabStrip ? 'top-11' : 'top-2',
               !maximized ? 'w-(--panel-w)' : sidebarCollapsed ? 'w-[calc(100%-16px)]' : 'w-[calc(100%-var(--sidebar-w)-8px)]',
-              expanded ? 'translate-x-0' : 'translate-x-[calc(100%+8px)]',
+              panelOpen && expanded ? 'translate-x-0' : 'translate-x-[calc(100%+8px)]',
             )}
             /* Keep the panel's contents at their docked width throughout the slide. */
             dockedInnerClassName={cn('absolute inset-y-0 left-0 flex w-full min-w-(--panel-w)', maximized && 'bg-canvas')}

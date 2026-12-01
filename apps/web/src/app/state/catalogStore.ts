@@ -1,9 +1,11 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import type { AppSettings, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfile } from '@contracts';
-import { isNativeBackendId } from '@contracts';
+import { isNativeBackendId, MODEL_PICKER_BUDGET, TEXT_CACHE_BYTES } from '@contracts';
 import { api, apiFor, isUnreachable } from '@/lib/api';
 import { publishBackendLabels } from '@/lib/backends';
+import { boundedCache } from '@/lib/bounded-cache';
+import { registerBounded } from '@/lib/cache-registry';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { cachedCatalog, rememberCatalog } from '@/lib/catalog-cache';
 import { toast } from '@/lib/toast';
@@ -81,6 +83,9 @@ export interface CatalogTarget {
 
 const REMOTE_HOME_KEY = 'riffet.remote-home.v1';
 const REMOTE_HOME_LIMIT = 32;
+const CATALOG_CACHE_BYTES = TEXT_CACHE_BYTES.web / 16;
+// Catalogs arrive as JSON. Count nested config options, variants and capabilities as well.
+const catalogBytes = (key: string, entry: NativeBackendCatalogEntry) => (key.length + JSON.stringify(entry).length) * 2;
 
 function readRemoteHome(): Record<string, RemoteHomeChoice> {
   try {
@@ -123,7 +128,12 @@ export function createCatalogStore({ offline }: { offline: () => boolean }) {
     revision: 0,
   });
   let request: AbortController | undefined;
-  const cache = new Map<string, NativeBackendCatalogEntry>();
+  const cache = boundedCache<string, { entry: NativeBackendCatalogEntry; bytes: number }>({
+    limit: MODEL_PICKER_BUDGET.storedScopes,
+    maxWeight: CATALOG_CACHE_BYTES,
+    weigh: (_, value) => value.bytes,
+  });
+  registerBounded('catalog-profiles', cache, MODEL_PICKER_BUDGET.storedScopes, CATALOG_CACHE_BYTES);
   const remoteInFlight = new Map<string, { promise: Promise<void>; next?: Promise<void> }>();
   let localBackendReads = Promise.resolve();
   let initialized = false;
@@ -237,10 +247,14 @@ export function createCatalogStore({ offline }: { offline: () => boolean }) {
       if (loaded.size) publish();
       for (const profile of profiles) {
         const k = cacheKey(profile.id);
-        if (!refresh && cache.get(k)?.available) continue;
+        if (!refresh && cache.get(k)?.entry.available) continue;
         void apiFor(serverId || undefined).backendCatalog(backendId, profile.id, projectId || undefined, controller.signal).then((entry) => {
-          cache.set(k, entry);
-          rememberCatalog(k, entry);
+          if (controller.signal.aborted) return;
+          const bytes = catalogBytes(k, entry);
+          if (bytes <= CATALOG_CACHE_BYTES) {
+            cache.set(k, { entry, bytes });
+            rememberCatalog(k, entry);
+          } else cache.delete(k);
           loaded.set(profile.id, { profile, models: entry.models, available: entry.available, reason: entry.reason });
           publish();
         }).catch(() => undefined);
@@ -251,7 +265,7 @@ export function createCatalogStore({ offline }: { offline: () => boolean }) {
     peekProfiles(projectId: string, backendId: NativeBackendId, profiles: NativeBackendProfile[], serverId?: string): ProfileCatalog[] {
       return profiles.flatMap((profile) => {
         const key = profilesCacheKey(projectId, backendId, profile.id, serverId);
-        const entry = cache.get(key) ?? cachedCatalog(key);
+        const entry = cache.get(key)?.entry ?? cachedCatalog(key);
         return entry ? [{ profile, models: entry.models, available: entry.available, reason: entry.reason }] : [];
       });
     },
@@ -284,7 +298,7 @@ export function createCatalogStore({ offline }: { offline: () => boolean }) {
           ? await api.sessionCatalog(target.sessionId, controller.signal)
           : await apiFor(target.serverId || undefined).backendCatalog(target.backendId, target.profileId, target.projectId || undefined, controller.signal);
         if (controller.signal.aborted) return;
-        rememberCatalog(storeKey, entry);
+        if (catalogBytes(storeKey, entry) <= CATALOG_CACHE_BYTES) rememberCatalog(storeKey, entry);
         if (cached && !entry.models.length) {
           if (entry.reason || !entry.available) store.set({ error: entry.reason ?? i18n._(msg`所选后端不可用`) });
           return;

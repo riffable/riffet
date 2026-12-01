@@ -68,23 +68,23 @@ function readPending(parentId: string): DiscussionDraft | undefined {
 }
 
 /** Parent-scoped UI state. Closing the panel keeps its target; the server owns sent discussions. */
-export function useSideDiscussion(parent: Session, onSessionChanged: (session: Session) => void, onTargetDeleted?: () => void) {
+export function useSideDiscussion(parent: Session, active: boolean, onSessionChanged: (session: Session) => void, onTargetDeleted?: () => void) {
   const [threads, setThreads] = useState<Session[]>([]);
   const [target, setTarget] = useState<DiscussionTarget>();
-  const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState('');
-  const epoch = useRef(0);
-  const listRevision = useRef(0);
+  const listRequest = useRef<AbortController>(undefined);
+  const mounted = useRef(true);
   const parentId = useRef(parent.id);
   parentId.current = parent.id;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const refresh = useCallback(async () => {
-    const observed = epoch.current;
-    const revision = ++listRevision.current;
-    setLoading(true);
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
     setListError('');
     try {
-      const sessions = await api.discussions(parent.id);
-      if (observed === epoch.current && revision === listRevision.current) {
+      const sessions = await api.discussions(parent.id, controller.signal);
+      if (!controller.signal.aborted) {
         const live = sessions.filter(item => !isSessionDeleted(item.id));
         setThreads(live);
         const selected = readSelected(parent.id);
@@ -92,17 +92,21 @@ export function useSideDiscussion(parent: Session, onSessionChanged: (session: S
         if (saved) setTarget(current => current ?? { session: saved });
       }
     } catch (error) {
-      if (observed === epoch.current && revision === listRevision.current) setListError(errorMessage(error));
-    } finally { if (observed === epoch.current && revision === listRevision.current) setLoading(false); }
+      if (!controller.signal.aborted) setListError(errorMessage(error));
+    } finally {
+      if (listRequest.current === controller) listRequest.current = undefined;
+    }
   }, [parent.id]);
   useEffect(() => {
-    epoch.current += 1;
     setThreads([]);
     const pending = readPending(parent.id) ?? (readSelected(parent.id) ? undefined : readSource(parent.id));
     setTarget(pending ? { draft: pending } : undefined);
+  }, [parent.id]);
+  useEffect(() => {
+    if (!active) return;
     void refresh();
-    return () => { epoch.current += 1; };
-  }, [parent.id, refresh]);
+    return () => listRequest.current?.abort();
+  }, [active, refresh]);
   // A side chat deleted here or elsewhere leaves the list, and the panel stops showing it.
   useEffect(() => onSessionsDeleted((ids) => {
     setThreads(current => current.filter(item => !ids.includes(item.id)));
@@ -120,9 +124,14 @@ export function useSideDiscussion(parent: Session, onSessionChanged: (session: S
   }, [parent.id]);
   const created = useCallback((result: NativeSessionCreateResult) => {
     if (result.session.origin?.sessionId !== parentId.current) return;
-    listRevision.current += 1;
-    try { if (readSource(parent.id)?.id === result.session.id) sessionStorage.removeItem(draftSourceKey(parent.id)); } catch { /* The durable discussion remains discoverable. */ }
-    setLoading(false);
+    const ownsDraft = readSource(parent.id)?.id === result.session.id;
+    try { if (ownsDraft) sessionStorage.removeItem(draftSourceKey(parent.id)); } catch { /* The durable discussion remains discoverable. */ }
+    if (!mounted.current) {
+      if (ownsDraft && !readSelected(parent.id)) selectStored(parent.id, result.session.id);
+      onSessionChanged(result.session);
+      return;
+    }
+    listRequest.current?.abort();
     setThreads(current => [result.session, ...current.filter(item => item.id !== result.session.id)]);
     setTarget(current => {
       if (current && ('session' in current || current.draft.id !== result.session.id)) return current;
@@ -141,7 +150,7 @@ export function useSideDiscussion(parent: Session, onSessionChanged: (session: S
     selectStored(parent.id, session.id);
     setTarget({ session });
   }, [parent.id]);
-  return { threads, target, loading, listError, start, created, changed, reopen, refresh };
+  return { threads, target, listError, start, created, changed, reopen, refresh };
 }
 
 type DiscussionController = ReturnType<typeof useSideDiscussion>;
@@ -197,15 +206,17 @@ export function DiscussionPanel({ parent, discussion, active, enterBehavior, onL
         </div>
       </div>}
       <FeedbackNotice scope={parent.id} message={discussion.listError} tone="warning" className="mx-3 mt-3" action={() => <Button size="xs" onClick={() => void discussion.refresh()}><Trans>重试</Trans></Button>} />
-      {!target ? <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-sm text-fg-3"><Trans>选中回答中的文字开始聊天</Trans></div>
-        : 'draft' in target ? <NewDiscussion key={target.draft.id} parent={parent} draft={target.draft} active={active} enterBehavior={enterBehavior} onCreated={discussion.created} />
-          : <DiscussionConversation key={target.session.id} session={target.session} initialRun={target.run} active={active} enterBehavior={enterBehavior} onSessionChanged={discussion.changed} onBringBack={onBringBack} />}
+      {target && 'draft' in target
+        ? <NewDiscussion key={target.draft.id} parent={parent} draft={target.draft} active={active} enterBehavior={enterBehavior} onCreated={discussion.created} />
+        : active && (target
+          ? <DiscussionConversation key={target.session.id} session={target.session} initialRun={target.run} enterBehavior={enterBehavior} onSessionChanged={discussion.changed} onBringBack={onBringBack} />
+          : <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-sm text-fg-3"><Trans>选中回答中的文字开始聊天</Trans></div>)}
     </div>
   );
 }
 
-/** Adapter for the session host. Kept mounted while closed to retain draft and read position. */
-export function SideDiscussionPanel({ parent, source, openRequest, active, enterBehavior, onClose, onSessionChanged, onOpenSource, onBringBack, onSourceConsumed }: {
+/** Closing releases the conversation's transcript and keeps the selected thread or unsent draft. */
+export function SideDiscussionPanel({ parent, source, openRequest, active, enterBehavior, onClose, onSessionChanged, onOpenSource, onBringBack, onRequestConsumed }: {
   parent: Session;
   source?: DiscussionSource;
   /** A discussion to show, e.g. one picked from the session's info; each new `nonce` is a new request. */
@@ -216,31 +227,39 @@ export function SideDiscussionPanel({ parent, source, openRequest, active, enter
   onSessionChanged: (session: Session) => void;
   onOpenSource: (source: DiscussionSource) => void;
   onBringBack: (text: string) => void;
-  onSourceConsumed: () => void;
+  onRequestConsumed: () => void;
 }) {
   const { t } = useLingui();
-  const discussion = useSideDiscussion(parent, onSessionChanged, onClose);
+  const discussion = useSideDiscussion(parent, active, onSessionChanged, onClose);
   const pane = useRef<HTMLDivElement>(null);
   const [expandedSize, setExpandedSize] = useState(false);
-  const conversation = discussion.target && 'session' in discussion.target;
+  const { target } = discussion;
+  const conversation = target && 'session' in target;
+  const switching = source || (openRequest && (!conversation || target.session.id !== openRequest.session.id));
+  const targetKey = target ? ('draft' in target ? `draft:${target.draft.id}` : `session:${target.session.id}`) : undefined;
   const overlay = useOverlayState({ open: active, onOpenChange: open => { if (!open) onClose(); } });
   useEffect(() => {
     if (!active) return;
     const frame = requestAnimationFrame(() => pane.current?.querySelector<HTMLTextAreaElement>('[data-composer-input]')?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  }, [active]);
-  useEffect(() => { if (active) void discussion.refresh(); }, [active, discussion.refresh]);
-  useEffect(() => { if (source) { discussion.start(source); onSourceConsumed(); } }, [source, discussion.start, onSourceConsumed]);
-  useEffect(() => { if (openRequest) discussion.reopen(openRequest.session); }, [openRequest, discussion.reopen]);
+  }, [active, targetKey]);
   useEffect(() => {
-    if (!source && !discussion.target && discussion.threads[0]) discussion.reopen(discussion.threads[0]);
-  }, [source, discussion.target, discussion.threads, discussion.reopen]);
+    if (!active) return;
+    if (source) discussion.start(source);
+    else if (openRequest) discussion.reopen(openRequest.session);
+    else return;
+    onRequestConsumed();
+  }, [active, source, openRequest, discussion.start, discussion.reopen, onRequestConsumed]);
+  useEffect(() => {
+    if (active && !source && !openRequest && !discussion.target && discussion.threads[0]) discussion.reopen(discussion.threads[0]);
+  }, [active, source, openRequest, discussion.target, discussion.threads, discussion.reopen]);
+  if (!active && (!target || conversation)) return null;
   return <OverlayScopeContext.Provider value={overlay.scope}><div ref={pane}
     role="dialog" aria-label={t`侧边聊天`} tabIndex={-1} data-composer-drop="none"
     className={cn('absolute bottom-3 right-3 z-(--z-dock) flex max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-2xl bg-elevated text-fg shadow-pop outline-none',
       expandedSize ? 'h-[calc(100%-24px)] w-[560px]' : conversation ? 'h-[560px] w-[400px]' : 'h-[320px] w-[400px]',
       active ? 'animate-in fade-in-0 slide-in-from-right-2 duration-[var(--duration-fast)]' : 'hidden!')}
-  ><DiscussionPanel parent={parent} discussion={discussion} active={active} enterBehavior={enterBehavior} onLocateSource={onOpenSource} onBringBack={onBringBack} onClose={onClose} expandedSize={expandedSize} onToggleSize={() => setExpandedSize(value => !value)} className="flex-1" /></div></OverlayScopeContext.Provider>;
+  ><DiscussionPanel parent={parent} discussion={discussion} active={active && !switching} enterBehavior={enterBehavior} onLocateSource={onOpenSource} onBringBack={onBringBack} onClose={onClose} expandedSize={expandedSize} onToggleSize={() => setExpandedSize(value => !value)} className="flex-1" /></div></OverlayScopeContext.Provider>;
 }
 
 function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
@@ -254,7 +273,7 @@ function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [uncertain, setUncertain] = useState(Boolean(recovered));
-  const models = useDiscussionModels(parent);
+  const models = useDiscussionModels(parent, active);
   const [chosen, setChosen] = useState<{ scope: string; model: string }>();
   const modelScope = `${parent.backendId}:${parent.backendProfileId}:${parent.model}`;
   const chosenModel = chosen?.scope === modelScope ? chosen.model : recovered?.model;
@@ -332,23 +351,34 @@ function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
 }
 
 /** Scope is resolved by the server, so no client fallback can switch the provider. */
-function useDiscussionModels(session: Session) {
+function useDiscussionModels(session: Session, active = true) {
   const scope = `${session.id}:${session.backendProfileId}:${session.model}`;
   const [catalog, setCatalog] = useState<{ scope: string; model: string; models: ModelInfo[]; providerName: string }>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const revision = useRef(0);
+  const request = useRef<AbortController>(undefined);
   const refresh = useCallback(async () => {
-    const current = ++revision.current;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     setError('');
     try {
-      const next = await api.discussionModels(session.id);
-      if (current === revision.current) setCatalog({ ...next, scope });
-    } catch (failure) { if (current === revision.current) setError(errorMessage(failure)); }
-    finally { if (current === revision.current) setLoading(false); }
+      const next = await api.discussionModels(session.id, controller.signal);
+      if (!controller.signal.aborted) setCatalog({ ...next, scope });
+    } catch (failure) { if (!controller.signal.aborted) setError(errorMessage(failure)); }
+    finally {
+      if (request.current === controller) {
+        request.current = undefined;
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
   }, [session.id, scope]);
-  useEffect(() => { void refresh(); return () => { revision.current += 1; }; }, [refresh]);
+  useEffect(() => {
+    if (!active) return;
+    void refresh();
+    return () => request.current?.abort();
+  }, [active, refresh]);
   const current = catalog?.scope === scope ? catalog : undefined;
   // Nothing known for this scope yet counts as loading from the first render, before the effect has started the request.
   return { model: current?.model, catalog: current?.models ?? [], providerName: current?.providerName, loading: loading || (!current && !error), error, refresh };
@@ -369,8 +399,8 @@ function DiscussionModel({ models, value, disabled, onChange }: {
   return <Tip label={models.providerName ?? t`主会话模型`}><div className="min-w-0 max-w-full"><ModelPicker models={choices} value={selection.model} params={params} onChange={model => select(model)} onParamChange={(id, next) => select(selection.model, { ...selection.params, [id]: next })} disabled={disabled || models.loading && !value} loading={models.loading && !models.catalog.length} error={models.error} onRetry={() => void models.refresh()} /></div></Tip>;
 }
 
-function DiscussionConversation({ session, initialRun, active, enterBehavior, onSessionChanged, onBringBack }: {
-  session: Session; initialRun?: Run; active: boolean; enterBehavior?: string; onSessionChanged: (session: Session) => void; onBringBack: (text: string) => void;
+function DiscussionConversation({ session, initialRun, enterBehavior, onSessionChanged, onBringBack }: {
+  session: Session; initialRun?: Run; enterBehavior?: string; onSessionChanged: (session: Session) => void; onBringBack: (text: string) => void;
 }) {
   const { t } = useLingui();
   const [error, setError] = useState('');
@@ -441,7 +471,7 @@ function DiscussionConversation({ session, initialRun, active, enterBehavior, on
         serverOffline={native.statusKnown && !native.connected}
         onRetryConnection={native.retryConnection}
         draftKey={session.id}
-        autoFocus={active}
+        autoFocus
         embedded
         windowDrop={false}
         attachmentsAllowed={false}
