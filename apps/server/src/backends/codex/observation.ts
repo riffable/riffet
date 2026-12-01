@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
+import { runCliProbe } from '../shared/cli-check.js';
 import { randomUUID } from 'node:crypto';
 import { chmod, copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { NativeHookServer } from '../shared/hook-server.js';
@@ -32,7 +31,6 @@ import { asArray, asRecord, str } from './util.js';
  *   scripts are copied to a fixed place and find this process through the descriptor file.
  */
 
-const execFileAsync = promisify(execFile);
 const DESCRIPTOR_NAME = 'codex-hook.json';
 const SCRIPT_DIR = 'codex-hook';
 const HEARTBEAT_MS = 5_000;
@@ -54,7 +52,7 @@ const supports = new Map<string, Promise<boolean>>();
 function supportsHooks(executable: string): Promise<boolean> {
   let known = supports.get(executable);
   if (!known) {
-    known = execFileAsync(executable, ['--help'], { timeout: 5_000, maxBuffer: 512 * 1024, encoding: 'utf8' })
+    known = runCliProbe(executable, ['--help'], { timeoutMs: 5_000, maxBuffer: 512 * 1024 })
       .then(({ stdout, stderr }) => `${stdout}${stderr}`.includes('--dangerously-bypass-hook-trust'), () => false);
     supports.set(executable, known);
     void known.then(ok => { if (!ok) setTimeout(() => supports.delete(executable), 60_000).unref?.(); });

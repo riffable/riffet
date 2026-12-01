@@ -34,6 +34,8 @@ verify:
 
 ## 外部行为
 
+- Claude 和 DSH 的版本、帮助探测经 `cli-check.ts#runCliProbe` 执行。到期后先向进程组发 SIGTERM，500 ms 后仍未退出就发 SIGKILL；启动器退出也要回收仍占着输出管道的子进程。
+
 - 终端屏幕（启动信任、hook 审核、计划审批等对话框）由 `terminal-dialogs.ts#TerminalDialogObserver` 读 `tmux capture-pane`；Claude 的对话框录制见 `apps/server/src/backends/claude/fixtures/screens/`，其余尚无录制。
 - App Server JSON-RPC 的录制在 `apps/server/src/backends/codex/fixtures/app-server/`；`ps` 输出（`process-identity.ts`、`app-server-daemons.ts`）尚无录制。
 - 档案存的网关适配器（`role: "adapter"`）没有插件提供时（停用或卸载），`model-source.ts#modelSourceOf` 让档案按自己的 `apiEndpoint`/`apiKey` 当普通 API 连接用，额度不显示；声明为连接来源的源仍然报不可用。卸载后读不到声明的类型，未知类型按适配器处理。驱动一律经 `modelSourceOf` 判断，只有额度读 `savedModelSourceOf`。

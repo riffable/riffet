@@ -1,10 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { runCliProbe } from '../shared/cli-check.js';
 import { realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import type { NativeBackendId, NativeInteraction, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { launchSource, modelSourceOf, resolveSource, sourceEndpoint } from '../shared/model-source.js';
@@ -17,8 +16,6 @@ import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import type { ClaudeProcess } from './session-state.js';
 
 export const backendId: NativeBackendId = 'claude';
-
-const execFileAsync = promisify(execFile);
 
 const probes = new Map<string, Promise<ClaudeCliProbe>>();
 /**
@@ -354,11 +351,11 @@ export async function runHelp(executable: string): Promise<ClaudeCliProbe> {
   const cached = probes.get(key);
   if (cached) return cached;
   const runStub = async (args: string[], maxBuffer: number) => {
-    try { return await execFileAsync(executable, args, { timeout: 15_000, maxBuffer, env: process.env }); }
+    try { return await runCliProbe(executable, args, { timeoutMs: 15_000, maxBuffer }); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ETXTBSY') throw error;
       await pause(25);
-      return await execFileAsync(executable, args, { timeout: 15_000, maxBuffer, env: process.env });
+      return await runCliProbe(executable, args, { timeoutMs: 15_000, maxBuffer });
     }
   };
   const task = (async () => {

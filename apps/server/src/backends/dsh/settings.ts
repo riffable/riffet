@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { execFile as nodeExecFile } from 'node:child_process';
+import { runCliProbe } from '../shared/cli-check.js';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import type { ModelInputModalities, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { defaultDshConfigDir } from '../../compat.js';
@@ -15,7 +14,6 @@ import { DEFAULT_MODEL } from './selection.js';
 
 export { DEFAULT_MODEL, DEFAULT_PROVIDER } from './selection.js';
 
-const execFile = promisify(nodeExecFile);
 const PROFILE_NAME_PREFIX = 'riffet-dsh-';
 
 export interface DshRuntimeSettings extends DshProfilePatchSettings {
@@ -128,10 +126,10 @@ export async function probeDshCli(profile: NativeBackendProfileConfig): Promise<
     return { available: false, reason: `The configured DSH sourceDir has no built apps/cli/lib/bin.js. Build DeepSeek Harness first or configure its dsh ${DSH_MINIMUM} executable.` };
   }
   try {
-    const result = await execFile(command.executable, [...command.args, '--version'], {
+    const result = await runCliProbe(command.executable, [...command.args, '--version'], {
       cwd: command.cwd,
       env: scrubbedEnvironment(),
-      timeout: 8_000,
+      timeoutMs: 8_000,
       maxBuffer: 32 * 1024,
     });
     const version = `${result.stdout}\n${result.stderr}`.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').trim();

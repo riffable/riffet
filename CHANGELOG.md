@@ -81,6 +81,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Claude Code questions now show what was asked in the row title, and expanding the row lists each question with its options and the answer given, as Codex and Cursor questions do, instead of a fixed "Ask a question" and the raw reply.
 - Upgrading from the single-file storage layout no longer drops old conversation history when `journal.db` already exists but does not match it. Riffet checks the copy before removing the old tables, and if the check fails it stops with the reason in the log and keeps the old data.
 - A browser reaching the server at a Tailscale address (`100.64.0.0/10`) gets full access only when the connection actually arrives on this machine's Tailscale interface. On other networks that use the same range, it gets the same read-only access as any unencrypted connection. Use `--trust-network` for other encrypted networks.
+- Claude Code and DSH availability checks now finish within their timeout when the CLI stops responding.
 
 ## 0.11.0 - 2026-11-27
 
