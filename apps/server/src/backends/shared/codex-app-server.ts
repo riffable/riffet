@@ -53,6 +53,10 @@ export interface CodexAppServerOptions {
   onNotification(method: string, params: Record<string, unknown>): void;
   onServerRequest(request: JsonRpcServerRequest): Promise<unknown>;
   onExit(error: Error): void;
+  /** Group verified at the saved endpoint before reattaching. Used only to observe exit. */
+  observedProcessGroup?: number;
+  /** The writer's process group exited, even if its socket had already closed. */
+  onProcessExit?(address: string): void;
 }
 
 export interface CodexAppServerClient {
@@ -105,6 +109,7 @@ export class CodexAppServer implements CodexAppServerClient {
   private detachTask?: Promise<void>;
   private disposeTask?: Promise<void>;
   private exitError?: Error;
+  private checkingProcessExit = false;
   get processId(): number | undefined { return this.process?.pid ?? this.ownerPid; }
   private constructor(
     private readonly options: CodexAppServerOptions,
@@ -131,10 +136,14 @@ export class CodexAppServer implements CodexAppServerClient {
     if (endpoint.authToken) this.authToken = endpoint.authToken;
     this.socket.on('message', data => this.onMessage(data.toString()));
     this.socket.on('error', error => this.fail(error));
-    this.socket.on('close', () => this.fail(new Error('Codex app-server connection closed')));
+    this.socket.on('close', () => {
+      this.fail(new Error('Codex app-server connection closed'));
+      this.checkProcessExit();
+    });
     this.process?.once('exit', (code, signal) => {
       const reason = new Error(`Codex app-server exited (${code === null ? signal ?? 'unknown' : code})`);
       this.fail(reason);
+      this.checkProcessExit();
     });
     this.process?.once('error', error => this.fail(error));
   }
@@ -384,6 +393,18 @@ export class CodexAppServer implements CodexAppServerClient {
   private sendError(id: JsonRpcId, message: string): void {
     if (this.closed || this.socket.readyState !== WebSocket.OPEN) return;
     this.socket.send(JSON.stringify({ id, error: { code: -32603, message } }));
+  }
+
+  private checkProcessExit(): void {
+    // A launcher can exit while its native child still serves. Both a borrowed socket and
+    // an owned ChildProcess need evidence that the whole verified group is gone.
+    const pid = this.process?.pid ?? this.options.observedProcessGroup;
+    if (!pid || !this.options.onProcessExit || this.connectionCloseTask || this.checkingProcessExit || process.platform === 'win32') return;
+    this.checkingProcessExit = true;
+    void waitForProcessGroupExit(pid, 2_000).then(gone => {
+      if (!gone) this.checkingProcessExit = false;
+      else if (!this.connectionCloseTask) this.options.onProcessExit?.(this.remoteAddress);
+    }).catch(() => { this.checkingProcessExit = false; });
   }
 
   private fail(error: Error): void {

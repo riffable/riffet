@@ -8,7 +8,7 @@ import {
 import type { CodexFlavor } from './flavors.js';
 import { lastRolloutCompaction } from './rollout-records.js';
 import { turnStatus } from './transcript.js';
-import type { RpcItem, RpcTurn } from './types.js';
+import type { CodexSubagentWatch, RpcItem, RpcTurn } from './types.js';
 import { asArray, asRecord, readFileTail, str } from './util.js';
 
 /** Bytes of the rollout's tail read for the compaction summary: a `compacted` row carries the replacement history. */
@@ -84,7 +84,7 @@ interface Terminal {
   command?: string;
   turnId?: string;
   startedAt: string;
-  /** The command item that spawned this terminal has returned. */
+  /** The command item or its enclosing turn has returned. */
   completed?: boolean;
   /** The provider explicitly detached the process; its exit code may be synthetic. */
   backgrounded?: boolean;
@@ -129,7 +129,9 @@ export class CodexActivities {
     // evidence before history can supply a weaker turn-derived outcome.
     this.ledger.restore(this.host.journal().activityEntities(this.host.sessionId).flatMap(entity => {
       const activity = activityOfEvent(entity.payload);
-      if (!activity || activity.kind !== 'compaction' || !activity.id.startsWith(`${this.host.flavor.id}:compaction:`)) return [];
+      if (!activity) return [];
+      if (activity.task?.kind === 'agent' && activity.id.startsWith('codex:agent:') && isLiveActivity(activity)) return [activity];
+      if (activity.kind !== 'compaction' || !activity.id.startsWith(`${this.host.flavor.id}:compaction:`)) return [];
       if (entity.turnId) this.turnOf.set(activity.id, entity.turnId);
       return [activity];
     }));
@@ -186,6 +188,10 @@ export class CodexActivities {
 
   /** Only a successful turn can stand in for a missing item completion; confirmed compactions stay successful. */
   turnCompleted(turnId: string, nativeStatus?: RpcTurn['status']): void {
+    // Unified exec can leave the item in progress until the OS process exits.
+    for (const terminal of this.terminals.values()) {
+      if (terminal.turnId === turnId) terminal.completed = true;
+    }
     const status = turnStatus(nativeStatus);
     this.ledger.settleWhere(activity => activity.kind === 'compaction' && this.turnOf.get(activity.id) === turnId,
       status === 'completed' ? 'completed' : status === 'failed' ? 'failed' : status === 'interrupted' ? 'stopped' : 'unknown');
@@ -238,6 +244,20 @@ export class CodexActivities {
         return;
       } catch { /* the rollout may not exist yet or be half written; the next attempt looks again */ }
     }
+  }
+
+  /** Each child turn is a separate stop target, including follow-ups on a reused thread. */
+  noteChild(watch: CodexSubagentWatch): void {
+    if (this.host.flavor.id !== 'codex' || !this.host.transport()) return;
+    const turnId = watch.lastTurnId;
+    const id = `codex:agent:${watch.childId}:${turnId}`;
+    const running = watch.running && !watch.awaiting && !!turnId;
+    this.ledger.settleWhere(activity => activity.task?.kind === 'agent'
+      && activity.toolCallId === watch.toolCallId && (!running || activity.id !== id), 'completed');
+    if (running) this.ledger.apply({
+      id, kind: 'background_task', status: 'running', title: activityTitle(watch.taskTitle ?? watch.title ?? '', '子代理'),
+      startedAt: new Date().toISOString(), toolCallId: watch.toolCallId, task: { kind: 'agent' }, stop: { via: 'protocol' },
+    });
   }
 
   // ---- background terminals --------------------------------------------------------------------
@@ -390,13 +410,24 @@ export class CodexActivities {
     this.timer.unref();
   }
 
-  /** Stops a background terminal: `stopping` now, `stopped` once the provider says it is gone. */
-  stop(id: string): Promise<NativeActivity> {
+  /** Repeated stop requests for the same native target share its confirmation. */
+  stop(id: string, interruptChild?: () => Promise<void>): Promise<NativeActivity> {
     const inflight = this.stopping.get(id);
     if (inflight) return inflight;
-    const run = this.stopOnce(id).finally(() => this.stopping.delete(id));
+    const run = (interruptChild ? this.stopChild(id, interruptChild) : this.stopOnce(id)).finally(() => this.stopping.delete(id));
     this.stopping.set(id, run);
     return run;
+  }
+
+  private async stopChild(id: string, interrupt: () => Promise<void>): Promise<NativeActivity> {
+    const { activity, token } = this.ledger.beginStop(id);
+    try {
+      await interrupt();
+      return this.ledger.apply({ ...activity, status: 'stopped' });
+    } catch (error) {
+      if (token !== undefined) this.ledger.stopFailed(id, token);
+      throw error;
+    }
   }
 
   private async stopOnce(id: string): Promise<NativeActivity> {

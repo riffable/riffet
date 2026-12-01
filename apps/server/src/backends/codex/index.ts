@@ -6,6 +6,7 @@ import type {
 } from '../../../../../packages/contracts/src/index.js';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
 import { str } from './util.js';
+import { listWorkbenchAppServers } from '../shared/app-server-daemons.js';
 import { CodexAppServer as CodexAppServerProcess } from '../shared/codex-app-server.js';
 import { codexFlavor, type CodexFlavor } from './flavors.js';
 import { codexTrustArgs } from '../shared/cli-trust.js';
@@ -50,7 +51,12 @@ import { codexStanding, type CodexStanding } from './standing.js';
 import { codexObservation, type CodexObservation } from './observation.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 
-const startNativeAppServer: CodexAppServerFactory = options => CodexAppServerProcess.start(options);
+const startNativeAppServer: CodexAppServerFactory = async options => {
+  if (!options.remoteAddress || !options.onProcessExit) return CodexAppServerProcess.start(options);
+  const servers = await listWorkbenchAppServers(options.credentialDir ? [options.credentialDir] : []).catch(() => []);
+  const group = servers.find(server => server.address === options.remoteAddress)?.pgid;
+  return CodexAppServerProcess.start({ ...options, observedProcessGroup: group });
+};
 
 const PROFILE_ID = 'local';
 /**

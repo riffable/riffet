@@ -34,6 +34,8 @@ verify:
 
 ## 外部行为
 
+- App Server 的启动器可能先于原生进程退出。只有确认整个进程组已退出，才向会话报告进程死亡。
+
 - Claude 和 DSH 的版本、帮助探测经 `cli-check.ts#runCliProbe` 执行。到期后先向进程组发 SIGTERM，500 ms 后仍未退出就发 SIGKILL；启动器退出也要回收仍占着输出管道的子进程。
 
 - 终端屏幕（启动信任、hook 审核、计划审批等对话框）由 `terminal-dialogs.ts#TerminalDialogObserver` 读 `tmux capture-pane`；Claude 的对话框录制见 `apps/server/src/backends/claude/fixtures/screens/`，其余尚无录制。

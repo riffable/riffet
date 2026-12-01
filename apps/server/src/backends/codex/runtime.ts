@@ -172,6 +172,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       onNotification: (method, params) => this.onNotification(method, params),
       onServerRequest: request => this.onServerRequest(request),
       onExit: error => this.onExit(error),
+      onProcessExit: () => { void this.processExited().catch(error => this.sync.noteHistoryFailure(error)); },
     });
     this.settings = new CodexSettings({
       host,
@@ -279,6 +280,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       projectChildItem: (item, turn, childThreadId) => this.log.projectChildItem(item, turn, childThreadId),
       turnCompleted: (threadId, turn) => this.turns.completeWaiters(turn.id, threadId),
       emit: message => this.log.emit(message),
+      changed: watch => this.activities.noteChild(watch),
     });
     this.usage = new CodexContextMeter({
       contextUsage: this.flavor.contextUsage,
@@ -626,8 +628,19 @@ export class CodexSessionRuntime implements CodexThreadReader {
 
   hasEmptyHistoryBaseline(threadId: string): boolean { return this.history.materialization?.threadId === threadId; }
 
-  /** Stops a background terminal; `stopping` at once, `stopped` when the provider's list or reply says it is gone. */
-  async stopActivity(activityId: string): Promise<NativeActivity> { return await this.activities.stop(activityId); }
+  /** A child stop names its exact turn so a stale stop cannot interrupt its follow-up. */
+  async stopActivity(activityId: string): Promise<NativeActivity> {
+    const activity = this.activities.ledger.get(activityId);
+    if (activity?.task?.kind === 'agent') {
+      const watch = this.subagents.get(activity.toolCallId ?? '');
+      const turnId = watch?.lastTurnId;
+      if (!turnId || !watch?.running || watch.awaiting || activityId !== `codex:agent:${watch.childId}:${turnId}`) {
+        throw new AppError('ACTIVITY_ENDED', 'This child turn is no longer running', 409);
+      }
+      return this.activities.stop(activityId, () => this.interrupt(turnId, watch.childId));
+    }
+    return this.activities.stop(activityId);
+  }
 
   /** Passes this thread's notifications and activity states on to `feed` until the returned function is called. */
   attachFeed(feed: CodexLiveFeed): () => void { return this.log.attachFeed(feed); }
@@ -756,6 +769,31 @@ export class CodexSessionRuntime implements CodexThreadReader {
     const update = threadStatusUpdate(status, this.status, this.facts.notice?.source === 'thread', this.interaction, phase, foregroundEnded, Boolean(this.transport?.isOnline));
     // The update's phase says whether the thread reports work beyond a tracked turn; an attention phase leaves that as it was.
     if (update) this.refreshStatus({ link: update.phase === 'offline' ? 'offline' : update.phase === 'attention' ? this.resumed() : update.phase === 'busy' ? 'working' : 'quiet', ...(update.notice ? {} : { notice: undefined }) });
+  }
+
+  private async processExited(): Promise<void> {
+    const turnId = this.turns.unsettledActiveTurnId;
+    const threadId = this.nativeSessionId;
+    const address = this.transport?.remoteAddress;
+    const terminalId = this.terminalId;
+    if (!threadId || !address) return;
+    // A remote TUI can outlive its server and keep recovery pointed at the dead socket.
+    // Retire only the session's TUI still bound to this exact endpoint.
+    const retire = async () => {
+      const session = this.host.getSession(this.session.id);
+      if (session.nativeSessionId === threadId && session.nativeRuntime?.address === address
+        && terminalId && session.terminalId === terminalId && await this.terminal.endpoint(terminalId, threadId) === address) {
+        await this.host.terminal.stop(terminalId);
+      }
+    };
+    try {
+      await (this.host.withDetachedSessionLock ?? this.host.withSessionLock)(this.session.id, retire);
+    } finally {
+      if (turnId && this.host.getSession(this.session.id).nativeSessionId === threadId) {
+        await this.host.transcript?.endTurn(this.session.id, turnId, 'interrupted', new Date().toISOString(),
+          `${this.label} app-server exited before the turn finished.`);
+      }
+    }
   }
 
   private onExit(error: Error): void {

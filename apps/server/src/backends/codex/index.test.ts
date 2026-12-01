@@ -2662,6 +2662,25 @@ describe('Codex reconnects', () => {
     } finally { unsubscribe(); await h.adapter.close(h.host); }
   });
 
+  it('rejects a stale activity stop after another turn starts on the same child', async () => {
+    const h = makeHarness();
+    try {
+      await h.send('child-owner');
+      const transport = h.transport!;
+      transport.setSubagentThread('child', { turns: [{ id: 'first', status: 'inProgress', items: [] }] });
+      transport.emitNativeNotification('item/completed', { threadId: 'native-thread', turnId: 'turn-1',
+        item: { type: 'collabAgentToolCall', tool: 'spawnAgent', id: 'spawn', receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } } } });
+      const childTurn = (method: string, id: string) => transport.emitNativeNotification(method, { threadId: 'child', turn: { id } });
+      childTurn('turn/started', 'first');
+      expect(h.adapter.status(h.host, h.session).activity?.background).toBe(1);
+      childTurn('turn/completed', 'first');
+      childTurn('turn/started', 'next');
+      expect(h.adapter.status(h.host, h.session).activity?.background).toBe(1);
+      await expect(h.adapter.stopActivity(h.host, h.session, h.profile, 'codex:agent:child:first')).rejects.toMatchObject({ code: 'ACTIVITY_ENDED' });
+      expect(transport.lastParams('turn/interrupt')).toBeUndefined();
+    } finally { await h.adapter.close(h.host); }
+  });
+
   it('keeps a running turn open when its socket drops and settles it over the recovered writer', async () => {
     const h = makeHarness();
     await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);

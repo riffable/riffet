@@ -51,6 +51,7 @@ export interface CodexConnectionContext {
   onNotification(method: string, params: Record<string, unknown>): void;
   onServerRequest(request: JsonRpcServerRequest): Promise<unknown>;
   onExit(error: Error): void;
+  onProcessExit(): void;
 }
 
 /**
@@ -312,11 +313,14 @@ export class CodexConnection {
     const launchChanged = Boolean(binding?.fingerprint && !matchesRuntimeFingerprint(binding.fingerprint, ctx.project, ctx.profile, ctx.flavor));
     this.scopeMismatch = Boolean(binding?.scopeFingerprint && binding.scopeFingerprint !== this.scopeFingerprint);
     const gate = new NotificationGate();
-    const handlers: Pick<CodexAppServerOptions, 'onNotification' | 'onServerRequest' | 'onExit'> = {
+    const handlers: Pick<CodexAppServerOptions, 'onNotification' | 'onServerRequest' | 'onExit' | 'onProcessExit'> = {
       // A command's completion waits for its PostToolUse record, and everything after it waits behind it.
       onNotification: (method, params) => gate.push(ctx.observation?.hold(method, params), () => { if (live) ctx.onNotification(method, params); }),
       onServerRequest: request => (live ? ctx.onServerRequest(request) : undefined) ?? Promise.reject(new Error(`${this.label} runtime is not ready`)),
       // An exit is taken after a completion held before it, or the completion would land on a runtime that has let go.
+      onProcessExit: address => gate.push(undefined, () => {
+        if (live && this.client?.remoteAddress === address && this.attached) ctx.onProcessExit();
+      }),
       onExit: error => gate.push(undefined, () => { if (live) ctx.onExit(error); }),
     };
     const options = await conversationServerOptions(ctx.project, ctx.profile, ctx.flavor, ctx.observation, handlers);

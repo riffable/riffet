@@ -2,7 +2,7 @@ import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promis
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexAppServer, NO_SERVER_RESPONSE } from './codex-app-server.js';
 
 const processGroupsSupported = process.platform !== 'win32';
@@ -53,7 +53,8 @@ describe.skipIf(!processGroupsSupported)('Codex app-server process group cleanup
   it('cleans up an inherited child after its wrapper has already exited', async () => {
     const fixture = await createFixture('normal');
     try {
-      const client = await startFixture(fixture);
+      const exits: string[] = [];
+      const client = await startFixture(fixture, false, address => exits.push(address));
       const [wrapperPid, childPid] = await fixture.pids();
 
       process.kill(wrapperPid, 'SIGKILL');
@@ -63,6 +64,7 @@ describe.skipIf(!processGroupsSupported)('Codex app-server process group cleanup
       await client.dispose();
       await waitForPidExit(childPid);
       expect(pidIsAlive(childPid)).toBe(false);
+      expect(exits).toEqual([]);
     } finally {
       await fixture.cleanup();
     }
@@ -136,6 +138,24 @@ describe.skipIf(!processGroupsSupported)('Codex app-server process group cleanup
     } finally {
       await fixture.cleanup();
     }
+  });
+
+  it('reports a confirmed process-group exit through a reattached socket', async () => {
+    const fixture = await createFixture('normal');
+    try {
+      const owner = await startFixture(fixture);
+      const [pgid] = await fixture.pids();
+      await owner.detach();
+      const onProcessExit = vi.fn();
+      const attached = await CodexAppServer.start({
+        executable: process.execPath, cwd: process.cwd(), remoteAddress: owner.remoteAddress,
+        observedProcessGroup: pgid, onProcessExit,
+        onNotification: () => undefined, onServerRequest: async () => NO_SERVER_RESPONSE, onExit: () => undefined,
+      });
+      fixture.clients.push(attached);
+      process.kill(-pgid, 'SIGKILL');
+      await vi.waitFor(() => expect(onProcessExit).toHaveBeenCalledExactlyOnceWith(owner.remoteAddress));
+    } finally { await fixture.cleanup(); }
   });
 
   it('preserves ECONNREFUSED when an attached Unix socket is stale', async () => {
@@ -216,7 +236,7 @@ async function createFixture(mode: 'normal' | 'ignore-term' | 'startup-fail'): P
   return fixture;
 }
 
-async function startFixture(fixture: Fixture, requiredHumanApproval = false): Promise<CodexAppServer> {
+async function startFixture(fixture: Fixture, requiredHumanApproval = false, onProcessExit?: (address: string) => void): Promise<CodexAppServer> {
   const client = await CodexAppServer.start({
     executable: process.execPath,
     args: [
@@ -228,7 +248,7 @@ async function startFixture(fixture: Fixture, requiredHumanApproval = false): Pr
       join(fixture.directory, 'child.cjs'),
     ],
     cwd: process.cwd(),
-    requiredHumanApproval,
+    requiredHumanApproval, onProcessExit,
     onNotification: () => undefined,
     onServerRequest: async () => NO_SERVER_RESPONSE,
     onExit: () => undefined,

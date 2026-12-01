@@ -39,6 +39,9 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 ## 外部行为
 
+- Codex 子任务的停止目标是子线程和该次回合。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。
+- App Server 进程组退出后，关闭仍连到该端点的会话 TUI，按原回合 ID 结算中断。仅 socket 断开时保留原回合，等待重连。
+
 - App Server 等待审批时，状态继续发布同一回合的原生 `activeTurn.turnId`，供停止请求使用。审批期间的引导仍由 `dispatch.ts#foregroundTarget` 拒绝。
 
 - reasoning 是旁白还是思考看内容，不看字段（`drafts.ts#reasoningChannel`）：OpenAI 的 summary 每段以粗体标题开头，算旁白平铺；兼容 Responses 的网关会把别家模型（DeepSeek）的原始思维链放进 `summary_text`，没有标题，按思考折叠。

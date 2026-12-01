@@ -16,7 +16,7 @@ import type { CodexObservation } from './observation.js';
 import type { RpcThread } from './types.js';
 import { str } from './util.js';
 
-type Handlers = Pick<CodexAppServerOptions, 'onNotification' | 'onServerRequest' | 'onExit'>;
+type Handlers = Pick<CodexAppServerOptions, 'onNotification' | 'onServerRequest' | 'onExit' | 'onProcessExit'>;
 export type ThreadStart = { thread: RpcThread } & Record<string, unknown>;
 
 /** The app-server a conversation of this project runs on, its messages going to `handlers`. */
@@ -128,6 +128,7 @@ export async function startCodexWarm(options: {
   const server = await conversationServerOptions(project, profile, flavor, options.observation, {
     onNotification: (method, params) => target?.onNotification(method, params),
     onServerRequest: request => target?.onServerRequest(request) ?? Promise.reject(new Error('No conversation has taken this app-server yet')),
+    onProcessExit: address => target?.onProcessExit?.(address),
     onExit: error => { if (target) target.onExit(error); else { exited = error; options.lost(); } },
   });
   const { transport, terminalUnavailable } = await spawnConversationServer(options.start, flavor, server);

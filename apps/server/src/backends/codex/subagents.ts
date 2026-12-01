@@ -27,6 +27,7 @@ export interface CodexSubagentContext {
   readThread(threadId: string, includeTurns: boolean): Promise<RpcThread | undefined>;
   projectChildItem(item: RpcItem, turn: RpcTurn, childThreadId: string): NativeWorkbenchEvent[];
   turnCompleted?(threadId: string, turn: RpcTurn): void;
+  changed?(watch: CodexSubagentWatch): void;
   emit(message: CodexSubagentFrame): void;
 }
 
@@ -197,8 +198,9 @@ export class CodexSubagents {
       watch.awaiting = { ...(watch.lastTurnId ? { turnId: watch.lastTurnId } : {}), known: watch.loaded, since: Date.now() };
       watch.signalRevision = (watch.signalRevision ?? 0) + 1;
     }
-    if (watch.running) return;
+    if (watch.running) { this.context.changed?.(watch); return; }
     watch.running = true;
+    this.context.changed?.(watch);
     watch.signalRevision = (watch.signalRevision ?? 0) + 1;
     watch.lastSyncAt = 0;
     this.context.emit({
@@ -237,6 +239,7 @@ export class CodexSubagents {
     watch.signalRevision = (watch.signalRevision ?? 0) + 1;
     if (!watch.running) return;
     watch.running = false;
+    this.context.changed?.(watch);
     watch.lastSyncAt = 0;
     this.context.emit({
       type: 'subagent', toolCallId: watch.toolCallId, agentId: watch.childId,
@@ -450,6 +453,7 @@ export class CodexSubagents {
     watch.events = events;
     watch.loaded = true;
     watch.running = running;
+    this.context.changed?.(watch);
     watch.sentTailId = events.at(-1)?.nativeId;
     if (previousIndex < 0) {
       this.context.emit(this.snapshot(watch));
