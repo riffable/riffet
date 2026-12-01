@@ -60,6 +60,7 @@ export interface FileTabViewProps {
   outsideProject?: boolean;
   line?: number;
   column?: number;
+  lineRequest?: number;
   active?: boolean;
   /** When false, the pane is off-screen but may stay mounted; disk watch still runs while visible. */
   visible?: boolean;
@@ -86,6 +87,7 @@ export function FileTabView({
   outsideProject,
   line,
   column,
+  lineRequest,
   active = true,
   visible = true,
   onDirtyChange,
@@ -112,7 +114,8 @@ export function FileTabView({
   const [imageViewerOpen, setImageViewerOpen] = useState(false);
   const previewImageThumb = useRef<HTMLImageElement>(null);
   const previewRequest = useRef(0);
-  const [jump, setJump] = useState<CodeTarget & { path: string }>();
+  // The tab's loaded file. Following a link inside its HTML preview changes only `preview`.
+  const [source, setSource] = useState<{ key: string; resolvedPath?: string }>();
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
 
@@ -134,28 +137,37 @@ export function FileTabView({
 
   const previewPath = preview?.path ?? path;
   const parentDir = previewPath.includes('/') ? previewPath.replace(/\/[^/]+$/, '') : '';
+  const sourceKey = `${project.id}\0${path}`;
+  const currentSource = source?.key === sourceKey ? source : undefined;
+  const jump: CodeTarget | undefined = line && currentSource?.resolvedPath && currentSource.resolvedPath === preview?.path
+    ? { line, column, token: lineRequest ?? 0 }
+    : undefined;
+  const latest = useRef({ line, source: currentSource, siteEntry, preview });
+  latest.current = { line, source: currentSource, siteEntry, preview };
 
   useEffect(() => {
     previewRequest.current += 1;
     const request = previewRequest.current;
+    latest.current.source = undefined;
+    setSource(undefined);
     setPreview(undefined);
     setPreviewLoading(true);
     setPreviewMissing(false);
     setPreviewBlocked(false);
     setImageLoadError(false);
     setViewAs(undefined);
-    setRendered(!line);
+    setRendered(!latest.current.line);
     setSiteEntry(undefined);
     setPageHistory([]);
-    if (line) setJump({ path, line, column, token: request });
-    else setJump(undefined);
     void (async () => {
       try {
         const result = await api.preview(project.id, path);
         if (request !== previewRequest.current) return;
+        setSource({ key: sourceKey, resolvedPath: result.path });
         setPreview(result);
       } catch (error) {
         if (request !== previewRequest.current) return;
+        setSource({ key: sourceKey });
         if (error instanceof HttpError && error.code === 'FILE_NOT_FOUND') {
           setPreviewMissing(true);
           return;
@@ -173,7 +185,26 @@ export function FileTabView({
       }
     })();
     return () => { previewRequest.current += 1; };
-  }, [project.id, path, line, column, refreshToken, onError, t]);
+  }, [project.id, path, sourceKey, refreshToken, onError, t]);
+
+  useEffect(() => {
+    if (!line) return;
+    setRendered(false);
+    const { source, preview, siteEntry } = latest.current;
+    if (!source) return;
+    if (!source.resolvedPath) {
+      if (!preview) setRefreshToken((value) => value + 1);
+      return;
+    }
+    // The link targets the tab's file, even after following a link inside its HTML preview.
+    if (siteEntry) {
+      previewRequest.current += 1;
+      setSiteEntry(undefined);
+      setPageHistory([]);
+      if (preview?.path !== source.resolvedPath) setRefreshToken((value) => value + 1);
+    }
+    setViewAs(undefined);
+  }, [sourceKey, line, column, lineRequest]);
 
   const renderable = Boolean(preview?.render || (preview && isHtmlPath(preview.path)));
   const showingRendered = renderable && rendered && !preview?.image && !edit.editing;
@@ -319,7 +350,7 @@ export function FileTabView({
           text={edit.text}
           editing={edit.editing}
           original={edit.original}
-          target={jump?.path === preview.path ? jump : undefined}
+          target={jump}
           onReference={reference}
           onChange={edit.change}
           onSave={() => {

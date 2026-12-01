@@ -439,8 +439,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     // A definition still being looked up belonged to the file being left.
     definitionRequest.current += 1; definitionAbort.current?.abort(); setNavigating(false);
     here.current = { path: filePath, line };
-    const top = line ? undefined : topLines.current.get(filePath);
-    setJump(line ? { path: filePath, line, column, token: request } : top ? { path: filePath, line: top, restore: true, token: request } : undefined);
+    setJump(undefined);
     setPreviewPath(filePath);
     setSiteEntry(undefined);
     setPreview((current) => current?.path === filePath ? current : undefined);
@@ -455,9 +454,15 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     try {
       const result = await api.preview(project.id, filePath);
       if (request === previewRequest.current) {
-        fileTabs.normalize(filePath, result.path);
+        const resolvedPath = result.path;
+        fileTabs.normalize(filePath, resolvedPath);
+        here.current = { path: resolvedPath, line };
+        const top = line ? undefined : topLines.current.get(resolvedPath);
+        if (line) setJump({ path: resolvedPath, line, column, token: request });
+        else if (top) setJump({ path: resolvedPath, line: top, restore: true, token: request });
+        setPreviewPath(resolvedPath);
         setPreview(result);
-        if (!result.binary || result.image) recent.touch(result.path);
+        if (!result.binary || result.image) recent.touch(resolvedPath);
       }
     }
     catch (error) {

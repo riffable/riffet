@@ -597,8 +597,12 @@ export function CodeView({
     restoredScroll.current = false;
     const anchor = Math.min(line.to, line.from + Math.max(0, (target.column ?? 1) - 1));
     view.dispatch({ selection: { anchor }, effects: [EditorView.scrollIntoView(anchor, { y: 'center' }), setFlash.of(line.from)] });
-    const timer = window.setTimeout(() => { if (editor.current === view) view.dispatch({ effects: setFlash.of(null) }); }, FLASH_MS);
-    return () => window.clearTimeout(timer);
+    const clearFlash = () => { if (editor.current === view) view.dispatch({ effects: setFlash.of(null) }); };
+    const timer = window.setTimeout(clearFlash, FLASH_MS);
+    return () => {
+      window.clearTimeout(timer);
+      clearFlash();
+    };
   }, [preview.path, target?.line, target?.column, target?.restore, target?.token]);
 
   useEffect(() => {

@@ -392,7 +392,7 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
     }
     return <VisualizationPreview reference={visualization} />;
   }
-  const target = markdownLinkTarget(href);
+  const target = markdownLinkTarget(href, textOf(children));
   if (resources && href) {
     const resource = resources.resources[href] ?? (target.kind === 'file' ? resources.resources[target.path] : undefined);
     if (resource) return <a href={resource.url} target="_blank" rel="noopener noreferrer">{children}</a>;
@@ -468,10 +468,12 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
   return <ZoomableImage src={resolved} name={alt || path?.split('/').pop() || t({ message: '图片', context: 'session-image-name' })} {...(label ? { label } : {})} maxHeight={448} className="my-1" placeholder={linked ? 'small' : 'large'} />;
 }
 
-/** The default transform drops `file:` URLs; they name a local file the project routes can serve. */
+/** The default transform drops file URLs and bare file references such as index.ts:42. */
 function urlTransform(url: string, key: string): string {
   if (key === 'href' && visualizationReferenceFromHref(url)) return url;
-  return (key === 'src' || key === 'href') && /^file:\/\//i.test(url) ? url : defaultUrlTransform(url);
+  if ((key === 'src' || key === 'href') && /^file:\/\//i.test(url)) return url;
+  const safe = defaultUrlTransform(url);
+  return !safe && key === 'href' && markdownLinkTarget(url).kind === 'file' ? `./${url}` : safe;
 }
 
 interface MarkdownNode {

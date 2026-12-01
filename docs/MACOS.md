@@ -945,7 +945,7 @@ cd ../macos
 | --- | --- | --- | --- |
 | 文件浏览、路径栏、按文件名查找、预览（行号、图片、二进制） | `ContextPanel.tsx` | ✅ | — |
 | **按内容搜索**（命中行预览、跳到对应行） | `ContextPanel.tsx:345` | ✅ 文件名 / 内容两种模式，命中行可打开并定位、引用、在编辑器中打开 | — |
-| **预览语法高亮**；大文件虚拟滚动（>64KB / 500 行） | `ContextPanel.tsx:327`、`LargeFilePreview.tsx` | ✅ `CodeTextView`（NSTextView，只排版可见部分）+ 同一份高亮；跳到行并闪烁 | — |
+| **预览语法高亮**；大文件虚拟滚动（>64KB / 500 行） | `ContextPanel.tsx:327`、`LargeFilePreview.tsx` | ✅ `CodeTextView`（NSTextView，只排版可见部分）+ 同一份高亮；跳到行并闪烁 | 待跟进 Web 的模板语言标注，以及从同名链接文字读取行号。 |
 | **点行号把那一行引用到对话**；文件「引用到对话」 | `ContextPanel.tsx:28,327` | ✅ 点行号引用该行；列表悬停「+」与预览头部「引用整个文件」 | — |
 | HTML 沙箱渲染 ⇄ 源码 | `ContextPanel.tsx:307` | ✅ 非持久化 WKWebView 渲染，可切回源码 | — |
 | 下载单文件 / 打包下载 ZIP | `ContextPanel.tsx:210` | ✅ 存储面板选择位置，ZIP 先校验大小上限 | — |

@@ -1,5 +1,5 @@
 // Embedded so the packaged server can run either implementation without a separate asset.
-export const visionSwift = String.raw`
+export const visionSwift = /* language=swift */ String.raw`
 import Foundation
 import ImageIO
 import NaturalLanguage
@@ -118,7 +118,7 @@ do {
 }
 `;
 
-export const visionJxa = String.raw`
+export const visionJxa = /* language=javascript */ String.raw`
 ObjC.import('Foundation');
 ObjC.import('ImageIO');
 ObjC.import('NaturalLanguage');

@@ -34,7 +34,10 @@ export function previewOnPlainClick(open: (path: string, line?: number) => void,
 export function localFileLink(href: string): { path: string; line?: number } | undefined {
   const value = href.trim();
   const anchor = /#L(\d+)(?:-L?\d+)?$/i.exec(value);
-  const path = localImagePath(value.replace(/#.*$/, ''));
+  const destination = value.replace(/#.*$/, '');
+  // A bare name with a line (index.ts:42) also looks like a URL scheme.
+  const bare = /^([^/:]+):\d+(?::\d+)?$/.exec(destination);
+  const path = localImagePath(destination) ?? (bare && fileShaped(bare[1]!) ? destination : undefined);
   if (!path || path.endsWith('/')) return undefined;
   const suffix = /^(.+?):(\d+)(?::\d+)?$/.exec(path);
   const line = Number(anchor?.[1] ?? suffix?.[2]) || undefined;
@@ -66,13 +69,23 @@ function fileShaped(path: string): boolean {
  * subagent id, a bare word — and handing those to the file preview only ends in "file does not
  * exist", so they render as plain text.
  */
-export function markdownLinkTarget(href: string | undefined): { kind: 'web' } | { kind: 'file'; path: string; line?: number } | { kind: 'text' } {
+export function markdownLinkTarget(href: string | undefined, label?: string): { kind: 'web' } | { kind: 'file'; path: string; line?: number } | { kind: 'text' } {
   const value = href?.trim() ?? '';
   if (!value) return { kind: 'text' };
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^file:\/\//i.test(value)) return { kind: 'web' };
   if (/^(?:#|\?|\/\/|\/api\/)/.test(value)) return { kind: 'web' };
   const target = localFileLink(value);
-  if (target && (fileShaped(target.path) || (target.line && target.path.includes('/')))) return { kind: 'file', ...target };
+  if (target && (fileShaped(target.path) || (target.line && target.path.includes('/')))) {
+    // Agents sometimes put the line only in the link text. Accept it when it names the linked file.
+    if (!target.line && label) {
+      const mention = localFileLink(label);
+      const labelPath = mention?.path.replace(/^\.\//, '');
+      if (mention?.line && labelPath && (target.path === labelPath || target.path.endsWith(`/${labelPath}`))) {
+        return { kind: 'file', path: target.path, line: mention.line };
+      }
+    }
+    return { kind: 'file', ...target };
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^file:\/\//i.test(value)) return { kind: 'web' };
   return { kind: 'text' };
 }
 

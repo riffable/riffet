@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Web file previews highlight annotated code inside JavaScript and TypeScript raw templates. Clicking a file reference scrolls to its line in the Files panel or a split tab, including when the link uses an absolute path or a short file name.
+
 - Conversations now show when an Agent needs setup, sign-in, or a trust decision. Queued messages wait for the Agent to become ready and can be cancelled in the meantime. Antigravity team members reuse compatible first-run settings.
 
 - Completed Antigravity conversations stay idle when agy restarts with incomplete execution history, so an old turn no longer blocks the next message.

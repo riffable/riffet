@@ -429,6 +429,7 @@ function WorkspacePaneSlot({
             outsideProject={activeTab.outsideProject}
             line={activeTab.line}
             column={activeTab.column}
+            lineRequest={activeTab.lineRequest}
             visible
             active={isActivePane}
             onDirtyChange={(dirty) => {

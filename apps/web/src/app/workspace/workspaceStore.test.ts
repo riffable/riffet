@@ -246,6 +246,24 @@ describe('workspace invariants', () => {
     expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:one', fileTabId('project', 'src/index.ts')]);
   });
 
+  it('reissues the same file jump without persisting the request counter', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    const file = { projectId: 'project', path: 'src/index.ts', line: 42 };
+    const fileTab = () => workspace.get().panes.flatMap((pane) => pane.tabs).find((tab) => tab.kind === 'file');
+
+    workspace.openFile({ ...file, column: 9, split: true });
+    const first = fileTab();
+    workspace.openFile({ ...file, column: 9 });
+    expect(fileTab()?.lineRequest).not.toBe(first?.lineRequest);
+
+    workspace.openFile(file);
+    expect(fileTab()).toMatchObject({ line: 42 });
+    expect(fileTab()?.column).toBeUndefined();
+    expect(storage.get('riffet.workspace.v1')).not.toContain('"lineRequest"');
+    const restored = createWorkspaceStore(dependencies()).get().panes.flatMap((pane) => pane.tabs).find((tab) => tab.kind === 'file');
+    expect(restored).toMatchObject({ line: 42 });
+  });
+
   it('keeps one review globally and pins its current file as a file diff without removing review', () => {
     const workspace = createWorkspaceStore(dependencies());
     workspace.openFile({ projectId: 'project', path: 'src/index.ts', paneId: 'pane-1', side: false, keep: true });

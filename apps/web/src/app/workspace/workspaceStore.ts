@@ -372,7 +372,15 @@ function readWorkspace(): { state: WorkspaceState; migrated: boolean } {
 }
 
 function persistedWorkspace(state: WorkspaceState): PersistedWorkspace {
-  return { panes: state.panes, activePaneId: state.activePaneId, activeSessionPaneId: state.activeSessionPaneId };
+  const panes = state.panes.map((pane) => ({
+    ...pane,
+    tabs: pane.tabs.map((tab) => {
+      if (tab.kind !== 'file' || tab.lineRequest === undefined) return tab;
+      const { lineRequest: _, ...saved } = tab;
+      return saved;
+    }),
+  }));
+  return { panes, activePaneId: state.activePaneId, activeSessionPaneId: state.activeSessionPaneId };
 }
 
 function serializedWorkspace(state: WorkspaceState): string {
@@ -724,8 +732,11 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
         ...(options.sessionId ? { sessionId: options.sessionId } : {}),
         ...(options.preferSession === undefined ? {} : { preferSession: options.preferSession }),
         ...(options.outsideProject === undefined ? {} : { outsideProject: options.outsideProject }),
-        ...(options.line === undefined ? {} : { line: options.line }),
-        ...(options.column === undefined ? {} : { column: options.column }),
+        ...(options.line === undefined ? {} : {
+          line: options.line,
+          lineRequest: (current?.lineRequest ?? 0) + 1,
+        }),
+        ...(options.line === undefined && options.column === undefined ? {} : { column: options.column }),
         preview: current ? current.preview && preview : preview,
       };
       if (existing && current) {

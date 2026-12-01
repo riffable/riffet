@@ -28,6 +28,8 @@ export type WorkspaceTab =
       outsideProject?: boolean;
       line?: number;
       column?: number;
+      /** Changes on every explicit line jump, including repeated jumps to the same line. */
+      lineRequest?: number;
       preview: boolean;
     }
   | {

@@ -85,7 +85,11 @@
 
 文件夹打包限定在项目内：在 Git 工作区里只包含 Git 会显示的文件（已跟踪的，以及未跟踪且未被忽略的），与 `git archive`、代码托管平台的「下载 ZIP」一致；不在 Git 中时跳过符号链接和 `node_modules`、`.git`、`dist`、`build` 等目录。上限为 2 万个文件或 2 GiB，超出时提示而不是下载一个不完整的包。
 
-预览带按行语法高亮：`apps/web/src/lib/highlight.ts` 按扩展名映射到 Prism 语法（ts/tsx/js/jsx/json/yaml/toml/bash/css/scss/less/html/xml/svg/vue/svelte/sql/md/py/go/rs/java/kt/swift/c/cpp/rb/php/cs），用 `refractor` 在 hast 层按换行切分，因此块注释、模板字符串这类跨行 token 在每一行都能保持闭合标签。高亮器和各语言语法全部通过动态 `import()` 懒加载，各自独立成 chunk，不进入首屏包；语言未知、加载失败或抛错时立即回退为纯文本。`.vue`/`.svelte` 没有专属语法，按 HTML 高亮，`<script>`/`<style>` 内不切换语言。
+Web 文件预览用 Shiki 在 Worker 里按扩展名加载语法，再由 CodeMirror 显示。JavaScript 和 TypeScript 的 `String.raw` 模板可以在标签前标注语言，例如 `/* language=swift */ String.raw`。预览用标注的语法给模板正文着色，普通模板沿用宿主语言的字符串颜色。主题里的「代码高亮」决定各类语法用什么颜色。
+
+点击会话里的文件链接时，预览按文件所在服务器返回的路径定位行号。链接目标可以用 `:42` 或 `#L42`；目标只写文件时，也可以从同名链接文字（如 `image-ocr-vision.ts:42`）读取行号。文件面板和分栏标签页都支持再次点击同一引用回到该行。
+
+Mac：W，原生文件预览已有按行跳转；标注模板的高亮和从同名链接文字读取行号待跟进。
 
 Git 面板提供状态、工作区与暂存区 Diff、暂存、取消暂存、丢弃和提交。暂存、取消暂存与丢弃既可以对整个文件，也可以对 Diff 里的单个改动块；改动块操作带着读取 Diff 时的内容版本，文件在此期间变化会被拒绝并重新读取。丢弃前先把涉及的文件存成一个只包含这些文件的检查点，撤销就是恢复它，其余文件不受影响；无法保存的文件（如超出容量限制）需要确认后才会丢弃。改动列表除 Uncommitted（未提交的改动）外，还可以切换为 This Turn（相对本回合开始前的 Checkpoint）和 Branch（相对离开主线处）两个范围。History 页显示 Commit 图（当前 Branch 或全部 Branch、Tag），选中一个 Commit 可以看它的说明、改动的文件和每个文件的 Diff；同一页可以切换或新建 Branch、Fetch。落后上游时发布区提供 Pull，只做 fast-forward，本地与远端各有新 Commit 时拒绝。切换 Branch 和 Pull 会改写工作区文件，有回合在运行时不执行。Git 面板的界面文案在各端、各语言下都是英文。
 
