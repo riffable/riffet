@@ -1,7 +1,14 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconDownload, IconImage, IconX } from '@/components/icons';
+import type { ImageOcrResult } from '@contracts';
+import { IconDownload, IconImage, IconTextSelect, IconX } from '@/components/icons';
+import { Button } from '@/components/ui/button';
+import { CopyButton } from '@/components/ui/copy-button';
+import { Tip } from '@/components/ui/tooltip';
+import { ocrCapabilities } from '@/lib/api';
+import { canReadOcrBlob, parseOcrTarget, recognizeImage } from './imageOcr';
+import { getImageOcrSelection } from './ImageOcrLayer';
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { boundedCache } from '@/lib/bounded-cache';
 import { registerBounded } from '@/lib/cache-registry';
@@ -312,6 +319,49 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
   const stage = useRef<HTMLDivElement>(null);
   // Stops whatever flight is running and puts the real image back.
   const settle = useRef<(() => void) | null>(null);
+  const [landed, setLanded] = useState(false);
+  const [available, setAvailable] = useState(false);
+  const [result, setResult] = useState<ImageOcrResult>();
+  const [active, setActive] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const recognizing = useRef<AbortController | null>(null);
+  const leaving = useRef(false);
+  const barHadSelection = useRef(false);
+
+  useEffect(() => {
+    setAvailable(false);
+    const target = parseOcrTarget(src);
+    if (!target || /\.svgz?$/i.test(name)) return;
+    const controller = new AbortController();
+    void Promise.all([ocrCapabilities(target.serverId), canReadOcrBlob(src, controller.signal)])
+      .then(([capabilities, readable]) => {
+        if (!controller.signal.aborted) setAvailable(capabilities.available && readable);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [name, src]);
+
+  useLayoutEffect(() => () => recognizing.current?.abort(), []);
+  const toggleOcr = async () => {
+    if (leaving.current || recognizing.current) return;
+    if (result) {
+      setActive((shown) => !shown);
+      return;
+    }
+    const controller = new AbortController();
+    recognizing.current = controller;
+    setStatus('loading');
+    try {
+      const answer = await recognizeImage(src, controller.signal);
+      if (controller.signal.aborted) return;
+      setResult(answer);
+      setActive(answer.lines.length > 0);
+      setStatus('idle');
+    } catch {
+      if (!controller.signal.aborted) setStatus('error');
+    } finally {
+      if (recognizing.current === controller) recognizing.current = null;
+    }
+  };
   const thumbOf = useRef(thumb);
   thumbOf.current = thumb;
   const known = loadedImageSize(src);
@@ -373,11 +423,11 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
     let waiting: (() => void) | undefined;
     let hiddenThumb: HTMLElement | undefined;
     const restoreThumb = () => { if (hiddenThumb) { hiddenThumb.style.visibility = ''; hiddenThumb = undefined; } };
-    const land = () => { stopFly?.(); stopFly = undefined; waiting?.(); waiting = undefined; restoreThumb(); real.style.visibility = ''; };
+    const land = () => { stopFly?.(); stopFly = undefined; waiting?.(); waiting = undefined; restoreThumb(); real.style.visibility = ''; if (alive && !leaving.current) setLanded(true); };
     settle.current = () => { stopFades?.(); stopFades = undefined; land(); };
 
     if (!source || reduced) {
-      stopFades = fades(0, 1, { zoomStage: !reduced });
+      stopFades = fades(0, 1, { zoomStage: !reduced }, () => { if (alive && !leaving.current) setLanded(true); });
       return () => { alive = false; settle.current?.(); settle.current = null; };
     }
 
@@ -460,6 +510,10 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
     let hiddenThumb: HTMLElement | undefined;
     const restoreThumb = () => { if (hiddenThumb) { hiddenThumb.style.visibility = ''; hiddenThumb = undefined; } };
     closer.current = (done) => {
+      leaving.current = true;
+      recognizing.current?.abort();
+      if (stage.current) getImageOcrSelection(stage.current)?.removeAllRanges();
+      setLanded(false);
       const root = backdrop.current?.parentElement;
       const real = stage.current?.querySelector('img');
       settle.current?.();
@@ -492,12 +546,40 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
       <div
         ref={bar}
         className="flex h-14 shrink-0 items-center gap-2 pl-4 pr-2 pt-[env(safe-area-inset-top,0px)]"
+        onPointerDownCapture={(event) => {
+          barHadSelection.current = !(event.target instanceof Element && event.target.closest('a, button'))
+            && Boolean(stage.current && getImageOcrSelection(stage.current));
+        }}
         onClick={(event) => {
-          if (event.target instanceof Element && !event.target.closest('a, button')) onClose();
+          if (event.target instanceof Element && !event.target.closest('a, button')) {
+            const selection = stage.current && getImageOcrSelection(stage.current);
+            if (barHadSelection.current || selection) {
+              barHadSelection.current = false;
+              selection?.removeAllRanges();
+              return;
+            }
+            onClose();
+          }
         }}
       >
         <DialogTitle className="sr-only">{name}</DialogTitle>
-        <span className="flex-1" />
+        <span role="status" className="min-w-0 flex-1 truncate text-sm text-white/75">
+          {status === 'error' ? t`文字识别失败，请重试` : result?.lines.length === 0 ? t`未识别到文字` : null}
+        </span>
+        {available && (
+          <Tip label={t`识别文字`}>
+            <Button variant="ghost" size="icon" aria-label={t`识别文字`} aria-pressed={active}
+              busy={status === 'loading'} disabled={result?.lines.length === 0}
+              className="size-11 text-white/75 hover:bg-white/10 hover:text-white aria-pressed:bg-white/20 aria-pressed:text-white"
+              onClick={() => void toggleOcr()}>
+              <IconTextSelect className="size-4.5" />
+            </Button>
+          </Tip>
+        )}
+        {result && result.lines.length > 0 && (
+          <CopyButton label={t`复制文字`} text={result.lines.map((line) => line.text).join('\n')}
+            className="size-11 rounded-lg px-0 text-white/75 hover:bg-white/10 hover:text-white" />
+        )}
         <a href={src} download={name} aria-label={t`下载图片`} className="grid size-11 place-items-center rounded-lg text-white/75 transition-colors hover:bg-white/10 hover:text-white">
           <IconDownload className="size-4.5" />
         </a>
@@ -510,6 +592,7 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
           src={src}
           alt={name}
           tone="overlay"
+          ocr={result && { result, active: active && landed }}
           initialSize={initialSize}
           onImageLoad={(size) => rememberImageSize(src, size.w, size.h)}
           className="min-h-0 flex-1 pb-[env(safe-area-inset-bottom,0px)]"
@@ -546,6 +629,7 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
   const trigger = useRef<HTMLButtonElement>(null);
   const closer = useRef<Closer | null>(null);
   const closing = useRef(false);
+  const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) closing.current = false;
   }, [open]);
@@ -561,7 +645,14 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
     <Dialog open={open} onOpenChange={(next) => { if (next) setOpen(true); else requestClose(); }}>
       {children !== undefined && <DialogTrigger asChild ref={trigger}>{children}</DialogTrigger>}
       <DialogContent
+        ref={dialog}
         hideClose
+        onEscapeKeyDown={(event) => {
+          const selection = dialog.current && getImageOcrSelection(dialog.current);
+          if (!selection) return;
+          event.preventDefault();
+          selection.removeAllRanges();
+        }}
         aria-describedby={undefined}
         overlayClassName="hidden"
         className="left-0 top-[var(--app-top,0px)] h-[var(--app-height,100dvh)] max-h-none w-full max-w-none translate-x-0 translate-y-0 rounded-none bg-transparent p-0 text-white shadow-none"
@@ -573,6 +664,7 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
         onCloseAutoFocus={(event) => { if (pointer.current && !fromField.current) event.preventDefault(); pointer.current = false; }}
       >
         <ViewerBody
+          key={src}
           src={src}
           name={name}
           thumb={() => thumb?.() ?? (trigger.current?.matches('img') ? trigger.current : (trigger.current?.querySelector('img[data-image-thumb]') ?? trigger.current?.querySelector('img')))}

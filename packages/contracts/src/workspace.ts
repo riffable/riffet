@@ -48,3 +48,22 @@ export interface CodeModules { modules: CodeModule[]; }
  * and the message would collapse to nothing, then jump once the image decodes.
  */
 export interface Attachment { id: string; name: string; mimeType: string; size: number; path: string; width?: number; height?: number; }
+
+/** Coordinates in the displayed orientation, measured from the top left as fractions of the image. */
+export interface ImageOcrBox { x: number; y: number; w: number; h: number }
+export interface ImageOcrWord { text: string; box: ImageOcrBox }
+export interface ImageOcrLine extends ImageOcrWord { words?: ImageOcrWord[] }
+export interface ImageOcrResult {
+  width: number;
+  height: number;
+  engine: 'vision' | 'tesseract';
+  lines: ImageOcrLine[];
+}
+export type ImageOcrCapabilities = { available: false } | { available: true; engine: ImageOcrResult['engine'] };
+export interface ImageOcrFileInput { path: string; version?: string }
+export interface ImageOcrMediaInput { path?: string; snapshot?: string }
+export interface ImageOcrDraftInput { mimeType: string; dataBase64: string }
+
+export function isOcrRasterMime(value: string): boolean {
+  return /^image\/(?:jpeg|png|webp|gif|tiff|bmp|avif|heic|heif)$/i.test(value);
+}

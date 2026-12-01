@@ -63,6 +63,20 @@ export const FILE_BUDGET = {
   pdfPageMaxPixels: 3_000_000,
 } as const;
 
+/** Raster text recognition on demand. One server job owns its input and decoder; macOS reuses a single idle-reaped Vision worker. */
+export const IMAGE_OCR_BUDGET = {
+  inputBytes: 16 * MIB,
+  maxPixels: 32_000_000,
+  timeoutMs: 30_000,
+  compileMs: 120_000,
+  workerIdleMs: 30_000,
+  concurrent: 1,
+  waiting: 4,
+  outputBytes: 2 * MIB,
+  cacheEntries: 64,
+  cacheBytes: 8 * MIB,
+} as const;
+
 /** Parsed and laid-out text kept for reuse: markdown, highlighted code, measured rows; all such caches together. */
 export const TEXT_CACHE_BYTES = { mac: 32 * MIB, web: 32 * MIB, phone: 16 * MIB } as const;
 

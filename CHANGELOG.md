@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- In the Web image viewer, choose “Recognize text” to select text directly on an image or copy all recognized lines.
 - Switching back to a team member on the Web now reopens the last conversation you viewed for that member (across visits and reloads) instead of resetting to its main or newest conversation; archived or deleted conversations fall back to the member's default (Web).
 - The task list now matches the Web sidebar: it leaves out conversations opened by the personal assistant, councils and discussions. Conversations opened by an Agent call are reached from the calling conversation and return to the list once the caller is archived. Filter, menu, and toggle chips on Android are now 32dp tall (Android, iPhone).
 - Opening Riffet for the first time in a browser with nothing cached (a new device, or after clearing site data) no longer shows a render error (Web).

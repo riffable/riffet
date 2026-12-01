@@ -2,6 +2,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { withShownTitle } from './shown-title';
 import type {
+  ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult,
   ListRevisions, SessionListDelta,
   AgentMember, AgentMemberCreate, AgentMemberList, AgentMemberUpdate, AgentMemberUserProfile,
   AssistantDelegation, AssistantDelegationTrigger, AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList, NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief, WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
@@ -135,7 +136,9 @@ import type {
   ModelChatTreeSnapshot,
   ModelChatWireRecord,
 } from '@contracts';
-import { API, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_KINDS_PARAM, TERMINAL_APPEARANCE_HEADER, TERMINAL_BINARY_PROTOCOL } from '@contracts';
+import { boundedCache } from './bounded-cache';
+import { registerBounded } from './cache-registry';
+import { API, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_KINDS_PARAM, TERMINAL_APPEARANCE_HEADER, TERMINAL_BINARY_PROTOCOL } from '@contracts';
 import { pageTerminalAppearance } from './terminal-theme';
 import { HttpError } from './errors';
 import { newId } from './utils';
@@ -705,7 +708,43 @@ const workbenchPost = (body: unknown, connectionId?: string): RequestInit => ({
   ...(connectionId ? { headers: { 'X-Riffet-Workbench': connectionId } } : {}),
 });
 
+const OCR_NEGATIVE_TTL_MS = 60_000;
+const ocrServers = boundedCache<string, { promise: Promise<ImageOcrCapabilities>; expiresAt?: number }>({ limit: IMAGE_OCR_BUDGET.cacheEntries });
+registerBounded('image-ocr-capabilities', ocrServers, IMAGE_OCR_BUDGET.cacheEntries);
+
+/** A missing endpoint is an older server. Retry transport failures immediately and negative probes after a short TTL. */
+export function ocrCapabilities(serverId?: string): Promise<ImageOcrCapabilities> {
+  const key = serverId ?? '';
+  const known = ocrServers.get(key);
+  if (known && (known.expiresAt === undefined || Date.now() < known.expiresAt)) return known.promise;
+  const entry: { promise: Promise<ImageOcrCapabilities>; expiresAt?: number } = {
+    promise: request<ImageOcrCapabilities>(serverPath('/api/ocr/capabilities', serverId))
+      .then((result) => {
+        if (!result.available) entry.expiresAt = Date.now() + OCR_NEGATIVE_TTL_MS;
+        return result;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof HttpError && (error.status === 404 || error.code === 'LINK_FORBIDDEN')) {
+          entry.expiresAt = Date.now() + OCR_NEGATIVE_TTL_MS;
+          return { available: false } as const;
+        }
+        if (ocrServers.get(key) === entry) ocrServers.delete(key);
+        throw error;
+      }),
+  };
+  ocrServers.set(key, entry);
+  return entry.promise;
+}
+
 export const api = {
+  projectImageOcr: (id: string, body: ImageOcrFileInput, signal: AbortSignal, serverId?: string) =>
+    request<ImageOcrResult>(serverPath(`/api/projects/${encodeURIComponent(id)}/file/ocr`, serverId), { ...json('POST', body), signal }),
+  sessionImageOcr: (id: string, body: ImageOcrMediaInput, signal: AbortSignal, serverId?: string) =>
+    request<ImageOcrResult>(serverPath(`/api/sessions/${encodeURIComponent(id)}/media/ocr`, serverId), { ...json('POST', body), signal }),
+  attachmentOcr: (id: string, signal: AbortSignal, serverId?: string) =>
+    request<ImageOcrResult>(serverPath(`/api/attachments/${encodeURIComponent(id)}/ocr`, serverId), { method: 'POST', signal }),
+  draftImageOcr: (body: ImageOcrDraftInput, signal: AbortSignal) =>
+    request<ImageOcrResult>('/api/ocr/image', { ...json('POST', body), signal }),
   contextSnapshot: async (sessionId: string, hash: string, signal?: AbortSignal): Promise<{ version: number; messages: Array<{ role: string; text: string; at?: string; id?: string }> }> => {
     const response = await requestResponse(`/api/sessions/${encodeURIComponent(sessionId)}/blobs/${encodeURIComponent(hash)}`, { signal });
     return response.json();

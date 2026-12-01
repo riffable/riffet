@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref } from 'react';
 import { useLingui } from '@lingui/react/macro';
+import type { ImageOcrResult } from '@contracts';
 import { IconMinus, IconPlus } from '@/components/icons';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { shortcutLabel } from '@/lib/platform';
 import { fitScale, IMAGE_GUTTER as GUTTER, type Size } from './imageFit';
+import { getImageOcrSelection, ImageOcrLayer } from './ImageOcrLayer';
 
 const MAX_SCALE = 8;
 
@@ -16,7 +18,7 @@ interface Anchor { u: number; v: number; x: number; y: number; scale: number }
  * dragging or scrolling pans, and a double-click toggles between the fitted and the actual size.
  * The frame scrolls natively, so a trackpad or wheel pans the way it does anywhere else.
  */
-export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, initialSize, onImageLoad, onError, onBackgroundClick, onImageClick }: {
+export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, initialSize, ocr, onImageLoad, onError, onBackgroundClick, onImageClick }: {
   src: string;
   alt: string;
   /** `overlay` sits on the dark lightbox; `surface` on a panel of the workbench. */
@@ -25,6 +27,7 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
   imgRef?: Ref<HTMLImageElement>;
   /** Known natural pixel size, so the fitted box is laid out on frame 0 before `onLoad` fires. */
   initialSize?: Size | undefined;
+  ocr?: { result: ImageOcrResult; active: boolean } | undefined;
   onImageLoad?: (size: Size) => void;
   onError?: () => void;
   /** A click outside the image that did not end a drag. */
@@ -34,6 +37,7 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
 }) {
   const { t } = useLingui();
   const frame = useRef<HTMLDivElement>(null);
+  const imageContent = useRef<HTMLDivElement>(null);
   const [image, setImage] = useState<Size | undefined>(() => initialSize);
   const [box, setBox] = useState<Size>();
   // `null` follows the fitted scale as the frame resizes; a number is a scale the reader chose.
@@ -43,6 +47,7 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ x: number; y: number; left: number; top: number; moved: boolean; pinch?: { distance: number; scale: number } } | null>(null);
   const suppressClick = useRef(false);
+  const hadSelection = useRef(false);
 
   // Reset while rendering, not in an effect: a cached image can fire `load` before an effect runs.
   const [shown, setShown] = useState(src);
@@ -81,11 +86,12 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
   const minScale = scales.fit;
   const width = image ? image.w * scale : 0;
   const height = image ? image.h * scale : 0;
+  const textActive = !!(ocr?.active && image && box);
   // Floored, so a fitted image a rounding error larger than the frame does not make it scroll.
   const inner = box ? { w: Math.max(box.w, Math.floor(width + GUTTER * 2)), h: Math.max(box.h, Math.floor(height + GUTTER * 2)) } : undefined;
 
-  const view = useRef({ scale, width, height, inner, minScale, fit: scales.fit, image });
-  view.current = { scale, width, height, inner, minScale, fit: scales.fit, image };
+  const view = useRef({ scale, width, height, inner, minScale, fit: scales.fit, image, textActive });
+  view.current = { scale, width, height, inner, minScale, fit: scales.fit, image, textActive };
 
   /** The image point under a point of the frame, honouring a zoom that has not been laid out yet. */
   const imagePoint = useCallback((x: number, y: number): { u: number; v: number } => {
@@ -142,9 +148,17 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
       const delta = Math.max(-60, Math.min(60, event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY));
       zoomTo(view.current.scale * Math.exp(-delta * 0.005), local(event.clientX, event.clientY));
     };
-    let gestureStart = 1;
-    const gestureBegin = (event: Event) => { event.preventDefault(); gestureStart = view.current.scale; };
+    // Some iPads also have a fine pointer. Leave Safari's touch gestures to the browser in text mode.
+    const touchscreen = navigator.maxTouchPoints > 0;
+    const nativeGesture = () => touchscreen && view.current.textActive;
+    let gestureStart: number | undefined;
+    const gestureBegin = (event: Event) => {
+      if (nativeGesture()) { gestureStart = undefined; return; }
+      event.preventDefault();
+      gestureStart = view.current.scale;
+    };
     const gestureChange = (event: Event) => {
+      if (gestureStart === undefined || nativeGesture()) return;
       event.preventDefault();
       const { scale: factor, clientX, clientY } = event as Event & { scale: number; clientX: number; clientY: number };
       zoomTo(gestureStart * factor, local(clientX, clientY));
@@ -163,7 +177,11 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    suppressClick.current = false;
+    // A selection can release over the background and send its click to the frame.
+    const hitText = textActive && event.target instanceof Element && !!event.target.closest('[data-ocr-text]');
+    suppressClick.current = hitText;
+    hadSelection.current = !hitText && textActive && !!frame.current && !!getImageOcrSelection(frame.current);
+    if (hitText || (textActive && event.pointerType === 'touch')) return;
     const element = frame.current!;
     pointers.current.set(event.pointerId, local(event.clientX, event.clientY));
     if (pointers.current.size === 2) {
@@ -178,6 +196,13 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const current = gesture.current;
     if (!current || !pointers.current.has(event.pointerId)) return;
+    // Pointer left the frame before hitting the drag-capture threshold and was released outside.
+    if (event.pointerType === 'mouse' && event.buttons === 0) {
+      pointers.current.delete(event.pointerId);
+      gesture.current = null;
+      setDragging(false);
+      return;
+    }
     const point = local(event.clientX, event.clientY);
     pointers.current.set(event.pointerId, point);
     if (current.pinch && pointers.current.size >= 2) {
@@ -215,9 +240,15 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
   };
 
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (suppressClick.current) { suppressClick.current = false; return; }
+    if (suppressClick.current) { suppressClick.current = false; hadSelection.current = false; return; }
+    const activeSelection = frame.current && getImageOcrSelection(frame.current);
+    if (hadSelection.current || activeSelection) {
+      hadSelection.current = false;
+      activeSelection?.removeAllRanges();
+      return;
+    }
     if (event.target instanceof HTMLImageElement) onImageClick?.();
-    else onBackgroundClick?.();
+    else if (!(event.target instanceof Node && imageContent.current?.contains(event.target))) onBackgroundClick?.();
   };
 
   const toggle = (point?: { x: number; y: number }) => {
@@ -250,7 +281,8 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
         tabIndex={0}
         aria-label={t`${alt}，可缩放`}
         className={cn(
-          'min-h-0 flex-1 touch-none select-none overflow-auto overscroll-contain outline-none',
+          'min-h-0 flex-1 overflow-auto overscroll-contain outline-none',
+          textActive ? 'touch-auto' : 'touch-none select-none',
           // The lightbox pans by dragging and gestures; scrollbars would only cover the picture.
           overlay && 'scrollbar-none',
           dragging ? 'cursor-grabbing' : overflowing ? 'cursor-grab' : !onImageClick && image && scales.fit < 1 ? 'cursor-zoom-in' : undefined,
@@ -259,25 +291,29 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
+        onLostPointerCapture={onPointerEnd}
         onClick={onClick}
         onDoubleClick={(event) => { if (!onImageClick && event.target instanceof HTMLImageElement) toggle(local(event.clientX, event.clientY)); }}
       >
         <div className="grid place-items-center" style={inner ? { width: inner.w, height: inner.h } : undefined}>
-          <img
-            ref={imgRef}
-            src={src}
-            alt={alt}
-            draggable={false}
-            data-zoom-pan-ready={box && image ? 'true' : undefined}
-            className={cn('max-w-none', overlay ? 'rounded-md' : 'rounded-sm', !dragging && !overflowing && onImageClick && 'cursor-zoom-in', (!image || !box) && 'invisible')}
-            style={image ? { width, height } : undefined}
-            onLoad={(event) => {
-              const size = { w: event.currentTarget.naturalWidth || 1, h: event.currentTarget.naturalHeight || 1 };
-              setImage(size);
-              onImageLoad?.(size);
-            }}
-            onError={onError}
-          />
+          <div ref={imageContent} className="relative" style={image ? { width, height, '--ocr-image-height': `${height}px` } as CSSProperties : undefined}>
+            <img
+              ref={imgRef}
+              src={src}
+              alt={alt}
+              draggable={false}
+              data-zoom-pan-ready={box && image ? 'true' : undefined}
+              className={cn('max-w-none', overlay ? 'rounded-md' : 'rounded-sm', textActive && 'select-none', !dragging && !overflowing && onImageClick && 'cursor-zoom-in', (!image || !box) && 'invisible')}
+              style={image ? { width, height } : undefined}
+              onLoad={(event) => {
+                const size = { w: event.currentTarget.naturalWidth || 1, h: event.currentTarget.naturalHeight || 1 };
+                setImage(size);
+                onImageLoad?.(size);
+              }}
+              onError={onError}
+            />
+            {textActive && ocr && image && <ImageOcrLayer result={ocr.result} aspectRatio={image.w / image.h} ready={height > 0} panning={dragging} />}
+          </div>
         </div>
       </div>
       {/* A touch screen pinches instead; the bar would only cover the fitted image's lower edge. */}

@@ -19,6 +19,7 @@
 |---|---|
 | `LANE_WINDOW` | 一条车道在内存里保留的转录行数与字节数 |
 | `IMAGE_CACHE` | 解码后的图片与原始字节各自的缓存上限 |
+| `IMAGE_OCR_BUDGET` | 图片文字识别的输入字节和像素、子进程时限与输出、并发与排队数，以及 Web 和服务端的内存缓存 |
 | `IMAGE_DISPLAY_EDGE_PX` | 行内图片解码的长边像素；查看器另行解码原图 |
 | `TEXT_CACHE_BYTES` | markdown、代码高亮、行排版等文本缓存的总和 |
 | `TERMINAL_KEPT_ROWS` | 客户端终端保留的回滚行数；服务端种子仍带 `TERMINAL_SCROLLBACK_ROWS` |
@@ -112,7 +113,7 @@
 
 ### 3.10 子进程有所有者、有最后使用时间、有内存预算
 
-服务为会话拉起的长期进程（会话的 CLI、tmux 服务、Codex app-server，以及 CLI 自己启动的 MCP 子进程）由 `native/reclaim.ts` 统一回收。Pi 的交互进程在 tmux 中，遵循下述保留条件。Droid 自行停止空闲的无终端子进程。DSH 自行停止各会话共用的桥接进程。两者的阈值取自 §2 的 `AGENT_PROCESS_BUDGET`。
+服务为会话拉起的长期进程（会话的 CLI、tmux 服务、Codex app-server，以及 CLI 自己启动的 MCP 子进程）由 `native/reclaim.ts` 统一回收。Pi 的交互进程在 tmux 中，遵循下述保留条件。Droid 自行停止空闲的无终端子进程。DSH 自行停止各会话共用的桥接进程。两者的阈值取自 §2 的 `AGENT_PROCESS_BUDGET`。macOS 图片文字识别（`previews/image-ocr.ts`）按需拉起单个 Vision worker 进程串行复用，由该模块所有，空闲满 `IMAGE_OCR_BUDGET.workerIdleMs`、`imageOcrCache.trim` 空闲清理、请求中止/超时、服务 `onClose`（`closeImageOcr`）或进程退出时回收（`SIGTERM` 超时升级 `SIGKILL`）。
 
 **所有者**
 

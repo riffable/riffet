@@ -1098,6 +1098,10 @@ msgstr "Copy code"
 msgid "复制回答"
 msgstr "Copy answer"
 
+#: src/app/session/ImageViewer.tsx
+msgid "复制文字"
+msgstr "Copy text"
+
 #: src/app/session/Timeline.tsx
 msgid "复制消息"
 msgstr "Copy message"
@@ -1740,6 +1744,10 @@ msgstr "Files over 1 MB can't be loaded as an interactive preview"
 msgid "文件较大，以下源码内容已截断。"
 msgstr "The file is large; the source below is truncated."
 
+#: src/app/session/ImageViewer.tsx
+msgid "文字识别失败，请重试"
+msgstr "Text recognition failed. Try again."
+
 #: src/app/session/useSessionReturn.ts
 msgid "新会话"
 msgstr "New session"
@@ -2028,6 +2036,10 @@ msgstr "Uncached input"
 #: src/app/session/nativeRunCommands.ts
 msgid "未能补充到当前任务，已排为下一条消息"
 msgstr "Couldn't add this to the current task. It's queued as the next message."
+
+#: src/app/session/ImageViewer.tsx
+msgid "未识别到文字"
+msgstr "No text found"
 
 #: src/app/session/TurnRail.tsx
 msgid "本会话"
@@ -2639,6 +2651,10 @@ msgstr "Design system"
 #: src/app/session/DictationBar.tsx
 msgid "识别失败：{message}"
 msgstr "Couldn't transcribe: {message}"
+
+#: src/app/session/ImageViewer.tsx
+msgid "识别文字"
+msgstr "Recognize text"
 
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "该回复未保留 Wire 快照。仅记录当前服务内发出的脱敏请求报文。"

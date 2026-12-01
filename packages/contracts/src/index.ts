@@ -42,6 +42,7 @@ export type * from './servers.js';
 export type * from './security.js';
 export type * from './native.js';
 export type * from './workspace.js';
+export { isOcrRasterMime } from './workspace.js';
 export type * from './git.js';
 export type * from './orchestration.js';
 export * from './backends.js';

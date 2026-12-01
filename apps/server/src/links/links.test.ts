@@ -114,6 +114,23 @@ describe('server links', () => {
     expect(upload.status, JSON.stringify(upload.body)).toBeLessThan(300);
   });
 
+  it('reads OCR capability and image attachments on their server, and keeps draft OCR local', async () => {
+    const peer = `/api/servers/${b.serverId}`;
+    const capability = await a.call('GET', `${peer}/ocr/capabilities`);
+    expect(capability.status).toBe(200);
+    expect(capability.body).toEqual((await b.call('GET', '/api/ocr/capabilities')).body);
+    const mimeType = 'image/svg+xml';
+    const dataBase64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+    const draft = await a.call('POST', `${peer}/ocr/image`, { mimeType, dataBase64 });
+    expect(draft.status).toBe(403);
+    expect(draft.body.error?.code).toBe('LINK_FORBIDDEN');
+
+    const attachment = await b.call<{ id: string }>('POST', '/api/attachments', { name: 'picture.svg', mimeType, dataBase64 });
+    const route = `/attachments/${attachment.body.id}/ocr`;
+    expect((await a.call('POST', `/api${route}`)).status).toBe(404);
+    expect((await a.call('POST', peer + route)).status).toBe(415);
+  });
+
   it('relays WebSockets', async () => {
     const socket = new WebSocket(`ws://127.0.0.1:${a.port}/api/servers/${b.serverId}/lists/stream`, { headers: { cookie: a.cookie, origin: a.base } });
     const [first] = await new Promise<[string]>((resolve, reject) => { socket.once('message', data => resolve([String(data)])); socket.once('error', reject); socket.once('close', code => reject(new Error(`closed ${code}`))); });

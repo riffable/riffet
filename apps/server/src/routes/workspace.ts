@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { AppError, requireString } from '../errors.js';
 import { isLoopbackHost } from '../connection-addresses.js';
@@ -6,6 +7,7 @@ import { FILE_SITE_ROUTE, proxiedRequest } from '../auth.js';
 import { codexGeneratedImageHomes, defaultDshConfigDir } from '../compat.js';
 import path from 'node:path';
 import { CODE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import type { ImageOcrFileInput } from '@riffet/contracts';
 import { previewImageData, readFileBounded } from '../workspace/index.js';
 import { MAX_VISUALIZATION_BYTES, renderVisualization, VISUALIZATION_CSP } from '../visualization.js';
 import { contentDisposition } from '../workspace/download.js';
@@ -15,6 +17,7 @@ import type { PreviewQuery } from '../previews/document.js';
 import { EMPTY_INDEX_MARKER, extractIndexable, likePattern, normalizeQuery, snippet } from '../search/messages.js';
 import { mergeMessageHits } from '../search/merge.js';
 import { sequence, pageSize } from './params.js';
+import { recognizeOcrReply } from './ocr.js';
 import type { RouteDeps } from './deps.js';
 import { sendsQuickChat } from '../chat/quick-chat.js';
 import { backendVisibleToClient, clientSupportsFeature, hiddenBackendIds, hidesPluginAgents } from '../native/client-features.js';
@@ -89,15 +92,27 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     return{query,hits,pending};
   });
   app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file',async(request)=>workspace.preview(store.getProject(request.params.id),requireString(request.query.path,'path',8192),{allowOutside:allowOutsideRead(request.headers)}));
-  app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file/image',async(request,reply)=>{
+  const readProjectImage = (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) => {
     const harnessImageHomes=nativeBackends.catalog.profileSettings('dsh').profiles.map(profile=>profile.configDir?.trim()?path.resolve(profile.configDir.trim()):defaultDshConfigDir());
     const generatedImageHomes=codexGeneratedImageHomes(nativeBackends.catalog.profileSettings('codex')?.profiles??[]);
-    const {mimeType,data}=await workspace.readPreviewImage(store.getProject(request.params.id),requireString(request.query.path,'path',8192),{allowOutside:allowOutsideRead(request.headers),harnessImageHomes,generatedImageHomes});
+    return workspace.readPreviewImage(store.getProject(request.params.id),requireString(filePath,'path',8192),{allowOutside:allowOutsideRead(request.headers),harnessImageHomes,generatedImageHomes});
+  };
+  app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file/image',async(request,reply)=>{
+    const {mimeType,data}=await readProjectImage(request,request.query.path);
     reply.header('Content-Type',mimeType).header('Content-Disposition','inline').header('X-Content-Type-Options','nosniff');
     // SVG is inert as an image, but a direct document navigation must remain isolated too.
     if(mimeType==='image/svg+xml')reply.header('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'");
     return reply.send(data);
   });
+  app.post<{Params:{id:string};Body:ImageOcrFileInput}>('/api/projects/:id/file/ocr',{bodyLimit:64*1024},(request,reply)=>
+    recognizeOcrReply(reply,async()=>{
+      const version=request.body?.version===undefined?undefined:requireString(request.body.version,'version',128);
+      const image=await readProjectImage(request,request.body?.path);
+      if(version&&/^[0-9a-f]{64}$/i.test(version)&&createHash('sha256').update(image.data).digest('hex')!==version.toLowerCase()){
+        throw new AppError('OCR_IMAGE_CHANGED','Image has changed since it was opened',409);
+      }
+      return image;
+    }));
   app.get<{Params:{id:string};Querystring:{path:string;download?:string;render?:string;page?:string} & PreviewQuery}>('/api/projects/:id/file/raw',async(request,reply)=>{
     const file=await workspace.rawFile(store.getProject(request.params.id),requireString(request.query.path,'path',8192),{allowOutside:allowOutsideRead(request.headers)});
     if(request.query.render==='preview'&&request.query.download!=='1'&&previewKind(file.name)==='media'){
@@ -193,6 +208,11 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
   app.post<{Params:{id:string};Body:{name:string;mimeType:string;dataBase64:string;width?:number;height?:number}}>('/api/projects/:id/attachments',async(request)=>workspace.upload(store.getProject(request.params.id),request.body));
   app.post<{Body:{name:string;mimeType:string;dataBase64:string;width?:number;height?:number}}>('/api/attachments',async(request)=>workspace.upload(undefined,request.body));
   app.get<{Params:{id:string}}>('/api/attachments/:id/metadata',async(request)=>workspace.readAttachmentMetadata(request.params.id));
+  app.post<{Params:{id:string}}>('/api/attachments/:id/ocr',{bodyLimit:1024},(request,reply)=>
+    recognizeOcrReply(reply,async()=>{
+      const {attachment,data}=await workspace.readAttachment(request.params.id);
+      return {data,mimeType:attachment.mimeType};
+    }));
   app.get<{Params:{id:string};Querystring:{render?:string} & PreviewQuery}>('/api/attachments/:id',async(request,reply)=>{
     const {attachment,data}=await workspace.readAttachment(request.params.id);
     if(request.query.render==='preview'){

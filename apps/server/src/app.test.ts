@@ -19,6 +19,7 @@ import { Store } from './store.js';
 import { NativeEventLog } from './journal/native-log.js';
 import { JournalSessionDeleted, laneKey } from './journal/journal.js';
 import { SessionReferenceService } from './context-references/service.js';
+import * as imageOcr from './previews/image-ocr.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -560,6 +561,8 @@ describe('app route surface after ACP removal', () => {
       expect((await call('POST',`/api/projects/${accepted.project.id}/worktree-projects`,{})).json().error.code).toBe('TASK_WORKSPACE_SAVE_REQUIRED');
       const oldCall=(method:'GET'|'POST'|'PATCH'|'PUT'|'DELETE',url:string,payload?:object)=>app.inject({method,url,headers:{host:'127.0.0.1:4317',cookie,'x-csrf-token':csrf},...(payload?{payload}:{})});
       expect((await oldCall('POST','/api/projects',{cwd:accepted.project.cwd})).statusCode).toBe(404);
+      expect((await oldCall('POST',`/api/projects/${accepted.project.id}/file/ocr`,{path:'image.png'})).json().error.code).toBe('PROJECT_NOT_FOUND');
+      expect((await oldCall('POST',`/api/sessions/${accepted.session.id}/media/ocr`,{path:'image.png'})).json().error.code).toBe('SESSION_NOT_FOUND');
       expect((await call('POST','/api/projects',{cwd:accepted.project.cwd})).json().error.code).toBe('SYSTEM_PROJECT');
       await mkdir(join(accepted.project.cwd,'assets'));
       const favorite=store.createFolderFavorite('assets',accepted.project.id);
@@ -893,6 +896,71 @@ describe('app route surface after ACP removal', () => {
     expect(vector.headers['content-type']).toContain('image/svg+xml');
     expect(vector.headers['content-security-policy']).toContain("sandbox; default-src 'none'");
     expect(vector.headers['content-security-policy']).not.toContain('allow-scripts');
+  });
+
+  it('keeps OCR inside the image readers’ permissions and rejects invalid draft input', async () => {
+    const { call, store, projectDir, stateDir } = await boot({ allowOutsideRead: false });
+    const project = store.createProject(projectDir, 'OCR');
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>Example</text></svg>';
+    const dataBase64 = Buffer.from(svg).toString('base64');
+    const projectOcr = `/api/projects/${project.id}/file/ocr`;
+    await writeFile(join(projectDir, 'inside.svg'), svg);
+    expect((await call('POST', projectOcr, { path: 'inside.svg' })).statusCode).toBe(415);
+    const outside = join(stateDir, 'outside.svg');
+    await writeFile(outside, svg);
+    const denied = await call('GET', `/api/projects/${project.id}/file/image?path=${encodeURIComponent(outside)}`);
+    expect(denied.statusCode).toBe(403);
+    expect((await call('POST', projectOcr, { path: outside })).json()).toEqual(denied.json());
+
+    const mediaOcr = `/api/sessions/${session.id}/media/ocr`;
+    expect((await call('POST', mediaOcr, { path: 'inside.svg' })).statusCode).toBe(404);
+    expect((await call('POST', mediaOcr, { path: 'inside.svg', snapshot: 'tool-image' })).statusCode).toBe(404);
+
+    const attachment = await call('POST', '/api/attachments', { name: 'picture.svg', mimeType: 'image/svg+xml', dataBase64 });
+    expect(attachment.statusCode).toBe(200);
+    expect((await call('POST', `/api/attachments/${attachment.json().id}/ocr`)).statusCode).toBe(415);
+    expect((await call('POST', '/api/ocr/image', { mimeType: 'image/svg+xml', dataBase64 })).statusCode).toBe(415);
+    if ((await call('GET', '/api/ocr/capabilities')).json().available) {
+      expect((await call('POST', '/api/ocr/image', { mimeType: 'image/png', dataBase64 })).statusCode).toBe(415);
+    }
+    expect((await call('POST', '/api/ocr/image', { mimeType: 'image/png', dataBase64: 'AA=A' })).statusCode).toBe(400);
+  });
+
+  it('cancels in-progress OCR when the HTTP client leaves', async () => {
+    const { app, cookie, csrf } = await boot();
+    let signalReady!: (signal: AbortSignal) => void;
+    let observedAbort!: () => void;
+    const entered = new Promise<AbortSignal>(resolve => { signalReady = resolve; });
+    const cancelled = new Promise<void>(resolve => { observedAbort = resolve; });
+    const engine = vi.spyOn(imageOcr, 'recognizeImage').mockImplementation((_data, _mimeType, signal) => {
+      signalReady(signal);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          observedAbort();
+          reject(signal.reason);
+        }, { once: true });
+      });
+    });
+    const controller = new AbortController();
+    try {
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const pending = fetch(`${base}/api/ocr/image`, {
+        method: 'POST',
+        headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' },
+        body: JSON.stringify({ mimeType: 'image/png', dataBase64: 'AAAA' }),
+        signal: controller.signal,
+      }).catch(() => undefined);
+      const signal = await Promise.race([entered, pending.then(() => undefined)]);
+      expect(signal?.aborted).toBe(false);
+      controller.abort();
+      await pending;
+      await cancelled;
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      controller.abort();
+      engine.mockRestore();
+    }
   });
 
   it('serves the workbench after an external link navigation without opening cross-site APIs or frames', async () => {
@@ -2540,6 +2608,15 @@ describe('API authentication boundary', () => {
     expect((await app.inject({ method: 'GET', url: '/api/sessions', remoteAddress: '127.0.0.1', headers: { ...httpsHeaders, cookie: hostCookie.split(';')[0]! } })).statusCode).toBe(200);
     expect((await lan('GET', '/api/sessions')).statusCode).toBe(200);
     expect((await lan('GET', '/api/bootstrap')).json().access).toEqual({ secure: false, capabilities: ['read'] });
+    expect((await lan('GET', '/api/ocr/capabilities')).statusCode).toBe(200);
+    expect((await lan('POST', '/api/ocr/image', { mimeType: 'image/svg+xml', dataBase64: 'PHN2Zz4=' })).statusCode).toBe(415);
+    for (const [url, payload] of [
+      ['/api/projects/absent/file/ocr', { path: 'test.png' }],
+      ['/api/sessions/absent/media/ocr', { snapshot: 'absent' }],
+      ['/api/attachments/absent/ocr', undefined],
+    ] as const) {
+      expect((await lan('POST', url, payload)).statusCode, url).toBe(404);
+    }
     for (const [method, url, payload] of [['POST', '/api/projects', { cwd: tmpdir() }], ['POST', '/api/pairing/code', {}], ['POST', '/api/terminals', {}], ['POST', '/api/remote/exec', { command: 'true' }], ['PATCH', '/api/settings', { allowInsecureChat: true }], ['POST', '/api/servers/7f1c2f2e-0000-4000-8000-000000000000/remote/exec', { command: 'true' }]] as const) {
       const response = await lan(method, url, payload);
       expect(response.statusCode, `${method} ${url}`).toBe(403);

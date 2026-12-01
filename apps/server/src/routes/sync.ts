@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { ImageOcrMediaInput } from '@riffet/contracts';
 import type { SyncLane } from '../../../../packages/contracts/src/sync.js';
 import { AppError } from '../errors.js';
 import { encodingFor } from '../static-assets.js';
@@ -9,6 +10,7 @@ import { previewImageMimeType } from '../workspace/index.js';
 import type { Budget, TimelineService } from '../timeline/service.js';
 import type { TurnSummaryService } from '../turn-summary/service.js';
 import type { RouteDeps } from './deps.js';
+import { recognizeOcrReply } from './ocr.js';
 import { clientSupportsFeature, sessionReferenceRowsForClient } from '../native/client-features.js';
 
 /*
@@ -162,9 +164,8 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
   });
 
   /** Images returned by a tool, or workspace images whose paths this conversation named. */
-  app.get<{ Params: { id: string }; Querystring: { path?: string; snapshot?: string } }>('/api/sessions/:id/media', async (request, reply) => {
+  async function readSessionImage(request: FastifyRequest<{ Params: { id: string } }>, { path, snapshot }: ImageOcrMediaInput) {
     const session = store.getSession(request.params.id);
-    const { path, snapshot } = request.query;
     let image: ServedImage | undefined;
     if (typeof snapshot === 'string' && snapshot && path === undefined) {
       const bytes = await deps.nativeBackends.readToolImage(session, snapshot, MEDIA_MAX_BYTES);
@@ -176,6 +177,15 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
       image = await sessionMedia.read(session.id, path, allowOutsideRead(request.headers));
     }
     if (!image) throw new AppError('NOT_FOUND', 'Not found', 404);
+    return image;
+  }
+  app.get<{ Params: { id: string }; Querystring: ImageOcrMediaInput }>('/api/sessions/:id/media', async (request, reply) => {
+    const image = await readSessionImage(request, request.query);
     return reply.type(image.type).header('Cache-Control', 'private, max-age=60').header('X-Content-Type-Options', 'nosniff').send(image.bytes);
   });
+  app.post<{ Params: { id: string }; Body: ImageOcrMediaInput }>('/api/sessions/:id/media/ocr', { bodyLimit: 64 * 1024 }, (request, reply) =>
+    recognizeOcrReply(reply, async () => {
+      const { bytes, type } = await readSessionImage(request, request.body ?? {});
+      return { data: bytes, mimeType: type };
+    }));
 }

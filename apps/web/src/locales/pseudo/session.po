@@ -1098,6 +1098,10 @@ msgstr ""
 msgid "复制回答"
 msgstr ""
 
+#: src/app/session/ImageViewer.tsx
+msgid "复制文字"
+msgstr ""
+
 #: src/app/session/Timeline.tsx
 msgid "复制消息"
 msgstr ""
@@ -1740,6 +1744,10 @@ msgstr ""
 msgid "文件较大，以下源码内容已截断。"
 msgstr ""
 
+#: src/app/session/ImageViewer.tsx
+msgid "文字识别失败，请重试"
+msgstr ""
+
 #: src/app/session/useSessionReturn.ts
 msgid "新会话"
 msgstr ""
@@ -2027,6 +2035,10 @@ msgstr ""
 
 #: src/app/session/nativeRunCommands.ts
 msgid "未能补充到当前任务，已排为下一条消息"
+msgstr ""
+
+#: src/app/session/ImageViewer.tsx
+msgid "未识别到文字"
 msgstr ""
 
 #: src/app/session/TurnRail.tsx
@@ -2638,6 +2650,10 @@ msgstr ""
 
 #: src/app/session/DictationBar.tsx
 msgid "识别失败：{message}"
+msgstr ""
+
+#: src/app/session/ImageViewer.tsx
+msgid "识别文字"
 msgstr ""
 
 #: src/app/model-chat/ModelChatInspector.tsx
