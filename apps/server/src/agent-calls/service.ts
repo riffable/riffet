@@ -19,6 +19,9 @@ import { AgentCallStore, type CallTurnRow } from './store.js';
 
 const ENDED = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const ACTIVE = new Set<Session['state']>(['starting', 'running', 'waiting', 'cancelling']);
+const isCancelledRun = (run: Run): boolean =>
+  run.state === 'cancelled' || (run.state === 'interrupted' && run.native?.delivery === 'cancelled'
+    && (run.native.stage === 'interrupted' || run.native.stage === 'provider_cancelled'));
 
 export interface AgentCallDeps {
   store: Store;
@@ -67,7 +70,7 @@ interface TurnResult extends Record<string, unknown> {
   note?: string;
 }
 
-type Settled = 'ended' | 'input' | 'timeout' | 'disconnected' | 'aborted';
+type Settled = 'ended' | 'input' | 'timeout' | 'disconnected' | 'superseded' | 'aborted';
 
 const firstLine = (text: string, max: number) => {
   const line = text.split('\n').map(item => item.trim()).find(Boolean) ?? '';
@@ -146,6 +149,8 @@ export class AgentCallService {
   private readonly stopping = new Map<string, Promise<TurnResult>>();
   /** Foreground readers preparing a tool result for each called run. */
   private readonly reading = new Map<string, number>();
+  /** Current foreground waiter for each called run, superseded when another wait takes over. */
+  private readonly waiters = new Map<string, () => void>();
   private checking = false;
   private recheck = false;
   private closed = false;
@@ -373,6 +378,13 @@ export class AgentCallService {
 
   private ended(runId: string): boolean {
     try { return ENDED.has(this.deps.store.getRun(runId).state); } catch { return true; }
+  }
+
+  private callerWaitState(runId: string): 'active' | 'stopped' | 'ended' {
+    let run: Run;
+    try { run = this.deps.store.getRun(runId); } catch { return 'ended'; }
+    if (!ENDED.has(run.state)) return 'active';
+    return isCancelledRun(run) ? 'stopped' : 'ended';
   }
 
   private stop(turn: CallTurnRow, session: Session): Promise<TurnResult> {
@@ -779,8 +791,10 @@ export class AgentCallService {
         else this.reading.delete(turn.runId);
       }
     }
-    this.calls.background(turn.runId);
-    this.schedule();
+    if (outcome !== 'superseded') {
+      this.calls.background(turn.runId);
+      this.schedule();
+    }
     const state: AgentCallState = outcome === 'input' ? 'input-required' : 'working';
     return {
       call: turn.callId, agent, ...model, state,
@@ -798,23 +812,31 @@ export class AgentCallService {
       const finish = (value: Settled) => {
         if (done) return;
         done = true; clearTimeout(timer); offRun(); offState(); signal?.removeEventListener('abort', onAbort);
+        if (this.waiters.get(turn.runId) === supersede) this.waiters.delete(turn.runId);
         resolve(value);
       };
+      const supersede = () => finish('superseded');
       const check = () => {
         if (done) return;
-        if (waitingRunId && this.ended(waitingRunId)) { finish('aborted'); return; }
+        if (waitingRunId) {
+          const state = this.callerWaitState(waitingRunId);
+          if (state === 'stopped') { finish('aborted'); return; }
+          if (state === 'ended') { finish('disconnected'); return; }
+        }
         let run: Run;
         try { run = store.getRun(turn.runId); } catch { finish('ended'); return; }
         if (ENDED.has(run.state)) { finish('ended'); return; }
         try { if (store.getSession(turn.callId).state === 'waiting') finish('input'); } catch { finish('ended'); }
       };
-      const onAbort = () => finish(waitingRunId && this.ended(waitingRunId) ? 'aborted' : 'disconnected');
+      const onAbort = () => finish(waitingRunId && this.callerWaitState(waitingRunId) === 'stopped' ? 'aborted' : 'disconnected');
+      this.waiters.get(turn.runId)?.();
       const timer = setTimeout(() => finish('timeout'), ms);
       const offRun = store.onRunChanged(run => { if (run.id === turn.runId || run.id === waitingRunId) setImmediate(check); });
       const offState = store.onSessionState(session => { if (session.id === turn.callId) setImmediate(check); });
       if (signal?.aborted) { onAbort(); return; }
       signal?.addEventListener('abort', onAbort, { once: true });
       check();
+      if (!done) this.waiters.set(turn.runId, supersede);
     });
   }
 
@@ -836,8 +858,7 @@ export class AgentCallService {
 
   private turnState(run: Run, session: Session): AgentCallState {
     if (run.state === 'completed') return 'completed';
-    if (run.state === 'cancelled' || (run.state === 'interrupted' && run.native?.delivery === 'cancelled'
-      && (run.native.stage === 'interrupted' || run.native.stage === 'provider_cancelled'))) return 'cancelled';
+    if (isCancelledRun(run)) return 'cancelled';
     if (ENDED.has(run.state)) return 'failed';
     return session.state === 'waiting' ? 'input-required' : 'working';
   }

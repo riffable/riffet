@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 
 describe('Riffet MCP Streamable HTTP endpoint', () => {
@@ -99,6 +99,76 @@ describe('Riffet MCP Streamable HTTP endpoint', () => {
     } finally {
       if (prev === undefined) delete process.env.RIFFET_MCP_TRANSPORT;
       else process.env.RIFFET_MCP_TRANSPORT = prev;
+      await booted.app.close();
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('aborts an in-flight tools/call on notifications/cancelled only for the matching session and requestId', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'riffet-mcp-cancel-'));
+    const booted = await createApp({ stateDir, auth: true, token: 'test-owner-token' });
+    try {
+      const project = booted.store.createProject(stateDir, 'HTTP Cancel');
+      const sessionA = booted.store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', state: 'idle' });
+      const sessionB = booted.store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', state: 'idle' });
+      const authOf = (sessionId: string) => {
+        const spec = booted.riffetMcp.server(sessionId)!;
+        const saved = JSON.parse(readFileSync(spec.credentialFile, 'utf8')) as { credential: string };
+        return { authorization: `Bearer ${saved.credential}` };
+      };
+      const authA = authOf(sessionA.id);
+      const authB = authOf(sessionB.id);
+
+      const signals = new Map<string, AbortSignal>();
+      const releases = new Map<string, () => void>();
+      vi.spyOn(booted.riffetMcp, 'handle').mockImplementation(async (authorization, _method, _params, signal) => {
+        const owner = booted.riffetMcp.authenticate(authorization);
+        signals.set(owner, signal!);
+        await new Promise<void>(resolve => {
+          releases.set(owner, resolve);
+          signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { content: [{ type: 'text', text: signal?.aborted ? 'aborted' : 'ok' }] };
+      });
+
+      const callA = booted.app.inject({
+        method: 'POST',
+        url: '/api/riffet-mcp/http',
+        headers: authA,
+        payload: { jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'notify_user', arguments: { body: 'a' } } },
+      });
+      const callB = booted.app.inject({
+        method: 'POST',
+        url: '/api/riffet-mcp/http',
+        headers: authB,
+        payload: { jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'notify_user', arguments: { body: 'b' } } },
+      });
+
+      await vi.waitFor(() => {
+        expect(signals.has(sessionA.id)).toBe(true);
+        expect(signals.has(sessionB.id)).toBe(true);
+      });
+
+      const cancel = await booted.app.inject({
+        method: 'POST',
+        url: '/api/riffet-mcp/http',
+        headers: authA,
+        payload: { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 42 } },
+      });
+      expect(cancel.statusCode).toBe(202);
+      expect(signals.get(sessionA.id)?.aborted).toBe(true);
+      expect(signals.get(sessionB.id)?.aborted).toBe(false);
+
+      const responseA = await callA;
+      expect(responseA.statusCode).toBe(200);
+      expect(responseA.json()).toMatchObject({ jsonrpc: '2.0', id: 42, result: { content: [{ type: 'text', text: 'aborted' }] } });
+
+      releases.get(sessionB.id)!();
+      const responseB = await callB;
+      expect(responseB.statusCode).toBe(200);
+      expect(responseB.json()).toMatchObject({ jsonrpc: '2.0', id: 42, result: { content: [{ type: 'text', text: 'ok' }] } });
+    } finally {
+      vi.restoreAllMocks();
       await booted.app.close();
       rmSync(stateDir, { recursive: true, force: true });
     }

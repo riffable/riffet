@@ -84,6 +84,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Agent calls now return a call ID when the caller’s wait budget runs out. If the tool connection drops, the called Agent keeps working and sends its answer back to the calling conversation.
+- Agent calls now keep running when the calling conversation finishes its turn normally or cancels an individual wait request, and only stop automatically when the user stops the waiting turn.
 - Linked servers no longer crash with `ERR_HTTP2_INVALID_STREAM` when a peer cancels a tunnel stream before the server answers; unexpected server crashes are now saved under `diagnostics/crash-*.json` and surfaced in `riffet status` and `riffet doctor`, and `riffet start`/`stop`/`restart` keep login-service installations (`launchd`/`systemd`) supervised with `KillMode=process` on Linux so running agents survive restarts.
 - Claude Code questions now show what was asked in the row title, and expanding the row lists each question with its options and the answer given, as Codex and Cursor questions do, instead of a fixed "Ask a question" and the raw reply.
 - Upgrading from the single-file storage layout no longer drops old conversation history when `journal.db` already exists but does not match it. Riffet checks the copy before removing the old tables, and if the check fails it stops with the reason in the log and keeps the old data.

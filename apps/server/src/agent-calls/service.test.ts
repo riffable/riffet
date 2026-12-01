@@ -336,6 +336,123 @@ describe('AgentCallService', () => {
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(0);
   });
 
+  it.each([
+    { tool: 'agent_call', endState: 'completed' },
+    { tool: 'agent_wait', endState: 'failed' },
+  ] as const)('hands the answer back in the background when the caller turn ends $endState during $tool', async ({ tool, endState }) => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.start(own);
+    let waiting: ReturnType<AgentCallService['agentCall']>;
+    let call: string;
+    if (tool === 'agent_call') {
+      waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 30 });
+      call = await vi.waitFor(() => {
+        const id = h.service.list(caller.id)[0]?.id;
+        expect(id).toBeDefined();
+        return id!;
+      });
+    } else {
+      call = (await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 })).call;
+      h.start(h.store.listRuns(call)[0]!);
+      waiting = h.service.agentWait(caller, { call, wait: 30 });
+    }
+    const calleeRun = h.store.listRuns(call)[0]!;
+    if (calleeRun.state === 'queued') h.start(calleeRun);
+
+    h.store.updateRun(own.id, { state: endState });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await expect(waiting).resolves.toMatchObject({ call, state: 'working' });
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(h.interruptRun).not.toHaveBeenCalled();
+    expect(h.store.getRun(calleeRun.id).state).toBe('running');
+
+    h.finish(calleeRun, 'Finished in background.');
+    await h.settle();
+    expect(h.messages.filter(item => item.sessionId === caller.id)).toEqual([
+      { sessionId: caller.id, commandId: `call-${calleeRun.id}`, text: expect.stringContaining('Finished in background.') },
+    ]);
+  });
+
+  it.each(['interrupted', 'provider_cancelled'] as const)('stops a waited call when the caller is interrupted with cancelled/%s, but not on uncertain interruption', async stage => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const stoppedOwn = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.start(stoppedOwn);
+    const waitingStopped = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 30 });
+    const firstRun = await vi.waitFor(() => {
+      const id = h.service.list(caller.id)[0]?.id;
+      expect(id).toBeDefined();
+      return h.store.listRuns(id!)[0]!;
+    });
+    h.start(firstRun);
+    h.store.transitionNativeRun(stoppedOwn.id, ['observed'], { delivery: 'cancelled', stage }, { state: 'interrupted' });
+    await expect(waitingStopped).resolves.toMatchObject({ call: firstRun.sessionId, state: 'cancelled' });
+    expect(h.interruptRun).toHaveBeenCalledExactlyOnceWith(firstRun.sessionId, firstRun.id);
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await h.settle();
+    expect(h.messages).toHaveLength(0);
+
+    const uncertainOwn = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask again'), { mode: 'default' });
+    h.start(uncertainOwn);
+    const waitingUncertain = h.service.agentCall(caller, { agent: 'codex', prompt: 'check', wait: 30 });
+    const secondRun = await vi.waitFor(() => {
+      const id = h.service.list(caller.id)[1]?.id;
+      expect(id).toBeDefined();
+      return h.store.listRuns(id!)[0]!;
+    });
+    h.start(secondRun);
+    h.store.transitionNativeRun(uncertainOwn.id, ['observed'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await expect(waitingUncertain).resolves.toMatchObject({ call: secondRun.sessionId, state: 'working' });
+    expect(h.interruptRun).toHaveBeenCalledTimes(1);
+    expect(h.store.getRun(secondRun.id).state).toBe('running');
+    h.finish(secondRun, 'Still succeeded.');
+    h.store.transitionNativeRun(uncertainOwn.id, ['uncertain'], { delivery: 'failed', queueReleasedAt: new Date().toISOString() }, { state: 'failed' });
+    await h.settle();
+    expect(h.messages).toEqual([
+      { sessionId: caller.id, commandId: `call-${secondRun.id}`, text: expect.stringContaining('Still succeeded.') },
+    ]);
+  });
+
+  it('supersedes an earlier waiter without marking background, and does not stop the call if the caller stops after wait times out', async () => {
+    vi.useFakeTimers();
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.start(own);
+
+    const firstWait = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 30 });
+    await vi.advanceTimersByTimeAsync(1);
+    const call = h.service.list(caller.id)[0]!.id;
+    const calleeRun = h.store.listRuns(call)[0]!;
+    h.start(calleeRun);
+
+    const secondWait = h.service.agentWait(caller, { call, wait: 5 });
+    await expect(firstWait).resolves.toMatchObject({ call, state: 'working' });
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(h.interruptRun).not.toHaveBeenCalled();
+    expect((h.store.db.prepare('SELECT background FROM agent_call_turns WHERE run_id=?').get(calleeRun.id) as { background: number }).background).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(secondWait).resolves.toMatchObject({ call, state: 'working' });
+    expect((h.store.db.prepare('SELECT background FROM agent_call_turns WHERE run_id=?').get(calleeRun.id) as { background: number }).background).toBe(1);
+
+    h.store.updateRun(own.id, { state: 'cancelled' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(h.interruptRun).not.toHaveBeenCalled();
+    expect(h.store.getRun(calleeRun.id).state).toBe('running');
+
+    h.finish(calleeRun, 'Delivered later.');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.messages).toEqual([
+      { sessionId: caller.id, commandId: `call-${calleeRun.id}`, text: expect.stringContaining('Delivered later.') },
+    ]);
+  });
+
   it('cancels the queued call by run id', async () => {
     const h = open = harness();
     const caller = h.caller([{ backendId: 'codex' }]);

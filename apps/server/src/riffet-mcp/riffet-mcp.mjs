@@ -25,22 +25,53 @@ function fail(id, code, message) { send({ jsonrpc: '2.0', id, error: { code, mes
  */
 const CALL_TIMEOUT_MS = 330_000;
 const LIST_TIMEOUT_MS = 60_000;
+const CANCELLED_CODE = 'RIFFET_MCP_CANCELLED';
+const inFlight = new Map();
 
-function post(url, token, body, timeoutMs) {
+function cancelledError() {
+  return Object.assign(new Error('Request cancelled'), { code: CANCELLED_CODE, cancelled: true });
+}
+const isCancelled = error => error?.code === CANCELLED_CODE || error?.cancelled === true;
+const requestKey = id => typeof id === 'string' || typeof id === 'number' ? `${typeof id}:${String(id)}` : undefined;
+
+function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(cancelledError()); return; }
+    const onAbort = () => { clearTimeout(timer); reject(cancelledError()); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function post(url, token, body, timeoutMs, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(cancelledError()); return; }
     const target = new URL(`${url}/api/riffet-mcp`);
     const payload = Buffer.from(JSON.stringify(body));
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      fn(value);
+    };
     const request = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': payload.length },
     }, response => {
       const chunks = [];
       response.on('data', chunk => chunks.push(chunk));
-      response.on('end', () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
-      response.on('error', reject);
+      response.on('end', () => finish(resolve, { status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+      response.on('error', error => finish(reject, error));
     });
+    const onAbort = () => {
+      const error = cancelledError();
+      request.destroy(error);
+      finish(reject, error);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     request.setTimeout(timeoutMs, () => request.destroy(Object.assign(new Error('The Riffet server did not answer in time'), { code: 'ETIMEDOUT' })));
-    request.on('error', reject);
+    request.on('error', error => finish(reject, error));
     request.end(payload);
   });
 }
@@ -52,23 +83,29 @@ function credential() {
   return saved;
 }
 
-async function forward(method, params) {
+async function forward(method, params, signal) {
   let lastError;
   // A server restarting under the CLI is retried briefly; a tool call is only retried before it reached the server.
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (signal?.aborted) throw cancelledError();
     let response;
     try {
       // An unreadable credential file means nothing was sent yet.
       const { url, credential: token } = credential();
-      response = await post(url, token, { method, params }, method === 'tools/call' ? CALL_TIMEOUT_MS : LIST_TIMEOUT_MS)
-        .catch(error => { throw Object.assign(new Error(error?.message ?? String(error)), { sent: error?.code !== 'ECONNREFUSED' }); });
+      response = await post(url, token, { method, params }, method === 'tools/call' ? CALL_TIMEOUT_MS : LIST_TIMEOUT_MS, signal)
+        .catch(error => {
+          if (isCancelled(error)) throw error;
+          throw Object.assign(new Error(error?.message ?? String(error)), { sent: error?.code !== 'ECONNREFUSED' });
+        });
     } catch (error) {
+      if (isCancelled(error) || signal?.aborted) throw cancelledError();
       lastError = error;
       // Only a refused connection proves the request never arrived; anything else may have run.
       if (method === 'tools/call' && error?.sent) break;
-      await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      await sleep(500 * (attempt + 1), signal);
       continue;
     }
+    if (signal?.aborted) throw cancelledError();
     let data;
     try { data = JSON.parse(response.text); } catch { data = undefined; }
     if (response.status < 200 || response.status >= 300) throw new Error(`${data?.error?.code ?? `HTTP_${response.status}`}: ${data?.error?.message ?? response.text.slice(0, 300)}`);
@@ -82,7 +119,13 @@ async function handle(message) {
   const isRequest = id !== undefined && id !== null;
   if (typeof method !== 'string') { if (isRequest) fail(id, -32600, 'Invalid request'); return; }
   // Notifications (`notifications/initialized`, `notifications/cancelled`) need no answer.
-  if (!isRequest) return;
+  if (!isRequest) {
+    if (method === 'notifications/cancelled' && params && typeof params === 'object' && !Array.isArray(params)) {
+      const key = requestKey(params.requestId);
+      if (key) inFlight.get(key)?.abort();
+    }
+    return;
+  }
   switch (method) {
     case 'initialize': {
       const requested = params?.protocolVersion;
@@ -96,15 +139,27 @@ async function handle(message) {
     }
     case 'ping': reply(id, {}); return;
     case 'tools/list':
-    case 'tools/call':
-      try { reply(id, await forward(method, params)); }
-      catch (error) {
+    case 'tools/call': {
+      const key = requestKey(id);
+      const controller = new AbortController();
+      if (key) {
+        inFlight.get(key)?.abort();
+        inFlight.set(key, controller);
+      }
+      try {
+        const result = await forward(method, params, controller.signal);
+        if (!controller.signal.aborted) reply(id, result);
+      } catch (error) {
+        if (controller.signal.aborted || isCancelled(error)) return;
         const text = error instanceof Error ? error.message : String(error);
         // A failed call is a tool error the agent can read; a failed listing is a protocol error.
         if (method === 'tools/call') reply(id, { content: [{ type: 'text', text }], isError: true });
         else fail(id, -32603, text);
+      } finally {
+        if (key && inFlight.get(key) === controller) inFlight.delete(key);
       }
       return;
+    }
     case 'resources/list': reply(id, { resources: [] }); return;
     case 'prompts/list': reply(id, { prompts: [] }); return;
     default: fail(id, -32601, `Method not found: ${method}`);

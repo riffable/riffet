@@ -18,11 +18,17 @@ const RIFFET_MCP_INSTRUCTIONS = 'Use only tools offered to this conversation. Th
 
 type JsonRpcResponse = { jsonrpc: '2.0'; id: unknown; result?: unknown; error?: { code: number; message: string } };
 
+function requestKey(sessionId: string, id: unknown): string | undefined {
+  return typeof id === 'string' || typeof id === 'number' ? `${sessionId}:${typeof id}:${String(id)}` : undefined;
+}
+
 async function handleJsonRpcMessage(
   raw: unknown,
+  sessionId: string,
   authorization: string | undefined,
   riffetMcp: RouteDeps['riffetMcp'],
   signal: AbortSignal,
+  inFlight: Map<string, AbortController>,
 ): Promise<JsonRpcResponse | undefined> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } };
@@ -33,7 +39,13 @@ async function handleJsonRpcMessage(
     return isRequest ? { jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid request' } } : undefined;
   }
   // Notifications (`notifications/initialized`, `notifications/cancelled`) need no response body.
-  if (!isRequest) return undefined;
+  if (!isRequest) {
+    if (method === 'notifications/cancelled' && params && typeof params === 'object' && !Array.isArray(params)) {
+      const key = requestKey(sessionId, (params as { requestId?: unknown }).requestId);
+      if (key) inFlight.get(key)?.abort();
+    }
+    return undefined;
+  }
   switch (method) {
     case 'initialize': {
       const requested = (params && typeof params === 'object' ? (params as { protocolVersion?: unknown }).protocolVersion : undefined);
@@ -55,14 +67,27 @@ async function handleJsonRpcMessage(
     case 'resources/list': return { jsonrpc: '2.0', id, result: { resources: [] } };
     case 'prompts/list': return { jsonrpc: '2.0', id, result: { prompts: [] } };
     case 'tools/list':
-    case 'tools/call':
+    case 'tools/call': {
+      const key = requestKey(sessionId, id);
+      const controller = new AbortController();
+      const onParentAbort = () => controller.abort();
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onParentAbort, { once: true });
+      if (key && !controller.signal.aborted) {
+        inFlight.get(key)?.abort();
+        inFlight.set(key, controller);
+      }
       try {
-        return { jsonrpc: '2.0', id, result: await riffetMcp.handle(authorization, method, params, signal) };
+        return { jsonrpc: '2.0', id, result: await riffetMcp.handle(authorization, method, params, controller.signal) };
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
         if (method === 'tools/call') return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: true } };
         return { jsonrpc: '2.0', id, error: { code: -32603, message: text } };
+      } finally {
+        signal.removeEventListener('abort', onParentAbort);
+        if (key && inFlight.get(key) === controller) inFlight.delete(key);
       }
+    }
     default:
       return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } };
   }
@@ -70,6 +95,7 @@ async function handleJsonRpcMessage(
 
 export function registerRiffetMcpRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { store, orchestration, riffetMcp, notices } = deps;
+  const inFlight = new Map<string, AbortController>();
   app.post<{ Body: { method?: unknown; params?: unknown } }>(RIFFET_MCP_ROUTE, async (request, reply) => {
     // A device call waits for the device; the shim giving up (the agent was interrupted) cancels it.
     const aborted = new AbortController();
@@ -77,18 +103,18 @@ export function registerRiffetMcpRoutes(app: FastifyInstance, deps: RouteDeps): 
     return { result: await riffetMcp.handle(request.headers.authorization, request.body?.method, request.body?.params, aborted.signal) };
   });
   app.post(RIFFET_MCP_HTTP_ROUTE, async (request, reply) => {
-    riffetMcp.authenticate(request.headers.authorization);
+    const sessionId = riffetMcp.authenticate(request.headers.authorization);
     const aborted = new AbortController();
     reply.raw.once('close', () => { if (!reply.raw.writableFinished) aborted.abort(); });
     const body = request.body;
     if (Array.isArray(body)) {
       if (body.length === 0) return reply.code(400).send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
-      const responses = (await Promise.all(body.map(item => handleJsonRpcMessage(item, request.headers.authorization, riffetMcp, aborted.signal))))
+      const responses = (await Promise.all(body.map(item => handleJsonRpcMessage(item, sessionId, request.headers.authorization, riffetMcp, aborted.signal, inFlight))))
         .filter((item): item is JsonRpcResponse => item !== undefined);
       if (responses.length === 0) return reply.code(202).send();
       return responses;
     }
-    const response = await handleJsonRpcMessage(body, request.headers.authorization, riffetMcp, aborted.signal);
+    const response = await handleJsonRpcMessage(body, sessionId, request.headers.authorization, riffetMcp, aborted.signal, inFlight);
     if (!response) return reply.code(202).send();
     return response;
   });
