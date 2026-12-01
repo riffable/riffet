@@ -684,7 +684,7 @@ function taskStatus(sourceStatus: string | undefined): TaskNotification['tasks']
  * internal user_query. Recognize only the top-level prefix so a human quoting the same tags in a
  * normal user_query remains an ordinary user turn.
  */
-function taskNotification(message: ChatMessage): TaskNotification | undefined {
+export function taskNotification(message: ChatMessage): TaskNotification | undefined {
   const texts = typeof message.content === 'string'
     ? [message.content]
     : message.content.flatMap((part) => (part.type === 'text' && typeof part.text === 'string' ? [part.text] : []));
@@ -854,7 +854,7 @@ function userImageAttachments(message: ChatMessage): Record<string, unknown>[] {
  * verbatim. That text can carry a stray closing brace after a complete object, which the CLI itself
  * tolerates, so the leading object is read when the whole text does not parse.
  */
-function dynamicArguments(value: unknown): Record<string, unknown> {
+export function dynamicArguments(value: unknown): Record<string, unknown> {
   if (isRecord(value)) return value;
   if (typeof value !== 'string') return {};
   const parse = (text: string) => { try { return JSON.parse(text) as unknown; } catch { return undefined; } };

@@ -8,7 +8,7 @@ import { redactCursorOutput, type CursorLaunchProfile } from '../cli-driver.js';
 import type { CursorPort } from '../host-port.js';
 import type { NativeService, SettledCursorTurn } from '../native/service.js';
 import { chatStorePath } from '../native/chat-store.js';
-import { resolveShellCall } from './shell-observation.js';
+import { resolveShellCall, resolveSteerToolCall } from './shell-observation.js';
 import { probeCursorHookSteer, writeCursorHookPlugin } from './launch-plugin.js';
 import { cursorProjectConfigDir, evaluateStandingToolUse } from './standing.js';
 import { CursorTranscriptSource, type CursorTurnResult } from './transcript-source.js';
@@ -346,6 +346,7 @@ export class CursorSteerBridge {
       const current = this.port.getSession(session.id);
       if (signal.aborted || current.archivedAt || current.nativeSessionId !== nativeSessionId) return {};
       const interruptedTool = event === 'postToolUseFailure' && payload.is_interrupt === true;
+      if (interruptedTool && !this.modelToolCall(current, target, payload)) return {};
       if (event === 'stop' || event === 'sessionEnd' || interruptedTool) {
         const status = !interruptedTool && payload.status === 'completed' ? 'completed' : payload.status === 'error' ? 'failed' : 'cancelled';
         this.end(entry, session.id, target, { status, at: new Date().toISOString() });
@@ -391,7 +392,7 @@ export class CursorSteerBridge {
           // A chat runs one turn at a time, so another generation id is a new turn only once the store shows this one
           // over. Until then the hook names no turn this chat is running: it must neither end the turn nor take its inputs.
           const previous = this.native.turnState(session.id, entry.active);
-          if (previous === 'open') return {};
+          if (previous === 'open' || (!previous && !this.modelToolCall(current, target, payload))) return {};
           if (previous === 'answered') this.end(entry, session.id, entry.active, { status: 'completed', at: new Date().toISOString() });
           else this.reject(session.id, 'Cursor started another generation');
         }
@@ -402,16 +403,30 @@ export class CursorSteerBridge {
         return {};
       }
       if (event !== 'postToolUse' && event !== 'postToolUseFailure') return {};
-      if (!sameTarget(this.activeTurn(this.port.getSession(session.id)), target) || entry.active?.terminalId !== terminal.id) return {};
+      if (!entry.inputs.hasPending || !sameTarget(this.activeTurn(this.port.getSession(session.id)), target) || entry.active?.terminalId !== terminal.id) return {};
+      // Cursor runs these same hooks for work inside a tool (e.g. AwaitShell polling a file).
+      // Only a call in the main model's open step can take the inbox.
+      const toolCallId = this.modelToolCall(current, target, payload);
+      if (!toolCallId) return {};
       // claim removes the matching inbox entries before it awaits their fences, and per-session hook
       // serialization keeps parallel tool hooks from claiming the same input twice. Once `claimAsync`
       // returns fenced context, always deliver it unless the HTTP request itself aborted.
       const owner = this.owner(session.id, target);
       const context = await entry.inputs.claimAsync(target, { terminalId: terminal.id, terminalEpoch: terminal.epoch,
+        nativeInputBoundary: JSON.stringify({ event, tool_name: payload.tool_name, tool_use_id: payload.tool_use_id, toolCallId }),
         ...(owner ? { ownerRunId: owner.id, resolvedConfig: owner.resolvedConfig ?? owner.config } : {}),
-      });
+      }, signal);
       return context && !signal.aborted ? { additional_context: context } : {};
     });
+  }
+
+  private storePath(session: AgentSessionView, chatId: string): string {
+    const project = this.port.getProject(session.projectId);
+    return chatStorePath(cursorProjectConfigDir(this.profileFor(session).configDir, this.stateDir, project, session), project.cwd, chatId);
+  }
+
+  private modelToolCall(session: AgentSessionView, target: NativeTurnTarget, payload: Record<string, unknown>): string | undefined {
+    return resolveSteerToolCall(this.storePath(session, target.nativeSessionId), target, payload);
   }
 
   /**
@@ -457,9 +472,7 @@ export class CursorSteerBridge {
       }
       const diffs = await changes.end(session.id, hookId, { failed: event === 'postToolUseFailure' });
       if (!diffs?.length || typeof input?.command !== 'string' || typeof payload.conversation_id !== 'string') return;
-      const project = this.port.getProject(session.projectId);
-      const store = chatStorePath(cursorProjectConfigDir(this.profileFor(session).configDir, this.stateDir, project, session), project.cwd, payload.conversation_id);
-      const callId = await resolveShellCall(store, input.command);
+      const callId = await resolveShellCall(this.storePath(session, payload.conversation_id), input.command);
       if (callId) changes.record(session.id, callId, diffs);
     } catch { /* observation is best effort */ }
   }

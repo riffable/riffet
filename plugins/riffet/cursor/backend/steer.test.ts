@@ -7,7 +7,7 @@ import { AppError, parseSteerContexts } from '@riffet/plugin-api/kit';
 import { type AgentContext, type AgentRunRef, type AgentSendRequest, type AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { CursorBackend } from '../backend.js';
 import { cursorPort } from '../host-port.js';
-import { cursorSteerContext } from '../native/chat-store.js';
+import { ChatReader, cursorSteerContext, type ChatPart } from '../native/chat-store.js';
 import type { NativeService } from '../native/service.js';
 import { FakeHost } from '../testing/fake-host.js';
 import { CursorSteerBridge } from './steer.js';
@@ -15,7 +15,7 @@ import { CursorTranscriptSource } from './transcript-source.js';
 
 vi.mock('./launch-plugin.js', async importOriginal => ({ ...await importOriginal<typeof import('./launch-plugin.js')>(), probeCursorHookSteer: async () => true }));
 const cleanup: Array<() => Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks(); });
 
 const project = { id: 'p', name: 'project', cwd: '/tmp/project' };
 const profile = { id: 'default', name: 'Cursor CLI', config: {} };
@@ -23,6 +23,7 @@ const profile = { id: 'default', name: 'Cursor CLI', config: {} };
 async function fixture() {
   const stateDir = await mkdtemp(join(tmpdir(), 'cursor-steer-test-'));
   const host = new FakeHost({
+    projects: [project],
     sessions: [{ id: 's', projectId: 'p', title: 'session', state: 'running', mode: 'agent', nativeSessionId: 'chat', terminalId: 'pty' }],
     terminals: [{ id: 'pty', projectId: 'p', sessionId: 's', title: '', kind: 'cursor', state: 'running', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: new Date(0).toISOString() }],
   });
@@ -36,7 +37,16 @@ async function fixture() {
   const session = () => host.sessions.get('s')!;
   const port = cursorPort(host);
   const native = { useTurnObserver: vi.fn(), notifyTurnChanged: vi.fn(), refreshTurnIdentity: vi.fn(), turnState: vi.fn(() => undefined), sessionForChat: (id: string) => id === 'chat' ? session() : undefined } as unknown as NativeService;
-  const bridge = new CursorSteerBridge(host, port, native, stateDir, {} as never);
+  const bridge = new CursorSteerBridge(host, port, native, stateDir, { configDir: stateDir } as never);
+  const modelCall = { type: 'tool-call', toolName: 'Read', toolCallId: 'model-read', args: { path: '/tmp/file' } };
+  const store: { turnId: string; call: ChatPart } = { turnId: 'generation', call: modelCall };
+  vi.spyOn(ChatReader.prototype, 'snapshot').mockImplementation(() => ({
+    meta: { agentId: 'chat' }, rootAvailable: true, messageIds: ['prompt'],
+    pending: { role: 'assistant', content: [store.call] },
+  }));
+  vi.spyOn(ChatReader.prototype, 'readMessage').mockImplementation(() => ({
+    status: 'ok', message: { role: 'user', providerOptions: { cursor: { requestId: store.turnId } }, content: 'question' }, bytes: 10,
+  }));
   const source = new CursorTranscriptSource({ chatId: () => session().nativeSessionId, chatsDir: () => stateDir });
   const endTurn = vi.spyOn(source, 'endTurn').mockImplementation(async (_w, { stillCurrent }) => stillCurrent?.() ?? true);
   vi.spyOn(host.transcript, 'withSource').mockImplementation(async (_id, task) => task(source, undefined as never));
@@ -46,7 +56,8 @@ async function fixture() {
   const config = JSON.parse(await readFile(join(stateDir, 'cursor-hook/bridge.json'), 'utf8'));
   const hook = async (event: string, extra: object = {}) => {
     const response = await fetch(`${config.url}/hook`, { method: 'POST', headers: { authorization: `Bearer ${config.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ deliveryId: crypto.randomUUID(), payload: { hook_event_name: event, conversation_id: 'chat', generation_id: 'generation', ...extra } }) });
+      body: JSON.stringify({ deliveryId: crypto.randomUUID(), payload: { hook_event_name: event, conversation_id: 'chat', generation_id: 'generation',
+        tool_name: 'Read', tool_use_id: 'model-read', tool_input: { file_path: '/tmp/file' }, ...extra } }) });
     return await response.json() as { additional_context?: string };
   };
   function request(commandId: string, text = 'guide this tool result') {
@@ -57,7 +68,7 @@ async function fixture() {
   const fenced = (runId: string) => host.fences.filter(fence => fence.runId === runId).length;
   const context = (): AgentContext => ({ session: session(), project, profile });
   return {
-    bridge, native, host, port, stateDir, events, runs, hook, request, fenced, context, session, endTurn,
+    bridge, native, host, port, stateDir, events, runs, hook, request, fenced, context, session, endTurn, store, modelCall,
     answer: (turnId?: string, nativeSessionId = 'chat', error?: string) => bridge.answered(session(), { nativeSessionId, turnId, rootId: `root-of-${turnId}`, error }, () => true),
     setSession: (patch: Partial<AgentSessionView>) => { host.sessions.set('s', { ...session(), ...patch }); },
     setEpoch: (value: number) => { host.terminalRecords.set('pty', { ...host.terminalRecords.get('pty')!, epoch: value }); },
@@ -134,12 +145,21 @@ describe('Cursor strict tool-boundary steering', () => {
     const first = f.request('one'), second = f.request('two');
     await f.bridge.enqueue(first, first.input.text);
     await f.bridge.enqueue(second, second.input.text);
+    f.store.call = { type: 'tool-call', toolName: 'CallDynamicTool', toolCallId: 'model-await', args: { namespace: 'cursor', toolName: 'AwaitShell' } };
+    const internalRead = { tool_use_id: crypto.randomUUID() };
+    expect(await f.hook('postToolUse', internalRead)).toEqual({});
+    expect(await f.hook('postToolUseFailure', { ...internalRead, is_interrupt: true })).toEqual({});
     expect(f.fenced('run-one')).toBe(0);
+    expect(f.fenced('run-two')).toBe(0);
+    f.store.call = f.modelCall;
     const outputs = await Promise.all([f.hook('postToolUse'), f.hook('postToolUse')]);
     const contexts = outputs.flatMap(output => output.additional_context ? parseSteerContexts(output.additional_context) : []);
     expect(contexts.map(context => context.commandId)).toEqual(['one', 'two']);
     expect(f.fenced('run-one')).toBe(1);
     expect(f.fenced('run-two')).toBe(1);
+    expect(JSON.parse(f.host.fences.find(fence => fence.runId === 'run-one')!.binding!.nativeInputBoundary!)).toEqual({
+      event: 'postToolUse', tool_name: 'Read', tool_use_id: 'model-read', toolCallId: 'model-read',
+    });
     expect(f.events().filter(event => event.type === 'native_input_receipt')).toHaveLength(0);
     const text = `<system_reminder>\n${outputs.find(output => output.additional_context)!.additional_context}\n</system_reminder>`;
     const context = cursorSteerContext({ type: 'tool-result', result: text, experimental_content: [{ type: 'text', text }] });
@@ -183,8 +203,11 @@ describe('Cursor strict tool-boundary steering', () => {
     await f.hook('preToolUse', { generation_id: 'next' });
     expect(f.events().filter(event => event.type === 'run_completed')).toEqual([expect.objectContaining({ runId: 'owner', nativeTurnId: 'generation' })]);
     expect(f.bridge.activeTurn(f.session())).toMatchObject({ turnId: 'next' });
-    // Without a readable store, another generation still replaces the tracked one, leaving its outcome to the core.
+    // Without a confirmed boundary, an unrelated hook cannot retire the tracked generation.
     turnState.mockReturnValue(undefined);
+    await f.hook('preToolUse', { generation_id: 'after-next' });
+    expect(f.bridge.activeTurn(f.session())?.turnId).toBe('next');
+    f.store.turnId = 'after-next';
     await f.hook('preToolUse', { generation_id: 'after-next' });
     expect(f.bridge.activeTurn(f.session())).toMatchObject({ turnId: 'after-next' });
     expect(f.events().filter(event => event.type === 'run_completed')).toHaveLength(1);
@@ -387,6 +410,26 @@ describe('Cursor active turn lifecycle', () => {
     const hookResult = await f.hook('postToolUse');
     expect(f.fenced('run-fenced-once')).toBe(1);
     expect(hookResult.additional_context).toContain('guide this tool result');
+  });
+
+  it('leaves unfenced messages for the next tool when the hook disconnects during a batch', async () => {
+    const f = await fixture();
+    await f.hook('beforeSubmitPrompt');
+    const first = f.request('first'), second = f.request('second');
+    await f.bridge.enqueue(first, first.input.text);
+    await f.bridge.enqueue(second, second.input.text);
+    const connection = new AbortController();
+    const commit = f.host.commitDispatchFence.bind(f.host);
+    f.host.commitDispatchFence = async (id, binding) => {
+      await commit(id, binding);
+      connection.abort();
+    };
+    await f.bridge.bind('s').inputs.claimAsync(first.target, undefined, connection.signal);
+    expect(f.fenced(first.runId)).toBe(1);
+    expect(f.fenced(second.runId)).toBe(0);
+    const next = await f.hook('postToolUse');
+    expect(parseSteerContexts(next.additional_context!).map(context => context.commandId)).toEqual(['second']);
+    expect(f.fenced(first.runId)).toBe(1);
   });
 
   it('ignores a prompt hook from a child or a terminal that has exited', async () => {

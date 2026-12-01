@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage } from './chat-store.js';
+import { resolveSteerToolCall } from '../backend/shell-observation.js';
+import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage, type ChatPart } from './chat-store.js';
 import { parseScreen, turnControls } from './screen.js';
 import { readCompleteTranscript, Transcript } from './transcript.js';
 
@@ -118,6 +119,71 @@ describe('chat store', () => {
 
   it('returns nothing for a chat that does not exist yet', () => {
     expect(new ChatReader(join(tmpdir(), 'missing-chat', 'store.db')).snapshot()).toBeUndefined();
+  });
+
+  it('uses the root model call id for Read, even when AwaitShell reads the same file internally', () => {
+    dir = mkdtempSync(join(tmpdir(), 'chat-store-'));
+    const path = join(dir, 'store.db');
+    const target = { nativeSessionId: 'chat-1', turnId: 'generation-1' };
+    const filePath = '/home/me/.cursor/projects/repo/terminals/1234.txt';
+    const begin: ChatMessage = { role: 'user', content: query('Wait and read the result'), providerOptions: { cursor: { requestId: target.turnId } } };
+    const previousSteps: ChatMessage[] = Array.from({ length: 40 }, (_, index) => `previous-${index}`).flatMap(id => [
+      { role: 'assistant', content: [{ type: 'tool-call', toolName: 'Read', toolCallId: id, args: { path: '/tmp/file' } }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolName: 'Read', toolCallId: id, result: 'Done' }] },
+    ]);
+    const pending: ChatMessage = { role: 'assistant', content: [
+      { type: 'tool-call', toolName: 'CallDynamicTool', toolCallId: 'await', args: { toolName: 'AwaitShell', namespace: 'cursor' } },
+      { type: 'tool-call', toolName: 'ReadFile', toolCallId: 'model-read', args: { path: filePath } },
+    ] };
+    const hook = { conversation_id: target.nativeSessionId, generation_id: target.turnId, tool_name: 'Read', tool_input: { file_path: filePath } };
+    writeChat(path, [begin, ...previousSteps], {}, pending);
+    expect(resolveSteerToolCall(path, target, { ...hook, tool_use_id: '00000000-0000-4000-8000-000000000000' })).toBeUndefined();
+    expect(resolveSteerToolCall(path, target, { ...hook, tool_use_id: 'model-read' })).toBe('model-read');
+    writeChat(path, [begin, ...previousSteps, pending, { role: 'tool', content: [{ type: 'tool-result', toolName: 'Read', toolCallId: 'model-read', result: 'Done' }] }]);
+    expect(resolveSteerToolCall(path, target, { ...hook, tool_use_id: 'model-read' })).toBeUndefined();
+  });
+
+  it('accepts a stored open Shell call only when a generated hook id has a unique command match', () => {
+    dir = mkdtempSync(join(tmpdir(), 'chat-store-'));
+    const path = join(dir, 'store.db');
+    const target = { nativeSessionId: 'chat-1', turnId: 'generation-1' };
+    const begin: ChatMessage = { role: 'user', content: query('Run both commands'), providerOptions: { cursor: { requestId: target.turnId } } };
+    const calls: ChatPart[] = [
+      { type: 'tool-call', toolName: 'Shell', toolCallId: 'one', args: { command: 'ls' } },
+      { type: 'tool-call', toolName: 'Shell', toolCallId: 'two', args: { command: 'pwd' } },
+    ];
+    const hook = { conversation_id: target.nativeSessionId, generation_id: target.turnId, tool_name: 'Shell',
+      tool_use_id: '00000000-0000-4000-8000-000000000000', tool_input: { command: 'ls' } };
+    writeChat(path, [begin, { role: 'assistant', content: calls }]);
+    expect(resolveSteerToolCall(path, target, hook)).toBe('one');
+    writeChat(path, [begin, { role: 'assistant', content: [
+      ...calls, { type: 'tool-call', toolName: 'Shell', toolCallId: 'three', args: { command: 'ls' } },
+    ] }]);
+    expect(resolveSteerToolCall(path, target, hook)).toBeUndefined();
+  });
+
+  it('matches a dynamic Task by id and an MCP tool by decoded arguments in the current root generation', () => {
+    dir = mkdtempSync(join(tmpdir(), 'chat-store-'));
+    const path = join(dir, 'store.db');
+    const target = { nativeSessionId: 'chat-1', turnId: 'generation-1' };
+    const begin: ChatMessage = { role: 'user', content: query('Run a tool'), providerOptions: { cursor: { requestId: target.turnId } } };
+    const hook = { conversation_id: target.nativeSessionId, generation_id: target.turnId };
+    const pending = (args: unknown, ...siblings: ChatPart[]): ChatMessage => ({ role: 'assistant', content: [
+      { type: 'tool-call', toolName: 'CallDynamicTool', toolCallId: 'dynamic', args }, ...siblings,
+    ] });
+    writeChat(path, [begin], {}, pending({ toolName: 'Task', namespace: 'cursor', arguments: { subagent_type: 'explore' } }));
+    expect(resolveSteerToolCall(path, target, { ...hook, tool_name: 'Task', tool_use_id: 'dynamic' })).toBe('dynamic');
+    const args = { toolName: 'query', namespace: 'db', arguments: '{"key":"status"}' };
+    const mcp = pending(args, { type: 'tool-call', toolName: 'Read', toolCallId: 'read', args: { path: '/tmp/file' } });
+    const mcpHook = { ...hook, tool_name: 'MCP:query', tool_use_id: '00000000-0000-4000-8000-000000000000', tool_input: { key: 'status' } };
+    writeChat(path, [begin], {}, mcp);
+    expect(resolveSteerToolCall(path, target, mcpHook)).toBe('dynamic');
+    writeChat(path, [begin], {}, pending(args, { type: 'tool-call', toolName: 'Task', toolCallId: 'child' }));
+    expect(resolveSteerToolCall(path, target, mcpHook)).toBeUndefined();
+    writeChat(path, [begin], { subagentInfo: { parentAgentId: 'parent' } }, mcp);
+    expect(resolveSteerToolCall(path, target, mcpHook)).toBeUndefined();
+    writeChat(path, [begin, { ...begin, providerOptions: { cursor: { requestId: 'generation-2' } } }], {}, mcp);
+    expect(resolveSteerToolCall(path, target, mcpHook)).toBeUndefined();
   });
 
   it('exports every stored message and full payload without advancing a live reader', () => {

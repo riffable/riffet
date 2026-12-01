@@ -27,10 +27,10 @@ Codex 通过专用 `turn/steer` 路径完成投递与确认，最低开放版本
 | 用户操作 | 执行方式 | 目标已结束时 |
 | --- | --- | --- |
 | 加入队列 | 留在 Riffet 队列，空闲后按当时配置开始新的 turn | 按现有队列规则发送 |
-| 引导当前任务 | 绑定原生会话和活动 turn，调用原生 steer | 明确返回未发送；保留草稿，由用户选择后续动作 |
+| 引导当前任务 | 绑定原生会话和活动 turn，调用原生 steer | 受理前拒绝时保留草稿。受理后、写入前错过目标时用同一条 Run 转入队列 |
 | 打断并发送 | 确认停止当前任务，再提交替代任务 | 保持现有打断接口定义 |
 
-普通发送默认加入队列。“设置 → 交互与输入 → 任务输出时发送到”可选择排队或引导；选择引导后，首次提交按当前后端能力及活动目标决定是否走引导，当前没有运行任务时走普通发送；任务仍在运行但目标或能力暂时不可用时保留草稿，由用户明确选择加入队列。这项偏好不改变 Enter 键设置。已经按引导提交后，即使被拒绝或结果未知，服务端和客户端均不自动改为加入队列、打断发送或投向另一个 turn。用户主动切换动作后，生成新的 `commandId`。
+普通发送默认加入队列。“设置 → 交互与输入 → 任务输出时发送到”可选择排队或引导；选择引导后，首次提交按当前后端能力及活动目标决定是否走引导，当前没有运行任务时走普通发送；任务仍在运行但目标或能力暂时不可用时保留草稿，由用户明确选择加入队列。这项偏好不改变 Enter 键设置。已经受理的引导在写入前错过目标时，由服务端转为下一条消息。写入后结果未知时保留原目标，等待原生回执。用户主动切换动作后，生成新的 `commandId`。
 
 **协议通过新增可选字段保持兼容。** 不扩展已有 `Run.state`、`NativeDeliveryState` 或 SSE 顶层消息类型的枚举；旧客户端可能无法解码新枚举值。新增字段在 TS 中可选，在 Kotlin 中提供缺省值。
 
@@ -103,7 +103,7 @@ Content-Type: application/json
 
 成功接受提交返回 `202 + Run`。HTTP 接受、后端接受输入、历史确认输入和任务完成是不同阶段，客户端按 Run 与事件流更新，不能收到 202 就标为“模型已采纳”。现有 `GET /api/sessions/:id/runs` 和 SSE `runs` 帧可用于回执核对；这些列表只含近期及未完成记录，缺少某个 ID 不能证明从未接受。最终可用同 ID、原输入、原目标精确重试取回已有 Run，首批不新增轮询接口。
 
-已有排队消息通过 `POST /api/sessions/:id/native/runs/:sourceRunId/steer` 转为引导，body 只包含新的 `commandId` 和原目标 `target`。Store 在同一事务中复制原消息正文、附件和引用，创建新的 steer Run，并将原排队 Run 标为 `cancelled / steer_replaced`。原 commandId 和发送意图保留在原记录里。接受失败时队列不变；接受后发现目标结束则新引导明确失败，提供内容恢复，不重新入队。
+已有排队消息通过 `POST /api/sessions/:id/native/runs/:sourceRunId/steer` 转为引导，body 只包含新的 `commandId` 和原目标 `target`。Store 在同一事务中复制原消息正文、附件和引用，创建新的 steer Run，并将原排队 Run 标为 `cancelled / steer_replaced`。原 commandId 和发送意图保留在原记录里。接受失败时保留原队列。接受后、写入前发现目标结束时，把新 Run 转为下一条消息。
 
 这一路径的指纹额外包含 `sourceRunId`，不能与输入框直接引导或另一条队列消息共享 commandId。精确重试先查新 ID，验证原 source 和 target；即使原排队记录已删除、附件已清理或当前能力关闭，仍返回原回执。客户端在 Outbox v2 保存原内容快照供恢复，重试只发送原 source、ID 和 target。未知期间封锁原队列项的直接发送、编辑和删除，避免同时执行两种动作。
 
@@ -256,6 +256,10 @@ bridge 先完成内容 admission 等异步操作，再在同一同步处理分�
 
 当前 CLI 的 promotion 源码实际发送带 `expectedRunId` 的 context injection，但遇到 `revert_to_followup` 时 TUI 会将其交回普通队列。只减少 Enter 次数或加 `beforeSubmitPrompt` 检查不能封住这个回退。优先方案是通过服务端拥有的 plugin 目录加载工具 hook，绑定原生 `conversation_id + generation_id`，在真实工具边界领取原目标输入；不修改用户项目或全局 hooks，也不通过启动新宿主接收引导。
 
+Cursor 的工具可以自己调用其他工具。例如 `AwaitShell` 轮询文件时也会触发 `Read` 的整套 hook。插件在 `postToolUse` 和未中断的 `postToolUseFailure` 领取前，读取主会话 chat store，核对当前回合和正在等待结果的模型调用。CLI 传入模型调用 ID 时按 ID 和工具名匹配。部分 Shell 和 MCP 执行器另建 hook ID，需要用工具名和参数唯一对应到待完成的调用。证据不足时消息留在原回合，等下一个可核对的工具。回合结束时，仍未提交写入的消息走调度器已有的下一条消息回退。
+
+每次领取的工具标识随 Run 的写入记录保存。原生工具结果中持久化的完整 carrier 确认送达。超过确认窗口时 Run 进入 `uncertain`，随后出现的原生回执可以更正结果。在这段时间内重复发送会有投递两次的风险。
+
 官方 [工具 hooks](https://cursor.com/docs/hooks#posttooluse) 定义了工具结果后的 `additional_context`。本机实验已确认它会进入原生工具结果 `<system_reminder>`，从而可将唯一 command marker 关联到真实 blob ID。hook 自己写出的本地 receipt 仅证明返回了输出，不能代替原生记录确认。另只读检查了官方 SDK 1.0.37：活动 inline Run 有目标绑定和消费回执，detached local/cloud 句柄退回 follow-up，checkpoint store 也独立于 CLI chat-store；本轮没有用 SDK 发起模型请求。[SDK 官方说明](https://cursor.com/docs/sdk/typescript#steering-a-run-in-flight)
 
 完整证据保存在本机临时目录。其中 `probe-c-hooks/evidence/` 保存原生 marker，`probe-d-expiry/evidence/` 保存 TUI 自动转轮，`probe-e-plugin/evidence/` 保存插件加载和旧目标隔离；`REPORT.md`、<!-- doc-paths:off -->`evidence/summary.json`<!-- doc-paths:on --> 汇总结果。`reproduce.py` 可在新临时目录复验插件方案，已做语法检查，没有为此重复模型调用。专用 tmux server 已清理。
@@ -298,7 +302,7 @@ bridge 先完成内容 admission 等异步操作，再在同一同步处理分�
 **工具 hook 已接入延后写入的生命周期。** Cursor、Claude 共同复用 `shared/deferred-steer.ts`、`shared/hook-server.ts` 和 `shared/hook-cli.mjs`，继续使用 Run、原目标、现有 hook bridge 和投递状态，没有独立消息服务。
 
 1. driver 返回 `{deferred:true}` 表示等待工具边界，Dispatcher 立即释放短锁，保留 `preparing / steer_waiting_boundary`，不填写 `providerAcceptedAt/inputSentAt`。它不进入普通发送队列，停止、配置及原生 hook 可以继续获得会话锁。
-2. 登记时完成输入校验和附件物化，固定原生 session、prompt/generation、commandId 和 renderedText。hook 到来时只短暂获取会话锁，核对原目标、真实工具调用归属、Run 状态、停止与归档标记，再通过同一个 CAS fence 返回此次上下文。并行或重复 hook 只能领取一次，子 agent 的工具不能误领父会话引导。
+2. 登记时完成输入校验和附件物化，固定原生 session、prompt/generation、commandId 和 renderedText。Cursor 在同会话的 hook 之间串行处理，调度器在提交写入记录时再次核对 Run、目标和会话状态。并行或重复 hook 只能领取一次，子 agent 的工具不能误领父会话引导。
 3. 到达 fence 前，Stop、目标更换、SessionEnd、取消或服务恢复均可明确拒绝未消费输入。`native_input_rejected` 带 `beforeWrite:true`，只允许 queued/preparing CAS 转为下一条消息（同一行去掉引导身份，`queued / steer_fallback`；`timings.fallbackAt` 让它排在停止后的补发之后、其余排队消息之前，`Store.requeueSteer`）；已越过 fence 的记录不能被这条通知伪判未发送。纯文本尾部没有后续工具时按目标结束拒绝，不通过 Stop hook 强制续跑，这条引导随后作为下一条消息发送。目标已结束而 provider 没有回报的 queued/preparing 引导，由 Dispatcher 在会话空闲时同样转为下一条消息。转出后 steer 的 fence 拒绝再写入，迟到的 hook 领取不会重复投递。用户主动取消的不转。
 4. `native_input_submitted` 只表示 fence 后准备交出 hook 输出，记录 input_sent，不伪报原生接受。确认依据是原生 transcript 中携带完整唯一 carrier 的真实记录：Cursor 是工具结果 blob，Claude 是 `hook_additional_context` attachment。`native_input_receipt` 保留真实来源 ID、目标（`data.targetTurnId`）和 commandId；transcript 可能把这一行归到另一个 turn key（Claude 回答提问后的 `claude-turn:<uuid>`），Dispatcher 按 `targetTurnId` 比对目标，不按行所在的 turn；解析结果必须与 Store 中 fence 保存的完整 carrier 一致。UI 只显示用户内容，不显示内部 carrier。越过 fence 后回执缺失仍为未知，不自动重投。
 5. 初版只开放经过验证的输入形态。Cursor 支持文本和文件引用，暂不通过引导传附件；Claude 可物化普通文件附件与引用，拒绝图片。两个 hook 后端均拒绝命令/技能调用，渲染输入最多 6,000 字符，完整 carrier 及同次 hook 的所有引导合计最多 8,000 字符。超出同次额度的输入留待原目标下一个工具边界，原目标结束即拒绝。Claude 文档对超过 10,000 字符的上下文使用文件加预览，因此不能把超长输出当成全部正文已进入模型请求。

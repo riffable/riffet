@@ -46,6 +46,8 @@ verify:
 
 ## 排障
 
+- Cursor 补充消息要按 `commandId` 查 Run。停在 `steer_waiting_boundary` 时，插件还在等目标回合的模型工具。领取后，`native.nativeInputBoundary` 记录 hook 事件、`tool_name`、`tool_use_id` 和主会话里的 `toolCallId`。用后者核对 Cursor chat store 的工具结果，再看 Run 的 `nativeMessageId`。CLI 日志中的成功 hook 也可能是 `AwaitShell` 的内部读文件。
+
 - 合盖睡眠或网络中断后，消息显示「已停止」或「结果未确认」，CLI 却还在干活：先看服务日志有没有 `event loop blocked`（挂起），再看 dispatch 日志里那条 run 的 `turn` 与 CLI 正在跑的回合 ID 是否不同。不同就是 CLI 换 ID 重发了请求（T7），查驱动有没有写带 `continues` 的 `meta.turn_started`（Cursor 看 live 文件里有没有 `request` 字段）。
 - 一条消息或一个会话经历了什么：`riffet logs --scope dispatch`。`event=run` 是某条消息的投递状态或阶段变了（`from`、`to`、`attempt`、`code`；`turn` 是它绑定的回合，`source` 是当时在处理什么：`status`、`echo`、`turn_end`、`events`、`wake`、`settle`），`event=phase` 是会话阶段变了，`ms` 是在上一个阶段停了多久（`trace.ts#DispatchTrace`）。两条消息之间由在途操作造成的多步变化合并成一行。
 - 消息停在 `queued` 且队列有 `held`：看 `lane.ts#admission` 的返回，再看该会话 `runs` 表里 json 的 `native.delivery` 与 `native.stage`。

@@ -84,6 +84,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Cursor now keeps guidance pending while a tool such as AwaitShell polls internally, so the next matching tool call in the conversation can receive it. Cross-conversation sends also return the Run ID and whether a native receipt has arrived.
 - Session references now keep the saved conversation text when embedded images, tool output, or raw requests make the transcript large.
 - After a manual `/clear` in Claude Code, an unconfirmed message from the previous conversation can no longer block new messages. If a later turn finishes and the first idle-screen check fails, Riffet checks again before releasing the queue.
 - Agent calls wait for delivery recovery before reporting an interrupted turn as failed. A late receipt can still lead to the actual answer being returned to the caller.

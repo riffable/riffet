@@ -76,6 +76,8 @@ export class DeferredSteerInputs {
     backendId: NativeBackendId; sessionId: string; currentTarget: () => NativeTurnTarget | undefined;
   }) {}
 
+  get hasPending(): boolean { return this.pending.size > 0; }
+
   enqueue(request: SteerRequest, renderedText: string, binding?: SteerBinding): { deferred: true } {
     if (!sameTarget(this.options.currentTarget(), request.target)) throw new AppError('STEER_TARGET_CHANGED', 'The target turn ended or changed; the steer message was not sent', 409);
     if (!renderedText.trim() || renderedText.trimStart().startsWith('/') || renderedText.includes(OPEN) || renderedText.includes(CLOSE)) {
@@ -119,7 +121,7 @@ export class DeferredSteerInputs {
    * `claim` for a fence that settles asynchronously (a plugin's `host.commitDispatchFence`): the same
    * rules, each input removed from the inbox before its fence is awaited, so a second hook cannot take it.
    */
-  async claimAsync(target: NativeTurnTarget, binding?: SteerBinding): Promise<string | undefined> {
+  async claimAsync(target: NativeTurnTarget, binding?: SteerBinding, signal?: AbortSignal): Promise<string | undefined> {
     if (!sameTarget(this.options.currentTarget(), target) || this.host.getSession(this.options.sessionId).nativeSessionId !== target.nativeSessionId) {
       this.reject('当前任务已结束或改变，引导尚未发送', target);
       return undefined;
@@ -127,6 +129,7 @@ export class DeferredSteerInputs {
     const contexts: string[] = [];
     let length = 0;
     for (const [commandId, pending] of [...this.pending]) {
+      if (signal?.aborted) break;
       if (!sameTarget(pending.request.target, target) || !this.pending.has(commandId)) continue;
       if (length + pending.carrier.length + (contexts.length ? 2 : 0) > MAX_CONTEXT) break;
       this.pending.delete(commandId);

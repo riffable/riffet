@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SESSION_MESSAGE_BUDGET, SESSION_MESSAGE_TOOL_GROUP, type NativeRunInput, type Session } from '../../../../packages/contracts/src/index.js';
 import { Store } from '../store.js';
-import { SessionMessageService } from './service.js';
+import { SessionMessageService, type SessionMessageDeps } from './service.js';
 
 const input = (text: string, references?: string[]): NativeRunInput => ({
   text, attachmentIds: [], context: [], ...(references ? { references: references.map(sessionId => ({ kind: 'session' as const, sessionId })) } : {}),
@@ -11,13 +11,16 @@ const input = (text: string, references?: string[]): NativeRunInput => ({
 function harness() {
   const store = new Store(':memory:');
   const project = store.createProject('/tmp/session-messages', 'Example');
+  const deliver = vi.fn<SessionMessageDeps['deliver']>(async (sessionId, text, commandId) => ({
+    run: store.acceptNativeRun(sessionId, commandId, input(text), { mode: 'default' }),
+  }));
   const service = new SessionMessageService({
     store,
     directory: () => ({
       listedConversation: id => { try { return store.getSession(id); } catch { return undefined; } },
       messageList: (_args, keep) => ({ sessions: store.listSessions().filter(keep).map(session => session.id) }),
     }),
-    deliver: async (sessionId, text, commandId) => ({ run: store.acceptNativeRun(sessionId, commandId, input(text), { mode: 'default' }), steered: false }),
+    deliver,
     takesTools: async () => true,
   });
   const conversation = (title: string, extra: Partial<Session> = {}): Session => {
@@ -28,7 +31,7 @@ function harness() {
   /** The owner sends another message in `session`. */
   const owner = (session: Session, references?: string[]) => store.acceptNativeRun(session.id, crypto.randomUUID(), input('from the owner', references), { mode: 'default' });
   const send = (from: Session, to: Session, message = 'hold off main') => service.send(store.getSession(from.id), { session: to.id, message });
-  return { store, service, conversation, owner, send };
+  return { store, service, conversation, owner, send, deliver };
 }
 
 describe('session messages', () => {
@@ -64,5 +67,37 @@ describe('session messages', () => {
     await expect(h.send(a, b)).rejects.toMatchObject({ code: 'SESSION_MESSAGE_LIMIT' });
     h.owner(a);
     await expect(h.send(a, b)).resolves.toMatchObject({ remaining: SESSION_MESSAGE_BUDGET.autonomous - 1 });
+  });
+
+  it('reports the recorded delivery path and native receipt independently', async () => {
+    const h = harness();
+    const sender = h.conversation('Sender', { toolGroups: [SESSION_MESSAGE_TOOL_GROUP] });
+    const receiver = h.conversation('Receiver', { backendId: 'cursor', nativeSessionId: 'chat' });
+    const acceptSteer = (sessionId: string, text: string, commandId: string) => h.store.acceptNativeRun(
+      sessionId, commandId, input(text), { mode: 'default' }, undefined,
+      { target: { nativeSessionId: 'chat', turnId: 'turn' } },
+    );
+
+    h.deliver.mockImplementationOnce(async (...args) => {
+      const steer = acceptSteer(...args);
+      return { run: h.store.requeueSteer(steer.id)!, steered: true };
+    });
+    const fallback = await h.send(sender, receiver);
+    expect(fallback).toMatchObject({ delivery: 'queued', received: false });
+    expect(h.store.getRun(fallback.runId as string)).toMatchObject({ sessionId: receiver.id, native: { stage: 'steer_fallback' } });
+
+    h.deliver.mockImplementationOnce(async (...args) => {
+      const steer = acceptSteer(...args);
+      const run = h.store.transitionNativeRun(steer.id, ['queued'], { delivery: 'preparing', stage: 'steer_waiting_boundary' })!;
+      return { run, steered: true };
+    });
+    await expect(h.send(sender, receiver)).resolves.toMatchObject({ delivery: 'steered', received: false });
+
+    h.deliver.mockImplementationOnce(async (...args) => {
+      const steer = acceptSteer(...args);
+      const run = h.store.transitionNativeRun(steer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'receipt' }, { state: 'running' })!;
+      return { run, steered: true };
+    });
+    await expect(h.send(sender, receiver)).resolves.toMatchObject({ delivery: 'steered', received: true });
   });
 });

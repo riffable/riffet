@@ -22,7 +22,7 @@ export interface SessionMessageDeps {
   store: Store;
   directory: () => ConversationDirectory | undefined;
   /** Into the receiver's running turn when it takes guidance, else queued (`OrchestrationService.deliver`). */
-  deliver(sessionId: string, text: string, commandId: string): Promise<{ run: Run; steered: boolean }>;
+  deliver(sessionId: string, text: string, commandId: string): Promise<{ run: Run }>;
   /** Whether the receiver's Agent has Riffet tools, and so can answer with `session_send`. */
   takesTools(session: Session): Promise<boolean>;
 }
@@ -72,12 +72,14 @@ export class SessionMessageService {
     // Told how to answer only when it can: an Agent with Riffet tools, in a conversation that may message others.
     const text = this.envelope(caller, message, this.allowed(target) && await this.deps.takesTools(target).catch(() => false));
     const commandId = `${PEER_COMMAND_PREFIX}${randomBytes(6).toString('hex')}-${caller.id}`;
-    const { run, steered } = await this.deps.deliver(target.id, text, commandId);
+    const { run } = await this.deps.deliver(target.id, text, commandId);
     this.deps.store.setSetting(`${COUNTER_PREFIX}${caller.id}`, { since: counter.since, count: counter.count + 1 } satisfies Counter);
     const failed = run.native?.delivery === 'failed';
     return {
       session: target.id, title: target.displayTitle ?? target.title,
-      delivery: failed ? 'failed' : steered ? 'steered' : 'queued',
+      runId: run.id,
+      delivery: failed ? 'failed' : run.native?.intent === 'steer' ? 'steered' : 'queued',
+      received: Boolean(run.native?.nativeMessageId),
       ...(failed && run.error ? { error: run.error } : {}),
       remaining: SESSION_MESSAGE_BUDGET.autonomous - counter.count - 1,
     };
