@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On the Web, opening a conversation from an Agent call, inbox, tasks, favorites, search, or a direct link to a called/forked/handed-off/assistant session now shows an in-page Back button (in the header without extra height, or a compact 32px return bar when tabs hide the header) that returns to your source view and restores your reading place (Web).
 - The composer model button now shows only the model name; effort, Fast, MAX, and context window parameters stay in the model panel, with desktop hover showing the full summary (Web, Mac, Android).
 - In a single Web workspace pane, output files open in a diff dialog and conversation file links open in the side panel. Choose “Open side by side” to split. Switching conversations from the sidebar keeps the file pane in place.
 - Claude `Read` image previews show the image returned by that call, even after the file is overwritten or deleted.

@@ -219,14 +219,25 @@ describe('workbench visits', () => {
     stop();
     expect(browser.pathname).toBe('/c/agent-conversation');
     expect(nav.get().memberId).toBe('agent');
-    nav.back();
+    expect(nav.getVisit().returnTo).toEqual({ route: { kind: 'session', sessionId: caller.id } });
+    expect(nav.back()).toBe(true);
     expect(nav.get().memberId).toBe('caller');
     expect(nav.getVisit()).toMatchObject({ id: origin, route: { kind: 'session', sessionId: caller.id }, state: source });
+    expect(nav.getVisit().returnTo).toBeUndefined();
+    expect(nav.back()).toBe(false);
     expect(go(1)).toBe(true);
     expect(nav.get().sessionId).toBe(agent.id);
+    expect(nav.getVisit().returnTo).toEqual({ route: { kind: 'session', sessionId: caller.id } });
+
+    // Sibling replace clears the return target; recordReturn: false suppresses it on push.
+    await open(caller, 'replace');
+    expect(nav.getVisit().returnTo).toBeUndefined();
+    await nav.navigate(() => nav.set({ ...NO_PAGE, ...nav.resolveSelection(agent) }), { history: 'push', recordReturn: false });
+    expect(nav.getVisit().returnTo).toBeUndefined();
 
     await nav.navigate(() => nav.openPage('inbox'), { history: 'push' });
     await open(agent, 'push');
+    expect(nav.getVisit().returnTo).toEqual({ route: { kind: 'inbox' } });
     nav.back();
     expect(nav.get().inboxOpen).toBe(true);
     expect(browser.pathname).toBe('/inbox');
@@ -259,6 +270,7 @@ describe('workbench visits', () => {
     const result = nav.getVisit().id;
     expect(result).not.toBe(source);
     expect(nav.getVisit().state.search).toBeUndefined();
+    expect(nav.getVisit().returnTo).toEqual({ route: { kind: 'session', sessionId: 'conversation' }, fromSearch: true });
     nav.back();
     expect(nav.getVisit()).toMatchObject({ id: source, state: { search } });
     go(1);

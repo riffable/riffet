@@ -1259,3 +1259,16 @@
 - **否决**：在按钮上保留部分高成本参数（如只留 `Fast` / `MAX`，边界难统一且随新参数继续膨胀）；连同上下文用量圆环一起隐藏（圆环是随对话增长的动态用量指示，与静态配置参数不同）。
 - **范围**：全端统一（Web、Mac、Android；iOS 原已只显示模型名）。
 - **规则**：[界面](system/surfaces.md) §1.8、§2；代码 `apps/web/src/app/session/ModelPicker.tsx`、`apps/macos/Riffet/Features/Composer/ModelPicker.swift`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/SessionScreen.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ProjectHome.kt`。
+
+## 2026-12-01 · Web 会话页提供页内返回入口，非标签页并入页头
+
+- **决定**：Web 会话页（原生会话与模型对话）在通过站内钻入（调用行、右侧「调用」、收件箱、任务、收藏、搜索等 `push` 访问）抵达，或直接打开带有结构化父会话（`call` / `fork` / `handoff` / `assistant`）的链接时，提供统一的页内返回入口：
+  - **非标签页模式（桌面）**：返回箭头按钮（`size-7`）直接放在会话 `Header` 左侧标题前，悬停提示「返回〈来源〉」，不增加垂直高度（维持 52px）。
+  - **手机端**：`Header` 左侧用返回按钮（`size-11`）替代侧栏菜单按钮，对齐 `PageHeader` 的 `mobileBack` 写法，不增加垂直高度。
+  - **标签页模式（`Header` 隐藏时）**：仅在 `Header` 由标签栏接管隐藏时，于会话顶部展示一条 32px（`h-8`）薄返回条（`← 来源名`）。
+  - 打开子 Agent 页或全屏编辑时自动隐藏，让位给子 Agent 顶栏。
+  - 点击优先走浏览器历史 `nav.back()`（恢复原窗格、阅读位置或搜索浮层）；直达链接无前置历史时跳回父会话并标记 `recordReturn: false`，避免父会话反过来挂出指向子会话的返回按钮；从新会话页首次创建会话与侧栏平级切换（`replace`）不显示返回入口。
+- **原因**：被调用的 Agent 会话是真实独立会话，默认不在侧栏平铺；仅依赖浏览器后退或隐藏在「会话信息」里的「查看调用方」会让用户进入后找不到明显退路。最初试验的独立 44px 顶栏在非标签页模式下与 52px `Header` 叠成 96px 双层页头且右侧大面积留白，视觉偏重；按 `Header` 是否可见分流后，两种模式都能兼顾发现性与轻盈度。
+- **否决**：在非标签页模式固定叠加一条 44px 独立返回栏（与 52px `Header` 叠成 96px 双层顶栏，上下职责重复）；把被调用会话改为像子 Agent 一样的覆盖层（违背 2026-11-21「真实独立会话」与 2026-11-30「统一走浏览器 History」的架构）。
+- **规则**：[界面](system/surfaces.md) §1.1、§1.4；[Agent 调用](../AGENT-CALLS.md) §6；[Web 工作台导航与返回](../WEB.md#web-工作台导航与返回)；代码 `apps/web/src/app/session/useSessionReturn.ts`、`apps/web/src/app/Header.tsx`、`apps/web/src/app/state/navStore.ts`。
+

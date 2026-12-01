@@ -18,6 +18,7 @@ import { ShareSessionContext, shareModelName, type ShareSession } from '@/app/ma
 import { Composer } from '@/app/session/Composer';
 import { useComposerQuotes } from '@/app/session/composerQuotes';
 import { SessionMarksContext, SessionMarksSection, useSessionMarks } from '@/app/session/marks';
+import { useSessionReturn } from '@/app/session/useSessionReturn';
 import { MessageCommandsContext } from '@/app/session/messageCommands';
 import type { Choice, ContextUsage } from '@/app/session/model';
 import { ContentColumn } from '@/app/session/sessionLayout';
@@ -64,6 +65,8 @@ export interface ModelChatSessionProps {
   onPromoteToAgent: (draft: { prompt: string; title?: string; docs?: ModelChatPinnedDoc[] }) => void;
   onError: (message: string) => void;
   renderHeader: (slots: HeaderSlots) => ReactNode;
+  paneActive?: boolean;
+  onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
   enterBehavior?: string;
   panelSlot?: HTMLDivElement | null;
   panelChrome?: CustomPanelChrome;
@@ -87,6 +90,8 @@ export function ModelChatSession({
   onPromoteToAgent,
   onError,
   renderHeader,
+  paneActive = true,
+  onOpenSession,
   enterBehavior,
   panelSlot,
   panelChrome,
@@ -96,6 +101,7 @@ export function ModelChatSession({
   const controller = useModelChat(session.id, onError);
   const { snapshot, loading, connected, loadError } = controller;
   const archived = Boolean(session.archivedAt);
+  const returnAction = useSessionReturn({ session, paneActive, onOpenSession });
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('params');
   const [selectedWireId, setSelectedWireId] = useState<string>();
@@ -497,6 +503,7 @@ export function ModelChatSession({
   const headerSlots = useMemo<HeaderSlots>(() => ({
     usage,
     info: <SessionMarksSection sessionId={session.id} />,
+    returnAction,
     status: running ? (
       <Tip label={t`运行中`}>
         <span role="status" aria-label={t`运行中`} className="flex">
@@ -515,6 +522,7 @@ export function ModelChatSession({
   }), [
     usage,
     session.id,
+    returnAction,
     running,
     handlePromote,
     t,

@@ -67,10 +67,17 @@ export interface VisitState {
   focusMessage?: { sessionId: string; focus: Omit<MessageFocus, 'quote'> };
 }
 
+export interface NavigationReturnTarget {
+  route: WorkbenchRoute;
+  /** The reader arrived here from session search (⌘K). */
+  fromSearch?: boolean;
+}
+
 export interface NavigationVisit {
   id: string;
   route: WorkbenchRoute;
   state: VisitState;
+  returnTo?: NavigationReturnTarget;
 }
 
 export interface NavState {
@@ -199,6 +206,8 @@ interface WorkbenchLocation {
   conversation: ConversationRoute;
   /** Keeps a session's project available while its server is offline or still loading. */
   projectId: string;
+  /** Where a pushed visit came from, so session views can offer an explicit return bar. */
+  returnTo?: NavigationReturnTarget;
 }
 
 function conversationOf(state: NavState, previous = state.visit.route): ConversationRoute {
@@ -326,6 +335,8 @@ function locationFromAddress(address: PageAddress, state: NavState, resumeSelect
 
 export interface NavigationOptions {
   history?: 'push' | 'replace';
+  /** False when a push opens a brand-new conversation rather than drilling in from a source. */
+  recordReturn?: boolean;
   keepUnderlying?: boolean;
   state?: Partial<VisitState>;
   transition?: (commit: () => void) => Promise<void>;
@@ -387,7 +398,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
         sessionId: conversation.kind === 'session' ? conversation.sessionId : '',
         memberId: conversation.kind === 'member' ? conversation.memberId : '',
       }),
-      visit: { id, route, state },
+      visit: { id, route, state, ...(location.returnTo ? { returnTo: location.returnTo } : {}) },
       focusMessage: state.transcript ? undefined : state.focusMessage,
       sessionView: state.sessionView,
       settingsVisit: route.kind === 'settings' ? current.settingsVisit + 1 : current.settingsVisit,
@@ -476,18 +487,24 @@ export function createNavStore(cachedLists?: SelectionLists) {
     const sameStatsPage = location.route.kind === 'stats' && target.route.kind === 'stats';
     const newVisit = (routeChanged && !sameStatsPage) || focusedJump;
     const source = newVisit ? captureCurrent(sourceVisit) : current.visit.state;
+    const returnTo: NavigationReturnTarget | undefined = newVisit
+      ? (options.history === 'push' && options.recordReturn !== false
+        ? { route: location.route, ...(source.search ? { fromSearch: true } : {}) }
+        : undefined)
+      : location.returnTo;
+    const resolvedTarget: WorkbenchLocation = returnTo ? { ...target, returnTo } : target;
     const id = locationChanged || focusedJump
-      ? writeLocation(target, next, newVisit ? options.history ?? 'replace' : 'replace', !newVisit)
+      ? writeLocation(resolvedTarget, next, newVisit ? options.history ?? 'replace' : 'replace', !newVisit)
         ?? (newVisit ? newId() : current.visit.id)
       : current.visit.id;
     if (locationChanged || focusedJump || next.pluginOpenRevision !== current.pluginOpenRevision || next.councilDiscussionId !== current.councilDiscussionId) beginNavigationIntent();
     if (options.history && selectionChanged) explicitSelection = true;
     if (newVisit && (options.inheritVisit || options.state)) retainVisit(id, { ...(options.inheritVisit ? source : {}), ...options.state });
-    const visit = routeChanged || newVisit
-      ? { id, route: target.route, state: newVisit ? visits.get(id) ?? {} : current.visit.state }
+    const visit: NavigationVisit = routeChanged || newVisit
+      ? { id, route: resolvedTarget.route, state: newVisit ? visits.get(id) ?? {} : current.visit.state, ...(returnTo ? { returnTo } : {}) }
       : current.visit;
-    location = target;
-    store.set({ ...next, ...NO_PAGE, ...routeFlags(target.route), visit });
+    location = resolvedTarget;
+    store.set({ ...next, ...NO_PAGE, ...routeFlags(resolvedTarget.route), visit });
   }
 
   function set(update: NavUpdate) {
@@ -608,10 +625,11 @@ export function createNavStore(cachedLists?: SelectionLists) {
         window.removeEventListener('pagehide', save);
       };
     },
-    back(fallback?: () => void) {
+    back(fallback?: () => void): boolean {
       beginNavigationIntent();
-      if (attached && backToPreviousPage()) return;
+      if (attached && backToPreviousPage()) return true;
       if (fallback) void actions.navigate(fallback, { keepUnderlying: store.get().settingsOpen, inheritVisit: true });
+      return false;
     },
     selectCouncilDiscussion(id: string | null) {
       if (store.get().councilDiscussionId === id) return;

@@ -3213,6 +3213,11 @@ msgstr "近 7 天"
 msgid "返回"
 msgstr "返回"
 
+#. placeholder {0}: returnAction.label
+#: src/app/Header.tsx
+msgid "返回 {0}"
+msgstr "返回 {0}"
+
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "还有 {hiddenOutputs} 个文件"
 msgstr "还有 {hiddenOutputs} 个文件"

@@ -2,7 +2,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useL
 import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
-import { IconInfo, IconSquare, IconSquareArrowOutUpRight, IconArrowRightLeft, IconPuzzle, IconBookmarkPlus, IconFileText, IconGitFork, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
+import { IconCirclePause, IconCirclePlay, IconInfo, IconSquare, IconSquareArrowOutUpRight, IconArrowRightLeft, IconPuzzle, IconBookmarkPlus, IconFileText, IconGitFork, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, type AssistantRunSummary, type Attachment, type AttemptGroup, type Automation, type DiscussionSource, type InboxAction, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type NativeRuntimeAction, type Run, type Session, type SessionControlSnapshot, type TerminalInfo, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Spinner, StatusDot, StatusPill } from '@/components/ui/controls';
@@ -49,6 +49,7 @@ import { SessionWorkActions } from '../session/SessionWorkActions';
 import { SessionCalls, SessionDiscussions, SessionMemberRuns } from '../SessionInfo';
 import { TabChromeContext } from '../tabs/chrome';
 import { SessionMarksSection, SessionMarksContext, useSessionMarks } from '../session/marks';
+import { useSessionReturn } from '../session/useSessionReturn';
 import { SubagentSession } from '../session/SubagentSession';
 import { NativeJobStoreContext, SubagentContext, SubagentStoreContext, useRunningSubagentCount, type SubagentRenderer, type SubagentTarget } from '../session/subagents';
 import { BackgroundWorkIndicator, WorkingIndicator, type TurnAction } from '../session/Timeline';
@@ -292,7 +293,7 @@ interface Props {
   backends?: NativeBackendCatalogEntry[];
   /** Resolves the conversation a fork or handoff links to, for the line naming it. */
   findSession?: (id: string) => Session | undefined;
-  onOpenSession?: (id: string) => void;
+  onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
   /** An attempt was merged back; a removed worktree archives the project this conversation lives in. */
   onAttemptAdopted?: (result: { originProjectId: string; removedWorktree: boolean }) => void;
   onOpenAttemptGroup?: (group: AttemptGroup) => void;
@@ -675,6 +676,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const stores = useStores();
   const projectName = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.name);
   const callerId = session.origin?.kind === 'call' ? session.origin.sessionId : undefined;
+  const returnAction = useSessionReturn({ session, paneActive, onOpenSession });
   const calledSessions = useLists((state) => state.sessions.filter((item) => item.origin?.kind === 'call' && item.origin.sessionId === session.id && !item.archivedAt), sameIds);
   const hasActiveCalls = useMemo(() => calledSessions.some(isActiveSession), [calledSessions]);
   const shareSession = useMemo<ShareSession>(() => ({
@@ -1305,8 +1307,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     : headerStatus === 'busy' ? <span role="status" aria-label={t`运行中`} title={t`运行中`} className="flex"><Spinner className="size-3 text-accent" /></span>
     : headerStatus === 'starting' ? <span role="status" aria-label={t`启动中`} title={t`启动中`} className="flex"><Spinner className="size-3" /></span>
     : headerStatus === 'connecting' ? connectingLong ? <span role="status" aria-label={t`连接中`} title={t`连接中`} className="flex"><Spinner className="size-3" /></span> : undefined
-    : headerStatus === 'offline' ? held ? <Badge><Trans>在终端中</Trans></Badge> : live ? <Badge><Trans>待恢复</Trans></Badge>
-      : <StatusPill label={t`待恢复`} actionLabel={t({ message: '恢复', context: 'terminal-resume-session' })} title={pickerBlocked} disabled={reopenDisabled} busy={repairingNativeModel} onAction={() => void reopen()} />
+    : headerStatus === 'offline' ? held ? <Badge><Trans>在终端中</Trans></Badge> : live ? <span role="img" aria-label={t`待恢复`} title={t`待恢复`} className="flex text-fg-3"><IconCirclePause className="size-3.5" /></span>
+      : <StatusPill label={t`待恢复`} actionLabel={t({ message: '恢复', context: 'terminal-resume-session' })} icon={<IconCirclePause />} actionIcon={<IconCirclePlay />} title={pickerBlocked} disabled={reopenDisabled} busy={repairingNativeModel} onAction={() => void reopen()} />
     : null;
   // A phone switches views from its menu; a subagent's transcript has no views of its own.
   const viewIds = visibleViews(prefs, offered, (id) => id !== 'terminal' || supportsTerminal);
@@ -1359,6 +1361,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       </ImageSourceContext.Provider>
     ),
     status: statusSlot(),
+    returnAction: subagentOpen || composerFullscreen ? undefined : returnAction,
     menu: [
       ...(!archived && working && backendCapabilities?.supportsInterrupt ? [{ id: 'stop-task', icon: <IconSquare />, label: native.interrupting ? t`正在停止` : t`停止任务`, disabled: serverOffline || native.interrupting || !native.connected, onSelect: stop }] : []),
       ...(native.status.profilePending && !archived ? [{
@@ -1392,7 +1395,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, composerFullscreen, returnAction, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, prefs.placement, viewsKey, offered, alertsKey, t]);
   const dialogs = (
     <>
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}

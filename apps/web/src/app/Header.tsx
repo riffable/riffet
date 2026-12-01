@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
-import { IconArchive, IconArchiveRestore, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, type Session } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { AgentLogo } from '@/components/AgentLogo';
@@ -62,6 +62,8 @@ export interface HeaderSlots {
   approval?: string;
   /** Undefined falls back to Session.state; null explicitly reports no foreground status. */
   status?: ReactNode;
+  /** Returns to the previous visit or parent session (`call` / `fork` / `handoff` / `assistant`). */
+  returnAction?: { label: string; onBack: () => void };
   menu?: HeaderAction[];
 }
 
@@ -109,7 +111,7 @@ function ActionMenuItem({ action, onSelect }: { action: HeaderAction; onSelect: 
   );
 }
 
-export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, memberSessionsToggle, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, approval, status, menu = [] }: HeaderProps) {
+export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, memberSessionsToggle, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, approval, status, returnAction, menu = [] }: HeaderProps) {
   const { t } = useLingui();
   const infoHint = useShortcutHint('sessionInfo');
   const label = useBackendLabel();
@@ -293,6 +295,20 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
     return (
       <>
         {center && <header className="workbench-header flex min-h-12 shrink-0 items-center justify-center max-md:bg-bg md:bg-transparent px-3 md:h-13">{center}</header>}
+        {!center && returnAction && (
+          <div className="flex h-8 min-w-0 shrink-0 items-center edge-b px-2">
+            <Button
+              size="xs"
+              variant="quiet"
+              aria-label={t`返回 ${returnAction.label}`}
+              className="min-w-0 max-w-full gap-1.5 px-1.5 text-fg-3 hover:text-fg"
+              onClick={returnAction.onBack}
+            >
+              <IconArrowLeft className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate">{returnAction.label}</span>
+            </Button>
+          </div>
+        )}
         {chrome?.actions && createPortal(actions, chrome.actions)}
       </>
     );
@@ -301,9 +317,18 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
   return (
     <header className={cn('workbench-header flex min-h-12 shrink-0 items-center gap-0 max-md:bg-bg md:bg-transparent px-1.5 md:gap-1 max-md:edge-b md:h-13 md:pl-4 md:pr-3', center && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
       <div className={center ? 'flex min-w-0 items-center gap-1' : 'contents'}>
-        <Button size="icon-sm" variant="quiet" className="size-11 md:hidden" aria-label={t`打开侧边栏`} onClick={onOpenMobileSidebar}><IconMenu /></Button>
+        {mobile && (returnAction ? (
+          <Button size="icon-sm" variant="quiet" className="size-11 shrink-0" aria-label={t`返回 ${returnAction.label}`} onClick={returnAction.onBack}><IconArrowLeft /></Button>
+        ) : (
+          <Button size="icon-sm" variant="quiet" className="size-11 shrink-0" aria-label={t`打开侧边栏`} onClick={onOpenMobileSidebar}><IconMenu /></Button>
+        ))}
         {sidebarCollapsed && !tabbed && (
           <ExpandSidebarButton onClick={onExpandSidebar} />
+        )}
+        {!mobile && returnAction && (
+          <Tip label={t`返回 ${returnAction.label}`}>
+            <Button size="icon-sm" variant="quiet" className="size-7 shrink-0" aria-label={t`返回 ${returnAction.label}`} onClick={returnAction.onBack}><IconArrowLeft /></Button>
+          </Tip>
         )}
         {member && !mobile && memberSessionsToggle && !memberSessionsToggle.open && (
           <Tip label={t`会话列表`}>

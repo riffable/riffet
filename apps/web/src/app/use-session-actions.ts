@@ -165,7 +165,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
       ui.setMobileSidebar(false);
     });
   }, [nav, ui]);
-  const selectSession = useCallback((next: Session, history: 'push' | 'replace' = 'replace', focus?: MessageFocus) => {
+  const selectSession = useCallback((next: Session, history: 'push' | 'replace' = 'replace', focus?: MessageFocus, options?: { recordReturn?: boolean }) => {
     return nav.navigate(() => {
       if (next.id !== nav.get().sessionId) clearContext(ui);
       nav.set({
@@ -174,7 +174,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         ...(next.id !== nav.get().sessionId ? { sessionView: undefined } : {}),
       });
       ui.setMobileSidebar(false);
-    }, { history });
+    }, { history, ...(options?.recordReturn === false ? { recordReturn: false } : {}) });
   }, [nav, ui]);
 
   /**
@@ -231,14 +231,14 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   }, [upsertSession, lists, ui, selectSession, nav, loadBootstrap, t]);
 
   const findSession = useCallback((id: string) => sessions.find((item) => item.id === id), [sessions]);
-  const openSessionById = useCallback((id: string) => {
+  const openSessionById = useCallback((id: string, options?: { recordReturn?: boolean }) => {
     const target = lists.get().sessions.find((item) => item.id === id);
-    if (target) { void selectSession(target, 'push'); return; }
+    if (target) { void selectSession(target, 'push', undefined, options); return; }
     const intent = nav.beginNavigationIntent();
     void loadBootstrap().then(() => {
       if (intent !== nav.getNavigationRevision()) return;
       const found = lists.get().sessions.find((item) => item.id === id);
-      if (found) void selectSession(found, 'push');
+      if (found) void selectSession(found, 'push', undefined, options);
       else toast.info(t`该会话已不存在`);
     }).catch((error) => {
       if (intent === nav.getNavigationRevision()) toast.error(errorMessage(error, t`无法刷新会话列表`));
@@ -332,7 +332,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         // The reader may have moved on while the request was in flight; only follow it if not.
         const current = nav.get();
         if (follow && nav.getNavigationRevision() === navigationRevision && current.projectId === origin.projectId && current.sessionId === origin.sessionId) {
-          void selectSession(result.session, 'push');
+          void selectSession(result.session, 'push', undefined, { recordReturn: false });
         }
       } catch (error) {
         if (creationWasRejected(error, body)) {

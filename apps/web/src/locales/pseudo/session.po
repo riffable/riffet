@@ -305,6 +305,10 @@ msgstr ""
 msgid "上一个分支"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "上一会话"
+msgstr ""
+
 #: src/app/session/SubagentSession.tsx
 msgid "上一级子 Agent"
 msgstr ""
@@ -411,6 +415,10 @@ msgstr ""
 msgid "丢弃"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "个人助理"
+msgstr ""
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "中间部分已省略 · 展开全部"
 msgstr ""
@@ -479,6 +487,11 @@ msgstr ""
 
 #: src/app/session/Timeline.tsx
 msgid "从此处另开会话"
+msgstr ""
+
+#: src/app/session/useSessionReturn.ts
+msgctxt "nav-page"
+msgid "任务"
 msgstr ""
 
 #. placeholder {0}: index + 1
@@ -1392,6 +1405,7 @@ msgid "并排对比（最多 {0} 个）"
 msgstr ""
 
 #: src/app/session/Attempts.tsx
+#: src/app/session/useSessionReturn.ts
 msgid "并行尝试"
 msgstr ""
 
@@ -1517,6 +1531,10 @@ msgstr ""
 msgid "悬浮"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "成员"
+msgstr ""
+
 #: src/app/session/ToolsPicker.tsx
 msgid "手机"
 msgstr ""
@@ -1535,6 +1553,10 @@ msgstr ""
 
 #: src/app/session/Timeline.tsx
 msgid "打开终端"
+msgstr ""
+
+#: src/app/session/useSessionReturn.ts
+msgid "扩展"
 msgstr ""
 
 #: src/app/session/ComposerControls.tsx
@@ -1611,6 +1633,14 @@ msgstr ""
 msgid "提问节选：{content}"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "插件"
+msgstr ""
+
+#: src/app/session/useSessionReturn.ts
+msgid "搜索"
+msgstr ""
+
 #: src/app/session/ComposerMenus.tsx
 msgid "搜索中…"
 msgstr ""
@@ -1624,12 +1654,20 @@ msgstr ""
 msgid "摘要模型不可用，已改用对话记录：{reason}"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "收件箱"
+msgstr ""
+
 #: src/app/session/TerminalHoldBar.tsx
 msgid "收回"
 msgstr ""
 
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "收束为此分支"
+msgstr ""
+
+#: src/app/session/useSessionReturn.ts
+msgid "收藏"
 msgstr ""
 
 #: src/app/session/marks.tsx
@@ -1700,6 +1738,10 @@ msgstr ""
 
 #: src/app/session/VisualizationPreview.tsx
 msgid "文件较大，以下源码内容已截断。"
+msgstr ""
+
+#: src/app/session/useSessionReturn.ts
+msgid "新会话"
 msgstr ""
 
 #: src/app/session/SessionAside.tsx
@@ -2108,6 +2150,10 @@ msgstr ""
 msgid "模型列表还没准备好，稍后再试"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "模型协作"
+msgstr ""
+
 #: src/app/session/speed.ts
 msgid "模型响应时间（含首字延迟）"
 msgstr ""
@@ -2317,6 +2363,10 @@ msgstr ""
 msgid "省略 {0} 行 · 展开全部"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "视图"
+msgstr ""
+
 #: src/app/session/ToolsPicker.tsx
 msgid "离线"
 msgstr ""
@@ -2442,6 +2492,10 @@ msgstr ""
 msgid "给其他会话发消息"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "统计"
+msgstr ""
+
 #. placeholder {0}: recovery.queuedRunIds.length
 #: src/app/session/Timeline.tsx
 msgid "继续发送 {0} 条消息"
@@ -2513,6 +2567,10 @@ msgstr ""
 msgid "自动"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "自动化"
+msgstr ""
+
 #: src/app/session/ComposerPickers.tsx
 msgid "自动压缩阈值"
 msgstr ""
@@ -2568,6 +2626,14 @@ msgstr ""
 
 #: src/app/session/SessionAside.tsx
 msgid "计划"
+msgstr ""
+
+#: src/app/session/useSessionReturn.ts
+msgid "设置"
+msgstr ""
+
+#: src/app/session/useSessionReturn.ts
+msgid "设计规范"
 msgstr ""
 
 #: src/app/session/DictationBar.tsx
