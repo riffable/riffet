@@ -194,9 +194,13 @@ export function normalizeGeminiRequest(
     }
 
     if (msgHasImage) hasImage = true;
+    const text = textParts.join('\n');
+    const systemNotice = role === 'user' && !toolResults.length && text.startsWith('The following is a <SYSTEM_MESSAGE> not actually sent by the user.');
+    // A fresh child receives its task in a [Message] envelope from the parent.
+    const task = systemNotice && !messages.some(m => m.role === 'user') && /\[Message\][^\n]*? content=(.+?)\n<\/SYSTEM_MESSAGE>/s.exec(text);
     const msg: NormalizedMessage = {
-      role,
-      text: textParts.join('\n'),
+      role: systemNotice && !task ? 'system' : role,
+      text: task ? task[1] : text,
       hasImage: msgHasImage,
     };
     if (toolCalls.length > 0) msg.toolCalls = toolCalls;

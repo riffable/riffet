@@ -117,9 +117,19 @@ function parseResponsesInput(
     if (!isRecord(item)) continue;
     const itemType = asString(item.type);
 
+    if (itemType === 'agent_message' && Array.isArray(item.content)) {
+      // Codex sends a delegated task as an agent_message. Our local provider's message
+      // argument is echoed in encrypted_content; the mock only uses its own fixture text.
+      const payload = item.content.filter(isRecord).find(part => part.type === 'encrypted_content');
+      const header = item.content.filter(isRecord).find(part => part.type === 'input_text');
+      const newTask = asString(header?.text).startsWith('Message Type: NEW_TASK\n');
+      messages.push({ role: newTask ? 'user' : 'agent', text: asString(payload?.encrypted_content), hasImage: false });
+      continue;
+    }
+
     if (itemType === 'function_call') {
       const callId = asString(item.call_id) || asString(item.id);
-      const name = asString(item.name);
+      const name = [asString(item.namespace), asString(item.name)].filter(Boolean).join('.');
       const rawArgs = typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {});
       if (callId && name) toolNameById.set(callId, name);
       const parsed = safeJsonParse(rawArgs);
@@ -233,6 +243,11 @@ function recordResponsesHistory(
   }
 }
 
+function functionCallName(qualified: string): { namespace?: string; name: string } {
+  const dot = qualified.indexOf('.');
+  return dot < 0 ? { name: qualified } : { namespace: qualified.slice(0, dot), name: qualified.slice(dot + 1) };
+}
+
 export function normalizeResponsesRequest(
   id: number,
   protocol: Extract<MockProtocol, 'openai-responses' | 'openai-responses-ws'>,
@@ -252,7 +267,11 @@ export function normalizeResponsesRequest(
   for (const t of rawTools) {
     if (!isRecord(t)) continue;
     const name = asString(t.name) || (isRecord(t.function) ? asString(t.function.name) : '');
-    if (name) toolNames.push(name);
+    if (t.type === 'namespace' && name && Array.isArray(t.tools)) {
+      for (const tool of t.tools) {
+        if (isRecord(tool) && typeof tool.name === 'string') toolNames.push(`${name}.${tool.name}`);
+      }
+    } else if (name) toolNames.push(name);
   }
 
   const combinedMessages = previous ? [...previous.messages, ...parsed.messages] : parsed.messages;
@@ -526,7 +545,7 @@ async function emitResponsesStream(
           id: fcItemId,
           type: 'function_call',
           call_id: callId,
-          name: tc.name,
+          ...functionCallName(tc.name),
           arguments: '',
           status: 'in_progress',
         },
@@ -552,7 +571,7 @@ async function emitResponsesStream(
         item_id: fcItemId,
         output_index: idx,
         call_id: callId,
-        name: tc.name,
+        ...functionCallName(tc.name),
         arguments: rawArgs,
       });
 
@@ -560,7 +579,7 @@ async function emitResponsesStream(
         id: fcItemId,
         type: 'function_call',
         call_id: callId,
-        name: tc.name,
+        ...functionCallName(tc.name),
         arguments: rawArgs,
         status: 'completed',
       };
@@ -705,7 +724,7 @@ export async function handleOpenAiResponsesHttp(
             id: `fc_mock_${normalized.id}_${i + 1}`,
             type: 'function_call',
             call_id: callId,
-            name: tc.name,
+            ...functionCallName(tc.name),
             arguments: rawArgs,
             status: 'completed',
           });

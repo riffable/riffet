@@ -68,10 +68,12 @@ const PROBE_SYSTEM_RE = /\b(?:connectivity|health\s*check|quota\s*check|warmup|p
 const SUGGESTION_SYSTEM_RE = /\b(?:prompt\s+suggestion|follow-up\s+suggestions|next\s+user\s+prompt|suggest\s+next)\b/i;
 
 function matchAuxiliaryRequest(req: NormalizedRequest): MockReplySpec | null {
+  if (!req.toolNames.length && req.lastUserText.startsWith('<first_message>')
+    && req.lastUserText.endsWith('Reply with only the session title for the message above.')) return replyText('Compat session');
   const sys = req.system;
   const user = req.lastUserText.trim();
 
-  if (TITLE_SYSTEM_RE.test(sys) || (req.toolNames.length === 0 && TITLE_SYSTEM_RE.test(user) && !user.includes('[TCK:'))) {
+  if ((!req.toolNames.length && sys.startsWith('You are a conversation title generator.')) || TITLE_SYSTEM_RE.test(sys) || (req.toolNames.length === 0 && TITLE_SYSTEM_RE.test(user) && !user.includes('[TCK:'))) {
     if (TITLE_JSON_RE.test(sys) || TITLE_JSON_RE.test(user)) {
       return replyText(JSON.stringify({ isNewTopic: true, title: 'Mock Session Title' }));
     }

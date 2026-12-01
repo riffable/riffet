@@ -138,7 +138,7 @@ describe('MockLlmHub core protocols and primitives', () => {
       routeByTag('[RESP-HTTP]', () => ({
         thinking: { text: 'Thinking about shell command' },
         text: 'Running tool now.',
-        toolCalls: [{ id: 'call_resp_1', name: 'exec_command', arguments: { cmd: 'echo hi' } }],
+        toolCalls: [{ id: 'call_resp_1', name: 'shell.exec_command', arguments: { cmd: 'echo hi' } }],
         chunkSize: 8,
         usage: { inputTokens: 80, outputTokens: 30, reasoningTokens: 12 },
       })),
@@ -151,7 +151,7 @@ describe('MockLlmHub core protocols and primitives', () => {
         model: 'gpt-5-mock',
         stream: true,
         instructions: 'Be concise.',
-        tools: [{ type: 'function', name: 'exec_command' }],
+        tools: [{ type: 'namespace', name: 'shell', tools: [{ type: 'function', name: 'exec_command' }] }],
         input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: '[RESP-HTTP] go' }] }],
       }),
     });
@@ -177,6 +177,9 @@ describe('MockLlmHub core protocols and primitives', () => {
       .map((e) => e.delta as string)
       .join('');
     expect(assembledText).toBe('Running tool now.');
+    expect(hub.requests()[0].toolNames).toEqual(['shell.exec_command']);
+    expect(events.find(event => (event.item as { type?: string })?.type === 'function_call')?.item)
+      .toMatchObject({ namespace: 'shell', name: 'exec_command' });
 
     const assembledArgs = events
       .filter((e) => e.type === 'response.function_call_arguments.delta')
@@ -338,7 +341,10 @@ describe('MockLlmHub core protocols and primitives', () => {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: 'Gemini system' }] },
         tools: [{ functionDeclarations: [{ name: 'search_files' }] }],
-        contents: [{ role: 'user', parts: [{ text: '[GEMINI] run' }] }],
+        contents: [
+          { role: 'user', parts: [{ text: '[GEMINI] run' }] },
+          { role: 'user', parts: [{ text: 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n<SYSTEM_MESSAGE>Changed settings.</SYSTEM_MESSAGE>' }] },
+        ],
       }),
     });
     expect(res.status).toBe(200);
@@ -740,6 +746,23 @@ describe('MockLlmHub core protocols and primitives', () => {
     expect(all.find((r) => r.protocol === 'anthropic-messages')?.toolNames).toEqual(['Read', 'Bash']);
     expect(all.find((r) => r.protocol === 'openai-responses')?.toolNames).toEqual(['exec_command']);
     expect(all.find((r) => r.protocol === 'openai-chat')?.toolNames).toEqual(['run_shell']);
+  });
+
+  it('reads the Gemini multiline tail and rule only from USER_REQUEST', async () => {
+    const hub = await startHub();
+    registerTckScripts(hub);
+    const text = [
+      '<USER_REQUEST>', '[TCK:multiline-boundary]', 'actual last line', '</USER_REQUEST>',
+      '<USER_SETTINGS_CHANGE>', '───', 'TAIL_SENTINEL_99', '</USER_SETTINGS_CHANGE>',
+    ].join('\n');
+    const response = await fetch(`${hub.url}/v1beta/models/gemini-2.5-mock:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text }] }] }),
+    });
+    expect(await response.json()).toMatchObject({
+      candidates: [{ content: { parts: [{ text: 'TCK_MULTILINE_OK lines=2 hasRule=false tail=actual last line' }] } }],
+    });
   });
 
   it('scopes hasToolResultForCurrentTurn and currentTurnToolResults strictly to the current user turn', async () => {

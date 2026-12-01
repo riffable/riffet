@@ -1,5 +1,7 @@
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { runtimeSettings as dshRuntimeSettings } from '../../../apps/server/src/backends/dsh/settings.js';
+import { agyStandingDir } from '../../../plugins/riffet/antigravity/standing.js';
 import type { BackendTier, BuiltinCliBackendId } from '../manifest.js';
 import {
   DEFAULT_CLAUDE_TOOLS,
@@ -49,6 +51,10 @@ export interface BackendCompatSpec {
   readonly executableEnvVar?: string;
   readonly defaultModel: string;
   readonly toolMap: BackendToolMap;
+  readonly skillFixture?: { directory: string; slashKind: 'skill' | 'command'; slashName: string };
+  /** /new needs the main conversation of a continuous member. Regular sessions use /clear. */
+  readonly newTopicCommand?: '/new' | '/clear';
+
   /** Built-in plugin ID that must be enabled when booting the in-process server. */
   readonly requiresPlugin?: 'riffet.cursor' | 'riffet.antigravity' | string;
   /** External development plugin directory loaded via `RIFFET_DEV_PLUGINS`. */
@@ -66,6 +72,8 @@ export interface BackendCompatSpec {
   };
   /** Optional isolated CLI home initialization (e.g. Claude onboarding, Codex config.toml, Droid BYOK). */
   prepareCliHome?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; model: string }): Promise<void>;
+  /** Seed a mock standing member’s separate CLI home before its first submission. */
+  prepareMemberHome?(sandbox: CompatSandbox, projectCwd: string): Promise<void>;
   /** Extra process env vars applied while running TCK for this backend. */
   extraEnv?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; live: boolean }): Record<string, string>;
   /** Builds the `POST /api/backends/:id/profiles` payload for isolated TCK runs. */
@@ -95,7 +103,7 @@ const CODEX_TCK_TOOLS: BackendToolMap = {
   read: 'read_file',
   write: 'apply_patch',
   bash: 'exec_command',
-  subagent: 'spawn_agent',
+  subagent: 'collaboration.spawn_agent',
   askUser: 'request_user_input',
   argProfile: 'codex',
 };
@@ -105,7 +113,7 @@ const PI_TCK_TOOLS: BackendToolMap = {
   write: 'write',
   bash: 'bash',
   subagent: 'subagent',
-  askUser: 'ask_user',
+  askUser: undefined,
   argProfile: 'pi',
 };
 
@@ -115,7 +123,7 @@ const DSH_TCK_TOOLS: BackendToolMap = {
   bash: 'bash',
   subagent: 'subagent',
   askUser: 'ask_user_question',
-  argProfile: 'claude',
+  argProfile: 'dsh',
 };
 
 const DROID_TCK_TOOLS: BackendToolMap = {
@@ -166,6 +174,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     executableEnvVar: 'CLAUDE_CLI',
     defaultModel: 'claude-mock-4',
     toolMap: CLAUDE_TCK_TOOLS,
+    skillFixture: { directory: '.claude/skills', slashKind: 'skill', slashName: 'compat-skill' },
     supportsRestartTakeover: true,
     supportsBackgroundTasks: true,
     supportsSubagents: true,
@@ -238,6 +247,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     executableEnvVar: 'CODEX_CLI',
     defaultModel: 'gpt-5-mock',
     toolMap: CODEX_TCK_TOOLS,
+    newTopicCommand: '/new',
     supportsRestartTakeover: true,
     supportsBackgroundTasks: true,
     supportsSubagents: true,
@@ -249,6 +259,10 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
       const configToml = [
         `model = ${JSON.stringify(model)}`,
         'model_provider = "riffet"',
+        '',
+        '[features]',
+        'multi_agent_v2 = true',
+        'default_mode_request_user_input = true',
         '',
         '[model_providers.riffet]',
         'name = "Riffet"',
@@ -288,7 +302,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
           apiEndpoint: `${mockHub.url}/v1`,
           apiKey: 'tck-mock-openai-key',
           defaultModel: chosenModel,
-          enabledModels: [chosenModel],
+          enabledModels: [...new Set([chosenModel, 'gpt-4o-mock'])],
         },
       };
     },
@@ -339,6 +353,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     executableEnvVar: 'PI_CLI',
     defaultModel: 'claude-mock-4',
     toolMap: PI_TCK_TOOLS,
+    skillFixture: { directory: '.agents/skills', slashKind: 'command', slashName: 'skill:compat-skill' },
     supportsRestartTakeover: false,
     supportsBackgroundTasks: false,
     supportsSubagents: false,
@@ -374,7 +389,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
           apiProtocol: 'anthropic-messages',
           apiKey: 'tck-mock-pi-key',
           defaultModel: chosenModel,
-          enabledModels: [chosenModel],
+          enabledModels: [chosenModel, `${chosenModel}-alt`],
           modelInputModalities: { [chosenModel]: ['text', 'image'] },
         },
       };
@@ -395,7 +410,11 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     supportsSubagents: true,
     approvalModes: { ask: 'read-only', auto: 'danger-full-access' },
     async prepareCliHome({ sandbox }) {
-      await mkdir(join(sandbox.cliHome, 'dsh'), { recursive: true, mode: 0o700 });
+      const { profileDir } = dshRuntimeSettings({
+        backendId: 'dsh', id: 'compat-dsh', name: 'Compat DSH', config: { configDir: join(sandbox.cliHome, 'dsh') },
+      });
+      await mkdir(profileDir, { recursive: true, mode: 0o700 });
+      await writeFile(join(profileDir, 'cordis.patch.yml'), "- insert:\n    - id: tool-ask-user\n      name: '@deepseek-ai/dsh-tool-ask-user'\n", { mode: 0o600 });
     },
     buildProfilePayload({ mockHub, sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-dsh';
@@ -476,6 +495,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
             maxOutputTokens: 4096,
           },
         ],
+        sessionDefaultSettings: { model: `custom:${bareModel}`, specModeModel: `custom:${bareModel}` },
         cloudSessionSync: false,
         ideAutoConnect: false,
       };
@@ -519,6 +539,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     executableEnvVar: 'ANTIGRAVITY_CLI',
     defaultModel: 'gemini-2.5-mock',
     toolMap: ANTIGRAVITY_TCK_TOOLS,
+    newTopicCommand: '/new',
     requiresPlugin: 'riffet.antigravity',
     supportsRestartTakeover: true,
     supportsBackgroundTasks: false,
@@ -530,6 +551,12 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
       await writeFile(join(cache, 'onboarding.json'), JSON.stringify({
         onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false,
       }), { mode: 0o600 });
+    },
+    async prepareMemberHome(sandbox, projectCwd) {
+      const root = agyStandingDir(join(sandbox.stateDir, 'plugin-data', 'riffet.antigravity'), { memoryDir: join(projectCwd, 'memory') });
+      const cachePath = join('antigravity-cli', 'cache');
+      await mkdir(join(root, cachePath), { recursive: true, mode: 0o700 });
+      await copyFile(join(sandbox.cliHome, 'antigravity', cachePath, 'onboarding.json'), join(root, cachePath, 'onboarding.json'));
     },
     buildProfilePayload({ mockHub, sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-antigravity';

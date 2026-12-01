@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type {
@@ -22,6 +22,7 @@ import type {
   TimelineRow,
 } from '../../packages/contracts/src/index.js';
 import { CLIENT_FEATURES_HEADER } from '../../packages/contracts/src/protocol.js';
+import { isLiveActivity } from '../../packages/plugin-api/src/kit/activity.js';
 import { parseVersion } from '../../packages/plugin-api/src/kit/cli-version.js';
 import { createApp } from '../../apps/server/src/app.js';
 import { listWorkbenchAppServers } from '../../apps/server/src/backends/shared/app-server-daemons.js';
@@ -522,6 +523,11 @@ function chooseQuestionAction(interaction: NativeInteraction): { action: string;
   };
 }
 
+async function deliveredUserRows(ctx: TckContext, sessionId: string, prompt: string) {
+  const { rows } = await laneRows(ctx.server, sessionId);
+  return rows.filter(row => row.kind === 'user' && !row.pending && row.text === prompt);
+}
+
 async function waitForSettle(): Promise<void> {
   await sleep(600);
 }
@@ -736,7 +742,8 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           name: 'model received rule and tail line intact',
           ok: ctx.live
             ? answer.trim().length > 0
-            : answer.includes('TCK_MULTILINE_OK') && answer.includes('hasRule=true') && answer.includes('TAIL_SENTINEL_99'),
+            : answer.includes('TCK_MULTILINE_OK') && answer.includes('hasRule=true')
+              && (ctx.spec.protocol === 'google-generative-ai' ? answer.endsWith(' tail=TAIL_SENTINEL_99') : answer.includes('TAIL_SENTINEL_99')),
           detail: answer.slice(0, 160),
         },
       ];
@@ -762,7 +769,10 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           height: 1,
         },
       );
-      const { session } = await ctx.createSession({ title: 'TCK image-attachment' });
+      const { session } = await ctx.createSession({
+        title: 'TCK image-attachment',
+        approval: !ctx.live && ctx.spec.id === 'claude' ? ctx.spec.approvalModes?.auto : undefined,
+      });
       const beforeCount = ctx.mockHub.requests().length;
       const run = await ctx.sendAndWait(session.id, '[TCK:image-attachment] inspect image', {
         attachments: [{ id: uploaded.id }],
@@ -1046,8 +1056,17 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     title: 'AskUserQuestion interaction card echoes selected option back to model',
     requires: { mockLlm: true, capabilities: ['interactionTransport'] },
     async run(ctx) {
+      if (!ctx.spec.toolMap.askUser) return { ok: true, status: 'not-applicable', note: 'Isolated CLI has no model-facing question tool', checks: [] };
       const { session } = await ctx.createSession({ title: 'TCK question-answer' });
       const run = await ctx.sendMessage(session.id, '[TCK:question-answer]');
+      if (!ctx.live && ctx.spec.id === 'antigravity') {
+        try {
+          await ctx.mockHub.gates.waitUntilReached('question:tool', ctx.timeoutMs);
+          await until(() => ctx.server.services.store.getRun(run.id).native?.delivery === 'observed', {
+            timeoutMs: ctx.timeoutMs, describe: () => 'Antigravity to confirm the submitted question turn',
+          });
+        } finally { ctx.mockHub.gates.release('question:tool'); }
+      }
       const interaction = await ctx.waitForInteraction(session.id);
       const reply = chooseQuestionAction(interaction);
 
@@ -1225,11 +1244,12 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       ctx.mockHub.gates.reset('busy-queue:hold');
       const { session } = await ctx.createSession({ title: 'TCK busy-queue' });
       const run1 = await ctx.sendMessage(session.id, '[TCK:busy-queue] primary');
+      const queuedPrompt = '[TCK:busy-queue] queued=1 followup';
       let run2: Run;
       let observedQueued = false;
       try {
         await ctx.mockHub.gates.waitUntilReached('busy-queue:hold', ctx.timeoutMs);
-        run2 = await ctx.sendMessage(session.id, '[TCK:busy-queue] queued=1 followup');
+        run2 = await ctx.sendMessage(session.id, queuedPrompt);
         observedQueued = run2.state === 'queued' || ctx.server.services.store.getRun(run2.id).state === 'queued';
       } finally {
         ctx.mockHub.gates.release('busy-queue:hold');
@@ -1237,14 +1257,14 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
       const [done1, done2] = await Promise.all([ctx.waitForRun(run1.id), ctx.waitForRun(run2.id)]);
       await waitForSettle();
-      const queuedRequests = ctx.mockHub.requests(r => r.lastUserText.includes('queued=1'));
+      const queuedRows = await deliveredUserRows(ctx, session.id, queuedPrompt);
       const answer = await ctx.latestAssistantText(session.id);
 
       const checks: Check[] = [
         { name: 'second message observed queued while first active', ok: observedQueued, detail: { observedQueued } },
         { name: 'first turn completed', ok: done1.state === 'completed', detail: done1.state },
         { name: 'queued turn completed', ok: done2.state === 'completed', detail: done2.state },
-        { name: 'queued message dispatched exactly once', ok: queuedRequests.length === 1, detail: { count: queuedRequests.length } },
+        { name: 'queued message dispatched exactly once', ok: queuedRows.length === 1, detail: { count: queuedRows.length } },
         { name: 'queued answer delivered', ok: answer.includes('TCK_BUSY_QUEUED_DELIVERED'), detail: answer.slice(0, 120) },
       ];
       return { ok: checks.every(c => c.ok), checks };
@@ -1344,13 +1364,22 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       } finally {
         ctx.mockHub.gates.release('interrupt-during-tool');
       }
-      // Give the CLI a moment to start the `sleep 30` tool before interrupting.
-      await sleep(800);
-      await ctx.server.call(
-        'POST',
-        `/api/sessions/${encodeURIComponent(session.id)}/cancel`,
-        ctx.buildStopRequest(session.id),
-      );
+      if (ctx.spec.id === 'claude') {
+        await until(() => existsSync(join(ctx.sandbox.projectDir, 'tck-tool-ready')), {
+          timeoutMs: ctx.timeoutMs, describe: () => 'Claude Bash fixture to start',
+        });
+      } else {
+        await sleep(800);
+      }
+      try {
+        await ctx.server.call(
+          'POST',
+          `/api/sessions/${encodeURIComponent(session.id)}/cancel`,
+          ctx.buildStopRequest(session.id),
+        );
+      } finally {
+        if (ctx.spec.id === 'claude') await writeFile(join(ctx.sandbox.projectDir, 'tck-tool-release'), '');
+      }
       const done1 = await ctx.waitForRun(run1.id);
       await ctx.waitForPhase(session.id, ['idle', 'offline']);
       const run2 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-tool-interrupt');
@@ -1367,7 +1396,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     id: 'interrupt-and-send',
     category: 'steer-interrupt',
     title: 'Interrupt active turn and atomically dispatch replacement message',
-    requires: { mockLlm: true, mockLlmOnly: true, capabilities: ['supportsInterrupt'] },
+    requires: { mockLlm: true, mockLlmOnly: true, capabilities: ['supportsInterrupt', 'supportsTargetedStop'] },
     async run(ctx) {
       ctx.mockHub.gates.reset('interrupt-and-send');
       const { session } = await ctx.createSession({ title: 'TCK interrupt-and-send' });
@@ -1418,6 +1447,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         title: 'TCK subagent-sync',
         ...(ctx.spec.approvalModes?.auto ? { approval: ctx.spec.approvalModes.auto } : {}),
       });
+      const requestStart = ctx.mockHub.requests().length;
       const run = await ctx.sendAndWait(session.id, '[TCK:subagent-sync]');
       await waitForSettle();
       const mainRows = await laneRows(ctx.server, session.id);
@@ -1428,6 +1458,17 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           && (Boolean(row.subagent) || row.event.data.kind === 'agent'),
       );
       const subChecks: Check[] = [];
+      if (!ctx.live && (ctx.spec.id === 'codex' || ctx.spec.id === 'antigravity')) {
+        const result = await until(async () => {
+          for (const lane of childLanes) {
+            const child = await laneRows(ctx.server, session.id, lane);
+            const reply = child.rows.find(row => row.kind === 'assistant' && row.text.startsWith('TCK_SUBAGENT_WORKER_RESULT:'));
+            if (reply) return reply.key;
+          }
+          return undefined;
+        }, { timeoutMs: ctx.timeoutMs, describe: () => 'the delegated result on the child lane' });
+        subChecks.push({ name: 'child lane delivered the worker result', ok: true, detail: result });
+      }
       for (const lane of childLanes) {
         const subStream = openLane(ctx.server, session.id, lane);
         await sleep(500);
@@ -1435,7 +1476,13 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         const subFinal = await laneRows(ctx.server, session.id, lane);
         subChecks.push(...seqChecks(lane, subStream, subFinal));
       }
-      const answer = await ctx.latestAssistantText(session.id);
+      const parentRequests = ctx.mockHub.requests().slice(requestStart).filter(r => r.lastUserText.includes('[TCK:subagent-sync]'));
+      const toolResults = parentRequests.flatMap(currentTurnToolResults);
+      const successfulCall = toolResults.some(result => result.toolName === ctx.spec.toolMap.subagent && !result.isError);
+      const parentTurn = mainRows.rows.find(row => row.kind === 'user' && row.text === '[TCK:subagent-sync]')?.turn;
+      const answer = mainRows.rows.find(row => row.turn === parentTurn && row.kind === 'assistant'
+        && (ctx.live || row.text.startsWith('TCK_SUBAGENT_SYNC_DONE:')));
+      const summary = answer?.kind === 'assistant' ? answer.text : '';
 
       const checks: Check[] = [
         { name: 'subagent sync run completed', ok: run.state === 'completed', detail: run.state },
@@ -1446,8 +1493,8 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         },
         {
           name: 'parent turn received subagent summary',
-          ok: ctx.live ? answer.trim().length > 0 : answer.includes('TCK_SUBAGENT_SYNC_DONE'),
-          detail: answer.slice(0, 160),
+          ok: Boolean(summary) && (ctx.live || successfulCall),
+          detail: summary.slice(0, 240),
         },
         ...subChecks,
       ];
@@ -1469,7 +1516,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       try {
         const launchRun = await ctx.sendAndWait(session.id, '[TCK:subagent-bg-unblocked]');
         await ctx.waitForPhase(session.id, ['idle']);
-        const runningBg = await waitForRunningActivities(ctx, session.id, 1, Math.min(ctx.timeoutMs, 15_000));
+        const runningBg = await waitForRunningWorkers(ctx, session.id);
         const fgRun = await ctx.sendAndWait(session.id, '[TCK:basic-turn] foreground-while-bg');
 
         const checks: Check[] = [
@@ -1477,7 +1524,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           {
             name: 'background subagent activity is actively running before foreground turn',
             ok: runningBg.length >= 1,
-            detail: runningBg.map(a => ({ id: a.id, kind: a.kind, status: a.status })),
+            detail: runningBg,
           },
           { name: 'foreground message dispatched and completed while bg running', ok: fgRun.state === 'completed', detail: fgRun.state },
         ];
@@ -1540,7 +1587,8 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           ok: multiActs.length >= 2,
           detail: { count: multiActs.length, ids: multiActs.map(a => a.id) },
         });
-        for (const act of multiActs) {
+        const sessionStop = multiActs.find(activity => activity.stop?.via === 'session');
+        for (const act of sessionStop ? [sessionStop] : multiActs) {
           const res = await ctx.server.callRaw(
             'POST',
             `/api/sessions/${encodeURIComponent(session.id)}/native/activities/${encodeURIComponent(act.id)}/stop`,
@@ -1640,6 +1688,11 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
             ok: postCompactReqs.length >= 1,
             detail: { requestsAfterCompact: postCompactReqs.length },
           }]),
+        ...(!ctx.live && ctx.spec.id === 'claude' ? [{
+          name: 'post-compact model context contains the summary with the original anchor',
+          ok: postCompactReqs.some(req => req.toolNames.length > 0 && req.lastUserText.includes('post-compact')
+            && req.messages.some(message => message.text.includes('TCK_COMPACT_SUMMARY: preserved [TCK:compact-anchor]'))),
+        }] : []),
         { name: 'post-compact turn completed', ok: r3.state === 'completed', detail: r3.state },
       ];
       return { ok: checks.every(c => c.ok), checks };
@@ -1652,27 +1705,51 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     title: '/clear isolates subsequent requests from previous topic context',
     requires: { mockLlm: true, traits: ['slashClear'] },
     async run(ctx) {
-      const { session } = await ctx.createSession({ title: 'TCK slash-clear' });
-      const r1 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] TCK_OLD_TOPIC_SECRET');
-      const r2 = await ctx.sendAndWait(session.id, '/clear');
+      const command = ctx.spec.newTopicCommand ?? '/clear';
+      const first = '[TCK:basic-turn] TCK_OLD_TOPIC_SECRET';
+      let session: Session;
+      let r1: Run;
+      if (command === '/new') {
+        // Riffet handles /new only in a continuous member’s main conversation.
+        const member = await ctx.server.call<{ id: string; projectId: string }>('POST', '/api/team/members', {
+          name: 'Compat new topic', scope: { kind: 'personal' }, sessionMode: 'continuous',
+          target: { backendId: ctx.spec.id, profileId: ctx.profileId, model: ctx.model },
+        });
+        if (!ctx.live) await ctx.spec.prepareMemberHome?.(ctx.sandbox, ctx.server.services.store.getProject(member.projectId).cwd);
+        const created = await ctx.server.call<{ session: Session; run: Run }>('POST', '/api/sessions', {
+          projectId: member.projectId, agentMemberId: member.id, backendId: ctx.spec.id,
+          backendProfileId: ctx.profileId, model: ctx.model, kind: 'native', clientSessionId: randomUUID(),
+          initialMessage: { commandId: randomUUID(), text: first },
+        });
+        session = created.session;
+        ctx.trackedSessions.add(session.id);
+        ctx.trackedRuns.add(created.run.id);
+        ctx.liveStreams.set(session.id, openLane(ctx.server, session.id, 'main'));
+        r1 = await ctx.waitForRun(created.run.id);
+      } else {
+        ({ session } = await ctx.createSession({ title: 'TCK slash-clear' }));
+        r1 = await ctx.sendAndWait(session.id, first);
+      }
+      const r2 = await ctx.sendAndWait(session.id, command);
       const beforeCount = ctx.mockHub.requests().length;
-      const r3 = await ctx.sendAndWait(session.id, '[TCK:slash-clear] forbid=TCK_OLD_TOPIC_SECRET');
+      const r3 = await ctx.sendAndWait(session.id, '[TCK:slash-clear] check new topic');
       await waitForSettle();
 
       const answer = await ctx.latestAssistantText(session.id);
-      const afterReqs = ctx.mockHub.requests().slice(beforeCount);
+      const afterReqs = ctx.mockHub.requests().slice(beforeCount).filter(req => req.toolNames.length > 0
+        && req.lastUserText.includes('[TCK:slash-clear]'));
       const leakedInRequest = afterReqs.some(req =>
-        req.messages.slice(0, -1).some(m => m.text.includes('TCK_OLD_TOPIC_SECRET')),
+        req.system.includes('TCK_OLD_TOPIC_SECRET') || req.messages.some(m => m.text.includes('TCK_OLD_TOPIC_SECRET')),
       );
 
       const checks: Check[] = [
         { name: 'pre-clear turn completed', ok: r1.state === 'completed', detail: r1.state },
-        { name: '/clear turn settled', ok: TERMINAL_RUN_STATES.has(r2.state), detail: r2.state },
+        { name: `${command} completed`, ok: r2.state === 'completed', detail: r2.state },
         { name: 'post-clear turn completed', ok: r3.state === 'completed', detail: r3.state },
         {
-          name: 'no old topic secret leaked after /clear',
-          ok: ctx.live ? answer.trim().length > 0 : !leakedInRequest && answer.includes('TCK_CLEAR_CLEAN'),
-          detail: { leakedInRequest, answer: answer.slice(0, 120) },
+          name: `post-${command} model requests contain no old topic secret`,
+          ok: ctx.live ? answer.trim().length > 0 : afterReqs.length > 0 && !leakedInRequest,
+          detail: { requests: afterReqs.length, leakedInRequest },
         },
       ];
       return { ok: checks.every(c => c.ok), checks };
@@ -1719,22 +1796,20 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         title: 'TCK configure-while-bg',
         ...(ctx.spec.approvalModes?.auto ? { approval: ctx.spec.approvalModes.auto } : {}),
       });
+      const alternateModel = ctx.spec.id === 'codex' ? ctx.catalog.models.find(model => model.value !== session.model)?.value : undefined;
+      const patch = alternateModel ? { model: alternateModel } : pickDifferentConfigPatch(ctx, session.id);
+      if (!patch) return { ok: true, status: 'not-applicable', note: 'No distinct configurable option in this profile', checks: [] };
       const checks: Check[] = [];
       try {
         const launch = await ctx.sendAndWait(session.id, '[TCK:subagent-bg-unblocked]');
         checks.push({ name: 'background task launched', ok: launch.state === 'completed', detail: launch.state });
 
-        const runningBefore = await waitForRunningActivities(ctx, session.id, 1, Math.min(ctx.timeoutMs, 15_000));
+        const runningBefore = await waitForRunningWorkers(ctx, session.id);
         checks.push({
           name: 'background activity is still running when configure is called',
           ok: runningBefore.length >= 1,
-          detail: runningBefore.map(a => ({ id: a.id, status: a.status })),
+          detail: runningBefore,
         });
-
-        const patch = pickDifferentConfigPatch(ctx, session.id)
-          ?? (ctx.spec.approvalModes?.ask && ctx.capabilities.supportsPermissionSelection
-            ? { approval: ctx.spec.approvalModes.ask }
-            : { model: `${ctx.model ?? ctx.spec.defaultModel}-reconfig` });
 
         await ctx.server.call('POST', `/api/sessions/${encodeURIComponent(session.id)}/native/configure`, patch);
         const st = ctx.server.services.nativeBackends.status(session.id);
@@ -1747,19 +1822,26 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           );
           checks.push({ name: 'runtime-control action accepted', ok: res.statusCode < 400, detail: { action: rcAction.id, status: res.statusCode } });
         } else {
-          const updatedSession = ctx.server.services.store.getSession(session.id);
-          const deferred = Boolean(updatedSession.configPending || st.profilePending);
-          checks.push({
-            name: 'reconfiguration during bg triggered runtimeControl or configPending/profilePending',
-            ok: deferred,
-            detail: { configPending: updatedSession.configPending, profilePending: st.profilePending, runtimeControl: Boolean(st.runtimeControl) },
-          });
+          const updated = ctx.server.services.store.getSession(session.id);
+          const recorded = Object.entries(patch).every(([key, value]) => updated[key as keyof Session] === value);
+          const deferred = Boolean(updated.configPending || st.profilePending);
+          checks.push({ name: 'configuration was applied or explicitly deferred', ok: recorded || deferred,
+            detail: { patch, recorded, deferred } });
         }
       } finally {
         ctx.mockHub.gates.release('subagent-bg:worker');
       }
+      const beforeRequest = ctx.mockHub.requests().length;
       const after = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-bg-config');
       checks.push({ name: 'post-reconfigure turn completed', ok: after.state === 'completed', detail: after.state });
+      const afterConfig = after.native?.config;
+      checks.push({ name: 'follow-up run used the requested configuration',
+        ok: Boolean(afterConfig && Object.entries(patch).every(([key, value]) => afterConfig[key as keyof typeof afterConfig] === value)),
+        detail: afterConfig });
+      if (patch.model) {
+        const models = ctx.mockHub.requests().slice(beforeRequest).filter(req => req.toolNames.length && req.lastUserText.includes('[TCK:basic-turn] after-bg-config')).map(req => req.model);
+        checks.push({ name: 'follow-up reached the selected model', ok: models.includes(patch.model), detail: models });
+      }
       return { ok: checks.every(c => c.ok), checks };
     },
   },
@@ -1875,55 +1957,68 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const marker = randomUUID();
       const original = `[TCK:interrupt-mid-stream] ${marker}`;
       const followup = `[TCK:basic-turn] after-sigkill ${marker}`;
-      const requestCount = (prompt: string) => ctx.mockHub.requests(req => req.lastUserText.includes(prompt)).length;
+      const followupReachedModel = () => ctx.mockHub.requests(req => req.lastUserText.split(/\r?\n/).includes(followup)).length > 0;
+      // Droid starts a separate JSON-RPC process for each session in the same project.
+      const previousPids = ctx.spec.id === 'droid' ? await directCliPids(ctx) : [];
       const run1 = await ctx.sendMessage(session.id, original);
-      let killedPid: number | undefined;
-      let killed = false;
+      const checks: Check[] = [];
       try {
         await ctx.mockHub.gates.waitUntilReached('interrupt-mid-stream', ctx.timeoutMs);
-        const targetPid = await findLiveCliPidForSession(ctx, session.id);
-        if (targetPid && targetPid > 1 && targetPid !== process.pid) {
-          killedPid = targetPid;
-          try {
-            process.kill(targetPid, 'SIGKILL');
-            killed = true;
-          } catch {
-            killed = false;
-          }
+        if (ctx.spec.id === 'codex') {
+          await until(() => ctx.server.services.store.getRun(run1.id).native?.delivery === 'observed', {
+            timeoutMs: ctx.timeoutMs, describe: () => 'Codex to bind the running turn before SIGKILL',
+          });
         }
+        const target = await findCliSignalTarget(ctx, session.id, previousPids);
+        if (!target || Math.abs(target) <= 1 || Math.abs(target) === process.pid) {
+          throw new Error('No unique session-owned CLI signal target');
+        }
+        process.kill(target, 'SIGKILL');
+        await until(() => {
+          try { process.kill(target, 0); return false; }
+          catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+        }, { timeoutMs: ctx.timeoutMs, describe: () => `CLI signal target ${target} to exit` });
+        checks.push({ name: 'confirmed CLI exit before releasing the stream', ok: true,
+          detail: target < 0 ? { processGroup: -target } : { pid: target } });
       } finally {
         ctx.mockHub.gates.release('interrupt-mid-stream');
       }
 
-      const done1 = await ctx.waitForRun(run1.id);
+      let done1: Run;
+      try {
+        done1 = await ctx.waitForRun(run1.id);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        checks.push({ name: 'gated run settled after confirmed CLI exit', ok: false, detail });
+        return { ok: false, checks };
+      }
       const run2 = await ctx.sendMessage(session.id, followup);
-      const checks: Check[] = [
-        { name: 'delivered SIGKILL to the session CLI', ok: killed, detail: killedPid },
-        { name: 'CLI exit interrupted the gated turn', ok: done1.state === 'interrupted' || done1.state === 'failed', detail: done1.state },
-      ];
+      checks.push({ name: 'CLI exit interrupted the gated turn',
+        ok: done1.state === 'interrupted' || done1.state === 'failed', detail: done1.state });
       if (done1.native?.delivery === 'uncertain' && !done1.native.queueReleasedAt) {
         const base = `/api/sessions/${session.id}/native/runs/${run1.id}`;
         const recovery = await ctx.server.call<NativeRunRecovery>('POST', `${base}/check`);
         const queued = ctx.server.services.store.getRun(run2.id);
         checks.push({ name: 'unconfirmed input blocks the reviewed queue',
           ok: recovery.run.native?.delivery === 'uncertain' && recovery.queuedRunIds.includes(run2.id)
-            && queued.native?.delivery === 'queued' && requestCount(followup) === 0,
+            && queued.native?.delivery === 'queued' && !followupReachedModel(),
           detail: { previous: recovery.run.native?.delivery, next: queued.native?.delivery, canContinue: recovery.canContinue } });
         const resolved = await ctx.server.callRaw('POST', `${base}/resolve`, { outcome: 'continue', queuedRunIds: recovery.queuedRunIds });
         if (!recovery.canContinue) {
           checks.push({ name: 'unsafe continuation is rejected', ok: resolved.statusCode === 409 && resolved.body.includes('NATIVE_RECOVERY_UNSAFE'), detail: resolved.statusCode });
           await ctx.server.call('POST', `/api/sessions/${session.id}/native/runs/${run2.id}/cancel`);
           const cancelled = await ctx.waitForRun(run2.id);
-          checks.push({ name: 'held follow-up could be withdrawn without delivery', ok: cancelled.state === 'cancelled' && requestCount(followup) === 0, detail: cancelled.state });
+          checks.push({ name: 'held follow-up could be withdrawn without delivery', ok: cancelled.state === 'cancelled' && !followupReachedModel(), detail: cancelled.state });
         } else {
           checks.push({ name: 'reviewed queue released on confirmation', ok: resolved.statusCode === 200, detail: resolved.statusCode });
         }
       }
       if (ctx.server.services.store.getRun(run2.id).state !== 'cancelled') {
         const next = await ctx.waitForRun(run2.id);
-        checks.push({ name: 'deliverable follow-up completed once', ok: next.state === 'completed' && requestCount(followup) === 1, detail: next.state });
+        checks.push({ name: 'deliverable follow-up completed once', ok: next.state === 'completed' && (await deliveredUserRows(ctx, session.id, followup)).length === 1, detail: next.state });
       }
-      checks.push({ name: 'original turn reached the model exactly once', ok: requestCount(original) === 1, detail: requestCount(original) });
+      const originalRows = await deliveredUserRows(ctx, session.id, original);
+      checks.push({ name: 'original input occurs once on timeline', ok: originalRows.length === 1, detail: originalRows.map(row => row.key) });
       return { ok: checks.every(c => c.ok), checks };
     },
   },
@@ -2063,8 +2158,9 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         `/api/backends/${encodeURIComponent(ctx.spec.id)}/slash?projectId=${encodeURIComponent(ctx.projectId)}&profileId=${encodeURIComponent(ctx.profileId)}`,
       );
 
-      const extHasCompat = extRes.items.some(item => item.kind === 'skill' && item.name.includes('compat-skill'));
-      const slashHasCompat = slashRes.items.some(item => item.kind === 'skill' && item.name.includes('compat-skill'));
+      const extHasCompat = extRes.items.some(item => item.kind === 'skill' && item.name === 'compat-skill');
+      const fixture = ctx.spec.skillFixture;
+      const slashHasCompat = slashRes.items.some(item => item.kind === (fixture?.slashKind ?? 'skill') && item.name === (fixture?.slashName ?? 'compat-skill'));
 
       const checks: Check[] = [
         { name: 'extensions endpoint lists compat-skill', ok: extHasCompat, detail: extRes.items.filter(i => i.kind === 'skill').map(i => i.name) },
@@ -2177,38 +2273,28 @@ function toolOutputCheck(ctx: TckContext, afterId: number, scenario: ScenarioId,
   };
 }
 
-async function listRunningActivities(ctx: TckContext, sessionId: string): Promise<NativeActivity[]> {
-  const rows = await laneRows(ctx.server, sessionId);
-  const byId = new Map<string, NativeActivity>();
-  for (const row of rows.rows) {
-    if (row.kind === 'activity' && row.activity.status === 'running') {
-      byId.set(row.activity.id, row.activity);
-    } else if (row.kind === 'tool' && row.activity && row.activity.status === 'running') {
-      byId.set(row.activity.id, row.activity);
-    }
+function liveActivities(rows: TimelineRow[]): NativeActivity[] {
+  const activities = new Map<string, NativeActivity>();
+  for (const row of rows) {
+    const activity = row.kind === 'activity' || row.kind === 'tool' ? row.activity : undefined;
+    if (activity && isLiveActivity(activity)) activities.set(activity.id, activity);
   }
-  return [...byId.values()];
+  return [...activities.values()];
 }
 
 async function listStoppableActivities(ctx: TckContext, sessionId: string): Promise<NativeActivity[]> {
-  const running = await listRunningActivities(ctx, sessionId);
-  return running.filter(act => Boolean(act.stop));
+  const { rows } = await laneRows(ctx.server, sessionId);
+  return liveActivities(rows).filter(activity => activity.status === 'running' && activity.stop);
 }
 
-async function waitForRunningActivities(
-  ctx: TckContext,
-  sessionId: string,
-  minCount: number,
-  timeoutMs: number,
-): Promise<NativeActivity[]> {
-  const deadline = Date.now() + timeoutMs;
-  let last: NativeActivity[] = [];
-  while (Date.now() < deadline) {
-    last = await listRunningActivities(ctx, sessionId);
-    if (last.length >= minCount) return last;
-    await sleep(150);
-  }
-  return last;
+async function waitForRunningWorkers(ctx: TckContext, sessionId: string): Promise<string[]> {
+  return until(async () => {
+    const rows = await laneRows(ctx.server, sessionId);
+    const lanes = rows.rows.flatMap(row => row.kind === 'tool' && row.subagent?.running ? [row.subagent.lane] : []);
+    const activities = liveActivities(rows.rows).filter(activity => activity.status === 'running');
+    const ids = [...lanes, ...activities.map(activity => activity.id)];
+    return ids.length ? ids : undefined;
+  }, { timeoutMs: Math.min(ctx.timeoutMs, 15_000), describe: () => 'a running child lane or background activity' });
 }
 
 async function waitForStoppableActivities(
@@ -2237,7 +2323,7 @@ async function waitForActivitiesSettled(
   const deadline = Date.now() + timeoutMs;
   let stillRunning: string[] = [...target];
   while (Date.now() < deadline) {
-    const running = await listRunningActivities(ctx, sessionId);
+    const running = liveActivities((await laneRows(ctx.server, sessionId)).rows);
     stillRunning = running.filter(a => target.has(a.id)).map(a => `${a.id}:${a.status}`);
     if (stillRunning.length === 0) return { ok: true, stillRunning: [] };
     await sleep(150);
@@ -2264,24 +2350,14 @@ function pickDifferentConfigPatch(ctx: TckContext, sessionId: string): Record<st
     const catalogModels = ctx.catalog.models.map(m => m.value);
     const distinctCatalogModel = catalogModels.find(id => id && id !== session.model);
     if (distinctCatalogModel) return { model: distinctCatalogModel };
-    if (!ctx.live) {
-      const currentModel = session.model ?? ctx.model ?? ctx.spec.defaultModel;
-      return { model: `${currentModel}-alt` };
-    }
   }
   return undefined;
 }
 
-async function findLiveCliPidForSession(ctx: TckContext, sessionId: string): Promise<number | undefined> {
+async function findCliSignalTarget(ctx: TckContext, sessionId: string, previousPids: number[]): Promise<number | undefined> {
   const latestSession = ctx.server.services.store.getSession(sessionId);
 
-  // 1. Terminal-backed CLIs (Claude Code tmux pane, etc.)
-  if (latestSession.terminalId) {
-    const pid = await ctx.server.services.terminal.panePid(latestSession.terminalId).catch(() => undefined);
-    if (pid && pid > 1) return pid;
-  }
-
-  // 2. Detached Codex / TraeX app-server daemons bound to `nativeRuntime.address`
+  // The app-server owns the model connection. Its attached TUI has a different PID.
   const runtimeAddress = latestSession.nativeRuntime?.address;
   if (runtimeAddress) {
     const credentialDirs = [
@@ -2291,34 +2367,28 @@ async function findLiveCliPidForSession(ctx: TckContext, sessionId: string): Pro
     ];
     const servers = await listWorkbenchAppServers(credentialDirs).catch(() => []);
     const matched = servers.find(s => s.address === runtimeAddress);
-    if (matched && matched.pid > 1) return matched.pid;
+    if (matched && matched.pgid > 1) return -matched.pgid;
+    return undefined;
   }
 
-  // 3. Direct child process spawned by this Riffet server process (pi, droid, dsh, cursor, etc.)
-  try {
-    const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,command='], { timeout: 5_000 });
-    const myPid = process.pid;
-    const rows = stdout
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(Boolean)
-      .map(line => {
-        const match = /^(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-        if (!match) return undefined;
-        return { pid: Number(match[1]), ppid: Number(match[2]), command: match[3]! };
-      })
-      .filter((row): row is { pid: number; ppid: number; command: string } => Boolean(row));
-
-    const directChildren = rows.filter(r => r.ppid === myPid && r.pid !== myPid && !/\bps\s+-eo\b/.test(r.command));
-    const preferredTokens = [ctx.spec.id, ctx.bin].filter((t): t is string => Boolean(t));
-    const exact = directChildren.find(r => preferredTokens.some(tok => r.command.includes(tok)));
-    if (exact) return exact.pid;
-    if (directChildren.length === 1) return directChildren[0]!.pid;
-  } catch {
-    // ps unavailable on platform
+  // Terminal-backed CLIs (Claude, Pi TUI, Antigravity).
+  if (latestSession.terminalId) {
+    const pid = await ctx.server.services.terminal.panePid(latestSession.terminalId).catch(() => undefined);
+    if (pid && pid > 1) return pid;
   }
 
-  return undefined;
+  const candidates = (await directCliPids(ctx)).filter(pid => !previousPids.includes(pid));
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+async function directCliPids(ctx: TckContext): Promise<number[]> {
+  const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,command='], { timeout: 5_000 });
+  return stdout.split(/\r?\n/).flatMap(line => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!match || Number(match[2]) !== process.pid) return [];
+    if (!match[3].includes(ctx.bin ?? ctx.spec.defaultCommand)) return [];
+    return [Number(match[1])];
+  });
 }
 
 export const TCK_SCENARIO_MAP = new Map<ScenarioId, TckScenarioDefinition>(
@@ -2531,7 +2601,12 @@ async function runGlobalInvariants(ctx: TckContext): Promise<Check[]> {
         // A standalone provider notification has no user input or assistant reply.
         const noticeTurns = new Set(final.rows.filter(r => r.kind === 'task_notification').map(r => r.turn));
         for (const row of final.rows) if (row.kind !== 'task_notification') noticeTurns.delete(row.turn);
-        checks.push(...answerChecks('main', stream, final, outline.turns.filter(t => t.runId || !noticeTurns.has(t.turn))));
+        const localCommands = new Set([ctx.spec.newTopicCommand ?? '/clear', `/${ctx.capabilities.compactCommand ?? 'compact'}`]);
+        const commandTurns = new Set(final.rows.filter(row => row.kind === 'user' && localCommands.has(row.text)).map(row => row.turn));
+        // A local slash command may produce only an activity. If it has an answer, still verify delivery.
+        for (const row of final.rows) if (row.kind === 'assistant') commandTurns.delete(row.turn);
+        checks.push(...answerChecks('main', stream, final, outline.turns.filter(t =>
+          !commandTurns.has(t.turn) && (t.runId || !noticeTurns.has(t.turn)))));
       }
     } catch (error) {
       checks.push({
@@ -2597,6 +2672,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
   const sandbox = await createCompatSandbox({
     backend: spec.id,
     persistentStateDir: needsPersistent,
+    skillDirectory: spec.skillFixture?.directory,
     keep,
   });
 

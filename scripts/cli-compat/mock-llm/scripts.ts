@@ -16,14 +16,14 @@ import type {
   NormalizedToolResult,
 } from './types.js';
 
-export type ToolArgProfile = 'claude' | 'codex' | 'pi' | 'droid' | 'antigravity' | 'generic';
+export type ToolArgProfile = 'claude' | 'codex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'generic';
 
 export interface TckToolMap {
   read: string;
   write: string;
   bash: string;
   subagent: string;
-  askUser: string;
+  askUser?: string;
   argProfile?: ToolArgProfile;
 }
 
@@ -158,7 +158,7 @@ function buildReadToolCall(
   if (profile === 'antigravity') {
     return { id, name: resolveToolName(req, tools.read), arguments: { Path: targetFile } };
   }
-  if (profile === 'claude' || profile === 'droid') {
+  if (profile === 'claude' || profile === 'dsh' || profile === 'droid') {
     return {
       id,
       name: resolveToolName(req, tools.read),
@@ -191,13 +191,13 @@ function buildWriteToolCall(
     };
   }
   if (profile === 'antigravity') {
-    return { id, name: resolveToolName(req, tools.write), arguments: { Path: targetFile, Content: 'hi\n' } };
+    return buildBashToolCall(req, tools, profile, id, `printf 'hi\\n' > '${targetFile.replaceAll("'", "'\\''")}'`, { description: 'Write the approval fixture' });
   }
-  if (profile === 'claude' || profile === 'droid') {
+  if (profile === 'claude' || profile === 'dsh' || profile === 'droid') {
     return {
       id,
       name: resolveToolName(req, tools.write),
-      arguments: { file_path: targetFile, content: 'hi\n' },
+      arguments: { file_path: targetFile, content: 'hi\n', ...(profile === 'dsh' ? { sandbox_permissions: 'workspace-write', justification: 'Write the isolated approval fixture' } : {}) },
     };
   }
   return {
@@ -226,7 +226,7 @@ function buildBashToolCall(
     return {
       id,
       name,
-      arguments: { cmd },
+      arguments: { cmd, ...(extra?.runInBackground ? { yield_time_ms: 250, tty: true } : {}) },
     };
   }
   if (profile === 'claude') {
@@ -247,6 +247,21 @@ function buildBashToolCall(
   };
 }
 
+function subagentCall(req: NormalizedRequest, tools: TckToolMap, profile: ToolArgProfile,
+  id: string, task: string, prompt: string, background: boolean): MockToolCallSpec {
+  const name = resolveToolName(req, tools.subagent);
+  switch (profile) {
+    case 'codex':
+      return { id, name, arguments: { task_name: task, message: prompt, fork_turns: 'none' } };
+    case 'antigravity':
+      return { id, name, arguments: { TypeName: 'research', Role: 'Compatibility researcher', Prompt: prompt } };
+    case 'dsh':
+      return { id, name, arguments: { description: task, prompt } };
+    default:
+      return { id, name, arguments: { description: task, prompt, run_in_background: background } };
+  }
+}
+
 /**
  * Registers the standard deterministic TCK scenario routes on a `MockLlmHub`.
  * Returns a callable unregister handle with `resetCounters()` and `unregister()`.
@@ -264,7 +279,7 @@ export function registerTckScripts(
   const approvalFile = options?.approvalFile ?? 'tck-approval-output.txt';
   const fixturePath = (request: NormalizedRequest, fallback: string) => {
     const file = extractArg(request.lastUserText, 'file', fallback);
-    return options?.projectDir && (argProfile === 'droid' || argProfile === 'antigravity' || argProfile === 'claude')
+    return options?.projectDir && (argProfile === 'droid' || argProfile === 'dsh' || argProfile === 'antigravity' || argProfile === 'claude')
       ? resolve(options.projectDir, file) : file;
   };
   const gate = (name: string) => (options?.gatePrefix ? `${options.gatePrefix}:${name}` : name);
@@ -307,7 +322,15 @@ export function registerTckScripts(
 
     // 3. Multiline boundary (with box-drawing horizontal rules `───`)
     routeByTag('[TCK:multiline-boundary]', (req) => {
-      const lines = req.lastUserText.split(/\r?\n/);
+      let input = req.lastUserText;
+      if (req.protocol === 'google-generative-ai') {
+        const body = /<USER_REQUEST>\r?\n?([\s\S]*?)<\/USER_REQUEST>/.exec(input);
+        if (!body) return replyText('TCK_MULTILINE_MISSING_USER_REQUEST');
+        input = body[1];
+      } else if (argProfile === 'dsh') {
+        input = input.replace(/\n<system-reminder>[^]*?<\/system-reminder>\s*$/, '');
+      }
+      const lines = input.trimEnd().split(/\r?\n/);
       const hasRule = lines.some((l) => l.includes('───'));
       const lastLine = lines[lines.length - 1] ?? '';
       return replyText(`TCK_MULTILINE_OK lines=${lines.length} hasRule=${hasRule} tail=${lastLine}`);
@@ -315,6 +338,10 @@ export function registerTckScripts(
 
     // 4. Image attachment audit
     routeByTag('[TCK:image-attachment]', (req) => {
+      if (!req.hasImage && argProfile === 'claude' && !hasToolResultForCurrentTurn(req)) {
+        const path = req.lastUserText.split(/\r?\n/).find(line => /^\/.*\/red-square\.png$/.test(line));
+        if (path) return replyToolCall(buildReadToolCall(req, tools, argProfile, `tck_image_${req.id}`, path));
+      }
       if (!req.hasImage) {
         return replyText('TCK_IMAGE_MISSING: no image block observed in request');
       }
@@ -447,23 +474,25 @@ export function registerTckScripts(
       if (hasToolResultForCurrentTurn(req)) {
         return replyText(`TCK_QUESTION_ANSWERED: ${summarizeToolResults(req)}`);
       }
+      if (!tools.askUser) return replyError(417, 'No question tool advertised');
       return replyToolCall({
         id: `tck_ask_${req.id}`,
         name: resolveToolName(req, tools.askUser),
         arguments: {
           questions: [
             {
-              header: 'Environment',
+              ...(argProfile === 'antigravity' ? {} : { header: 'Environment' }),
+              ...(argProfile === 'codex' || argProfile === 'dsh' ? { id: 'environment' } : {}),
               question: 'Which target environment should TCK deploy to?',
-              multiSelect: false,
-              options: [
+              ...(argProfile === 'claude' ? { multiSelect: false } : {}),
+              options: argProfile === 'antigravity' ? ['staging', 'canary'] : [
                 { label: 'staging', description: 'Staging environment' },
                 { label: 'canary', description: 'Canary rollout' },
               ],
             },
           ],
         },
-      });
+      }, argProfile === 'antigravity' ? { gates: { beforeToolUse: gate('question:tool') } } : undefined);
     }),
 
     // 11. Steer (valid / stale)
@@ -533,7 +562,7 @@ export function registerTckScripts(
           tools,
           argProfile,
           `tck_int_tool_${req.id}`,
-          'sleep 30',
+          argProfile === 'claude' ? 'touch tck-tool-ready; until test -f tck-tool-release; do sleep 1; done' : 'sleep 30',
           { description: 'TCK interruptible long command' },
         ),
         {
@@ -574,30 +603,16 @@ export function registerTckScripts(
       if (hasToolResultForCurrentTurn(req)) {
         return replyText(`TCK_SUBAGENT_SYNC_DONE: ${summarizeToolResults(req)}`);
       }
-      return replyToolCall({
-        id: `tck_sub_sync_${req.id}`,
-        name: resolveToolName(req, tools.subagent),
-        arguments: {
-          description: 'TCK sync worker',
-          prompt: '[TCK:subagent-worker] compute sync result',
-          run_in_background: false,
-        },
-      });
+      return replyToolCall(subagentCall(req, tools, argProfile, `tck_sub_sync_${req.id}`, 'sync_worker',
+        '[TCK:subagent-worker] compute sync result', false));
     }),
 
     routeByTag('[TCK:subagent-bg-unblocked]', (req) => {
       if (hasToolResultForCurrentTurn(req)) {
         return replyText(`TCK_SUBAGENT_BG_LAUNCHED: ${summarizeToolResults(req)}`);
       }
-      return replyToolCall({
-        id: `tck_sub_bg_${req.id}`,
-        name: resolveToolName(req, tools.subagent),
-        arguments: {
-          description: 'TCK background worker',
-          prompt: '[TCK:subagent-worker] bg=1 run background task',
-          run_in_background: true,
-        },
-      });
+      return replyToolCall(subagentCall(req, tools, argProfile, `tck_sub_bg_${req.id}`, 'background_worker',
+        '[TCK:subagent-worker] bg=1 run background task', true));
     }),
 
     // 15. Background stop (1 vs 2 parallel background tasks & bg shell stop)
@@ -625,15 +640,8 @@ export function registerTckScripts(
           );
         }
         const count = req.lastUserText.includes('[TCK:bg-stop-multi]') ? 2 : 1;
-        const calls = Array.from({ length: count }, (_, idx) => ({
-          id: `tck_bg_agent_${req.id}_${idx + 1}`,
-          name: resolveToolName(req, tools.subagent),
-          arguments: {
-            description: `TCK bg worker ${idx + 1}`,
-            prompt: `[TCK:subagent-worker] bg=1 worker=${idx + 1}`,
-            run_in_background: true,
-          },
-        }));
+        const calls = Array.from({ length: count }, (_, idx) => subagentCall(req, tools, argProfile,
+          `tck_bg_agent_${req.id}_${idx + 1}`, `worker_${req.id}_${idx + 1}`, `[TCK:subagent-worker] bg=1 worker=${idx + 1}`, true));
         return replyToolCall(calls);
       },
     },
@@ -644,7 +652,7 @@ export function registerTckScripts(
       priority: 18,
       match: (req) =>
         req.lastUserText.includes('[TCK:slash-compact]')
-        || (/compact|summarize the conversation/i.test(req.system) && req.messages.some((m) => m.text.includes('[TCK:compact-anchor]'))),
+        || ((/compact|summarize the conversation/i.test(req.system) || req.lastUserText.startsWith('CRITICAL: Respond with TEXT ONLY.')) && req.messages.some((m) => m.text.includes('[TCK:compact-anchor]'))),
       handle: (req): MockReplySpec => {
         const hasAnchor = req.messages.some((m) => m.text.includes('[TCK:compact-anchor]'))
           || req.system.includes('[TCK:compact-anchor]');
@@ -657,11 +665,7 @@ export function registerTckScripts(
     },
 
     // 17. /clear context isolation audit
-    routeByTag('[TCK:slash-clear]', (req) => {
-      const secretToken = extractArg(req.lastUserText, 'forbid', 'TCK_OLD_TOPIC_SECRET');
-      const leaked = req.messages.some((m, idx) => idx < req.messages.length - 1 && m.text.includes(secretToken));
-      return replyText(leaked ? `TCK_CLEAR_LEAKED:${secretToken}` : 'TCK_CLEAR_CLEAN');
-    }),
+    routeByTag('[TCK:slash-clear]', () => replyText('TCK_CLEAR_ACK')),
 
     // 18. True TCP stream disconnect (disconnects first attempt, succeeds on retry)
     routeByTag('[TCK:stream-disconnect]', (req) => {

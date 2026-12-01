@@ -332,6 +332,11 @@ describe('TCK scenario registry and 4-state applicability', () => {
     const basicScenario = TCK_SCENARIO_MAP.get('basic-turn')!;
     const disconnectScenario = TCK_SCENARIO_MAP.get('stream-disconnect')!;
 
+    expect(evaluateScenarioApplicability(TCK_SCENARIO_MAP.get('interrupt-and-send')!, {
+      tier: 'A', live: false, traits: {}, supportsSideChat: false,
+      capabilities: { supportsInterrupt: true, supportsTargetedStop: false },
+    })).toEqual({ run: false, verdict: { status: 'not-applicable', note: 'capability "supportsTargetedStop" is not supported' } });
+
     // Missing capability -> not-applicable
     expect(
       evaluateScenarioApplicability(steerScenario, {

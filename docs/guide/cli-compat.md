@@ -88,7 +88,11 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 - `not-applicable`：该后端未声明依赖能力（如不支持 `supportsSteer` 或无交互式审批）；
 - `not-exercised`：该后端具备能力，但当前运行模式未覆盖（如封闭协议后端跳过离线模式、缺少旧版二进制跳过跨版本续聊）。
 
-预热返回 `preparing` 或 `ready` 都算受理，命中与冷启动的回合仍须完成。两个工具场景逐项检查 CLI 回传给 mock 的文件内容和命令输出。并发场景在首回合同步后开始计数，避免把首次绑定原生会话的 reset 算到工具执行上。运行中重启从已确认送达的回合开始，接管后须正常完成，并在时间线读到末段回答。
+预热返回 `preparing` 或 `ready` 都算受理，命中与冷启动的回合仍须完成。两个工具场景逐项检查 CLI 回传给 mock 的文件内容和命令输出。并发场景在首回合同步后开始计数，避免把首次绑定原生会话的 reset 算到工具执行上。运行中重启从已确认送达的回合开始，接管后须正常完成，并在时间线读到末段回答。含重启场景的套件把 stateDir 建在操作系统账号的 `~/.cache/riffet-cli-compat/` 下，即使测试把 HOME 指到临时目录，停服也会保留 tmux。默认在套件结束时删除沙箱。
+
+排队与崩溃恢复按时间线中已投递、正文精确匹配的用户行计数。Codex 的 SIGKILL 发给会话绑定的 app-server 进程组，确认退出后才放开模型流。清除上下文后，新问题只带场景标记，断言检查该问题的模型请求是否还包含旧话题。Codex 和 Antigravity 在常驻成员的主会话测试 `/new`。
+
+隔离 Codex 启用 `multi_agent_v2` 和 `default_mode_request_user_input`。DSH 的测试 profile 加载 CLI 随附的 `dsh-tool-ask-user`，审批写入请求使用 `workspace-write`。Pi 的内置工具表没有提问工具，`question-answer` 记为 `not-applicable`。
 
 `cli-sigkill-recovery` 在流式回答期间杀掉 CLI。若投递已确认，检查后继回合只执行一次。若投递仍是 `uncertain`，检查原消息没有重发、后继消息留在队列。状态检查允许继续时，按已核对的队列确认并等待完成。仍无法安全继续时，检查服务拒绝放行，且用户可撤回排队消息。
 
@@ -103,7 +107,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 | 5. Subagent 与后台任务 | `subagent-sync`、`subagent-bg-unblocked`、`bg-stop-single-and-multi`、`bg-shell-stop` | 子车道独立可读且测速不串算；后台运行期间主会话回 `idle` 且前台发送立即派发；同时覆盖 **1 个 vs 2 个并行后台任务** 的停止路径 |
 | 6. 斜杠、压缩与动态配置 | `slash-compact`、`slash-clear`、`configure-idle`、`configure-while-bg` | `/compact` 保留指令、`/clear` 后请求审计无旧话题；后台运行时切配置触发 `configPending` 与 `runtimeControl` 并可应用 |
 | 7. 重启、故障与跨版本 | `restart-idle`、`restart-mid-turn`、`cli-sigkill-recovery`、`stream-disconnect`、`http-error-recovery`、`cross-version-resume` | 持久目录停服保留终端并接管；运行中重启不丢结局且 Sync v3 `seq`/`generation` 不变；真 TCP 断流后草稿保留/转正；**旧版建会话 → 新版续聊** 保留 `nativeSessionId` 与历史条目 ID |
-| 8. 扩展、MCP 与辅助对话 | `skills-discovery`、`mcp-tools-audit`、`side-chat` | 隔离 `~/.agents/skills` 与项目技能在扩展页与 `/` 菜单一致；假 LLM 审计 MCP 工具挂载与裁剪；`streamDiscussion` 流式问答与取消 |
+| 8. 扩展、MCP 与辅助对话 | `skills-discovery`、`mcp-tools-audit`、`side-chat` | 项目技能同时出现在扩展页与斜杠菜单。Claude 项目夹具放在 `.claude/skills`，Pi 菜单项为 command 类型的 `skill:compat-skill`；假 LLM 审计 MCP 工具挂载与裁剪；`streamDiscussion` 流式问答与取消 |
 
 **全局自动不变量（每个执行到的场景自动校验）**：
 

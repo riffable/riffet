@@ -2,7 +2,7 @@ import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { listRiffetTmuxServers } from '../../apps/server/src/terminal/orphans.js';
@@ -88,8 +88,9 @@ export async function runAllActiveCleanups(): Promise<void> {
 
 export interface CompatSandboxOptions {
   backend: string;
+  skillDirectory?: string;
   /**
-   * When true, creates the sandbox under `$HOME/.riffet-compat-<backend>-<rand>` instead of `tmpdir()`.
+   * When true, creates the sandbox under the OS account’s `~/.cache/riffet-cli-compat` instead of `tmpdir()`.
    * Needed by restart scenarios (`restart-idle` / `restart-mid-turn`) because `app.close()` kills tmux
    * servers whose stateDir lives inside the system temp directory.
    */
@@ -267,13 +268,13 @@ function sanitizeSegment(input: string): string {
   return input.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'agent';
 }
 
-async function initIsolatedGitProject(projectDir: string): Promise<{
+async function initIsolatedGitProject(projectDir: string, skillDirectory: string): Promise<{
   imagePath: string;
   skillPath: string;
   agentPath: string;
 }> {
   await mkdir(projectDir, { recursive: true, mode: 0o700 });
-  const skillDir = join(projectDir, '.agents', 'skills', 'compat-skill');
+  const skillDir = join(projectDir, skillDirectory, 'compat-skill');
   const claudeAgentsDir = join(projectDir, '.claude', 'agents');
   await mkdir(skillDir, { recursive: true, mode: 0o700 });
   await mkdir(claudeAgentsDir, { recursive: true, mode: 0o700 });
@@ -407,7 +408,7 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
   const keep = Boolean(options.keep);
 
   const root = persistentStateDir
-    ? join(homedir(), `.riffet-compat-${safeBackend}-${suffix}`)
+    ? join(userInfo().homedir, '.cache', 'riffet-cli-compat', `${safeBackend}-${suffix}`)
     : join(tmpdir(), `riffet-compat-${safeBackend}-${suffix}`);
 
   assertIsolatedPath(root);
@@ -428,7 +429,7 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
 
   let files: { imagePath: string; skillPath: string; agentPath: string };
   try {
-    files = await initIsolatedGitProject(projectDir);
+    files = await initIsolatedGitProject(projectDir, options.skillDirectory ?? '.agents/skills');
   } catch (error) {
     await rm(canonicalRoot, { recursive: true, force: true }).catch(() => undefined);
     throw error;

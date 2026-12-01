@@ -195,8 +195,10 @@ export function normalizeAnthropicRequest(
 
     if (msgHasImage) hasImage = true;
 
+    const systemReminder = role === 'user' && !toolResults.length && textParts.length > 0
+      && textParts.every(text => /^<system-reminder>(?:(?!<\/system-reminder>)[\s\S])*<\/system-reminder>$/.test(text.trim()));
     const normalizedMsg: NormalizedMessage = {
-      role,
+      role: systemReminder ? 'system' : role,
       text: textParts.join('\n'),
       hasImage: msgHasImage,
     };
