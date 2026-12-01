@@ -479,6 +479,22 @@ export class Journal {
     return { ...this.rowOf(raw), identity };
   }
 
+  entityRevision(sessionId: string, nativeId: string, revision: number): JournalRow | undefined {
+    const raw = this.sql(`SELECT ${SELECT_EVENT_COLS} FROM journal_events e ${EVENT_JOIN}
+      WHERE e.session_id=? AND e.native_id=? AND e.rev=?`).get(sessionId, nativeId, revision) as unknown as RawRow | undefined;
+    return raw ? this.rowOf(raw) : undefined;
+  }
+
+  hasTurnChangesAfter(sessionId: string, turnId: string, seq: number, reopenSeq: number): boolean {
+    // The sequence range includes compacted rows. A retired entity loses its turn_id, so look up its earlier owner.
+    return Boolean(this.sql(`SELECT 1 FROM journal_events e WHERE e.session_id=? AND e.seq>? AND e.seq<>?
+      AND (e.turn_id=? OR (e.kind='${TOMBSTONE_KIND}' AND e.turn_id IS NULL AND EXISTS (
+        SELECT 1 FROM journal_events earlier WHERE earlier.session_id=e.session_id AND earlier.native_id=e.native_id
+          AND earlier.rev<e.rev AND earlier.turn_id=?
+      )) OR (e.kind='meta.turn_started' AND json_extract(e.payload,'$.continues')=?))
+      LIMIT 1`).get(sessionId, seq, reopenSeq, turnId, turnId, turnId));
+  }
+
   retraction(sessionId: string, nativeId: string): JournalRow | undefined {
     const raw = this.sql(`SELECT ${SELECT_EVENT_COLS} FROM journal_events e ${EVENT_JOIN}
       WHERE e.session_id=? AND e.native_id=? AND e.kind=? ORDER BY e.rev DESC LIMIT 1`).get(sessionId, nativeId, TOMBSTONE_KIND) as unknown as RawRow | undefined;

@@ -10,7 +10,7 @@ import { interactionOf } from './interactions.js';
 import type { AgyRecord, AgySnapshot } from './protocol.js';
 import { required } from './lifecycle.js';
 import { mcpConfigPath, mcpReady, mcpServerName, validateMcp } from './mcp-scope.js';
-import { poll } from './poll.js';
+import { endOpenTurns, poll } from './poll.js';
 import { receipts } from './receipts.js';
 import { foregroundIdle, idle, userBoundary, type Hub } from './runtime.js';
 import { hookTarget } from './steer.js';
@@ -237,6 +237,78 @@ it('waits for the first submitted input to bind before cancelling its cascade', 
     body({ screen: async () => '', paste: vi.fn(), keys: vi.fn() }));
   await f.backend.interrupt(f.host, f.context);
   expect(f.runtime.rpc.call).toHaveBeenCalledWith('CancelCascadeInvocation', { cascadeId: conversationId, killBackgroundTasks: true });
+});
+
+it('tracks the newest Antigravity execution when steps of an older execution outlive its executor', async () => {
+  const f = await fixture();
+  const completed = snapshot([user('old', 0, 'first request'), user('completed', 1, 'second request')]);
+  completed.executors = [
+    { executionId: 'completed', lastStepIdx: 1, terminationReason: 'EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL' },
+  ];
+  f.runtime.snapshot = completed;
+  await poll(hub(f.backend), f.runtime);
+  expect(f.runtime.status).toMatchObject({ phase: 'idle' });
+  expect(f.runtime.status.activeTurn).toBeUndefined();
+
+  await f.status({ conversation_id: conversationId, agent_state: 'working' });
+  await poll(hub(f.backend), f.runtime);
+  expect(f.runtime.status.activeTurn).toBeUndefined();
+
+  const running = {
+    ...completed,
+    steps: [...completed.steps, user('current', 2, 'third request')],
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+  };
+  f.runtime.snapshot = running;
+  f.runtime.frameAt = Date.now();
+  await poll(hub(f.backend), f.runtime);
+  expect(f.runtime.status.activeTurn).toMatchObject({ turnId: 'current' });
+
+  const stopped = {
+    ...running,
+    steps: running.steps.map((step, index) => index === 0 ? { ...step, status: 'CORTEX_STEP_STATUS_WAITING' } : step),
+    executors: [
+      ...completed.executors,
+      { executionId: 'current', lastStepIdx: 2, terminationReason: 'EXECUTOR_TERMINATION_REASON_USER_CANCELED' },
+    ],
+    status: 'CASCADE_RUN_STATUS_IDLE',
+  };
+  await f.status({ conversation_id: conversationId, agent_state: 'working', tool_confirmation_pending: true });
+  const idleBeforeEnd = { ...running, status: 'CASCADE_RUN_STATUS_IDLE' };
+  f.runtime.rpc.snapshot.mockResolvedValueOnce(idleBeforeEnd).mockResolvedValueOnce(idleBeforeEnd).mockResolvedValue(stopped);
+  f.runtime.rpc.call.mockImplementationOnce(async () => f.status({ conversation_id: conversationId, agent_state: 'idle' }));
+  const screen = vi.fn(async () => '');
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) => body({ screen, paste: vi.fn(), keys: vi.fn() }));
+  screen.mockImplementationOnce(async () => {
+    expect(f.runtime.snapshot).toBe(stopped);
+    return '';
+  });
+  await f.backend.interrupt(f.host, f.context);
+  expect(f.runtime.rpc.call).toHaveBeenCalledWith('CancelCascadeInvocation', { cascadeId: conversationId, killBackgroundTasks: true });
+  expect(f.runtime.status.activeTurn).toBeUndefined();
+
+  // After a restart, even the last executor may be absent while agy accepts input.
+  f.runtime.rpc.snapshot.mockResolvedValue(idleBeforeEnd);
+  await f.backend.interrupt(f.host, f.context);
+  expect(f.runtime.status.activeTurn).toBeUndefined();
+
+  f.host.transcript.endTurn = vi.fn(async () => {});
+  await endOpenTurns(f.runtime);
+  expect(f.host.transcript.endTurn).not.toHaveBeenCalled();
+  f.runtime.snapshot = running;
+  f.runtime.frameAt = Date.now();
+  await f.status({ conversation_id: conversationId, agent_state: 'working' });
+  await poll(hub(f.backend), f.runtime);
+  expect(f.runtime.status.activeTurn).toMatchObject({ turnId: 'current' });
+  f.runtime.snapshot = idleBeforeEnd;
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  await poll(hub(f.backend), f.runtime);
+  expect(f.runtime.status.activeTurn).toBeUndefined();
+  await endOpenTurns(f.runtime);
+  expect(f.host.transcript.endTurn).toHaveBeenCalledExactlyOnceWith(
+    f.session.id, 'current', 'interrupted', expect.any(String), 'Antigravity terminal exited',
+  );
+  f.runtime.stream?.abort();
 });
 
 it('lists home skills only for the default Gemini root and gives its native skills precedence', async () => {

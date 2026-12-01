@@ -10,7 +10,7 @@ import type { DeferredSteerInputs } from '@riffet/plugin-api/kit';
 import type { AgySteerHookServer } from './steer-hooks.js';
 import type { AgyModel } from './models.js';
 import type { AgyRpc } from './rpc.js';
-import { agyStepIdentity } from './transcript.js';
+import { agyStepIdentity, mapLiveSnapshot } from './transcript.js';
 
 export interface Launch extends PreparedAgySession {
   config?: AgentConfigurePatch;
@@ -44,6 +44,8 @@ export interface Runtime {
   rpc?: AgyRpc;
   snapshot?: AgySnapshot;
   status: NativeStatus;
+  /** Last confirmed foreground turn, kept while its executor end is still arriving. */
+  lastActiveTurn?: NativeStatus['activeTurn'];
   stopped: boolean;
   tick?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
@@ -95,6 +97,15 @@ export const OWNERSHIP_FAILED =
 export class AgyOwnershipError extends Error {}
 
 export const waiting = (snapshot?: AgySnapshot) => snapshot?.steps.some(step => String(step.status).endsWith('_WAITING')) ?? false;
+
+/** Antigravity can retain older steps after dropping their executors. */
+export function latestTurn(snapshot: AgySnapshot | undefined, sessionId: string) {
+  return snapshot && mapLiveSnapshot(snapshot, sessionId).turns.at(-1);
+}
+
+export function cascadeIdle(snapshot?: AgySnapshot): boolean {
+  return snapshot?.status === 'CASCADE_RUN_STATUS_IDLE' && !waiting(snapshot);
+}
 
 export const userBoundary = (snapshot?: AgySnapshot) =>
   snapshot?.steps.flatMap((step, index) => (step.userInput ? [agyStepIdentity(snapshot, step, index)] : [])) ?? [];
@@ -195,11 +206,7 @@ export function foregroundIdle(runtime: Runtime, status: AgyRecord | undefined):
     return false;
   }
   if (!status.conversation_id) return !runtime.snapshot;
-  return (
-    runtime.snapshot?.conversationId === status.conversation_id &&
-    runtime.snapshot?.status === 'CASCADE_RUN_STATUS_IDLE' &&
-    !waiting(runtime.snapshot)
-  );
+  return runtime.snapshot?.conversationId === status.conversation_id && cascadeIdle(runtime.snapshot);
 }
 
 /** Whether both foreground work and all background commands/subagents are idle (safe to restart the process). */

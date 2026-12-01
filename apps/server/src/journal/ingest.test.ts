@@ -240,6 +240,49 @@ describe('lane writer', () => {
     store.close();
   });
 
+  it('reads a terminal outcome retracted after a later turn had already started', () => {
+    const store = new Store(':memory:');
+    const main = JournalLaneWriter.open(store.journal, 's');
+    main.turnEnded('t1', 'failed', stamp(1), 'Provider error');
+    main.turnStarted('t2', stamp(2));
+    main.turnReopened('t1', stamp(0));
+    main.commit({ events: [event('a2', 't2')], cursor: null });
+    main.child('tool', 'child').turnStarted('t1', stamp(3));
+
+    const reopened = JournalLaneWriter.open(store.journal, 's');
+    expect(reopened.turnEndStatus('t1')).toBeUndefined();
+    expect(reopened.priorTurnEnd('t1', 't2')).toEqual({ status: 'failed', at: stamp(1), error: 'Provider error' });
+    expect(reopened.priorTurnEnd('t1', 't1')).toBeUndefined();
+    store.close();
+  });
+
+  it.each([
+    'continued',
+    'new output',
+    'retired output',
+    'retired end',
+    'later turn starts after reopen',
+    'interrupted',
+  ] as const)('keeps the old end retracted when %s', change => {
+    const store = new Store(':memory:');
+    const main = JournalLaneWriter.open(store.journal, 's');
+    main.commit({ events: [event('a1')], cursor: null });
+    main.turnEnded('t1', change === 'interrupted' ? 'interrupted' : 'completed', stamp(1));
+    if (change !== 'later turn starts after reopen') main.turnStarted('t2', stamp(2));
+    if (change === 'retired end') {
+      main.commit({ events: [], retire: [turnMetaId('t1', 'ended')], cursor: null });
+    } else {
+      main.turnReopened('t1', stamp(3));
+    }
+    if (change === 'later turn starts after reopen') main.turnStarted('t2', stamp(4));
+    if (change === 'continued') main.turnContinued('t3', 't1', stamp(4));
+    if (change === 'new output') main.commit({ events: [event('resumed')], cursor: null });
+    if (change === 'retired output') main.commit({ events: [], retire: ['a1'], cursor: null });
+
+    expect(main.priorTurnEnd('t1', 't2')).toBeUndefined();
+    store.close();
+  });
+
   it('reports what each lane gained once the transaction commits, and nothing of one that rolled back', () => {
     const store = new Store(':memory:');
     const changes: JournalAppend[] = [];

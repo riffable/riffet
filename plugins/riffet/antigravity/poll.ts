@@ -12,17 +12,19 @@ import {
   FINISHED_SUBAGENT_STATES,
   OWNERSHIP_FAILED,
   OWNERSHIP_MISSES,
+  cascadeIdle,
   changed,
   detach,
   foregroundIdle,
   idle,
+  latestTurn,
   nativeStatus,
   owned,
   waiting,
   type Hub,
   type Runtime,
 } from './runtime.js';
-import { mapAgySnapshot, mapLiveSnapshot } from './transcript.js';
+import { mapLiveSnapshot } from './transcript.js';
 
 type Session = NonNullable<ReturnType<AgentHost['view']['session']>>;
 
@@ -79,7 +81,7 @@ async function pollFailed(hub: Hub, runtime: Runtime): Promise<void> {
   runtime.status = runtime.failure
     ? { phase: 'offline', notice: runtime.failure, noticeLevel: 'error', connection: { state: 'failed', message: runtime.failure } }
     : {
-        ...runtime.status,
+        ...(exited ? {} : runtime.status),
         phase: exited ? 'offline' : 'starting',
         connection: { state: exited ? 'disconnected' : 'reconnecting', message: 'Antigravity connection is unavailable' },
       };
@@ -89,13 +91,17 @@ async function pollFailed(hub: Hub, runtime: Runtime): Promise<void> {
   if (exited && hub.runtimes.get(runtime.context.session.id) === runtime) detach(hub, runtime.context.session.id);
 }
 
-/** Ends the turns agy left open when its terminal exited: nothing will record their end now. */
+/** Ends the foreground turn agy left open when its terminal exited. */
 export async function endOpenTurns(runtime: Runtime): Promise<void> {
-  const turns = runtime.snapshot ? mapAgySnapshot(runtime.snapshot).turns.filter(turn => !turn.status) : [];
+  const sessionId = runtime.context.session.id;
+  const snapshot = runtime.snapshot;
   runtime.snapshot = undefined;
-  for (const turn of turns) {
+  const turn = latestTurn(snapshot, sessionId);
+  const last = runtime.lastActiveTurn;
+  const wasActive = last && last.nativeSessionId === snapshot?.conversationId && last.turnId === turn?.id;
+  if (turn && !turn.status && (!cascadeIdle(snapshot) || wasActive)) {
     await runtime.host.transcript
-      .endTurn(runtime.context.session.id, turn.id, 'interrupted', new Date().toISOString(), 'Antigravity terminal exited')
+      .endTurn(sessionId, turn.id, 'interrupted', new Date().toISOString(), 'Antigravity terminal exited')
       .catch(() => undefined);
   }
 }
@@ -311,9 +317,16 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
     interaction = (await runtime.host.dialogs.current?.(session.id).catch(() => null)) ?? undefined;
   }
   const phase = derivePhase(runtime, status);
-  const turn = runtime.snapshot && mapLiveSnapshot(runtime.snapshot, session.id).turns.findLast(turn => !turn.status);
+  const latest = latestTurn(runtime.snapshot, session.id);
+  const turn = latest?.status || cascadeIdle(runtime.snapshot) ? undefined : latest;
   const owner = turn && id ? runtime.host.view.runsOfTurn?.(session.id, id, turn.id).find(run => run.intent !== 'steer') : undefined;
   const activity = deriveActivity(runtime, status, session.id);
+  if (latest?.status || runtime.lastActiveTurn?.nativeSessionId !== id || runtime.lastActiveTurn?.turnId !== latest?.id) {
+    runtime.lastActiveTurn = undefined;
+  }
+  if (turn && id && (phase === 'attention' || phase === 'busy')) {
+    runtime.lastActiveTurn = { nativeSessionId: id, turnId: turn.id };
+  }
   runtime.status = {
     phase,
     ...(turn && id ? { activeTurnId: turn.id, activeTurn: {

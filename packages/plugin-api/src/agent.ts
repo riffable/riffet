@@ -336,6 +336,8 @@ export interface AgentLaneWriter {
   turnEndStatus(turnId: string): AgentTurnStatus | undefined;
   /** The last effective end with its original time and diagnostic, including on a scratch lane. */
   turnEnd?(turnId: string): { status: AgentTurnStatus; at: string; error?: string } | undefined;
+  /** A retracted terminal outcome followed by a later turn, with no evidence that the earlier turn resumed. */
+  priorTurnEnd?(turnId: string, laterTurnId: string): { status: AgentTurnStatus; at: string; error?: string } | undefined;
   /** Runs a sequence of lane writes atomically so readers never observe an intermediate state. */
   transaction?(task: () => void): void;
   /** Retracts an end when the transcript resumes or corrects the turn; `cursor` checkpoints the reread. */

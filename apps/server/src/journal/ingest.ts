@@ -1,7 +1,7 @@
 import type { NativeActivity, NativeWorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import type { SyncLane } from '../../../../packages/contracts/src/sync.js';
 import { ActivityLedger, activityEvent, activityOfEvent, isLiveActivity } from './activity.js';
-import { DRAFT_KIND, Journal, TOMBSTONE_KIND, laneKey, scratchKeyOf, type JournalEventInput } from './journal.js';
+import { DRAFT_KIND, Journal, TOMBSTONE_KIND, laneKey, scratchKeyOf, type JournalEventInput, type JournalRow } from './journal.js';
 import { draftInput, eventInput } from './native-log.js';
 
 /**
@@ -60,6 +60,8 @@ export interface LaneWriter {
   /** The current valid end, if the transcript has not retracted it. */
   turnEndStatus(turnId: string): TurnEndStatus | undefined;
   turnEnd(turnId: string): { status: TurnEndStatus; at: string; error?: string } | undefined;
+  /** A retracted terminal outcome followed by a later turn, with no evidence that the earlier turn resumed. */
+  priorTurnEnd?(turnId: string, laterTurnId: string): ReturnType<LaneWriter['turnEnd']>;
   /** The committed event being corrected, including its original position and payload. */
   event(nativeId: string): NativeWorkbenchEvent | undefined;
   /** The journal sort key (`identity`) of a live event or active draft, or `undefined` if absent or retired. */
@@ -145,7 +147,10 @@ export const inputMetaId = (runId: string): string => `meta:input:${runId}`;
 export const subagentMetaId = (toolCallId: string): string => `meta:subagent:${toolCallId}`;
 
 function readTurnEnd(journal: Journal, key: string, turnId: string): ReturnType<LaneWriter['turnEnd']> {
-  const ended = journal.entity(key, turnMetaId(turnId, 'ended'));
+  return turnOutcome(journal.entity(key, turnMetaId(turnId, 'ended')));
+}
+
+function turnOutcome(ended: JournalRow | undefined): ReturnType<LaneWriter['turnEnd']> {
   if (ended?.kind !== TURN_ENDED) return undefined;
   const payload = ended.payload as { status?: unknown; error?: unknown } | undefined;
   const status = payload?.status;
@@ -344,6 +349,23 @@ export class JournalLaneWriter implements LaneWriter {
 
   turnEnd(turnId: string) {
     return readTurnEnd(this.journal, this.key, turnId);
+  }
+
+  priorTurnEnd(turnId: string, laterTurnId: string): ReturnType<LaneWriter['turnEnd']> {
+    if (turnId === laterTurnId) return;
+    const nativeId = turnMetaId(turnId, 'ended');
+    const reopened = this.journal.locate(this.key, nativeId);
+    // turnReopened retains turnId on its tombstone. Retiring the turn writes a tombstone without it.
+    if (reopened?.kind !== TOMBSTONE_KIND || reopened.turnId !== turnId || reopened.rev < 2) return;
+
+    const start = this.journal.locate(this.key, turnMetaId(turnId, 'started'));
+    const later = this.journal.locate(this.key, turnMetaId(laterTurnId, 'started'));
+    if (start?.kind !== TURN_STARTED || later?.kind !== TURN_STARTED || later.identity >= reopened.seq) return;
+
+    const previous = this.journal.entityRevision(this.key, nativeId, reopened.rev - 1);
+    const end = turnOutcome(previous);
+    if (!previous || previous.turnId !== turnId || !end || end.status === 'interrupted' || previous.seq >= later.identity) return;
+    if (!this.journal.hasTurnChangesAfter(this.key, turnId, previous.seq, reopened.seq)) return end;
   }
 
   event(nativeId: string): NativeWorkbenchEvent | undefined {

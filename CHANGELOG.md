@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Completed Antigravity conversations stay idle when agy restarts with incomplete execution history, so an old turn no longer blocks the next message.
 - Agent settings now let you set a Default work mode for Agents that support multiple work modes (Antigravity, Cursor, TRAE CLI, Droid) and unify work mode and permission mode naming across settings and session pickers. Unconfigured Agents now default to a more permissive non-unrestricted mode (such as Auto + Sandbox on Antigravity, Auto mode on Claude, Auto review on Cursor and TRAE CLI, and Auto (Medium) on Droid) (Web, Mac, Android, iPhone).
 - Lowered long-running Web memory usage: closing subagent panels, side discussions, the desktop side panel, or share previews now releases their content; inline images load at display resolution while the viewer and OCR keep originals; hidden terminals release WebGL contexts; Trace loads pages on demand; and caches trim automatically after idling in the background (Web).
 - Claude questions can recover across a Riffet restart. The auto-mode setup wizard shows its next choice, and queued messages wait while a question or setup page needs an answer in the terminal.

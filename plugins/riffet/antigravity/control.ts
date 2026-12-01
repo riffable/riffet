@@ -1,9 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentContext, AgentHost, AgentStopOptions } from '@riffet/plugin-api/experimental/agent';
 import { required } from './lifecycle.js';
-import { changed, loadContext, nativeStatus, owned, type Hub } from './runtime.js';
+import { changed, foregroundIdle, latestTurn, loadContext, nativeStatus, owned, type Hub } from './runtime.js';
 import { refresh } from './poll.js';
-import { mapLiveSnapshot } from './transcript.js';
 
 export async function runtimeAction(
   hub: Hub,
@@ -48,22 +47,26 @@ export async function interrupt(hub: Hub, host: AgentHost, context: AgentContext
   try {
     await host.terminals.interact(runtime.launch.terminalId, async control => {
       await owned(runtime);
-      if (runtime.stopped || (await nativeStatus(runtime))?.conversation_id !== cascadeId
+      const status = await nativeStatus(runtime);
+      if (runtime.stopped || status?.conversation_id !== cascadeId
         || host.view.session(context.session.id)?.nativeSessionId !== cascadeId) {
         throw host.error('AGY_IDENTITY_CONFLICT', 'The Antigravity terminal changed conversation', 409);
       }
       runtime.snapshot = await runtime.rpc!.snapshot(cascadeId);
-      const execution = mapLiveSnapshot(runtime.snapshot, context.session.id).turns.findLast(turn => !turn.status)?.id;
+      const latest = latestTurn(runtime.snapshot, context.session.id);
+      const execution = latest && !latest.status && !foregroundIdle(runtime, status) ? latest.id : undefined;
       runtime.stream?.abort();
       await runtime.rpc!.call('CancelCascadeInvocation', { cascadeId, killBackgroundTasks: true });
-      // Cancellation acknowledgement may precede the executor's durable end. The pane stays
-      // exclusive until that evidence arrives; no queued Riffet input can start in between.
+      // An active execution can go idle before its durable end arrives. Keep the pane exclusive
+      // until its end or a successor appears. Without an execution, check that both native views are idle.
       for (let attempt = 0; attempt < 15; attempt++) {
         runtime.snapshot = await runtime.rpc!.snapshot(cascadeId);
-        const turns = mapLiveSnapshot(runtime.snapshot, context.session.id).turns;
-        const active = turns.findLast(turn => !turn.status)?.id;
-        if (active && execution && active !== execution) return;
-        if (!active && runtime.snapshot.status === 'CASCADE_RUN_STATUS_IDLE') {
+        const latest = latestTurn(runtime.snapshot, context.session.id);
+        if (execution && latest && latest.id !== execution) return;
+        const stopped = execution
+          ? latest?.id === execution && latest.status && runtime.snapshot.status === 'CASCADE_RUN_STATUS_IDLE'
+          : foregroundIdle(runtime, await nativeStatus(runtime));
+        if (stopped) {
           const screen = await control.screen();
           if (/esc to cancel/i.test(screen ?? '')) await control.keys(['Escape']);
           return;

@@ -101,6 +101,58 @@ it('replays idempotently and settles a streamed draft under the same message ide
   ).toBe(draft.finalId);
   expect(f.lifecycle.find(l => l[0] === 'ended')).toEqual(expect.arrayContaining(['run-a', 'completed']));
 });
+it('preserves a journaled outcome when agy resumes with the steps but omits their executor', async () => {
+  const s = snapshot();
+  s.steps[1].status = 'CORTEX_STEP_STATUS_DONE';
+  s.executors.push({ executionId: 'run-a', lastStepIdx: 1, terminationReason: 'EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL' });
+  const { w, lifecycle } = writer();
+  const signal = new AbortController().signal;
+  await source(() => s).pull(w, signal);
+  expect(w.turnEndStatus('run-a')).toBe('completed');
+
+  s.executors[0].terminationReason = 'EXECUTOR_TERMINATION_REASON_UNSPECIFIED';
+  const restarted = source(() => s);
+  await restarted.pull(w, signal);
+  expect(w.turnEndStatus('run-a')).toBe('completed');
+  s.executors = [];
+  s.status = 'CASCADE_RUN_STATUS_IDLE';
+  await restarted.pull(w, signal);
+  await restarted.settleTurnEnd(w, { turnId: 'run-a', status: 'interrupted', at: '2026-11-13T00:01:00Z' });
+  s.steps.push({ ...s.steps[0], metadata: md('run-b', 2) });
+  s.status = 'CASCADE_RUN_STATUS_RUNNING';
+  await restarted.pull(w, signal);
+  expect(w.turnEndStatus('run-a')).toBe('completed');
+  expect(w.turnEndStatus('run-b')).toBeUndefined();
+  expect(lifecycle.filter(([edge]) => edge === 'reopened')).toEqual([]);
+});
+
+it('restores a proven historical end once and carries it through a same-conversation rebuild', async () => {
+  const s = snapshot();
+  s.steps[1].status = 'CORTEX_STEP_STATUS_DONE';
+  s.steps.push({ ...s.steps[0], metadata: md('run-b', 2) });
+  const { w, lifecycle } = writer();
+  const signal = new AbortController().signal;
+  const reader = source(() => s);
+  await reader.pull(w, signal); // Cursor left by the version that retracted run-a's end.
+  const end = { status: 'failed' as const, at: '2026-11-13T00:00:14.000Z', error: 'model unavailable' };
+  const proof = vi.fn((id, later) => id === 'run-a' && later === 'run-b' ? end : undefined);
+  w.priorTurnEnd = proof;
+  await reader.pull(w, signal);
+  await reader.pull(w, signal);
+  const recorded = ['ended', 'run-a', end.status, end.at, end.error];
+  expect(lifecycle.filter(([edge]) => edge === 'ended')).toEqual([recorded]);
+  expect(proof).toHaveBeenCalledTimes(1);
+
+  w.turnEnd = id => id === 'run-a' && w.turnEndStatus(id) ? end : undefined;
+  w.rebuild = vi.fn(() => { w.turnReopened('run-a', end.at); });
+  s.steps.splice(1, 0, {
+    ...s.steps[1], metadata: md('run-a', 99), plannerResponse: { messageId: 'inserted', response: 'More detail' },
+  });
+  await reader.pull(w, signal);
+  expect(w.rebuild).toHaveBeenCalledOnce();
+  expect(lifecycle.filter(([edge]) => edge === 'ended')).toEqual([recorded, recorded]);
+});
+
 it('keeps the live view over a store it cannot read, and reads nothing yet as caught up', async () => {
   const root = mkdtempSync(join(tmpdir(), 'riffet-agy-store-'));
   try {

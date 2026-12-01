@@ -931,6 +931,7 @@ frame-summary.json                     捕获帧的分片与错误复放
 
 ### 26.2 当前交付行为
 
+- agy 重启后的历史快照可能保留步骤却缺少旧 execution 的 executor 记录。插件保留 Journal 已记录的结局。前台只跟踪当前轨迹的最后一个 execution，空闲时清除活动回合。旧版本在后续用户回合开始后误撤销了结局时，下次同步可根据 Journal 恢复原状态、时间和错误信息。恢复前核对当前步骤、撤销顺序和此后有无新的回合内容。
 - 时间线按原生步骤的接收对象展示通知。`NOTIFY_USER` 取 `notificationContent`；`SYSTEM_MESSAGE` 只取面向用户的 `renderInfo` 展示字段。`renderInfo.hidden`、`agentMessage.hideFromUser` 标记为真的消息，以及 `EPHEMERAL_MESSAGE`，只留在原生记录中。错误按用户可见性展示，后台任务状态来自对应工具的执行记录。旧时间线在下次同步时撤回已显示的内部消息。
 - 选择 Sandbox 时，本次启动的设置同时写入 `toolPermission: "proceed-in-sandbox"` 和 `enableTerminalSandbox: true`。切换到其他权限选项后，终端沙箱开关沿用会话原生设置。[agy 终端沙箱配置](https://antigravity.google/docs/sandbox?tab=cli#cli-configuration)
 - 四端新增 builtin `antigravity` 和 `antigravity-agent` feature。旧客户端不会收到不认识的 backend；保存旧客户端设置不会删除隐藏的 Antigravity 配置。

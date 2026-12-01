@@ -597,50 +597,72 @@ function apply(w: AgentLaneWriter, snapshot: AgySnapshot, mapped: MappedAgyTrans
     w.rebuild('identity-changed');
     previous = undefined;
   }
-  const buildEffective = (prev: Cursor | undefined) => {
-    const oldTurns = new Map(prev?.turns),
-      oldSettled = new Map(prev?.settled);
-    const retainedSettled = new Map<string, string>();
-    const nextSettled: Array<[string, string]> = [];
-    const effectiveTurns: MappedTurn[] = mapped.turns.map(t => {
-      if (externalEnd && externalEnd.turnId === t.id && !t.status) {
-        nextSettled.push([t.id, turnFingerprint(t.id, mapped)]);
-        return {
-          ...t,
-          status: externalEnd.status,
-          endedAt: externalEnd.at,
-          ...(externalEnd.error ? { error: externalEnd.error } : {}),
-        };
+  const oldTurns = new Map(previous?.turns);
+  const oldSettled = new Map(previous?.settled);
+  const oldEvents = new Map(previous?.events);
+  const oldDrafts = new Map(previous?.drafts);
+  const nextSettled: Array<[string, string]> = [];
+  const retainedSettled = new Set<string>();
+  const latest = mapped.turns.at(-1);
+  const effectiveTurns = mapped.turns.map((turn, index): MappedTurn => {
+    if (turn.status) return turn;
+    const fingerprint = oldSettled.get(turn.id);
+    const changedSinceStop = fingerprint !== undefined && turnFingerprint(turn.id, mapped) !== fingerprint;
+    const recorded = w.turnEndStatus(turn.id);
+    if (recorded) {
+      // Executor metadata can disappear or revert to UNSPECIFIED after a restart.
+      // Reopen only when the latest turn supplies fresh output or resumes after an external stop.
+      const resuming = !turn.handedOn && turn === latest && snapshot.status !== 'CASCADE_RUN_STATUS_IDLE' &&
+        (changedSinceStop || (fingerprint === undefined && mapped.drafts.some(draft => {
+          if (draft.event.nativeTurnId !== turn.id) return false;
+          const previousHash = oldDrafts.get(draft.finalId) ?? oldEvents.get(draft.finalId);
+          return previous !== undefined && previousHash !== digest(draft.event);
+        })));
+      if (!resuming) {
+        retainedSettled.add(turn.id);
+        if (fingerprint !== undefined && !changedSinceStop) nextSettled.push([turn.id, fingerprint]);
+        // Older hosts expose only the status. Preserve the original journal entry on an ordinary pull.
+        const end = w.turnEnd?.(turn.id);
+        return { ...turn, status: recorded, endedAt: end?.at ?? turn.at, ...(end?.error ? { error: end.error } : {}) };
       }
-      if (!t.status && oldSettled.has(t.id) && oldTurns.has(t.id)) {
-        const savedFp = oldSettled.get(t.id)!;
-        if (turnFingerprint(t.id, mapped) === savedFp) {
-          retainedSettled.set(t.id, savedFp);
-          nextSettled.push([t.id, savedFp]);
+    } else if (!turn.handedOn && turn !== latest && turn.text && previous && oldTurns.has(turn.id) && w.priorTurnEnd &&
+      !snapshot.executors.some(executor => executor.executionId === turn.id)) {
+      // An older plugin could retract this end long after the next prompt. Restore only
+      // the exact journaled outcome and only while the native steps still match what we read.
+      const later = mapped.turns.find((candidate, i) => i > index && candidate.text !== undefined);
+      const end = later && w.priorTurnEnd(turn.id, later.id);
+      if (end) {
+        const currentIds = new Set(mapped.order);
+        const removed = previous.events.some(([id]) => !currentIds.has(id));
+        const changed = mapped.events.some(event =>
+          event.nativeTurnId === turn.id && oldEvents.get(event.nativeId) !== digest(event));
+        if (!removed && !changed && !mapped.drafts.some(draft => draft.event.nativeTurnId === turn.id)) {
+          return { ...turn, status: end.status, endedAt: end.at, ...(end.error ? { error: end.error } : {}) };
         }
       }
-      return t;
-    });
-    // D1: promote any remaining drafts of an ending turn before turnEnded so partial output is never dropped.
-    const endedTurnIds = new Set<string>(retainedSettled.keys());
-    for (const t of effectiveTurns) if (t.status !== undefined) endedTurnIds.add(t.id);
-    const effectiveEvents: NativeWorkbenchEvent[] = [...mapped.events];
-    const effectiveDrafts: MappedAgyTranscript['drafts'] = [];
-    for (const d of mapped.drafts) {
-      if (d.event.nativeTurnId && endedTurnIds.has(d.event.nativeTurnId)) effectiveEvents.push(d.event);
-      else effectiveDrafts.push(d);
     }
-    return { oldTurns, retainedSettled, nextSettled, effectiveTurns, effectiveEvents, effectiveDrafts };
-  };
-  let state = buildEffective(previous);
-  if (previous && needsIdentityRebuild(previous, mapped.order, new Set(state.effectiveEvents.map(e => e.nativeId)))) {
+    if (externalEnd?.turnId === turn.id) {
+      nextSettled.push([turn.id, turnFingerprint(turn.id, mapped)]);
+      return { ...turn, status: externalEnd.status, endedAt: externalEnd.at, ...(externalEnd.error ? { error: externalEnd.error } : {}) };
+    }
+    return turn;
+  });
+  // D1: promote pending drafts before their end, including when rebuilding the same conversation.
+  const endedTurnIds = new Set(effectiveTurns.filter(t => t.status).map(t => t.id));
+  const effectiveEvents = [...mapped.events];
+  const effectiveDrafts: MappedAgyTranscript['drafts'] = [];
+  for (const draft of mapped.drafts) {
+    if (draft.event.nativeTurnId && endedTurnIds.has(draft.event.nativeTurnId)) effectiveEvents.push(draft.event);
+    else effectiveDrafts.push(draft);
+  }
+  if (previous && needsIdentityRebuild(previous, mapped.order, new Set(effectiveEvents.map(e => e.nativeId)))) {
     w.rebuild('identity-changed');
     previous = undefined;
-    state = buildEffective(undefined);
+    oldTurns.clear();
+    oldEvents.clear();
+    oldDrafts.clear();
+    retainedSettled.clear();
   }
-  const oldEvents = new Map(previous?.events),
-    oldDrafts = new Map(previous?.drafts);
-  const { oldTurns, retainedSettled, nextSettled, effectiveTurns, effectiveEvents, effectiveDrafts } = state;
   const eventDigests = new Map<string, string>();
   const events: Array<[string, string]> = effectiveEvents.map(e => {
     const hash = digest(e);
@@ -655,7 +677,7 @@ function apply(w: AgentLaneWriter, snapshot: AgySnapshot, mapped: MappedAgyTrans
   });
   const turnDigests = new Map<string, string>();
   const turns: Array<[string, string]> = effectiveTurns.map(t => {
-    const hash = retainedSettled.has(t.id) ? oldTurns.get(t.id)! : digest(t);
+    const hash = (retainedSettled.has(t.id) ? oldTurns.get(t.id) : undefined) ?? digest(t);
     turnDigests.set(t.id, hash);
     return [t.id, hash];
   });
@@ -712,7 +734,6 @@ function apply(w: AgentLaneWriter, snapshot: AgySnapshot, mapped: MappedAgyTrans
       startedTurns.add(t.id);
       if (oldTurns.get(t.id) === turnDigests.get(t.id)) return;
       flushPending();
-      // A handed-on turn that an older plugin version ended as completed is left as recorded, not retracted.
       if (!t.status && !t.handedOn && w.turnEndStatus(t.id)) w.turnReopened(t.id, t.at);
       w.turnStarted(t.id, t.at);
       if (t.continuedFrom) {
