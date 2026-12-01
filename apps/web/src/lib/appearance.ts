@@ -17,10 +17,10 @@
 import { useSyncExternalStore } from 'react';
 import {
   APPEARANCE_DEFAULT, validateCustomThemes,
-  type AppearanceBackground, type AppearanceCatalog, type AppearanceFont, type AppearanceLogo, type AppearancePalette, type AppearanceSelection, type CustomCodeSyntax, type ThemeAnsi, type ThemeDesign, type ThemePalette,
+  type AppearanceBackground, type AppearanceCatalog, type AppearanceFont, type AppearanceLogo, type AppearancePalette, type CustomCodeSyntax, type ThemeAnsi, type ThemeDesign, type ThemePalette,
 } from '@contracts';
 import { api } from './api';
-import { effectiveAppearance, fontStack, paletteKey, parseSelection, type EffectiveAppearance } from './appearance-select';
+import { APPEARANCE_SELECTION_TEXT_LIMIT, effectiveAppearance, fontStack, monoFontAlias, paletteKey, parseSelection, type EffectiveAppearance, type WebAppearanceSelection } from './appearance-select';
 import { APPEARANCE_PRUNE_MESSAGE } from './service-worker-strategy';
 import { customThemeCss } from './theme-palette';
 import { readStored, writeStored } from './utils';
@@ -34,7 +34,7 @@ const STYLE_ID = 'riffet-plugin-themes';
 const inert = import.meta.env.MODE === 'share' || typeof window === 'undefined';
 
 interface PaletteData { palette: { light: ThemePalette; dark: ThemePalette }; ansi: ThemeAnsi; design?: ThemeDesign; syntax?: CustomCodeSyntax }
-interface State { selection: AppearanceSelection; catalog?: AppearanceCatalog; palettes: Record<string, PaletteData> }
+interface State { selection: WebAppearanceSelection; catalog?: AppearanceCatalog; palettes: Record<string, PaletteData> }
 
 /** The painted palette in effect: what the theme runtime reads to paint, key caches and colour the terminal. */
 export interface PluginPalette { key: string; revision: string; ansi: ThemeAnsi; hasSyntax?: boolean }
@@ -115,11 +115,12 @@ export async function applyFont(variable: '--font-sans' | '--font-mono', font: F
   const root = document.documentElement;
   const key = font ? `${font.id}:${font.files.map((file) => file.sha256).join(',')}` : undefined;
   const revision = state.catalog?.revision;
+  // Even restoring the current face supersedes a different face still loading.
+  const turn = (fontTurn.get(variable) ?? 0) + 1;
+  fontTurn.set(variable, turn);
   if (loaded.get(variable)?.key === key) return;
   const missed = fontFailed.get(variable);
   if (key && missed?.key === key && missed.revision === revision) return;
-  const turn = (fontTurn.get(variable) ?? 0) + 1;
-  fontTurn.set(variable, turn);
   const previous = loaded.get(variable);
   const restoreDefault = () => {
     root.style.removeProperty(variable);
@@ -191,6 +192,9 @@ function commit(next: State): void {
     injectPaletteCss();
     writeFirstFrame();
     applyUnderlayRoot(background);
+    const local = state.selection.localMonoFont;
+    if (local) document.documentElement.style.setProperty('--local-mono-prefix', `${monoFontAlias(local) ?? JSON.stringify(local)},`);
+    else document.documentElement.style?.removeProperty?.('--local-mono-prefix');
     void applyFont('--font-sans', effective.uiFont);
     void applyFont('--font-mono', effective.monoFont);
   }
@@ -257,7 +261,7 @@ async function fetchCatalog(): Promise<void> {
 
 type Slot = 'palette' | 'uiFont' | 'monoFont' | 'background' | 'logo';
 
-function select(selection: AppearanceSelection, persist = writeStored): void {
+function select(selection: WebAppearanceSelection, persist = writeStored): void {
   persist(SELECTION_KEY, Object.keys(selection).length ? JSON.stringify(selection) : undefined);
   commit({ ...state, selection });
 }
@@ -269,7 +273,17 @@ export function selectPreset(id: string | undefined): void {
 
 /** One slot's own choice, which wins over the preset; `APPEARANCE_DEFAULT` is the host's even when the preset names one. */
 export function selectAppearanceItem(slot: Slot, id: string): void {
-  select({ ...state.selection, [slot]: id });
+  const next = { ...state.selection, [slot]: id };
+  if (slot === 'monoFont') delete next.localMonoFont;
+  select(next);
+}
+
+export function selectLocalMonoFont(family: string): void {
+  const localMonoFont = family.trim();
+  if (!localMonoFont || localMonoFont.length > APPEARANCE_SELECTION_TEXT_LIMIT) return;
+  const next = { ...state.selection, localMonoFont };
+  delete next.monoFont;
+  select(next);
 }
 
 /**
@@ -297,7 +311,7 @@ export function subscribeAppearance(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-export interface AppearanceView { catalog?: AppearanceCatalog; selection: AppearanceSelection; effective: EffectiveAppearance }
+export interface AppearanceView { catalog?: AppearanceCatalog; selection: WebAppearanceSelection; effective: EffectiveAppearance }
 let view: AppearanceView = { selection: state.selection, effective, ...(state.catalog ? { catalog: state.catalog } : {}) };
 subscribeAppearance(() => { view = { selection: state.selection, effective, ...(state.catalog ? { catalog: state.catalog } : {}) }; });
 

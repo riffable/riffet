@@ -17,16 +17,21 @@ export interface EffectiveAppearance {
   logo?: AppearanceLogo;
 }
 
-const KEYS = ['preset', 'palette', 'uiFont', 'monoFont', 'background', 'logo'] as const;
+export interface WebAppearanceSelection extends AppearanceSelection {
+  localMonoFont?: string;
+}
+
+const KEYS = ['preset', 'palette', 'uiFont', 'monoFont', 'localMonoFont', 'background', 'logo'] as const;
+export const APPEARANCE_SELECTION_TEXT_LIMIT = 160;
 
 /** Rebuilds a selection from storage: only known keys with plain, bounded text survive. */
-export function parseSelection(raw: string | null | undefined): AppearanceSelection {
+export function parseSelection(raw: string | null | undefined): WebAppearanceSelection {
   let parsed: unknown;
   try { parsed = raw ? JSON.parse(raw) : undefined; } catch { return {}; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
   const value = parsed as Record<string, unknown>;
-  const selection: AppearanceSelection = {};
-  for (const key of KEYS) if (typeof value[key] === 'string' && value[key].length > 0 && value[key].length <= 160) selection[key] = value[key];
+  const selection: WebAppearanceSelection = {};
+  for (const key of KEYS) if (typeof value[key] === 'string' && value[key].length > 0 && value[key].length <= APPEARANCE_SELECTION_TEXT_LIMIT) selection[key] = value[key];
   return selection;
 }
 
@@ -35,19 +40,27 @@ function pick<T extends { id: string }>(items: readonly T[], stored: string | un
   return fromPreset === undefined ? undefined : items.find((item) => item.id === fromPreset);
 }
 
-export function effectiveAppearance(selection: AppearanceSelection, catalog: AppearanceCatalog | undefined): EffectiveAppearance {
+export function effectiveAppearance(selection: WebAppearanceSelection, catalog: AppearanceCatalog | undefined): EffectiveAppearance {
   if (!catalog) return {};
   const preset = selection.preset === undefined ? undefined : catalog.presets.find((item) => item.id === selection.preset);
   return {
     palette: pick(catalog.palettes, selection.palette, preset?.palette),
     uiFont: pick(catalog.fonts.filter((font) => font.role === 'ui'), selection.uiFont, preset?.fonts?.ui),
-    monoFont: pick(catalog.fonts.filter((font) => font.role === 'mono'), selection.monoFont, preset?.fonts?.mono),
+    monoFont: selection.localMonoFont ? undefined : pick(catalog.fonts.filter((font) => font.role === 'mono'), selection.monoFont, preset?.fonts?.mono),
     background: pick(catalog.backgrounds.filter((item) => item.areas.includes('workbench')), selection.background, preset?.background),
     logo: pick(catalog.logos ?? [], selection.logo, preset?.logo),
   };
 }
 
 const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'monospace', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'cursive', 'fantasy']);
+
+/** Names used by the font picker for the bundled face and the system's private monospace face. */
+export function monoFontAlias(name: string): string | undefined {
+  switch (name.toLowerCase()) {
+    case 'jetbrains mono': return '"JetBrains Mono Variable", "JetBrains Mono"';
+    case 'sf mono': return 'ui-monospace, "SF Mono", Menlo';
+  }
+}
 
 /**
  * The font stack for a plugin font: its own face, its named fallbacks, then the host's stack (which

@@ -315,8 +315,22 @@ export function CodeView({
     if (!host.current) return;
     const clearLink = (view: EditorView) => { if (view.state.field(link).size) view.dispatch({ effects: setLink.of(null) }); };
     let active = true;
+    let fontLayoutPending = false;
+    let fontLayoutFrame = 0;
     let tokenTimer = 0;
     let tokenRun = 0;
+    const refreshFontLayout = (view: EditorView) => {
+      if (!fontLayoutPending || fontLayoutFrame || view.compositionStarted) return;
+      fontLayoutFrame = requestAnimationFrame(() => {
+        fontLayoutFrame = 0;
+        if (view.compositionStarted) return;
+        fontLayoutPending = false;
+        // requestMeasure alone can keep old character widths when the line height is unchanged.
+        const scroll = view.scrollSnapshot();
+        view.setState(view.state);
+        view.dispatch({ effects: scroll });
+      });
+    };
     const tokenize = (view: EditorView) => {
       const run = ++tokenRun;
       const doc = view.state.doc.toString();
@@ -410,7 +424,10 @@ export function CodeView({
           return true;
         },
       }),
-      EditorView.updateListener.of((update) => { if (update.docChanged) scheduleTokens(update.view); }),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) scheduleTokens(update.view);
+        if (fontLayoutPending) refreshFontLayout(update.view);
+      }),
     ];
 
     const extensions = (): Extension[] => [
@@ -429,6 +446,7 @@ export function CodeView({
       EditorView.theme({
         '&': { height: '100%', color: 'var(--fg)', backgroundColor: 'transparent', fontSize: '12px' },
         '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)', lineHeight: '20px' },
+        '.cm-font-metrics': { position: 'absolute', insetInlineStart: 0, top: 0, visibility: 'hidden', width: 'max-content', whiteSpace: 'pre', fontFamily: 'var(--font-mono)', lineHeight: 'normal' },
         '.cm-gutters': { backgroundColor: 'var(--bg-card)', backdropFilter: 'blur(8px)', color: 'var(--fg-4)', border: 'none', cursor: 'pointer' },
         '.cm-lineNumbers .cm-gutterElement': { paddingLeft: '12px', paddingRight: '12px' },
         '.cm-lineNumbers .cm-gutterElement:hover': { color: 'var(--accent)' },
@@ -490,6 +508,25 @@ export function CodeView({
       view.scrollDOM.scrollTop = restored.scrollTop;
       view.scrollDOM.scrollLeft = restored.scrollLeft;
     }
+    // Measure outside the scroller so long lines and scrolling do not resize the sample.
+    const fontSample = document.createElement('span');
+    fontSample.className = 'cm-font-metrics';
+    fontSample.setAttribute('aria-hidden', 'true');
+    fontSample.textContent = '0123456789 abcdefghijklmnopqrstuvwxyz';
+    view.dom.appendChild(fontSample);
+    let previousFontSize: DOMRectReadOnly | undefined;
+    const fontObserver = new ResizeObserver(([entry]) => {
+      const size = entry?.contentRect;
+      if (!size?.width) return;
+      const previous = previousFontSize;
+      previousFontSize = size;
+      if (!previous || (previous.width === size.width && previous.height === size.height)) return;
+      fontLayoutPending = true;
+      refreshFontLayout(view);
+    });
+    fontObserver.observe(fontSample);
+    const finishComposition = () => refreshFontLayout(view);
+    view.contentDOM.addEventListener('compositionend', finishComposition);
     const stats = selectionStatsOf(view.state);
     caretMoved.current?.(stats.line, stats.column);
     selectionStats.current?.(stats);
@@ -515,6 +552,9 @@ export function CodeView({
     tokenize(view);
     return () => {
       active = false;
+      fontObserver.disconnect();
+      view.contentDOM.removeEventListener('compositionend', finishComposition);
+      cancelAnimationFrame(fontLayoutFrame);
       window.clearTimeout(tokenTimer);
       cancelAnimationFrame(frame);
       view.scrollDOM.removeEventListener('scroll', scrolled);

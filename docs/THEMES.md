@@ -221,6 +221,8 @@ manifest 的 `contributes.appearance`（类型在 `packages/contracts/src/appear
 - Web：字体以 `FontFace` 从资产地址加载，写到 `--font-sans` / `--font-mono`，宿主字体栈（含 CJK）跟在后面；终端自带字体栈，不随之变化。背景按 `placement` 决定位置：`overlay` 是工作台上一层不接收指针的满铺图层，按 `opacity` 叠在界面之上；`underlay` 垫在界面底层并按 `surfaceOpacity` 让主卡片半透明透出，支持深色切图 `darkAsset`、`contain` 缩放与角落定位 `position`。标志替换 `BrandMark`、`LiveBrandMark` 与浏览器标签页 favicon，深浅色自动切换 `darkAsset`。
 - macOS：字体用 CoreText 在进程范围注册，作用于转录文字、代码、输入框、终端和 `RiffetFont`；SwiftUI 中直接写 `.font(.system(...))` 的界面仍用系统字体。背景是工作台上不接收点击的覆盖层。
 - 字体加载失败时回到宿主字体栈，不保留上一个插件字体；同一目录修订内不重试，修订变了才再试。
+- Web「排版 → 等宽字体」始终提供默认字体、常用等宽字体和自定义本机字体名。启用的插件字体也在同一列表。选择只保存在当前浏览器，字体缺字或不可用时按当前布局的默认等宽字体栈回退。语法配色在「主题 → 代码高亮」选择。Mac：L，使用原生排版偏好。
+
 - 想改插件配色：主题编辑器的「新建自」可选插件配色，保存时是带新 `custom-…` id 的独立副本。
 - 分享：当前绘制的是插件配色时，分享请求的 `themeId` 为 `plugin-<哈希前 16 位>`，服务端从仍启用的插件读出这份配色，冻结为 `custom-plugin-<哈希>` 的自包含主题；之后卸载插件不影响已冻结的分享。插件已停用则返回 `SHARE_THEME_CHANGED`。
 - 分享的字体与背景：请求的 `appearance` 可带 `uiFont`、`monoFont`、`background`（设备当前生效的声明 ID）。服务端只对仍启用、声明了 `license.redistributable: true` 且文件通过校验的项，把文件复制到分享包的 `appearance/<sha256>.<ext>`，并在冻结的外观里以 `fonts` / `background` 引用；其余项（含未声明许可的）不进包，分享页用自己的字体与背景。复制的文件计入分享包 50 MB 上限与内容哈希；草稿返回的 `appearance` 不含这三个字段。分享页用与工作台相同的 `FontFace` 路径加载字体，背景是同一种满铺图层。Mac 端暂不发送这三个字段，分享仍用默认字体与背景。

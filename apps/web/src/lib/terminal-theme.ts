@@ -1,6 +1,7 @@
 import type { ITheme } from '@xterm/xterm';
 import { colorToHex, composite, parseColor, type TerminalAppearance } from '@contracts';
 import { ansiSlots, ansiSlotsFrom } from './terminal-ansi';
+import { monoFontAlias } from './appearance-select';
 
 export const terminalFont = {
   fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace',
@@ -19,13 +20,8 @@ export const terminalFont = {
 export function resolveTerminalFontFamily(choice: string): string {
   const trimmed = choice.trim();
   if (!trimmed) return terminalFont.fontFamily;
-  const lower = trimmed.toLowerCase();
-  if (lower === 'jetbrains mono') {
-    return '"JetBrains Mono Variable", "JetBrains Mono", "PingFang SC", monospace';
-  }
-  if (lower === 'sf mono') {
-    return 'ui-monospace, "SF Mono", Menlo, "PingFang SC", monospace';
-  }
+  const alias = monoFontAlias(trimmed);
+  if (alias) return `${alias}, "PingFang SC", monospace`;
   const hasMultiple = trimmed.includes(',');
   const quoted = !hasMultiple && /\s/.test(trimmed) && !trimmed.includes('"') && !trimmed.includes("'")
     ? `"${trimmed}"`

@@ -1595,6 +1595,11 @@ html.dark {
   --shadow-peek: 0 0 0 1px var(--line), 0 18px 48px -12px rgb(0 0 0 / 0.7);
 }
 
+/* Inline the shared default so selecting a browser font keeps the platform's fallback stack. */
+html:root {
+  --font-mono: var(--local-mono-prefix,) --theme(--font-mono inline);
+}
+
 /*
  * The bundled faces are for the desktop layout only (the same breakpoint as the `md` variant); a phone
  * keeps its system fonts. Inter's single-storey `a` and round quotes; a monospace face keeps its own glyphs.
@@ -1603,7 +1608,7 @@ html.dark {
   @media (min-height: 501px), (pointer: fine), (pointer: none) {
     html:root {
       --font-sans: "Inter Variable", "Inter Fallback", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
-      --font-mono: "JetBrains Mono Variable", "JetBrains Mono Fallback", "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
+      --font-mono: var(--local-mono-prefix,) "JetBrains Mono Variable", "JetBrains Mono Fallback", "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
     }
     body {
       font-feature-settings: "cv11", "ss03";

@@ -54,7 +54,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'profile', label: msg`个人资料`, group: 'general', icon: IconUser, keywords: 'profile avatar name 头像 昵称' }, // i18n-ignore
   { id: 'general', label: msg`通用设置`, group: 'general', icon: IconSettings2, keywords: 'general language locale settings modal dialog page presentation 语言 地区 设置 弹窗 整页' }, // i18n-ignore
   { id: 'appearance', label: msg`主题`, group: 'appearance', icon: IconSun, keywords: 'theme dark light color palette syntax highlight code 浅色 深色 配色 代码高亮 背景' }, // i18n-ignore
-  { id: 'typography', label: msg`排版`, group: 'appearance', icon: IconWrapText, keywords: 'font typography size density spacing width 字体 字号 间距 阅读列宽' }, // i18n-ignore
+  { id: 'typography', label: msg`排版`, group: 'appearance', icon: IconWrapText, keywords: 'font monospace code font typography size density spacing width 字体 代码字体 等宽字体 字号 间距 阅读列宽' }, // i18n-ignore
   { id: 'sidebar', label: msg`侧栏`, group: 'appearance', icon: IconPanelLeft, keywords: 'sidebar pin navigation order 固定 导航 排序' }, // i18n-ignore
   { id: 'tabs', label: msg`标签页`, group: 'appearance', icon: IconColumns2, keywords: 'tabs preview keep strip inline 临时标签 标题栏' }, // i18n-ignore
   { id: 'views', label: msg`视图`, group: 'appearance', icon: IconPanelRight, keywords: 'views panel dock float 侧边面板 悬浮 停靠' }, // i18n-ignore

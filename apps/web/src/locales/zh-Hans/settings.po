@@ -2099,6 +2099,7 @@ msgid "最多 {0} 个字符"
 msgstr "最多 {0} 个字符"
 
 #: src/app/settings/AuxiliaryPreviewDialog.tsx
+#: src/app/settings/PreferencesSections.tsx
 msgid "最多 {limit} 个字符"
 msgstr "最多 {limit} 个字符"
 

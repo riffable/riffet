@@ -14,8 +14,10 @@ import { Select, Input, Segmented, Switch } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { appIcons, setAppIcon, useAppIcon } from '@/lib/app-icon';
-import { palettesOf, selectAppearanceItem, selectPreset, syncAppearance, useAppearance } from '@/lib/appearance';
+import { palettesOf, selectAppearanceItem, selectLocalMonoFont, selectPreset, syncAppearance, useAppearance } from '@/lib/appearance';
+import { APPEARANCE_SELECTION_TEXT_LIMIT } from '@/lib/appearance-select';
 import { BUILTIN_CODE_THEMES } from '@/lib/code-themes.generated';
+import { promptDialog } from '@/lib/dialogs';
 import {
   ALL_TERMINAL_MOBILE_KEYS, DEFAULT_TERMINAL_MOBILE_KEYS, defaultDisplaySettings,
   MAX_TERMINAL_FONT_SIZE, MAX_TERMINAL_LETTER_SPACING, MAX_TERMINAL_LINE_HEIGHT,
@@ -128,7 +130,7 @@ function CodeThemePreview({ className }: { className?: string }) {
   return (
     <div className={cn('py-3.5', className)}>
       <pre className="overflow-x-auto rounded-lg bg-subtle px-3.5 py-3 font-mono text-xs leading-5 text-fg">
-        {html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{CODE_PREVIEW_SNIPPET}</code>}
+        {html ? <code className="font-mono" dangerouslySetInnerHTML={{ __html: html }} /> : <code className="font-mono">{CODE_PREVIEW_SNIPPET}</code>}
       </pre>
     </div>
   );
@@ -313,21 +315,48 @@ export function ThemeSection() {
   </div>;
 }
 
-/** 排版: the conversation's text size and spacing, with a sample of both. */
+/** Typography preferences with a sample of conversation text and code. */
 export function TypographySection() {
   const { t } = useLingui();
   const display = useDisplaySettings();
-  const { catalog, effective } = useAppearance();
+  const { catalog, effective, selection } = useAppearance();
   const [uiFonts, monoFonts] = [fontsOf(catalog, 'ui'), fontsOf(catalog, 'mono')];
+  const localFamily = selection.localMonoFont;
+  const presetFamily = localFamily && TERMINAL_FONT_PRESETS.find((family) => family.toLowerCase() === localFamily.toLowerCase());
+  const monoFontValue = localFamily ? `local:${presetFamily ?? localFamily}` : effective.monoFont?.id ?? APPEARANCE_DEFAULT;
+  const monoFontChoices = [
+    { value: APPEARANCE_DEFAULT, label: t`默认` },
+    ...TERMINAL_FONT_PRESETS.map((family) => ({ value: `local:${family}`, label: family })),
+    ...(localFamily && !presetFamily ? [{ value: monoFontValue, label: localFamily }] : []),
+    ...monoFonts.map((font) => ({ value: font.id, label: localizedText(font.title) ?? font.id })),
+    { value: 'custom', label: t`自定义字体…` },
+  ];
+  const chooseMonoFont = async (value: string) => {
+    if (value === 'custom') {
+      const name = await promptDialog({ title: t`自定义字体名`, initial: localFamily, placeholder: 'Maple Mono', confirmLabel: t`保存` });
+      const family = name?.trim();
+      if (!family) return;
+      const limit = APPEARANCE_SELECTION_TEXT_LIMIT;
+      if (family.length > limit) {
+        toast.error(t`最多 ${limit} 个字符`);
+        return;
+      }
+      selectLocalMonoFont(family);
+    } else if (value.startsWith('local:')) {
+      selectLocalMonoFont(value.slice('local:'.length));
+    } else {
+      selectAppearanceItem('monoFont', value);
+    }
+  };
   return <div className="grid grid-cols-1 gap-8 @4xl:grid-cols-[minmax(0,1fr)_23rem] @4xl:items-start @4xl:gap-12">
     <div className="flex min-w-0 flex-col gap-6">
       <Group title={t`文字`} action={<span className="text-2xs text-fg-4"><Trans>仅保存在这个浏览器</Trans></span>}>
         {uiFonts.length > 0 && <Row title={t`界面字体`}>
           <AppearanceChoice label={t`界面字体`} items={uiFonts} value={effective.uiFont?.id} onChange={(id) => selectAppearanceItem('uiFont', id)} />
         </Row>}
-        {monoFonts.length > 0 && <Row title={t`等宽字体`}>
-          <AppearanceChoice label={t`等宽字体`} items={monoFonts} value={effective.monoFont?.id} onChange={(id) => selectAppearanceItem('monoFont', id)} />
-        </Row>}
+        <Row title={t`等宽字体`}>
+          <Select label={t`等宽字体`} className="w-48 max-md:w-full" value={monoFontValue} options={monoFontChoices} onChange={(value) => void chooseMonoFont(value)} />
+        </Row>
         <Row title={t`文字大小`}>
           <Segmented<TextSize> size="xs" value={display.textSize} onChange={(textSize) => setDisplaySettings({ textSize })} ariaLabel={t`文字大小`} options={[{ value: 'small', label: t`小` }, { value: 'standard', label: t`标准` }, { value: 'large', label: t`大` }, { value: 'extra-large', label: t`特大` }]} />
         </Row>
@@ -336,12 +365,12 @@ export function TypographySection() {
         </Row>
       </Group>
     </div>
-    {/* The sample demonstrates the size and spacing chosen above. */}
     <div className="min-w-0 @4xl:sticky @4xl:top-6">
       <Group title={t`预览`}>
         <div className="flex flex-col py-4" style={{ gap: display.density === 'compact' ? 6 : display.density === 'relaxed' ? 14 : 10 }}>
           <p className="text-base font-medium text-fg"><Trans>今天的工作</Trans></p>
           <p className="text-sm text-fg-2"><Trans>检查项目进度，继续处理会话。</Trans></p>
+          <CodeThemePreview className="py-0" />
         </div>
       </Group>
     </div>
