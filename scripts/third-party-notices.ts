@@ -24,6 +24,59 @@ interface Shipped { manifest: Manifest; directory: string; outputs: Set<string> 
 const MODULES = `${sep}node_modules${sep}`;
 // LICENSE, LICENCE.md, COPYING, NOTICE.txt, LICENSE-MIT, ThirdPartyNotices…; Apache-2.0 §4(d) needs NOTICE verbatim.
 const LEGAL = /^(licen[cs]e|copying|notice|unlicense|third[-_]?party)/i;
+// Match SPDX identifiers and their common long names. LGPL is a different license family.
+const STRONG_COPYLEFT = /\b(?:(?:A?GPL|SSPL)(?:v\d+)?\b|GNU (?:Affero )?General Public License\b|Server Side Public License\b)/i;
+
+function splitTopLevel(expression: string, operator: 'OR' | 'AND'): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expression.length; i++) {
+    const ch = expression[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && expression.startsWith(operator, i)) {
+      const before = i > 0 ? expression[i - 1] : '';
+      const after = expression[i + operator.length] ?? '';
+      if ((!before || /\s|\)/.test(before)) && (!after || /\s|\(/.test(after))) {
+        parts.push(expression.slice(start, i).trim());
+        i += operator.length - 1;
+        start = i + 1;
+      }
+    }
+  }
+  if (parts.length) parts.push(expression.slice(start).trim());
+  return parts;
+}
+
+function stripOuterParens(expression: string): string {
+  let text = expression.trim();
+  while (text.startsWith('(') && text.endsWith(')')) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let i = 0; i < text.length - 1; i++) {
+      if (text[i] === '(') depth++;
+      else if (text[i] === ')') {
+        depth--;
+        if (depth === 0) { wrapsWhole = false; break; }
+      }
+    }
+    if (!wrapsWhole) break;
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+/** Dual-licensed expressions (`A OR B`) are allowed when at least one branch is permitted; `AND` requires every branch. */
+function isProhibitedLicense(expression: string): boolean {
+  const text = stripOuterParens(expression);
+  if (!text) return false;
+  const orParts = splitTopLevel(text, 'OR');
+  if (orParts.length > 1) return orParts.every(isProhibitedLicense);
+  const andParts = splitTopLevel(text, 'AND');
+  if (andParts.length > 1) return andParts.some(isProhibitedLicense);
+  return STRONG_COPYLEFT.test(text);
+}
 const RUNTIME = 'node_modules';
 // @viz-js/viz ships a MIT wrapper (its package.json declares MIT and the repository LICENSE carries
 // Michael Daines's copyright) around a WebAssembly build of Graphviz. The build also includes code
@@ -39,12 +92,12 @@ const GRAPHVIZ_TEXTS: ReadonlyArray<readonly [string, string]> = [
 ];
 const LICENSE_DIRECTORY = join(dirname(fileURLToPath(import.meta.url)), 'licenses');
 
-// By name and version: pnpm installs one version once per set of peers it resolves against.
-const packages = new Map<string, Shipped>();
-const installed = new Set<string>();
-
-function add(directory: string, output: string): Manifest {
+function add(packages: Map<string, Shipped>, directory: string, output: string): Manifest {
   const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as Manifest;
+  const license = licenseOf(manifest);
+  if (license && isProhibitedLicense(license)) {
+    throw new Error(`${manifest.name}@${manifest.version} declares a prohibited license (${license})`);
+  }
   const key = `${manifest.name}@${manifest.version}`;
   let entry = packages.get(key);
   if (!entry) packages.set(key, entry = { manifest, directory: realpathSync(directory), outputs: new Set() });
@@ -66,20 +119,6 @@ function resolvePackage(name: string, from: string): string | undefined {
     const candidate = join(directory, 'node_modules', name);
     if (existsSync(join(candidate, 'package.json'))) return candidate;
     if (directory === dirname(directory)) return undefined;
-  }
-}
-
-function addInstalled(directory: string): void {
-  const real = realpathSync(directory);
-  if (installed.has(real)) return;
-  installed.add(real);
-  const manifest = add(real, RUNTIME);
-  // npm installs non-optional peers too; optional dependencies exist only on matching platforms.
-  const required = Object.keys(manifest.dependencies ?? {});
-  for (const name of new Set([...required, ...Object.keys(manifest.optionalDependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})])) {
-    const dependency = resolvePackage(name, real);
-    if (dependency) addInstalled(dependency);
-    else if (required.includes(name) && !Object.hasOwn(manifest.optionalDependencies ?? {}, name)) throw new Error(`${manifest.name} depends on ${name}, which is not installed`);
   }
 }
 
@@ -146,13 +185,35 @@ function legalText(entry: Shipped): string {
   return [...texts].map(([name, text]) => fenced(name, text)).join('\n\n');
 }
 
+/** Collect the installed production tree, applying the same license rule as the build. */
+export function collectInstalledPackages(names: string[], from: string): Map<string, Shipped> {
+  // By name and version: pnpm installs one version once per set of peers it resolves against.
+  const packages = new Map<string, Shipped>();
+  const installed = new Set<string>();
+  function visit(directory: string): void {
+    const real = realpathSync(directory);
+    if (installed.has(real)) return;
+    installed.add(real);
+    const manifest = add(packages, real, RUNTIME);
+    // npm installs non-optional peers too; optional dependencies exist only on matching platforms.
+    const required = Object.keys(manifest.dependencies ?? {});
+    for (const name of new Set([...required, ...Object.keys(manifest.optionalDependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})])) {
+      const dependency = resolvePackage(name, real);
+      if (dependency) visit(dependency);
+      else if (required.includes(name) && !Object.hasOwn(manifest.optionalDependencies ?? {}, name)) throw new Error(`${manifest.name} depends on ${name}, which is not installed`);
+    }
+  }
+  for (const name of names) {
+    const directory = resolvePackage(name, from);
+    if (!directory) throw new Error(`Production dependency ${name} is not installed`);
+    visit(directory);
+  }
+  return packages;
+}
+
 function notices(runtimeManifest: string, bundledDirectory: string): string {
   const runtime = JSON.parse(readFileSync(runtimeManifest, 'utf8')) as { version: string; dependencies: Record<string, string> };
-  for (const name of Object.keys(runtime.dependencies)) {
-    const directory = resolvePackage(name, process.cwd());
-    if (!directory) throw new Error(`Runtime dependency ${name} is not installed`);
-    addInstalled(directory);
-  }
+  const packages = collectInstalledPackages(Object.keys(runtime.dependencies), process.cwd());
   for (const list of readdirSync(bundledDirectory).filter(name => name.endsWith('.json')).sort()) {
     const output = basename(list, '.json');
     for (const id of JSON.parse(readFileSync(join(bundledDirectory, list), 'utf8')) as string[]) {
@@ -160,7 +221,7 @@ function notices(runtimeManifest: string, bundledDirectory: string): string {
       const path = id.replace(/^\0/, '');
       if (/^[^/]+:/.test(path)) continue;
       const directory = packageDirectory(resolve(path));
-      if (directory) add(directory, output);
+      if (directory) add(packages, directory, output);
     }
   }
   const label = ({ manifest }: Shipped) => `${manifest.name} ${manifest.version}`;
@@ -179,6 +240,8 @@ function notices(runtimeManifest: string, bundledDirectory: string): string {
   ].join('\n\n') + '\n';
 }
 
-const [runtimeManifest, bundledDirectory, output, ...rest] = process.argv.slice(2);
-if (!output || rest.length) throw new Error('Usage: tsx scripts/third-party-notices.ts <runtime-package.json> <bundled-files-dir> <output.md>');
-writeFileSync(output, notices(runtimeManifest!, bundledDirectory!));
+if (import.meta.main) {
+  const [runtimeManifest, bundledDirectory, output, ...rest] = process.argv.slice(2);
+  if (!output || rest.length) throw new Error('Usage: tsx scripts/third-party-notices.ts <runtime-package.json> <bundled-files-dir> <output.md>');
+  writeFileSync(output, notices(runtimeManifest!, bundledDirectory!));
+}

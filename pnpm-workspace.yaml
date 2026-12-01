@@ -8,3 +8,5 @@ overrides:
   # One KaTeX for the whole tree: the web app loads the direct dependency's stylesheet, so
   # rehype-katex and mermaid must render the class names that stylesheet targets.
   katex: 0.19.1
+  # Vite and the other build tools must use the same pinned Rollup release.
+  rollup: 4.63.5

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { PNG } from 'pngjs';
+import sharp from 'sharp';
 import UTIF from 'utif';
 import { escapeHtml } from './document.js';
 import { extensionOf } from './formats.js';
@@ -9,12 +9,11 @@ const PIXELS = 4_000_000;
 function checkSize(width: number, height: number): void {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0 || width * height > PIXELS) throw new Error('图片尺寸超过预览限制');
 }
-function pngImage(width: number, height: number, rgba: Uint8Array | Uint8ClampedArray, name: string): string {
+async function pngImage(width: number, height: number, rgba: Uint8Array | Uint8ClampedArray, name: string): Promise<string> {
   checkSize(width, height);
   if (rgba.byteLength !== width * height * 4) throw new Error('图片像素数据不完整');
-  const image = new PNG({ width, height });
-  image.data = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength);
-  const png = PNG.sync.write(image);
+  const data = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength);
+  const png = await sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer();
   return `<img src="data:image/png;base64,${png.toString('base64')}" width="${width}" height="${height}" alt="${escapeHtml(name)}">`;
 }
 
@@ -32,7 +31,7 @@ export async function imagePreview({ data, name }: PreviewParseInput): Promise<P
       pixels += width * height;
       if (pixels > PIXELS) { images.push('<p class="muted">仅显示前一部分页面</p>'); break; }
       UTIF.decodeImage(buffer, page);
-      images.push(pngImage(page.width, page.height, UTIF.toRGBA8(page), name));
+      images.push(await pngImage(page.width, page.height, UTIF.toRGBA8(page), name));
     }
     if (pages.length > 8) images.push('<p class="muted">仅显示前 8 页</p>');
   } else if (extension === 'heic' || extension === 'heif') {
@@ -47,7 +46,7 @@ export async function imagePreview({ data, name }: PreviewParseInput): Promise<P
       if (!first) throw new Error('未找到图片');
       checkSize(first.width, first.height);
       const image = await first.decode();
-      images.push(pngImage(image.width, image.height, image.data, name));
+      images.push(await pngImage(image.width, image.height, image.data, name));
     } finally { pictures.dispose(); }
   } else throw new Error('此图片格式使用原始图片预览');
   if (!images.length) throw new Error('未找到图片');

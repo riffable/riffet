@@ -38,7 +38,6 @@ Package.resolved or RiffetKit's Kotlin dependencies contain a library this file 
 | Inter (variable) | `Fonts/InterVariable.ttf` | 4.1 | OFL-1.1 | https://github.com/rsms/inter | `Licenses/Inter.txt` |
 | JetBrains Mono (variable) | `Fonts/JetBrainsMono-Variable.ttf` | 2.304 | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono | `Licenses/JetBrainsMono.txt` |
 | Lucide icons, in `Icons.xcassets` | `lucide-react` | package.json | ISC | https://github.com/lucide-icons/lucide | `Licenses/lucide.txt` |
-| Heroicons, in `Icons.xcassets/web` | `@heroicons/react` | package.json | MIT | https://github.com/tailwindlabs/heroicons | `Licenses/heroicons.txt` |
 | Phosphor Icons, in `Icons.xcassets` | `@phosphor-icons/react` | package.json | MIT | https://github.com/phosphor-icons/react | `Licenses/phosphor.txt` |
 | Tabler Icons, in `Icons.xcassets/tabler` | `tabler-icons` | 3.35.0 | MIT | https://github.com/tabler/tabler-icons | `Licenses/tabler.txt` |
 | Material Symbols, in `Icons.xcassets/material-symbols` | `material-symbols` | apps/mobile/shared/NOTICE | Apache-2.0 | https://github.com/google/material-design-icons | `Licenses/material-symbols.txt` |

@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import ReactMarkdown from 'react-markdown';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import type { Nodes } from 'mdast';
 import { rewriteVisualizationReferences, visualizationReferenceFromHref, type VisualizationReference } from '../../../../packages/timeline/src/index.js';
 import type { ShareDraftProgress, ShareResource, ShareSnapshot } from '../../../../packages/contracts/src/share.js';
 import type { Store } from '../store.js';
@@ -35,11 +35,8 @@ const imageExtensions: Record<string, string> = {
   'image/avif': '.avif', 'image/bmp': '.bmp',
 };
 
-interface MarkdownNode {
-  type: string; url?: string; lang?: string; value?: string; alt?: string; identifier?: string;
-  children?: MarkdownNode[]; position?: { start: { offset?: number }; end: { offset?: number } };
-}
 interface MarkdownImage { start: number; end: number; source: string; alt: string; definition?: string }
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
 
 function isMarkdownFence(lang: string): boolean {
   const token = lang.trim().toLowerCase().split(/[\s:,]/, 1)[0] ?? '';
@@ -51,31 +48,34 @@ function isMarkdownFence(lang: string): boolean {
 function markdownReferences(text: string, depth = 0): { images: MarkdownImage[]; languages: string[]; visualizations: VisualizationReference[] } {
   const images: MarkdownImage[] = [], languages: string[] = [];
   const visualizations: VisualizationReference[] = [];
-  const collect = () => (tree: MarkdownNode) => {
-    const nodes: MarkdownNode[] = [];
-    const visit = (node: MarkdownNode) => { nodes.push(node); node.children?.forEach(visit); };
-    visit(tree);
-    const definitions = new Map(nodes.filter(node => node.type === 'definition').map(node => [node.identifier, node.url]));
-    const imageDefinitions = new Set(nodes.filter(node => node.type === 'imageReference').map(node => node.identifier));
-    for (const node of nodes) {
-      const visualization = node.type === 'link' ? visualizationReferenceFromHref(node.url) : undefined;
-      if (visualization) visualizations.push(visualization);
-      if (node.type === 'code' && node.lang) {
-        const lang = node.lang.toLowerCase();
-        languages.push(lang);
-        if (depth < 2 && node.value && isMarkdownFence(node.lang)) {
-          const nested = markdownReferences(node.value, depth + 1);
-          languages.push(...nested.languages);
-          visualizations.push(...nested.visualizations);
-        }
-      }
-      const source = node.type === 'image' ? node.url : node.type === 'imageReference' ? definitions.get(node.identifier) : undefined;
-      const start = node.position?.start.offset, end = node.position?.end.offset;
-      if (source && start !== undefined && end !== undefined) images.push({ start, end, source, alt: node.alt ?? '' });
-      if (node.type === 'definition' && imageDefinitions.has(node.identifier) && node.url && start !== undefined && end !== undefined) images.push({ start, end, source: node.url, alt: '', definition: node.identifier });
-    }
+  const nodes: Nodes[] = [];
+  const visit = (node: Nodes) => {
+    nodes.push(node);
+    if ('children' in node) node.children.forEach(visit);
   };
-  renderToStaticMarkup(createElement(ReactMarkdown, { children: text, remarkPlugins: [remarkGfm, collect], components: { img: () => null } }));
+  visit(markdownParser.parse(text));
+  const definitions = new Map(nodes.filter(node => node.type === 'definition').map(node => [node.identifier, node.url]));
+  const imageDefinitions = new Set(nodes.filter(node => node.type === 'imageReference').map(node => node.identifier));
+  for (const node of nodes) {
+    const visualization = node.type === 'link' ? visualizationReferenceFromHref(node.url) : undefined;
+    if (visualization) visualizations.push(visualization);
+    if (node.type === 'code' && node.lang) {
+      languages.push(node.lang.toLowerCase());
+      if (depth < 2 && node.value && isMarkdownFence(node.lang)) {
+        const nested = markdownReferences(node.value, depth + 1);
+        languages.push(...nested.languages);
+        visualizations.push(...nested.visualizations);
+      }
+    }
+    const start = node.position?.start.offset, end = node.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    if (node.type === 'image' || node.type === 'imageReference') {
+      const source = node.type === 'image' ? node.url : definitions.get(node.identifier);
+      if (source) images.push({ start, end, source, alt: node.alt ?? '' });
+    } else if (node.type === 'definition' && imageDefinitions.has(node.identifier) && node.url) {
+      images.push({ start, end, source: node.url, alt: '', definition: node.identifier });
+    }
+  }
   return { images, languages, visualizations };
 }
 

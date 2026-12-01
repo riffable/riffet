@@ -1,13 +1,14 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import ReactMarkdown from 'react-markdown';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough';
+import remarkRehype from 'remark-rehype';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import { toHtml } from 'hast-util-to-html';
 import katex from 'katex';
 import { randomUUID } from 'node:crypto';
 import { DOMParser, type Node as XmlNode, type Element as XmlElement } from '@xmldom/xmldom';
@@ -32,7 +33,7 @@ type ImageReference = NonNullable<PreviewFragment['images']>[number];
 
 // Start with GitHub's schema. Source HTML cannot supply styles, scripts or executable attributes;
 // KaTeX runs only after the untrusted tree has been cleaned.
-const markdownSchema = {
+const markdownSchema: typeof defaultSchema = {
   ...defaultSchema,
   attributes: {
     ...defaultSchema.attributes,
@@ -117,24 +118,54 @@ function collectMarkdownImages(dark: boolean, images: ImageReference[]) {
   };
 }
 
+function imageSize(value: unknown): string | undefined {
+  const size = Number(value);
+  return size > 0 && size <= 4096 ? `${size}px` : undefined;
+}
+
+function applyMarkdownHtmlPolicy(parent: Root | Element): void {
+  for (const [index, element] of parent.children.entries()) {
+    if (element.type !== 'element') continue;
+    if (element.tagName === 'img') {
+      const { src, width, height, alt = '' } = element.properties;
+      if (typeof src !== 'string' || !(markdownImageUrl(src) || imageToken(src))) {
+        parent.children[index] = { type: 'element', tagName: 'span', properties: {}, children: [{ type: 'text', value: String(alt) }] };
+        continue;
+      }
+      const imageWidth = typeof width === 'string' && /^(?:100|[1-9]?\d)%$/.test(width) ? width : imageSize(width);
+      const imageHeight = imageSize(height);
+      const style = [imageWidth && `width:${imageWidth}`, imageHeight && `height:${imageHeight}`].filter(Boolean).join(';');
+      element.properties = { src, alt, loading: 'lazy', decoding: 'async', ...(style ? { style } : {}) };
+    }
+    if (element.tagName === 'th' || element.tagName === 'td') {
+      const { align } = element.properties;
+      delete element.properties.align;
+      // The preview stylesheet sets text-align, so GFM table alignment needs an inline value.
+      if (typeof align === 'string' && /^[a-z-]+$/i.test(align)) element.properties.style = `text-align:${align}`;
+    }
+    // The sanitizer keeps href on links and cite on quotes and edits. Only fragment URLs survive.
+    if (typeof element.properties.href === 'string' && !element.properties.href.startsWith('#')) element.properties.href = '';
+    if (typeof element.properties.cite === 'string' && !element.properties.cite.startsWith('#')) element.properties.cite = '';
+    applyMarkdownHtmlPolicy(element);
+  }
+}
+
 /** Parse only sanitized HTML; the parent process resolves selected local image tokens. */
 function markdownHtml(source: string, dark: boolean, images: ImageReference[]): string {
-  return renderToStaticMarkup(createElement(ReactMarkdown, {
-    children: source,
-    remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkCjkFriendly, [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }], remarkMath],
-    rehypePlugins: [rehypeRaw, [rehypeSanitize, markdownSchema], () => collectMarkdownImages(dark, images), [rehypeKatex, mathOptions]],
-    urlTransform: (url, key) => key === 'src' ? (markdownImageUrl(url) || imageToken(url) ? url : '') : (url.startsWith('#') ? url : ''),
-    components: {
-      img: ({ src, srcSet, alt, width, height }) => src && (markdownImageUrl(src) || imageToken(src))
-        ? createElement('img', {
-          src, ...(srcSet ? { srcSet } : {}), alt: alt ?? '', loading: 'lazy', decoding: 'async',
-          style: {
-            ...(typeof width === 'string' && /^(?:100|[1-9]?\d)%$/.test(width) ? { width } : Number(width) > 0 && Number(width) <= 4096 ? { width: Number(width) } : {}),
-            ...(Number(height) > 0 && Number(height) <= 4096 ? { height: Number(height) } : {}),
-          },
-        }) : createElement('span', null, alt ?? ''),
-    },
-  }));
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm, { singleTilde: false })
+    .use(remarkCjkFriendly)
+    .use(remarkCjkFriendlyGfmStrikethrough, { singleTilde: false })
+    .use(remarkMath)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(rehypeRaw)
+    .use(rehypeSanitize, markdownSchema)
+    .use(() => collectMarkdownImages(dark, images))
+    .use(rehypeKatex, mathOptions);
+  const tree = processor.runSync(processor.parse(source), source);
+  applyMarkdownHtmlPolicy(tree);
+  return toHtml(tree);
 }
 
 function formatFrontmatterValue(value: unknown): string {

@@ -54,6 +54,7 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
   { when: /^apps\/(web|macos|mobile)\//, run: 'pnpm check:design' },
   { when: /^apps\/web\/src\//, run: 'pnpm check:servers' },
   { when: /^apps\/(web|macos|mobile|server)\//, run: 'pnpm check:perf' },
+  { when: /^(?:package\.json|pnpm-(?:workspace|lock)\.yaml|scripts\/(?:check-deps\.mjs|(?:runtime-package|third-party-notices)\.ts)|apps\/(?:mobile\/(?:gradle\/libs\.versions\.toml|iosApp\/project\.yml)|macos\/project\.yml)|(?:apps|packages|plugins)\/.*\.(?:[cm]?[jt]s|[jt]sx|css))$/, run: 'pnpm check:deps' },
   { when: /^apps\/web\//, run: 'pnpm check:motion' },
   { when: /^apps\/web\/src\/.*\.tsx$/, run: 'pnpm check:a11y' },
   { when: /^apps\/web\/src\/.*\.tsx?$/, run: 'pnpm i18n:check' },

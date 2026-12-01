@@ -34,6 +34,14 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Production dependency references, pins and licenses
+        env:
+          RELEASE_REF: ${{ inputs.ref }}
+        run: |
+          # A manual release rebuild may check out a tag that predates this check.
+          if [ -z "$RELEASE_REF" ] || [ -f scripts/check-deps.mjs ]; then
+            pnpm check:deps
+          fi
       - name: Typecheck
         run: pnpm typecheck
         # The whole-repo program needs more than the ~2 GB heap Node picks on the 7 GB macOS runner.
