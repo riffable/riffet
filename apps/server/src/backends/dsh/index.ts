@@ -137,6 +137,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
         { id: 'danger-full-access', label: 'Full access', description: 'No sandbox and no approval prompts' },
         { id: 'auto', label: 'Auto review (experimental)', shortLabel: 'Auto review', description: 'The agent\'s own model reviews each tool call before it runs with full access, and a denied call asks you; it costs extra tokens and can misjudge' },
       ],
+      defaultPermission: 'auto',
       interactionTransport: 'protocol',
       supportsResume: true,
       supportsInterrupt: true,

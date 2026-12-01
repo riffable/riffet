@@ -622,7 +622,7 @@ msgstr "Dock to side"
 msgid "先停止当前任务再交接"
 msgstr "Stop the current task before handing it off"
 
-#: src/app/session/ComposerPickers.tsx
+#: src/app/session/ApprovalPicker.tsx
 msgid "先出方案，确认后再动手"
 msgstr "Plan first, then act after you confirm"
 
@@ -877,7 +877,7 @@ msgstr "Another agent"
 msgid "只能收藏位图图片"
 msgstr "Only bitmap images can be favorited"
 
-#: src/app/session/ComposerPickers.tsx
+#: src/app/session/ApprovalPicker.tsx
 msgid "只读问答，不修改文件"
 msgstr "Read-only Q&A; doesn't modify files"
 
@@ -1219,6 +1219,16 @@ msgstr "Expand"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "展开对比 ({0})"
 msgstr "Expand compare ({0})"
+
+#: src/app/session/ApprovalPicker.tsx
+#: src/app/session/ComposerPickers.tsx
+msgid "工作模式"
+msgstr "Work mode"
+
+#. placeholder {0}: currentMode.label
+#: src/app/session/ApprovalPicker.tsx
+msgid "工作模式：{0}"
+msgstr "Work mode: {0}"
 
 #: src/app/session/Activities.tsx
 #: src/app/session/TimelineTools.tsx
@@ -2195,16 +2205,6 @@ msgstr "Model service authentication failed"
 msgid "模型输出速度 · 最近 {0} 秒内{tokens} ÷ {window}"
 msgstr "Model output speed · {tokens} in the last {0} seconds ÷ {window}"
 
-#: src/app/session/ApprovalPicker.tsx
-#: src/app/session/ComposerPickers.tsx
-msgid "模式"
-msgstr "Mode"
-
-#. placeholder {0}: currentMode.label
-#: src/app/session/ApprovalPicker.tsx
-msgid "模式：{0}"
-msgstr "Mode: {0}"
-
 #: src/app/session/ComposerControls.tsx
 msgid "正在停止"
 msgstr "Stopping"
@@ -2571,7 +2571,7 @@ msgstr "Zoom out"
 msgid "缩小 · {0}滚轮"
 msgstr "Zoom out · {0}scroll"
 
-#: src/app/session/ComposerPickers.tsx
+#: src/app/session/ApprovalPicker.tsx
 msgid "自主读写文件、执行命令"
 msgstr "Reads and writes files and runs commands on its own"
 

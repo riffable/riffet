@@ -332,16 +332,16 @@ msgid "无法保存模型设置"
 msgstr "无法保存模型设置"
 
 #: src/app/terminal/NativeSession.tsx
+msgid "无法切换工作模式"
+msgstr "无法切换工作模式"
+
+#: src/app/terminal/NativeSession.tsx
 msgid "无法切换权限模式"
 msgstr "无法切换权限模式"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "无法切换模型"
 msgstr "无法切换模型"
-
-#: src/app/terminal/NativeSession.tsx
-msgid "无法切换模式"
-msgstr "无法切换模式"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "无法另开会话"

@@ -1,5 +1,5 @@
 import { useLingui } from '@lingui/react/macro';
-import type { LaunchTarget, NativeBackendCatalogEntry, NativeBackendId } from '@contracts';
+import { defaultBackendMode, defaultBackendPermission, type LaunchTarget, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { ApprovalPicker } from './ApprovalPicker';
 import { ModePicker } from './Composer';
 import { ModelPicker } from './ModelPicker';
@@ -68,10 +68,10 @@ export function LaunchTargetBar({ value, onChange, backends, projectId, disabled
         onParamChange={(id, next) => applyChoice(withParam(id, next))}
       />
       {showMode && capabilities?.supportsModeSelection && modes.length > 0 && (
-        <ModePicker modes={modes} value={value.mode ?? modes.find((mode) => mode.id === 'agent')?.id ?? modes[0]?.id} disabled={disabled} onChange={(id) => onChange({ mode: id })} />
+        <ModePicker modes={modes} value={value.mode ?? defaultBackendMode(capabilities)} disabled={disabled} onChange={(id) => onChange({ mode: id })} />
       )}
       {capabilities?.supportsPermissionSelection && permissions.length > 0 && (
-        <ApprovalPicker side="bottom" options={permissions} value={value.approval ?? permissions[0]?.id ?? ''} disabled={disabled} onChange={(id) => onChange({ approval: id })} />
+        <ApprovalPicker side="bottom" options={permissions} value={value.approval ?? defaultBackendPermission(capabilities) ?? ''} disabled={disabled} onChange={(id) => onChange({ approval: id })} />
       )}
     </>
   );

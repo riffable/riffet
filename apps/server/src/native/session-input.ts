@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { isAssistantBackend, type AgentMember, type NativeBackendId, type NativeSessionInput, type Project } from '../../../../packages/contracts/src/index.js';
+import { defaultBackendMode, defaultBackendPermission, isAssistantBackend, type AgentMember, type NativeBackendId, type NativeSessionInput, type Project } from '../../../../packages/contracts/src/index.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import type { NativeBackendService } from '../backends/service.js';
 import { AppError, requireString } from '../errors.js';
@@ -82,8 +82,8 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   if(nativeSessionId!==undefined)nativeBackends.catalog.validateNativeSessionId(backendId,nativeSessionId);
   const requestedModel=body.model===undefined?((memberUsesBackend?member?.target?.model:undefined)||(applyBackendDefaults?defaults?.model:undefined)||profileModel||legacyDefaults(backendId,savedSettings).model||undefined):requireSessionModel(body.model,purpose==='discussion');
   const model=requestedModel===undefined?undefined:nativeBackends.catalog.normalizeModel(backendId,selectedProfile.id,requestedModel);
-  // A backend whose modes do not include `agent` (TRAE CLI calls it `default`) starts in its first one.
-  const fallbackMode=capabilities.supportsModeSelection&&!capabilities.modes.some(item=>item.id==='agent')?capabilities.modes[0]?.id??'agent':'agent';
+  // A backend whose modes declare a default starts there; otherwise fall back to `agent` or its first mode.
+  const fallbackMode=defaultBackendMode(capabilities);
   const mode=body.mode===undefined?(applyBackendDefaults?defaults?.mode:undefined)??legacyDefaults(backendId,savedSettings).mode??fallbackMode:requireString(body.mode,'mode',100);
   // The conversation's tool groups: an explicit pick from the caller, or the team member's default
   // grants so every member session (continuous, fresh, @call, background run, channel) inherits them.
@@ -102,7 +102,7 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   }else if(mode!=='agent')throw new AppError('NATIVE_MODE_UNSUPPORTED','This backend does not support the requested mode');
   const memberApproval=member?.target?.permissionMode;
   const fallbackApproval=memberApproval&&capabilities.supportsPermissionSelection&&capabilities.permissions.some(item=>item.id===memberApproval)?memberApproval:undefined;
-  const approval=body.approval===undefined?(fallbackApproval??(applyBackendDefaults?defaults?.approval:undefined)):requireString(body.approval,'approval',100);
+  const approval=body.approval===undefined?(fallbackApproval??(applyBackendDefaults?defaults?.approval:undefined)??defaultBackendPermission(capabilities)):requireString(body.approval,'approval',100);
   // Internal background runs for standing team members launch with `dontAsk`; drivers that
   // declare `startsNewTopic` enforce it via standing hooks even when `dontAsk` is not offered
   // in the interactive composer picker (Cursor, Antigravity).

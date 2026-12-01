@@ -1,4 +1,6 @@
 import type { ReactNode, SVGProps } from 'react';
+import { i18n, type MessageDescriptor } from '@lingui/core';
+import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
 import { IconFilePenLine, IconInfinity, IconListTodo, IconMessageCircleQuestion, IconSparkles } from '@/components/icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -41,7 +43,8 @@ export function usePermissionIconStyle(): PermissionIconStyle {
 
 const riskyModes = ['unrestricted', 'bypassPermissions', 'danger-full-access', 'always-proceed', 'never', 'high'];
 /** Shown in the warning colour: a mode that lets everything through, or one the server marks as not working on this profile. */
-const warned = (options: NativeBackendOption[], mode: string) => riskyModes.includes(mode) || options.find((option) => option.id === mode)?.tone === 'warning';
+export const isWarnedPermission = (options: NativeBackendOption[], mode: string) => riskyModes.includes(mode) || options.find((option) => option.id === mode)?.tone === 'warning';
+const warned = isWarnedPermission;
 
 /**
  * Maps every backend's permission id onto one of 7 semantic tiers so no two choices in the same
@@ -174,8 +177,20 @@ const modeIcons: Record<string, typeof IconInfinity> = {
   'accept-edits': IconFilePenLine,
   auto: IconSparkles,
 };
-/** The glyph for an agent mode (`capabilities.modes`): Agent, Plan, Accept edits and the like. */
+/** The glyph for an agent work mode (`capabilities.modes`): Agent, Plan, Accept edits and the like. */
 export const modeIconOf = (id: string) => modeIcons[id] ?? IconInfinity;
+
+/** Fallback descriptions for backends that name a work mode without describing it (e.g. Cursor). */
+const fallbackModeDescriptions: Record<string, MessageDescriptor> = {
+  agent: msg`自主读写文件、执行命令`,
+  plan: msg`先出方案，确认后再动手`,
+  ask: msg`只读问答，不修改文件`,
+};
+export function modeDescriptionOf(option: Pick<NativeBackendOption, 'id' | 'description'>): string | undefined {
+  if (option.description) return option.description;
+  const fallback = fallbackModeDescriptions[option.id];
+  return fallback ? i18n._(fallback) : undefined;
+}
 
 /** The toolbar's name for a mode: the backend's short one where its label would crowd the row. */
 export function approvalShortLabel(options: NativeBackendOption[], mode: string) {
@@ -231,7 +246,7 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
   // A mode that will not work here says why without opening the menu.
   const caution = option?.tone === 'warning' ? option.description : undefined;
   const permissionLine = t`权限模式：${current.label}`;
-  const modeLine = currentMode ? t`模式：${currentMode.label}` : undefined;
+  const modeLine = currentMode ? t`工作模式：${currentMode.label}` : undefined;
   const tip = caution || modeLine
     ? <span className="flex flex-col gap-0.5">{modeLine && <span>{modeLine}</span>}<span>{permissionLine}</span>{caution && <span>{caution}</span>}</span>
     : permissionLine;
@@ -262,16 +277,17 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
       <DropdownMenuContent side={side} align={size === 'xs' ? 'end' : 'start'} className="max-h-[min(70dvh,560px)] w-[min(22rem,calc(100vw-24px))] overflow-y-auto">
         {note && <div className="px-2 pb-1 pt-1.5 text-xs text-fg-3">{note}</div>}
         {modeChoices && <>
-          <DropdownMenuLabel>{t`模式`}</DropdownMenuLabel>
+          <DropdownMenuLabel>{t`工作模式`}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={currentMode?.id} onValueChange={onModeChange}>
             {modeChoices.map((item) => {
               const ModeIcon = modeIconOf(item.id);
+              const description = modeDescriptionOf(item);
               return (
                 <DropdownMenuRadioItem key={item.id} value={item.id} textValue={item.label} className="h-auto items-start gap-2.5 py-2.5 md:py-2.5">
                   <ModeIcon className="mt-0.5 size-4 text-fg-3" />
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="break-words font-medium leading-snug">{item.label}</span>
-                    {item.description && <span className="break-words text-xs leading-normal text-fg-3">{item.description}</span>}
+                    {description && <span className="break-words text-xs leading-normal text-fg-3">{description}</span>}
                   </span>
                 </DropdownMenuRadioItem>
               );

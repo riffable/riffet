@@ -153,6 +153,10 @@ export interface NativeBackendCapabilities {
   label: string;
   modes: NativeBackendOption[];
   permissions: NativeBackendOption[];
+  /** Default work mode id for a new conversation when none is saved (falls back to `'agent'` or `modes[0]`). */
+  defaultMode?: string;
+  /** Default permission mode id for a new conversation when none is saved (falls back to `permissions[0]`). */
+  defaultPermission?: string;
   interactionTransport: 'terminal' | 'protocol' | 'both' | 'none';
   supportsResume: boolean;
   supportsInterrupt: boolean;
@@ -273,3 +277,17 @@ export interface NativeBackendCatalogEntry {
   continuations?: NativeProfileContinuation[];
 }
 export interface NativeProfileContinuation { profile: NativeBackendProfile; models: ModelInfo[]; }
+
+/** Resolves a backend's default work mode id when no user override is saved. */
+export function defaultBackendMode(capabilities?: Pick<NativeBackendCapabilities, 'supportsModeSelection' | 'modes' | 'defaultMode'>): string {
+  if (!capabilities?.supportsModeSelection || !capabilities.modes.length) return 'agent';
+  if (capabilities.defaultMode && capabilities.modes.some(item => item.id === capabilities.defaultMode)) return capabilities.defaultMode;
+  return capabilities.modes.find(item => item.id === 'agent')?.id ?? capabilities.modes[0]!.id;
+}
+
+/** Resolves a backend's default permission mode id when no user override is saved. */
+export function defaultBackendPermission(capabilities?: Pick<NativeBackendCapabilities, 'supportsPermissionSelection' | 'permissions' | 'defaultPermission'>): string | undefined {
+  if (!capabilities?.supportsPermissionSelection || !capabilities.permissions.length) return undefined;
+  if (capabilities.defaultPermission && capabilities.permissions.some(item => item.id === capabilities.defaultPermission)) return capabilities.defaultPermission;
+  return capabilities.permissions[0]?.id;
+}

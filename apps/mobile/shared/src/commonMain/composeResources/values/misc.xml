@@ -180,7 +180,7 @@
     <string name="pickers_approval_allowlist">按 CLI 的 allowlist 逐次询问（默认）</string>
     <string name="pickers_approval_auto_review">安全调用自动执行，其余仍然询问</string>
     <string name="pickers_approval_unrestricted">不再询问，直接执行所有命令</string>
-    <string name="pickers_mode_title">模式</string>
+    <string name="pickers_mode_title">工作模式</string>
     <string name="pickers_current">当前：%1$s</string>
     <string name="pickers_approval_title">权限模式</string>
     <string name="pickers_approval_escalated">当前权限不会逐次确认，Agent 可以直接执行所有命令。</string>

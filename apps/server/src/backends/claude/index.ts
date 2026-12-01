@@ -322,6 +322,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       // needs permission is refused rather than asked, since nobody watches a consultation (`ask` stopped it in the probe).
       consultPermission: 'dontAsk',
       backendId, label: this.label, modes: [], permissions: profile ? this.autoMode.permissions(profile) : CLAUDE_PERMISSIONS,
+      defaultPermission: profile && this.autoMode.unchecked(profile) ? 'acceptEdits' : 'auto',
       interactionTransport: 'both', supportsResume: true, supportsInterrupt: true,
       supportsSteer: true, supportsHistory: true, supportsModelSelection: true, supportsModeSelection: false,
       supportsPermissionSelection: true, supportsTerminal: true, supportsPrewarm: true,

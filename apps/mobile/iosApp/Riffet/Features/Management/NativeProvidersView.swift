@@ -55,9 +55,29 @@ struct NativeProvidersView: View {
             if agentSettings {
                 AgentLaunchDefaults(workbench: workbench, backend: backend, profiles: currentProfiles, saveProvider: { id in await saveDefaultProfile(id, backend: displayedBackend) }).id(backend)
             }
-            if agentSettings, let capabilities = currentCapabilities, capabilities.supportsPermissionSelection {
+            if agentSettings, let capabilities = currentCapabilities,
+               (capabilities.supportsModeSelection && capabilities.modes.count > 1) || capabilities.supportsPermissionSelection {
                 Section {
-                    RiffetPickerRow(title: String(localized: "默认审批模式", bundle: .riffet), options: [.init(id: "", title: String(localized: "CLI 默认", bundle: .riffet))] + capabilities.permissions.map { .init(id: $0.id, title: $0.label) }, selection: Binding(get: { workbench.settings?.nativeBackendDefaults?[capabilities.backendId]?.approval ?? "" }, set: { next in Task { await saveApproval(next, backend: capabilities.backendId) } }))
+                    if capabilities.supportsModeSelection && capabilities.modes.count > 1 {
+                        RiffetPickerRow(
+                            title: String(localized: "默认工作模式", bundle: .riffet),
+                            options: capabilities.modes.map { .init(id: $0.id, title: $0.label) },
+                            selection: Binding(
+                                get: { resolvedDefaultMode(capabilities: capabilities) },
+                                set: { next in Task { await saveMode(next, backend: capabilities.backendId) } }
+                            )
+                        )
+                    }
+                    if capabilities.supportsPermissionSelection {
+                        RiffetPickerRow(
+                            title: String(localized: "默认权限模式", bundle: .riffet),
+                            options: [.init(id: "", title: defaultApprovalTitle(capabilities))] + capabilities.permissions.map { .init(id: $0.id, title: $0.label) },
+                            selection: Binding(
+                                get: { workbench.settings?.nativeBackendDefaults?[capabilities.backendId]?.approval ?? "" },
+                                set: { next in Task { await saveApproval(next, backend: capabilities.backendId) } }
+                            )
+                        )
+                    }
                 } footer: { Text("已有会话保持原配置") }
             }
             if backend == .cursor {
@@ -154,6 +174,33 @@ struct NativeProvidersView: View {
         do {
             var defaults = workbench.settings?.nativeBackendDefaults ?? [:]
             defaults[requested] = selectDefaultProfile(current: defaults[requested], profileId: profileId)
+            let saved = try await api.updateSettings(body: managementSettingsPatch(defaults: defaults))
+            workbench.store.applySavedSettings(settings: saved)
+            if backend == requested { actionError = nil }
+        } catch { if backend == requested { actionError = error.riffetMessage } }
+    }
+    private func resolvedDefaultMode(capabilities: NativeBackendCapabilities) -> String {
+        let modes = capabilities.modes
+        if let saved = workbench.settings?.nativeBackendDefaults?[capabilities.backendId]?.mode,
+           modes.contains(where: { $0.id == saved }) { return saved }
+        if let declared = capabilities.defaultMode,
+           modes.contains(where: { $0.id == declared }) { return declared }
+        return modes.first { $0.id == "agent" }?.id ?? modes.first?.id ?? ""
+    }
+    private func defaultApprovalTitle(_ capabilities: NativeBackendCapabilities) -> String {
+        if let id = capabilities.defaultPermission,
+           let option = capabilities.permissions.first(where: { $0.id == id }) {
+            return String(localized: "默认（\(option.label)）", bundle: .riffet)
+        }
+        return String(localized: "沿用 CLI 默认", bundle: .riffet)
+    }
+    private func saveMode(_ mode: String, backend requested: NativeBackendId) async {
+        guard backend == requested, let capabilities = currentCapabilities,
+              capabilities.modes.contains(where: { $0.id == mode }), let api = workbench.api else { return }
+        do {
+            var defaults = workbench.settings?.nativeBackendDefaults ?? [:]
+            let old = defaults[requested]
+            defaults[requested] = NativeBackendDefaults(profileId: old?.profileId, model: old?.model, mode: mode, approval: old?.approval, profileModels: nil)
             let saved = try await api.updateSettings(body: managementSettingsPatch(defaults: defaults))
             workbench.store.applySavedSettings(settings: saved)
             if backend == requested { actionError = nil }

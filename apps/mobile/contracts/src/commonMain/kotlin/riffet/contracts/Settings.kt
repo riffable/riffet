@@ -266,6 +266,10 @@ data class NativeBackendCapabilities(
     val label: String,
     val modes: List<NativeBackendOption> = emptyList(),
     val permissions: List<NativeBackendOption> = emptyList(),
+    /** Default work mode id for a new conversation when none is saved. */
+    val defaultMode: String? = null,
+    /** Default permission mode id for a new conversation when none is saved. */
+    val defaultPermission: String? = null,
     val interactionTransport: NativeInteractionTransport,
     val supportsResume: Boolean,
     val supportsInterrupt: Boolean,

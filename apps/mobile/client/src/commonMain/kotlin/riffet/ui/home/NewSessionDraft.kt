@@ -68,12 +68,15 @@ data class NewSessionDraft(
 
         val modes = catalog.capabilities.modes
         val mode = this.mode?.takeIf { pick -> modes.isEmpty() || modes.any { it.id == pick } }
+            ?: saved?.mode?.takeIf { id -> modes.any { it.id == id } }
+            ?: catalog.capabilities.defaultMode?.takeIf { id -> modes.any { it.id == id } }
             ?: modes.firstOrNull { it.id == "agent" }?.id
             ?: modes.firstOrNull()?.id
 
         val permissions = catalog.capabilities.permissions
         val approval = this.approval?.takeIf { pick -> permissions.isEmpty() || permissions.any { it.id == pick } }
-            ?: savedHere?.approval?.takeIf { id -> permissions.any { it.id == id } }
+            ?: saved?.approval?.takeIf { id -> permissions.any { it.id == id } }
+            ?: catalog.capabilities.defaultPermission?.takeIf { id -> permissions.any { it.id == id } }
             ?: permissions.firstOrNull()?.id
 
         return NewSessionChoice(profile, model, mode, approval)

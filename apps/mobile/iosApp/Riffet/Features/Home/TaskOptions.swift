@@ -114,14 +114,14 @@ struct NewTaskOptions: View {
                 if !catalog.available { RiffetNotice.section(.warning, catalog.reason ?? String(localized: "此 Agent 当前不可用", bundle: .riffet)) }
                 let choice = NativeConfigurationSummary.choice(catalog: catalog, draft: draft, settings: workbench.settings)
                 if catalog.capabilities.supportsModeSelection {
-                    Section("运行模式") {
-                        ConfigurationOptionPicker(title: String(localized: "模式", bundle: .riffet), options: catalog.capabilities.modes, selection: choice.mode) { draft.mode = $0 }
+                    Section("工作模式") {
+                        ConfigurationOptionPicker(title: String(localized: "工作模式", bundle: .riffet), options: catalog.capabilities.modes, selection: choice.mode) { draft.mode = $0 }
                     }
                 }
                 if catalog.capabilities.supportsPermissionSelection {
                     Section {
                         ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, showPermissionIcons: true) { draft.approval = $0 }
-                    } header: { Text("操作确认") }
+                    } header: { Text("权限模式") }
                 }
                 let riffetSupported = allowTools && catalog.capabilities.supportsRiffetTools && backend != .chat
                 let toolsAvailable = riffetSupported && ToolsPick.offered(
@@ -306,14 +306,14 @@ struct SessionOptionsView: View {
                     } else { Section { Text("此 Agent 不支持在客户端切换模型。").foregroundStyle(palette.fg2) } }
                 }
                 if catalog.capabilities.supportsModeSelection {
-                    Section("运行模式") {
-                        ConfigurationOptionPicker(title: String(localized: "模式", bundle: .riffet), options: catalog.capabilities.modes, selection: current.mode) { value in change { api in try await api.nativeSetMode(id: session.id, mode: value) } }
+                    Section("工作模式") {
+                        ConfigurationOptionPicker(title: String(localized: "工作模式", bundle: .riffet), options: catalog.capabilities.modes, selection: current.mode) { value in change { api in try await api.nativeSetMode(id: session.id, mode: value) } }
                     }.disabled(pending || current.archivedAt != nil)
                 }
                 if catalog.capabilities.supportsPermissionSelection {
                     Section {
                         ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: effectiveApproval, showPermissionIcons: true) { value in change { api in try await api.nativeSetApproval(id: session.id, approval: value) } }
-                    } header: { Text("操作确认") } footer: { Text("只影响此会话；部分 Agent 会重启 CLI。") }
+                    } header: { Text("权限模式") } footer: { Text("只影响此会话；部分 Agent 会重启 CLI。") }
                     .disabled(pending || current.archivedAt != nil)
                 }
                 if focus == .settings && toolsShown(catalog) {
@@ -334,7 +334,7 @@ struct SessionOptionsView: View {
                         )
                     }.disabled(pending || current.archivedAt != nil)
                 }
-                if current.state.isActive { Section { Text("当前轮次继续执行。模型和运行模式的修改将在 Agent 下次空闲时应用。").riffetFont(.caption).foregroundStyle(palette.fg3) } }
+                if current.state.isActive { Section { Text("当前轮次继续执行。模型和工作模式的修改将在 Agent 下次空闲时应用。").riffetFont(.caption).foregroundStyle(palette.fg3) } }
             }
             if pending { Section { ProgressView("正在保存配置…") } }
             if focus == .all { Section {

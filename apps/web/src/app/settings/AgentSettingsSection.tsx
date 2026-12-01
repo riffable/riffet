@@ -17,7 +17,7 @@ import { errorMessage } from '@/lib/utils';
 import { settingsPagesOf } from '@/plugins/catalog';
 import { useSettingsPages } from '@/plugins/registry';
 import { useCatalog, useLists, useStores } from '../state/stores';
-import { DefaultApprovalSetting } from './DefaultApprovalSetting';
+import { DefaultApprovalSetting, DefaultModeSetting } from './DefaultApprovalSetting';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from './SettingsLayout';
 
 const launchFields = ['executable', 'configDir', 'sourceDir', 'disableAutoUpdate'] as const;
@@ -206,8 +206,10 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
           onChange={(value) => saveDefaultModel(catalogSelection(catalog, selectedModel.model, { ...Object.fromEntries(modelParams.map((item) => [item.id, item.value])), [param.id]: value }, param.id))} />)}
       </>}
     </SettingsGroup>
-    <SettingsGroup title={t`新会话`} loading={observation === undefined}>
-      <DefaultApprovalSetting key={backendId} backendId={backendId} capabilities={offered.find((entry) => entry.backendId === backendId)?.capabilities} profileId={defaultProfileId} value={settings.nativeBackendDefaults?.[backendId]?.approval ?? ''} disabled={busy}
+    <SettingsGroup title={t`新会话`} loading={observation === undefined} note={t`已有会话保持原配置。`}>
+      <DefaultModeSetting key={`mode:${backendId}`} backendId={backendId} capabilities={currentCatalog?.capabilities} value={settings.nativeBackendDefaults?.[backendId]?.mode ?? ''} disabled={busy}
+        onChange={(mode) => void write(() => settingsStore.updateBackendDefaults(backendId, (current) => ({ ...current, mode })))} />
+      <DefaultApprovalSetting key={`approval:${backendId}`} backendId={backendId} capabilities={currentCatalog?.capabilities} profileId={defaultProfileId} value={settings.nativeBackendDefaults?.[backendId]?.approval ?? ''} disabled={busy}
         onChange={(approval) => void write(() => settingsStore.updateBackendDefaults(backendId, (current) => {
           const { approval: _approval, ...rest } = current ?? {}; return { ...rest, ...(approval ? { approval } : {}) };
         }))} />

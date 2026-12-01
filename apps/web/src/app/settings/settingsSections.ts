@@ -69,7 +69,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'workitems', label: msg`任务看板`, group: 'features', icon: IconSquareKanban, keywords: 'tasks workitems board verify kanban 任务 核验 看板' }, // i18n-ignore
   { id: 'quickchat', label: msg`模型对话`, group: 'features', icon: IconMessagesSquare, keywords: 'model chat quickchat presets archive 快速对话 预设 归档' }, // i18n-ignore
   { id: 'channels', label: msg`机器人`, group: 'features', icon: IconSend, keywords: 'bot channels im feishu lark 飞书 通道 绑定' }, // i18n-ignore
-  { id: 'backends', label: msg`Agent`, group: 'models', icon: IconSparkles, keywords: 'agent cli default approval launch 默认 启动设置 审批' }, // i18n-ignore
+  { id: 'backends', label: msg`Agent`, group: 'models', icon: IconSparkles, keywords: 'agent cli default mode work permission approval launch 默认 启动设置 工作模式 权限模式 审批' }, // i18n-ignore
   { id: 'providers', label: msg`模型提供商`, group: 'models', icon: IconLayers, keywords: 'provider model api key gateway proxy quota endpoint 网关 代理 密钥 额度' }, // i18n-ignore
   { id: 'auxiliary', label: msg`辅助模型`, group: 'models', icon: IconCpu, keywords: 'auxiliary title summary translate probe speed 标题 摘要 翻译 测速' }, // i18n-ignore
   { id: 'connection', label: msg`连接与访问`, group: 'access', icon: IconLaptop, keywords: 'connection access auth token lan share 令牌 局域网 登录 分享' }, // i18n-ignore

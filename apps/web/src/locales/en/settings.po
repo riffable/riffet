@@ -900,6 +900,10 @@ msgstr "Can't contain control characters"
 msgid "不设置"
 msgstr "Not set"
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "不逐次询问，直接执行编辑与命令"
+msgstr "Runs edits and commands without asking"
+
 #: src/app/settings/PreferencesSections.tsx
 msgid "不限"
 msgstr "No limit"
@@ -1800,6 +1804,10 @@ msgstr "Meta · text-xs"
 #: src/app/settings/UpdateSection.tsx
 msgid "先停止 App 托管的服务器并退出 App，再在终端执行。"
 msgstr "Stop the app-managed server, quit the app, then run this in a terminal."
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "先出方案，确认后再动手"
+msgstr "Plan first, then act after you confirm"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "先回答：两周内三端都做到，确实只有 Web。但首版要验证的是留存，不是覆盖面；通知、离线和系统集成决定用户会不会回来。"
@@ -4305,7 +4313,7 @@ msgstr "Up to date with the latest release"
 msgid "已替换。motion.ts 里另外两处已在使用常量，保持原样。"
 msgstr "Replaced. The other two uses in motion.ts already read the constant and are unchanged."
 
-#: src/app/settings/DefaultApprovalSetting.tsx
+#: src/app/settings/AgentSettingsSection.tsx
 msgid "已有会话保持原配置。"
 msgstr "Existing sessions keep their current setting."
 
@@ -4403,6 +4411,10 @@ msgstr "With action"
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "带改动统计"
 msgstr "With change stats"
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "带说明"
+msgstr "With descriptions"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "席位读完前，舞台按方式的初始席位立好，Agent 与模型处是骨架。"
@@ -4989,6 +5001,10 @@ msgstr "Runs per turn when opened on Canvas"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "托管堆"
 msgstr "Managed heap"
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "执行每条命令前都先确认"
+msgstr "Asks before running each command"
 
 #: src/app/design/catalog.tsx
 #: src/app/design/overview/SystemChapter.tsx
@@ -5951,8 +5967,12 @@ msgid "无法加载启动设置"
 msgstr "Could not load launch settings"
 
 #: src/app/settings/DefaultApprovalSetting.tsx
-msgid "无法加载审批模式，请重试"
-msgstr "Couldn't load approval modes. Try again."
+msgid "无法加载工作模式，请重试"
+msgstr "Couldn't load work modes, try again"
+
+#: src/app/settings/DefaultApprovalSetting.tsx
+msgid "无法加载权限模式，请重试"
+msgstr "Couldn't load permission modes, try again"
 
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "无法加载模型提供商"
@@ -8557,6 +8577,10 @@ msgstr "Undoable actions run directly and offer undo; only irreversible ones ask
 msgid "能用声明描述的，用声明描述。"
 msgstr "Describe it declaratively whenever possible."
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "自主读写文件、执行命令"
+msgstr "Reads and writes files and runs commands on its own"
+
 #: src/app/design/mac/StyleMiniature.tsx
 #: src/app/settings/VoiceInputSection.tsx
 msgid "自动"
@@ -9830,6 +9854,10 @@ msgstr "Options"
 msgid "选项多或要读说明时用；就在触发点旁的两三个选项用菜单。"
 msgstr "For many options, or ones that need reading; two or three options right by the control use a menu."
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "选项带说明时改为顶对齐多行；警示项标为 warning。"
+msgstr "Options with descriptions switch to top-aligned multi-line rows; risky items use warning tone."
+
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "选项超过四个"
 msgstr "More than four options"
@@ -10665,6 +10693,11 @@ msgstr "Default Agent"
 msgid "默认 Shell"
 msgstr "Default shell"
 
+#. placeholder {0}: defaultPermissionOption.label
+#: src/app/settings/DefaultApprovalSetting.tsx
+msgid "默认（{0}）"
+msgstr "Default ({0})"
+
 #: src/app/settings/ProviderModelList.tsx
 msgid "默认（{size}）"
 msgstr "Default ({size})"
@@ -10673,14 +10706,20 @@ msgstr "Default ({size})"
 msgid "默认图标包"
 msgstr "Default icon pack"
 
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/settings/DefaultApprovalSetting.tsx
-msgid "默认审批模式"
-msgstr "Default approval mode"
+msgid "默认工作模式"
+msgstr "Default work mode"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "默认提供商"
 msgstr "Default provider"
+
+#: src/app/design/components/InputsChapter.tsx
+#: src/app/settings/DefaultApprovalSetting.tsx
+msgid "默认权限模式"
+msgstr "Default permission mode"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx

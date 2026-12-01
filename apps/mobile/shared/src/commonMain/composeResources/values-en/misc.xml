@@ -180,7 +180,7 @@
     <string name="pickers_approval_allowlist">Ask each time per the CLI allowlist (default)</string>
     <string name="pickers_approval_auto_review">Run safe calls automatically; ask for the rest</string>
     <string name="pickers_approval_unrestricted">Stop asking and run every command</string>
-    <string name="pickers_mode_title">Mode</string>
+    <string name="pickers_mode_title">Work mode</string>
     <string name="pickers_current">Current: %1$s</string>
     <string name="pickers_approval_title">Permission mode</string>
     <string name="pickers_approval_escalated">This permission does not confirm each time; the Agent can run every command directly.</string>

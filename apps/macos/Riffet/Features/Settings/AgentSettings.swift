@@ -244,6 +244,7 @@ struct AgentSettings: View {
                 })
             }
 
+            modeRow(workbench, settings: settings)
             approvalRow(workbench, settings: settings)
             observationRow(workbench)
 
@@ -254,14 +255,36 @@ struct AgentSettings: View {
     }
 
     @ViewBuilder
+    private func modeRow(_ workbench: Workbench, settings: AppSettings?) -> some View {
+        if let entry = workbench.backends.first(where: { $0.agent == backend }),
+           entry.capabilities.supportsModeSelection,
+           entry.capabilities.modes.count > 1 {
+            let modes = entry.capabilities.modes
+            let saved = settings?.defaultsFor(agent: backend)?.mode
+            let fallback = entry.capabilities.defaultMode.flatMap { id in modes.first { $0.id == id }?.id }
+                ?? modes.first { $0.id == "agent" }?.id
+                ?? modes.first?.id ?? ""
+            let current = saved.flatMap { id in modes.first { $0.id == id }?.id } ?? fallback
+            Picker(String(localized: "默认工作模式"), selection: modeBinding(workbench, settings: settings, current: current)) {
+                ForEach(modes, id: \.id) { option in
+                    Text(option.label).tag(option.id)
+                }
+            }
+            .disabled(saving)
+        }
+    }
+
+    @ViewBuilder
     private func approvalRow(_ workbench: Workbench, settings: AppSettings?) -> some View {
-        let title = String(localized: "\(backendTitle(backend)) 默认审批")
+        let title = String(localized: "默认权限模式")
         let entry = workbench.backends.first { $0.agent == backend }
         let current = settings?.defaultsFor(agent: backend)?.approval ?? ""
         if let entry, entry.capabilities.supportsPermissionSelection,
            !entry.capabilities.permissions.isEmpty {
+            let defaultPermission = entry.capabilities.defaultPermission.flatMap { id in entry.capabilities.permissions.first { $0.id == id } }
+            let defaultLabel = defaultPermission.map { String(localized: "默认（\($0.label)）") } ?? String(localized: "沿用 CLI 默认")
             Picker(title, selection: approvalBinding(workbench, settings: settings, current: current)) {
-                Text("CLI 默认").tag("")
+                Text(defaultLabel).tag("")
                 ForEach(entry.capabilities.permissions, id: \.id) { option in
                     Text(option.label).tag(option.id)
                 }
@@ -606,6 +629,25 @@ struct AgentSettings: View {
                     if pendingModel == value { pendingModel = nil }
                     saving = false
                 }
+            }
+        )
+    }
+
+    private func modeBinding(_ workbench: Workbench, settings: AppSettings?, current: String) -> Binding<String> {
+        Binding(
+            get: { current },
+            set: { next in
+                guard next != current else { return }
+                var map = agentDefaults(from: settings)
+                let previous = map[backend]
+                map[backend] = NativeBackendDefaults(
+                    profileId: previous?.profileId,
+                    model: previous?.model,
+                    mode: next.isEmpty ? nil : next,
+                    approval: previous?.approval,
+                    profileModels: nil
+                )
+                Task { await save(workbench, SettingsPatch.make(agentDefaults: map)) }
             }
         )
     }

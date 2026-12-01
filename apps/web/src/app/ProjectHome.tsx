@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
-import { AGENT_CALL_TOOL_GROUP, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
+import { AGENT_CALL_TOOL_GROUP, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -175,10 +175,13 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const defaultProfileId = backend?.profiles.find((entry) => entry.isDefault)?.id;
   const defaults = (profileId ?? defaultProfileId) === (savedDefaults?.profileId ?? defaultProfileId) ? savedDefaults : undefined;
   const rememberedProfileModel = !assistant && profileId ? savedDefaults?.profileModels?.[profileId] : undefined;
-  // New sessions start in agent mode unless the permission menu picked another for this Agent.
+  // New sessions start in the Agent's saved default mode, falling back to its declared default mode.
+  const defaultMode = (savedDefaults?.mode && capabilities?.modes.some((option) => option.id === savedDefaults.mode) ? savedDefaults.mode : undefined)
+    ?? (backendId === LEGACY_DEFAULT_BACKEND_ID && settings.defaultMode && capabilities?.modes.some((option) => option.id === settings.defaultMode) ? settings.defaultMode : undefined)
+    ?? defaultBackendMode(capabilities);
   const [pickedMode, setPickedMode] = useState<string>();
-  const mode = (pickedMode && capabilities?.modes.some((option) => option.id === pickedMode) ? pickedMode : undefined)
-    ?? capabilities?.modes.find((option) => option.id === 'agent')?.id ?? capabilities?.modes[0]?.id ?? 'agent';
+  const modeBaseline = useRef(defaultMode);
+  const mode = (pickedMode && capabilities?.modes.some((option) => option.id === pickedMode) ? pickedMode : undefined) ?? defaultMode;
   const preferredChat = settings.auxiliaryModels?.chat;
   const preferredChatModel = preferredChat ? `${preferredChat.backendId}:${preferredChat.profileId}:${preferredChat.model}` : '';
   const lastChat = parseSelection(recentModel);
@@ -186,7 +189,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   // A configured chat model still inherits its latest effort/Fast choices; a different model gets its own defaults.
   const chatSelection = chatModel ? catalogSelection(catalog, chatModel, chatModel === lastChat.model ? lastChat.params : {}) : recentModel || preferredChatModel;
   const defaultModel = (quickChat ? chatSelection : rememberedProfileModel || defaults?.model || recentModel || (backendId === LEGACY_DEFAULT_BACKEND_ID && (!profileId || profileId === 'default') ? settings.defaultModel : undefined)) || backend?.defaultModel || '';
-  const defaultApproval = capabilities?.permissions.find((option) => option.id === defaults?.approval)?.id ?? capabilities?.permissions[0]?.id ?? '';
+  const defaultApproval = capabilities?.permissions.find((option) => option.id === savedDefaults?.approval)?.id ?? defaultBackendPermission(capabilities) ?? '';
   const [approval, setApproval] = useState(defaultApproval);
   const approvalBaseline = useRef(defaultApproval);
   // Regular conversations start from the last pick on this browser; a team member starts from its own
@@ -235,16 +238,17 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   // The 助理 or team member keeps a choice of its own, apart from the same agent's elsewhere.
   const choiceScope = `${activeServerId ? `${activeServerId}${CHOICE_SEPARATOR}` : ''}${memberScopePrefix}${backendId}${CHOICE_SEPARATOR}${profileId ?? ''}`;
   const [selectionScope, setSelectionScope] = useState(choiceScope);
-  const choices = useRef(new Map<string, { selection: string; approval: string; edited: boolean }>());
+  const choices = useRef(new Map<string, { selection: string; approval: string; mode?: string; edited: boolean }>());
   if (selectionScope !== choiceScope) {
-    choices.current.set(selectionScope, { selection, approval, edited: selectionEdited });
+    choices.current.set(selectionScope, { selection, approval, mode: pickedMode, edited: selectionEdited });
     const previous = choices.current.get(choiceScope);
     setSelectionScope(choiceScope);
     setSelectionEdited(previous?.edited ?? false);
     setSelection(previous?.edited ? previous.selection : defaultModel);
     setApproval(previous?.approval ?? defaultApproval);
     approvalBaseline.current = defaultApproval;
-    setPickedMode(undefined);
+    setPickedMode(previous?.mode);
+    modeBaseline.current = defaultMode;
   }
   // With several providers the model list spans all of them and each entry carries the provider
   // it came from; with one there is nothing to group and the plain catalog is the whole story.
@@ -448,6 +452,11 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     approvalBaseline.current = defaultApproval;
     setApproval((current) => previous !== defaultApproval || !capabilities?.permissions.some((option) => option.id === current) ? defaultApproval : current);
   }, [capabilities, defaultApproval]);
+  useEffect(() => {
+    const previous = modeBaseline.current;
+    modeBaseline.current = defaultMode;
+    if (previous !== defaultMode) setPickedMode(undefined);
+  }, [defaultMode]);
 
   // A CLI takes seconds to start, longer than most first messages take to write. While this page
   // shows an Agent that keeps one (`supportsPrewarm`), a warm CLI is held for it: asked for when the

@@ -18,7 +18,7 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
   name?: string;
   label: string;
   value: T;
-  options: Array<{ value: T; label: string; icon?: React.ReactNode; disabled?: boolean }>;
+  options: Array<{ value: T; label: string; detail?: string; description?: string; tone?: 'warning'; icon?: React.ReactNode; disabled?: boolean }>;
   onChange: (value: T) => void;
   disabled?: boolean;
   /** Shown when `value` matches no option. */
@@ -32,6 +32,8 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
 }) {
   const valueId = React.useId();
   const selected = options.find(option => option.value === value);
+  const hasDetail = options.some(option => option.detail);
+  const hasDescription = options.some(option => option.description);
   return <>
     {name !== undefined && <input type="hidden" name={name} value={value} />}
     <DropdownMenu>
@@ -45,13 +47,30 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
       )}
     >
       {selected?.icon}
-      <span id={valueId} className={cn('min-w-0 truncate', appearance === 'field' && 'flex-1', !selected && 'text-fg-4')}>{selected ? selected.label : placeholder ?? value}</span>
+      <span id={valueId} className={cn('min-w-0 truncate', appearance === 'field' && 'flex-1', !selected && 'text-fg-4', selected?.tone === 'warning' && 'text-warning')}>{selected ? selected.label : placeholder ?? value}</span>
       <IconChevronDown aria-hidden className={cn('shrink-0 text-fg-3', appearance === 'heading' ? 'size-4' : 'size-3.5')} />
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="start" className={cn(appearance === 'field' && 'w-[var(--radix-dropdown-menu-trigger-width)]', 'min-w-32', appearance === 'heading' && 'min-w-52')}>
+    <DropdownMenuContent align="start" className={cn(
+      appearance === 'heading'
+        ? 'min-w-52'
+        : hasDescription
+          ? 'min-w-[max(16rem,var(--radix-dropdown-menu-trigger-width))] max-w-[min(22rem,calc(100vw-16px))]'
+          : hasDetail
+            ? 'min-w-[max(8rem,var(--radix-dropdown-menu-trigger-width))] max-w-[min(28rem,calc(100vw-16px))]'
+            : 'min-w-32 w-[var(--radix-dropdown-menu-trigger-width)]',
+    )}>
       <DropdownMenuRadioGroup value={value} onValueChange={next => onChange(next as T)}>
-        {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value} textValue={option.label} disabled={option.disabled}>
-          {option.icon}<span className="min-w-0 truncate">{option.label}</span>
+        {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value} textValue={option.label} disabled={option.disabled} className={cn(hasDescription && 'h-auto items-start gap-2.5 py-2.5 md:py-2.5')}>
+          {hasDescription && option.icon ? <span className="mt-0.5 flex shrink-0">{option.icon}</span> : option.icon}
+          {hasDescription ? (
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className={cn('break-words font-medium leading-snug', option.tone === 'warning' && 'text-warning')}>{option.label}</span>
+              {option.description && <span className="break-words text-xs leading-normal text-fg-3">{option.description}</span>}
+            </span>
+          ) : <>
+            <span className={cn('min-w-0 flex-1 truncate', option.tone === 'warning' && 'text-warning')}>{option.label}</span>
+            {option.detail && <span className="ml-2 max-w-48 shrink-0 truncate text-xs text-fg-3">{option.detail}</span>}
+          </>}
         </DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>

@@ -49,6 +49,8 @@ Claude、Droid、DSH、TRAE、Git、JSON、Markdown、URL。
 | 草稿 | Draft | |
 | 队列 | Queue | |
 | 审批 | Approval | |
+| 工作模式 | Work mode | Agent 的工作方式（`capabilities.modes`，如 Agent / Plan / Ask / Spec）；英文菜单项简写 `Mode` |
+| 权限模式 | Permission mode | Agent 的工具/命令授权档位（`capabilities.permissions`）；不与「审批模式」混用 |
 | 发送 | Send | 用户消息操作；delivery 仅用于内部协议 |
 | 检查状态 | Check status | 查询与修正原消息，不重新发送 |
 | 暂时无法确认是否已发送 | Unable to confirm sending | 与任务结束状态未知分开 |

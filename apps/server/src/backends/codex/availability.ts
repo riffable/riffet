@@ -23,6 +23,7 @@ export async function capabilitiesOf(ctx: AvailabilityContext, profile: NativeBa
     backendId: ctx.flavor.id,
     label: ctx.flavor.label,
     modes: ctx.flavor.modes,
+    ...(ctx.flavor.id === 'traex' ? { defaultMode: 'default', defaultPermission: 'auto-review' } : { defaultPermission: 'on-request' }),
     permissions: ctx.flavor.id === 'traex' ? [
       { id: 'on-request', label: 'Workspace Edit' },
       { id: 'auto-review', label: 'Auto Mode' },

@@ -25,8 +25,8 @@
     <string name="session_connection_failed">连接失败</string>
     <string name="session_no_messages">还没有消息</string>
     <string name="session_select_model">选择模型</string>
-    <string name="session_mode">模式</string>
-    <string name="session_permission">权限</string>
+    <string name="session_mode">工作模式</string>
+    <string name="session_permission">权限模式</string>
     <string name="session_model">模型</string>
     <string name="session_not_set">未设置</string>
     <string name="session_info_actions">会话信息与操作</string>

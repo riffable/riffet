@@ -701,17 +701,21 @@ struct SessionControls: View {
             if let catalog {
                 if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
                     let modes = session.agentID != AgentDirectory.quickChat && catalog.capabilities.supportsModeSelection ? catalog.capabilities.modes : []
+                    let defaultApproval = catalog.capabilities.defaultPermission.flatMap { id in catalog.capabilities.permissions.first { $0.id == id }?.id }
+                        ?? catalog.capabilities.permissions.first?.id ?? ""
+                    let defaultMode = catalog.capabilities.defaultMode.flatMap { id in modes.first { $0.id == id }?.id }
+                        ?? (modes.first { $0.id == "agent" } ?? modes.first)?.id ?? ""
                     OptionMenu(
-                        title: String(localized: "审批"), options: catalog.capabilities.permissions,
-                        selection: session.approval ?? workbench.status?.approval ?? catalog.capabilities.permissions.first?.id ?? "",
+                        title: String(localized: "权限模式"), options: catalog.capabilities.permissions,
+                        selection: session.approval ?? workbench.status?.approval ?? defaultApproval,
                         modes: modes,
-                        modeSelection: modes.contains { $0.id == session.mode } ? session.mode ?? "" : (modes.first { $0.id == "agent" } ?? modes.first)?.id ?? "",
+                        modeSelection: modes.contains { $0.id == session.mode } ? session.mode : defaultMode,
                         chooseMode: { value in Task { await workbench.setMode(value, for: session.id) } }
                     ) { value in
                         Task { await workbench.setApproval(value, for: session.id) }
                     }
                     .equatable()
-                    .help("审批")
+                    .help("权限模式")
                     .transition(.opacity)
                 }
                 if session.agentID != AgentDirectory.quickChat, session.archivedAt == nil {
@@ -1232,7 +1236,7 @@ struct OptionMenu: View, Equatable {
     private var value: String {
         let label = options.first { $0.id == selection }?.label ?? String(localized: "默认")
         guard showsModes, let mode = modes.first(where: { $0.id == modeSelection }) else { return label }
-        let modeTitle = String(localized: "模式")
+        let modeTitle = String(localized: "工作模式")
         return "\(label) · \(String(localized: "\(modeTitle)：\(mode.label)"))"
     }
 
@@ -1265,7 +1269,7 @@ struct OptionMenu: View, Equatable {
         menu.autoenablesItems = false
         var selectedMode: String?
         if showsModes {
-            menu.addItem(.sectionHeader(title: String(localized: "模式")))
+            menu.addItem(.sectionHeader(title: String(localized: "工作模式")))
             for mode in modes {
                 let id = mode.id
                 let item = MenuAction.item(mode.label) { selectedMode = id }

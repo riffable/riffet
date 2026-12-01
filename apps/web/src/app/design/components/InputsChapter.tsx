@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { IconFolder, IconSearch } from '@/components/icons';
+import { IconFolder, IconInfinity, IconListTodo, IconSearch } from '@/components/icons';
 import { AgentMark } from '@/components/agent-marks';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, Input, Kbd, Segmented, Select, Switch, Textarea } from '@/components/ui/controls';
@@ -8,6 +8,7 @@ import { ChoiceCards } from '@/components/ui/choice-card';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { SearchField } from '@/components/ui/search-field';
 import { Slider } from '@/components/ui/slider';
+import { PermissionIcon } from '@/app/session/ApprovalPicker';
 import { Chapter, Family, Specimen } from '../specimen';
 
 const AGENTS = [{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }, { value: 'cursor', label: 'Cursor' }];
@@ -16,6 +17,8 @@ export function InputsChapter() {
   const { t } = useLingui();
   const [agent, setAgent] = useState('claude');
   const [heading, setHeading] = useState('codex');
+  const [workMode, setWorkMode] = useState('agent');
+  const [permission, setPermission] = useState('always-proceed');
   const [on, setOn] = useState(true);
   const [off, setOff] = useState(false);
   const [mode, setMode] = useState('light');
@@ -76,6 +79,18 @@ export function InputsChapter() {
             <Select label="Agent" value={agent} options={AGENTS} onChange={setAgent} />
             <Select label="Agent" value={agent} options={withIcons} onChange={setAgent} />
             <Select label="Agent" value={agent} options={AGENTS} onChange={setAgent} disabled />
+          </div>
+        </Specimen>
+        <Specimen name={t`带说明`} prop="description · tone" note={t`选项带说明时改为顶对齐多行；警示项标为 warning。`}>
+          <div className="flex w-64 flex-col gap-3">
+            <Select label={t`默认工作模式`} value={workMode} onChange={setWorkMode} options={[
+              { value: 'agent', label: 'Agent', description: t`自主读写文件、执行命令`, icon: <IconInfinity className="size-4 shrink-0 text-fg-3" /> },
+              { value: 'plan', label: 'Plan', description: t`先出方案，确认后再动手`, icon: <IconListTodo className="size-4 shrink-0 text-fg-3" /> },
+            ]} />
+            <Select label={t`默认权限模式`} value={permission} onChange={setPermission} options={[
+              { value: 'request-review', label: 'Ask each time', description: t`执行每条命令前都先确认`, icon: <PermissionIcon mode="request-review" className="size-4 shrink-0 text-fg-3" /> },
+              { value: 'always-proceed', label: 'Run everything', description: t`不逐次询问，直接执行编辑与命令`, tone: 'warning', icon: <PermissionIcon mode="always-proceed" className="size-4 shrink-0 text-warning" /> },
+            ]} />
           </div>
         </Specimen>
         <Specimen name={t`标题`} prop={'appearance="heading"'}>

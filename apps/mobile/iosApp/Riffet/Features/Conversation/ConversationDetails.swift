@@ -244,9 +244,9 @@ struct ConversationDetails: View {
             RiffetValueRow(label: String(localized: "服务商", bundle: .riffet), value: profile)
         }
         RiffetValueRow(label: String(localized: "模型", bundle: .riffet), value: NativeConfigurationSummary.model(catalog: catalog, selection: current.model))
-        RiffetValueRow(label: String(localized: "运行模式", bundle: .riffet), value: catalog?.capabilities.modes.first { $0.id == current.mode }?.label ?? current.mode)
+        RiffetValueRow(label: String(localized: "工作模式", bundle: .riffet), value: catalog?.capabilities.modes.first { $0.id == current.mode }?.label ?? current.mode)
         if let approval = NativeConfigurationSummary.approval(status: workbench.status, backend: backend, sessionApproval: current.approval) {
-            RiffetValueRow(label: String(localized: "操作确认", bundle: .riffet), value: catalog?.capabilities.permissions.first { $0.id == approval }?.label ?? approval)
+            RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: catalog?.capabilities.permissions.first { $0.id == approval }?.label ?? approval)
         }
         if let project, !inAssistant {
             RiffetValueRow(label: String(localized: "项目", bundle: .riffet), value: project.name)

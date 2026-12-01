@@ -109,6 +109,8 @@ export class DroidBackendAdapter implements NativeBackendDriver {
         { id: 'medium', label: 'Auto (Medium)', description: 'Also runs reversible commands, such as installs and local git' },
         { id: 'high', label: 'Auto (High)', description: 'Runs every command without asking, including irreversible ones' },
       ],
+      defaultMode: 'agent',
+      defaultPermission: 'medium',
       interactionTransport: 'protocol',
       supportsResume: true,
       supportsInterrupt: true,

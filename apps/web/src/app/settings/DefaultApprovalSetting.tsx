@@ -1,22 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { NativeBackendCapabilities, NativeBackendId, NativeBackendOption } from '@contracts';
+import { defaultBackendMode, defaultBackendPermission, type NativeBackendCapabilities, type NativeBackendId, type NativeBackendOption } from '@contracts';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/controls';
+import { Select, Spinner } from '@/components/ui/controls';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/utils';
-import { ApprovalPicker } from '../session/ApprovalPicker';
+import { cn, errorMessage } from '@/lib/utils';
+import { isWarnedPermission, modeDescriptionOf, modeIconOf, PermissionIcon } from '../session/ApprovalPicker';
 import { SettingsRow } from './SettingsLayout';
 
-export function DefaultApprovalSetting({ backendId, capabilities: offeredCapabilities, value, disabled, onChange }: {
-  backendId: NativeBackendId;
-  profileId?: string;
-  /** Already read by the containing Agent page; the fallback also works outside StoresContext. */
-  capabilities?: NativeBackendCapabilities;
-  value: string;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
+function useAgentCapabilities(backendId: NativeBackendId, offeredCapabilities: NativeBackendCapabilities | undefined, loadError: string) {
   const { t } = useLingui();
   const supplied = offeredCapabilities?.backendId === backendId ? offeredCapabilities : undefined;
   const [read, setRead] = useState<{ backendId: NativeBackendId; capabilities?: NativeBackendCapabilities; loading: boolean; error: string }>();
@@ -38,15 +30,71 @@ export function DefaultApprovalSetting({ backendId, capabilities: offeredCapabil
       if (!entry) throw new Error(t`该 Agent 尚未配置提供商`);
       setRead({ backendId, capabilities: entry.capabilities, loading: false, error: '' });
     }).catch((failure) => {
-      if (active) setRead((previous) => ({ backendId, capabilities: previous?.backendId === backendId ? previous.capabilities : undefined, loading: false, error: errorMessage(failure, t`无法加载审批模式，请重试`) }));
+      if (active) setRead((previous) => ({ backendId, capabilities: previous?.backendId === backendId ? previous.capabilities : undefined, loading: false, error: errorMessage(failure, loadError) }));
     });
     return () => { active = false; };
-  }, [backendId, supplied, retry]);
+  }, [backendId, supplied, retry, loadError, t]);
+  return { capabilities, loading, error, retry: () => setRetry((value) => value + 1) };
+}
+
+export function DefaultModeSetting({ backendId, capabilities: offeredCapabilities, value, disabled, onChange }: {
+  backendId: NativeBackendId;
+  capabilities?: NativeBackendCapabilities;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useLingui();
+  const { capabilities } = useAgentCapabilities(backendId, offeredCapabilities, t`无法加载工作模式，请重试`);
+  const modes = capabilities?.supportsModeSelection ? capabilities.modes : [];
+  const options = useMemo(() => modes.map((item) => {
+    const ModeIcon = modeIconOf(item.id);
+    return {
+      value: item.id,
+      label: item.label,
+      description: modeDescriptionOf(item),
+      icon: <ModeIcon className="size-4 shrink-0 text-fg-3" />,
+    };
+  }), [modes]);
+  if (modes.length <= 1) return null;
+  const selected = (value && modes.some((item) => item.id === value) ? value : undefined) ?? defaultBackendMode(capabilities);
+  return <SettingsRow title={t`默认工作模式`}>
+    <Select label={t`默认工作模式`} className="w-64 max-md:w-full" value={selected} disabled={disabled} options={options} onChange={onChange} />
+  </SettingsRow>;
+}
+
+export function DefaultApprovalSetting({ backendId, capabilities: offeredCapabilities, value, disabled, onChange }: {
+  backendId: NativeBackendId;
+  profileId?: string;
+  /** Already read by the containing Agent page; the fallback also works outside StoresContext. */
+  capabilities?: NativeBackendCapabilities;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useLingui();
+  const { capabilities, loading, error, retry } = useAgentCapabilities(backendId, offeredCapabilities, t`无法加载权限模式，请重试`);
   const permissions = capabilities?.supportsPermissionSelection ? capabilities.permissions : [];
-  const options: NativeBackendOption[] = [{ id: '', label: t`沿用 CLI 默认` }, ...permissions];
-  return <SettingsRow title={t`默认审批模式`} description={error || t`已有会话保持原配置。`}>
-    {loading ? <Spinner /> : error ? <Button size="sm" variant="secondary" disabled={disabled} onClick={() => setRetry((current) => current + 1)}><Trans>重试</Trans></Button>
-      : permissions.length ? <ApprovalPicker value={value} options={options} side="bottom" disabled={disabled} onChange={onChange} />
+  const defaultPermissionId = capabilities?.defaultPermission ? defaultBackendPermission(capabilities) : undefined;
+  const defaultPermissionOption = defaultPermissionId ? permissions.find((item) => item.id === defaultPermissionId) : undefined;
+  const defaultLabel = defaultPermissionOption ? t`默认（${defaultPermissionOption.label}）` : t`沿用 CLI 默认`;
+  const options = useMemo(() => {
+    const list: NativeBackendOption[] = [{ id: '', label: defaultLabel, ...(defaultPermissionOption?.description ? { description: defaultPermissionOption.description } : {}) }, ...permissions];
+    return list.map((item) => {
+      const iconMode = item.id || defaultPermissionId || '';
+      const warning = Boolean(item.id) && isWarnedPermission(permissions, item.id);
+      return {
+        value: item.id,
+        label: item.label,
+        description: item.description,
+        tone: warning ? ('warning' as const) : undefined,
+        icon: <PermissionIcon mode={iconMode} className={cn('size-4 shrink-0', warning ? 'text-warning' : 'text-fg-3')} />,
+      };
+    });
+  }, [permissions, defaultLabel, defaultPermissionId, defaultPermissionOption?.description]);
+  return <SettingsRow title={t`默认权限模式`} description={error || undefined}>
+    {loading ? <Spinner /> : error ? <Button size="sm" variant="secondary" disabled={disabled} onClick={retry}><Trans>重试</Trans></Button>
+      : permissions.length ? <Select label={t`默认权限模式`} className="w-64 max-md:w-full" value={value} disabled={disabled} options={options} onChange={onChange} />
         : <span className="text-xs text-fg-3"><Trans>暂不支持选择</Trans></span>}
   </SettingsRow>;
 }

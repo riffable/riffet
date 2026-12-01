@@ -196,14 +196,17 @@
     <string name="settings_source">来源</string>
     <string name="settings_custom_api">自定义 API</string>
 
-    <!-- Approval -->
-    <string name="settings_approval_load_failed">无法加载审批模式，请重试</string>
+    <!-- Approval & work mode -->
+    <string name="settings_work_mode">默认工作模式</string>
+    <string name="settings_work_mode_saved">已保存默认工作模式</string>
+    <string name="settings_approval_load_failed">无法加载权限模式，请重试</string>
     <string name="settings_approval_cli_default">沿用 CLI 默认</string>
-    <string name="settings_approval_mode">默认审批模式</string>
+    <string name="settings_approval_default_named">默认（%1$s）</string>
+    <string name="settings_approval_mode">默认权限模式</string>
     <string name="settings_approval_mode_desc">%1$s 新会话使用；已有会话保持原配置。</string>
     <string name="settings_approval_unsupported">暂不支持选择</string>
     <string name="settings_approval_saving">正在保存</string>
-    <string name="settings_approval_saved">已保存默认审批模式</string>
+    <string name="settings_approval_saved">已保存默认权限模式</string>
 
     <!-- Paired servers -->
     <string name="settings_paired_load_failed">无法读取已配对服务器</string>

@@ -25,8 +25,8 @@
     <string name="session_connection_failed">Connection failed</string>
     <string name="session_no_messages">No messages yet</string>
     <string name="session_select_model">Select a model</string>
-    <string name="session_mode">Mode</string>
-    <string name="session_permission">Permission</string>
+    <string name="session_mode">Work mode</string>
+    <string name="session_permission">Permission mode</string>
     <string name="session_model">Model</string>
     <string name="session_not_set">Not set</string>
     <string name="session_info_actions">Session info and actions</string>

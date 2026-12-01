@@ -10,15 +10,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadio
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { modeIconOf } from './ApprovalPicker';
+import { modeDescriptionOf, modeIconOf } from './ApprovalPicker';
 import type { Choice, ContextUsage } from './model';
-
-/** For a backend that names a mode without describing it. */
-const modeDescriptions: Record<string, MessageDescriptor> = {
-  agent: msg`自主读写文件、执行命令`,
-  plan: msg`先出方案，确认后再动手`,
-  ask: msg`只读问答，不修改文件`,
-};
 
 export const compactTokens = (value: number) => value >= 1000 ? `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(Math.round(value));
 
@@ -170,20 +163,19 @@ export function ModePicker({ modes, value, onChange, disabled, className }: { mo
     <DropdownMenu>
       <DropdownMenuTrigger disabled={disabled} className={cn("inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-sm font-medium text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover data-[state=open]:text-fg", className)}>
         <Icon className="size-3.5" />
-        <span>{current?.label ?? t`模式`}</span>
+        <span>{current?.label ?? t`工作模式`}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" className="w-64">
-        <DropdownMenuLabel>{t`模式`}</DropdownMenuLabel>
+        <DropdownMenuLabel>{t`工作模式`}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={current?.id} onValueChange={onChange}>
           {list.map((mode) => {
-            const fallback = modeDescriptions[mode.id];
             const ItemIcon = modeIconOf(mode.id);
             return (
               <DropdownMenuRadioItem key={mode.id} value={mode.id} className="h-auto items-start py-2">
                 <ItemIcon className="mt-0.5" />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="font-medium">{mode.label}</span>
-                  <span className="text-xs text-fg-3">{mode.description ?? (fallback ? i18n._(fallback) : mode.id)}</span>
+                  <span className="text-xs text-fg-3">{modeDescriptionOf(mode) ?? mode.id}</span>
                 </span>
               </DropdownMenuRadioItem>
             );

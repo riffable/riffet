@@ -102,16 +102,16 @@ struct LaunchTargetPicker: View {
                 }
             }
             if capabilities.supportsModeSelection, !capabilities.modes.isEmpty {
-                row(String(localized: "模式")) {
+                row(String(localized: "工作模式")) {
                     NativeChipMenu(text: label(of: choice.mode, in: capabilities.modes), symbol: "wand.and.stars") {
-                        optionEntries(String(localized: "模式"), capabilities.modes, selection: choice.mode) { choice.mode = $0 }
+                        optionEntries(String(localized: "工作模式"), capabilities.modes, selection: choice.mode) { choice.mode = $0 }
                     }
                 }
             }
             if capabilities.supportsPermissionSelection, !capabilities.permissions.isEmpty {
-                row(String(localized: "审批")) {
+                row(String(localized: "权限模式")) {
                     NativeChipMenu(text: label(of: choice.approval, in: capabilities.permissions)) {
-                        optionEntries(String(localized: "审批"), capabilities.permissions, selection: choice.approval) { choice.approval = $0 }
+                        optionEntries(String(localized: "权限模式"), capabilities.permissions, selection: choice.approval) { choice.approval = $0 }
                     }
                 }
             }

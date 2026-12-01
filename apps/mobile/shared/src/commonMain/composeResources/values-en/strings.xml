@@ -196,14 +196,17 @@
     <string name="settings_source">Source</string>
     <string name="settings_custom_api">Custom API</string>
 
-    <!-- Approval -->
-    <string name="settings_approval_load_failed">Could not load approval modes; try again</string>
+    <!-- Approval & work mode -->
+    <string name="settings_work_mode">Default work mode</string>
+    <string name="settings_work_mode_saved">Default work mode saved</string>
+    <string name="settings_approval_load_failed">Could not load permission modes; try again</string>
     <string name="settings_approval_cli_default">Use the CLI default</string>
-    <string name="settings_approval_mode">Default approval mode</string>
+    <string name="settings_approval_default_named">Default (%1$s)</string>
+    <string name="settings_approval_mode">Default permission mode</string>
     <string name="settings_approval_mode_desc">%1$s for new sessions; existing sessions keep their configuration.</string>
     <string name="settings_approval_unsupported">Selection not supported</string>
     <string name="settings_approval_saving">Saving</string>
-    <string name="settings_approval_saved">Default approval mode saved</string>
+    <string name="settings_approval_saved">Default permission mode saved</string>
 
     <!-- Paired servers -->
     <string name="settings_paired_load_failed">Could not read paired servers</string>

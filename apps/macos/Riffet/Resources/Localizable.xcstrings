@@ -15980,16 +15980,6 @@
         }
       }
     },
-    "模式": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mode"
-          }
-        }
-      }
-    },
     "模式设置失败：%@": {
       "localizations": {
         "en": {
@@ -21349,6 +21339,56 @@
         }
       }
     },
+    "工作模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work mode"
+          }
+        }
+      }
+    },
+    "权限模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permission mode"
+          }
+        }
+      }
+    },
+    "沿用 CLI 默认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use CLI default"
+          }
+        }
+      }
+    },
+    "默认工作模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default work mode"
+          }
+        }
+      }
+    },
+    "默认权限模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default permission mode"
+          }
+        }
+      }
+    },
     "默认（%@）": {
       "localizations": {
         "en": {
@@ -21419,16 +21459,6 @@
         }
       }
     },
-    "%@ 默认审批": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ default approval"
-          }
-        }
-      }
-    },
     "%@（已不可用）": {
       "localizations": {
         "en": {
@@ -21455,16 +21485,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "CLI sign-in"
-          }
-        }
-      }
-    },
-    "CLI 默认": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CLI default"
           }
         }
       }

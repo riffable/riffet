@@ -171,7 +171,9 @@ struct AssistantPage: View {
             ) {
                 if let catalog = currentCatalog ?? catalog {
                     if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
-                        OptionMenu(title: String(localized: "审批"), options: catalog.capabilities.permissions, selection: approval ?? catalog.capabilities.permissions.first?.id ?? "") { approval = $0 }
+                        let defaultApproval = catalog.capabilities.defaultPermission.flatMap { id in catalog.capabilities.permissions.first { $0.id == id }?.id }
+                            ?? catalog.capabilities.permissions.first?.id ?? ""
+                        OptionMenu(title: String(localized: "权限模式"), options: catalog.capabilities.permissions, selection: approval ?? defaultApproval) { approval = $0 }
                             .equatable()
                     }
                     let local = !workbench.isRemoteProject(project)
@@ -296,7 +298,9 @@ struct AssistantPage: View {
     }
 
     private var effectiveMode: String {
-        guard let modes = currentCatalog?.capabilities.modes else { return "agent" }
+        guard let capabilities = currentCatalog?.capabilities else { return "agent" }
+        let modes = capabilities.modes
+        if let declared = capabilities.defaultMode, !declared.isEmpty, modes.contains(where: { $0.id == declared }) { return declared }
         return modes.first { $0.id == "agent" }?.id ?? modes.first?.id ?? "agent"
     }
 

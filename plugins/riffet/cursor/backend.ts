@@ -546,6 +546,7 @@ export class CursorBackend implements AgentBackend {
     catch { /* a profile the CLI cannot launch with has no steering; `available` says why */ }
     return {
       modes: CURSOR_MODES, permissions: CURSOR_PERMISSIONS,
+      defaultMode: 'agent', defaultPermission: 'auto-review',
       interactionTransport: 'both', supportsResume: true, supportsInterrupt: true,
       supportsHistory: true, supportsModelSelection: true, supportsModeSelection: true,
       supportsPermissionSelection: true, supportsTerminal: true, requiresLiveTerminal: true, supportsPrewarm: true,

@@ -5266,6 +5266,26 @@
         }
       }
     },
+    "工作模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work mode"
+          }
+        }
+      }
+    },
+    "当前轮次继续执行。模型和工作模式的修改将在 Agent 下次空闲时应用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The current turn keeps running. Model and work mode changes apply the next time the Agent is idle."
+          }
+        }
+      }
+    },
     "当前轮次继续执行。模型和运行模式的修改将在 Agent 下次空闲时应用。" : {
       "localizations" : {
         "en" : {
@@ -7168,6 +7188,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This turn has ended"
+          }
+        }
+      }
+    },
+    "沿用 CLI 默认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use CLI default"
+          }
+        }
+      }
+    },
+    "默认工作模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default work mode"
+          }
+        }
+      }
+    },
+    "默认权限模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default permission mode"
+          }
+        }
+      }
+    },
+    "默认（%@）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default (%@)"
           }
         }
       }

@@ -257,9 +257,11 @@ struct HomeView: View {
                 if !quickChat, let catalog = shownCatalog {
                     if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
                         let modes = catalog.capabilities.supportsModeSelection ? catalog.capabilities.modes : []
+                        let defaultApproval = catalog.capabilities.defaultPermission.flatMap { id in catalog.capabilities.permissions.first { $0.id == id }?.id }
+                            ?? catalog.capabilities.permissions.first?.id ?? ""
                         OptionMenu(
-                            title: String(localized: "审批"), options: catalog.capabilities.permissions,
-                            selection: approval ?? catalog.capabilities.permissions.first?.id ?? "",
+                            title: String(localized: "权限模式"), options: catalog.capabilities.permissions,
+                            selection: approval ?? defaultApproval,
                             modes: modes, modeSelection: effectiveMode, chooseMode: { mode = $0 }
                         ) { approval = $0 }
                             .equatable()
@@ -479,6 +481,7 @@ struct HomeView: View {
         }
         if defaults?.model != oldDefaults?.model, taskModel == nonEmpty(oldDefaults?.model) { taskModel = nonEmpty(defaults?.model) }
         if defaults?.approval != oldDefaults?.approval, approval == nonEmpty(oldDefaults?.approval) { approval = nonEmpty(defaults?.approval) }
+        if defaults?.mode != oldDefaults?.mode, mode == nonEmpty(oldDefaults?.mode) { mode = nil }
     }
 
     private func select(_ id: String) {
@@ -652,8 +655,11 @@ struct HomeView: View {
     }
 
     private var effectiveMode: String {
-        guard !quickChat, let modes = currentCatalog?.capabilities.modes else { return "agent" }
+        guard !quickChat, let capabilities = currentCatalog?.capabilities else { return "agent" }
+        let modes = capabilities.modes
         if let mode, modes.contains(where: { $0.id == mode }) { return mode }
+        if let saved = nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.mode), modes.contains(where: { $0.id == saved }) { return saved }
+        if let declared = nonEmpty(capabilities.defaultMode), modes.contains(where: { $0.id == declared }) { return declared }
         return modes.first { $0.id == "agent" }?.id ?? modes.first?.id ?? "agent"
     }
 

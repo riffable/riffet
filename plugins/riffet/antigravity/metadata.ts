@@ -19,6 +19,8 @@ export function capabilities(): AgentCapabilities {
       { id: 'proceed-in-sandbox', label: 'Sandbox', description: 'Runs commands in a sandbox without asking; file edits follow the mode' },
       { id: 'always-proceed', label: 'Run everything', description: 'Runs edits, commands and MCP tools without asking' },
     ],
+    defaultMode: 'auto',
+    defaultPermission: 'proceed-in-sandbox',
     interactionTransport: 'both',
     supportsResume: true,
     supportsInterrupt: true,

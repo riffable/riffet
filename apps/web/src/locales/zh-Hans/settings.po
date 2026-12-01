@@ -900,6 +900,10 @@ msgstr "不能包含控制字符"
 msgid "不设置"
 msgstr "不设置"
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "不逐次询问，直接执行编辑与命令"
+msgstr "不逐次询问，直接执行编辑与命令"
+
 #: src/app/settings/PreferencesSections.tsx
 msgid "不限"
 msgstr "不限"
@@ -1800,6 +1804,10 @@ msgstr "元信息 · text-xs"
 #: src/app/settings/UpdateSection.tsx
 msgid "先停止 App 托管的服务器并退出 App，再在终端执行。"
 msgstr "先停止 App 托管的服务器并退出 App，再在终端执行。"
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "先出方案，确认后再动手"
+msgstr "先出方案，确认后再动手"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "先回答：两周内三端都做到，确实只有 Web。但首版要验证的是留存，不是覆盖面；通知、离线和系统集成决定用户会不会回来。"
@@ -4305,7 +4313,7 @@ msgstr "已是最新发布版本"
 msgid "已替换。motion.ts 里另外两处已在使用常量，保持原样。"
 msgstr "已替换。motion.ts 里另外两处已在使用常量，保持原样。"
 
-#: src/app/settings/DefaultApprovalSetting.tsx
+#: src/app/settings/AgentSettingsSection.tsx
 msgid "已有会话保持原配置。"
 msgstr "已有会话保持原配置。"
 
@@ -4403,6 +4411,10 @@ msgstr "带操作"
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "带改动统计"
 msgstr "带改动统计"
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "带说明"
+msgstr "带说明"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "席位读完前，舞台按方式的初始席位立好，Agent 与模型处是骨架。"
@@ -4989,6 +5001,10 @@ msgstr "打开画布查看节点时按轮生成"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "托管堆"
 msgstr "托管堆"
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "执行每条命令前都先确认"
+msgstr "执行每条命令前都先确认"
 
 #: src/app/design/catalog.tsx
 #: src/app/design/overview/SystemChapter.tsx
@@ -5951,8 +5967,12 @@ msgid "无法加载启动设置"
 msgstr "无法加载启动设置"
 
 #: src/app/settings/DefaultApprovalSetting.tsx
-msgid "无法加载审批模式，请重试"
-msgstr "无法加载审批模式，请重试"
+msgid "无法加载工作模式，请重试"
+msgstr "无法加载工作模式，请重试"
+
+#: src/app/settings/DefaultApprovalSetting.tsx
+msgid "无法加载权限模式，请重试"
+msgstr "无法加载权限模式，请重试"
 
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "无法加载模型提供商"
@@ -8557,6 +8577,10 @@ msgstr "能撤销的操作直接执行并给出撤销；不能撤销的才询问
 msgid "能用声明描述的，用声明描述。"
 msgstr "能用声明描述的，用声明描述。"
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "自主读写文件、执行命令"
+msgstr "自主读写文件、执行命令"
+
 #: src/app/design/mac/StyleMiniature.tsx
 #: src/app/settings/VoiceInputSection.tsx
 msgid "自动"
@@ -9830,6 +9854,10 @@ msgstr "选项列表"
 msgid "选项多或要读说明时用；就在触发点旁的两三个选项用菜单。"
 msgstr "选项多或要读说明时用；就在触发点旁的两三个选项用菜单。"
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "选项带说明时改为顶对齐多行；警示项标为 warning。"
+msgstr "选项带说明时改为顶对齐多行；警示项标为 warning。"
+
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "选项超过四个"
 msgstr "选项超过四个"
@@ -10665,6 +10693,11 @@ msgstr "默认 Agent"
 msgid "默认 Shell"
 msgstr "默认 Shell"
 
+#. placeholder {0}: defaultPermissionOption.label
+#: src/app/settings/DefaultApprovalSetting.tsx
+msgid "默认（{0}）"
+msgstr "默认（{0}）"
+
 #: src/app/settings/ProviderModelList.tsx
 msgid "默认（{size}）"
 msgstr "默认（{size}）"
@@ -10673,14 +10706,20 @@ msgstr "默认（{size}）"
 msgid "默认图标包"
 msgstr "默认图标包"
 
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/settings/DefaultApprovalSetting.tsx
-msgid "默认审批模式"
-msgstr "默认审批模式"
+msgid "默认工作模式"
+msgstr "默认工作模式"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "默认提供商"
 msgstr "默认提供商"
+
+#: src/app/design/components/InputsChapter.tsx
+#: src/app/settings/DefaultApprovalSetting.tsx
+msgid "默认权限模式"
+msgstr "默认权限模式"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx

@@ -84,7 +84,7 @@ class HomeConfigSettingsTest {
         advanceUntilIdle()
         assertEquals("old", config.model)
         assertEquals(emptyList(), config.providerGroups(), "one provider stays a flat model list")
-        assertEquals("agent", config.mode, "new sessions keep the same agent-mode behavior as the web")
+        assertEquals("plan", config.mode, "new sessions follow the Agent's saved default work mode, matching the web")
         assertEquals("read-only", config.approval)
         config.model = "my draft selection"
         config.approval = "on-request"
