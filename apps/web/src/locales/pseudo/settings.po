@@ -2241,6 +2241,10 @@ msgstr ""
 msgid "分组卡片里的字段用 GroupField，卡片即容器"
 msgstr ""
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。"
+msgstr ""
+
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
 msgid "分组标题"
@@ -5145,6 +5149,10 @@ msgstr ""
 msgid "按标题或内容找会话"
 msgstr ""
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "按模块浏览与编辑项目代码。"
+msgstr ""
+
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "按模板写规范"
 msgstr ""
@@ -5316,6 +5324,7 @@ msgstr ""
 msgid "提示气泡用系统的"
 msgstr ""
 
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SearchChapter.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -6308,6 +6317,7 @@ msgstr ""
 msgid "更换头像"
 msgstr ""
 
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/settings/UpdateSection.tsx
 msgid "更新"
 msgstr ""
@@ -8846,6 +8856,10 @@ msgstr ""
 msgid "计数"
 msgstr ""
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "让 Agent 操作一个由 Riffet 托管的浏览器。"
+msgstr ""
+
 #: src/app/settings/SupportSections.tsx
 msgid "记录中"
 msgstr ""
@@ -9440,6 +9454,10 @@ msgstr ""
 
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "运行 Codex，改了文件"
+msgstr ""
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "运行 Cursor Agent 会话，管理提供商与 CLI。"
 msgstr ""
 
 #: src/app/design/foundations/TypesetChapter.tsx
@@ -10521,6 +10539,10 @@ msgstr ""
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/ProviderUsage.tsx
 msgid "额度"
+msgstr ""
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "额度剩余 8%"
 msgstr ""
 
 #: src/app/settings/ProviderUsage.tsx

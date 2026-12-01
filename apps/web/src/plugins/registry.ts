@@ -36,6 +36,8 @@ function readIcons(): Record<string, PluginIconName> {
   try { const parsed: unknown = JSON.parse(readStored(ICONS_KEY) || 'null'); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, PluginIconName> : {}; } catch { return {}; }
 }
 let knownIcons = readIcons();
+/** The icon a bundled entry named for a view, kept from the last time it loaded, so a plugin that is off still has it. */
+export const knownViewIcon = (viewId: string): PluginIconName | undefined => knownIcons[viewId];
 
 /** Teaches the host to draw views declared with `renderer: { kind }`. Registering a kind again replaces it. */
 export function registerDeclarativeRenderer(kind: string, renderer: DeclarativeRenderer): void {

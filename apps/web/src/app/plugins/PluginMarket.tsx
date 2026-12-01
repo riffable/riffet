@@ -1,7 +1,7 @@
 /** The plugin index as the server reads it (docs/PLUGINS.md「插件市场」): browsing it here, installing through the page's grant dialog. */
 import { useEffect, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { PluginMarketEntry, PluginMarketList, PluginSource } from '@contracts';
+import { pluginGroupOf, type PluginMarketEntry, type PluginMarketList, type PluginSource } from '@contracts';
 import { IconExternalLink } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Spinner } from '@/components/ui/controls';
@@ -9,8 +9,9 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTi
 import { localizedText } from '@/lib/plugins';
 import { Markdown } from '../session/Markdown';
 import { ExecutableNote, ModelSourceNote, capabilityLabel } from './PluginGrantDialog';
-import { CapabilityFacts, Mark, PLUGIN_GROUPS, groupOf, useGroupTitles } from './PluginMark';
-import { Tile, TileGrid } from '@/components/ui/tile';
+import { NameMark, PLUGIN_GROUPS, useGroupTitles } from './PluginMark';
+import { Tile, TileColumns } from '@/components/ui/tile';
+import { SettingsGroup } from '../settings/SettingsLayout';
 
 /** The index's own name, else its address's host; the public index is Riffet. */
 export function sourceName(source: PluginSource): string {
@@ -51,7 +52,8 @@ export function PluginMarket({ market, error, query, busy, onInstall, onRetry, s
     : entry.installed ? <span className="text-xs text-fg-3"><Trans>已安装</Trans></span>
     : !entry.compatible ? <span className="text-xs text-fg-3"><Trans>不兼容</Trans></span>
     : <Button size={primary ? undefined : 'sm'} variant={primary ? 'primary' : 'secondary'} disabled={busy} onClick={() => onInstall(entry)}><Trans>安装</Trans></Button>;
-  const trustedLabel = t({ message: '以服务器进程的权限运行' });
+  // A server older than `group` sends the keys only: views and commands then place nothing.
+  const groupOf = (entry: PluginMarketEntry) => entry.group ?? pluginGroupOf(Object.fromEntries(entry.contributes.map(key => [key, true])));
 
   if (error) return <ReadFailure title={t({ message: '无法读取插件目录' })} detail={error} onRetry={onRetry} />;
   if (!market) return <div className="flex justify-center p-6"><Spinner /></div>;
@@ -59,28 +61,24 @@ export function PluginMarket({ market, error, query, busy, onInstall, onRetry, s
     {failed.map(source => <ReadFailure key={source.id} title={sourceName(source)} detail={source.error} onRetry={onRetry} />)}
     {visible.length === 0
       ? failed.length === 0 && <EmptyState title={query ? t({ message: '没有匹配的插件' }) : t({ message: '没有插件' })} />
-      : PLUGIN_GROUPS.map(group => {
-        const items = visible.filter(entry => groupOf(key => entry.contributes.includes(key)) === group);
-        if (!items.length) return null;
-        return <section key={group} className="flex flex-col gap-3" aria-label={titles[group]}>
-          <h3 className="flex items-center gap-2 text-sm font-medium">{titles[group]}<span className="text-xs font-normal text-fg-4">{items.length}</span></h3>
-          <TileGrid>{items.map(entry => <Tile
-            key={entry.sourceId + '/' + entry.id}
-            media={<Mark has={key => entry.contributes.includes(key)} />}
-            title={label(entry)}
-            meta={[entry.vendor, 'v' + entry.version, several ? names.get(entry.sourceId) : undefined].filter(Boolean).join(' · ')}
-            description={about(entry)}
-            facts={<CapabilityFacts capabilities={entry.capabilities} trusted={entry.trustedRequired} trustedLabel={trustedLabel} />}
-            actions={action(entry)}
-            onOpen={() => setOpen(entry)}
-          />)}</TileGrid>
-        </section>;
-      })}
+      : <TileColumns>{PLUGIN_GROUPS.map(group => {
+        const items = visible.filter(entry => groupOf(entry) === group);
+        return items.length > 0 && <SettingsGroup key={group} title={titles[group]}>{items.map(entry => <Tile
+          key={entry.sourceId + '/' + entry.id}
+          layout="row"
+          media={<NameMark name={label(entry)} />}
+          title={label(entry)}
+          badge={several && <Badge className="font-normal">{names.get(entry.sourceId)}</Badge>}
+          description={about(entry)}
+          actions={action(entry)}
+          onOpen={() => setOpen(entry)}
+        />)}</SettingsGroup>;
+      })}</TileColumns>}
     <Dialog open={Boolean(open)} onOpenChange={value => { if (!value) setOpen(undefined); }}>
-      <DialogContent mobileFullscreen size="content" className="max-h-[min(42rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
+      <DialogContent mobileFullscreen size="workspace" className="h-[min(52rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
         {open && <>
-          <DialogHeader><div className="flex min-w-0 items-center gap-3"><Mark has={key => open.contributes.includes(key)} /><div className="min-w-0"><DialogTitle>{label(open)}</DialogTitle><p className="mt-1 text-xs text-fg-3">{[open.vendor, 'v' + open.version, open.date, open.license, enabled.length > 1 ? names.get(open.sourceId) : undefined].filter(Boolean).join(' · ')}</p></div></div></DialogHeader>
-          <DialogBody className="flex flex-col gap-5 py-5">
+          <DialogHeader><div className="flex min-w-0 items-center gap-3"><NameMark name={label(open)} /><div className="min-w-0"><DialogTitle>{label(open)}</DialogTitle><p className="mt-1 text-xs text-fg-3">{[open.vendor, 'v' + open.version, open.date, open.license, enabled.length > 1 ? names.get(open.sourceId) : undefined].filter(Boolean).join(' · ')}</p></div></div></DialogHeader>
+          <DialogBody className="flex flex-1 flex-col gap-5 py-5">
             {about(open) && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{about(open)}</p>}
             <section className="flex flex-col gap-2">
               <h3 className="text-xs font-medium text-fg-3"><Trans>权限</Trans></h3>

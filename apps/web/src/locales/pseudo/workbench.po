@@ -101,6 +101,10 @@ msgid "1–{0} 次"
 msgstr ""
 
 #: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "Agent"
+msgstr ""
+
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "Agent 与模型"
@@ -332,6 +336,11 @@ msgstr ""
 msgid "会话"
 msgstr ""
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "会话"
+msgstr ""
+
 #: src/app/CommandPalette.tsx
 #: src/app/Sidebar.tsx
 msgctxt "workbench-session-noun"
@@ -403,6 +412,11 @@ msgstr ""
 
 #: src/app/SessionInfo.tsx
 msgid "侧边聊天"
+msgstr ""
+
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "侧边面板"
 msgstr ""
 
 #: src/app/FolderFavorites.tsx
@@ -620,6 +634,11 @@ msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
 msgctxt "plugin-feature"
+msgid "分享"
+msgstr ""
+
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
 msgid "分享"
 msgstr ""
 
@@ -880,6 +899,11 @@ msgstr ""
 msgid "名称"
 msgstr ""
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "后台"
+msgstr ""
+
 #: src/app/SessionInfo.tsx
 msgid "后台任务"
 msgstr ""
@@ -1043,6 +1067,11 @@ msgstr ""
 msgid "复制模型 ID"
 msgstr ""
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "外观"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "外部插件已暂停"
 msgstr ""
@@ -1131,7 +1160,6 @@ msgid "工作区导航"
 msgstr ""
 
 #: src/app/hostShortcuts.ts
-#: src/app/plugins/PluginMark.tsx
 msgid "工作台"
 msgstr ""
 
@@ -2270,10 +2298,6 @@ msgstr ""
 msgid "有更新"
 msgstr ""
 
-#: src/app/plugins/PluginMark.tsx
-msgid "服务与分享"
-msgstr ""
-
 #: src/app/AddProjectDialog.tsx
 #: src/app/DirectoryPicker.tsx
 #: src/app/SessionInfo.tsx
@@ -2360,6 +2384,11 @@ msgctxt "plugin-channels-section"
 msgid "机器人"
 msgstr ""
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "机器人"
+msgstr ""
+
 #: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginsPage.tsx
 #: src/app/SessionInfo.tsx
@@ -2429,6 +2458,10 @@ msgstr ""
 
 #: src/app/Workbench.tsx
 msgid "模型对话"
+msgstr ""
+
+#: src/app/plugins/PluginMark.tsx
+msgid "模型提供商"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -3022,7 +3055,6 @@ msgstr ""
 msgid "记忆"
 msgstr ""
 
-#: src/app/plugins/PluginsPage.tsx
 #: src/app/SessionInfo.tsx
 #: src/app/SidebarUserMenu.tsx
 #: src/app/Workbench.tsx
@@ -3449,6 +3481,11 @@ msgstr ""
 
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
+msgstr ""
+
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "页面"
 msgstr ""
 
 #: src/app/App.tsx

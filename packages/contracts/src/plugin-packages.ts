@@ -2,6 +2,8 @@
 // installed package's versions, grants and compatibility. Built-in and development packages carry
 // none of it.
 
+import type { PluginGroup } from './plugins.js';
+
 /** The web plugin SDK version this build ships; a package's `hostApi.web` range is matched against it. */
 export const PLUGIN_WEB_API_VERSION = 1;
 
@@ -121,6 +123,8 @@ export interface PluginMarketEntry {
   readme?: string;
   /** The manifest's `contributes` keys, such as `appearance` or `modelSources`. */
   contributes: string[];
+  /** `pluginGroupOf` the manifest's `contributes`; absent from a server older than it. */
+  group?: PluginGroup;
   capabilities: string[];
   /** As in a grant request. */
   modelSources?: PluginGrantRequired['modelSources'];

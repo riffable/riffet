@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { NativeBackendId, PluginDescriptor, PluginDiagnostic, PluginLogEntry, PluginGrantRequired, PluginMarketEntry, PluginMarketList, PluginUpdate, Task, ViewDeclaration } from '@contracts';
-import { IconEllipsis, IconRefreshCw, IconSettings2, IconSquareArrowOutUpRight, IconUpload } from '@/components/icons';
+import { IconEllipsis, IconRefreshCw, IconSquareArrowOutUpRight, IconUpload } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { SearchField } from '@/components/ui/search-field';
 import { Badge, EmptyState, Field, Input, Kbd, Select, Spinner, StatusDot, Switch, UnderlineTabs } from '@/components/ui/controls';
-import { Tile, TileGrid } from '@/components/ui/tile';
+import { Tile, TileColumns } from '@/components/ui/tile';
+import { rowReveal } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -31,7 +32,7 @@ import { PluginVersionsDialog } from './PluginVersionsDialog';
 import { PluginFlowDialog } from './PluginFlowDialog';
 import { PluginMarket, sourceName } from './PluginMarket';
 import { AddPluginSourceDialog, EnablePluginSource, PluginSourceMenu } from './PluginSources';
-import { CapabilityFacts, PLUGIN_GROUPS, PluginMark, installedGroup, useGroupTitles } from './PluginMark';
+import { PLUGIN_GROUPS, PluginMark, installedGroup, useGroupTitles } from './PluginMark';
 import { ALL_SOURCES, PluginsAside, PluginsScopeMenu, sourceScope, type PluginScope } from './PluginsNav';
 import { PluginPageView } from './PluginPageView';
 import type { SettingsSection } from '../settings/settingsSections';
@@ -135,9 +136,14 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     onBeforeLeaveChange(guard, () => dirty || operation.current || customBusy);
     return () => onBeforeLeaveChange(undefined);
   }, [guard, onBeforeLeaveChange, dirty, customBusy]);
+  // Which plugins sit under 已停用, as of entering the page or 重新检测: one switched here stays where it is, under the pointer, until then.
+  const [placedOff, setPlacedOff] = useState<ReadonlySet<string>>();
+  useEffect(() => { if (list && !placedOff) setPlacedOff(new Set(list.filter(p => !p.enabled).map(keyOf))); }, [list, placedOff]);
+  const placedOffOf = (p: PluginDescriptor) => placedOff ? placedOff.has(keyOf(p)) : !p.enabled;
   useEffect(() => {
     alive.current = true;
-    void loadPlugins().then(() => { if (alive.current) setReachable(true); }).catch(e => { if (alive.current) { setReachable(false); setError(errorMessage(e, t({ message: '无法读取插件' }))); } });
+    // The first paint is the cached list; placement follows the server's answer.
+    void loadPlugins().then(() => { if (alive.current) { setReachable(true); setPlacedOff(undefined); } }).catch(e => { if (alive.current) { setReachable(false); setError(errorMessage(e, t({ message: '无法读取插件' }))); } });
     return () => { alive.current = false; };
   }, []);
   useEffect(() => {
@@ -485,29 +491,23 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const chooseScope = (next: PluginScope) => { if (!dirty && !working) { setScope(next); onSelect(''); } };
   const scopeTitle = scopeSource ? sourceName(scopeSource) : shownScope === 'updates' ? t({ message: '有更新' }) : shownScope === 'attention' ? t({ message: '异常' }) : browsing ? t({ message: '全部插件源' }) : t({ message: '已安装' });
   const navProps = { sources, counts, scope: shownScope, disabled: dirty || working, onScope: chooseScope, onAddSource: () => setAddingSource(true) };
-  const trustedLabel = t({ message: '以服务器进程的权限运行' });
   const installedTile = (plugin: PluginDescriptor) => {
-    const origin = originOf(plugin);
-    const originSource = origin ? sources?.find(value => value.id === origin) : undefined;
     const offer = updateOf(plugin);
-    const granted = plugin.installed?.versions.find(version => version.selected);
+    const trouble = attention(plugin);
     return <Tile
       key={keyOf(plugin)}
-      media={<PluginMark plugin={plugin} />}
+      layout="row"
+      media={<PluginMark plugin={plugin} name={label(plugin)} />}
       title={label(plugin)}
-      badge={plugin.source !== 'installed' && <Badge className="font-normal">{source(plugin)}</Badge>}
-      meta={[plugin.vendor, plugin.version && 'v' + plugin.version, several && originSource ? sourceName(originSource) : undefined].filter(Boolean).join(' · ')}
-      description={plugin.description && localizedText(plugin.description, [i18n.locale])}
-      facts={attention(plugin)
-        ? <span className="text-xs text-fg-3">{status(plugin)}</span>
-        : <CapabilityFacts capabilities={plugin.capabilities ?? []} trusted={plugin.source === 'development' || granted?.trusted} trustedLabel={trustedLabel} />}
+      description={trouble ? <span className={plugin.stopping ? undefined : plugin.rejected || plugin.status?.state === 'unavailable' ? 'text-danger' : 'text-warning'}>{(!plugin.stopping && plugin.status?.message) || status(plugin)}</span> : plugin.description && localizedText(plugin.description, [i18n.locale])}
       actions={<>
         {offer && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable} onClick={() => installFromMarket(offer)}><Trans>更新</Trans></Button>}
-        {hasPage(plugin) && <Button size="icon-sm" variant="quiet" disabled={working} aria-label={t({ message: '设置' }) + ' ' + label(plugin)} aria-haspopup="dialog" onClick={() => void select(plugin, 'page')}><IconSettings2 /></Button>}
-        {!plugin.rejected && <Switch checked={plugin.enabled} disabled={working || dirty || !reachable || Boolean(plugin.stopping)} aria-label={label(plugin) + ' · ' + status(plugin)} onCheckedChange={enabled => void update({ enablement: enabled ? 'on' : 'off' }, plugin)} />}
+        {/* On is the usual state: its switch shows on hover, focus or touch. A plugin that is off keeps its switch in sight. */}
+        {!plugin.rejected && <Switch className={plugin.enabled ? rowReveal : undefined} checked={plugin.enabled} disabled={working || dirty || !reachable || Boolean(plugin.stopping)} aria-label={label(plugin) + ' · ' + status(plugin)} onCheckedChange={enabled => void update({ enablement: enabled ? 'on' : 'off' }, plugin)} />}
       </>}
       disabled={working}
-      onOpen={() => void select(plugin)}
+      inactive={!plugin.enabled}
+      onOpen={() => void select(plugin, hasPage(plugin) ? 'page' : 'overview')}
     />;
   };
   return (
@@ -518,7 +518,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         <PluginsScopeMenu {...navProps} />
       </>}
       actions={<>
-        <Button size="icon-sm" variant="quiet" disabled={working || dirty || !reachable} onClick={() => { void loadMarket(true); void run(refreshPlugins); }} aria-label={t({ message: '重新检测' })}><IconRefreshCw /></Button>
+        <Button size="icon-sm" variant="quiet" disabled={working || dirty || !reachable} onClick={() => { void loadMarket(true); void run(refreshPlugins).then(() => setPlacedOff(undefined)); }} aria-label={t({ message: '重新检测' })}><IconRefreshCw /></Button>
         {!recovery && <DropdownMenu><DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={working || dirty || !reachable} aria-label={t({ message: '更多操作' })}><IconEllipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => void confirmDialog({ title: t({ message: '暂停所有外部插件？' }), description: t({ message: '保留原启用策略，可随时恢复' }), confirmLabel: t({ message: '暂停' }) }).then(ok => { if (ok) void run(() => api.setPluginRecovery(true)); })}><Trans>暂停所有外部插件</Trans></DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
         <Button size="sm" disabled={customBusy || !reachable} onClick={() => void chooseInstall()} busy={busy}><IconUpload /><Trans>安装</Trans></Button>
       </>}
@@ -547,19 +547,15 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       {!browsing && <>
         {!list && !error && <div className="flex justify-center p-6"><Spinner /></div>}
         {list && visible.length === 0 && <EmptyState title={query || shownScope !== 'installed' ? t({ message: '没有匹配的插件' }) : t({ message: '没有插件' })} />}
-        {PLUGIN_GROUPS.map(group => {
-          const items = visible.filter(plugin => installedGroup(plugin) === group);
-          if (!items.length) return null;
-          return <section key={group} className="flex flex-col gap-3" aria-label={groupTitles[group]}>
-            <h3 className="flex items-center gap-2 text-sm font-medium">{groupTitles[group]}<span className="text-xs font-normal text-fg-4">{items.length}</span></h3>
-            <TileGrid>{items.map(installedTile)}</TileGrid>
-          </section>;
-        })}
+        <TileColumns>{[...PLUGIN_GROUPS.map(group => ({ key: group, title: groupTitles[group], items: visible.filter(plugin => !placedOffOf(plugin) && installedGroup(plugin) === group) })),
+          // Every plugin in the groups above is on; the ones that are off follow in group order, so on and off read from where a row is.
+          { key: 'off', title: t({ message: '已停用' }), items: PLUGIN_GROUPS.flatMap(group => visible.filter(plugin => placedOffOf(plugin) && installedGroup(plugin) === group)) }]
+          .map(({ key, title, items }) => items.length > 0 && <SettingsGroup key={key} title={title}>{items.map(installedTile)}</SettingsGroup>)}</TileColumns>
       </>}
       <p className="text-xs text-fg-3"><Trans>安装和启停影响连接这台服务器的所有客户端</Trans></p>
       <Dialog open={Boolean(selected)} routeManaged onOpenChange={open => { if (!open) closeDetail(); }}>
         <DialogContent mobileFullscreen size="content" className="h-[min(42rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
-      <DialogHeader><div className="flex min-w-0 items-center gap-3">{selected && <PluginMark plugin={selected} />}<div className="min-w-0"><DialogTitle>{selected && label(selected)}</DialogTitle>{selected && <p className="mt-1 text-xs text-fg-3">{[selected.version && 'v' + selected.version, source(selected), status(selected)].filter(Boolean).join(' · ')}</p>}</div></div></DialogHeader>
+      <DialogHeader><div className="flex min-w-0 items-center gap-3">{selected && <PluginMark plugin={selected} name={label(selected)} />}<div className="min-w-0"><DialogTitle>{selected && label(selected)}</DialogTitle>{selected && <p className="mt-1 text-xs text-fg-3">{[selected.version && 'v' + selected.version, source(selected), status(selected)].filter(Boolean).join(' · ')}</p>}</div></div></DialogHeader>
       <UnderlineTabs className="mx-5 h-10 shrink-0 overflow-x-auto border-b border-line" value={shownTab} onChange={value => { if (value !== shownTab) void nav.navigate(() => { nav.set({ pluginDetailTab: value }); nav.setPluginSubpage(undefined); }, { history: 'replace', state: listState }); }} ariaLabel={t({ message: '插件' })} options={detailTabs.map(tab => ({ ...tab, panelId: 'plugin-detail-panel', disabled: working }))} />
       <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-label={detailTabs.find(tab => tab.value === shownTab)?.label}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
         </DialogContent>

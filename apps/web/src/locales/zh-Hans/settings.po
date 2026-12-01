@@ -2241,6 +2241,10 @@ msgstr "分组卡片"
 msgid "分组卡片里的字段用 GroupField，卡片即容器"
 msgstr "分组卡片里的字段用 GroupField，卡片即容器"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。"
+msgstr "分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。"
+
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
 msgid "分组标题"
@@ -5145,6 +5149,10 @@ msgstr "按文档类型分：长文本与列表用 CRDT，结构化记录由服�
 msgid "按标题或内容找会话"
 msgstr "按标题或内容找会话"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "按模块浏览与编辑项目代码。"
+msgstr "按模块浏览与编辑项目代码。"
+
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "按模板写规范"
 msgstr "按模板写规范"
@@ -5316,6 +5324,7 @@ msgstr "提示气泡、通知、提示条、加载"
 msgid "提示气泡用系统的"
 msgstr "提示气泡用系统的"
 
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SearchChapter.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -6308,6 +6317,7 @@ msgstr "更换后会切换账号与原生历史范围"
 msgid "更换头像"
 msgstr "更换头像"
 
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/settings/UpdateSection.tsx
 msgid "更新"
 msgstr "更新"
@@ -8846,6 +8856,10 @@ msgstr "触摸屏上没有悬停：名称交给无障碍，操作用长按菜单
 msgid "计数"
 msgstr "计数"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "让 Agent 操作一个由 Riffet 托管的浏览器。"
+msgstr "让 Agent 操作一个由 Riffet 托管的浏览器。"
+
 #: src/app/settings/SupportSections.tsx
 msgid "记录中"
 msgstr "记录中"
@@ -9441,6 +9455,10 @@ msgstr "运行 · {0} 等待"
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "运行 Codex，改了文件"
 msgstr "运行 Codex，改了文件"
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "运行 Cursor Agent 会话，管理提供商与 CLI。"
+msgstr "运行 Cursor Agent 会话，管理提供商与 CLI。"
 
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "运行Codex，改了文件"
@@ -10522,6 +10540,10 @@ msgstr "颜色角色与主题取值；间距、字号、圆角、动效；桌面
 #: src/app/settings/ProviderUsage.tsx
 msgid "额度"
 msgstr "额度"
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "额度剩余 8%"
+msgstr "额度剩余 8%"
 
 #: src/app/settings/ProviderUsage.tsx
 msgid "额度已用尽"

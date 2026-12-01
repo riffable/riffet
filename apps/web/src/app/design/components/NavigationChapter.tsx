@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { IconCpu, IconEllipsis, IconFileText, IconFolder, IconGitBranch, IconGlobe, IconMessageSquareText, IconSun, IconTerminal } from '@/components/icons';
+import { IconCpu, IconEllipsis, IconFileText, IconFolder, IconGitBranch, IconGlobe, IconLayers, IconMessageSquareText, IconPanelRight, IconSun, IconTerminal } from '@/components/icons';
 import { AgentMark } from '@/components/agent-marks';
 import { Button } from '@/components/ui/button';
 import { Badge, Switch, UnderlineTabs } from '@/components/ui/controls';
 import { Tile } from '@/components/ui/tile';
-import { ListRow, RowActions } from '@/components/ui/list-row';
+import { ListRow, RowActions, rowReveal } from '@/components/ui/list-row';
 import { menuItem } from '@/components/ui/dropdown-menu';
 import { SortableList, SortHandle } from '@/components/ui/sortable-list';
-import { SettingsLinkRow } from '@/app/settings/SettingsLayout';
+import { SettingsGroup, SettingsLinkRow } from '@/app/settings/SettingsLayout';
 import { Disclosure } from '@/app/session/Timeline';
 import { cn } from '@/lib/utils';
 import { Chapter, Family, Frame, Plate, Specimen, usePainted, Value } from '../specimen';
@@ -74,6 +74,11 @@ function SortableDemo() {
   );
 }
 
+/** The 32 frame plugin rows draw their mark in (`app/plugins/PluginMark.tsx`). */
+function RowMark({ children }: { children: ReactNode }) {
+  return <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-fg-2 [&_svg]:size-4.5">{children}</span>;
+}
+
 export function NavigationChapter() {
   const { t } = useLingui();
   const [tab, setTab] = useState('changes');
@@ -123,6 +128,18 @@ export function NavigationChapter() {
           <div className="grid w-full max-w-xl grid-cols-2 gap-3">
             <Tile media={<span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-fg-2"><IconCpu className="size-5" /></span>} title={t`网关模型`} meta="Example · v1.0.0" description={t`把兼容 OpenAI 接口的网关作为模型源。`} facts={<><IconCpu /><IconGlobe /></>} actions={<Button size="sm" variant="secondary">{t`安装`}</Button>} onOpen={() => {}} />
             <Tile className="border-line-strong" media={<span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-fg-2"><IconSun className="size-5" /></span>} title={t`石墨`} badge={<Badge className="font-normal">{t`内置`}</Badge>} meta="Example · v1.0.0" description={t`中性灰与一种低饱和蓝的配色。`} actions={<Switch checked aria-label={t`石墨`} onCheckedChange={() => {}} />} onOpen={() => {}} />
+          </div>
+        </Specimen>
+      </Family>
+      <Family title="Tile · row">
+        <Specimen name={t`行`} prop={'layout="row" · inactive'} note={t`分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。`} wide>
+          <div className="w-full max-w-md">
+            <SettingsGroup title={t`插件`}>
+              <Tile layout="row" media={<RowMark><AgentMark backend="cursor" size={18} /></RowMark>} title="Cursor" description={t`运行 Cursor Agent 会话，管理提供商与 CLI。`} actions={<Switch className={rowReveal} checked aria-label="Cursor" onCheckedChange={() => {}} />} onOpen={() => {}} />
+              <Tile layout="row" className="bg-hover" media={<RowMark><IconLayers /></RowMark>} title="Code Studio" description={t`按模块浏览与编辑项目代码。`} actions={<Switch checked aria-label="Code Studio" onCheckedChange={() => {}} />} onOpen={() => {}} />
+              <Tile layout="row" inactive media={<RowMark><IconPanelRight /></RowMark>} title={t`浏览器`} description={t`让 Agent 操作一个由 Riffet 托管的浏览器。`} actions={<Switch checked={false} aria-label={t`浏览器`} onCheckedChange={() => {}} />} onOpen={() => {}} />
+              <Tile layout="row" media={<RowMark><IconCpu /></RowMark>} title={t`网关模型`} description={<span className="text-warning">{t`额度剩余 8%`}</span>} actions={<><Button size="sm" variant="secondary">{t`更新`}</Button><Switch className={rowReveal} checked aria-label={t`网关模型`} onCheckedChange={() => {}} /></>} onOpen={() => {}} />
+            </SettingsGroup>
           </div>
         </Specimen>
       </Family>

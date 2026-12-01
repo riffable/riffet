@@ -2241,6 +2241,10 @@ msgstr "Group card"
 msgid "分组卡片里的字段用 GroupField，卡片即容器"
 msgstr "Fields inside a group card use GroupField; the card is the container"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。"
+msgstr "A full-width divided row in a group card, about 56 tall; a 32 mark and one line of description. A switch in its usual state shows on hover (the second row is drawn hovered); one that is off, and Update, stay in sight."
+
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
 msgid "分组标题"
@@ -5145,6 +5149,10 @@ msgstr "Split by document type: CRDTs for long text and lists, server arbitratio
 msgid "按标题或内容找会话"
 msgstr "Find conversations by title or content"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "按模块浏览与编辑项目代码。"
+msgstr "Browse and edit a project's code by module."
+
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "按模板写规范"
 msgstr "Write the spec from the template"
@@ -5316,6 +5324,7 @@ msgstr "Tooltips, toasts, notice bars, loading"
 msgid "提示气泡用系统的"
 msgstr "Tooltips use the system ones"
 
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SearchChapter.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -6308,6 +6317,7 @@ msgstr "Changing this switches the account and native history scope"
 msgid "更换头像"
 msgstr "Change avatar"
 
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/settings/UpdateSection.tsx
 msgid "更新"
 msgstr "Update"
@@ -8846,6 +8856,10 @@ msgstr "Touch screens have no hover: names go to accessibility, actions to a lon
 msgid "计数"
 msgstr "Count"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "让 Agent 操作一个由 Riffet 托管的浏览器。"
+msgstr "Lets the Agent use a browser Riffet hosts."
+
 #: src/app/settings/SupportSections.tsx
 msgid "记录中"
 msgstr "Recording"
@@ -9441,6 +9455,10 @@ msgstr "Running · {0} waiting"
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "运行 Codex，改了文件"
 msgstr "运行 Codex，改了文件"
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "运行 Cursor Agent 会话，管理提供商与 CLI。"
+msgstr "Run Cursor Agent sessions and manage providers and the CLI."
 
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "运行Codex，改了文件"
@@ -10522,6 +10540,10 @@ msgstr "Colour roles and theme values; spacing, type sizes, radii, motion; deskt
 #: src/app/settings/ProviderUsage.tsx
 msgid "额度"
 msgstr "Quota"
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "额度剩余 8%"
+msgstr "8% of quota left"
 
 #: src/app/settings/ProviderUsage.tsx
 msgid "额度已用尽"

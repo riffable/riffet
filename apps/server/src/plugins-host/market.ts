@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { PLUGIN_MARKET_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { PluginMarketEntry, PluginMarketOffer, PluginSource } from '../../../../packages/contracts/src/index.js';
 import { PLUGIN_SOURCE_BUILTIN } from '../../../../packages/contracts/src/plugin-packages.js';
-import { PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
+import { PLUGIN_ID, pluginGroupOf } from '../../../../packages/contracts/src/plugins.js';
 import { satisfies } from '../../../../packages/contracts/src/semver.js';
 import { AppError } from '../errors.js';
 import { grantExecutables, grantModelSources } from '../plugins/declarations.js';
@@ -291,6 +291,7 @@ function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntr
     ...(typeof entry.readme === 'string' && entry.readme ? { readme: entry.readme } : {}),
     ...(document.page ? { page: `${document.page.href.split('#')[0]}#/${encodeURIComponent(entry.id)}` } : {}),
     contributes: isObject(manifest.contributes) ? Object.keys(manifest.contributes).sort() : [],
+    group: pluginGroupOf(manifest.contributes),
     capabilities: [...new Set(release.capabilities ?? [])].sort(),
     ...(grantModelSources(manifest.contributes) ? { modelSources: grantModelSources(manifest.contributes) } : {}),
     ...(grantExecutables(manifest) ? { executables: grantExecutables(manifest) } : {}),

@@ -351,6 +351,64 @@ export const VIEW_LOCATION_SCOPES: Readonly<Record<ViewLocation, LinkScope>> = {
   settings: 'global',
 };
 
+/**
+ * The groups of the plugin list, by where in Riffet a plugin shows up (docs/design/system/plugins.md §13), in the
+ * order a plugin that shows up in several places is placed by. `background` holds the ones with no place of their own.
+ */
+export const PLUGIN_GROUPS = ['agents', 'models', 'pages', 'panels', 'sessions', 'share', 'bots', 'appearance', 'background'] as const;
+export type PluginGroup = typeof PLUGIN_GROUPS[number];
+
+/** Each kind of declaration by the place it puts the plugin; views and commands go by their locations and menus. The `Record` makes leaving a new kind out a compile error. */
+const DECLARATION_GROUPS: Readonly<Record<keyof PluginDeclarations, PluginGroup | 'located'>> = {
+  agentBackends: 'agents',
+  modelSources: 'models',
+  views: 'located',
+  commands: 'located',
+  tasks: 'panels',
+  // Dictation and the Agent's tools are both offered in a conversation's composer.
+  speechRecognizer: 'sessions',
+  agentTools: 'sessions',
+  sharePublisher: 'share',
+  imChannels: 'bots',
+  appearance: 'appearance',
+  avatarStyles: 'appearance',
+  actions: 'background',
+  queries: 'background',
+  assistantEvents: 'background',
+  assistantPack: 'background',
+  channels: 'background',
+  page: 'background',
+  modelUses: 'background',
+};
+
+const VIEW_LOCATION_GROUPS: Readonly<Record<ViewLocation, PluginGroup>> = {
+  main: 'pages',
+  navigation: 'pages',
+  sidebar: 'panels',
+  panel: 'panels',
+  file: 'panels',
+  'session-view': 'sessions',
+  settings: 'background',
+};
+
+/** The group of a plugin by its declarations, an installed plugin's `declared` or a manifest's `contributes`; whatever does not parse places nothing. */
+export function pluginGroupOf(declarations: unknown): PluginGroup {
+  const groups = new Set<PluginGroup>();
+  for (const [key, value] of Object.entries(declarations && typeof declarations === 'object' ? declarations : {})) {
+    const group = Object.hasOwn(DECLARATION_GROUPS, key) ? DECLARATION_GROUPS[key as keyof PluginDeclarations] : undefined;
+    if (!group || (Array.isArray(value) ? !value.length : !value)) continue;
+    if (group !== 'located') { groups.add(group); continue; }
+    for (const item of Array.isArray(value) ? value as unknown[] : []) {
+      if (!item || typeof item !== 'object') continue;
+      const { locations, menus } = item as { locations?: unknown; menus?: unknown };
+      if (key === 'views' && Array.isArray(locations)) for (const location of locations) { if (Object.hasOwn(VIEW_LOCATION_GROUPS, location)) groups.add(VIEW_LOCATION_GROUPS[location as ViewLocation]); }
+      // A command in a menu sits on an answer or a selection; one without is in the command palette only.
+      if (key === 'commands' && Array.isArray(menus) && menus.length) groups.add('sessions');
+    }
+  }
+  return PLUGIN_GROUPS.find(group => groups.has(group)) ?? 'background';
+}
+
 /** What a use of a model falls back to while the user has chosen none for it: `default` uses the fast auxiliary default, `chat` uses Quick chat's default model. */
 export const MODEL_USE_FALLBACKS = ['default', 'chat'] as const;
 export type ModelUseFallback = typeof MODEL_USE_FALLBACKS[number];

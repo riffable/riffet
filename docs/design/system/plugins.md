@@ -352,3 +352,29 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 - 额度只使用当前提供商的连接，失败不得返回零或无限；刷新保留同一连接的上次成功读数。
 
 - 插件自己的设置视图可声明 `settingsCategory: "agent" | "providers"`，分别从「Agent」或「模型提供商」进入；未声明的旧视图仍从两处可达。连接字段与启动字段分页面保存，各页只提交自己管理的字段。
+
+## 13. 插件列表
+
+插件页（Web `app/plugins/PluginsPage.tsx`）的已安装和插件源都按插件出现在 Riffet 的哪里分组。组名就是用户在别处见过的位置名，装上以后去哪找，看组名就知道。
+
+| 顺序 | 组 | 判定 |
+|---|---|---|
+| 1 | Agent | `agentBackends` |
+| 2 | 模型提供商 | `modelSources` |
+| 3 | 页面 | `main`、`navigation` 视图 |
+| 4 | 侧边面板 | `sidebar`、`panel`、`file` 视图，`tasks` |
+| 5 | 会话 | `session-view` 视图，放进消息菜单或选区工具栏的命令，`speechRecognizer`，`agentTools` |
+| 6 | 分享 | `sharePublisher` |
+| 7 | 机器人 | `imChannels` |
+| 8 | 外观 | `appearance`、`avatarStyles` |
+| 9 | 后台 | 以上都没有 |
+
+- 一个插件出现在几处时，按表中顺序取第一个命中的组；其余位置写在详情里。按静态声明判定。判定只有一处：`pluginGroupOf`（`packages/contracts/src/plugins.ts`），服务端用它给插件源的条目带上 `group`，Web 用它给已安装的插件分组。新增一种声明时要在 `DECLARATION_GROUPS` 里归到一组，否则编译不过。
+- 组的集合跟着 Riffet 的位置走，不跟插件的领域走（开发、金融），插件再多也不加组；只有一两个插件的组照常显示，空组不显示。插件不能自己声明组。
+- 每组一张分组卡片（`SettingsGroup`，与设置页同一写法），正文宽时排两栏；每个插件一行（[导航](components/navigation.md)「Tile」的 `row`）：标志、名称、一行说明、行尾开关（插件源里是安装、更新或「已安装」）。已启用是常态，它的开关悬停、键盘进入或触屏时才出现；停用的插件开关常驻，标志和名称变淡；「更新」常驻。
+- 启停靠位置读：各组只列启用的插件，停用的按组的顺序收在最后的「已停用」一节，所以页面上不另画启用标记。位置只在进入页面或「重新检测」时排定，当场关掉的插件留在原处（变淡、开关常驻），不从指针下跳走。点行打开详情：有插件页时到插件页，没有时到介绍。版本、发布者、「内置」、能力图标都只在详情里。
+
+### 13.1 现状
+
+- Mac 原生插件页（`apps/macos/Riffet/Features/Plugins/PluginsPage.swift`）仍按「Agent 与模型 / 工作台 / 服务与分享」三组和卡片画；它是 [Mac 客户端范围](../../guide/mac-scope.md) 里冻结的 M 类页面，不跟进。
+- 插件源的条目还拿不到插件自己的图标（安装前不提供 `AGENT_ICON_ROUTE`、`VIEW_ICON_ROUTE`），一律用名称首字。

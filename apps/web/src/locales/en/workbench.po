@@ -101,6 +101,10 @@ msgid "1–{0} 次"
 msgstr "1–{0} runs"
 
 #: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "Agent"
+msgstr "Agents"
+
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "Agent 与模型"
@@ -332,6 +336,11 @@ msgstr "Task board"
 msgid "会话"
 msgstr "Sessions"
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "会话"
+msgstr "Conversations"
+
 #: src/app/CommandPalette.tsx
 #: src/app/Sidebar.tsx
 msgctxt "workbench-session-noun"
@@ -404,6 +413,11 @@ msgstr "Sidebar"
 #: src/app/SessionInfo.tsx
 msgid "侧边聊天"
 msgstr "Side chat"
+
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "侧边面板"
+msgstr "Side panels"
 
 #: src/app/FolderFavorites.tsx
 #: src/app/plugins/PluginsPage.tsx
@@ -620,6 +634,11 @@ msgstr "Failed"
 
 #: src/app/plugins/PluginsPage.tsx
 msgctxt "plugin-feature"
+msgid "分享"
+msgstr "Sharing"
+
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
 msgid "分享"
 msgstr "Sharing"
 
@@ -880,6 +899,11 @@ msgstr "Each in its own Worktree"
 msgid "名称"
 msgstr "Name"
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "后台"
+msgstr "Background"
+
 #: src/app/SessionInfo.tsx
 msgid "后台任务"
 msgstr "Background task"
@@ -1043,6 +1067,11 @@ msgstr "Copy address"
 msgid "复制模型 ID"
 msgstr "Copy model ID"
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "外观"
+msgstr "Appearance"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "外部插件已暂停"
 msgstr "External plugins are paused"
@@ -1131,7 +1160,6 @@ msgid "工作区导航"
 msgstr "Workspace navigation"
 
 #: src/app/hostShortcuts.ts
-#: src/app/plugins/PluginMark.tsx
 msgid "工作台"
 msgstr "Workbench"
 
@@ -2270,10 +2298,6 @@ msgstr "Earlier"
 msgid "有更新"
 msgstr "Updates"
 
-#: src/app/plugins/PluginMark.tsx
-msgid "服务与分享"
-msgstr "Services and sharing"
-
 #: src/app/AddProjectDialog.tsx
 #: src/app/DirectoryPicker.tsx
 #: src/app/SessionInfo.tsx
@@ -2360,6 +2384,11 @@ msgctxt "plugin-channels-section"
 msgid "机器人"
 msgstr "Bots"
 
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "机器人"
+msgstr "Bots"
+
 #: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginsPage.tsx
 #: src/app/SessionInfo.tsx
@@ -2430,6 +2459,10 @@ msgstr "Collaboration"
 #: src/app/Workbench.tsx
 msgid "模型对话"
 msgstr "Model Chat"
+
+#: src/app/plugins/PluginMark.tsx
+msgid "模型提供商"
+msgstr "Model providers"
 
 #: src/app/plugins/PluginsPage.tsx
 msgctxt "plugin-feature"
@@ -3022,7 +3055,6 @@ msgstr "Rules & profile"
 msgid "记忆"
 msgstr "Memory"
 
-#: src/app/plugins/PluginsPage.tsx
 #: src/app/SessionInfo.tsx
 #: src/app/SidebarUserMenu.tsx
 #: src/app/Workbench.tsx
@@ -3450,6 +3482,11 @@ msgstr "Get notified when needed"
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
 msgstr "Needs your confirmation"
+
+#: src/app/plugins/PluginMark.tsx
+msgctxt "plugin-group"
+msgid "页面"
+msgstr "Pages"
 
 #: src/app/App.tsx
 msgid "页面会自动重连"
