@@ -1,14 +1,16 @@
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus } from '@contracts';
+import type { NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, NativeTurnTarget } from '@contracts';
 import {
   isCliMissing,
+  parseVersion,
   redactSensitiveText,
   resolveCliExecutable,
   runProcess,
   scanSkillRoots,
   stripTerminalSequences,
+  versionAtLeast,
 } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentModelQuery,
@@ -25,10 +27,12 @@ import { attach } from './lifecycle.js';
 import { open, RIFFET_MCP_TIMEOUT_SECONDS } from './launch.js';
 import { capabilities, extensionLayout } from './metadata.js';
 import { listModels } from './models.js';
-import { agyConversationId, agyRecord, type AgyRecord } from './protocol.js';
+import { AGY_STEER_MIN_VERSION, agyConversationId, agyRecord, composerInput, type AgyRecord } from './protocol.js';
 import { interaction, respond } from './respond.js';
 import { detach, idle, loadContext, nativeStatus, sessionRoot, waiting, type Hub } from './runtime.js';
 import { send } from './send.js';
+import { claimAgySteer, steer, steerReceipts } from './steer.js';
+import { AgySteerHookServer } from './steer-hooks.js';
 import { scanStandingSkills } from './standing.js';
 import { AntigravityTranscriptSource, agyStepIdentity, mapLiveSnapshot, readAgyHistory } from './transcript.js';
 
@@ -79,6 +83,7 @@ export class AntigravityBackend implements AgentBackend {
   private readonly discussions = new AbortController();
   private readonly externalSessions = new AntigravityExternalSessions();
   private readonly externalFollows = new Set<() => void>();
+  private steerProbe?: { executable: string; at: number; supported: Promise<boolean> };
   readonly external: AgentExternal = {
     list: (host, profile, options) => this.externalSessions.list(host, profile, options),
     holder: (host, profile, nativeSessionId) => this.externalSessions.holder(host, profile, nativeSessionId),
@@ -107,6 +112,7 @@ export class AntigravityBackend implements AgentBackend {
       watchers: new Map(),
       lifecycle: new Map(),
       catalogs: new Map(),
+      steerHooks: new AgySteerHookServer((id, nonce, payload, signal) => claimAgySteer(this.hub, id, nonce, payload, signal)),
       reopen: (host, context) => this.open(host, context),
     };
     this.runtimes = this.hub.runtimes;
@@ -129,8 +135,14 @@ export class AntigravityBackend implements AgentBackend {
     return model.trim();
   }
 
-  capabilities(): AgentCapabilities {
-    return capabilities();
+  async capabilities(host: AgentHost, profile: AgentProfile): Promise<AgentCapabilities> {
+    const executable = parseAgyProfile(profile.config).executable;
+    if (this.steerProbe?.executable !== executable || Date.now() - this.steerProbe.at >= 60_000) {
+      this.steerProbe = { executable, at: Date.now(), supported: this.available(host, profile)
+        .then(available => available.available && 'version' in available && versionAtLeast(available.version, AGY_STEER_MIN_VERSION))
+        .catch(() => false) };
+    }
+    return { ...capabilities(), supportsSteer: await this.steerProbe.supported };
   }
 
   extensionLayout(profile: AgentProfile): AgentExtensionLayout {
@@ -149,7 +161,7 @@ export class AntigravityBackend implements AgentBackend {
     const result = await runProcess(parsed.executable, ['--version'], { cwd: process.cwd(), timeoutMs: 5000, maxOutputBytes: 4096 }).catch(
       () => undefined,
     );
-    const version = result?.stdout.match(/\b\d+\.\d+\.\d+\b/)?.[0];
+    const version = parseVersion(result?.stdout)?.text;
     return {
       available: result?.code === 0,
       ...(version ? { version } : {}),
@@ -220,6 +232,10 @@ export class AntigravityBackend implements AgentBackend {
     return send(this.hub, host, request);
   }
 
+  steer(host: AgentHost, request: AgentSendRequest & { target: NativeTurnTarget }) {
+    return steer(this.hub, host, request);
+  }
+
   async configure(host: AgentHost, context: AgentContext, patch: AgentConfigurePatch) {
     agySelection(patch.model);
     agyMode(patch.mode);
@@ -234,6 +250,10 @@ export class AntigravityBackend implements AgentBackend {
 
   runtimeAction(host: AgentHost, context: AgentContext, request: { action: string; revision: string }): Promise<void> {
     return runtimeAction(this.hub, host, context, request);
+  }
+
+  requestInterrupt(_host: AgentHost, id: string): void {
+    this.runtimes.get(id)?.steerInputs?.reject('当前任务正在停止，引导尚未发送');
   }
 
   interrupt(host: AgentHost, context: AgentContext, options: AgentStopOptions = {}) {
@@ -266,6 +286,7 @@ export class AntigravityBackend implements AgentBackend {
       nativeId: () => host.view.session(id)?.nativeSessionId,
       geminiDir: () => this.geminiDir(id),
       live: () => hub.runtimes.get(id)?.snapshot,
+      steerReceipts: steerReceipts(host, id),
       watch: wake => {
         const set = hub.watchers.get(id) ?? new Set();
         hub.watchers.set(id, set);
@@ -364,7 +385,7 @@ export class AntigravityBackend implements AgentBackend {
         if (boundary.trajectoryId && snap.trajectoryId !== boundary.trajectoryId) return false;
         const hasText = Boolean(run.renderedText?.trim());
         const recorded = snap.steps.some((step, index) => {
-          if (!step.userInput) return false;
+          if (!composerInput(step)) return false;
           const identity = agyStepIdentity(snap, step, index);
           if (boundary.users.includes(identity)) return false;
           const body = step.userInput.userResponse;
@@ -444,7 +465,7 @@ export class AntigravityBackend implements AgentBackend {
     if (terminalId) await host.terminals.stop(terminalId);
   }
 
-  close(host?: AgentHost): void {
+  async close(host?: AgentHost): Promise<void> {
     this.discussions.abort();
     this.hub.closed = true;
     this.roots.clear();
@@ -452,5 +473,6 @@ export class AntigravityBackend implements AgentBackend {
     this.externalFollows.clear();
     this.externalSessions.clear();
     for (const [id, runtime] of this.hub.runtimes) this.detach(host ?? runtime.host, id);
+    await this.hub.steerHooks.close();
   }
 }

@@ -439,7 +439,7 @@ interaction receipt 在第一次 RPC/终端写入前登记为 pending；写入�
 
 计划来自真实 plan/task 更新或 artifact 元数据，不能从助手正文中的编号列表推断。压缩和重试作为系统活动，工具本身失败与模型回合最终失败分别表达。
 
-严格 steer 遵循 [STEER.md](STEER.md)：目标过期必须拒绝，绝不变成下一轮消息。`PreInvocation.injectSteps` 的存在只说明可注入内容，不证明原生持久回执、执行目标和崩溃恢复成立。先验证原生目标、一次性注入、持久确认与重复请求反例，全部通过后再实现 `steer()`；此前 `supportsSteer=false`，用户可使用现有排队或经确认的打断发送。
+首版关闭严格引导，等待验证目标绑定和持久回执。agy 1.5.18 的后续验证和实现见 §26.5。受理和回退行为沿用 [Riffet 引导契约](STEER.md)。
 
 ## 14 历史导入、终端交还与生命周期
 
@@ -941,7 +941,7 @@ frame-summary.json                     捕获帧的分片与错误复放
 - PNG 使用单独路径粘贴，确认转换为 native media 后输入问题；非媒体文件保留文件路径。未验证的图像、音频、视频类型在发送前拒绝。
 - permission 支持单次允许/拒绝；提问只开放已验证的单问单选。先保存 intent 与宿主回执，再提交原生响应。HTTP 成功不等于回答成功；结果以 `completedInteractions` 为准。不确定请求重试只读补查，不重新批准。
 - 配置变更先保存 `configPending`。忙碌、后台活动、终端草稿或外部 terminal hold 阻止重启；空闲后恢复同一 native ID，模型从原生目录/状态回读。mode/permission 以明确启动配置为当前受管值，未声明能完整追踪原生界面里的所有手动修改。
-- “停止当前 Antigravity 任务”位于 runtime 操作。它取消当前会话，核对原生执行终态并清理残留的 TUI cancel 状态。严格按 execution 定向停止、interrupt-and-send 与 steer 不开放。
+- “停止当前 Antigravity 任务”位于 runtime 操作。它取消当前会话，核对原生执行终态并清理残留的 TUI cancel 状态。严格按 execution 定向停止与 interrupt-and-send 仍关闭。同轮引导从 agy 1.5.18 开放，见 §26.5。
 - 进程归属按 argv[0] 文件名、完整启动参数（含每次启动随机的 `--csrf_token`）、tmux 启动标记和 cwd 核验。PATH 上的 `agy` 可能是 `exec` 真实二进制的启动脚本，此时 argv[0] 是真实二进制路径，不能按完整路径比较。连续 3 次明确不匹配后进入 `connection: failed` 并停止轮询；下一次显式打开重新核验，通过后恢复。
 - composer 判定以 1.5.7 实测为准：多行或较长的粘贴显示为 `[Pasted text #N +L lines]` 或 `[Pasted text #N C chars]`，按行数或字符数核对；空 composer 可能显示当前模式的灰色提示（`… mode: … (shift+tab to cycle)`），视为空。plan 模式下 USER_INPUT 记录为 `/plan <text>`，回执匹配允许这一前缀。
 - 配置待生效时，`runtimeControl.notice` 显示“空闲后重启以应用设置”，被终端草稿阻塞时显示“清空终端输入后应用设置”。草稿检查使用无锁屏幕读取；持有交互锁期间读者自己的终端按键会被拒绝，因此只在确认可以重启时取锁。
@@ -1000,3 +1000,34 @@ frame-summary.json                     捕获帧的分片与错误复放
 常规定制仅在新会话创建时复制；恢复保留私有修改，没有自动三方同步 donor 更新。现有 source 能展示确认 parent linkage 的单个子会话；每个调用返回多个子会话暂不展开全部 lane。内联媒体只有元数据时不补造本地文件，缓存输入计费口径未确认时不伪造未缓存 token。超大历史采用有界整分支读取，尚未做分页优化。
 
 新增界面字符串只保留 Agent 名、真实模型/模式/权限值、停止当前任务、必要的配置作用域与错误原因。未提交、推送、发布或替换用户正在运行的 Riffet 服务。
+
+### 26.5 agy 1.5.18 同轮引导实验（2026-12-01）
+
+使用真实 agy、隔离的配置根和工作区，以及只监听本机的 Gemini mock。mock 可以暂停模型响应，记录每次请求的消息角色、正文和工具结果。每次实验同时核对原生轨迹或 SQLite 中的 `metadata.executionId`。同一个会话中的两次独立执行也共享对话历史，仅凭模型看到了补充文本无法区分是否同轮。
+
+| 操作 | 模型请求与原生记录 |
+| --- | --- |
+| TUI 设为 `send-immediately`，首个模型请求挂起时输入补充消息 | 放行后，第二次请求带有补充消息。原输入、第一段回答、补充输入和第二段回答属于同一个 execution，最终只有一条结束记录。 |
+| 在原生 `run_command` 已启动、尚未完成时执行相同操作 | 命令写出完成标记。下一次请求同时带有命令结果和补充消息，仍属于原 execution。 |
+| TUI 设为 `queue`，或在原 execution 已结束后才用 `send-immediately` 发送 | 两种情况均产生两个 execution，补充消息归到第二个。 |
+| RPC 使用 `SendUserCascadeMessage`，指定 `MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION` 和 `clientMessageId` | 活跃时可进入同一 execution 并留下消息 ID。对已空闲的会话发出相同策略的请求也会获准，并新建 execution。第二轮已经开始时，额外传入第一轮的 `expectedExecutionId`，RPC 仍返回成功，补充消息进入了第二轮模型请求。 |
+| 工具调用后的 `PreInvocation` 返回 `injectSteps: [{ userMessage: text }]` | 下一次模型请求同时带有成功的读文件结果和角色为 user 的补充文本。原生记录为同一 execution 下的 `USER_INPUT`，来源为 `SYSTEM_SDK`。 |
+| 模型直接输出最终文本，在 `PostInvocation` 返回同样的输入和 `terminationBehavior: "force_continue"` | 同一 execution 再请求一次模型。持久记录依次为原输入、第一段回答、补充输入和第二段回答，仅有一次执行结束。真实 TUI 也通过。 |
+| 连续两轮使用完全相同的原提示，在第二轮 hook 中尝试领取第一轮的补充消息 | 两轮的 `invocationNum` 和提示文本相同。hook 等待期间读原生轨迹，可以区分两个 execution ID。按 ID 拒绝后，第二轮模型请求没有携带旧消息。 |
+
+**Riffet 实现。** 受管 TUI 保持普通消息排队。引导入口复用插件的 [hook bridge](../plugins/riffet/antigravity/bridge.ts) 和 [DeferredSteerInputs](../packages/plugin-api/src/kit/deferred-steer.ts)。引导到达时固定原生会话和 execution。在根会话的 PreInvocation 或 PostInvocation 内核对所属启动实例、轨迹和 execution；核对成功才领取并持久记录这一次投递。只有确实领到输入的 PostInvocation 才要求模型继续。目标改变或来源不明时，hook 返回空对象，由 Riffet 按已有[引导契约](STEER.md)处理这条输入。
+
+**回执。** 普通 hook 注入没有可关联的 clientMessageId。用 `DeferredSteerInputs` 的唯一标记封装两行中文后，SQLite 可原样读回并解析出 commandId、目标和原文，来源为同一 execution 下的一条 `SYSTEM_SDK` 输入。模型和 agy 原生终端同时看得到封装。Riffet 时间线显示用户原文。普通发送的回执排除 hook 注入的步骤，同一轮的任务标题保留原提示。相同正文、hook 已返回和 RPC 成功都不足以单独确认送达。
+
+**完整 Riffet 会话的验证。** 使用真实 agy 1.5.18 和本地 Gemini mock，检查实际模型请求、持久回执和时间线。
+
+- 工具运行时补充文字，命令正常执行一次。模型在同一轮同时收到工具结果和补充文字。模型输出纯文本时补充文字也在同轮送达。
+- 从三条排队消息中选中间一条转为引导，其余两条仍按原顺序发出。新轮开始后按旧目标请求引导，服务返回 409。
+- 两条同文引导在同一边界写入，生成两个回执。在下一次模型请求未结束时重启 Riffet，再发第三条同文引导，三条均在原 execution 完成。重试同一 commandId 得到原回执，时间线只为每条独立消息保留一行。
+- 暂停 Riffet 对该会话的转录读取，等 agy 写入补充消息后再重启服务。Riffet 从 SQLite 找回漏掉的回执，原 Run 由未确认转为完成。用同一 commandId 重试，模型仍只收到一次。
+- 带文件行号和短会话引用的引导进入同一个模型请求。Riffet 时间线显示一条用户原文，并保留会话引用。
+- 用户停止时，已经送达的引导随原轮结束。等待 hook 的引导转到队列，随后只发送一次。用户主动撤销的消息不会发送。终端接管或恢复会改变 epoch，每次新引导绑定当时的 epoch。
+
+在互联服务器中，引导随会话发往其所属服务器，由该服务器的 agy 执行。Mac 属于 W 类，沿用会话输入框和队列的「引导」操作。
+
+版本门槛为 agy 1.5.18。新版本仍须提供可核对的执行与步骤记录。[Antigravity 消息设置](https://antigravity.google/docs/settings)与 [hooks 协议](https://antigravity.google/docs/hooks)

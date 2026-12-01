@@ -1205,9 +1205,10 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           { name: 'primary run completed', ok: donePrimary.state === 'completed', detail: donePrimary.state },
           { name: 'steer run completed', ok: doneSteer.state === 'completed', detail: doneSteer.state },
           { name: 'steer payload reached model or timeline', ok: steerObserved, detail: { requests: newReqs.length } },
-          ...(ctx.spec.id === 'traex' ? [{
+          ...(['antigravity', 'traex'].includes(ctx.spec.id) ? [{
             name: 'steer was delivered once on the targeted turn',
-            ok: donePrimary.native?.nativeTurnId === status.activeTurn!.turnId && doneSteer.native?.nativeTurnId === status.activeTurn!.turnId
+            ok: (ctx.spec.id !== 'antigravity' || newReqs.some(req => req.messages.some(message => message.role === 'user' && message.text.includes('[TCK:steer-followup] pivot now'))))
+              && donePrimary.native?.nativeTurnId === status.activeTurn!.turnId && doneSteer.native?.nativeTurnId === status.activeTurn!.turnId
               && rows.rows.filter(row => row.kind === 'user' && !row.pending && row.text === '[TCK:steer-followup] pivot now').length === 1
               && rows.rows.some(row => row.kind === 'assistant' && row.text.includes('TCK_STEER_APPLIED')),
           }] : []),

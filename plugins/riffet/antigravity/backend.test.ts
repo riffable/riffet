@@ -12,8 +12,9 @@ import { required } from './lifecycle.js';
 import { mcpConfigPath, mcpReady, mcpServerName, validateMcp } from './mcp-scope.js';
 import { poll } from './poll.js';
 import { receipts } from './receipts.js';
-import { foregroundIdle, idle, type Hub } from './runtime.js';
-import { agyStepIdentity } from './transcript.js';
+import { foregroundIdle, idle, userBoundary, type Hub } from './runtime.js';
+import { hookTarget } from './steer.js';
+import { agyStepIdentity, mapAgySnapshot } from './transcript.js';
 
 vi.mock('./lifecycle.js', async importOriginal => ({ ...(await importOriginal<typeof import('./lifecycle.js')>()), required: vi.fn() }));
 
@@ -42,6 +43,111 @@ function user(executionId: string, stepIndex: number, text: string): AgyRecord {
 function snapshot(steps: AgyRecord[] = []): AgySnapshot {
   return { conversationId, trajectoryId, steps, executors: [], status: 'CASCADE_RUN_STATUS_IDLE' };
 }
+
+it('binds synchronous hooks to the right execution when the next prompt repeats the previous text', () => {
+  const original = user(conversationId, 0, 'repeat');
+  original.metadata.source = 'CORTEX_STEP_SOURCE_USER_EXPLICIT';
+  const next = user(otherId, 2, 'repeat');
+  next.metadata.source = 'CORTEX_STEP_SOURCE_USER_EXPLICIT';
+  const planner = {
+    status: 'CORTEX_STEP_STATUS_DONE', metadata: { executionId: conversationId }, plannerResponse: { response: 'answer' },
+  };
+  const live = { ...snapshot([original, planner]), status: 'CASCADE_RUN_STATUS_RUNNING' };
+  const oldHook = { conversationId, hookEventName: 'PostInvocation', initialNumSteps: 1 };
+  expect(hookTarget(live, oldHook)).toEqual({ nativeSessionId: conversationId, turnId: conversationId });
+  const following = { ...live, steps: [...live.steps, next] };
+  expect(hookTarget(following, oldHook)).toBeUndefined();
+  expect(hookTarget(following, { ...oldHook, hookEventName: 'PreInvocation', initialNumSteps: 3 }))
+    .toEqual({ nativeSessionId: conversationId, turnId: otherId });
+});
+
+it('binds steer to the current terminal epoch and releases waiting requests from a prior epoch', async () => {
+  const f = await fixture();
+  const target = { nativeSessionId: conversationId, turnId: otherId };
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  vi.spyOn(h.steerHooks, 'bind').mockResolvedValue();
+  f.runtime.snapshot = { ...snapshot(), status: 'CASCADE_RUN_STATUS_RUNNING' };
+  f.runtime.status = { phase: 'busy', activeTurn: target, connection: { state: 'connected' } };
+  let epoch = f.runtime.launch.epoch + 1;
+  vi.spyOn(f.host.view, 'terminal').mockImplementation(() => (
+    { id: f.session.terminalId, state: 'running', epoch } as ReturnType<AgentHost['view']['terminal']>
+  ));
+  const request = {
+    context: f.context, target, config: { mode: 'agent' }, input: { text: 'follow up', attachmentIds: [], context: [] },
+    runId: 'run-old', commandId: 'command-old',
+  };
+  expect(await f.backend.steer(f.host, request)).toEqual({ deferred: true });
+  const references = [{ kind: 'session' as const, sessionId: 'saved-session' }];
+  const unrendered = { ...request, sourceText: request.input.text, input: { ...request.input, references } };
+  await expect(f.backend.steer(f.host, unrendered)).rejects.toMatchObject({
+    code: 'STEER_REJECTED', message: 'The reference or mention could not be included in the steer message',
+  });
+  const oversized = { ...unrendered, input: { ...unrendered.input, text: `follow up\n\n${'x'.repeat(8_000)}` } };
+  await expect(f.backend.steer(f.host, oversized)).rejects.toMatchObject({
+    code: 'STEER_REJECTED', message: expect.stringContaining('too long'),
+  });
+  epoch++;
+  expect(await f.backend.steer(f.host, { ...request, runId: 'run-current', commandId: 'command-current' })).toEqual({ deferred: true });
+  expect(f.runtime.steerEndpoint.epoch).toBe(epoch);
+  expect(f.emitEvent).toHaveBeenCalledWith(f.session.id, expect.objectContaining({
+    runId: 'run-old', type: 'native_input_rejected', data: expect.objectContaining({ beforeWrite: true }),
+  }));
+});
+
+it('shows durable imported steer text and waits for matching local receipts', () => {
+  const target = { nativeSessionId: conversationId, turnId: otherId };
+  const carrier = (sessionId: string, commandId: string, text: string) => {
+    const key = Buffer.from(JSON.stringify({ backendId: 'antigravity', sessionId, commandId, target, nonce: '0'.repeat(32) })).toString('base64url');
+    return `<riffet-steer v="1" data="${key}">\n${text}\n</riffet-steer>`;
+  };
+  const inputs = [
+    user(otherId, 0, 'original'),
+    user(otherId, 1, carrier('another-host', 'foreign', 'imported follow up')),
+    user(otherId, 2, carrier('local', 'pruned', 'retained native text')),
+    user(otherId, 3, carrier('local', 'pending', 'waiting for receipt')),
+  ];
+  for (const step of inputs.slice(1)) step.metadata.source = 'CORTEX_STEP_SOURCE_SYSTEM_SDK';
+  const rows = (events: ReturnType<typeof mapAgySnapshot>['events']) =>
+    events.filter(event => event.type === 'user_message_chunk').map(event => event.data.content);
+  const texts = (...values: string[]) => values.map(text => ({ type: 'text', text }));
+  expect(rows(mapAgySnapshot(snapshot(inputs), 'local', () => undefined).events)).toEqual(texts('original'));
+  expect(rows(mapAgySnapshot(snapshot(inputs), 'local', () => ({
+    events: [], knownCommands: new Set(['pending']), confirmed: false,
+  })).events)).toEqual(texts('original', 'imported follow up', 'retained native text'));
+});
+
+it('preserves the original turn prompt and isolates injected input from ordinary receipts', async () => {
+  const f = await fixture();
+  const original = user(otherId, 0, 'original');
+  original.metadata.source = 'CORTEX_STEP_SOURCE_USER_EXPLICIT';
+  const injected = user(otherId, 1, 'injected');
+  injected.metadata.source = 'CORTEX_STEP_SOURCE_SYSTEM_SDK';
+  f.runtime.snapshot = snapshot([original, injected]);
+  f.pending.push({
+    id: 'run', sessionId: f.session.id, commandId: 'cmd', state: 'running', renderedText: 'injected',
+    nativeInputBoundary: JSON.stringify({
+      version: 1, root: f.geminiDir, id: conversationId, trajectoryId,
+      users: [agyStepIdentity(f.runtime.snapshot, original, 0)],
+    }),
+  });
+  expect(mapAgySnapshot(f.runtime.snapshot).turns).toMatchObject([{ id: otherId, text: 'original' }]);
+  await receipts(f.runtime);
+  expect(f.emitEvent).not.toHaveBeenCalled();
+
+  const previousBoundary = userBoundary(f.runtime.snapshot);
+  f.pending[0]!.nativeInputBoundary = JSON.stringify({
+    version: 1, root: f.geminiDir, id: conversationId, trajectoryId, users: previousBoundary,
+  });
+  expect(previousBoundary).toHaveLength(2);
+  const next = user(conversationId, 2, 'injected');
+  next.metadata.source = 'CORTEX_STEP_SOURCE_USER_EXPLICIT';
+  f.runtime.snapshot = snapshot([original, injected, next]);
+  await receipts(f.runtime);
+  expect(f.emitEvent).toHaveBeenCalledExactlyOnceWith(f.session.id, expect.objectContaining({
+    type: 'native_input_receipt', nativeTurnId: conversationId,
+  }));
+});
 /** Narrow test host: only the external contract boundaries exercised below exist. */
 async function fixture() {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-agy-backend-'));

@@ -411,7 +411,13 @@ describe('native steering through HTTP and durable dispatch', () => {
     const cancelled = (await h.submit('cancelled')).json<Run>();
     expect(h.dispatch.cancel(h.session.id, cancelled.id).native?.delivery).toBe('cancelled');
     expect(() => h.claim(cancelled)).toThrow('The steer message was cancelled');
-    const stopped = (await h.submit('stopped')).json<Run>(); await h.dispatch.interrupt(h.session.id);
+    const stopped = (await h.submit('stopped')).json<Run>();
+    const declined = (await h.submit('declined-during-stop')).json<Run>();
+    h.native.interrupt.mockImplementationOnce(async () => {
+      h.internal(declined, 'native_input_rejected', { beforeWrite: true });
+    });
+    await h.dispatch.interrupt(h.session.id);
+    expect(h.store.getRun(declined.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued', stage: 'steer_fallback' } });
     // A stop keeps it as it keeps the messages queued behind it; the CLI is still busy, so nothing is sent yet.
     expect(h.store.getRun(stopped.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued', stage: 'steer_fallback' } });
     expect(() => h.claim(stopped)).toThrow('sent on as the next message');

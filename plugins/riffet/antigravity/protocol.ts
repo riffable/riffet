@@ -10,11 +10,15 @@ export interface AgySnapshot {
   fullyIdle?: boolean;
 }
 export const AGY_PROTOCOL_VERSION = '1.5.6';
+export const AGY_STEER_MIN_VERSION = '1.5.18';
 export const AGY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const AGY_STEP_LIMIT = 100_000;
 export function agyRecord(value: unknown): value is AgyRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+/** Older snapshots may omit source; hook-injected inputs are never composer messages. */
+export const composerInput = (step: AgyRecord) =>
+  Boolean(step.userInput) && step.metadata?.source !== 'CORTEX_STEP_SOURCE_SYSTEM_SDK';
 export function agyConversationId(value: unknown): string {
   if (typeof value !== 'string' || !AGY_ID.test(value)) throw new Error('Invalid Antigravity conversation identity');
   return value;

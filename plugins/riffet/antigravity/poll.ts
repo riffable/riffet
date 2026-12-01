@@ -7,6 +7,7 @@ import { AGY_ID, agyRecord, applyAgyUpdate, type AgyRecord } from './protocol.js
 import { receipts } from './receipts.js';
 import { AgyRpc } from './rpc.js';
 import { interactionOf } from './interactions.js';
+import { syncSteering } from './steer.js';
 import {
   FINISHED_SUBAGENT_STATES,
   OWNERSHIP_FAILED,
@@ -68,6 +69,7 @@ export function schedule(hub: Hub, runtime: Runtime): void {
 /** The poll failed: record why the pane is unreachable, and end the turns of a terminal that has exited. */
 async function pollFailed(hub: Hub, runtime: Runtime): Promise<void> {
   if (runtime.stopped) return;
+  runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   runtime.rpc = undefined;
   runtime.stream?.abort();
   const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
@@ -277,6 +279,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (!session) return;
   if (session.nativeSessionId && ((id && id !== session.nativeSessionId) || (!id && status.agent_state === 'idle'))) {
     runtime.conflict = true;
+    runtime.steerInputs?.reject('当前任务已结束或改变，引导尚未发送');
     runtime.stream?.abort();
     runtime.status = {
       phase: 'attention',
@@ -309,10 +312,13 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   }
   const phase = derivePhase(runtime, status);
   const turn = runtime.snapshot && mapLiveSnapshot(runtime.snapshot, session.id).turns.findLast(turn => !turn.status);
+  const owner = turn && id ? runtime.host.view.runsOfTurn?.(session.id, id, turn.id).find(run => run.intent !== 'steer') : undefined;
   const activity = deriveActivity(runtime, status, session.id);
   runtime.status = {
     phase,
-    ...(turn && id ? { activeTurnId: turn.id, activeTurn: { nativeSessionId: id, turnId: turn.id } } : {}),
+    ...(turn && id ? { activeTurnId: turn.id, activeTurn: {
+      nativeSessionId: id, turnId: turn.id, ...(owner ? { ownerRunId: owner.id } : {}),
+    } } : {}),
     connection: { state: 'connected' },
     ...(id ? { history: { state: 'ready' as const } } : {}),
     ...(interaction ? { interaction } : {}),
@@ -326,7 +332,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
         ? { notice: `Trusted ${runtime.context.project.cwd} for this Antigravity conversation.`, noticeLevel: 'info' as const }
         : {}),
   };
-  if (runtime.snapshot) await receipts(runtime);
+  if (runtime.snapshot) syncSteering(runtime, await receipts(runtime));
   if (idle(runtime, status) && session.configPending) await settleConfiguration(hub, runtime, session);
   if (!runtime.host.view.session(session.id)?.configPending) await adoptObservedConfig(runtime, session, status);
   const meter = status.context_window;

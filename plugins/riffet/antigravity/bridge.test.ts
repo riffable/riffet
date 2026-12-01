@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, truncat
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runProcess } from '@riffet/plugin-api/kit';
+import { NativeHookServer, runProcess } from '@riffet/plugin-api/kit';
 import { agySessionPaths } from './config.js';
+import { AgySteerHookServer, isAgyHookProcess } from './steer-hooks.js';
 import { prepareBridge, readJson, writeJson } from './bridge.js';
 const roots: string[] = [];
 afterEach(async () => {
@@ -48,6 +49,7 @@ describe('Antigravity observation bridge', () => {
     const payload = {
       conversation_id: '11111111-1111-1111-1111-111111111111',
       agent_state: 'idle',
+      version: '1.5.18',
       pending_input_count: 2,
       task_count: 1,
       cycle_mode: 'plan',
@@ -69,6 +71,7 @@ describe('Antigravity observation bridge', () => {
     const saved = await readJson(join(f.paths.root, 'bridge', 'status.json'));
     expect(saved?.nonce).toBe(f.nonce);
     expect(saved?.payload).toMatchObject({
+      version: '1.5.18',
       pending_input_count: 2,
       task_count: 1,
       token_count: 42,
@@ -95,6 +98,58 @@ describe('Antigravity observation bridge', () => {
     expect((await readJson(join(f.paths.root, 'bridge', `${id}.json`)))?.payload).not.toHaveProperty('lastUserInput');
     await prepareBridge(f.paths, f.nonce);
     expect((await readJson(join(f.paths.root, 'bridge', 'statusline.json')))?.original.command).toBe("printf 'original\\n'; cat");
+  });
+  it('delivers only root invocation hooks and lets a running shim reconnect after a host restart', async () => {
+    const f = await fixture();
+    const id = '11111111-1111-1111-1111-111111111111';
+    const servers: AgySteerHookServer[] = [];
+    const invoke = async (extra = {}) => {
+      const result = await runProcess(process.execPath, [f.script, 'hook'], {
+        cwd: f.paths.bridgeDir,
+        input: Buffer.from(JSON.stringify({ conversationId: id, hookEventName: 'PostInvocation', initialNumSteps: 1, ...extra })),
+        timeoutMs: 6000,
+      });
+      return JSON.parse(result.stdout);
+    };
+    const endpointPath = join(f.paths.root, 'launches', 'current', 'steer-hook.json');
+    // A server upgrade keeps the old CLI alive; its observation-only script was written by the old plugin.
+    await writeFile(f.script, `const nonce=${JSON.stringify(f.nonce)},endpointPath=${JSON.stringify(endpointPath)};process.stdout.write('{}')`);
+    try {
+      for (const text of ['first', 'after restart']) {
+        let calls = 0;
+        const server = new AgySteerHookServer(async (session, nonce, hook) => {
+          expect(session).toBe('session');
+          expect(nonce).toBe(f.nonce);
+          expect(hook).not.toHaveProperty('lastUserInput');
+          if (!await isAgyHookProcess(hook.hookPid, process.pid)) return;
+          calls++;
+          return { injectSteps: [{ userMessage: text }], terminationBehavior: 'force_continue' };
+        });
+        servers.push(server);
+        await server.bind({ ...f.paths, nonce: f.nonce }, 'session');
+        expect(await invoke({ parentConversationId: id })).toEqual({});
+        expect(await invoke({ hookEventName: 'Stop' })).toEqual({});
+        expect(await invoke({ lastUserInput: 'private prompt' })).toEqual({
+          injectSteps: [{ userMessage: text }], terminationBehavior: 'force_continue',
+        });
+        expect(calls).toBe(1);
+        server.unbind('session', f.nonce);
+        expect(await invoke()).toEqual({});
+        await server.close();
+        expect(await readJson(endpointPath)).toBeUndefined();
+      }
+      // After an unclean shutdown the descriptor can outlive the server that signed its replies.
+      const stale = new NativeHookServer(async () => ({
+        body: JSON.stringify({ injectSteps: [{ userMessage: 'stale reply' }] }),
+        mac: '0'.repeat(64),
+      }));
+      try {
+        await writeJson(endpointPath, { ...await stale.start(), sessionId: 'session', nonce: f.nonce, replyKey: 'local-test' });
+        expect(await invoke()).toEqual({});
+      } finally { await stale.close(); }
+    } finally {
+      await Promise.all(servers.map(server => server.close()));
+    }
   });
   it('records status before killing a stalled original command within the native deadline', async () => {
     const f = await fixture();

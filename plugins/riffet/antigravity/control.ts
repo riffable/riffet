@@ -44,6 +44,7 @@ export async function interrupt(hub: Hub, host: AgentHost, context: AgentContext
   }
   const cascadeId = id;
   runtime.cancelling = true;
+  runtime.steerInputs?.reject('当前任务正在停止，引导尚未发送');
   try {
     await host.terminals.interact(runtime.launch.terminalId, async control => {
       await owned(runtime);

@@ -18,6 +18,7 @@ Side chats are available when the main conversation’s provider or model source
 - Each session keeps its own private configuration directory under the plugin's data directory. Sign-in state is not copied into it; your own `agy` settings are not changed. Rules, skills, MCP and hooks configuration from your user directory are carried over as a snapshot.
 - Riffet relies on private formats of `agy` 1.5.x. Untested versions may fall back to the terminal only.
 - Approvals and single-choice questions can be answered in either view. Multiple-choice or free-text questions, sign-in and other secret input are handled in the terminal.
-- Stopping, and sending a message while a task runs, are not targeted at a single execution.
+- With agy 1.5.18 or later, choose Steer to send a correction to the running task. You can also steer with a queued message. Steer supports text and references. Send attachments and slash commands as regular messages. The conversation shows your original text. The native terminal also shows the marker Riffet uses to confirm delivery.
+- Stop cancels the current execution. Ordinary queued messages start after the session becomes idle.
 
 With the plugin off, no new Antigravity sessions start.

@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { NativeJob, NativeWorkbenchEvent, ShareModelInfo, ShareSelection, ShareTurn, TaskNotificationStatus } from '@riffet/contracts';
-import { AppError, activityEvent, clipDetail, toolImageContent } from '@riffet/plugin-api/kit';
+import type { NativeJob, NativeTurnTarget, NativeWorkbenchEvent, ShareModelInfo, ShareSelection, ShareTurn, TaskNotificationStatus } from '@riffet/contracts';
+import { AppError, activityEvent, clipDetail, parseSteerContexts, toolImageContent, type SteerContext } from '@riffet/plugin-api/kit';
 import {
   type AgentHistory, type AgentHistoryOptions, type AgentHost, type AgentLaneWriter, type AgentTranscriptSource, type AgentTurnStatus, type AgentUsageRecord,
 } from '@riffet/plugin-api/experimental/agent';
-import { AGY_ID, agyRecord, type AgyRecord, type AgySnapshot } from './protocol.js';
+import { AGY_ID, agyRecord, composerInput, type AgyRecord, type AgySnapshot } from './protocol.js';
 import { readAgySnapshot } from './storage.js';
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
@@ -121,6 +121,14 @@ export interface MappedAgyTranscript {
   jobs: NativeJob[];
   warnings: string[];
 }
+interface AgySteerProjection {
+  events: NativeWorkbenchEvent[];
+  knownCommands: Set<string>;
+  confirmed: boolean;
+}
+export type AgySteerReceipts = (
+  body: string, nativeId: string, at: string, target: NativeTurnTarget, contexts: SteerContext[],
+) => AgySteerProjection | undefined;
 /** Pure projection of one complete active branch. Client message IDs are associations, never dedupe keys. */
 const mappedLive = new WeakMap<AgySnapshot, { sessionId: string; mapped: MappedAgyTranscript }>();
 /**
@@ -134,7 +142,7 @@ export function mapLiveSnapshot(snapshot: AgySnapshot, sessionId: string): Mappe
   mappedLive.set(snapshot, { sessionId, mapped });
   return mapped;
 }
-export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = ''): MappedAgyTranscript {
+export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = '', steerReceipts?: AgySteerReceipts): MappedAgyTranscript {
     const out: MappedAgyTranscript = { events: [], drafts: [], order: [], turns: [], children: [], usage: [], jobs: [], warnings: [] };
   const jobCandidates: Array<{ turnId?: string; settled: boolean; explicitBackground: boolean; job: NativeJob }> = [];
   const turns = new Map<string, MappedTurn>(),
@@ -227,7 +235,30 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = ''): MappedAgy
     } else if (agyRecord(step.userInput)) {
       const user = step.userInput,
         body = text(user.userResponse) ?? (Array.isArray(user.items) ? user.items.map(i => text(record(i).text) ?? '').join('\n') : '');
-      if (turn && body) turn.text = body;
+      if (turn && body && composerInput(step)) turn.text = body;
+      if (turnId && !composerInput(step)) {
+        const target = { nativeSessionId: snapshot.conversationId, turnId };
+        const contexts = parseSteerContexts(body).filter(item =>
+          item.backendId === 'antigravity' && item.target.nativeSessionId === target.nativeSessionId && item.target.turnId === target.turnId,
+        );
+        if (contexts.length) {
+          if (!settled(step)) return;
+          const projection = steerReceipts?.(body, `agy:${baseId}:user`, createdAt, target, contexts);
+          if (steerReceipts && !projection) return; // The live occurrence has not been verified in SQLite.
+          for (const [index, context] of contexts.entries()) {
+            const local = context.sessionId === sessionId;
+            const receipt = local ? projection?.events.find(item => item.data.commandId === context.commandId) : undefined;
+            if (receipt) {
+              noteOrder(receipt.nativeId);
+              out.events.push(receipt);
+            } else if (!local || !projection?.knownCommands.has(context.commandId)) {
+              // Imported history and records whose Riffet run was pruned still have their native user text.
+              event(`steer:${index}`, 'user_message_chunk', { content: { type: 'text', text: display(context.text) } });
+            }
+          }
+          return;
+        }
+      }
       const images = Array.isArray(user.images)
         ? user.images.slice(0, 4).map((i, n) => {
             const image = record(i),
@@ -741,6 +772,7 @@ export interface AntigravityTranscriptOptions {
   live: () => AgySnapshot | undefined;
   watch: (wake: () => void) => () => void;
   host?: AgentHost;
+  steerReceipts?: AgySteerReceipts;
 }
 const GENERIC_COMPATIBLE_TYPES = new Set([
   'CORTEX_STEP_TYPE_RUN_COMMAND',
@@ -766,9 +798,15 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
   private static readonly CACHE_LIMIT = 64;
   private static readonly CHILD_SIG_LIMIT = 128;
   private static readonly JOB_TRACK_LIMIT = 512;
+  private static readonly STEER_RECEIPT_LIMIT = 256;
   private lastStatsId?: string;
   private lastMainId?: string;
   private readonly cache = new Map<string, { signature: string; snapshot: AgySnapshot | undefined }>();
+  private steerStore?: {
+    snapshot: AgySnapshot;
+    bodies: Map<string, string>;
+    receipts: Map<string, AgySteerProjection>;
+  };
   private readonly childSignatures = new Map<
     string,
     { signature: string; laneGeneration: string; children: MappedAgyTranscript['children'] }
@@ -829,7 +867,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     if (!id) return { caughtUp: true };
     const snapshot = this.readSnapshot(id);
     if (!snapshot) return { caughtUp: true };
-    const mapped = mapAgySnapshot(snapshot, this.options.sessionId);
+    const mapped = this.mapSnapshot(snapshot);
     const firstPull = this.lastStatsId !== id;
     const changed = apply(w, snapshot, mapped);
     if (changed || firstPull) {
@@ -851,7 +889,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     const snapshot = this.readSnapshot(id);
     if (!snapshot) return false;
     const target = w.scratch ?? w;
-    const mapped = mapAgySnapshot(snapshot, this.options.sessionId);
+    const mapped = this.mapSnapshot(snapshot);
     if (!mapped.turns.some(t => t.id === end.turnId)) return false;
     const changed = apply(target, snapshot, mapped, end);
     if (changed) {
@@ -860,6 +898,38 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     }
     this.emitJobs(snapshot.conversationId, mapped);
     return true;
+  }
+
+  private mapSnapshot(snapshot: AgySnapshot): MappedAgyTranscript {
+    const receipts = this.options.steerReceipts;
+    if (!receipts) return mapAgySnapshot(snapshot, this.options.sessionId);
+    const persisted = this.stored(snapshot.conversationId, true);
+    if (persisted !== this.steerStore?.snapshot) {
+      this.steerStore = persisted && {
+        snapshot: persisted,
+        bodies: new Map(persisted.steps.flatMap((step, index) => {
+          const body = text(step.userInput?.userResponse);
+          if (composerInput(step) || !settled(step) || !body?.includes('<riffet-steer ')) return [];
+          return [[`agy:${agyStepIdentity(persisted, step, index)}:user`, body] as const];
+        })),
+        receipts: new Map(),
+      };
+    }
+    const store = this.steerStore;
+    // A live frame may show the user input before it is on disk. Only a matching persisted native
+    // occurrence can confirm a fence or survive a journal rebuild after restart.
+    return mapAgySnapshot(snapshot, this.options.sessionId, (body, nativeId, at, target, contexts) => {
+      if (!store || store.bodies.get(nativeId) !== body) return;
+      const cached = store.receipts.get(nativeId);
+      if (cached) return cached;
+      const projection = receipts(body, nativeId, at, target, contexts);
+      // Reuse only exact accepted native receipts against this immutable store snapshot. A missing
+      // receipt can become available after the dispatch event or after history is associated again.
+      if (projection?.confirmed && store.receipts.size < AntigravityTranscriptSource.STEER_RECEIPT_LIMIT) {
+        store.receipts.set(nativeId, projection);
+      }
+      return projection;
+    });
   }
   /**
    * The stored conversation, decoded again only when its database files change: while agy streams a step the

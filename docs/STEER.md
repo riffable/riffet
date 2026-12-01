@@ -1,12 +1,14 @@
 # Riffet 运行中会话引导设计与实现
 
-日期：2026-10-16。状态：已实现服务端、Web、KMP 共享逻辑，以及 iPhone、Android、macOS 客户端接入。当前开放经过目标绑定的 Codex、Cursor 和 Claude Code；其他后端按原生协议的实际保证分别门控。
+日期：2026-10-16。状态：已实现服务端、Web、KMP 共享逻辑，以及 iPhone、Android、macOS 客户端接入。当前开放经过目标绑定的 Codex、Cursor、Claude Code、TRAE CLI 和 Antigravity；其他后端按原生协议的实际保证分别门控。
 
 测试已按 [AGENTS.md](../AGENTS.md#测试与验证) 精简：非必要不增加测试，保留目标绑定、幂等投递、Outbox 精确重试、队列转换与故障恢复等核心行为；UI 展示、文案与重复分支测试不再维护。下文初次实现的验收数量是历史执行记录。
 
 Riffet 将引导消息提交给指定的活动 turn，由后端在可接收输入的步骤边界继续处理当前任务。原来的工具执行、审批策略和任务目标继续保留，用户通过补充消息调整后续工作。引导不承诺修改已完成的操作，也不承诺改变正在进行的模型请求。
 
 Codex 通过专用 `turn/steer` 路径完成投递与确认，最低开放版本为已实测的 0.160.0；版本未知或更旧时关闭能力。TRAE CLI 也支持原生 `turn/steer`，Riffet 从已实测的 0.210.1 开放，使用持久化输入元数据确认消息归属，并核对实际连接的 app-server 版本。Cursor 使用受控 plugin 的工具 hook，要求 CLI 日期版本不低于已实测的 2026.10.01 且支持 `--plugin-dir`。Claude Code 复用已有 hooks 和真实 `prompt_id`；生产全链路已在 2.1.252 验证。Cursor、Claude 都必须先收到当前进程的原生目标握手才提供入口，单凭存活终端或 busy 状态不开放。DSH 存在转入 next-turn 的边界，Droid 的过期输入会启动或留给下一轮，两者尚未开放。实现复用 Run、会话锁、附件处理、事件流和幂等机制，没有新增外部依赖。
+
+Antigravity 从 agy 1.5.18 开放。受管会话在 `PreInvocation` 或 `PostInvocation` 回调中核对当前 execution 和原生步骤，领取发给该轮的补充消息。SQLite 写入同轮的用户输入后，Riffet 按投递标记确认送达。[Antigravity 接入与验证](ANTIGRAVITY.md#265-agy-1518-同轮引导实验2026-12-01)
 
 **iPhone 基线提交后，沿既有共享层完成集成。** 本次以 `5bb8bef` 为基线，包含已提交的 iPhone App、配对与 Codex runtime 整合。iPhone 通过 RiffetKit 复用 KMP 的网络、会话状态、Outbox 和时间线；Swift 仅增加界面和命令转发。
 

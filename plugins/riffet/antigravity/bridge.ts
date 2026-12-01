@@ -85,29 +85,30 @@ export async function writeJson(path: string, value: unknown): Promise<void> {
 export const BRIDGE_PLUGIN = 'riffet-antigravity';
 export const bridgePluginDir = (paths: Pick<PreparedAgySession, 'bridgeDir'>) => join(paths.bridgeDir, '.agents', 'plugins', BRIDGE_PLUGIN);
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-/** The bridge records only identity/status, never prompts, tool arguments or model credentials. It grants no permissions. */
-export async function prepareBridge(paths: PreparedAgySession, nonce: string, standingGuard?: StandingGuardPolicy): Promise<void> {
-  if (!/^[a-f0-9]{48}$/.test(nonce)) throw new Error('Invalid Antigravity bridge launch identity');
+/** The stable hook path also lets an already-running agy use the current bridge on its next invocation. */
+export async function installCapture(paths: Pick<PreparedAgySession, 'root' | 'settingsPath'>, nonce: string, upgrade = false): Promise<void> {
   const bridgeState = join(paths.root, 'bridge');
-  await safeDirectory(bridgeState, true);
-  await chmod(bridgeState, 0o700);
-  const guardPath = join(bridgeState, 'standing-guard.json');
-  if (standingGuard) await writeJson(guardPath, standingGuard);
-  else await rm(guardPath, { force: true });
   const script = join(bridgeState, 'capture.cjs');
-  const settings = await readJson(paths.settingsPath);
-  if (!settings) throw new Error('Antigravity launch settings are unavailable');
-  const previous = agyRecord(settings.statusLine) ? settings.statusLine : {};
-  const ownCommand = typeof previous.command === 'string' && previous.command.includes(script);
-  const stored = ownCommand ? await readJson(join(bridgeState, 'statusline.json')) : undefined;
-  const original = stored?.original ?? previous;
-  await writeJson(join(bridgeState, 'statusline.json'), { original });
+  const endpoint = join(dirname(paths.settingsPath), 'steer-hook.json');
+  if (upgrade) {
+    await safeFile(script, false);
+    const handle = await open(script, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      // The path is stable across upgrades. Check the launch nonce before replacing its old implementation.
+      const header = Buffer.alloc(16 * 1024);
+      const { bytesRead } = await handle.read(header);
+      const previous = header.toString('utf8', 0, bytesRead);
+      if (!previous.includes(`nonce=${JSON.stringify(nonce)}`)) throw new Error('Antigravity hook launch changed');
+    } finally {
+      await handle.close();
+    }
+  }
   await writeBytes(
     script,
     `const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
 const root=${JSON.stringify(await realpath(bridgeState))},nonce=${JSON.stringify(
       nonce,
-    )},limit=4194304,idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    )},endpointPath=${JSON.stringify(endpoint)},limit=4194304,idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const kind=process.argv[2];let size=0,chunks=[],child,output=0,done=false;
 const defaultOut=kind==='status'?'':kind==='pretool'?'{"decision":"allow"}':'{}';
 const timer=setTimeout(()=>finish(),4500);
@@ -134,7 +135,7 @@ return {decision:'allow'}}
 process.stdin.on('data',x=>{size+=x.length;if(size>limit)return finish();chunks.push(x)});
 process.stdin.on('end',()=>{let raw,p;try{raw=Buffer.concat(chunks);chunks=[];p=JSON.parse(raw.toString());if(!record(p))return finish();const payload={};
 if(kind==='status'){
-for(const k of ['conversation_id','agent_state','cycle_mode','approval','tool_permission','toolPermission','model_id','model_name']){const v=str(p[k]);if(v!==undefined)payload[k]=v}
+for(const k of ['conversation_id','agent_state','version','cycle_mode','approval','tool_permission','toolPermission','model_id','model_name']){const v=str(p[k]);if(v!==undefined)payload[k]=v}
 for(const k of ['pending_input_count','task_count','token_count','input_token_count','output_token_count'])if(Number.isSafeInteger(p[k])&&p[k]>=0)payload[k]=p[k];
 if(typeof p.tool_confirmation_pending==='boolean')payload.tool_confirmation_pending=p.tool_confirmation_pending;
 if(record(p.model))payload.model=Object.fromEntries(['id','display_name','effort'].flatMap(k=>str(p.model[k],1024)!==undefined?[[k,p.model[k]]]:[]));
@@ -145,7 +146,30 @@ write(path.join(root,'status.json'),payload);
 }else if(kind==='hook'){
 if(!idPattern.test(p.conversationId||''))return finish();for(const k of ['conversationId','parentConversationId','rootConversationId','cwd','artifactDirectoryPath','hookEventName']){const v=str(p[k]);if(v!==undefined)payload[k]=v}
 if(Array.isArray(p.workspacePaths)&&p.workspacePaths.length<=128&&p.workspacePaths.every(v=>str(v)!==undefined))payload.workspacePaths=p.workspacePaths;
-write(path.join(root,p.conversationId+'.json'),payload);return finish();
+write(path.join(root,p.conversationId+'.json'),payload);
+if(!['PreInvocation','PostInvocation'].includes(p.hookEventName)||p.parentConversationId||(p.rootConversationId&&p.rootConversationId!==p.conversationId))return finish();
+if(!Number.isSafeInteger(p.initialNumSteps)||p.initialNumSteps<0)return finish();
+const endpoint=read(endpointPath);
+if(endpoint.nonce!==nonce||typeof endpoint.url!=='string')return finish();
+const target=new URL(endpoint.url);if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||!target.port||target.origin!==endpoint.url)return finish();
+payload.initialNumSteps=p.initialNumSteps;payload.invocationNum=p.invocationNum;payload.hookPid=process.pid;
+const crypto=require('node:crypto'),deliveryId=crypto.randomUUID();
+const body=JSON.stringify({deliveryId,payload:{sessionId:endpoint.sessionId,nonce,hook:payload}});
+const req=require('node:http').request(endpoint.url+'/hook',{method:'POST',headers:{authorization:'Bearer '+endpoint.token,'content-type':'application/json'}},res=>{
+  let bytes=0;const parts=[];
+  res.on('error',()=>finish());
+  res.on('data',part=>{bytes+=part.length;if(bytes>65536){req.destroy();return finish()}parts.push(part)});
+  res.on('end',()=>{
+    try {
+      if(res.statusCode!==200)return finish();
+      const reply=JSON.parse(Buffer.concat(parts).toString('utf8'));
+      if(!record(reply)||typeof reply.body!=='string'||typeof reply.mac!=='string')return finish();
+      const mac=crypto.createHmac('sha256',endpoint.replyKey).update(deliveryId).update(reply.body).digest('hex');
+      finish(reply.mac===mac?reply.body:undefined);
+    } catch {finish()}
+  });
+});
+req.on('error',()=>finish());req.end(body);return;
 }else if(kind==='pretool'){
 return finish(JSON.stringify(evalPretool(p)));
 }else return finish();
@@ -156,6 +180,25 @@ child=cp.spawn('/bin/sh',['-c',command.replace(/^~/,require('node:os').homedir()
 process.stdin.on('error',()=>finish());
 `,
   );
+}
+/** The bridge records only identity/status, never prompts, tool arguments or model credentials. It grants no permissions. */
+export async function prepareBridge(paths: PreparedAgySession, nonce: string, standingGuard?: StandingGuardPolicy): Promise<void> {
+  if (!/^[a-f0-9]{48}$/.test(nonce)) throw new Error('Invalid Antigravity bridge launch identity');
+  const bridgeState = join(paths.root, 'bridge');
+  await safeDirectory(bridgeState, true);
+  await chmod(bridgeState, 0o700);
+  const guardPath = join(bridgeState, 'standing-guard.json');
+  if (standingGuard) await writeJson(guardPath, standingGuard);
+  else await rm(guardPath, { force: true });
+  const script = join(bridgeState, 'capture.cjs');
+  const settings = await readJson(paths.settingsPath);
+  if (!settings) throw new Error('Antigravity launch settings are unavailable');
+  const previous = agyRecord(settings.statusLine) ? settings.statusLine : {};
+  const ownCommand = typeof previous.command === 'string' && previous.command.includes(script);
+  const stored = ownCommand ? await readJson(join(bridgeState, 'statusline.json')) : undefined;
+  const original = stored?.original ?? previous;
+  await writeJson(join(bridgeState, 'statusline.json'), { original });
+  await installCapture(paths, nonce);
   const command = (kind: string) => `${quote(process.execPath)} ${quote(script)} ${kind}`;
   settings.statusLine = {
     type: 'command',

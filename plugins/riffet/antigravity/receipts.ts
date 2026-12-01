@@ -1,10 +1,10 @@
 import { sameInput } from './composer.js';
-import type { AgyRecord } from './protocol.js';
+import { composerInput, type AgyRecord } from './protocol.js';
 import { userBoundary, type Runtime } from './runtime.js';
 import { agyStepIdentity, mapLiveSnapshot } from './transcript.js';
 
 /** Matches pending runs against native USER_INPUT records and emits the receipt that settles their delivery. */
-export async function receipts(runtime: Runtime): Promise<void> {
+export async function receipts(runtime: Runtime) {
   const snapshot = runtime.snapshot;
   if (!snapshot) return;
   const sessionId = runtime.context.session.id;
@@ -15,7 +15,7 @@ export async function receipts(runtime: Runtime): Promise<void> {
   const candidatesByRun: Array<{ run: (typeof pending)[number]; matches: Array<{ event: (typeof mapped)[number] }> }> = [];
   for (const run of pending) {
     // A released uncertain run must not claim a future prompt by text (native/AGENTS.md).
-    if (!run.nativeInputBoundary || run.nativeMessageId || run.queueReleasedAt) continue;
+    if (run.intent === 'steer' || !run.nativeInputBoundary || run.nativeMessageId || run.queueReleasedAt) continue;
     let boundary: AgyRecord;
     try {
       boundary = JSON.parse(run.nativeInputBoundary);
@@ -39,7 +39,7 @@ export async function receipts(runtime: Runtime): Promise<void> {
     }
     const hasText = Boolean(run.renderedText?.trim());
     const matches = snapshot.steps.flatMap((step, index) => {
-      const identity = step.userInput ? agyStepIdentity(snapshot, step, index) : undefined;
+      const identity = composerInput(step) ? agyStepIdentity(snapshot, step, index) : undefined;
       const body = step.userInput?.userResponse;
       const bodyText = typeof body === 'string' ? body : '';
       const hasMedia =
@@ -79,4 +79,5 @@ export async function receipts(runtime: Runtime): Promise<void> {
       data: { commandId: run.commandId, content: { type: 'text', text: run.renderedText ?? '' } },
     });
   }
+  return pending;
 }

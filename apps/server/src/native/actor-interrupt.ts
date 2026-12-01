@@ -501,6 +501,8 @@ function settleInterrupted(deps: ActorControlDeps, targets: Map<string, NativeDe
       && (delivery === 'dispatching' || delivery === 'input_sent'
         || delivery === 'uncertain' && !run.native?.nativeMessageId
         || delivery === 'observed' && !run.native?.nativeTurnId)) continue;
+    // A hook can decline its pending input while native stop is in flight. It is already the next turn.
+    if (delivery === 'queued' && run.native?.stage === 'steer_fallback') continue;
     const preparing = initialDelivery === 'preparing';
     if (preparing && run.native?.intent === 'steer') { deps.requeueSteer(run.id); continue; }
     const allowed: NativeDeliveryState[] = preparing ? ['queued', 'preparing'] : [delivery];
