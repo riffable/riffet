@@ -72,6 +72,7 @@
     "gen:budgets:check": "tsx scripts/gen-budgets.ts --check",
     "gen:contracts": "tsx scripts/gen-contracts.ts",
     "gen:contracts:check": "tsx scripts/gen-contracts.ts --check",
+    "gen:contracts:compat": "tsx scripts/gen-contracts.ts --compat",
     "gen:plugin-api": "tsx scripts/gen-plugin-api-released.ts",
     "gen:plugin-api:check": "tsx scripts/gen-plugin-api-released.ts --check",
     "gen:prompts": "tsx scripts/gen-prompts.ts",

@@ -1,6 +1,8 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { z } from 'zod/v4';
 import { compareSnapshots, type ContractSnapshot, type CompatibilityBreak, type SnapshotContract } from '../packages/contracts/src/schema/compat.js';
 import { CONTRACTS, type ContractDefinition } from '../packages/contracts/src/schema/index.js';
@@ -23,14 +25,21 @@ import { CONTRACTS, type ContractDefinition } from '../packages/contracts/src/sc
  * the next baseline, and the older one stays for comparison. `additionalProperties: false` is
  * removed from the snapshot: the server ignores unknown input fields, and an additive field must not
  * read as a break.
+ *
+ * `--compat [--ref <ref>]` checks the current registry against the highest released snapshot in
+ * that Git revision (default: highest stable vX.Y.Z tag). Exits 1 on breaks even across versions.
  */
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const checkOnly = process.argv.includes('--check');
+const { values: { check: checkOnly, compat, ref } } = parseArgs({ options: {
+  check: { type: 'boolean' }, compat: { type: 'boolean' }, ref: { type: 'string' },
+} });
+if ((ref !== undefined && !compat) || (checkOnly && compat)) throw new Error('Use --check or --compat [--ref <ref>].');
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { name: string; version: string };
 const kotlinOut = resolve(root, 'apps/mobile/contracts/src/commonTest/kotlin/riffet/contracts/ContractFixtures.kt');
 const swiftDir = resolve(root, 'apps/mobile/contracts/fixtures/swift');
-const snapshotOut = resolve(root, `packages/contracts/schema/released/${pkg.version}.json`);
+const releasedDir = 'packages/contracts/schema/released';
+const snapshotOut = resolve(root, releasedDir, `${pkg.version}.json`);
 
 type JsonSchema = Record<string, unknown>;
 type Fixture = [name: string, payload: unknown];
@@ -74,6 +83,7 @@ const snapshotData = {
     schema: schemas.get(name)!,
   } satisfies SnapshotContract])),
 };
+if (compat) process.exit(checkGitCompatibility(ref));
 const snapshot = `${JSON.stringify(snapshotData, null, 2)}\n`;
 
 // ── Fixture generation ─────────────────────────────────────────────────────────────────────
@@ -343,27 +353,36 @@ const outputs: Array<[path: string, content: string]> = [
 
 // ── Additive compatibility against the latest released snapshot ─────────────────────────────
 
-const releasedDir = resolve(root, 'packages/contracts/schema/released');
-
-/** Highest MAJOR.MINOR.PATCH file in `released/`; the file itself is only read here. */
-function latestReleased(): { path: string; snapshot: ContractSnapshot } | undefined {
-  let names: string[];
-  try {
-    names = readdirSync(releasedDir);
-  } catch {
-    return undefined;
-  }
-  const versions = names
+function latestSnapshotName(names: string[]): string | undefined {
+  return names
     .filter(name => /^\d+\.\d+\.\d+\.json$/.test(name))
     .sort((left, right) => {
       const a = left.slice(0, -'.json'.length).split('.').map(Number);
       const b = right.slice(0, -'.json'.length).split('.').map(Number);
       return a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!;
-    });
-  const name = versions.at(-1);
-  if (!name) return undefined;
-  const path = resolve(releasedDir, name);
-  return { path, snapshot: JSON.parse(readFileSync(path, 'utf8')) as ContractSnapshot };
+    }).at(-1);
+}
+
+function checkGitCompatibility(requestedRef: string | undefined): number {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const baselineRef = requestedRef ?? git('tag', '--list', 'v*', '--sort=-version:refname').split('\n').find(tag => /^v\d+\.\d+\.\d+$/.test(tag));
+  if (baselineRef === undefined) {
+    console.log('gen:contracts:compat: no stable vX.Y.Z tag found. Skipping compatibility check.');
+    return 0;
+  }
+  const commit = git('rev-parse', '--verify', '--end-of-options', `${baselineRef}^{commit}`).trim();
+  const paths = git('ls-tree', '-r', '--name-only', commit, '--', releasedDir).split('\n');
+  const name = latestSnapshotName(paths.map(path => path.slice(releasedDir.length + 1)));
+  if (!name) {
+    console.log(`gen:contracts:compat: no released snapshot in ${baselineRef}:${releasedDir}. Skipping compatibility check.`);
+    return 0;
+  }
+  const path = `${releasedDir}/${name}`;
+  const previous = JSON.parse(git('show', `${commit}:${path}`)) as ContractSnapshot;
+  const breaks = compareSnapshots(previous, snapshotData);
+  console.log(`gen:contracts:compat: ${baselineRef}:${path} -> current schema ${pkg.version}: ${breaks.length} breaking change(s) for existing clients.`);
+  printBreaks(breaks);
+  return breaks.length ? 1 : 0;
 }
 
 function printBreaks(breaks: CompatibilityBreak[]): void {
@@ -372,25 +391,26 @@ function printBreaks(breaks: CompatibilityBreak[]): void {
   }
 }
 
-const previous = latestReleased();
+const directory = resolve(root, releasedDir);
+const name = existsSync(directory) ? latestSnapshotName(readdirSync(directory)) : undefined;
+const previous = name ? JSON.parse(readFileSync(resolve(root, releasedDir, name), 'utf8')) as ContractSnapshot : undefined;
 let breakingAtCurrentVersion = false;
 if (previous) {
-  const current: ContractSnapshot = { version: pkg.version, contracts: snapshotData.contracts as Record<string, SnapshotContract> };
-  const breaks = compareSnapshots(previous.snapshot, current);
-  const versionChanged = previous.snapshot.version !== pkg.version;
+  const breaks = compareSnapshots(previous, snapshotData);
+  const versionChanged = previous.version !== pkg.version;
   if (breaks.length) {
-    console.error(`gen:contracts: ${breaks.length} breaking change(s) against the latest released snapshot ${previous.snapshot.version}:`);
+    console.error(`gen:contracts: ${breaks.length} breaking change(s) against the latest released snapshot ${previous.version}:`);
     printBreaks(breaks);
     if (checkOnly) {
       breakingAtCurrentVersion = true;
     } else if (versionChanged) {
-      console.log(`gen:contracts: allowed by the version change ${previous.snapshot.version} -> ${pkg.version}; the new snapshot records them.`);
+      console.log(`gen:contracts: allowed by the version change ${previous.version} -> ${pkg.version}; the new snapshot records them.`);
     } else {
       console.error(`gen:contracts: breaking changes need a new released version. Run \`pnpm version:bump <version>\` and then \`pnpm gen:contracts\`; the new snapshot under packages/contracts/schema/released/ is the next baseline.`);
       breakingAtCurrentVersion = true;
     }
   } else {
-    console.log(`gen:contracts: additive against the latest released snapshot ${previous.snapshot.version}.`);
+    console.log(`gen:contracts: additive against the latest released snapshot ${previous.version}.`);
   }
 }
 
