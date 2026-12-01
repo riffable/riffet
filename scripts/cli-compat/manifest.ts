@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
-import type { CliVersionRange } from '../../packages/plugin-api/src/kit/cli-version.js';
+import { versionAtLeast, type CliVersionRange } from '../../packages/plugin-api/src/kit/cli-version.js';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const DEFAULT_MANIFEST_PATH = resolve(REPO_ROOT, 'apps/server/src/backends/compat-manifest.json');
@@ -131,7 +132,46 @@ export function loadManifest(filePath = DEFAULT_MANIFEST_PATH): CompatManifest {
 
 export function saveManifest(manifest: CompatManifest, filePath = DEFAULT_MANIFEST_PATH): void {
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  if (!existsSync(filePath)) {
+    writeFileSync(filePath, `${JSON.stringify(manifest, null, 2)}\n`);
+    return;
+  }
+  const raw = readFileSync(filePath, 'utf8');
+  const source = ts.parseJsonText(filePath, raw);
+  const stmt = source.statements[0];
+  if (!stmt || !ts.isExpressionStatement(stmt)) throw new Error('Expected a JSON manifest');
+  const root = stmt.expression;
+  const next = raw.slice(0, root.getStart(source)) + formatManifestValue(root, manifest, source) + raw.slice(root.end);
+  if (next !== raw) writeFileSync(filePath, next);
+}
+
+// Keep the existing member order, whitespace and string escapes. New members take the
+// separators of their siblings (scenario verdicts are usually inline, backends are multiline).
+function formatManifestValue(node: ts.Expression, value: unknown, source: ts.SourceFile): string {
+  const raw = source.text;
+  const original = node.getText(source);
+  if (isDeepStrictEqual(JSON.parse(original), value)) return original;
+  if (!ts.isObjectLiteralExpression(node) || !value || typeof value !== 'object') return JSON.stringify(value);
+  const props = node.properties.filter(ts.isPropertyAssignment);
+  const first = props[0];
+  if (!first) return JSON.stringify(value);
+  const entries = new Map(Object.entries(value));
+  const open = raw.slice(node.getStart(source), first.getStart(source));
+  const gap = props[1] ? raw.slice(first.end, props[1].getStart(source)) : ',' + open.slice(1);
+  const colon = raw.slice(first.name.end, first.initializer.getStart(source));
+  const members: string[] = [];
+  for (const [index, prop] of props.entries()) {
+    const key = propertyKeyName(prop.name)!;
+    if (!entries.has(key)) continue;
+    const separator = members.length ? raw.slice(props[index - 1]!.end, prop.getStart(source)) : '';
+    members.push(separator + raw.slice(prop.getStart(source), prop.initializer.getStart(source))
+      + formatManifestValue(prop.initializer, entries.get(key), source));
+    entries.delete(key);
+  }
+  for (const [key, entry] of entries) {
+    members.push((members.length ? gap : '') + JSON.stringify(key) + colon + JSON.stringify(entry));
+  }
+  return open + members.join('') + raw.slice(props.at(-1)!.end, node.end);
 }
 
 function emptyScenarios(): Record<ScenarioId, ScenarioVerdict> {
@@ -142,48 +182,28 @@ function emptyScenarios(): Record<ScenarioId, ScenarioVerdict> {
   return scenarios;
 }
 
-/**
- * Merges a partial or full TCK run summary for `backendId` into `manifest`, returning a new manifest
- * without mutating the input. When `runSummary.testedThrough` changes from the existing manifest
- * version, any scenario not included in `runSummary.scenarios` is reset to `not-exercised` so prior
- * version passes are never silently inherited by a newer CLI version.
- */
+/** Update only executed scenarios. Historical evidence survives skipped scenarios and partial runs. */
 export function mergeBackendRun(
   manifest: CompatManifest,
   backendId: string,
   runSummary: BackendRunSummary,
 ): CompatManifest {
   const existing = manifest.backends[backendId];
-  const versionChanged = Boolean(
-    existing
-    && runSummary.testedThrough !== undefined
-    && runSummary.testedThrough !== existing.testedThrough,
-  );
-  const mergedScenarios: Record<ScenarioId, ScenarioVerdict> = existing
-    ? versionChanged
-      ? Object.fromEntries(
-        TCK_SCENARIO_IDS.map(id => [
-          id,
-          { status: 'not-exercised' as const, note: 'reset on version change' },
-        ]),
-      ) as Record<ScenarioId, ScenarioVerdict>
-      : { ...existing.scenarios }
-    : emptyScenarios();
-
-  for (const [key, verdict] of Object.entries(runSummary.scenarios)) {
-    if (!verdict) continue;
-    mergedScenarios[key as ScenarioId] = {
-      status: verdict.status,
-      ...(verdict.note !== undefined ? { note: verdict.note } : {}),
-    };
-  }
+  const mergedScenarios = { ...(existing?.scenarios ?? emptyScenarios()) };
+  const executed = Object.entries(runSummary.scenarios).filter(([, v]) => v?.status === 'pass' || v?.status === 'fail');
+  if (!executed.length) return manifest;
+  for (const [key, verdict] of executed) mergedScenarios[key as ScenarioId] = { ...verdict };
+  const candidate = runSummary.testedThrough;
+  const advance = candidate && executed.every(([, verdict]) => verdict.status === 'pass')
+    && (!existing?.testedThrough || versionAtLeast(candidate, existing.testedThrough));
 
   const nextMinimum = runSummary.minimum !== undefined ? runSummary.minimum : existing?.minimum;
   const nextNotes = runSummary.notes !== undefined ? runSummary.notes : existing?.notes;
 
   const nextRecord: BackendCompatRecord = {
+    ...existing,
     tier: runSummary.tier ?? existing?.tier ?? 'A',
-    testedThrough: runSummary.testedThrough ?? existing?.testedThrough ?? '',
+    testedThrough: advance ? candidate : existing?.testedThrough ?? '',
     ...(nextMinimum !== undefined ? { minimum: nextMinimum } : {}),
     testedAt: runSummary.testedAt ?? new Date().toISOString().slice(0, 10),
     os: runSummary.os ?? existing?.os ?? process.platform,

@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   cliCapabilityMode,
@@ -11,6 +14,7 @@ import {
   TCK_SCENARIO_IDS,
   checkManifestConsistency,
   loadManifest,
+  saveManifest,
   mergeBackendRun,
   readDeclaredCliVersions,
   type CompatManifest,
@@ -133,12 +137,9 @@ describe('compat-manifest consistency', () => {
     expect(missingResult.ok).toBe(false);
     expect(missingResult.errors.some(error => error.includes('Missing built-in CLI backend "droid"'))).toBe(true);
 
-    const noCorePass = mergeBackendRun(manifest, 'pi', {
-      scenarios: {
-        'probe-basic': { status: 'not-exercised' },
-        'basic-turn': { status: 'not-exercised' },
-      },
-    });
+    const noCorePass = structuredClone(manifest);
+    noCorePass.backends.pi!.scenarios['probe-basic'] = { status: 'not-exercised' };
+    noCorePass.backends.pi!.scenarios['basic-turn'] = { status: 'not-exercised' };
     const noCoreResult = checkManifestConsistency(noCorePass, declared);
     expect(noCoreResult.ok).toBe(false);
     expect(noCoreResult.errors.some(error => error.includes('pi: at least one core scenario'))).toBe(true);
@@ -175,7 +176,7 @@ describe('compat-manifest consistency', () => {
     expect(merged.backends.claude!.testedAt).toBe('2026-11-29');
   });
 
-  it('resets unexercised historical scenarios to not-exercised when testedThrough changes', () => {
+  it('retains historical evidence for skipped and unselected scenarios across a version change', () => {
     const original = loadManifest();
     expect(original.backends.claude!.scenarios['basic-turn']?.status).toBe('pass');
 
@@ -184,19 +185,44 @@ describe('compat-manifest consistency', () => {
       testedAt: '2026-12-01',
       scenarios: {
         'probe-basic': { status: 'pass', note: 'version=2.2.0' },
+        'basic-turn': { status: 'not-exercised' },
       },
     });
 
     expect(bumped.backends.claude!.testedThrough).toBe('2.2.0');
     expect(bumped.backends.claude!.scenarios['probe-basic']).toEqual({ status: 'pass', note: 'version=2.2.0' });
-    // Historical pass from previous version must NOT carry over to the new version.
-    expect(bumped.backends.claude!.scenarios['basic-turn']).toEqual({
-      status: 'not-exercised',
-      note: 'reset on version change',
-    });
+    for (const id of ['basic-turn', 'cross-version-resume'] as const) {
+      expect(bumped.backends.claude!.scenarios[id]).toEqual(original.backends.claude!.scenarios[id]);
+    }
     // Original manifest remains untouched.
     expect(original.backends.claude!.scenarios['basic-turn']?.status).toBe('pass');
   });
+  it('writes mixed results without promoting the version or reformatting untouched JSON', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'compat-manifest-'));
+    try {
+      const path = join(dir, 'manifest.json');
+      const original = [
+        '{ "schemaVersion": 1, "backends": {', '	"pi": { "notes": "keep", "tier":"A", "testedAt":"2026-11-29",',
+        '		"testedThrough":"1.7.0", "mode":"mock-llm", "os":"darwin", "scenarios": {',
+        '			"basic-turn": { "status": "pass" },',
+        '			"tool-read-bash": { "status": "not-exercised", "note": "pending" }', '		} } } }',
+      ].join('\r\n');
+      writeFileSync(path, original);
+      const manifest = loadManifest(path);
+      expect(mergeBackendRun(manifest, 'pi', { scenarios: { 'basic-turn': { status: 'not-exercised' } } })).toBe(manifest);
+      const merged = mergeBackendRun(manifest, 'pi', {
+        testedAt: '2026-12-01', testedThrough: '1.8.0',
+        scenarios: { 'basic-turn': { status: 'fail', note: 'no answer' }, 'tool-read-bash': { status: 'pass' } },
+      });
+      saveManifest(merged, path);
+      expect(readFileSync(path, 'utf8')).toBe(original.replace('2026-11-29', '2026-12-01')
+        .replace('{ "status": "pass" }', '{ "status": "fail", "note": "no answer" }')
+        .replace('{ "status": "not-exercised", "note": "pending" }', '{ "status": "pass" }'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
 });
 
 describe('resolveAntigravityManifestUrl', () => {

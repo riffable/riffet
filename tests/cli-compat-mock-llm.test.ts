@@ -891,6 +891,17 @@ describe('MockLlmHub core protocols and primitives', () => {
     });
     expect(errAgain.status).toBe(429);
 
+    const missingTool = await fetch(`${codexHub.url}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-5-mock', tools: [{ type: 'function', name: 'different_tool' }],
+        input: '[TCK:tool-parallel-ooo]',
+      }),
+    });
+    expect(missingTool.status).toBe(417);
+    expect(await missingTool.text()).toContain('exec_command');
+
     // Pi profile emits strictly { path } for read and { command } for bash
     const piHub = await startHub();
     registerTckScripts(piHub, {

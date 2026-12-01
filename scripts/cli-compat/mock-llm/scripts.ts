@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import {
   replyDisconnect,
   replyError,
@@ -15,7 +16,7 @@ import type {
   NormalizedToolResult,
 } from './types.js';
 
-export type ToolArgProfile = 'claude' | 'codex' | 'pi' | 'droid' | 'generic';
+export type ToolArgProfile = 'claude' | 'codex' | 'pi' | 'droid' | 'antigravity' | 'generic';
 
 export interface TckToolMap {
   read: string;
@@ -55,6 +56,7 @@ export const DEFAULT_GENERIC_TOOLS: TckToolMap = {
 
 export interface TckScriptOptions {
   tools?: Partial<TckToolMap>;
+  projectDir?: string;
   /** Target file path used by read/write/approval scenarios. */
   workspaceFile?: string;
   /** Approval file path written on approval scenarios. */
@@ -153,6 +155,9 @@ function buildReadToolCall(
       arguments: { cmd: `cat ${targetFile}` },
     };
   }
+  if (profile === 'antigravity') {
+    return { id, name: resolveToolName(req, tools.read), arguments: { Path: targetFile } };
+  }
   if (profile === 'claude' || profile === 'droid') {
     return {
       id,
@@ -185,6 +190,9 @@ function buildWriteToolCall(
       },
     };
   }
+  if (profile === 'antigravity') {
+    return { id, name: resolveToolName(req, tools.write), arguments: { Path: targetFile, Content: 'hi\n' } };
+  }
   if (profile === 'claude' || profile === 'droid') {
     return {
       id,
@@ -208,6 +216,12 @@ function buildBashToolCall(
   extra?: { description?: string; runInBackground?: boolean },
 ): MockToolCallSpec {
   const name = resolveToolName(req, tools.bash);
+  if (profile === 'antigravity') {
+    return { id, name, arguments: { CommandLine: cmd, toolSummary: extra?.description, WaitMsBeforeAsync: 1000 } };
+  }
+  if (profile === 'droid') {
+    return { id, name, arguments: { command: cmd, summary: extra?.description, riskLevel: 'low' } };
+  }
   if (profile === 'codex') {
     return {
       id,
@@ -248,6 +262,11 @@ export function registerTckScripts(
   const argProfile = resolveArgProfile(tools, options?.tools);
   const workspaceFile = options?.workspaceFile ?? 'README.md';
   const approvalFile = options?.approvalFile ?? 'tck-approval-output.txt';
+  const fixturePath = (request: NormalizedRequest, fallback: string) => {
+    const file = extractArg(request.lastUserText, 'file', fallback);
+    return options?.projectDir && (argProfile === 'droid' || argProfile === 'antigravity' || argProfile === 'claude')
+      ? resolve(options.projectDir, file) : file;
+  };
   const gate = (name: string) => (options?.gatePrefix ? `${options.gatePrefix}:${name}` : name);
 
   const attemptCounters = new Map<string, number>();
@@ -334,7 +353,7 @@ export function registerTckScripts(
       if (hasToolResultForCurrentTurn(req)) {
         return replyText(`TCK_TOOL_READ_BASH_DONE: ${summarizeToolResults(req)}`);
       }
-      const target = extractArg(req.lastUserText, 'file', workspaceFile);
+      const target = fixturePath(req, workspaceFile);
       return replyToolCall([
         buildReadToolCall(req, tools, argProfile, `tck_read_${req.id}`, target),
         buildBashToolCall(
@@ -414,7 +433,7 @@ export function registerTckScripts(
             `TCK_APPROVAL_RESULT status=${denied ? 'denied' : 'allowed'} details=${summarizeToolResults(req)}`,
           );
         }
-        const target = extractArg(req.lastUserText, 'file', approvalFile);
+        const target = fixturePath(req, approvalFile);
         const waitGate = req.lastUserText.includes('gate=1') ? gate('approval:before-tool') : undefined;
         return replyToolCall(
           buildWriteToolCall(req, tools, argProfile, `tck_approve_write_${req.id}`, target),
@@ -681,7 +700,15 @@ export function registerTckScripts(
     }),
   ];
 
-  const unregisters = routes.map((r) => hub.addRoute(r));
+  const unregisters = routes.map(route => hub.addRoute({
+    ...route,
+    async handle(req) {
+      const reply = await route.handle(req);
+      const missing = reply.toolCalls?.find(call => !req.toolNames.includes(call.name));
+      if (missing) return replyError(417, `CLI did not advertise tool "${missing.name}" for ${route.id}`);
+      return reply;
+    },
+  }));
   const unregister = () => {
     for (const fn of unregisters) fn();
   };

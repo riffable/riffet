@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BackendTier, BuiltinCliBackendId } from '../manifest.js';
 import {
@@ -6,6 +6,7 @@ import {
   DEFAULT_GENERIC_TOOLS,
   type MockLlmHub,
   type TckToolMap,
+  type ToolArgProfile,
 } from '../mock-llm/index.js';
 import type { CompatSandbox } from '../sandbox.js';
 
@@ -16,7 +17,7 @@ export type BackendProtocol =
   | 'google-generative-ai'
   | 'proprietary';
 
-export type BackendToolArgProfile = 'claude' | 'codex' | 'pi' | 'droid' | 'generic';
+export type BackendToolArgProfile = ToolArgProfile;
 
 export type BackendToolMap = TckToolMap & {
   readonly argProfile?: BackendToolArgProfile;
@@ -66,7 +67,7 @@ export interface BackendCompatSpec {
   /** Optional isolated CLI home initialization (e.g. Claude onboarding, Codex config.toml, Droid BYOK). */
   prepareCliHome?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; model: string }): Promise<void>;
   /** Extra process env vars applied while running TCK for this backend. */
-  extraEnv?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub }): Record<string, string>;
+  extraEnv?(input: { sandbox: CompatSandbox; mockHub: MockLlmHub; live: boolean }): Record<string, string>;
   /** Builds the `POST /api/backends/:id/profiles` payload for isolated TCK runs. */
   buildProfilePayload(input: BuildProfileInput): BuiltProfileSpec;
 }
@@ -109,12 +110,12 @@ const PI_TCK_TOOLS: BackendToolMap = {
 };
 
 const DSH_TCK_TOOLS: BackendToolMap = {
-  read: 'read_file',
-  write: 'write_file',
-  bash: 'run_shell',
+  read: 'read',
+  write: 'write',
+  bash: 'bash',
   subagent: 'subagent',
-  askUser: 'ask_user',
-  argProfile: 'generic',
+  askUser: 'ask_user_question',
+  argProfile: 'claude',
 };
 
 const DROID_TCK_TOOLS: BackendToolMap = {
@@ -129,10 +130,10 @@ const DROID_TCK_TOOLS: BackendToolMap = {
 const ANTIGRAVITY_TCK_TOOLS: BackendToolMap = {
   read: 'read_file',
   write: 'write_file',
-  bash: 'run_shell_command',
-  subagent: 'subagent',
-  askUser: 'ask_user',
-  argProfile: 'generic',
+  bash: 'run_command',
+  subagent: 'invoke_subagent',
+  askUser: 'ask_question',
+  argProfile: 'antigravity',
 };
 
 const CURSOR_TCK_TOOLS: BackendToolMap = {
@@ -342,7 +343,9 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     supportsBackgroundTasks: false,
     supportsSubagents: false,
     async prepareCliHome({ sandbox }) {
-      await mkdir(join(sandbox.cliHome, 'pi'), { recursive: true, mode: 0o700 });
+      const dir = join(sandbox.cliHome, 'pi');
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await writeFile(join(dir, 'trust.json'), JSON.stringify({ [await realpath(sandbox.projectDir)]: true }), { mode: 0o600 });
     },
     buildProfilePayload({ mockHub, sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-pi';
@@ -440,9 +443,21 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     supportsBackgroundTasks: false,
     supportsSubagents: true,
     approvalModes: { ask: 'off', auto: 'high' },
-    extraEnv({ sandbox }) {
+    extraEnv({ sandbox, mockHub, live }): Record<string, string> {
+      const home = join(sandbox.cliHome, 'factory');
+      if (live) return { FACTORY_HOME_OVERRIDE: home };
       return {
-        FACTORY_HOME_OVERRIDE: join(sandbox.cliHome, 'factory'),
+        // The transcript reader uses HOME, while Droid also honors FACTORY_HOME_OVERRIDE.
+        HOME: home,
+        FACTORY_HOME_OVERRIDE: home,
+        FACTORY_DISABLE_KEYRING: '1',
+        FACTORY_DROID_AUTO_UPDATE_ENABLED: 'false',
+        FACTORY_API_BASE_URL: mockHub.url,
+        FACTORY_TELEMETRY_INGEST_BASE_URL: mockHub.url,
+        // The hub never forwards proxy requests. Keep provider traffic direct on loopback.
+        HTTP_PROXY: mockHub.url, HTTPS_PROXY: mockHub.url, ALL_PROXY: mockHub.url,
+        http_proxy: mockHub.url, https_proxy: mockHub.url, all_proxy: mockHub.url,
+        NO_PROXY: '127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1',
       };
     },
     async prepareCliHome({ sandbox, mockHub, model }) {
@@ -450,14 +465,15 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
       await mkdir(factoryDir, { recursive: true, mode: 0o700 });
       const bareModel = model.replace(/^custom:/, '');
       const settings = {
-        custom_models: [
+        customModels: [
           {
-            model_display_name: bareModel,
+            id: `custom:${bareModel}`,
+            displayName: bareModel,
             model: bareModel,
-            base_url: mockHub.url,
-            api_key: 'tck-mock-factory-byok-key',
+            baseUrl: mockHub.url,
+            apiKey: 'tck-mock-factory-byok-key',
             provider: 'anthropic',
-            max_tokens: 4096,
+            maxOutputTokens: 4096,
           },
         ],
         cloudSessionSync: false,
@@ -467,7 +483,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     },
     buildProfilePayload({ executable, model, profileId, live }) {
       const id = profileId ?? 'compat-droid';
-      const chosenModel = model ?? 'custom:claude-mock-4';
+      const chosenModel = `custom:${(model ?? 'claude-mock-4').replace(/^custom:/, '')}`;
       const execPath = resolvedExecutable({ defaultCommand: 'droid', executableEnvVar: 'DROID_CLI' }, executable);
       if (live) {
         return {
@@ -509,7 +525,11 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     supportsSubagents: true,
     approvalModes: { ask: 'request-review', auto: 'always-proceed' },
     async prepareCliHome({ sandbox }) {
-      await mkdir(join(sandbox.cliHome, 'antigravity', 'antigravity-cli'), { recursive: true, mode: 0o700 });
+      const cache = join(sandbox.cliHome, 'antigravity', 'antigravity-cli', 'cache');
+      await mkdir(cache, { recursive: true, mode: 0o700 });
+      await writeFile(join(cache, 'onboarding.json'), JSON.stringify({
+        onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false,
+      }), { mode: 0o600 });
     },
     buildProfilePayload({ mockHub, sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-antigravity';

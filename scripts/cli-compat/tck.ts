@@ -10,6 +10,7 @@ import type {
   NativeBackendCatalogEntry,
   NativeBackendId,
   NativeInteraction,
+  NativeRunRecovery,
   NativeSlashCatalog,
   NativeStatus,
   NativeStopRequest,
@@ -24,7 +25,7 @@ import { CLIENT_FEATURES_HEADER } from '../../packages/contracts/src/protocol.js
 import { parseVersion } from '../../packages/plugin-api/src/kit/cli-version.js';
 import { createApp } from '../../apps/server/src/app.js';
 import { listWorkbenchAppServers } from '../../apps/server/src/backends/shared/app-server-daemons.js';
-import type { NativeBackendTraits } from '../../apps/server/src/backends/types.js';
+import type { NativeBackendTraits, NativePrewarmResult } from '../../apps/server/src/backends/types.js';
 import {
   answerChecks,
   laneOutline,
@@ -39,7 +40,7 @@ import {
 import type { BackendCompatSpec } from './backends/adapters.js';
 import { collectObservedRawVocabulary, type VocabularySnapshot } from './drift.js';
 import type { BackendTier, CompatRunMode, ScenarioId, ScenarioStatus, ScenarioVerdict } from './manifest.js';
-import { MockLlmHub, registerTckScripts } from './mock-llm/index.js';
+import { currentTurnToolResults, MockLlmHub, registerTckScripts } from './mock-llm/index.js';
 import {
   applyIsolatedProcessEnv,
   assertIsolatedPath,
@@ -609,7 +610,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     requires: { mockLlm: true, traits: ['prewarm'] },
     async run(ctx) {
       const claimId = `tck-warm-${randomUUID().slice(0, 8)}`;
-      const warmRes = await ctx.server.call<{ state: string; reason?: string }>('POST', '/api/native/prewarm', {
+      const warmRes = await ctx.server.call<NativePrewarmResult>('POST', '/api/native/prewarm', {
         projectId: ctx.projectId,
         backendId: ctx.spec.id,
         backendProfileId: ctx.profileId,
@@ -635,8 +636,8 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
       const checks: Check[] = [
         {
-          name: 'prewarm warmed cleanly (not skipped or failed)',
-          ok: warmRes.state === 'ready' || warmRes.state === 'warming',
+          name: 'prewarm request accepted',
+          ok: warmRes.state === 'ready' || warmRes.state === 'preparing',
           detail: warmRes,
         },
         { name: 'warm-claimed turn completed', ok: run1.state === 'completed', detail: run1.state },
@@ -657,6 +658,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     async run(ctx) {
       const { session } = await ctx.createSession({ title: 'TCK basic-turn' });
       const prompt = ctx.live ? 'Reply with exactly the token TCK_BASIC_OK.' : '[TCK:basic-turn] ping';
+      const afterId = ctx.mockHub.requests().at(-1)?.id ?? 0;
       const run = await ctx.sendAndWait(session.id, prompt);
       await waitForSettle();
       const rows = await laneRows(ctx.server, session.id);
@@ -665,6 +667,10 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
       const checks: Check[] = [
         { name: 'run completed', ok: run.state === 'completed', detail: run.error ?? run.state },
+        ...(!ctx.live ? [{
+          name: 'mock received this prompt',
+          ok: ctx.mockHub.requests(req => req.id > afterId && req.lastUserText.includes(prompt)).length > 0,
+        }] : []),
         { name: 'exactly one user row recorded', ok: userRows.length === 1, detail: { count: userRows.length } },
         {
           name: 'assistant answer delivered',
@@ -835,6 +841,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         title: 'TCK tool-read-bash',
         ...(ctx.spec.approvalModes?.auto ? { approval: ctx.spec.approvalModes.auto } : {}),
       });
+      const afterId = ctx.mockHub.requests().at(-1)?.id ?? 0;
       const run = await ctx.sendAndWait(session.id, '[TCK:tool-read-bash] file=README.md');
       await waitForSettle();
       const rows = await laneRows(ctx.server, session.id);
@@ -843,6 +850,9 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
       const checks: Check[] = [
         { name: 'run completed', ok: run.state === 'completed', detail: run.state },
+        ...(!ctx.live ? [toolOutputCheck(ctx, afterId, 'tool-read-bash', [
+          ['Riffet Compat Sandbox'], ['tick-1', 'tick-2'],
+        ])] : []),
         { name: 'at least one tool row recorded', ok: toolRows.length >= 1, detail: { toolRows: toolRows.length } },
         {
           name: 'tool-result closed loop reached final answer',
@@ -864,15 +874,28 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         title: 'TCK tool-parallel-ooo',
         ...(ctx.spec.approvalModes?.auto ? { approval: ctx.spec.approvalModes.auto } : {}),
       });
+      // A new CLI conversation can legitimately bind its native identity with a reset.
+      // Start measuring after the first turn is visible on this stream.
+      if (!ctx.live) {
+        const setup = await ctx.sendAndWait(session.id, '[TCK:basic-turn] prepare parallel tools');
+        if (setup.state !== 'completed') return { ok: false, checks: [{ name: 'parallel tool setup turn completed', ok: false, detail: setup.state }] };
+        const baseline = await laneRows(ctx.server, session.id);
+        await until(() => stream.generation() === baseline.generation && stream.head() >= baseline.headSeq, {
+          timeoutMs: ctx.timeoutMs, describe: () => 'parallel tool setup turn to reach the stream',
+        });
+      }
+      const startFrame = stream.frames.length;
+      const afterId = ctx.mockHub.requests().at(-1)?.id ?? 0;
       const run = await ctx.sendAndWait(session.id, '[TCK:tool-parallel-ooo]');
       await waitForSettle();
       const answer = await ctx.latestAssistantText(session.id);
-      const resets = stream.frames.filter(
+      const resets = stream.frames.slice(startFrame).filter(
         (frame): frame is Extract<SyncFrame, { type: 'reset' }> => frame.type === 'reset' && frame.reason === 'rebuilt',
       );
 
       const checks: Check[] = [
         { name: 'run completed', ok: run.state === 'completed', detail: run.state },
+        ...(!ctx.live ? [toolOutputCheck(ctx, afterId, 'tool-parallel-ooo', [['SLOW_DONE'], ['FAST_DONE']])] : []),
         { name: 'no spurious lane rebuild reset', ok: resets.length === 0, detail: { resets: resets.length } },
         {
           name: 'both parallel tools completed and summarized',
@@ -1812,6 +1835,10 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const run1 = await ctx.sendMessage(session.id, '[TCK:interrupt-mid-stream]');
       try {
         await ctx.mockHub.gates.waitUntilReached('interrupt-mid-stream', ctx.timeoutMs);
+        // A server restart is eligible for takeover after Riffet observes delivery.
+        await until(() => ctx.server.services.store.getRun(run1.id).native?.delivery === 'observed', {
+          timeoutMs: ctx.timeoutMs, describe: () => 'delivery to be observed before restart',
+        });
         const beforeRows = await laneRows(ctx.server, session.id);
         await ctx.rebootServer();
         ctx.mockHub.gates.release('interrupt-mid-stream');
@@ -1821,13 +1848,14 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         const afterRows = await laneRows(ctx.server, session.id);
 
         const checks: Check[] = [
-          { name: 'mid-turn run settled after restart', ok: TERMINAL_RUN_STATES.has(done1.state), detail: done1.state },
+          { name: 'mid-turn run completed after restart', ok: done1.state === 'completed', detail: done1.state },
           {
             name: 'generation stayed stable across mid-turn restart',
             ok: afterRows.generation === beforeRows.generation,
             detail: { before: beforeRows.generation, after: afterRows.generation },
           },
-          { name: 'timeline advanced with turn output', ok: afterRows.headSeq >= beforeRows.headSeq, detail: { before: beforeRows.headSeq, after: afterRows.headSeq } },
+          { name: 'timeline contains the end of the resumed answer', ok: afterRows.headSeq > beforeRows.headSeq
+            && afterRows.rows.some(row => row.kind === 'assistant' && row.text.includes('TCK_MID_CHUNK_THREE')), detail: { before: beforeRows.headSeq, after: afterRows.headSeq } },
         ];
         return { ok: checks.every(c => c.ok), checks };
       } finally {
@@ -1839,12 +1867,16 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
   {
     id: 'cli-sigkill-recovery',
     category: 'restart-fault-upgrade',
-    title: 'SIGKILL of CLI process is detected and conversation recovers on next turn',
+    title: 'CLI exit exposes the interrupted turn and preserves at-most-once delivery',
     requires: { mockLlm: true, mockLlmOnly: true },
     async run(ctx) {
       ctx.mockHub.gates.reset('interrupt-mid-stream');
       const { session } = await ctx.createSession({ title: 'TCK cli-sigkill-recovery' });
-      const run1 = await ctx.sendMessage(session.id, '[TCK:interrupt-mid-stream]');
+      const marker = randomUUID();
+      const original = `[TCK:interrupt-mid-stream] ${marker}`;
+      const followup = `[TCK:basic-turn] after-sigkill ${marker}`;
+      const requestCount = (prompt: string) => ctx.mockHub.requests(req => req.lastUserText.includes(prompt)).length;
+      const run1 = await ctx.sendMessage(session.id, original);
       let killedPid: number | undefined;
       let killed = false;
       try {
@@ -1864,18 +1896,35 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       }
 
       const done1 = await ctx.waitForRun(run1.id);
-      const run2 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-sigkill');
-
+      const run2 = await ctx.sendMessage(session.id, followup);
       const checks: Check[] = [
-        {
-          name: 'located live CLI process and delivered SIGKILL',
-          ok: Boolean(killedPid && killed),
-          detail: { killedPid, killed },
-        },
-        { name: 'first turn settled after SIGKILL', ok: TERMINAL_RUN_STATES.has(done1.state), detail: { state: done1.state, killedPid } },
-        { name: 'conversation recovered on next turn', ok: run2.state === 'completed', detail: run2.state },
+        { name: 'delivered SIGKILL to the session CLI', ok: killed, detail: killedPid },
+        { name: 'CLI exit interrupted the gated turn', ok: done1.state === 'interrupted' || done1.state === 'failed', detail: done1.state },
       ];
-      return { ok: checks.every(c => c.ok), note: killedPid ? `killedPid=${killedPid}` : 'failed to locate CLI PID', checks };
+      if (done1.native?.delivery === 'uncertain' && !done1.native.queueReleasedAt) {
+        const base = `/api/sessions/${session.id}/native/runs/${run1.id}`;
+        const recovery = await ctx.server.call<NativeRunRecovery>('POST', `${base}/check`);
+        const queued = ctx.server.services.store.getRun(run2.id);
+        checks.push({ name: 'unconfirmed input blocks the reviewed queue',
+          ok: recovery.run.native?.delivery === 'uncertain' && recovery.queuedRunIds.includes(run2.id)
+            && queued.native?.delivery === 'queued' && requestCount(followup) === 0,
+          detail: { previous: recovery.run.native?.delivery, next: queued.native?.delivery, canContinue: recovery.canContinue } });
+        const resolved = await ctx.server.callRaw('POST', `${base}/resolve`, { outcome: 'continue', queuedRunIds: recovery.queuedRunIds });
+        if (!recovery.canContinue) {
+          checks.push({ name: 'unsafe continuation is rejected', ok: resolved.statusCode === 409 && resolved.body.includes('NATIVE_RECOVERY_UNSAFE'), detail: resolved.statusCode });
+          await ctx.server.call('POST', `/api/sessions/${session.id}/native/runs/${run2.id}/cancel`);
+          const cancelled = await ctx.waitForRun(run2.id);
+          checks.push({ name: 'held follow-up could be withdrawn without delivery', ok: cancelled.state === 'cancelled' && requestCount(followup) === 0, detail: cancelled.state });
+        } else {
+          checks.push({ name: 'reviewed queue released on confirmation', ok: resolved.statusCode === 200, detail: resolved.statusCode });
+        }
+      }
+      if (ctx.server.services.store.getRun(run2.id).state !== 'cancelled') {
+        const next = await ctx.waitForRun(run2.id);
+        checks.push({ name: 'deliverable follow-up completed once', ok: next.state === 'completed' && requestCount(followup) === 1, detail: next.state });
+      }
+      checks.push({ name: 'original turn reached the model exactly once', ok: requestCount(original) === 1, detail: requestCount(original) });
+      return { ok: checks.every(c => c.ok), checks };
     },
   },
 
@@ -2109,6 +2158,24 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     },
   },
 ];
+
+// Check distinct native tool results sent back to the model, before it summarizes them.
+function toolOutputCheck(ctx: TckContext, afterId: number, scenario: ScenarioId, expected: string[][]): Check {
+  const requests = ctx.mockHub.requests(req => req.id > afterId && req.lastUserText.includes(`[TCK:${scenario}]`));
+  const results = requests.map(currentTurnToolResults).findLast(turn => turn.length > 0) ?? [];
+  // Gemini may return two same-name function responses without call IDs.
+  const remaining = results.filter(result => !result.isError);
+  const ok = expected.every(markers => {
+    const index = remaining.findIndex(result => markers.every(marker => result.content.includes(marker)));
+    if (index < 0) return false;
+    remaining.splice(index, 1);
+    return true;
+  });
+  return {
+    name: 'native tools returned expected output', ok,
+    detail: results.map(result => ({ tool: result.toolName ?? result.toolCallId, output: result.content.slice(0, 200) })),
+  };
+}
 
 async function listRunningActivities(ctx: TckContext, sessionId: string): Promise<NativeActivity[]> {
   const rows = await laneRows(ctx.server, sessionId);
@@ -2461,7 +2528,10 @@ async function runGlobalInvariants(ctx: TckContext): Promise<Check[]> {
       if (final.rows.length > 0) {
         checks.push(...seqChecks('main', stream, final));
         const outline = await laneOutline(ctx.server, sessionId, 'main');
-        checks.push(...answerChecks('main', stream, final, outline.turns));
+        // A standalone provider notification has no user input or assistant reply.
+        const noticeTurns = new Set(final.rows.filter(r => r.kind === 'task_notification').map(r => r.turn));
+        for (const row of final.rows) if (row.kind !== 'task_notification') noticeTurns.delete(row.turn);
+        checks.push(...answerChecks('main', stream, final, outline.turns.filter(t => t.runId || !noticeTurns.has(t.turn))));
       }
     } catch (error) {
       checks.push({
@@ -2535,10 +2605,10 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
   sandbox.registerCleanup(async () => {
     await mockHub.close().catch(() => undefined);
   });
-  const scriptsHandle = registerTckScripts(mockHub, { tools: spec.toolMap }) as TckScriptsHandle;
+  const scriptsHandle = registerTckScripts(mockHub, { tools: spec.toolMap, projectDir: sandbox.projectDir }) as TckScriptsHandle;
 
   const envOverrides: Record<string, string | undefined> = {
-    ...(spec.extraEnv?.({ sandbox, mockHub }) ?? {}),
+    ...(spec.extraEnv?.({ sandbox, mockHub, live }) ?? {}),
     ...(spec.pluginDir ? { RIFFET_DEV_PLUGINS: spec.pluginDir } : {}),
   };
   const restoreEnv = applyIsolatedProcessEnv(envOverrides, { live });
@@ -2667,7 +2737,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
           ? { status: 'pass', ...(output.note ? { note: output.note } : {}) }
           : {
             status: 'fail',
-            note: output.note ?? (firstFailed ? `${firstFailed.name} failed` : 'scenario failed'),
+            note: firstFailed && firstFailed.name !== 'scenario execution' ? `${firstFailed.name} failed` : output.note ?? 'scenario failed',
           };
 
       const entry: ScenarioExecutionResult = {

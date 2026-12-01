@@ -9,6 +9,7 @@ import {
 import {
   compareVocabulary,
   exportRedactedDriftCandidate,
+  redactString,
   extractCommittedVocabulary,
 } from './drift.js';
 import {
@@ -326,24 +327,21 @@ async function cmdRun(args: string[]): Promise<number> {
     }
 
     if (opts.writeManifest) {
-      if (report.summary.fail > 0 || report.leakedTmux) {
-        console.error(
-          `Refusing to update compat-manifest.json / testedThrough for "${spec.id}": fail=${report.summary.fail}, leakedTmux=${report.leakedTmux}.`,
-        );
-      } else {
-        const scenariosUpdate: Partial<Record<ScenarioId, ScenarioVerdict>> = {};
-        for (const r of report.results) {
-          scenariosUpdate[r.id] = r.verdict;
-        }
-        const current = loadManifest();
-        const updated = mergeBackendRun(current, spec.id, {
-          tier: report.tier,
-          ...(report.cliVersion ? { testedThrough: report.cliVersion } : {}),
-          testedAt: new Date().toISOString().slice(0, 10),
-          os: report.os,
-          mode: report.mode,
-          scenarios: scenariosUpdate,
-        });
+      const scenarios: Partial<Record<ScenarioId, ScenarioVerdict>> = {};
+      for (const { id, verdict } of report.results) {
+        const note = verdict.note && redactString(verdict.note).replace(/\s+/g, ' ').slice(0, 200);
+        scenarios[id] = { status: verdict.status, ...(note ? { note } : {}) };
+      }
+      const current = loadManifest();
+      const updated = mergeBackendRun(current, spec.id, {
+        tier: report.tier,
+        testedThrough: report.leakedTmux ? undefined : report.cliVersion,
+        testedAt: new Date().toISOString().slice(0, 10),
+        os: report.os,
+        mode: report.mode,
+        scenarios,
+      });
+      if (updated !== current) {
         saveManifest(updated);
         console.log(`Updated compat-manifest.json for "${spec.id}".`);
       }

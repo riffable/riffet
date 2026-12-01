@@ -88,6 +88,10 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 - `not-applicable`：该后端未声明依赖能力（如不支持 `supportsSteer` 或无交互式审批）；
 - `not-exercised`：该后端具备能力，但当前运行模式未覆盖（如封闭协议后端跳过离线模式、缺少旧版二进制跳过跨版本续聊）。
 
+预热返回 `preparing` 或 `ready` 都算受理，命中与冷启动的回合仍须完成。两个工具场景逐项检查 CLI 回传给 mock 的文件内容和命令输出。并发场景在首回合同步后开始计数，避免把首次绑定原生会话的 reset 算到工具执行上。运行中重启从已确认送达的回合开始，接管后须正常完成，并在时间线读到末段回答。
+
+`cli-sigkill-recovery` 在流式回答期间杀掉 CLI。若投递已确认，检查后继回合只执行一次。若投递仍是 `uncertain`，检查原消息没有重发、后继消息留在队列。状态检查允许继续时，按已核对的队列确认并等待完成。仍无法安全继续时，检查服务拒绝放行，且用户可撤回排队消息。
+
 **场景矩阵（8 大类 + 4 条全局不变量）**：
 
 | 类别 | 场景 ID | 验证内容与关键断言 |
@@ -127,7 +131,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 ### 3.5 兼容凭据与运行时安全降级
 
-1. **兼容清单（`apps/server/src/backends/compat-manifest.json`）**：记录每个仓内 CLI 后端最近一次验证的 `version`、`testedAt`、`os`、`mode` 及每个场景的四态结果。`pnpm cli:compat check-manifest` 校验源码中的 `cliVersions.testedThrough` 与清单版本严格一致且不含 `fail` 项。
+1. **兼容清单（`apps/server/src/backends/compat-manifest.json`）**：`--write-manifest` 只更新本次实际执行的场景，失败写入 `fail` 和简短原因。跳过或未选中的场景保留上次证据，可能来自旧版 CLI。至少执行一项、本次执行项全部通过且无残留 tmux 时，才前移 `testedThrough`。`pnpm cli:compat check-manifest` 校验源码中的 `cliVersions.testedThrough` 与清单版本严格一致且不含 `fail` 项。
 2. **能力分级门控（`packages/plugin-api/src/kit/cli-version.ts#cliCapabilityMode`）**：
    - `blocked`：低于 `minimum`，按适配器规则拒绝启动；
    - `full`：处于 `[minimum, testedThrough]` 区间，启用全部能力；
@@ -162,6 +166,13 @@ pnpm cli:compat upstream [backend|all]                      # 检查官方渠道
 pnpm cli:compat run <backend|all> [--scenario id1,id2]      # 沙盒 + 假 LLM 跑 TCK
 pnpm cli:compat run claude --bin /tmp/claude-new --prev-bin /usr/local/bin/claude --scenario cross-version-resume
 pnpm cli:compat run <backend> --write-manifest              # 将本次实测结果写回 compat-manifest.json
+```
+
+Droid 的 mock 配置把 BYOK、Factory API、遥测和 HTTP 代理指向回环地址。需要从操作系统限制所有子进程的出站 IP 时，macOS 上可这样复测。系统的 `/bin/ps` 用于只读核对进程归属。
+
+```bash
+sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))(allow process-exec* (with no-sandbox) (literal "/bin/ps"))' \
+  pnpm cli:compat run droid --scenario probe-basic,basic-turn
 ```
 
 ## 5. 决定记录
