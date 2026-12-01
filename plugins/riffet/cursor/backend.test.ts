@@ -387,3 +387,16 @@ describe('CursorBackend.canReleaseInput', () => {
     }
   });
 });
+
+describe('CursorBackend.stop', () => {
+  it('disposes the native watch alongside steering and activity state', () => {
+    const host = new FakeHost({ sessions: [session], projects: [project] });
+    const backend = new CursorBackend({ stateDir: '' });
+    const nativeDispose = vi.fn();
+    const steeringDispose = vi.fn();
+    Object.assign(backend, { built: { native: { dispose: nativeDispose }, steering: { dispose: steeringDispose } } });
+    backend.stop(host, session.id);
+    expect(steeringDispose).toHaveBeenCalledWith(session.id);
+    expect(nativeDispose).toHaveBeenCalledWith(session.id);
+  });
+});

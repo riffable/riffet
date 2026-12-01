@@ -1045,6 +1045,18 @@ export class NativeService {
     } } finally { unsubscribe?.(); }
   }
 
+  /** Closes the session's watch and drops transient observation state so in-flight polls cannot write back. */
+  dispose(sessionId: string): void {
+    const watch = this.watches.get(sessionId);
+    if (watch) {
+      this.watches.delete(sessionId);
+      watch.close();
+    }
+    this.stoppedLiveSteps.delete(sessionId);
+    this.configBootTerminals.delete(sessionId);
+    this.pendingConfigApplies.delete(sessionId);
+  }
+
   closeAll(): void {
     clearInterval(this.sweepTimer);
     this.stopLiveMetrics?.();
@@ -1075,16 +1087,26 @@ export class NativeService {
         const info = session.terminalId ? this.port.findTerminal(session.terminalId) : undefined;
         if (!info || info.kind !== 'cursor' || info.state === 'exited') {
           this.configBootTerminals.delete(session.id);
+          if (session.state === 'waiting' && (!info || info.kind === 'cursor')) await this.recoverOfflineWaiting(session);
           continue;
         }
         const screen = await this.port.terminals.screen(info.id);
         if (screen === undefined) continue;
+        if (this.restartingSessions.has(session.id) || this.watches.has(session.id)) continue;
+        let currentSession: AgentSessionView;
+        try { currentSession = this.port.getSession(session.id); } catch { continue; }
+        if (currentSession.archivedAt || currentSession.terminalId !== info.id) continue;
+        const latestTerminal = this.port.findTerminal(info.id);
+        if (!latestTerminal || latestTerminal.state === 'exited' || latestTerminal.epoch !== info.epoch) {
+          if (!latestTerminal || latestTerminal.state === 'exited') this.configBootTerminals.delete(session.id);
+          continue;
+        }
         const { footer, subview, ...parsed } = parseScreen(screen);
         const configBoot = this.configBootTerminals.get(session.id) === info.id;
         if (subview) {
           if (configBoot) this.configBootTerminals.delete(session.id);
-          const state = stateForPhase(subviewPhase({ working: subview.working, previous: session.state === 'running' ? 'busy' : 'offline' }));
-          if (state && state !== session.state) this.port.updateSession(session.id, { state });
+          const state = stateForPhase(subviewPhase({ working: subview.working, previous: currentSession.state === 'running' ? 'busy' : 'offline' }));
+          if (state && state !== currentSession.state) this.port.updateSession(session.id, { state });
           continue;
         }
         if (!footer) continue;
@@ -1093,8 +1115,8 @@ export class NativeService {
           this.configBootTerminals.delete(session.id);
         }
         const state = stateForPhase(parsed.phase);
-        if (state === 'idle' && session.nativeSessionId) this.ensureWatch(session.id, true);
-        else if (state && state !== session.state) this.port.updateSession(session.id, { state });
+        if (state === 'idle' && currentSession.nativeSessionId) this.ensureWatch(session.id, true);
+        else if (state && state !== currentSession.state) this.port.updateSession(session.id, { state });
         // Nobody subscribes to this conversation, so this pane is the only witness to a mode the user
         // changed in the CLI — and the next `restart` re-applies what the record says, which would
         // silently undo it. Follow it here for the same reason a watched conversation follows its
@@ -1180,6 +1202,7 @@ export class NativeService {
       // Let the already known transcript reach the browser before terminal capture and process
       // discovery can add latency to first paint.
       await this.updateStatus(watch, session);
+      if (watch.closed) return;
       // Reconcile the tracked background tasks against the fresh pane status, including first load.
       await this.followJobs(watch, []);
       if (watch.closed) return;
@@ -1210,7 +1233,10 @@ export class NativeService {
     if (session.terminalId && !session.archivedAt) {
       const info = this.port.findTerminal(session.terminalId);
       if (info && info.state !== 'exited') {
-        if (watch.booting?.terminalId !== info.id) watch.booting = { terminalId: info.id, since: Date.now() };
+        if (watch.booting?.terminalId !== info.id || watch.booting.epoch !== info.epoch) {
+          watch.booting = { terminalId: info.id, epoch: info.epoch, since: Date.now() };
+        }
+        const bootingSince = watch.booting.since;
         const chat = watch.chat;
         const root = chat?.rootId;
         const screenTurn = chat?.turnId() ?? root;
@@ -1223,101 +1249,113 @@ export class NativeService {
           return;
         }
         session = current;
-        let stalled = Date.now() - watch.booting.since >= CURSOR_BOOT_STALL_MS;
-        if (screen !== undefined) {
-          const { footer, subview, error: cliError, ...parsed } = parseScreen(screen);
-          const interaction = shown
-            ?? (this.port.dialogs.isResponding(info.id) ? watch.status.interaction : undefined);
-          const configBoot = this.configBootTerminals.get(session.id) === info.id;
-          const readyFooter = configBoot
-            ? (footer && parsed.phase === 'idle' && CURSOR_AGENT_READY_PATTERN.test(screen))
-            : (footer && (parsed.phase !== 'attention' || watch.booted === info.id));
-          if (readyFooter || subview || interaction || stalled) {
-            if (readyFooter || subview) watch.booted = info.id;
-            if (configBoot) this.configBootTerminals.delete(session.id);
-          }
-          // The resume picker is shown instead of the footer on purpose; everything else footer-less is boot.
-          const booting = !readyFooter && !subview && watch.booted !== info.id && !(session.resumePicker && !session.nativeSessionId);
-          const login = booting && cursorLoginPrompt(screen);
-          if (login) {
-            stalled = true;
-            if (configBoot) this.configBootTerminals.delete(session.id);
-          }
-          const effectiveFooter = configBoot && !readyFooter ? false : footer;
-          const effectiveParsedPhase = configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
-          if (effectiveParsedPhase === 'busy' || subview?.working) watch.paneBusyAt = Date.now();
-          if (cliError !== watch.cliError?.text) watch.cliError = cliError
-            ? { text: cliError, paneBusyAt: watch.paneBusyAt, chatId: chat?.chatId, turn: screenTurn } : undefined;
-          const error = watch.cliError;
-          const currentError = error?.paneBusyAt === watch.paneBusyAt && error.chatId === watch.chat?.chatId
-            && error.turn === (watch.chat?.turnId() ?? watch.chat?.rootId) ? error.text : undefined;
-          const turnId = watch.chat?.turnId();
-          const nativeSessionId = session.nativeSessionId;
-          const outcomeKnown = Boolean(effectiveParsedPhase === 'idle' && turnId && nativeSessionId && watch.chat?.chatId === nativeSessionId
-            && this.turnObserver?.recordedOutcome?.(session.id, { nativeSessionId, turnId }));
-          const liveStep = nativeSessionId ? this.options.live?.read(nativeSessionId) : undefined;
-          // A stop already confirmed this pane idle. The step file it left unsealed is not a hidden turn.
-          const stoppedLiveStep = this.stoppedLiveSteps.get(session.id);
-          const ignoreStopped = effectiveParsedPhase === 'idle' && stoppedLiveStep !== undefined && liveStep?.step === stoppedLiveStep;
-          const liveStreaming = Boolean(liveStep && !ignoreStopped && ((!liveStep.sealed && liveStep.parts.length > 0)
-            || (booting && !configBoot && liveStep.step.endsWith(':0') && Boolean(liveStep.prompt))));
-          // The protocol stream is the first word on a turn (docs/TURN-LIFECYCLE.md §4.6): open means working, whatever
-          // the pane shows or which turn the store has reached. Only without it does the store's growth stand in.
-          const protocolOpen = this.openUnstopped(session.id, liveStep);
-          const protocolKnowsTurn = Boolean(liveStep?.turnEnds && cursorLiveTurnIs(liveStep, turnId));
-          const storeWorking = !protocolKnowsTurn && watch.chat !== undefined
-            && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt });
-          const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
-            && (protocolOpen || (!outcomeKnown && (liveStreaming || storeWorking)));
-          let phase: NativeStatus['phase'] = interaction ? 'attention'
-            : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
-            : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
-          if (phase !== 'attention' || interaction || booting) watch.unrecognized = undefined;
-          else {
-            watch.unrecognized ??= { since: Date.now(), logged: false };
-            const unread = Date.now() - watch.unrecognized.since;
-            // Counted in polls (about 3 s and 11 s at the default 700 ms), so each window spans frames.
-            if (unread < UNRECOGNIZED_PANE_ATTENTION_POLLS * this.pollMs) {
-              phase = watch.status.phase === 'busy' ? 'busy' : watch.status.phase === 'idle' ? 'idle' : 'starting';
-              // Still waiting, not yet a problem: the attention phase after the longer window is.
-              if (unread >= UNRECOGNIZED_PANE_NOTICE_POLLS * this.pollMs) { startupNotice = UNRECOGNIZED_PANE_NOTICE; startupNoticeLevel = 'info'; }
-            } else if (!watch.unrecognized.logged) {
-              watch.unrecognized.logged = true;
-              console.warn(`[riffet] ${session.id}: Cursor pane shows no prompt bar and no known dialog; its last lines:\n${paneTail(screen)}`);
-            }
-          }
-          if (login && !interaction) startupNotice = 'Cursor CLI 需要登录，请在终端中完成登录。登录后会自动恢复。';
-          else if (booting && stalled && !interaction) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
-          else if (currentError && phase === 'idle') {
-            startupNotice = `Cursor CLI 报错，上一轮已中断：${currentError}。发送「继续」可以让它接着做。`;
-            startupNoticeLevel = 'error';
-          }
-          // A painted footer is the whole truth about the model and the approval mode; while the CLI
-          // is booting or a dialog covers it, the last known values are kept instead of blinking out.
-          const model = (effectiveFooter ? parsed.model : undefined) ?? watch.status.model;
-          const permission = effectiveFooter ? parsed.permission : watch.status.permission;
-          const approval = effectiveFooter ? approvalFromFooter(parsed.permission) : watch.status.approval;
-          observedApproval = adoptableApproval(effectiveFooter, parsed.permission);
-          status = {
-            ...parsed, phase: cursorTurns.report(watch, phase, interaction ? 'screen' : hiddenTurn ? 'transcript' : 'screen'),
-            ...(interaction ? { interaction } : {}),
-            ...(model ? { model } : {}),
-            ...(permission ? { permission } : {}),
-            ...(approval ? { approval } : {}),
-          };
-          if (effectiveFooter && !subview && effectiveParsedPhase === 'idle' && status.phase === 'idle'
-            && watch.chat === chat && chat?.rootId === root) idlePane = { terminalId: info.id, error: currentError, outcomeKnown };
-        } else if (this.port.dialogs.isResponding(info.id) && watch.status.interaction) {
-          status = { ...watch.status, phase: cursorTurns.report(watch, 'attention', 'screen') };
+        const latestTerminal = this.port.findTerminal(info.id);
+        if (!latestTerminal || latestTerminal.state === 'exited') {
+          watch.idleTurn = undefined;
+          watch.booting = undefined;
+          this.configBootTerminals.delete(session.id);
+        } else if (latestTerminal.epoch !== info.epoch) {
+          watch.idleTurn = undefined;
+          return;
         } else {
-          if (stalled) this.configBootTerminals.delete(session.id);
-          status = { phase: cursorTurns.report(watch, stalled ? 'attention' : 'starting', 'screen') };
-          if (stalled) startupNotice = '暂时无法读取 CLI 终端画面，请打开终端检查连接状态。';
+          let stalled = Date.now() - bootingSince >= CURSOR_BOOT_STALL_MS;
+          if (screen !== undefined) {
+            const { footer, subview, error: cliError, ...parsed } = parseScreen(screen);
+            const interaction = shown
+              ?? (this.port.dialogs.isResponding(info.id) ? watch.status.interaction : undefined);
+            const configBoot = this.configBootTerminals.get(session.id) === info.id;
+            const readyFooter = configBoot
+              ? (footer && parsed.phase === 'idle' && CURSOR_AGENT_READY_PATTERN.test(screen))
+              : (footer && (parsed.phase !== 'attention' || watch.booted === info.id));
+            if (readyFooter || subview || interaction || stalled) {
+              if (readyFooter || subview) watch.booted = info.id;
+              if (configBoot) this.configBootTerminals.delete(session.id);
+            }
+            // The resume picker is shown instead of the footer on purpose; everything else footer-less is boot.
+            const booting = !readyFooter && !subview && watch.booted !== info.id && !(session.resumePicker && !session.nativeSessionId);
+            const login = booting && cursorLoginPrompt(screen);
+            if (login) {
+              stalled = true;
+              if (configBoot) this.configBootTerminals.delete(session.id);
+            }
+            const effectiveFooter = configBoot && !readyFooter ? false : footer;
+            const effectiveParsedPhase = configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
+            if (effectiveParsedPhase === 'busy' || subview?.working) watch.paneBusyAt = Date.now();
+            if (cliError !== watch.cliError?.text) watch.cliError = cliError
+              ? { text: cliError, paneBusyAt: watch.paneBusyAt, chatId: chat?.chatId, turn: screenTurn } : undefined;
+            const error = watch.cliError;
+            const currentError = error?.paneBusyAt === watch.paneBusyAt && error.chatId === watch.chat?.chatId
+              && error.turn === (watch.chat?.turnId() ?? watch.chat?.rootId) ? error.text : undefined;
+            const turnId = watch.chat?.turnId();
+            const nativeSessionId = session.nativeSessionId;
+            const outcomeKnown = Boolean(effectiveParsedPhase === 'idle' && turnId && nativeSessionId && watch.chat?.chatId === nativeSessionId
+              && this.turnObserver?.recordedOutcome?.(session.id, { nativeSessionId, turnId }));
+            const liveStep = nativeSessionId ? this.options.live?.read(nativeSessionId) : undefined;
+            // A stop already confirmed this pane idle. The step file it left unsealed is not a hidden turn.
+            const stoppedLiveStep = this.stoppedLiveSteps.get(session.id);
+            const ignoreStopped = effectiveParsedPhase === 'idle' && stoppedLiveStep !== undefined && liveStep?.step === stoppedLiveStep;
+            const liveStreaming = Boolean(liveStep && !ignoreStopped && ((!liveStep.sealed && liveStep.parts.length > 0)
+              || (booting && !configBoot && liveStep.step.endsWith(':0') && Boolean(liveStep.prompt))));
+            // The protocol stream is the first word on a turn (docs/TURN-LIFECYCLE.md §4.6): open means working, whatever
+            // the pane shows or which turn the store has reached. Only without it does the store's growth stand in.
+            const protocolOpen = this.openUnstopped(session.id, liveStep);
+            const protocolKnowsTurn = Boolean(liveStep?.turnEnds && cursorLiveTurnIs(liveStep, turnId));
+            const storeWorking = !protocolKnowsTurn && watch.chat !== undefined
+              && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt });
+            const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
+              && (protocolOpen || (!outcomeKnown && (liveStreaming || storeWorking)));
+            let phase: NativeStatus['phase'] = interaction ? 'attention'
+              : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
+              : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
+            if (phase !== 'attention' || interaction || booting) watch.unrecognized = undefined;
+            else {
+              watch.unrecognized ??= { since: Date.now(), logged: false };
+              const unread = Date.now() - watch.unrecognized.since;
+              // Counted in polls (about 3 s and 11 s at the default 700 ms), so each window spans frames.
+              if (unread < UNRECOGNIZED_PANE_ATTENTION_POLLS * this.pollMs) {
+                phase = watch.status.phase === 'busy' ? 'busy' : watch.status.phase === 'idle' ? 'idle' : 'starting';
+                // Still waiting, not yet a problem: the attention phase after the longer window is.
+                if (unread >= UNRECOGNIZED_PANE_NOTICE_POLLS * this.pollMs) { startupNotice = UNRECOGNIZED_PANE_NOTICE; startupNoticeLevel = 'info'; }
+              } else if (!watch.unrecognized.logged) {
+                watch.unrecognized.logged = true;
+                console.warn(`[riffet] ${session.id}: Cursor pane shows no prompt bar and no known dialog; its last lines:\n${paneTail(screen)}`);
+              }
+            }
+            if (login && !interaction) startupNotice = 'Cursor CLI 需要登录，请在终端中完成登录。登录后会自动恢复。';
+            else if (booting && stalled && !interaction) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
+            else if (currentError && phase === 'idle') {
+              startupNotice = `Cursor CLI 报错，上一轮已中断：${currentError}。发送「继续」可以让它接着做。`;
+              startupNoticeLevel = 'error';
+            }
+            // A painted footer is the whole truth about the model and the approval mode; while the CLI
+            // is booting or a dialog covers it, the last known values are kept instead of blinking out.
+            const model = (effectiveFooter ? parsed.model : undefined) ?? watch.status.model;
+            const permission = effectiveFooter ? parsed.permission : watch.status.permission;
+            const approval = effectiveFooter ? approvalFromFooter(parsed.permission) : watch.status.approval;
+            observedApproval = adoptableApproval(effectiveFooter, parsed.permission);
+            status = {
+              ...parsed, phase: cursorTurns.report(watch, phase, interaction ? 'screen' : hiddenTurn ? 'transcript' : 'screen'),
+              ...(interaction ? { interaction } : {}),
+              ...(model ? { model } : {}),
+              ...(permission ? { permission } : {}),
+              ...(approval ? { approval } : {}),
+            };
+            if (effectiveFooter && !subview && effectiveParsedPhase === 'idle' && status.phase === 'idle'
+              && watch.chat === chat && chat?.rootId === root) idlePane = { terminalId: info.id, error: currentError, outcomeKnown };
+          } else if (this.port.dialogs.isResponding(info.id) && watch.status.interaction) {
+            status = { ...watch.status, phase: cursorTurns.report(watch, 'attention', 'screen') };
+          } else {
+            if (stalled) this.configBootTerminals.delete(session.id);
+            status = { phase: cursorTurns.report(watch, stalled ? 'attention' : 'starting', 'screen') };
+            if (stalled) startupNotice = '暂时无法读取 CLI 终端画面，请打开终端检查连接状态。';
+          }
         }
       } else {
+        watch.booting = undefined;
         this.configBootTerminals.delete(session.id);
       }
     } else {
+      watch.booting = undefined;
       this.configBootTerminals.delete(session.id);
     }
     if (status.phase === 'offline') {
@@ -1339,6 +1377,8 @@ export class NativeService {
       watch.emit({ type: 'status', status: next });
     }
     this.followState(watch, session, next.phase);
+    if (next.phase === 'offline') await this.recoverOfflineWaiting(session, watch);
+    if (watch.closed) return;
     // `next.approval` can be the cached fallback kept for the UI; only this tick's own footer counts.
     if (observedApproval) this.followApproval(watch, session, observedApproval);
     // The tick knows the phase, which is exactly what a deferred switch waits for.
@@ -1464,6 +1504,34 @@ export class NativeService {
     const state = stateForPhase(phase, subagentsRunning);
     if (!state || current.state === state) return;
     watch.emit(sessionMessage(this.port.updateSession(session.id, { state })));
+  }
+
+  /**
+   * Recovers a conversation left stuck in `waiting` after its CLI terminal is already gone.
+   * Terminal states like `failed` / `interrupted` are never touched; active interactions or
+   * unfinished runs also prevent clearing it.
+   */
+  private async recoverOfflineWaiting(session: AgentSessionView, watch?: Watch): Promise<void> {
+    if (watch?.closed || this.restartingSessions.has(session.id)) return;
+    let current: AgentSessionView;
+    try { current = this.port.getSession(session.id); } catch { return; }
+    if (current.archivedAt || current.state !== 'waiting') return;
+    const terminal = current.terminalId ? this.port.findTerminal(current.terminalId) : undefined;
+    if (terminal && (terminal.kind !== 'cursor' || terminal.state !== 'exited')) return;
+    if (watch?.status.interaction || (current.terminalId && this.port.dialogs.isResponding(current.terminalId))) return;
+    const unfinished = await this.port.unfinishedRuns(session.id).catch(() => undefined);
+    if (unfinished === undefined || unfinished.some(run => !run.queueReleasedAt)) return;
+    const interaction = terminal ? await this.port.dialogs.current(session.id).catch(() => undefined) : null;
+    if (interaction !== null) return;
+    if (watch?.closed || (!watch && this.watches.has(session.id)) || this.restartingSessions.has(session.id)) return;
+    let after: AgentSessionView;
+    try { after = this.port.getSession(session.id); } catch { return; }
+    if (after.archivedAt || after.state !== 'waiting' || after.terminalId !== current.terminalId) return;
+    const afterTerminal = after.terminalId ? this.port.findTerminal(after.terminalId) : undefined;
+    if (afterTerminal && (afterTerminal.kind !== 'cursor' || afterTerminal.state !== 'exited')) return;
+    if (watch?.status.interaction || (after.terminalId && this.port.dialogs.isResponding(after.terminalId))) return;
+    const updated = this.port.updateSession(session.id, { state: 'idle' });
+    watch?.emit(sessionMessage(updated));
   }
 
   private refreshParentTranscript(watch: Watch, session: AgentSessionView, dir: string): ParentTranscriptBatch | undefined {

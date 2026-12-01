@@ -698,3 +698,131 @@ describe('NativeService Cursor chat identity', () => {
     expect(host.sessions.get('session-2')).toMatchObject({ nativeSessionId: nextChat });
   });
 });
+
+describe('NativeService offline and terminal exit races', () => {
+  const runUpdateStatus = (service: NativeService, watch: Watch, session: AgentSessionView) =>
+    (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
+
+  it('does not write waiting or attention when the terminal exits or changes epoch during an in-flight screen read', async () => {
+    vi.useFakeTimers();
+    const watch = new Watch('session-1');
+    try {
+      vi.setSystemTime(new Date(10_000));
+      const session = fakeSession({ state: 'idle' });
+      const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1', 1)], screen: idleScreen });
+      const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent' });
+      services.push(service);
+
+      // Prime watch.booting on epoch 1, then advance past CURSOR_BOOT_STALL_MS (60s).
+      await runUpdateStatus(service, watch, session);
+      expect(watch.status.phase).toBe('idle');
+      vi.setSystemTime(new Date(80_000));
+
+      let resolveScreen!: (value: string | undefined) => void;
+      host.terminals.screen = () => new Promise<string | undefined>((resolve) => { resolveScreen = resolve; });
+
+      // Start a poll while terminal-1 is still running; terminal exits and bumps epoch before screen() resolves.
+      const inFlight = runUpdateStatus(service, watch, host.sessions.get('session-1')!);
+      host.terminalRecords.set('terminal-1', { ...terminalRecord('terminal-1', 2), state: 'exited' });
+      resolveScreen(undefined);
+      await inFlight;
+
+      expect(watch.status.phase).toBe('offline');
+      expect(host.sessions.get('session-1')!.state).toBe('idle');
+      expect(host.updates.some(patch => patch.state === 'waiting')).toBe(false);
+
+      // A live terminal that changed epoch mid-read also drops the stale observation instead of marking waiting.
+      host.terminalRecords.set('terminal-1', terminalRecord('terminal-1', 2));
+      watch.booting = { terminalId: 'terminal-1', epoch: 2, since: 10_000 };
+      const epochRace = runUpdateStatus(service, watch, host.sessions.get('session-1')!);
+      host.terminalRecords.set('terminal-1', terminalRecord('terminal-1', 3));
+      resolveScreen(undefined);
+      await epochRace;
+
+      expect(watch.status.phase).toBe('offline');
+      expect(host.sessions.get('session-1')!.state).toBe('idle');
+      expect(host.updates.some(patch => patch.state === 'waiting')).toBe(false);
+    } finally {
+      watch.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('aborts in-flight watch observations when dispose invalidates the session watch', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(10_000));
+      const session = fakeSession({ state: 'idle' });
+      const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1', 1)], screen: idleScreen });
+      const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', pollMs: 60_000 });
+      services.push(service);
+
+      let resolveScreen!: (value: string | undefined) => void;
+      let markScreenStarted!: () => void;
+      const screenStarted = new Promise<void>((resolve) => { markScreenStarted = resolve; });
+      let holdNext = false;
+      const baseScreen = host.terminals.screen.bind(host.terminals);
+      host.terminals.screen = (id) => {
+        if (!holdNext) return baseScreen(id);
+        markScreenStarted();
+        return new Promise<string | undefined>((resolve) => { resolveScreen = resolve; });
+      };
+
+      const unsubscribe = service.subscribe(session.id, () => undefined);
+      await service.refreshStatus(session.id);
+      expect(service.status(session.id).phase).toBe('idle');
+
+      // Advance past boot stall window, hold the next screen read, then dispose while it is in flight.
+      holdNext = true;
+      vi.setSystemTime(new Date(80_000));
+      const inFlight = service.refreshStatus(session.id);
+      await screenStarted;
+      service.dispose(session.id);
+      resolveScreen(undefined);
+      await inFlight;
+
+      expect(service.status(session.id).phase).toBe('offline');
+      expect(host.sessions.get(session.id)!.state).toBe('idle');
+      expect(host.updates.some(patch => patch.state === 'waiting')).toBe(false);
+      unsubscribe();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('recovers stale offline waiting to idle without overwriting failed, interrupted, unfinished runs, or active dialogs', async () => {
+    const check = async (
+      initialState: AgentSessionView['state'],
+      opts: { unfinished?: boolean; dialog?: boolean; missingTerminal?: boolean } = {},
+    ) => {
+      const watch = new Watch('session-1');
+      try {
+        const session = fakeSession({ state: initialState });
+        const host = new FakeHost({
+          sessions: [session],
+          projects: [project],
+          terminals: opts.missingTerminal ? [] : [{ ...terminalRecord('terminal-1', 2), state: 'exited' }],
+        });
+        if (opts.unfinished) host.unfinished.push(sentRun);
+        if (opts.missingTerminal) {
+          host.dialogs.current = async () => { throw new Error('TERMINAL_NOT_FOUND'); };
+        } else if (opts.dialog) {
+          host.dialogs.current = async () => ({ id: 'dlg-1', kind: 'approval', revision: 1, title: 'Approve', options: [], actions: [], transport: 'terminal' } as never);
+        }
+        const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent' });
+        services.push(service);
+        await runUpdateStatus(service, watch, session);
+        return host.sessions.get('session-1')!.state;
+      } finally {
+        watch.close();
+      }
+    };
+
+    expect(await check('waiting')).toBe('idle');
+    expect(await check('waiting', { missingTerminal: true })).toBe('idle');
+    expect(await check('failed')).toBe('failed');
+    expect(await check('interrupted')).toBe('interrupted');
+    expect(await check('waiting', { unfinished: true })).toBe('waiting');
+    expect(await check('waiting', { dialog: true })).toBe('waiting');
+  });
+});

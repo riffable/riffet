@@ -989,7 +989,11 @@ export class CursorBackend implements AgentBackend {
   }
 
   /** The conversation is closed or no longer watched here: its observation state goes; the CLI is the terminal service's. */
-  stop(_host: AgentHost, sessionId: string): void { this.activities.delete(sessionId); this.built?.steering.dispose(sessionId); }
+  stop(_host: AgentHost, sessionId: string): void {
+    this.activities.delete(sessionId);
+    this.built?.steering.dispose(sessionId);
+    this.built?.native.dispose?.(sessionId);
+  }
 
   detach(host: AgentHost, sessionId: string): void { this.stop(host, sessionId); }
 
