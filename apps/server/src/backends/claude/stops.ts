@@ -251,7 +251,7 @@ export class ClaudeStops {
         if (Date.now() - idleSince < 200 || Date.now() - this.deps.lastActivityAt() < INTERRUPT_RESTORE_AFTER_MS) return false;
         try {
           if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, true, target);
-          await this.deps.sends.clearOwnInput(terminalId, true, expectedStop);
+          await this.deps.sends.clearOwnInput(terminalId, true, expectedStop, target);
         } catch (error) {
           failure = error;
           if (error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED') aborted = true;

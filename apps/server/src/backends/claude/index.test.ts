@@ -2301,7 +2301,9 @@ describe('Claude sending while background work is tracked', () => {
     h.control.screens = [composerOf(prompt), composerOf(prompt), IDLE_SCREEN];
     h.control.reads = 0;
     const typed = h.control.keys.length;
-    await h.adapter.interrupt(h.host, h.getSession(), h.profile);
+    const target = h.adapter.status(h.host, h.getSession()).activeTurn!;
+    expect(target.turnId).toBe('p-slow');
+    await h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'stop-slow', ...target } });
 
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
     expect(h.control.keys.slice(typed)).toEqual([['C-u'], ['C-k'], ['BSpace']]);

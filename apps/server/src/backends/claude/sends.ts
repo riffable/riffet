@@ -468,7 +468,7 @@ export class ClaudeSends {
    * `boxRequired`: the caller takes an empty box as proof that the CLI dropped a message, so a box that
    * cannot be read is no proof of anything.
    */
-  async clearOwnInput(terminalId: string, boxRequired = false, expectedStop?: NativeStopRequest): Promise<void> {
+  async clearOwnInput(terminalId: string, boxRequired = false, expectedStop?: NativeStopRequest, stopping?: NativeTurnTarget): Promise<void> {
     if (!this.recentSends.length && !boxRequired) return;
     const cleared = await this.deps.composer.interact(terminalId, async control => {
       const screen = await control.screen();
@@ -479,7 +479,7 @@ export class ClaudeSends {
       const held = this.recentSends.filter(send => claudeComposerHoldsPrompt(screen, send.text));
       if (!held.length) return [];
       const after = await this.deps.composer.wipeComposer(control, current => held.some(send => claudeComposerHoldsPrompt(current, send.text)),
-        expectedStop ? () => this.deps.assertExpectedStop(expectedStop, terminalId, true) : undefined);
+        expectedStop ? () => this.deps.assertExpectedStop(expectedStop, terminalId, true, stopping) : undefined);
       if (after === undefined || held.some(send => claudeComposerHoldsPrompt(after, send.text))) {
         throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not clear its input box', 409);
       }
