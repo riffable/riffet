@@ -22,13 +22,13 @@ jobs:
   verify:
     runs-on: ${{ inputs.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -39,28 +39,27 @@ jobs:
         # The whole-repo program needs more than the ~2 GB heap Node picks on the 7 GB macOS runner.
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-      - name: Generated design tokens are current
-        run: pnpm gen:tokens:check
-      - name: Generated themes are current
-        run: pnpm gen:theme:check
-      - name: Generated interface styles are current
-        run: pnpm gen:styles:check
-      - name: Plugin view base style is current
-        run: pnpm gen:plugin-style:check
-      # Skia's path operations are only pinned on the platform the catalog was generated on.
-      - name: Generated Mac icon packs are current
-        if: runner.os == 'macOS'
-        run: pnpm gen:mac-icons:check
-      - name: Mobile parity fixtures are current
-        run: pnpm gen:timeline-fixtures:check
-      - name: Contract schemas and fixtures are current
-        run: pnpm gen:contracts:check
-      - name: Resource budgets are current
-        run: pnpm gen:budgets:check
-      - name: Plugin SDK has a released baseline for its version
-        run: pnpm gen:plugin-api:check
-      - name: Model prompts are current
-        run: pnpm gen:prompts:check
+      - name: Generated files are current
+        env:
+          RELEASE_REF: ${{ inputs.ref }}
+        run: |
+          script=scripts/check-generated.mjs
+          # A manual release rebuild may check out a tag that predates this script.
+          if [ ! -f "$script" ] && [ -n "$RELEASE_REF" ]; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_WORKFLOW_SHA"
+            git show "FETCH_HEAD:$script" > "$RUNNER_TEMP/check-generated.mjs"
+            script="$RUNNER_TEMP/check-generated.mjs"
+          fi
+          node "$script"
+      - name: Contract changes old clients will see
+        # `gen:contracts:check` allows breaks that come with a version bump and a new snapshot. This compares against
+        # the PR base instead, so those breaks are reported even then. A report, not a gate.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          pnpm gen:contracts:compat --ref "$BASE_SHA" || echo "::warning title=Contract changes::Existing clients see breaking contract changes against the PR base; see the log above."
       - name: App versions match package.json
         run: pnpm version:check
       - name: Mac app acknowledgements list its libraries
@@ -77,8 +76,6 @@ jobs:
         run: pnpm check:docs
       - name: Case-insensitive file names do not collide
         run: pnpm check:case
-      - name: Error texts are generated for every client
-        run: pnpm gen:i18n:check
       - name: Web interface text goes through the catalogs
         run: pnpm i18n:check
       - name: Mobile string catalogs are in step

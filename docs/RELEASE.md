@@ -64,7 +64,7 @@ git push origin main v0.8.0-beta.1  # 推送后触发 .github/workflows/release.
 | `publish` | stable 在 `release` environment 等待人工批准，beta 进入 `beta` environment 直接执行。依次：npm 发布、草稿转正、更新 Homebrew cask（仅最新 stable） | — |
 | `appcast` | 调用 `pages.yml` 重新部署站点，appcast 加入本次 Mac 更新 | Release 已公开，Sparkle 暂时还看不到新版本；手动运行 Pages 补上 |
 
-顺序有讲究：npm 在 Release 公开之前发布，因为页面一公开就有人安装；appcast 最后更新，Sparkle 才不会指向还没公开的下载。手动运行工作流（输入已有 tag）可以重建产物：资产按同名替换，npm 上已有的版本不重发，已公开的 Release 保持公开。
+顺序有讲究：npm 在 Release 公开之前发布，因为页面一公开就有人安装；appcast 最后更新，Sparkle 才不会指向还没公开的下载。手动运行工作流（输入已有 tag）可以重建产物：草稿 Release 的资产按同名替换；已公开的 Release 逐个比对 SHA-256，内容相同跳过，有增减或字节不同就失败，要发新版本号。npm 上已有的版本不重发，但会核对 tarball 的 SHA-512 与本次构建一致。
 
 人工批准只给 stable。npm 同一版本号不能重发，Sparkle 会主动推送给所有 Mac 用户，Homebrew 会被大量缓存，三者都无法撤回。审批发生在草稿与冒烟测试之后，批准时看的是真实产物。
 

@@ -5,8 +5,7 @@ name: Release
 # itself, the Homebrew cask (newest stable only) and the Sparkle appcast. A stable release waits for
 # approval in the `release` environment before anything public happens; a beta publishes on its own.
 #
-# Run it by hand to rebuild the assets of an existing tag: assets are replaced, a version already on
-# npm is left alone, and an already published release stays published.
+# A manual rerun may replace draft assets. Published assets and npm tarballs must match the rebuild.
 on:
   push:
     tags: ['v*.*.*']
@@ -35,18 +34,18 @@ jobs:
       npm-tag: ${{ steps.check.outputs.npm-tag }}
       latest: ${{ steps.check.outputs.latest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
           # The tag's branch and the previous stable tag are compared with.
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - id: check
         name: Tag, version, branch, changelogs and the version increment
         run: node scripts/release.mjs check "$TAG" --notes "$RUNNER_TEMP/notes.md"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: notes
           path: ${{ runner.temp }}/notes.md
@@ -63,13 +62,13 @@ jobs:
     needs: [meta, verify]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -81,12 +80,12 @@ jobs:
       - run: pnpm pack:npm
       - name: Build distributable plugin SDK archives
         run: pnpm build:plugin-sdk --out build/plugin-sdk
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: npm
           path: build/npm/riffet-${{ needs.meta.outputs.version }}.tgz
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: plugin-sdk
           path: build/plugin-sdk/*.tgz
@@ -103,14 +102,14 @@ jobs:
       run:
         working-directory: apps/mobile
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - name: Release keystore
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -130,7 +129,7 @@ jobs:
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           "$apksigner" verify --print-certs "$apk" | grep -q 'CN=Riffet, O=riffable'
           mv "$apk" "$RUNNER_TEMP/Riffet-${{ needs.meta.outputs.version }}.apk"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android
           path: ${{ runner.temp }}/Riffet-${{ needs.meta.outputs.version }}.apk
@@ -146,22 +145,22 @@ jobs:
     env:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Signing keychain, notary key and Sparkle key
@@ -205,7 +204,7 @@ jobs:
           spctl --assess --type open --context context:primary-signature --verbose=2 "Riffet-$VERSION.dmg"
           spctl --assess --type execute --verbose=2 Riffet.app
           test -s "Riffet-$VERSION.appcast.json"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos
           path: |
@@ -231,15 +230,15 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: assets
           pattern: '{npm,plugin-sdk,android,macos}'
           merge-multiple: true
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: notes
           path: ${{ runner.temp }}
@@ -247,7 +246,7 @@ jobs:
         working-directory: assets
         run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
       # Attestations and npm provenance need a public source repository on this plan.
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         if: ${{ !github.event.repository.private }}
         with:
           subject-path: assets/*
@@ -256,8 +255,19 @@ jobs:
           CHANNEL: ${{ needs.meta.outputs.channel }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" assets/* --clobber
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [ "$draft" = true ]; then
+              gh release upload "$TAG" assets/* --clobber
+            else
+              published=$(mktemp -d)
+              gh release download "$TAG" --dir "$published"
+              (cd assets && sha256sum -- *) > "$RUNNER_TEMP/rebuilt.sha256"
+              (cd "$published" && sha256sum -- *) > "$RUNNER_TEMP/published.sha256"
+              if ! diff -u "$RUNNER_TEMP/published.sha256" "$RUNNER_TEMP/rebuilt.sha256"; then
+                echo "::error::$TAG is published. A different asset list or checksum requires a new version."
+                exit 1
+              fi
+            fi
           else
             prerelease=(); [ "$CHANNEL" = beta ] && prerelease=(--prerelease)
             gh release create "$TAG" assets/* --draft --verify-tag "${prerelease[@]}" \
@@ -276,15 +286,15 @@ jobs:
     env:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
           sparse-checkout: .node-version
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: npm
           path: ${{ runner.temp }}
@@ -322,7 +332,7 @@ jobs:
       TAP: ${{ vars.HOMEBREW_TAP || 'riffable/homebrew-riffet' }}
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
           sparse-checkout: |
@@ -331,7 +341,7 @@ jobs:
           sparse-checkout-cone-mode: false
       # Do not pass `registry-url` here: setup-node writes a placeholder NODE_AUTH_TOKEN `.npmrc`
       # (`XXXXX-...`), which stops npm from exchanging the job's OIDC token for Trusted Publishing.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: ${{ !github.event.repository.private }}
         with:
           node-version-file: .node-version
@@ -340,11 +350,17 @@ jobs:
         # Trusted publishing: npm exchanges this job's OIDC token, so no npm token is stored here.
         if: ${{ !github.event.repository.private }}
         run: |
-          if npm view "riffet@$VERSION" version >/dev/null 2>&1; then
-            echo "riffet@$VERSION is already on npm."
+          gh release download "$TAG" --pattern "riffet-$VERSION.tgz" --dir "$RUNNER_TEMP"
+          tarball="$RUNNER_TEMP/riffet-$VERSION.tgz"
+          if integrity=$(npm view "riffet@$VERSION" dist.integrity); then
+            expected="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+            if [ "$expected" != "$integrity" ]; then
+              echo "::error::The tarball differs from riffet@$VERSION on npm. Publish a new version."
+              exit 1
+            fi
+            echo "riffet@$VERSION matches npm."
           else
-            gh release download "$TAG" --pattern "riffet-$VERSION.tgz" --dir "$RUNNER_TEMP"
-            npm publish "$RUNNER_TEMP/riffet-$VERSION.tgz" --access public --tag "$NPM_TAG"
+            npm publish "$tarball" --access public --tag "$NPM_TAG"
           fi
       - name: GitHub release
         run: |
