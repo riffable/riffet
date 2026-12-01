@@ -11,22 +11,25 @@
  * The journal is written straight into a temporary state directory; no CLI runs and nothing outside it is read.
  * Run: node --import tsx scripts/bench-sync-v3.ts [--entries N] [--runs N]
  */
-import { mkdtempSync, rmSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { get as httpGet, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { DatabaseSync } from 'node:sqlite';
 import { createGunzip } from 'node:zlib';
-import type { NativeWorkbenchEvent } from '../packages/contracts/src/index.js';
+import type { NativeWorkbenchEvent, SyncFrame } from '../packages/contracts/src/index.js';
 import { createApp } from '../apps/server/src/app.js';
 import { JournalLaneWriter, type TranscriptSource } from '../apps/server/src/journal/ingest.js';
-import { Journal } from '../apps/server/src/journal/journal.js';
+import { storageLayoutForStateDir } from '../apps/server/src/sqlite-storage.js';
+import { Store } from '../apps/server/src/store.js';
 
 const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : undefined; };
 const ENTRIES = Number(option('--entries') ?? 6844);
 const RUNS = Number(option('--runs') ?? 5);
+assert(Number.isSafeInteger(ENTRIES) && ENTRIES > 0, '--entries must be a positive integer');
+assert(Number.isSafeInteger(RUNS) && RUNS > 0, '--runs must be a positive integer');
 const host = '127.0.0.1:4317';
 const ms = (value: number) => `${value.toFixed(1)}ms`;
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
@@ -35,8 +38,8 @@ const dir = mkdtempSync(join(tmpdir(), 'riffet-bench-sync-'));
 const stateDir = join(dir, 'state');
 
 /** An app over the bench's state, reading no transcript and reporting an idle provider. */
-async function boot() {
-  const services = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent' });
+async function boot(directory = stateDir) {
+  const services = await createApp({ stateDir: directory, auth: false, cliPath: '/nonexistent/cursor-agent' });
   // The journal already holds the whole conversation: a read finds nothing new.
   const source: TranscriptSource = { identity: () => undefined, pull: async () => ({ caughtUp: true }), drain: async () => undefined };
   services.nativeBackends.transcriptSource = () => source;
@@ -48,38 +51,53 @@ async function boot() {
 }
 
 /** Opens the stream and times `hello` and the end of what it was sent first. */
-function open(app: Awaited<ReturnType<typeof boot>>, sessionId: string, query = ''): Promise<{ hello: number; done: number; frames: number; rows: number; rawKB: number; wireKB: number; generation: string; headSeq: number; mode: string }> {
-  return new Promise((resolve, reject) => {
-    const started = performance.now();
-    let hello: { at: number; generation: string; headSeq: number; mode: string } | undefined;
-    let frames = 0, rows = 0, raw = 0, wire = 0, buffer = '';
-    const request = httpRequest({ host: '127.0.0.1', port: app.port, path: `/api/v3/sessions/${sessionId}/sync${query}`, headers: { host, cookie: app.cookie, 'accept-encoding': 'gzip' } }, response => {
-      response.on('data', (chunk: Buffer) => { wire += chunk.length; });
-      const body = response.pipe(createGunzip());
-      body.setEncoding('utf8');
-      body.on('data', (chunk: string) => {
-        buffer += chunk;
-        for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
-          const block = buffer.slice(0, at);
-          buffer = buffer.slice(at + 2);
-          const data = block.split('\n').find(line => line.startsWith('data: '));
-          if (!data) continue;
-          frames += 1;
-          raw += data.length;
-          const frame = JSON.parse(data.slice(6));
-          if (frame.type === 'snapshot' || frame.type === 'rows') rows += (frame.rows ?? frame.upserts).length;
-          if (frame.type === 'hello') {
-            hello = { at: performance.now() - started, generation: frame.generation, headSeq: frame.headSeq, mode: frame.mode };
-            if (frame.mode === 'delta' && frame.headSeq === Number(new URLSearchParams(query.slice(1)).get('after'))) finish();
-          }
-          if (frame.type === 'snapshot' && frame.final) finish();
-        }
-      });
-    });
-    const finish = () => { request.destroy(); resolve({ hello: hello!.at, done: performance.now() - started, frames, rows, rawKB: raw / 1024, wireKB: wire / 1024, generation: hello!.generation, headSeq: hello!.headSeq, mode: hello!.mode }); };
-    request.on('error', error => { if (!hello) reject(error); });
-    request.end();
+async function open(app: Awaited<ReturnType<typeof boot>>, sessionId: string, query = '') {
+  const started = performance.now();
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    httpGet({ host: '127.0.0.1', port: app.port, path: `/api/v3/sessions/${sessionId}/sync${query}`,
+      headers: { host, cookie: app.cookie, 'accept-encoding': 'gzip' }, signal: AbortSignal.timeout(120_000) }, resolve).on('error', reject);
   });
+  try {
+    assert.equal(response.statusCode, 200, 'sync HTTP status');
+    assert.equal(response.headers['content-encoding'], 'gzip', 'sync encoding');
+    let frames = 0, rows = 0, raw = 0, wire = 0, buffer = '';
+    let hello: Extract<SyncFrame, { type: 'hello' }> | undefined;
+    let helloMs = 0, sawLastRow = false;
+    response.on('data', (chunk: Buffer) => { wire += chunk.length; });
+    const body = response.pipe(createGunzip());
+    response.on('error', error => body.destroy(error));
+    for await (const chunk of body.setEncoding('utf8')) {
+      buffer += chunk;
+      for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
+        const block = buffer.slice(0, at);
+        buffer = buffer.slice(at + 2);
+        const data = block.split('\n').find(line => line.startsWith('data: '));
+        if (!data) continue;
+        frames += 1;
+        raw += data.length;
+        const frame: SyncFrame = JSON.parse(data.slice(6));
+        if (frame.type === 'error') throw new Error(`${frame.code}: ${frame.message}`);
+        if (frame.type === 'hello') {
+          hello = frame;
+          helloMs = performance.now() - started;
+        }
+        assert(hello, 'missing sync hello');
+        if (frame.type === 'snapshot') {
+          rows += frame.rows.length;
+          sawLastRow ||= frame.rows.some(row => row.event.sourceIds.includes(lastNativeId));
+          if (!frame.final) continue;
+          assert(sawLastRow, `snapshot missing final sample ${lastNativeId}`);
+        } else if (frame.type === 'hello' && frame.mode === 'delta') {
+          assert.equal(String(frame.headSeq), new URLSearchParams(query.slice(1)).get('after'), 'resume cursor');
+        } else continue;
+        return { hello: helloMs, done: performance.now() - started, frames, rows, rawKB: raw / 1024, wireKB: wire / 1024,
+          generation: hello.generation, headSeq: hello.headSeq, mode: hello.mode };
+      }
+    }
+    throw new Error('sync stream ended before the initial response was complete');
+  } finally {
+    response.destroy();
+  }
 }
 
 const report = (label: string, samples: Array<Awaited<ReturnType<typeof open>>>) => {
@@ -87,14 +105,12 @@ const report = (label: string, samples: Array<Awaited<ReturnType<typeof open>>>)
   console.log(`${label}: hello ${ms(median(samples.map(sample => sample.hello)))}, first frames done ${ms(median(samples.map(sample => sample.done)))} (median of ${samples.length}); mode ${last.mode}, ${last.frames} frames, ${last.rows} rows, ${last.rawKB.toFixed(0)}KB JSON, ${last.wireKB.toFixed(0)}KB gzip`);
 };
 
-try {
-  // The conversation, written into the journal while no server runs.
-  const first = await boot();
-  const sessionId = first.store.createSession({ projectId: first.store.createProject(dir, 'bench').id, kind: 'native' }).id;
-  await first.app.close();
-  const db = new DatabaseSync(join(stateDir, 'workbench.db'));
-  const journal = new Journal(db);
-  const writer = JournalLaneWriter.open(journal, sessionId);
+const lastIndex = ENTRIES - 1;
+const lastNativeId = lastIndex === 0 ? 'user' : `${['th', 'as', 'tool', 'tool'][lastIndex % 4]}${lastIndex}`;
+
+function seed(store: Store) {
+  const sessionId = store.createSession({ projectId: store.createProject(dir, 'bench').id, kind: 'native' }).id;
+  const writer = JournalLaneWriter.open(store.journal, sessionId);
   let tick = 0, cursor = 0;
   const at = () => new Date(Date.UTC(2026, 9, 1) + ++tick * 1000).toISOString();
   const event = (nativeId: string, type: string, data: Record<string, unknown>): NativeWorkbenchEvent => ({ sequence: 0, sessionId, type, data, createdAt: at(), nativeId, nativeTurnId: 'turn-open' });
@@ -112,27 +128,51 @@ try {
     }
     writer.commit({ events, cursor: String(++cursor) });
   }
-  db.close();
-  console.log(`session: one open turn of ${ENTRIES} entries`);
+  return sessionId;
+}
 
-  let app = await boot();
+let app: Awaited<ReturnType<typeof boot>> | undefined;
+try {
+  const store = new Store(storageLayoutForStateDir(stateDir).control);
+  let sessionId: string;
+  try { sessionId = seed(store); } finally { store.close(); }
+
+  // Opening a snapshot persists folded rows. Validate a closed copy to keep the timed lane cold.
+  const checkDir = join(dir, 'preflight');
+  cpSync(stateDir, checkDir, { recursive: true });
+  app = await boot(checkDir);
+  const journal = app.store.journal;
+  const eventCount = journal.rowCount(sessionId);
+  assert.equal(eventCount, ENTRIES + 1, 'journal sample count including the turn-start record');
+  assert.equal(journal.range(sessionId, 1, 1)[0]?.nativeId, 'user', 'first journal sample');
+  assert.equal(journal.range(sessionId, eventCount - 1, 1)[0]?.nativeId, lastNativeId, 'last journal sample');
+  const checked = await open(app, sessionId);
+  assert.equal(checked.mode, 'snapshot', 'preflight sync mode');
+  await app.app.close();
+  console.log(`validated: ${ENTRIES} sample events + 1 turn start; journal user … ${lastNativeId}; ${checked.rows} snapshot rows including ${lastNativeId}`);
+
+  app = await boot();
   const cold = await open(app, sessionId);
-  report('cold open (lane never folded)', [cold]);
   const warm = [];
   for (let run = 0; run < RUNS; run += 1) warm.push(await open(app, sessionId));
-  report('warm open', warm);
   const { generation, headSeq } = cold;
   const resumed = [];
   for (let run = 0; run < RUNS; run += 1) resumed.push(await open(app, sessionId, `?generation=${generation}&after=${headSeq}`));
-  report('resume, client current', resumed);
   await app.app.close();
 
   app = await boot();
   const restarted = await open(app, sessionId, `?generation=${generation}&after=${headSeq}`);
-  report('resume after a restart', [restarted]);
-  const reopened = await open(app, sessionId);
-  report('open after a restart (open turn folded again)', [reopened]);
   await app.app.close();
+
+  // Resume also folds the open turn. Measure a fresh restart for the snapshot client.
+  app = await boot();
+  const reopened = await open(app, sessionId);
+  report('cold open (lane never folded)', [cold]);
+  report('warm open', warm);
+  report('resume, client current', resumed);
+  report('resume after a restart', [restarted]);
+  report('open after a restart (open turn folded again)', [reopened]);
 } finally {
+  await app?.app.close();
   rmSync(dir, { recursive: true, force: true });
 }
