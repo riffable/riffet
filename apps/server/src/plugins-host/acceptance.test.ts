@@ -13,6 +13,8 @@ import { createApp } from '../app.js';
 // Phase F acceptance (docs/design/plugin-system.md): the sample packages in examples/plugins/, installed and
 // run through the HTTP API of a real app, the way a user or the CLI would.
 
+// Remote requests that reach the plugin-specific local-only guards have already passed transport authorization.
+const trustedRemote = '192.0.2.9';
 const examples = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../../examples/plugins');
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -30,7 +32,7 @@ async function temp(): Promise<string> {
 async function boot(devPlugins: string[] = [], existingStateDir?: string, auth = false) {
   const stateDir = existingStateDir ?? await temp();
   if (devPlugins.length) vi.stubEnv('RIFFET_DEV_PLUGINS', devPlugins.join(':'));
-  const { app, plugins } = await createApp({ stateDir, auth, cliPath: '/nonexistent/cursor-agent' });
+  const { app, plugins } = await createApp({ stateDir, auth, trustedNetworks: [trustedRemote], cliPath: '/nonexistent/cursor-agent' });
   cleanups.push(() => app.close());
   const status = await app.inject({ method: auth ? 'POST' : 'GET', url: auth ? '/api/auth/login' : '/api/auth/status', headers: { host: '127.0.0.1:4317' }, ...(auth ? { payload: { token: (await readFile(join(stateDir, 'access-token'), 'utf8')).trim() } } : {}) });
   const cookie = String(status.headers['set-cookie']).split(';')[0]!;
@@ -170,7 +172,7 @@ describe('the sample packages, installed through the HTTP API', () => {
     expect((await app.inject({ method: 'DELETE', url: unlink, headers: { host: '127.0.0.1:4317' } })).statusCode).toBe(401);
     expect((await call('DELETE', unlink, undefined, { 'x-csrf-token': '' })).statusCode).toBe(403);
     expect((await call('DELETE', unlink, undefined, { 'x-forwarded-for': '203.0.113.9' })).statusCode).toBe(403);
-    expect((await call('DELETE', unlink, undefined, {}, '100.100.0.9')).statusCode).toBe(403);
+    expect((await call('DELETE', unlink, undefined, {}, trustedRemote)).statusCode).toBe(403);
     expect((await call('DELETE', unlink)).statusCode).toBe(200);
     expect(await row('example.graphite-theme')).toBeUndefined();
     expect(JSON.parse(await readFile(join(stateDir, 'plugins.json'), 'utf8')).development).toEqual({});
@@ -183,7 +185,7 @@ describe('the sample packages, installed through the HTTP API', () => {
     expect(selected).toMatchObject({ source: 'development', developmentPath: expect.any(String) });
     const url = '/api/integrations/example.graphite-theme?' + new URLSearchParams({ source: 'development', path: selected.developmentPath! });
     // A caller cannot label a development target as installed to bypass its local-only guard.
-    expect((await call('DELETE', '/api/integrations/example.graphite-theme?source=installed', undefined, {}, '100.100.0.9')).statusCode).toBe(404);
+    expect((await call('DELETE', '/api/integrations/example.graphite-theme?source=installed', undefined, {}, trustedRemote)).statusCode).toBe(404);
     expect((await call('DELETE', '/api/integrations/example.graphite-theme?source=development&path=/not-a-known-plugin')).statusCode).toBe(404);
     expect((await call('DELETE', '/api/integrations/example.graphite-theme?source=builtin')).statusCode).toBe(400);
     expect(await row('example.graphite-theme')).toMatchObject({ source: 'development' });
@@ -196,7 +198,7 @@ describe('the sample packages, installed through the HTTP API', () => {
       expect(denied.statusCode).toBe(403);
       expect(denied.json().error.code).toBe('PLUGIN_DEVELOPMENT_LOCAL_ONLY');
     }
-    const remote = await call('DELETE', url, undefined, {}, '100.100.0.9');
+    const remote = await call('DELETE', url, undefined, {}, trustedRemote);
     expect(remote.statusCode).toBe(403);
     expect(remote.json().error.code).toBe('PLUGIN_DEVELOPMENT_LOCAL_ONLY');
     expect(await row('example.graphite-theme')).toMatchObject({ source: 'development' });
@@ -437,7 +439,7 @@ describe('explicitly trusted local installations', () => {
     expect(conflict.json().error.code).toBe('PLUGIN_TRUST_CONFLICT');
     expect((await row('acme.trust-request')).installed!.versions[0]!.trusted).toBeUndefined();
     expect((await call('DELETE', '/api/integrations/acme.trust-request')).statusCode).toBe(200);
-    const remoteRequests: Array<{ remoteAddress?: string; headers?: Record<string, string> }> = [{ remoteAddress: '100.100.0.9' }, { headers: { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' } }, { headers: { forwarded: 'for=203.0.113.9', 'x-forwarded-proto': 'https' } }, { headers: { 'tailscale-user-login': 'remote@example.com' } }];
+    const remoteRequests: Array<{ remoteAddress?: string; headers?: Record<string, string> }> = [{ remoteAddress: trustedRemote }, { headers: { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' } }, { headers: { forwarded: 'for=203.0.113.9', 'x-forwarded-proto': 'https' } }, { headers: { 'tailscale-user-login': 'remote@example.com' } }];
     for (const options of remoteRequests) {
       const rejected = await upload(fixture.archive, [], 'trust.tgz', { trusted: 'true' }, options);
       expect(rejected.statusCode).toBe(403);
@@ -460,7 +462,7 @@ describe('explicitly trusted local installations', () => {
       expect(pending.statusCode).toBe(409);
       expect(pending.json().error).toMatchObject({ code: 'PLUGIN_TRUST_REQUIRED', details: { id, capabilities: grant, trustedRequired: true, trustedAllowed: true } });
       expect(await row(id)).toBeUndefined();
-      const remote = await upload(fixture.archive, grant, 'plugin.tgz', {}, { remoteAddress: '100.100.0.9' });
+      const remote = await upload(fixture.archive, grant, 'plugin.tgz', {}, { remoteAddress: trustedRemote });
       expect(remote.json().error.details.trustedAllowed).toBe(false);
       const installed = await upload(fixture.archive, grant, 'plugin.tgz', { trusted: 'true' });
       expect(installed.statusCode).toBe(200);

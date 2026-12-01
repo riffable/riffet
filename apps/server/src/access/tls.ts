@@ -3,6 +3,7 @@ import { Socket } from 'node:net';
 import { TLSSocket, createSecureContext, type SecureContext } from 'node:tls';
 import { TRANSPORT_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { loadIdentity, type LinkIdentity } from '../links/identity.js';
+import { confirmTailscaleSocket } from './transport.js';
 import { guardCallback } from '../safe-boundary.js';
 
 /**
@@ -47,11 +48,16 @@ export function acceptTlsOnSamePort(server: Server, identity: Pick<LinkIdentity,
     const timer = setTimeout(() => socket.destroy(), TRANSPORT_BUDGET.handshakeMs);
     timer.unref();
     socket.once('close', () => clearTimeout(timer));
-    socket.once('readable', guardCallback('tls-multiplex-read', () => {
+    socket.once('readable', guardCallback('tls-multiplex-read', async () => {
       const first = socket.read(1) as Buffer | null;
       if (!first) { clearTimeout(timer); socket.destroy(); return; }
       socket.unshift(first);
-      if (first[0] !== HANDSHAKE) { clearTimeout(timer); deliver(socket); return; }
+      if (first[0] !== HANDSHAKE) {
+        clearTimeout(timer);
+        await confirmTailscaleSocket(socket);
+        if (!socket.destroyed) deliver(socket);
+        return;
+      }
       const secure = new TLSSocket(socket, { isServer: true, secureContext: context, requestCert: true, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'] });
       secure.once('secure', () => { clearTimeout(timer); deliver(secure); });
       secure.on('error', () => { clearTimeout(timer); secure.destroy(); });

@@ -76,6 +76,7 @@
 - 修复互联服务器在对端提前取消通道流时因 `ERR_HTTP2_INVALID_STREAM` 崩溃退出；服务端未捕获异常现会自动落盘至 `diagnostics/crash-*.json` 并在 `riffet status` 与 `riffet doctor` 中展示，已安装登录服务（`launchd`/`systemd`）时 `riffet start`/`stop`/`restart` 统一保持服务管理器托管，Linux systemd 单元默认启用 `KillMode=process` 以在崩溃或重启时保留运行中的 Agent。
 - Claude Code 的提问行标题显示问的是什么，展开后逐条列出问题、选项和作答，与 Codex、Cursor 一致，不再只有固定的「Ask a question」和一段原始回复。
 - 从单文件存储布局升级时，若 `journal.db` 已存在但与旧数据不一致，不再删掉旧的会话历史。Riffet 先核对复制结果再删旧表，核对不过就停止启动、在日志里写明原因，并保留旧数据。
+- 浏览器经 Tailscale 地址（`100.64.0.0/10`）访问时，只有连接确实来自本机的 Tailscale 网卡才给完整权限；其他使用同一网段的网络按未加密连接只读处理。其他加密网络用 `--trust-network` 声明。
 
 ## 0.11.0 - 2026-11-27
 

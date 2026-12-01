@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import os, { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -2480,12 +2480,12 @@ describe('API authentication boundary', () => {
     // A client cannot claim the front door's HTTPS; only a loopback peer is believed.
     const spoofed = await as('192.0.2.10', { 'x-forwarded-proto': 'https' });
     expect((await spoofed('POST', '/api/projects', { cwd: tmpdir() })).statusCode).toBe(403);
-    // A front door on this machine that served HTTPS, Tailscale, and a network the operator trusts are encrypted.
+    // A local HTTPS proxy and an explicitly trusted network qualify. A shared-range peer alone does not.
     const proxied = await as('127.0.0.1', { 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.10' });
     expect((await proxied('POST', '/api/projects', { cwd: tmpdir() })).statusCode).toBe(200);
     const plainProxy = await as('127.0.0.1', { 'x-forwarded-for': '192.0.2.10' });
     expect((await plainProxy('POST', '/api/projects', { cwd: tmpdir() })).statusCode).toBe(403);
-    expect((await (await as('100.101.102.103'))('POST', '/api/projects', { cwd: tmpdir() })).statusCode).toBe(200);
+    expect((await (await as('100.101.102.103'))('POST', '/api/projects', { cwd: tmpdir() })).statusCode).toBe(403);
     expect((await (await as('10.8.0.9'))('POST', '/api/projects', { cwd: tmpdir() })).statusCode).toBe(200);
     // The owner may let such a browser talk to agents; running things directly stays closed.
     settings.setSettings({ ...settings.getSettings(), allowInsecureChat: true });
@@ -2505,6 +2505,74 @@ describe('API authentication boundary', () => {
     expect(new Set(denied.map(event => event.subject)).size).toBe(denied.length);
     const { SecurityAudit } = await import('./access/audit.js');
     expect(new SecurityAudit(stateDir).list().map(event => event.id)).toEqual(events.map(event => event.id));
+  });
+
+  it('checks the accepted socket against the local Tailscale interface before issuing a browser cookie', async () => {
+    const app = await bootGuarded();
+    const v4 = '100.101.102.103', v6 = 'fd7a:115c:a1e0::12';
+    const ipv4 = (address: string): os.NetworkInterfaceInfo => ({
+      family: 'IPv4', address, netmask: '255.255.255.255', cidr: address + '/32', mac: '00:00:00:00:00:00', internal: false,
+    });
+    const ipv6: os.NetworkInterfaceInfo = {
+      family: 'IPv6', address: v6, netmask: 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', cidr: v6 + '/128',
+      scopeid: 0, mac: '00:00:00:00:00:00', internal: false,
+    };
+    // Use the real TCP admission and HTTP login paths; substitute only the endpoints and host network data.
+    let local = v4, peer = '100.100.0.7';
+    app.server.prependListener('connection', socket => Object.defineProperties(socket, {
+      localAddress: { value: local, configurable: true }, remoteAddress: { value: peer, configurable: true },
+    }));
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const { port } = app.server.address() as import('node:net').AddressInfo;
+    const lifetime = async () => {
+      const response = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' },
+        body: JSON.stringify({ token: 'x'.repeat(32) }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+      return response.headers.get('set-cookie')?.match(/Max-Age=(\d+)/)?.[1];
+    };
+    const platform = vi.spyOn(os, 'platform').mockReturnValue('linux');
+    const interfaces = vi.spyOn(os, 'networkInterfaces').mockReturnValue({
+      tailscale0: [ipv4(v4), ipv6], eth0: [ipv4('100.101.102.104')],
+    });
+    const exec = await import('../../../packages/plugin-api/src/kit/exec.js');
+    const probe = vi.spyOn(exec, 'runProcess');
+    try {
+      local = '::ffff:' + v4;
+      peer = '::ffff:100.100.0.7';
+      expect(await lifetime()).toBe('2592000');
+      local = '100.101.102.104';
+      expect(await lifetime()).toBe('86400');
+      interfaces.mockReturnValue({ tailscale0: [ipv4(v4)], eth0: [ipv4(v4)] });
+      local = v4;
+      expect(await lifetime()).toBe('86400');
+
+      platform.mockReturnValue('darwin');
+      interfaces.mockReturnValue({ utun4: [ipv6], utun8: [ipv4(v4)] });
+      const emptyOutput = { stdoutData: Buffer.alloc(0), stderrData: Buffer.alloc(0), timedOut: false, truncated: false };
+      probe.mockResolvedValueOnce({ ...emptyOutput, code: null, stdout: '', stderr: '', spawnErrorCode: 'ENOENT' });
+      probe.mockResolvedValue({
+        ...emptyOutput, code: 0, stdout: JSON.stringify({ BackendState: 'Running', TailscaleIPs: [v6] }), stderr: '',
+      });
+      peer = 'fd7a:115c:a1e0::34';
+      local = v6;
+      expect(await lifetime()).toBe('2592000');
+      peer = '100.100.0.7';
+      local = v4;
+      expect(await lifetime()).toBe('86400');
+      interfaces.mockReturnValue({ utun8: [ipv6] });
+      local = v6;
+      peer = 'fd7a:115c:a1e0::34';
+      expect(await lifetime()).toBe('86400');
+      const commands = probe.mock.calls.filter(([, args]) => args.includes('--peers=false')).map(([file]) => file);
+      expect(commands).toEqual(['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']);
+    } finally {
+      probe.mockRestore();
+      interfaces.mockRestore();
+      platform.mockRestore();
+    }
   });
 
   it('closes a failed incoming socket while choosing its protocol', async () => {
