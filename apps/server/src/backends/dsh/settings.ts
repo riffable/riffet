@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ModelInputModalities, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
+import { expandHome } from '../../environment.js';
 import { defaultDshConfigDir } from '../../compat.js';
 import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cli-resolve.js';
 import { parseVersion, versionAtLeast, type CliVersion, type CliVersionRange } from '../shared/cli-version.js';
@@ -19,6 +20,7 @@ const PROFILE_NAME_PREFIX = 'riffet-dsh-';
 export interface DshRuntimeSettings extends DshProfilePatchSettings {
   key: string;
   profileHome: string;
+  agentsHome: string;
   profileDir: string;
   bridgePatchPath: string;
   bridgePackageDir: string;
@@ -50,6 +52,8 @@ export function runtimeSettings(profile: NativeBackendProfileConfig): DshRuntime
   const executable = configuredExecutable ?? 'dsh';
   const sourceDir = settingPath(config.sourceDir);
   const configDir = settingPath(config.configDir) ?? defaultDshConfigDir();
+  const cwd = sourceDir ?? process.cwd();
+  const agentsHome = resolve(cwd, expandHome(nonEmpty(process.env.DSH_AGENTS_HOME) ?? '~/.agents'));
   const apiEndpoint = nonEmpty(config.apiEndpoint) ?? nonEmpty(process.env.DEEPSEEK_BASE_URL);
   const apiKey = nonEmpty(config.apiKey) ?? nonEmpty(process.env.DEEPSEEK_API_KEY);
   const defaultModel = nonEmpty(config.defaultModel) ?? process.env.DEEPSEEK_MODEL?.trim() ?? DEFAULT_MODEL;
@@ -63,14 +67,14 @@ export function runtimeSettings(profile: NativeBackendProfileConfig): DshRuntime
   const patch = dshProfilePatch({ profileName, apiEndpoint, enabledModels, modelInputModalities });
   const key = createHash('sha256').update(JSON.stringify({
     profileId, executable, explicitExecutable: configuredExecutable !== undefined, sourceDir,
-    configDir, apiEndpoint, apiKey: secretHash(apiKey), cwd: sourceDir ?? process.cwd(), patch,
+    configDir, agentsHome, apiEndpoint, apiKey: secretHash(apiKey), cwd, patch,
   })).digest('hex');
   const profileDir = join(configDir, 'profiles', profileName);
   return {
-    key, profileHome: configDir, profileName, profileDir,
+    key, profileHome: configDir, agentsHome, profileName, profileDir,
     bridgePatchPath: join(profileDir, `.riffet-bridge-${key.slice(0, 16)}.patch.yml`),
     bridgePackageDir: join(profileDir, 'node_modules', '@riffet', 'dsh-native-bridge'),
-    executable, explicitExecutable: configuredExecutable !== undefined, executableArgs: [], cwd: sourceDir ?? process.cwd(),
+    executable, explicitExecutable: configuredExecutable !== undefined, executableArgs: [], cwd,
     ...(sourceDir ? { sourceDir } : {}), ...(apiEndpoint ? { apiEndpoint } : {}),
     ...(apiKey ? { apiKey } : {}), defaultModel,
     ...(enabledModels ? { enabledModels } : {}),

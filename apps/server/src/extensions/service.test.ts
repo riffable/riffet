@@ -289,10 +289,13 @@ describe('ExtensionService static discovery and documents', () => {
     expect((await service.list(ctx)).createTargets.some(item => item.id === target.id)).toBe(false);
     const projectRoot = path.join(tempRoot, 'droid-project');
     await put(projectRoot, '.factory/hooks.json', JSON.stringify({ PreToolUse: [{ hooks: [{ type: 'command', command: 'echo check' }] }] }));
+    await put(projectRoot, '.agent/skills/singular/SKILL.md', 'Droid skill');
+    await put(projectRoot, '.agents/skills/shared/SKILL.md', 'Shared skill');
     const droid = makeContext('droid', path.join(tempRoot, 'unsupported'), makeProject(projectRoot));
     await expect(service.list(droid)).rejects.toMatchObject({ code: 'EXTENSION_PROFILE_UNSUPPORTED' });
     droid.profile.config = {};
     const inventory = await service.list(droid);
+    expect(inventory.items.filter(i => i.kind === 'skill' && i.scope === 'project').map(i => i.name).sort()).toEqual(['shared', 'singular']);
     expect(inventory.items.some(item => item.kind === 'hook' && item.nativeId === 'PreToolUse:0')).toBe(true);
   });
 
@@ -454,11 +457,15 @@ describe('ExtensionService static discovery and documents', () => {
 
   it('lists DSH profile bundles by npm id while marking Riffet bundles managed', async () => {
     const profileHome = path.join(tempRoot, 'dsh-home');
-    const ctx = makeContext('dsh', profileHome);
+    const project = path.join(tempRoot, 'project');
+    const ctx = makeContext('dsh', profileHome, makeProject(project));
     // runtimeSettings derives this stable per-profile directory without invoking DSH.
     const { runtimeSettings } = await import('../backends/dsh/settings.js');
     const profileDir = runtimeSettings(ctx.profile).profileDir;
-    await mkdir(profileDir, { recursive: true });
+    await put(project, '.dsh/skills/native/SKILL.md', 'Local skill');
+    await put(project, '.agents/skills/shared/SKILL.md', 'Shared skill');
+    await put(profileHome, 'skills/user-installed/SKILL.md', 'User skill');
+    await put(profileDir, 'skills/wrong-root/SKILL.md', 'Outside the loaded skill roots');
     await put(profileDir, 'package.json', JSON.stringify({
       name: 'riffet-dsh-profile',
       dependencies: { '@riffet/dsh-native-bridge': '0.2.0', '@user/example-bundle': '1.0.0' },
@@ -466,6 +473,9 @@ describe('ExtensionService static discovery and documents', () => {
     }));
     const inventory = await new ExtensionService(path.join(tempRoot, 'state')).list(ctx);
     const managed = inventory.items.find(item => item.kind === 'plugin' && item.nativeId === '@deepseek-ai/dsh-base');
+    const skills = inventory.items.filter(i => i.kind === 'skill').map(i => i.name);
+    expect(skills).toEqual(expect.arrayContaining(['native', 'shared', 'user-installed']));
+    expect(skills).not.toContain('wrong-root');
     const userBundle = inventory.items.find(item => item.kind === 'plugin' && item.nativeId === '@user/example-bundle');
     const bridge = inventory.items.find(item => item.kind === 'plugin' && item.nativeId === '@riffet/dsh-native-bridge');
     expect(managed?.scope).toBe('managed');

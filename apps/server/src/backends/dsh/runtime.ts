@@ -747,6 +747,7 @@ export class DshProfileRuntime {
     const environment: NodeJS.ProcessEnv = {
       ...scrubbedEnvironment(),
       DSH_HOME: this.settings.profileHome,
+      DSH_AGENTS_HOME: this.settings.agentsHome,
       RIFFET_DSH_BRIDGE_ENDPOINT: endpoint,
       RIFFET_DSH_BRIDGE_TOKEN: token,
       RIFFET_DSH_PROFILE_NAME: this.settings.profileName,
@@ -791,7 +792,7 @@ export class DshProfileRuntime {
   }
 
   private async request<T>(method: string, params: Record<string, unknown>, timeoutMs = 15_000, beforeWrite?: () => void): Promise<T> {
-    await this.ensureStarted(method.startsWith('session/open') || method.startsWith('session/send'));
+    await this.ensureStarted(method === 'runtime/skills' || method.startsWith('session/open') || method.startsWith('session/send'));
     const peer = this.peer;
     if (!peer) throw new Error('DeepSeek Harness profile is not available for read-only access');
     beforeWrite?.();

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ExtensionCreateTarget, ExtensionKind, ExtensionScope } from '../../../../packages/contracts/src/extensions.js';
 import { AppError } from '../errors.js';
-import { PI_SKILL_DIRECTORIES } from '../backends/shared/skill-files.js';
+import { DROID_SKILL_DIRECTORIES, DSH_SKILL_DIRECTORIES, PI_SKILL_DIRECTORIES } from '../backends/shared/skill-files.js';
 import { runtimeSettings as dshRuntimeSettings } from '../backends/dsh/settings.js';
 import { assertWithin, isWithin, projectRoot } from '../workspace/scope.js';
 import { MAX_CONFIG_DOCUMENT_BYTES, readConfigDocumentBytes, redactSensitiveText } from '../settings/config-documents.js';
@@ -43,9 +43,11 @@ export function userRootFor(ctx: ExtensionContext): string {
     case 'codex': return path.resolve(configured ?? process.env.CODEX_HOME?.trim() ?? path.join(home, '.codex'));
     case 'traex': return path.resolve(configured ?? process.env.TRAE_HOME?.trim() ?? path.join(home, '.trae'));
     case 'claude': return path.resolve(configured ?? process.env.CLAUDE_CONFIG_DIR?.trim() ?? path.join(home, '.claude'));
-    case 'droid':
-      if (configured && configured !== path.join(home, '.factory')) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
-      return path.join(home, '.factory');
+    case 'droid': {
+      const factory = path.resolve(process.env.FACTORY_HOME_OVERRIDE || home, '.factory');
+      if (configured && configured !== factory) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
+      return factory;
+    }
     case 'dsh': return path.resolve(dshRuntimeSettings(profile).profileDir);
     case 'pi': return path.resolve(configured ?? process.env.PI_CODING_AGENT_DIR?.trim() ?? path.join(home, '.pi', 'agent'));
     default: throw new AppError('EXTENSION_BACKEND_UNSUPPORTED', 'This backend does not describe where its extensions live', 409);
@@ -85,6 +87,16 @@ export function sourceRoots(ctx: ExtensionContext, diagnostics: string[]): Promi
     }
     if (ctx.layout?.sharedRoot) roots.push({ scope: 'user', root: home, displayRoot: userRootDisplay(home), role: 'declared-shared-skills', shared: ctx.layout.sharedRoot });
     if (ctx.backendId === 'codex') roots.push({ scope: 'user', root: home, displayRoot: userRootDisplay(home), role: 'codex-shared-skills' });
+    const addUserSkills = async (directory: string, skill: string[]) => {
+      const root = await realpath(directory).catch(() => directory);
+      roots.push({ scope: 'user', root, displayRoot: userRootDisplay(root), role: 'declared-shared-skills',
+        shared: { directories: { skill, command: [] }, create: [] } });
+    };
+    if (ctx.backendId === 'droid') await addUserSkills(path.dirname(configuredUserRoot), DROID_SKILL_DIRECTORIES.shared);
+    if (ctx.backendId === 'dsh') {
+      const { profileHome, agentsHome } = dshRuntimeSettings(ctx.profile);
+      for (const root of new Set([profileHome, agentsHome])) await addUserSkills(root, [DSH_SKILL_DIRECTORIES.user]);
+    }
     if (ctx.backendId === 'pi') roots.push({ scope: 'user', root: home, displayRoot: userRootDisplay(home), role: 'pi-shared-skills' });
     if (ctx.project) {
       const root = await projectRoot(ctx.project);
@@ -257,10 +269,10 @@ export function markdownDirectories(ctx: ExtensionContext, source: Pick<SourceRo
       user: { skill: ['skills'], rule: ['rules'], command: ['commands'] },
       project: { skill: ['.claude/skills'], rule: ['.claude/rules'], command: ['.claude/commands'] },
     },
-    dsh: { user: { skill: [], rule: [], command: [] }, project: { skill: [], rule: [], command: [] } },
+    dsh: { user: { skill: [], rule: [], command: [] }, project: { skill: DSH_SKILL_DIRECTORIES.project, rule: [], command: [] } },
     droid: {
-      user: { skill: ['skills'], rule: ['rules'], command: ['commands'] },
-      project: { skill: ['.factory/skills'], rule: ['.factory/rules'], command: ['.factory/commands'] },
+      user: { skill: [DROID_SKILL_DIRECTORIES.user], rule: ['rules'], command: ['commands'] },
+      project: { skill: [DROID_SKILL_DIRECTORIES.project, ...DROID_SKILL_DIRECTORIES.shared], rule: ['.factory/rules'], command: ['.factory/commands'] },
     },
     traex: {
       user: { skill: ['skills'], rule: ['rules'], command: [] },
@@ -301,8 +313,8 @@ export function createTargetList(ctx: ExtensionContext, source: SourceRoot): Ext
   ];
   if (ctx.layout) return ctx.layout.create[scope].map(target => ({ ...target, id: `${scope}:${target.id}`, scope, directory: target.directory === '.' ? '' : target.directory }));
   const skillDir: Partial<Record<ExtensionContext['backendId'], string>> = scope === 'project'
-    ? { codex: '.agents/skills', claude: '.claude/skills', droid: '.factory/skills', pi: PI_SKILL_DIRECTORIES.project }
-    : { codex: 'skills', claude: 'skills', droid: 'skills', traex: 'skills', pi: PI_SKILL_DIRECTORIES.user };
+    ? { codex: '.agents/skills', claude: '.claude/skills', droid: DROID_SKILL_DIRECTORIES.project, pi: PI_SKILL_DIRECTORIES.project }
+    : { codex: 'skills', claude: 'skills', droid: DROID_SKILL_DIRECTORIES.user, traex: 'skills', pi: PI_SKILL_DIRECTORIES.user };
   const ruleDir: Partial<Record<ExtensionContext['backendId'], string>> = {
     codex: scope === 'project' ? '.codex/rules' : 'rules',
     claude: scope === 'project' ? '.claude/rules' : 'rules',

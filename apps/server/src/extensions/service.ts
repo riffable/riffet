@@ -4,6 +4,7 @@ import type { ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarg
 import { AppError } from '../errors.js';
 import { createExtensionFile, readExtensionFile, writeExtensionFile } from './files.js';
 import { createTargetDocumentDescriptor, discoverExtensions, userRootFor } from './discovery.js';
+import { markdownDirectories } from './discovery-paths.js';
 import { removeSkillFiles, setSkillFileEnabled } from './skill-files.js';
 import { setSkillSetting } from './skill-settings.js';
 import type { ExtensionContext, ExtensionDocumentDescriptor } from './types.js';
@@ -56,8 +57,11 @@ function validateTargetPath(target: ExtensionCreateTarget, input: string): strin
 
 /** The skills directories a backend's declared layout reads; file operations on a skill are allowed under these as well as under the conventional ones. */
 function skillTrees(ctx: ExtensionContext): string[] {
-  const layout = ctx.layout;
-  return layout ? [...layout.directories.user.skill, ...layout.directories.project.skill, ...layout.sharedRoot?.directories.skill ?? []] : [];
+  return [
+    ...markdownDirectories(ctx, { role: 'agent', scope: 'user' }, 'skill'),
+    ...markdownDirectories(ctx, { role: 'agent', scope: 'project' }, 'skill'),
+    ...(ctx.layout?.sharedRoot?.directories.skill ?? []),
+  ];
 }
 
 function lookupDocument(descriptor: ExtensionDocumentDescriptor | undefined): ExtensionDocumentDescriptor {

@@ -87,6 +87,7 @@
 - CLI 无响应时，Claude Code 和 DSH 的可用性检查会在超时后结束，不再一直等待。
 - Pi 的斜杠菜单会列出项目和个人 `.agents/skills` 里的技能。
 - 在 Claude Code 里执行 `/clear` 后马上发消息，回答会出现在当前会话里。
+- DSH 和 Droid 的扩展页会列出它们实际加载的技能目录里的技能，包括 `.agents/skills`。
 
 ## 0.11.0 - 2026-11-27
 
