@@ -153,7 +153,7 @@
 | 能力键 | 包含工具与行为 | 作用域约束 | 典型成员 |
 | --- | --- | --- | --- |
 | `workspace` | 读文件、跑命令、在独立 worktree 中改动（受权限档位控制） | `project` 限绑定项目；`personal` 仅限成员自己目录 | QA（只读 / 独立 worktree）、打包 / 发版 |
-| `taskBoard` | `task_list`、`task_get`、`task_create`、`task_start`、`task_comment`、全量 `session_list` / `session_read`、后台跟进（`supervision`） | `project` **仅可读写所属项目的任务与会话**；`global` 可跨项目 | 默认总管（全局）、QA（仅限本项目的建单与返工） |
+| `taskBoard` | `task_list`、`task_get`、`task_create`、`task_start`、`task_comment`、全量 `session_list` / `session_read`、后台跟进（`supervision`） | `project` **仅可读写所属项目的任务与会话**（默认关闭，按需开启）；`global` 可跨项目（默认开启） | 默认总管（全局）、QA（仅限本项目的建单与返工） |
 | `delegations` | `delegation_*`（定时、网页变化、GitHub 发版、任务状态、插件事件） | 任务类订阅受 `scope` 限制 | 投资理财、QA、默认总管 |
 | `memberCalls` | 无需用户显式 `@` 即可自主调用其他团队成员（扩展 `agent_call`） | 深度上限 1 | 默认总管、Release（可咨询 QA） |
 | `workbenchAdmin` | `server_status`、`capability_read`、`setting_set`、外观与默认模型调整 | 仅限本机且仅在真实用户回合生效 | 默认只给初始化生成的默认成员开启 |
@@ -166,7 +166,7 @@
 
 底层支持与 [ASSISTANT.md](ASSISTANT.md) §4 一致，限定在实现了配置隔离的后端（`ASSISTANT_BACKENDS`：Claude Code、Codex、Cursor）：
 
-- `NativeStandingHost` 从单例改为按 `agentMemberId` 解析：`launch(project, session)` 返回该成员独立的 `systemPromptFile`、`memoryDir`、`mcpConfigFiles`、`pluginDirs`、`protectedFiles`、`instructionFiles`、`skillsDir`。
+- `NativeStandingHost` 从单例改为按 `agentMemberId` 解析：`launch(project, session)` 返回该成员独立的 `systemPromptFile`、`memoryDir`、`mcpConfigFiles`、`pluginDirs`、`protectedFiles`、`instructionFiles`、`skillsDir`。其中内置 `riffet:*` skill 按成员实际开启的 `taskBoard` / `delegations` 能力裁剪注入，未开启对应能力时不暴露相应技能说明。
 - **预热键与工具列表不变量**（见 `apps/server/src/AGENTS.md`）：将 `agentMemberId` 纳入 `backends/shared/launch-input.ts#SessionLaunchInput`，各后端预热池按成员隔离键匹配，避免不同成员误复用彼此的 CLI 进程；同步更新 `riffet-mcp/service.ts#draftOf`，按该成员的 `capabilities` 与 `scope` 精确裁剪暴露给 CLI 的 MCP 工具集。
 
 ### 4.3 跨成员协作：围绕工件，禁止自由群聊

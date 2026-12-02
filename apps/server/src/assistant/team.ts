@@ -271,15 +271,17 @@ export class AgentTeamService {
   memberHome(member: AgentMember): AssistantHome {
     const dir = this.memberDir(member.id);
     const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, this.deps.defaultProject().cwd);
-    const cacheKey = `${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}`;
+    const cacheKey = `${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}:${member.capabilities.taskBoard}:${member.capabilities.delegations}`;
     const cached = this.homes.get(cacheKey);
-    if (cached && existsSync(cached.memoryDir) && existsSync(cached.systemPromptFile)) return cached;
+    if (cached && existsSync(cached.memoryDir) && existsSync(cached.systemPromptFile) && existsSync(cached.pluginDir)) return cached;
     const home = ensureMemberHome(this.deps.stateDir, dir, {
       globalUserFile,
       projectScoped: member.scope.kind === 'project',
       freshMode: member.sessionMode === 'fresh',
       memberId: member.id,
       workbenchAdmin: member.capabilities.workbenchAdmin,
+      taskBoard: member.capabilities.taskBoard,
+      delegations: member.capabilities.delegations,
     });
     this.homes.set(cacheKey, home);
     return home;
@@ -363,6 +365,8 @@ export class AgentTeamService {
         freshMode: sessionMode === 'fresh',
         memberId: id,
         workbenchAdmin: capabilities.workbenchAdmin,
+        taskBoard: capabilities.taskBoard,
+        delegations: capabilities.delegations,
       });
 
       if (typeof input.initialMemory === 'string' && input.initialMemory.trim()) {

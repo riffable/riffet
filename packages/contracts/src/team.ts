@@ -138,7 +138,7 @@ export function defaultMemberCapabilities(scope: AgentMemberScopeKind): AgentMem
     return { workspace: false, taskBoard: true, delegations: true, memberCalls: true, externalTools: true, workbenchAdmin: true };
   }
   if (scope === 'project') {
-    return { workspace: true, taskBoard: true, delegations: false, memberCalls: false, externalTools: true, workbenchAdmin: false };
+    return { workspace: true, taskBoard: false, delegations: false, memberCalls: false, externalTools: true, workbenchAdmin: false };
   }
   return { workspace: false, taskBoard: false, delegations: true, memberCalls: false, externalTools: true, workbenchAdmin: false };
 }

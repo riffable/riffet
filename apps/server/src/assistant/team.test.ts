@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -275,6 +275,28 @@ describe('team members (docs/TEAM.md)', () => {
     expect(qaTools).toContain('agent_call');
     expect(qaTools).not.toContain('capability_read');
     expect(qaTools).not.toContain('server_status');
+
+    // Built-in riffet:* skills follow each member's taskBoard / delegations capabilities without overwriting sibling dirs.
+    const personalHome = server.team.memberHome(personal);
+    const qaHome = server.team.memberHome(qa);
+    expect(personalHome.pluginDir).not.toBe(qaHome.pluginDir);
+    const personalSkills = await readdir(join(personalHome.pluginDir, 'skills'));
+    expect(personalSkills).not.toContain('tasks');
+    expect(personalSkills).not.toContain('briefing');
+    expect(personalSkills).not.toContain('progress');
+    expect(personalSkills).not.toContain('delegations');
+    expect(personalSkills).toContain('reminders');
+    const qaSkills = await readdir(join(qaHome.pluginDir, 'skills'));
+    expect(qaSkills).toContain('tasks');
+    expect(qaSkills).not.toContain('delegations');
+
+    // New project-scoped members default to taskBoard: false so board tools/skills are opt-in.
+    const defaultProjMemberRes = await server.call('POST', '/api/team/members', {
+      name: '默认项目成员',
+      scope: { kind: 'project', projectIds: [repoProject.id] },
+    });
+    expect(defaultProjMemberRes.statusCode, defaultProjMemberRes.body).toBe(201);
+    expect((defaultProjMemberRes.json() as AgentMember).capabilities.taskBoard).toBe(false);
 
     // Member-level toolGroups (e.g. linked servers) sync onto an active continuous main session and clear cleanly.
     const linkedServerId = '11111111-1111-4111-8111-111111111111';

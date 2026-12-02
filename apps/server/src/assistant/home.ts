@@ -65,6 +65,10 @@ export interface MemberHomeOptions {
   memberId?: string;
   /** Whether the member may query and change the workbench (`capabilities.workbenchAdmin`). */
   workbenchAdmin?: boolean;
+  /** Whether the member has task-board tools (`capabilities.taskBoard`). Defaults to true for legacy callers. */
+  taskBoard?: boolean;
+  /** Whether the member has delegation tools (`capabilities.delegations`). Defaults to true for legacy callers. */
+  delegations?: boolean;
 }
 
 /** Path to the cross-member read-only owner profile (docs/TEAM.md §3.1). */
@@ -132,8 +136,12 @@ export function ensureMemberHome(stateDir: string, cwd: string, options: MemberH
   seed(join(cwd, '.gitignore'), IGNORED);
   const runtimeDir = join(stateDir, 'assistant-runtime');
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
-  const pluginDir = join(runtimeDir, 'riffet');
-  writeSkillPlugin(pluginDir);
+  const taskBoard = options.taskBoard ?? true;
+  const delegations = options.delegations ?? true;
+  const pluginDir = taskBoard && delegations
+    ? join(runtimeDir, 'riffet')
+    : join(runtimeDir, 'riffet-skills', `t${Number(taskBoard)}d${Number(delegations)}`);
+  writeSkillPlugin(pluginDir, { taskBoard, delegations });
   const mcp = join(cwd, '.mcp.json');
   const globalUserFile = options.globalUserFile && existsSync(options.globalUserFile) ? options.globalUserFile : undefined;
   const userFile = globalUserFile ?? join(cwd, USER_FILE);
@@ -171,18 +179,34 @@ function packs(cwd: string, memoryDir: string): string[] {
 
 function read(path: string): string | undefined { try { return readFileSync(path, 'utf8'); } catch { return undefined; } }
 
+const TASK_BOARD_SKILLS = new Set(['tasks', 'briefing', 'progress']);
+const DELEGATION_SKILLS = new Set(['delegations']);
+
 /**
- * Riffet's skills for the 助理, laid out as the plugin `riffet`, so its CLI lists them as `riffet:<name>` beside the
- * directory's own. Rewritten on every start: they follow the server's version, and being outside the directory,
- * the 助理 cannot edit them.
+ * Riffet's skills for a standing member, laid out as the plugin `riffet`, so its CLI lists them as `riffet:<name>`
+ * beside the directory's own. Filtered to the capabilities the member actually has so disabled tools are not
+ * advertised in its prompt. Rewritten on every start outside the member directory so the member cannot edit them.
  */
-function writeSkillPlugin(dir: string): void {
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(join(dir, '.claude-plugin'), { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'riffet', version: SERVER_VERSION, description: "Riffet's own skills for the personal assistant" }, null, 2)}\n`, { mode: 0o600 });
+function writeSkillPlugin(dir: string, caps: { taskBoard: boolean; delegations: boolean }): void {
+  const pluginMetaDir = join(dir, '.claude-plugin');
+  const skillsDir = join(dir, 'skills');
+  mkdirSync(pluginMetaDir, { recursive: true, mode: 0o700 });
+  mkdirSync(skillsDir, { recursive: true, mode: 0o700 });
+  const manifestPath = join(pluginMetaDir, 'plugin.json');
+  const manifest = `${JSON.stringify({ name: 'riffet', version: SERVER_VERSION, description: "Riffet's own skills for the personal assistant" }, null, 2)}\n`;
+  if (read(manifestPath) !== manifest) writeFileSync(manifestPath, manifest, { mode: 0o600 });
+  const wanted = new Set<string>();
   for (const skill of riffetSkills('assistant')) {
-    mkdirSync(join(dir, 'skills', skill.name), { recursive: true, mode: 0o700 });
-    writeFileSync(join(dir, 'skills', skill.name, 'SKILL.md'), skill.text, { mode: 0o600 });
+    if (!caps.taskBoard && TASK_BOARD_SKILLS.has(skill.name)) continue;
+    if (!caps.delegations && DELEGATION_SKILLS.has(skill.name)) continue;
+    wanted.add(skill.name);
+    const skillDir = join(skillsDir, skill.name);
+    mkdirSync(skillDir, { recursive: true, mode: 0o700 });
+    const skillPath = join(skillDir, 'SKILL.md');
+    if (read(skillPath) !== skill.text) writeFileSync(skillPath, skill.text, { mode: 0o600 });
+  }
+  for (const entry of readdirSync(skillsDir)) {
+    if (!wanted.has(entry)) rmSync(join(skillsDir, entry), { recursive: true, force: true });
   }
 }
 
