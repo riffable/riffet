@@ -54,6 +54,7 @@ verify:
 - 文件预览报 `PATH_DENIED` 或 `FILE_NOT_FOUND`：先看路径是否在项目外且 `allowOutsideRead` 关闭，再看是否命中凭证规则（`scope.ts#isSecretPath`）。
 - 成员会话里的图片显示「图片无法加载」、成员目录的文件预览 403 `PATH_DENIED`：先看请求的项目根是不是 `<stateDir>/team/<memberId>` 或 `<stateDir>/assistant` 本身（`scope.ts#memberProjectRoot`）。只有这时根内读取才放行；从别的项目按绝对路径读成员目录，仍按状态目录拒绝。
 - 托管 git worktree 会话里 Diff 正常但切到源码/预览/编辑报 403 `PATH_DENIED`（「工作台不能读取或修改这个位置」）：托管 worktree 位于 `<stateDir>/worktrees/<24位projectHash>/<branch>`，需经 `scope.ts#worktreeProjectRoot`（读取经 `stateProjectRoot`，写入与 `editable` 经 `worktreeProjectRoot`）放行；若仍被拒，核对项目 `cwd` 是否匹配该两层结构且与当前 `stateDir` 一致。
+- 父会话给出托管 worktree 文件的绝对路径时，`WorkspaceService.worktreeFile` 核对目标在当前服务器的 `stateDir` 下，且已登记为来源项目的后代。读取以子项目为准，跨项目预览保留绝对路径并禁用编辑。相对路径仍在原项目内解析；编辑需要子项目 ID。
 - 搜索结果缺文件：`file-index.ts#FileIndex` 的清单可能是 git index 变化前的，或未跟踪文件还没刷新（60 秒内）。
 - 任务工作区不可用：`scope.ts#projectRoot` 会先检查任务工作区是否可用（`apps/server/src/task-workspaces/identity.ts#assertTaskWorkspaceAvailable`）。
 - 下载的 ZIP 缺文件：对照 `git ls-files` 与 `.gitignore`，打包规则与「下载 ZIP」一致。

@@ -1,4 +1,5 @@
 import type { IDisposable, ILink, Terminal } from '@xterm/xterm';
+import { absolutePath } from '@/lib/files';
 
 /**
  * Matches relative or absolute source file paths with an optional `:line` or `:line:column` suffix,
@@ -46,14 +47,13 @@ export function findFileLinksInLine(lineText: string): ParsedFileLink[] {
 export function normalizeProjectPath(rawPath: string, projectCwd?: string, terminalCwd?: string): string {
   let path = rawPath.trim();
   if (path.startsWith('./')) path = path.slice(2);
-  if (projectCwd) {
-    const root = projectCwd.endsWith('/') ? projectCwd : `${projectCwd}/`;
-    if (path.startsWith(root)) return path.slice(root.length);
-    if (!path.startsWith('/') && terminalCwd && terminalCwd.startsWith(root)) {
-      const relCwd = terminalCwd.slice(root.length).replace(/\/+$/, '');
-      if (relCwd && !path.startsWith(`${relCwd}/`)) return `${relCwd}/${path}`;
-    }
-  }
+  const root = projectCwd && `${projectCwd.replace(/\/+$/, '')}/`;
+  if (root && path.startsWith(root)) return path.slice(root.length);
+  if (path.startsWith('/') || path.startsWith('~/') || !terminalCwd?.startsWith('/') || terminalCwd === projectCwd) return path;
+  // The shell may have changed into a called Agent's checkout.
+  if (!root || !terminalCwd.startsWith(root)) return absolutePath(terminalCwd, path);
+  const relCwd = terminalCwd.slice(root.length).replace(/\/+$/, '');
+  if (relCwd && !path.startsWith(`${relCwd}/`)) return `${relCwd}/${path}`;
   return path;
 }
 

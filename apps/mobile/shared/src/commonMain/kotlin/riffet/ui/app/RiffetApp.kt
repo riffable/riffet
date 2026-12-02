@@ -77,6 +77,8 @@ import riffet.shared.archiveTeamMember
 import riffet.shared.waitingCounts
 import riffet.shared.deleteTeamMember
 import riffet.shared.deliveryMember
+import riffet.shared.deliveryWorktree
+import riffet.shared.CallDelivery
 import riffet.shared.memberAvatarUrl
 import riffet.shared.memberMain
 import riffet.shared.memberOf
@@ -89,6 +91,7 @@ import riffet.ui.team.MemberPaneEntries
 import riffet.ui.team.MemberPaneStandalone
 import riffet.ui.team.TeamTab
 import riffet.ui.timeline.LocalDeliveryMember
+import riffet.ui.timeline.LocalDeliveryWorktree
 import riffet.ui.settings.ExtensionsPage
 import riffet_mobile.shared.generated.resources.assistant_abilities
 import riffet.shared.LocalNativeFeatures
@@ -1137,9 +1140,19 @@ internal fun Workbench(
 
     val avatarUrl: (AgentMember) -> String? = remember(api) { { member -> api?.memberAvatarUrl(member) } }
     val deliveryResolver = remember(team, list.sessions, list.projects) {
-        team?.let { members -> { delivery: riffet.shared.CallDelivery -> deliveryMember(delivery, list.sessions, list.projects, members) } }
+        team?.let { members -> { delivery: CallDelivery -> deliveryMember(delivery, list.sessions, list.projects, members) } }
     }
-    CompositionLocalProvider(LocalMemberAvatarUrl provides avatarUrl, LocalDeliveryMember provides deliveryResolver, LocalHasTeam provides (team != null)) {
+    val deliveryRoot = remember(list.sessions, list.projects, list.objectServers) {
+        { delivery: CallDelivery, callerId: String ->
+            deliveryWorktree(delivery, callerId, list.sessions, list.projects, list.objectServers)?.cwd
+        }
+    }
+    CompositionLocalProvider(
+        LocalMemberAvatarUrl provides avatarUrl,
+        LocalDeliveryMember provides deliveryResolver,
+        LocalDeliveryWorktree provides deliveryRoot,
+        LocalHasTeam provides (team != null),
+    ) {
     AdaptiveWorkbench(tasks = { navigation.tab == HomeTab.TASKS }) { layout ->
         // Where the pages are heading: a right swipe while sliding back to 新会话 already opens the drawer.
         val onFirstTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.NEW_SESSION.ordinal } }

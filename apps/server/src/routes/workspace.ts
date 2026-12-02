@@ -7,8 +7,9 @@ import { FILE_SITE_ROUTE, proxiedRequest } from '../auth.js';
 import { codexGeneratedImageHomes, defaultDshConfigDir } from '../compat.js';
 import path from 'node:path';
 import { CODE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
-import type { ImageOcrFileInput } from '@riffet/contracts';
+import type { CodeLocation, ImageOcrFileInput } from '@riffet/contracts';
 import { previewImageData, readFileBounded } from '../workspace/index.js';
+import { resolveManagedWorktreePath } from '../workspace/scope.js';
 import { MAX_VISUALIZATION_BYTES, renderVisualization, VISUALIZATION_CSP } from '../visualization.js';
 import { contentDisposition } from '../workspace/download.js';
 import { mediaPreviewPage, renderFilePreview } from '../previews/index.js';
@@ -26,6 +27,18 @@ import { backendVisibleToClient, clientSupportsFeature, hiddenBackendIds, hidesP
 export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const {store,settings,workspace,nativeBackends,allowOutsideRead,auth}=deps;
   const localFileActions = (request: FastifyRequest) => isLoopbackHost(request.ip) && !proxiedRequest(request.headers);
+  const projectFile = (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) =>
+    workspace.worktreeFile(store.getProject(request.params.id),requireString(filePath,'path',8192));
+  const absoluteLocations = async (root:string,locations:CodeLocation[]) => {
+    const paths=new Map([...new Set(locations.map(location=>location.path))].map(relative=>[
+      relative,resolveManagedWorktreePath(root,relative,workspace.stateDir).catch(()=>undefined),
+    ]));
+    const checked=await Promise.all(locations.map(async location=>{
+      const path=await paths.get(location.path);
+      return path?{...location,path}:undefined;
+    }));
+    return checked.filter(location=>location!==undefined);
+  };
   let backfill:Promise<void>|undefined;
   app.get<{Params:{id:string};Querystring:{path?:string;limit?:string;offset?:string;cursor?:string}}>('/api/projects/:id/files',async(request)=>workspace.files(store.getProject(request.params.id),{path:request.query.path,limit:pageSize(request.query.limit),offset:sequence(request.query.offset),cursor:request.query.cursor}));
   app.get<{Params:{id:string};Querystring:{q?:string;limit?:string;offset?:string}}>('/api/projects/:id/find',async(request)=>workspace.find(store.getProject(request.params.id),{q:request.query.q??'',limit:pageSize(request.query.limit),offset:sequence(request.query.offset)}));
@@ -38,14 +51,26 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     const result=await workspace.search(store.getProject(request.params.id),{q:requireString(query.q,'q',500),limit:pageSize(query.limit),offset:sequence(query.offset),...(query.path?{path:requireString(query.path,'path',8192)}:{}),caseSensitive:flag(query.case),word:flag(query.word),regex:flag(query.regex),include:query.include?.slice(0,2000),exclude:query.exclude?.slice(0,2000)},untilGone(reply));
     return flag(query.detail)?result:result.hits;
   });
-  app.get<{Params:{id:string};Querystring:{path?:string;line?:string;column?:string;word?:string}}>('/api/projects/:id/code/definition',async(request,reply)=>workspace.definition(store.getProject(request.params.id),{path:requireString(request.query.path,'path',8192),line:Number(request.query.line),column:Number(request.query.column),word:requireString(request.query.word,'word',200)},untilGone(reply)));
+  app.get<{Params:{id:string};Querystring:{path?:string;line?:string;column?:string;word?:string}}>('/api/projects/:id/code/definition',async(request,reply)=>{
+    const file=await projectFile(request,request.query.path);
+    const result=await workspace.definition(file.project,{path:file.path,line:Number(request.query.line),column:Number(request.query.column),word:requireString(request.query.word,'word',200)},untilGone(reply));
+    return file.project.id===request.params.id?result:{locations:await absoluteLocations(file.project.cwd,result.locations)};
+  });
   app.get<{Params:{id:string};Querystring:{q?:string;types?:string;limit?:string}}>('/api/projects/:id/code/symbols',async(request)=>workspace.symbolSearch(store.getProject(request.params.id),request.query.q===undefined?'':requireString(request.query.q,'q',200),{types:request.query.types==='1'||request.query.types==='true',limit:Math.min(CODE_INDEX_BUDGET.maxSearchResults,Math.max(1,Math.floor(Number(request.query.limit))||CODE_INDEX_BUDGET.searchResults))}));
-  app.get<{Params:{id:string};Querystring:{path?:string}}>('/api/projects/:id/code/outline',async(request)=>workspace.outline(store.getProject(request.params.id),requireString(request.query.path,'path',8192)));
+  app.get<{Params:{id:string};Querystring:{path?:string}}>('/api/projects/:id/code/outline',async(request)=>{
+    const file=await projectFile(request,request.query.path);
+    const result=await workspace.outline(file.project,file.path);
+    return file.project.id===request.params.id?result:{...result,path:file.path};
+  });
   app.get<{Params:{id:string}}>('/api/projects/:id/code/index',async(request)=>workspace.codeIndexStatus(store.getProject(request.params.id)));
   app.post<{Params:{id:string}}>('/api/projects/:id/code/index',async(request)=>workspace.rebuildCodeIndex(store.getProject(request.params.id)));
   app.post<{Params:{id:string};Body:{lease?:unknown;watching?:unknown}}>('/api/projects/:id/code/index/watch',async(request)=>workspace.watchCodeIndex(store.getProject(request.params.id),requireString(request.body?.lease,'lease',64),request.body?.watching!==false));
   app.get<{Params:{id:string}}>('/api/projects/:id/code/modules',async(request)=>workspace.codeModules(store.getProject(request.params.id)));
-  app.get<{Params:{id:string};Querystring:{path?:string;word?:string;scope?:string}}>('/api/projects/:id/code/references',async(request,reply)=>workspace.references(store.getProject(request.params.id),{path:requireString(request.query.path,'path',8192),word:requireString(request.query.word,'word',200),scope:request.query.scope==='module'?'module':'project'},untilGone(reply)));
+  app.get<{Params:{id:string};Querystring:{path?:string;word?:string;scope?:string}}>('/api/projects/:id/code/references',async(request,reply)=>{
+    const file=await projectFile(request,request.query.path);
+    const result=await workspace.references(file.project,{path:file.path,word:requireString(request.query.word,'word',200),scope:request.query.scope==='module'?'module':'project'},untilGone(reply));
+    return file.project.id===request.params.id?result:{...result,locations:await absoluteLocations(file.project.cwd,result.locations)};
+  });
   /**
    * Conversation search across every project.
    *
@@ -92,11 +117,18 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     }
     return{query,hits,pending};
   });
-  app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file',async(request)=>workspace.preview(store.getProject(request.params.id),requireString(request.query.path,'path',8192),{allowOutside:allowOutsideRead(request.headers)}));
-  const readProjectImage = (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) => {
+  app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file',async(request)=>{
+    const file=await projectFile(request,request.query.path);
+    const preview=await workspace.preview(file.project,file.path,{allowOutside:allowOutsideRead(request.headers)});
+    if(file.project.id===request.params.id)return preview;
+    // The parent project still owns the preview tab. Preserve the absolute address for later reads.
+    return {...preview,path:file.path,editable:false};
+  });
+  const readProjectImage = async (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) => {
     const harnessImageHomes=nativeBackends.catalog.profileSettings('dsh').profiles.map(profile=>profile.configDir?.trim()?path.resolve(profile.configDir.trim()):defaultDshConfigDir());
     const generatedImageHomes=codexGeneratedImageHomes(nativeBackends.catalog.profileSettings('codex')?.profiles??[]);
-    return workspace.readPreviewImage(store.getProject(request.params.id),requireString(filePath,'path',8192),{allowOutside:allowOutsideRead(request.headers),harnessImageHomes,generatedImageHomes});
+    const file=await projectFile(request,filePath);
+    return workspace.readPreviewImage(file.project,file.path,{allowOutside:allowOutsideRead(request.headers),harnessImageHomes,generatedImageHomes});
   };
   app.get<{Params:{id:string};Querystring:{path:string;maxEdge?:string}}>('/api/projects/:id/file/image',async(request,reply)=>{
     const {mimeType,data}=await readProjectImage(request,request.query.path);
@@ -116,10 +148,12 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
       return image;
     }));
   app.get<{Params:{id:string};Querystring:{path:string;download?:string;render?:string;page?:string} & PreviewQuery}>('/api/projects/:id/file/raw',async(request,reply)=>{
-    const file=await workspace.rawFile(store.getProject(request.params.id),requireString(request.query.path,'path',8192),{allowOutside:allowOutsideRead(request.headers)});
+    const target=await projectFile(request,request.query.path);
+    const allowOutside=allowOutsideRead(request.headers);
+    const file=await workspace.rawFile(target.project,target.path,{allowOutside});
     if(request.query.render==='preview'&&request.query.download!=='1'&&previewKind(file.name)==='media'){
       // Streamed through a file-site address: the player runs in an opaque origin without the session cookie.
-      const token=auth.issueFileSite(request,{projectId:request.params.id,root:path.dirname(file.path),only:file.name});
+      const token=auth.issueFileSite(request,{projectId:target.project.id,root:path.dirname(file.path),only:file.name});
       const page=mediaPreviewPage(file.name,`../../../file-sites/${token}/${encodeURIComponent(file.name)}`,request.query);
       return reply.type('text/html; charset=utf-8').header('Content-Security-Policy',page.csp)
         .header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store').send(page.html);
@@ -129,7 +163,10 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
       const page=await renderFilePreview(data,file.name,request.query,async source=>{
         if(/^attachment:[a-f0-9-]{36}$/i.test(source))return previewImageData((await workspace.readAttachment(source.slice('attachment:'.length))).data);
         const relative=decodeURIComponent(source.split(/[?#]/,1)[0]!);
-        return workspace.readPreviewImage(store.getProject(request.params.id),path.resolve(path.dirname(file.path),relative),{allowOutside:allowOutsideRead(request.headers)});
+        const absolute=path.resolve(path.dirname(file.path),relative);
+        if(target.project.id===request.params.id)return workspace.readPreviewImage(target.project,absolute,{allowOutside});
+        const image=await resolveManagedWorktreePath(target.project.cwd,absolute,workspace.stateDir);
+        return workspace.readPreviewImage(target.project,image);
       });
       return reply.type('text/html; charset=utf-8').header('Content-Security-Policy',page.csp)
         .header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store').send(page.html);
@@ -139,7 +176,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
       // `page` reopens another page of the same site, so the root stays the folder of the file first opened.
       const page=request.query.page===undefined?file.name:requireString(request.query.page,'page',8192);
       if(page.includes('\0')||page.split('/').some(part=>!part||part==='.'||part==='..'))throw new AppError('INVALID_PATH','page must be a path inside the page\'s folder');
-      const token=auth.issueFileSite(request,{projectId:request.params.id,...await workspace.siteScope(store.getProject(request.params.id),file.path)});
+      const token=auth.issueFileSite(request,{projectId:target.project.id,...await workspace.siteScope(target.project,file.path)});
       // Relative to `/api/projects/:id/file/raw`, so a deployment prefix carries over.
       return reply.redirect(`../../../file-sites/${token}/${page.split('/').map(encodeURIComponent).join('/')}`,302);
     }
@@ -192,7 +229,10 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     reply.header('Content-Type','application/zip').header('Cache-Control','no-store').header('Content-Disposition',contentDisposition('attachment',archive.name));
     return reply.send(archive.stream());
   });
-  app.post<{Params:{id:string};Body:{path:string;line?:number}}>('/api/projects/:id/open',async(request)=>workspace.openInEditor(store.getProject(request.params.id),requireString(request.body?.path,'path',8192),request.body.line,settings.getSettings().editorCommand,{allowOutside:allowOutsideRead(request.headers)}));
+  app.post<{Params:{id:string};Body:{path:string;line?:number}}>('/api/projects/:id/open',async(request)=>{
+    const file=await projectFile(request,request.body?.path);
+    return workspace.openInEditor(file.project,file.path,request.body.line,settings.getSettings().editorCommand,{allowOutside:allowOutsideRead(request.headers)});
+  });
   // Changes to project files (`workspace/write.ts`); a save names the version it was edited from.
   app.put<{Params:{id:string};Body:{path:string;content:string;expectedHash:string}}>('/api/projects/:id/file',async(request)=>workspace.writes.save(store.getProject(request.params.id),{path:requireString(request.body?.path,'path',8192),content:request.body.content,expectedHash:requireString(request.body.expectedHash,'expectedHash',128)}));
   app.post<{Params:{id:string};Body:{path:string;kind:'file'|'directory'}}>('/api/projects/:id/file/create',async(request)=>workspace.writes.create(store.getProject(request.params.id),{path:requireString(request.body?.path,'path',8192),kind:request.body.kind}));
@@ -205,7 +245,8 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
   });
   app.post<{Params:{id:string};Body:{path:string}}>('/api/projects/:id/reveal',async(request)=>{
     if(!localFileActions(request))throw new AppError('LOCAL_ACCESS_ONLY','Finder actions only accept direct local connections',403);
-    return workspace.revealInFinder(store.getProject(request.params.id),requireString(request.body?.path,'path',8192),{allowOutside:allowOutsideRead(request.headers)});
+    const file=await projectFile(request,request.body?.path);
+    return workspace.revealInFinder(file.project,file.path,{allowOutside:allowOutsideRead(request.headers)});
   });
   app.post<{Params:{id:string};Body:{name:string;mimeType:string;dataBase64:string;width?:number;height?:number}}>('/api/projects/:id/attachments',async(request)=>workspace.upload(store.getProject(request.params.id),request.body));
   app.post<{Body:{name:string;mimeType:string;dataBase64:string;width?:number;height?:number}}>('/api/attachments',async(request)=>workspace.upload(undefined,request.body));

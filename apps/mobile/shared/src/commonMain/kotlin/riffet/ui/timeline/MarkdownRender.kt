@@ -207,11 +207,14 @@ internal fun PreparedMarkdownBody(
                 val destination = markdownLinkDestination(uri)
                 val codeFile = parseFileLinkUrl(destination)
                 if (codeFile != null) {
-                    if (files != null) files.open(files.resolve(codeFile.path), codeFile.line)
+                    files?.let { access -> access.filePath(access.resolve(codeFile.path))?.let { access.open(it, codeFile.line) } }
                     return
                 }
                 when (val target = markdownLinkTarget(destination)) {
-                    is MarkdownLinkTarget.File -> if (files != null) files.open(files.resolve(target.link.path), target.link.line) else runCatching { system.openUri(destination) }
+                    is MarkdownLinkTarget.File -> {
+                        if (files == null) runCatching { system.openUri(destination) }
+                        else files.filePath(files.resolve(target.link.path))?.let { files.open(it, target.link.line) }
+                    }
                     MarkdownLinkTarget.Web -> runCatching { system.openUri(destination) }
                     MarkdownLinkTarget.Text -> Unit
                 }
@@ -233,19 +236,22 @@ internal fun PreparedMarkdownBody(
                         is PreparedSegment.Text -> MarkdownDocument(segment.text, segment.state, color, style, codeStyle, Modifier, marks?.getOrNull(index))
                         is PreparedSegment.Image -> MarkdownImage(segment.alt, segment.src)
                         is PreparedSegment.Math -> MathFormula(tex = segment.tex, display = segment.display, color = color, modifier = Modifier)
-                        is PreparedSegment.Visualization -> Text(
-                            stringResource(
-                                Res.string.timeline_interactive_preview,
-                                segment.title ?: segment.path.substringAfterLast('/'),
-                            ),
-                            style = style,
-                            color = if (files != null) TimelineTheme.colors.accent else color,
-                            modifier = Modifier.fillMaxWidth().clickable(
-                                enabled = files != null,
-                                role = Role.Button,
-                                onClickLabel = stringResource(Res.string.timeline_open_interactive_preview),
-                            ) { files?.openVisualization(segment.path) },
-                        )
+                        is PreparedSegment.Visualization -> {
+                            val path = files?.filePath?.invoke(segment.path)
+                            Text(
+                                stringResource(
+                                    Res.string.timeline_interactive_preview,
+                                    segment.title ?: segment.path.substringAfterLast('/'),
+                                ),
+                                style = style,
+                                color = if (path != null) TimelineTheme.colors.accent else color,
+                                modifier = Modifier.fillMaxWidth().clickable(
+                                    enabled = path != null,
+                                    role = Role.Button,
+                                    onClickLabel = stringResource(Res.string.timeline_open_interactive_preview),
+                                ) { if (path != null) files.openVisualization(path) },
+                            )
+                        }
                     }
                 }
             }
@@ -257,7 +263,8 @@ internal fun PreparedMarkdownBody(
 @Composable
 internal fun MarkdownImage(alt: String, src: String) {
     val files = LocalFileAccess.current
-    val path = localImagePath(src)
+    val localPath = localImagePath(src)
+    val path = localPath?.let { files?.filePath?.invoke(it) }
     if (htmlPreviewSupported && path?.substringAfterLast('.')?.lowercase() == "svg" && files != null) {
         ServerContentPreview("/api/projects/${files.projectId.encodeURLPathPart()}/file/raw", parameters = listOf("path" to path), modifier = Modifier.fillMaxWidth().height(320.dp))
         return
@@ -266,10 +273,10 @@ internal fun MarkdownImage(alt: String, src: String) {
         src.startsWith("data:image/") -> ImageSource.DataUrl(src)
         path != null && files != null -> ImageSource.ProjectFile(files.projectId, path)
         src.startsWith("/api/") -> ImageSource.ServerPath(src)
-        path == null -> ImageSource.Web(src)
+        localPath == null -> ImageSource.Web(src)
         else -> null
     }
-    val label = path ?: alt.ifEmpty { stringResource(Res.string.timeline_image) }
+    val label = localPath ?: alt.ifEmpty { stringResource(Res.string.timeline_image) }
     if (source == null) {
         Text(label, style = TimelineTheme.type.caption, color = TimelineTheme.colors.fg3)
         return

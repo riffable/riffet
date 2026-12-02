@@ -7,7 +7,9 @@ import { Badge, EmptyState, Input, Segmented, Spinner } from '@/components/ui/co
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
+import { descendantWorktreeFile } from '@/lib/project-family';
 import { cn, errorMessage } from '@/lib/utils';
+import { useLists } from '../state/stores';
 import { OpenFileBesideButton } from '../workspace/OpenFileBesideButton';
 import { useOverlappingSessions, useSessionLiveOutputs } from '../workspace/sessionLiveOutputs';
 import type { SessionOutput } from '../session/sessionAsideModel';
@@ -66,6 +68,7 @@ export interface FileDiffLoadResult {
   requestedScope: DiffScope;
   requestedSide: boolean | undefined;
   canUseSession: boolean;
+  canCompareWorkingTree: boolean;
   setScopeChoice: (choice: { path: string; scope: DiffScope } | undefined) => void;
   setSide: (side: { path: string; staged: boolean } | undefined) => void;
   setRevision: (value: number | ((prev: number) => number)) => void;
@@ -100,13 +103,18 @@ export function useFileDiffLoad({
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<FileDiffCurrent>();
 
+  const projects = useLists((state) => state.projects);
+  const checkout = useMemo(() => projectId && path ? descendantWorktreeFile(projectId, path, projects) : undefined, [projectId, path, projects]);
+  const statusProjectId = checkout?.projectId ?? projectId;
+  const statusPath = checkout?.path ?? path;
+  const canCompareWorkingTree = !outsideProject || checkout !== undefined;
   const canUseSession = Boolean(sessionId && preferSession);
   const requestedScope: DiffScope = scope
     ?? (scopeChoice && scopeChoice.path === path ? scopeChoice.scope : undefined)
     ?? (canUseSession ? 'session' : 'git');
   const requestedSide = side && side.path === path ? side.staged : undefined;
   const requestKey = path && projectId
-    ? `${projectId}\0${path}\0${sessionId ?? ''}\0${requestedScope}\0${requestedSide ?? ''}\0${outsideProject ? '1' : '0'}\0${revision}`
+    ? `${projectId}\0${path}\0${sessionId ?? ''}\0${requestedScope}\0${requestedSide ?? ''}\0${statusProjectId}\0${outsideProject ? '1' : '0'}\0${revision}`
     : '';
 
   useEffect(() => {
@@ -142,7 +150,7 @@ export function useFileDiffLoad({
           if (cancelled || controller.signal.aborted) return;
           const code = (error as { code?: string; status?: number } | undefined)?.code;
           const status = (error as { status?: number } | undefined)?.status;
-          if (outsideProject || (code !== 'OUTPUT_SNAPSHOT_UNAVAILABLE' && status !== 404)) {
+          if (!canCompareWorkingTree || (code !== 'OUTPUT_SNAPSHOT_UNAVAILABLE' && status !== 404)) {
             setResult({
               key: requestKey,
               projectId,
@@ -159,13 +167,13 @@ export function useFileDiffLoad({
         }
       }
       try {
-        const status = await api.gitStatus(projectId, true);
+        const status = canCompareWorkingTree ? await api.gitStatus(statusProjectId, true) : undefined;
         if (cancelled) return;
-        const entry = status.entries.find((item) => item.path === path);
+        const entry = status?.entries.find((item) => item.path === statusPath);
         const hasStaged = Boolean(entry && entry.index !== ' ' && entry.index !== '?');
         const hasUnstaged = Boolean(entry && (entry.worktree !== ' ' || entry.index === '?'));
         const staged = hasStaged && hasUnstaged ? requestedSide ?? false : hasStaged && !hasUnstaged;
-        const diff = await api.gitDiff(projectId, path, { staged });
+        const diff = await api.gitDiff(projectId, path, entry ? { staged } : undefined);
         if (!cancelled) {
           setResult({
             key: requestKey,
@@ -196,7 +204,7 @@ export function useFileDiffLoad({
       cancelled = true;
       controller.abort();
     };
-  }, [requestKey, projectId, sessionId, path, requestedScope, requestedSide, canUseSession, outsideProject, t]);
+  }, [requestKey, projectId, sessionId, path, requestedScope, requestedSide, statusProjectId, statusPath, canUseSession, canCompareWorkingTree, t]);
 
   const current = requestKey && result?.key === requestKey ? result : undefined;
 
@@ -206,7 +214,7 @@ export function useFileDiffLoad({
     setResult(undefined);
   };
 
-  return { current, requestedScope, requestedSide, canUseSession, setScopeChoice, setSide, setRevision, scopeChoice, side, reset };
+  return { current, requestedScope, requestedSide, canUseSession, canCompareWorkingTree, setScopeChoice, setSide, setRevision, scopeChoice, side, reset };
 }
 
 type FilePickerEntry = { path: string; output?: SessionOutput; editing: boolean };
@@ -284,7 +292,7 @@ export function FileDiffView({
 
   const followEmpty = resolvedMode === 'follow' && !effectivePath && filePicker.length === 0 && editingPaths.length === 0;
   const loading = <div className="grid min-h-32 flex-1 place-items-center"><Spinner /></div>;
-  const showScopeToggle = Boolean(effectivePath && !outsideProject && current?.snapshotAvailable);
+  const showScopeToggle = Boolean(effectivePath && diffLoad.canCompareWorkingTree && current?.snapshotAvailable);
   const showSideToggle = Boolean(effectivePath && current?.scope === 'git' && current.bothSides);
 
   const sendComment = () => {
@@ -508,7 +516,7 @@ export function FileDiffDialog({
     onClose();
   };
 
-  const showScopeToggle = Boolean(path && !outsideProject && current?.snapshotAvailable);
+  const showScopeToggle = Boolean(path && diffLoad.canCompareWorkingTree && current?.snapshotAvailable);
   const description = diff?.binary
     ? t`Binary file`
     : diff?.truncated

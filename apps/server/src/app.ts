@@ -264,7 +264,7 @@ export async function createApp(options: AppOptions = {}) {
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
-  const workspace=new WorkspaceService({stateDir,noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
+  const workspace=new WorkspaceService({stateDir,projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
   void workspace.writes.prune().catch(()=>undefined);
   // Paired devices' calls and leases (docs/DEVICES.md §3); leases follow the scheduler's wake-ups.
   const devices=new DeviceChannel({store,auth,workspace,pendingWakeups:()=>orchestrationRef?.pendingWakeups()??[],tlsFingerprint:serverTls.fingerprint});
@@ -541,7 +541,10 @@ export async function createApp(options: AppOptions = {}) {
   // Canvas summaries are written on request, one turn at a time (docs/PLUGIN_ARCHITECTURE.md, canvas).
   const turnSummaries=new TurnSummaryService({db:store.db,deleted:id=>store.isSessionDeleted(id),summaryModel:()=>resolveAuxiliaryModel(settings.getSettings(),'summary'),gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),source:async(sessionId,turn)=>{await timeline.ready(sessionId,'main');return timeline.turnText(sessionId,turn);},record:recordAuxiliaryCall});
   const sessionMedia=new SessionMedia(sessionId=>timeline.namedPaths(sessionId),sessionId=>timeline.revision(sessionId),sessionId=>timeline.ready(sessionId,'main'),
-    (sessionId,path,allowOutside)=>workspace.readPreviewImage(store.getProject(store.getSession(sessionId).projectId),path,{allowOutside,generatedImageHomes:codexGeneratedImageHomes(nativeBackends.catalog.profileSettings('codex')?.profiles??[])}));
+    async (sessionId,path,allowOutside)=>{
+      const file=await workspace.worktreeFile(store.getProject(store.getSession(sessionId).projectId),path);
+      return workspace.readPreviewImage(file.project,file.path,{allowOutside,generatedImageHomes:codexGeneratedImageHomes(nativeBackends.catalog.profileSettings('codex')?.profiles??[])});
+    });
   const {capabilities:controlCapabilities,subscribeRefresh:subscribeControlRefresh}=createControlCapabilityTracker(backendRegistry,nativeBackends);
   const sync=new SyncService({timeline,ingest,getSession:id=>store.getSession(id),getRun:id=>store.getRun(id),runs:nativeRuns,subscribe:(id,listener)=>store.subscribe(id,listener),control:(id,listener)=>nativeBackends.watchControl(id,listener),queue:(id,status)=>dispatch.queue(id,status),metrics:id=>stats.sessionMetrics(id),controlSnapshot:(sessionId,status,revision)=>{
     try{

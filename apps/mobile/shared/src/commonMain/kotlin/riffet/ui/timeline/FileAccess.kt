@@ -10,7 +10,7 @@ import io.ktor.http.encodeURLParameter
  * row that uses it degrades to plain text when it is.
  */
 
-internal class FileAccess(
+internal data class FileAccess(
     val projectId: String,
     /** Opens the file in the project's file panel, scrolled to [line] when given. */
     val open: (path: String, line: Int?) -> Unit,
@@ -27,6 +27,8 @@ internal class FileAccess(
     val openVisualization: (path: String) -> Unit = { path -> open(path, null) },
     /** The file a path written in the conversation's text names (`resolveFileMention`). */
     val resolve: (path: String) -> String = { it },
+    /** Qualifies a path whose source is an Agent call's worktree. */
+    val filePath: (path: String) -> String? = { it },
 )
 
 internal val LocalFileAccess = staticCompositionLocalOf<FileAccess?> { null }

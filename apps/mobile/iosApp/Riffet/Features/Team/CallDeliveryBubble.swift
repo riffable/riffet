@@ -7,6 +7,7 @@ import RiffetKit
 struct CallDeliveryBubble: View {
     let workbench: Workbench
     let projectID: String
+    let callerSessionID: String
     let delivery: CallDelivery
     let at: String
     @Environment(\.palette) private var palette
@@ -15,9 +16,16 @@ struct CallDeliveryBubble: View {
         let answerer = workbench.teamMembers.flatMap {
             CallDeliveryKt.deliveryMember(delivery: delivery, sessions: workbench.list.sessions, projects: workbench.list.projects, members: $0)
         }
+        let worktree = CallDeliveryKt.deliveryWorktree(delivery: delivery, callerSessionId: callerSessionID,
+                                                        sessions: workbench.list.sessions, projects: workbench.list.projects,
+                                                        objectServers: workbench.list.objectServers)
+        let filePath: ((String) -> String?)? = delivery.branch.map { _ in
+            { path in CallDeliveryKt.deliveryFilePath(path: path, worktreeRoot: worktree?.cwd) }
+        }
         // On the reader's side like their own messages (the prototype and the web): it arrives in the conversation as one.
         VStack(alignment: .trailing, spacing: 6) {
-            ConversationMarkdown(source: delivery.body, workbench: workbench, projectID: projectID, stateID: "delivery." + delivery.callId)
+            ConversationMarkdown(source: delivery.body, workbench: workbench, projectID: projectID,
+                                 stateID: "delivery." + delivery.callId, filePath: filePath)
                 // design-rules: allow the same insets and corner as the reader's own bubble
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 // design-rules: allow the same insets and corner as the reader's own bubble

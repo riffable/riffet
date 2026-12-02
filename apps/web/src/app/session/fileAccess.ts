@@ -1,4 +1,5 @@
 import { createContext, useContext, type MouseEvent } from 'react';
+import { absolutePath } from '@/lib/files';
 import { localImagePath } from './imageSource';
 import type { TimelineItem } from './model';
 import { stripRoot, toolView } from './toolView';
@@ -7,13 +8,37 @@ import { stripRoot, toolView } from './toolView';
 export interface FileAccess {
   projectId: string;
   open?: (path: string, line?: number) => void;
-  /** The file a mention by name or partial path means; see `resolveFileMention`. */
-  resolve?: (path: string) => string;
+  /** Resolve a shorthand mention using files the conversation's tools touched. */
+  resolve?: (path: string) => string | undefined;
+  /** Anchor a delivered answer to its source checkout, including explicit image and HTML paths. */
+  sourcePath?: (path: string) => string | undefined;
 }
 
 export const FileAccessContext = createContext<FileAccess | undefined>(undefined);
 
 export const useFileAccess = () => useContext(FileAccessContext);
+
+export function resolveTranscriptPath(files: FileAccess | undefined, path: string, kind: 'mention' | 'resource' = 'mention'): string | undefined {
+  if (files?.sourcePath) return files.sourcePath(path);
+  return kind === 'mention' && files?.resolve ? files.resolve(path) : path;
+}
+
+/** An attributable worktree delivery never falls back to the caller when its checkout is missing. */
+export function resolveCallFilePath(path: string, worktreeRoot: string | undefined): string | undefined {
+  if (path.startsWith('/') || path === '~' || path.startsWith('~/')) return path;
+  if (!worktreeRoot) return undefined;
+  const parts: string[] = [];
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (!parts.length) return undefined;
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  return parts.length ? absolutePath(worktreeRoot, parts.join('/')) : undefined;
+}
 
 /**
  * For a link whose href is the file itself: a plain click previews it on the right, while a modified
@@ -124,11 +149,14 @@ export function conversationFiles(timeline: readonly TimelineItem[], root: strin
 /**
  * Agents name a file they just handled by its name or the end of its path — `riffet2.png` after
  * reading `tmp/brand/riffet2.png` — so a mention means the newest such file the conversation
- * touched. One that matches none is sent as written, and the server reads a missing path as the
- * project's only file ending with it.
+ * touched. A project-relative mention cannot choose between checkouts when their observed paths
+ * both match; keep the current project's path in that case.
  */
 export function resolveFileMention(path: string, files: readonly string[]): string {
   const mention = path.replace(/^\.\//, '');
   if (!mention || mention.startsWith('/') || mention.startsWith('~')) return path;
-  return files.find((file) => file === mention || file.endsWith(`/${mention}`)) ?? path;
+  const matches = (file: string) => file === mention || file.endsWith(`/${mention}`);
+  const found = files.find(matches);
+  if (found?.startsWith('/') && files.some((file) => file !== found && matches(file))) return path;
+  return found ?? path;
 }

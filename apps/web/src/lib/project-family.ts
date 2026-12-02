@@ -1,6 +1,7 @@
 import { isDoneUnseen, type AgentMember, type Session } from '@contracts';
 import type { ProjectRecord } from './api';
 import { isActiveSession, isWaitingSession, sessionActivityAt, sortSessionsByActivity } from './session-order';
+import { serverOfObject } from './server-routing';
 import { createTitleMatcher } from './title-search';
 
 export interface ProjectGroupSummary {
@@ -157,6 +158,34 @@ export const isAssistantProject = (project?: Pick<ProjectRecord, 'system'>): boo
 
 /** The 助理's one long-running conversation, once it has been started; it may name one since archived or deleted. */
 export const mainSessionIdOf = (project?: Pick<ProjectRecord, 'mainSessionId'>): string | undefined => project?.mainSessionId;
+
+/** Checks the project link on the server that owns it. IDs from other servers do not establish ancestry. */
+export function isDescendantWorktree(project: ProjectRecord, originId: string, projects: readonly ProjectRecord[]): boolean {
+  if (!project.worktree || serverOfObject(project.id) !== serverOfObject(originId)) return false;
+  const visited = new Set([project.id]);
+  let parentId: string | undefined = project.worktree.originProjectId;
+  while (parentId && !visited.has(parentId)) {
+    if (serverOfObject(parentId) !== serverOfObject(originId)) return false;
+    if (parentId === originId) return true;
+    visited.add(parentId);
+    parentId = projects.find((parent) => parent.id === parentId)?.worktree?.originProjectId;
+  }
+  return false;
+}
+
+/** Finds the checkout whose Git status describes an absolute path named by another checkout. */
+export function descendantWorktreeFile(projectId: string, path: string, projects: readonly ProjectRecord[]): { projectId: string; path: string } | undefined {
+  if (!path.startsWith('/') || path.split('/').includes('..')) return undefined;
+  const file = `/${path.split('/').filter((part) => part && part !== '.').join('/')}`;
+  let match: { projectId: string; path: string } | undefined;
+  for (const project of projects) {
+    const root = project.cwd.replace(/\/+$/, '');
+    if (!file.startsWith(`${root}/`) || !isDescendantWorktree(project, projectId, projects)) continue;
+    const relative = file.slice(root.length + 1);
+    if (relative && (!match || relative.length < match.path.length)) match = { projectId: project.id, path: relative };
+  }
+  return match;
+}
 
 /** Whether a session belongs to a team member's interactive conversation list (excluding archived sessions and background runs). */
 export function isMemberSession(member: AgentMember, item: Session): boolean {

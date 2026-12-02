@@ -21,6 +21,11 @@ export function toProjectRelative(root: string, target: string): string {
   return relative.split(path.sep).join('/');
 }
 
+/** Git metadata components, including equivalent spellings on case-insensitive and Windows filesystems. */
+export function isGitMetadataPath(relative: string): boolean {
+  return relative.split(path.sep).some(part => /^\.git[. ]*$/i.test(part));
+}
+
 /**
  * Resolve an explicit absolute path that lives outside the project.
  *
@@ -147,6 +152,53 @@ export async function worktreeProjectRoot(root: string, deniedRoots: readonly st
     if (await realpath(candidate).catch(() => path.resolve(candidate)) === container) return real;
   }
   return undefined;
+}
+
+/** Resolve an absolute file path from one project to a registered managed descendant worktree. */
+export async function managedWorktreeFile(
+  origin: Project,
+  input: string,
+  stateDir: string,
+  projects: () => readonly Project[],
+): Promise<{ project: Project; path: string } | undefined> {
+  const expanded = expandHomePath(input);
+  if (!path.isAbsolute(expanded) || expanded.includes('\0')) return undefined;
+  const absolute = path.resolve(expanded);
+  if (!absolute.includes(`${path.sep}worktrees${path.sep}`)) return undefined;
+  const state = await realpath(stateDir).catch(() => stateDir);
+  // Paths emitted by a tool can use either spelling of the state directory (e.g. /tmp on macOS).
+  const container = isWithin(state, absolute) ? state : stateDir;
+  const parts = path.relative(container, absolute).split(path.sep);
+  if (parts[0] !== 'worktrees' || !WORKTREE_PROJECT_HASH.test(parts[1] ?? '') || parts.length < 4) return undefined;
+  const root = path.join(state, ...parts.slice(0, 3));
+  const relative = parts.slice(3).join(path.sep);
+  if (root === origin.cwd) return { project: origin, path: path.join(root, relative) };
+
+  const registered = projects();
+  const owner = registered.find(project => !project.system && project.worktree && project.cwd === root);
+  if (!owner || owner.id === origin.id) return undefined;
+  const byId = new Map(registered.map(project => [project.id, project]));
+  const seen = new Set([owner.id]);
+  let parent = owner.worktree?.originProjectId;
+  while (parent !== origin.id) {
+    if (!parent || seen.has(parent)) return undefined;
+    seen.add(parent);
+    parent = byId.get(parent)?.worktree?.originProjectId;
+  }
+
+  if (await worktreeProjectRoot(root, [stateDir]) !== root) return undefined;
+  return { project: owner, path: await resolveManagedWorktreePath(root, relative, stateDir) };
+}
+
+/** Keep paths read on behalf of a parent inside an already resolved worktree. */
+export async function resolveManagedWorktreePath(root: string, relative: string, stateDir: string): Promise<string> {
+  const target = await resolveScopedPath(root, relative);
+  const real = await realpath(target).catch(() => target);
+  const gitMetadata = [target, real].some(file => isGitMetadataPath(path.relative(root, file)));
+  if (gitMetadata || SECRET_NAME.test(path.basename(target)) || await isSecretPath(real, [stateDir], true, [], undefined, [], root)) {
+    throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+  }
+  return target;
 }
 
 /**

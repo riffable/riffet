@@ -12,6 +12,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, isSessionReference, restoreContext, type ForkSessionResult, type PromptContextReference } from '@/lib/api';
+import { isDescendantWorktree } from '@/lib/project-family';
 import { serverOfObject } from '@/lib/server-routing';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { confirmDialog } from '@/lib/dialogs';
@@ -1478,19 +1479,25 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   }, [session.origin?.kind, parentMember, parent, labelOf, t]);
   const resolveCallSender = useCallback((callId: string, agentName: string): CallSenderInfo => {
     const called = findSession?.(callId);
+    const checkout = called?.origin?.kind === 'call' && called.origin.sessionId === session.id
+      ? referenceProjects?.find((project) => project.id === called.projectId) : undefined;
+    const origin = checkout?.worktree && referenceProjects
+      && (checkout.id === session.projectId || isDescendantWorktree(checkout, session.projectId, referenceProjects))
+      ? { worktreeRoot: checkout.cwd } : {};
     const member = called?.agentMemberId
       ? teamMembers.find((item) => item.id === called.agentMemberId)
       : teamMembers.find((item) => item.name === agentName);
     if (member) {
-      return { kind: 'member', name: member.name, member, sessionId: callId };
+      return { kind: 'member', name: member.name, member, sessionId: callId, ...origin };
     }
     return {
       kind: 'agent',
       name: agentName || (called ? (called.displayTitle ?? called.title ?? labelOf(sessionBackend(called))) : t`其他 Agent`),
       ...(called ? { backendId: sessionBackend(called) } : {}),
       sessionId: callId,
+      ...origin,
     };
-  }, [findSession, teamMembers, labelOf, t]);
+  }, [findSession, referenceProjects, session.id, session.projectId, teamMembers, labelOf, t]);
   // Call sessions already attribute each message bubble to the calling member/Agent (`callSender`),
   // so only fork and handoff sessions need a top lineage banner.
   const runOwnerMember = session.origin?.kind === 'assistant'

@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { FileDeletion, FileVersion } from '../../../../packages/contracts/src/index.js';
 import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
-import { isSecretPath, projectRoot, resolveScopedPath, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { isGitMetadataPath, isSecretPath, projectRoot, resolveScopedPath, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
 
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -21,16 +21,10 @@ export async function resolveWritablePath(root: string, input: string, deniedRoo
   // Judged as named and where it really is: a link into `.git` is `.git`.
   const real = await realTarget(target);
   const realRoot = await realpath(root).catch(() => root);
-  if (gitPart(relative) || gitPart(path.relative(realRoot, real).split(path.sep).join('/'))) throw new AppError('PATH_DENIED', 'Git\'s own files are not changed through the workbench', 403);
+  if (isGitMetadataPath(path.relative(root, target)) || isGitMetadataPath(path.relative(realRoot, real))) throw new AppError('PATH_DENIED', 'Git\'s own files are not changed through the workbench', 403);
   if (await isSecretPath(real, deniedRoots, false, [], undefined, [], await worktreeProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be changed through the workbench', 403);
   return { target, relative };
 }
-
-/**
- * Whether a path goes through Git's folder: any part named `.git` as the disk would match it, so `.GIT` on a disk that ignores
- * case, and `.git.` or `.git ` that Windows trims to it.
- */
-const gitPart = (relative: string) => relative.split('/').some((part) => /^\.git[. ]*$/i.test(part));
 
 /** Where [target] really is: through every link of the deepest folder that exists, then the names still to be created. */
 async function realTarget(target: string): Promise<string> {

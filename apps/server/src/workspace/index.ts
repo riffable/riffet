@@ -4,10 +4,10 @@ import { spawn, execFile } from 'node:child_process';
 import { lstat, mkdir, open, opendir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
+import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, Project, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
-import { expandHomePath, projectRoot, isSecretPath, isWithin, resolveReadablePath, resolveScopedPath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
@@ -247,19 +247,26 @@ export class WorkspaceService {
   private readonly fileIndex = new FileIndex();
   /** Per-project declaration indexes (`symbols/`), opened on first use and closed by `close()`. */
   private readonly symbols: SymbolIndexes;
+  private readonly projects?: () => readonly Project[];
 
   /** Saves, creations, moves and deletions (`write.ts`). */
   readonly writes: FileWrites;
 
-  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void }) {
+  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[] }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
+    if (options.projects) this.projects = options.projects;
     this.writes = new FileWrites({ stateDir: this.stateDir, noteWrite: options.noteWrite });
     this.symbols = new SymbolIndexes({ stateDir: this.stateDir, paths: root => this.fileIndex.paths(root), untracked: root => this.fileIndex.untracked(root) });
   }
 
   /** Stops index builds and parser workers and closes the index files; the server calls it on shutdown. */
   close(): Promise<void> { return this.symbols.close(); }
+
+  /** A read from a parent conversation may name a file by its full path in a managed descendant. */
+  async worktreeFile(project: Project, path: string): Promise<{ project: Project; path: string }> {
+    return (this.projects && await managedWorktreeFile(project, path, this.stateDir, this.projects)) ?? { project, path };
+  }
 
   async scopedPath(project: ProjectRef, filePath: string): Promise<string> {
     return resolveScopedPath(await projectRoot(project), filePath);
@@ -625,10 +632,12 @@ export class WorkspaceService {
     if (wanted.includes('\0') || wanted.split('/').some(part => !part || (part.startsWith('.') && options.only === undefined) || part === '.' || part === '..')) throw missing();
     const target = path.resolve(root, wanted);
     if (!isWithin(root, target)) throw missing();
-    const file = await this.rawFile(project, target, options);
-    const real = await realpath(file.path);
+    const real = await realpath(target).catch(() => { throw missing(); });
     if (!isWithin(await realpath(root), real)) throw missing();
-    if (await isSecretPath(real, [this.stateDir], true, [], this.stateDir, [], await stateProjectRoot(await projectRoot(project), [this.stateDir]))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+    const projectDirectory = await projectRoot(project);
+    if ([target, real].some(file => isGitMetadataPath(path.relative(projectDirectory, file)))) throw missing();
+    if (await isSecretPath(real, [this.stateDir], true, [], this.stateDir, [], await stateProjectRoot(projectDirectory, [this.stateDir]))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+    const file = await this.rawFile(project, target, options);
     return { ...file, ...siteFileType(file.name, file) };
   }
 

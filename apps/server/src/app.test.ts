@@ -2988,6 +2988,51 @@ describe('API authentication boundary', () => {
 });
 
 describe('reading files outside the project', () => {
+  it('reads absolute paths in a registered descendant worktree without granting cross-project writes', async () => {
+    const { call, store, projectDir, stateDir } = await boot({ allowOutsideRead: false });
+    const origin = store.createProject(await realpath(projectDir), 'Origin');
+    const unrelated = store.createProject(await realpath(dirname(projectDir)), 'Other project');
+    const group = join(await realpath(stateDir), 'worktrees', createHash('sha256').update(origin.id).digest('hex').slice(0, 24));
+    const directory = join(group, 'managed-worktree');
+    const stray = join(group, 'unregistered-directory');
+    await mkdir(directory, { recursive: true });
+    await mkdir(stray);
+    const worktree = store.createProject(directory, 'Worktree', { originProjectId: origin.id, branch: 'managed-worktree' });
+    const filename = 'same-name.md';
+    const target = join(directory, filename);
+    await writeFile(join(projectDir, filename), 'main version');
+    await writeFile(target, 'worktree version');
+    await writeFile(join(stray, filename), 'unregistered content');
+    await writeFile(join(directory, '.env'), 'API_KEY=secret');
+    await writeFile(join(directory, '.git'), 'gitdir: ../unrelated');
+    await symlink(join(stateDir, 'access-token'), join(directory, 'credential-link'));
+    const read = (id: string, path: string) => call('GET', `/api/projects/${id}/file?path=${encodeURIComponent(path)}`);
+
+    const preview = await read(origin.id, target);
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json()).toMatchObject({ path: target, content: 'worktree version', editable: false });
+    expect((await read(origin.id, filename)).json().content).toBe('main version');
+    expect((await read(worktree.id, filename)).json()).toMatchObject({ path: filename, content: 'worktree version', editable: true });
+    const stateAlias = join(stateDir, 'worktrees', basename(group), basename(directory), filename);
+    expect((await read(origin.id, stateAlias)).json().path).toBe(target);
+    expect((await read(worktree.id, stateAlias)).json().path).toBe(filename);
+    expect((await call('GET', `/api/projects/${origin.id}/file/raw?download=1&path=${encodeURIComponent(target)}`)).body).toBe('worktree version');
+    const source = join(directory, 'example.ts');
+    await writeFile(source, 'export function worktreeOnly() { return 1; }\nworktreeOnly();\n');
+    const definition = await call('GET', `/api/projects/${origin.id}/code/definition?path=${encodeURIComponent(source)}&line=2&column=1&word=worktreeOnly`);
+    expect(definition.statusCode).toBe(200);
+    expect(definition.json().locations).toContainEqual(expect.objectContaining({ path: source, line: 1 }));
+    const diff = await call('GET', `/api/projects/${origin.id}/git/diff?path=${encodeURIComponent(target)}&commit=abcdef1&from=${encodeURIComponent(join(projectDir, filename))}`);
+    expect(diff.statusCode).toBe(403);
+    expect((await read(unrelated.id, target)).statusCode).toBe(403);
+    for (const denied of [join(stray, filename), join(directory, '.env'), join(directory, '.git'), join(directory, 'credential-link')]) {
+      expect((await read(origin.id, denied)).statusCode, denied).toBe(403);
+    }
+    const write = await call('PUT', `/api/projects/${origin.id}/file`, { path: target, content: 'changed', expectedHash: preview.json().hash });
+    expect(write.statusCode).toBe(403);
+    expect(await readFile(target, 'utf8')).toBe('worktree version');
+  });
+
   it('never serves the workbench state or credential files, even with outside reads enabled', async () => {
     const { call, projectDir, stateDir } = await boot();
     const project = (await call('POST', '/api/projects', { cwd: projectDir })).json() as { id: string };

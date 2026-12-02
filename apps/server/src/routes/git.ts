@@ -9,13 +9,22 @@ import type { RouteDeps } from './deps.js';
 import type { GitLineChange } from '../../../../packages/contracts/src/index.js';
 
 export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps): void {
-  const {store,git}=deps;
+  const {store,git,workspace}=deps;
+  const projectFile=(id:string,filePath:unknown)=>workspace.worktreeFile(store.getProject(id),requireString(filePath,'path',8192));
   const untilGone=(reply:FastifyReply)=>{const controller=new AbortController();reply.raw.once('close',()=>{if(!reply.raw.writableFinished)controller.abort();});return controller.signal;};
   app.get<{Params:{id:string}}>('/api/projects/:id/git/head',async(request)=>git.head(store.getProject(request.params.id)));
   /** A file as `rev` (`HEAD` or a hash) has it; `missing` when that commit lacks it. */
-  app.get<{Params:{id:string};Querystring:{path?:string;rev?:string}}>('/api/projects/:id/git/file',async(request,reply)=>git.fileAtRev(store.getProject(request.params.id),requireString(request.query.path,'path',8192),request.query.rev||'HEAD',untilGone(reply)));
+  app.get<{Params:{id:string};Querystring:{path?:string;rev?:string}}>('/api/projects/:id/git/file',async(request,reply)=>{
+    const file=await projectFile(request.params.id,request.query.path);
+    const result=await git.fileAtRev(file.project,file.path,request.query.rev||'HEAD',untilGone(reply));
+    return file.project.id===request.params.id?result:{...result,path:file.path};
+  });
   /** Blame of lines `start..end` of the working-tree file; the range is cut to the budget (see `GIT_READ_BUDGET`). */
-  app.get<{Params:{id:string};Querystring:{path?:string;start?:string;end?:string}}>('/api/projects/:id/git/blame',async(request,reply)=>git.blame(store.getProject(request.params.id),requireString(request.query.path,'path',8192),Number(request.query.start),Number(request.query.end),untilGone(reply)));
+  app.get<{Params:{id:string};Querystring:{path?:string;start?:string;end?:string}}>('/api/projects/:id/git/blame',async(request,reply)=>{
+    const file=await projectFile(request.params.id,request.query.path);
+    const result=await git.blame(file.project,file.path,Number(request.query.start),Number(request.query.end),untilGone(reply));
+    return file.project.id===request.params.id?result:{...result,path:file.path};
+  });
   /** `fresh=true` reads again even when the project is being followed and nothing is known to have changed. */
   app.get<{Params:{id:string};Querystring:{fresh?:string}}>('/api/projects/:id/git/status',async(request)=>git.status(store.getProject(request.params.id),request.query.fresh==='true'));
   /**
@@ -45,8 +54,25 @@ export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   /** `base` compares the working tree with `checkpoint:<id>` or a commit instead of the index. */
   app.get<{Params:{id:string};Querystring:{path:string;staged?:string;base?:string;commit?:string;from?:string}}>('/api/projects/:id/git/diff',async(request)=>{
-    const {path:file,staged,base,commit,from}=request.query;
-    return git.diff(store.getProject(request.params.id),file,{staged:staged==='true',...(base?{base}:{}),...(commit?{commit}:{}),...(from?{from}:{})});
+    const {path:filePath,staged,base,commit,from}=request.query;
+    const file=await projectFile(request.params.id,filePath);
+    const inWorktree=file.project.id!==request.params.id;
+    let previousPath=from;
+    if(inWorktree&&commit&&from){
+      const previous=await projectFile(request.params.id,path.resolve(file.project.cwd,from));
+      if(previous.project.id!==file.project.id)throw new AppError('INVALID_PATH','Git path must stay inside the project',403);
+      previousPath=previous.path;
+    }
+    let useIndex=staged==='true';
+    if(inWorktree&&staged===undefined&&!base&&!commit){
+      const relative=path.relative(file.project.cwd,file.path).split(path.sep).join('/');
+      const entry=(await git.status(file.project,true)).entries.find(item=>item.path===relative);
+      useIndex=Boolean(entry&&entry.index!==' '&&entry.worktree===' ');
+    }
+    const result=await git.diff(file.project,file.path,{staged:useIndex,...(base?{base}:{}),...(commit?{commit}:{}),...(previousPath?{from:previousPath}:{})});
+    if(!inWorktree)return result;
+    const {version:_version,...readonlyDiff}=result;
+    return {...readonlyDiff,path:file.path};
   });
   /** History, newest first: `all=true` walks every branch and tag, `skip` pages back. */
   app.get<{Params:{id:string};Querystring:{all?:string;skip?:string;limit?:string}}>('/api/projects/:id/git/log',async(request)=>git.log(store.getProject(request.params.id),{all:request.query.all==='true',skip:Number(request.query.skip)||0,...(request.query.limit?{limit:Number(request.query.limit)||undefined}:{})}));

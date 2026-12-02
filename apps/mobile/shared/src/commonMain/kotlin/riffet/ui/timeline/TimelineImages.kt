@@ -319,12 +319,13 @@ internal class TranscriptImageTransformer : com.mikepenz.markdown.model.ImageTra
     @Composable
     override fun transform(link: String): com.mikepenz.markdown.model.ImageData? {
         val files = LocalFileAccess.current
-        val path = localImagePath(link)
+        val localPath = localImagePath(link)
+        val path = localPath?.let { files?.filePath?.invoke(it) }
         val source = when {
             link.startsWith("data:image/") -> ImageSource.DataUrl(link)
             path != null && files != null -> ImageSource.ProjectFile(files.projectId, path)
             link.startsWith("/api/") -> ImageSource.ServerPath(link)
-            path == null -> ImageSource.Web(link)
+            localPath == null -> ImageSource.Web(link)
             else -> return null
         }
         val url = (rememberImageUrl(source) as? ResolvedUrl.Ready)?.url

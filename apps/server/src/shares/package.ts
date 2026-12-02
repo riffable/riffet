@@ -103,7 +103,7 @@ export interface SharePackageOptions {
   snapshot: ShareSnapshot;
   sessionId: string;
   store: Pick<Store, 'getSession' | 'getProject' | 'journal'>;
-  workspace: Pick<WorkspaceService, 'readAttachment' | 'readPreviewImage' | 'rawFile'>;
+  workspace: Pick<WorkspaceService, 'readAttachment' | 'readPreviewImage' | 'rawFile' | 'worktreeFile'>;
   outputDir: string;
   webAssetsDir: string;
   /** Plugin font and background files the snapshot's appearance refers to, and the sharer's avatar, by package-relative name. */
@@ -259,7 +259,8 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
     try {
       let local = reference.path;
       if (path.isAbsolute(local) && isWithin(path.resolve(project.cwd), path.resolve(local))) local = path.relative(project.cwd, local);
-      const file = await workspace.rawFile(project, local, { allowOutside: options.allowOutsideRead === true });
+      const target = await workspace.worktreeFile(project, local);
+      const file = await workspace.rawFile(target.project, target.path, { allowOutside: options.allowOutsideRead === true });
       if (!file.contentType.startsWith('text/html')) throw new Error('Invalid visualization');
       const data = await readFileBounded(file.path, MAX_VISUALIZATION_BYTES);
       const resource = await freeze(data, { name: file.name, mimeType: 'text/html' });
@@ -320,7 +321,8 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
               // macOS's /var -> /private/var alias must not turn a project-local image into
               // an outside read. The workspace reader still checks the canonical target.
               if (path.isAbsolute(local) && isWithin(path.resolve(project.cwd), path.resolve(local))) local = path.relative(project.cwd, local);
-              const { data, mimeType } = await workspace.readPreviewImage(project, local, { allowOutside: options.allowOutsideRead === true, ...(options.generatedImageHomes ? { generatedImageHomes: options.generatedImageHomes } : {}) });
+              const target = await workspace.worktreeFile(project, local);
+              const { data, mimeType } = await workspace.readPreviewImage(target.project, target.path, { allowOutside: options.allowOutsideRead === true, ...(options.generatedImageHomes ? { generatedImageHomes: options.generatedImageHomes } : {}) });
               resource = await freeze(data, { name: path.basename(local), mimeType });
             }
           }

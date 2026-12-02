@@ -8,7 +8,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { copyWithToast } from '@/lib/files';
 import { cn, errorMessage } from '@/lib/utils';
-import { useFileAccess } from './fileAccess';
+import { resolveTranscriptPath, useFileAccess } from './fileAccess';
 import type { VisualizationReference } from '../../../../../packages/timeline/src/index';
 
 function fileName(path: string): string {
@@ -47,17 +47,18 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
   const [previewContent, setPreviewContent] = useState('');
   const [sourceTruncated, setSourceTruncated] = useState(false);
   const name = reference.title?.trim() || fileName(reference.path);
-  const projectId = files?.projectId;
+  const filePath = resolveTranscriptPath(files, reference.path, 'resource');
+  const projectId = filePath ? files?.projectId : undefined;
 
   useEffect(() => {
-    if (!open || !projectId) return;
+    if (!open || !projectId || !filePath) return;
     let current = true;
     setStatus('loading');
     setFailure('');
     setPreviewContent('');
     setSourceTruncated(false);
     setView('preview');
-    void api.preview(projectId, reference.path)
+    void api.preview(projectId, filePath)
       .then((result) => {
         if (!current) return;
         if (result.size > 1_000_000) throw new Error(t`文件超过 1 MB，无法载入交互预览`);
@@ -72,7 +73,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
         setStatus('error');
       });
     return () => { current = false; };
-  }, [open, projectId, reference.path, retry]);
+  }, [open, projectId, filePath, retry]);
 
   const sourceButton = status === 'ready' ? (
     <button
@@ -86,12 +87,12 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
     <button
       type="button"
       className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
-      onClick={() => void copyWithToast(reference.path, t`已复制文件路径`)}
+      onClick={() => void copyWithToast(filePath ?? reference.path, t`已复制文件路径`)}
     ><IconCopy className="size-3.5" /><Trans>复制路径</Trans></button>
   );
 
-  const previewUrl = projectId
-    ? withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/raw?path=${encodeURIComponent(reference.path)}&render=visualize`)
+  const previewUrl = projectId && filePath
+    ? withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/raw?path=${encodeURIComponent(filePath)}&render=visualize`)
     : undefined;
 
   return (
@@ -110,7 +111,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
         <span className="min-w-0 flex-1">
           <span className="block text-xs font-medium text-fg-3"><Trans>交互预览</Trans></span>
           <Tip label={name}><span className="block truncate text-sm font-medium text-fg">{name}</span></Tip>
-          {!projectId && <span className="mt-0.5 block text-xs text-fg-3"><Trans>当前会话未关联项目，无法预览</Trans></span>}
+          {!files?.projectId && <span className="mt-0.5 block text-xs text-fg-3"><Trans>当前会话未关联项目，无法预览</Trans></span>}
         </span>
         <Tip label={reference.path}><span className="hidden max-w-[45%] truncate font-mono text-2xs text-fg-4 sm:block">{reference.path}</span></Tip>
       </button>

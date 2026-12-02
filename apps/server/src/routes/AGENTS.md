@@ -39,6 +39,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 - 终端 WebSocket 的 `error` 带 `request`，指明它回应的是哪条客户端消息（`terminals.ts`）；打开流时遇到的失败不带。客户端只对用户自己的输入、粘贴、释放和主动认领报错，连接时的认领和 resize 失败只改状态（docs/design/system/patterns.md §5.1）。
 - 没有 HTTP 层的录制；用 `apps/server/src/app.test.ts` 与本目录的 `*.test.ts` 经 `app.inject` 验证。
 - 图片 OCR 的项目文件和会话媒体与原图共用读取函数。OCR 使用 `POST` 携带来源，权限仍是 `read`，连接断开时取消识别。只有入口服务器接收未上传的草稿图。
+- 文件读取、代码导航和单文件 Git 查询经 `WorkspaceService.worktreeFile` 识别当前服务器登记的后代 worktree。跨项目读取返回绝对路径。文件写入和 Git 修改仍使用请求路径中的项目。
 
 ## 排障
 

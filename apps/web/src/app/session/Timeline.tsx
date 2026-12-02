@@ -20,6 +20,7 @@ import { MemberAvatar } from '../team/MemberAvatar';
 import { MessageWithMentions, unwrittenMentions } from './agentMentions';
 import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase } from './delivery';
 import { FailureDetails } from './FailureDetails';
+import { FileAccessContext, resolveCallFilePath, useFileAccess } from './fileAccess';
 import { Markdown } from './Markdown';
 import { MarkedIndicator, MarkMenuItem, markBodies, type MarkTarget } from './marks';
 import { MessageAttachments } from './MessageAttachments';
@@ -159,11 +160,21 @@ export interface CallSenderInfo {
   member?: AgentMember;
   backendId?: NativeBackendId;
   sessionId?: string;
+  worktreeRoot?: string;
 }
 
 export type MessageSender =
   | { kind: 'owner'; owner?: { name?: string; avatar?: { url: string } } }
   | CallSenderInfo;
+
+function CallResultMarkdown({ text, worktreeRoot }: { text: string; worktreeRoot?: string }) {
+  const files = useFileAccess();
+  const worktreeFiles = useMemo(() => files && {
+    ...files,
+    sourcePath: (path: string) => resolveCallFilePath(path, worktreeRoot),
+  }, [files, worktreeRoot]);
+  return <FileAccessContext.Provider value={worktreeFiles}><Markdown text={text} /></FileAccessContext.Provider>;
+}
 
 export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, time, footerPinned, metaSlot, dimmed, run, failureShown = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
   /** The turn stopped with nothing after this prompt, so the prompt is where 已停止 is told. */
@@ -224,6 +235,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
     ? <button type="button" disabled={runActionPending} onClick={() => onContinueNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}>{recovery.queuedRunIds.length ? <Trans>继续发送 {recovery.queuedRunIds.length} 条消息</Trans> : <Trans>继续对话</Trans>}</button>
     : null;
   const peerSender = sender && sender.kind !== 'owner' ? sender : undefined;
+  const worktreeRoot = peerSender?.worktreeRoot;
   const senderAvatar = !sender ? null
     : sender.kind === 'owner'
       ? <OwnerAvatar owner={sender.owner} size={16} className="shrink-0" />
@@ -242,8 +254,9 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
         peerSender ? 'bg-accent-soft ring-1 ring-inset ring-accent/15' : 'bg-bubble',
         dimmed && 'line-through decoration-fg-4',
       )}>
-        {markdown ? (
-          <Markdown text={quoted.body} />
+        {markdown ? (worktreeRoot || branch
+          ? <CallResultMarkdown text={quoted.body} worktreeRoot={worktreeRoot} />
+          : <Markdown text={quoted.body} />
         ) : (
           <MessageWithMentions
             text={quoted.body}

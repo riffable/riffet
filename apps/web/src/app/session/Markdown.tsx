@@ -20,7 +20,7 @@ import { escapeCurrencyDollars, normalizeSlashMath } from './dollarMath';
 import { alignListFences } from './listFences';
 import { CODE_PADDING, CODE_TEXT } from './codeSurface';
 import { ContentFence } from './ContentFence';
-import { codeFileMention, markdownLinkTarget, previewOnPlainClick, useFileAccess } from './fileAccess';
+import { codeFileMention, markdownLinkTarget, previewOnPlainClick, resolveTranscriptPath, useFileAccess } from './fileAccess';
 import { ZoomableImage } from './ImageViewer';
 import { localImagePath, useImageSource } from './imageSource';
 import { useTranscriptResources } from './transcriptResources';
@@ -402,7 +402,8 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
   if (target.kind === 'web') return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
   // Only file links are left here; without a file service they are plain text (and `files` narrows below).
   if (!files) return <Tip label={href}><span>{children}</span></Tip>;
-  const path = files.resolve?.(target.path) ?? target.path;
+  const path = resolveTranscriptPath(files, target.path);
+  if (!path) return <Tip label={href}><span>{children}</span></Tip>;
   if (!files.open) {
     return (
       <a
@@ -438,7 +439,8 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
   const target = files?.open && !className ? codeFileMention(text) : undefined;
   if (!target || !files?.open) return <code className={className}>{children}</code>;
   const open = files.open;
-  const path = files.resolve?.(target.path) ?? target.path;
+  const path = resolveTranscriptPath(files, target.path);
+  if (!path) return <code className={className}>{children}</code>;
   return (
     <Tip label={t`在右侧预览 ${path}${target.line ? `:${target.line}` : ''}`}>
       <a
@@ -458,12 +460,16 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
 function MarkdownImage({ src, alt }: { src: string; alt: string }) {
   const { t } = useLingui();
   const imageSource = useImageSource();
+  const files = useFileAccess();
   const path = localImagePath(src);
   const resources = useTranscriptResources();
   const linked = useContext(InsideLink);
-  if (resources && path && !imageSource(path)) return <span className="text-xs text-fg-3">{alt || t`图片不可用`}</span>;
+  const filePath = path && resolveTranscriptPath(resources ? undefined : files, path, 'resource');
+  if (path && !filePath) return <span className="text-xs text-fg-3">{alt || t`图片不可用`}</span>;
+  const image = filePath ? imageSource(filePath) : undefined;
+  if (resources && path && !image) return <span className="text-xs text-fg-3">{alt || t`图片不可用`}</span>;
   if (resources && src.startsWith('/api/')) return <span className="text-xs text-fg-3">{alt || t`图片不可用`}</span>;
-  const resolved = (path && imageSource(path)) || src;
+  const resolved = image || src;
   const label = path ?? (alt || undefined);
   return <ZoomableImage src={resolved} name={alt || path?.split('/').pop() || t({ message: '图片', context: 'session-image-name' })} {...(label ? { label } : {})} maxHeight={448} className="my-1" placeholder={linked ? 'small' : 'large'} />;
 }

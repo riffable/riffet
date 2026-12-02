@@ -29,6 +29,7 @@ function harness(members: AgentMember[] = [], options: {
   callerMcpTimeoutSeconds?: AgentCallDeps['callerMcpTimeoutSeconds'];
   beforeOpenReturns?(run: Run): void | Promise<void>;
   beforeRead?(): void | Promise<void>;
+  worktreePath?: string;
 } = {}) {
   const store = new Store(':memory:');
   const project = store.createProject('/tmp/agent-calls', 'Example');
@@ -75,7 +76,10 @@ function harness(members: AgentMember[] = [], options: {
     callerMcpTimeoutSeconds: options.callerMcpTimeoutSeconds,
     catalog: async backendId => backendId === CODEX.backendId ? ({ ...CODEX, models: MODELS, defaultModel: 'gpt-5.5' }) : DROID,
     usage: async () => undefined,
-    worktree: async () => { throw new AppError('NO_WORKTREE', 'not in this test'); },
+    worktree: async originProjectId => {
+      if (!options.worktreePath) throw new AppError('NO_WORKTREE', 'not in this test');
+      return store.createProject(options.worktreePath, 'Call worktree', { originProjectId, branch: 'riffet/call' });
+    },
     cancel,
     interruptRun,
     systemCommand: commandId => commandId.startsWith('wakeup-'),
@@ -188,6 +192,19 @@ describe('AgentCallService', () => {
     h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     await h.settle();
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(1);
+  });
+
+  it('includes the worktree directory in a background answer sent to the caller', async () => {
+    const worktreePath = '/tmp/call worktree';
+    const h = open = harness([], { worktreePath });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const result = await h.service.agentCall(caller, { agent: 'codex', prompt: 'edit the readme', mode: 'work', worktree: true, wait: 0 });
+    const answer = '[README](README.md)';
+    h.finish(h.store.listRuns(result.call)[0]!, answer);
+    await h.settle();
+    const delivered = h.messages.find(item => item.sessionId === caller.id);
+    expect(delivered?.text).toContain(`\nResolve relative file links against worktreePath: "${worktreePath}"\n`);
+    expect(delivered?.text.endsWith(`\n\n${answer}`)).toBe(true);
   });
 
   it.each(['completion', 'release'])('keeps the answer owed until an unconfirmed call reaches %s', async outcome => {

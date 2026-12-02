@@ -14,6 +14,7 @@ struct ConversationMarkdown: View {
     let source: String
     let workbench: Workbench
     let projectID: String
+    let filePath: ((String) -> String?)?
     var compact = false
     var stateID: String? = nil
     @State private var linkTarget: ConversationLinkTarget?
@@ -23,12 +24,13 @@ struct ConversationMarkdown: View {
     @StateObject private var holder: ConversationMarkdownHolder
     private var content: ConversationMarkdownContent { holder.content }
 
-    init(source: String, workbench: Workbench, projectID: String, compact: Bool = false, stateID: String? = nil) {
+    init(source: String, workbench: Workbench, projectID: String, compact: Bool = false, stateID: String? = nil, filePath: ((String) -> String?)? = nil) {
         self.source = source
         self.workbench = workbench
         self.projectID = projectID
         self.compact = compact
         self.stateID = stateID
+        self.filePath = filePath
         // First frame carries the parsed content (see
         // `ConversationMarkdownContent.preRendered`): an initially empty
         // markdown would measure as zero height off-screen and then pop to
@@ -80,7 +82,7 @@ struct ConversationMarkdown: View {
         .onAppear { content.update(source) }
         .onDisappear { content.cancel() }
         .environment(\.openURL, OpenURLAction { url in
-            switch ConversationLinkTarget.route(url, workbench: workbench, projectID: projectID) {
+            switch ConversationLinkTarget.route(url, workbench: workbench, projectID: projectID, filePath: filePath) {
             case let .some(.page(target)): linkTarget = target; return .handled
             case .some(.system): return .systemAction
             case nil: return .discarded
@@ -93,9 +95,27 @@ struct ConversationMarkdown: View {
         switch segment {
         case let .blocks(parts): partsView(parts, statePath: statePath + ".blocks")
         case let .math(tex): ConversationMath(tex: tex, workbench: workbench)
-        case let .image(alt, src): ConversationImage(workbench: workbench, projectID: projectID, source: src, label: alt)
-        case let .visualization(path, title, _): ConversationVisualizationLink(workbench: workbench, projectID: projectID, path: path, title: title)
+        case let .image(alt, src):
+            if let source = imageSource(src) {
+                ConversationImage(workbench: workbench, projectID: projectID, source: source, label: alt)
+            }
+        case let .visualization(path, title, _):
+            if let source = scopedFilePath(path) {
+                ConversationVisualizationLink(workbench: workbench, projectID: projectID, path: source, title: title)
+            }
         }
+    }
+
+    private func scopedFilePath(_ path: String) -> String? {
+        guard let filePath else { return path }
+        return filePath(path)
+    }
+
+    private func imageSource(_ source: String) -> String? {
+        guard let filePath else { return source }
+        if let url = URL(string: source), url.scheme != nil { return url.isFileURL ? filePath(url.path) : source }
+        if source.hasPrefix("/api/") || source.hasPrefix("//") { return source }
+        return filePath(source.removingPercentEncoding ?? source)
     }
 
     /// `muted` is a quote's tone: prose draws its own colour, so it is passed down rather than styled from outside.
@@ -122,7 +142,8 @@ struct ConversationMarkdown: View {
         case let .heading(level, text): return AnyView(ConversationInlineText(source: text, origin: workbench.baseURL, textStyle: level < 2 ? .title2 : level == 2 ? .title3 : .headline, bold: true, secondary: compact || muted, leading: ConversationProse.headingLeading, findOffset: findOffsets?[statePath]).padding(.top, compact ? 4 : 8).accessibilityAddTraits(.isHeader))
         case let .code(language, text):
             if ["math", "latex", "tex"].contains(language?.lowercased() ?? "") { return AnyView(ConversationMath(tex: text, workbench: workbench)) }
-            return AnyView(ConversationCode(text: text, language: language, workbench: workbench, projectID: projectID, stateID: stateID.map { $0 + "." + statePath + ".code" }))
+            return AnyView(ConversationCode(text: text, language: language, workbench: workbench, projectID: projectID,
+                                            stateID: stateID.map { $0 + "." + statePath + ".code" }, filePath: filePath))
         case let .quote(parts): return AnyView(HStack(alignment: .top, spacing: 10) { RoundedRectangle(cornerRadius: 2).fill(palette.line).frame(width: 3); partsView(parts, statePath: statePath + ".quote", muted: true) }.fixedSize(horizontal: false, vertical: true))
         case let .list(ordered, start, items):
             // Items 6 apart, a second paragraph in an item 10 below the first, a nested list 4 (the web's `li`).
@@ -273,6 +294,7 @@ struct ConversationCode: View {
     var capped = true
     /// Stable transcript identity; standalone file/preview pages keep their local state by default.
     var stateID: String? = nil
+    var filePath: ((String) -> String?)? = nil
     @ScaledMetric(relativeTo: .footnote) private var outputLineHeight = 19.0
     @ScaledMetric(relativeTo: .body) private var codeLineHeight = 20.0
     @Environment(\.colorScheme) private var scheme
@@ -332,7 +354,8 @@ struct ConversationCode: View {
                 if isDiagram || ["html", "htm", "svg"].contains(language?.lowercased() ?? "") {
                     ConversationCodePreview(source: text, language: language ?? "mermaid", workbench: workbench)
                 } else {
-                    ConversationMarkdown(source: text, workbench: workbench, projectID: projectID, stateID: stateID.map { $0 + ".preview" }).padding(12)
+                    ConversationMarkdown(source: text, workbench: workbench, projectID: projectID,
+                                         stateID: stateID.map { $0 + ".preview" }, filePath: filePath).padding(12)
                 }
             } else {
                 // Lines never wrap: the block keeps a fixed cap and scrolls inside, up and down and sideways,
@@ -463,12 +486,13 @@ enum ConversationLinkTarget: Identifiable {
     enum Route { case page(ConversationLinkTarget), system }
 
     /// nil: not a link this app opens.
-    @MainActor static func route(_ url: URL, workbench: Workbench, projectID: String) -> Route? {
+    @MainActor static func route(_ url: URL, workbench: Workbench, projectID: String, filePath: ((String) -> String?)? = nil) -> Route? {
         // A server path (`/api/…`) is not a project file: open it against the server, authenticated.
         if url.scheme == nil, url.path.hasPrefix("/api/"), let resolved = ConversationServerPath.url(url.absoluteString, base: workbench.resources.baseURL) {
             return .page(.server(.init(url: resolved)))
         }
         if let target = FileLink.parse(url) {
+            if let filePath { return filePath(target.path).map { .page(.file(.init(path: $0, line: target.line))) } }
             // A bare file name written in prose names the file the conversation's tools touched.
             let items = workbench.grouping?.items ?? []
             let path = FileMentionsKt.resolveFileMention(path: target.path, files: FileMentionsKt.conversationFiles(items: items, root: workbench.project(projectID)?.cwd))

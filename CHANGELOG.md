@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - While scrolling on Android or iPhone, the session list and transcript hold routine background updates until scrolling stops. Approval requests, questions, and failures still appear during a scroll.
 - Images an Agent's tools read or return stay visible in the conversation after the file is moved or deleted, and large images returned by Pi, Droid, Antigravity and Cursor tools are shown instead of being left out.
+- Conversations can preview and download files from a called Agent’s worktree and open its Git diff from the output list. Links to those files keep pointing to the worktree when the calling project has a file with the same name.
 - New project-scoped team members now start with the task board disabled by default, and built-in `riffet:*` skills are filtered to each member's enabled task-board and delegation capabilities.
 - On the web, a team member in the sidebar now expands to list its main conversation, topics and incoming calls; the member page no longer has a separate conversation column.
 - The Mac sidebar gains a Team group: a member row expands to its conversations and can start a new conversation with that member, in the order arranged on the web.

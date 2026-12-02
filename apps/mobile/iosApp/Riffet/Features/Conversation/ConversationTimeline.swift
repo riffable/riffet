@@ -285,7 +285,8 @@ struct ConversationTimelineItem: View {
                     ConversationSessionReferenceChip(workbench: workbench, recipientID: user.event.sessionId, reference: reference)
                 }
                 if let delivery = CallDeliveryKt.parseCallDelivery(text: user.text) {
-                    CallDeliveryBubble(workbench: workbench, projectID: projectID, delivery: delivery, at: user.event.createdAt)
+                    CallDeliveryBubble(workbench: workbench, projectID: projectID, callerSessionID: user.event.sessionId,
+                                       delivery: delivery, at: user.event.createdAt)
                 } else if !user.text.isEmpty {
                     Text(conversationUserMessageText(CallDeliveryKt.stripCallBrief(text: user.text), linkColor: palette.accent, underlineColor: palette.lineStrong).highlighting(findHighlight, only: findHighlight?.nth, color: palette.warning.opacity(0.4))).riffetFont(.body).lineSpacing(5).foregroundStyle(palette.fg).tint(palette.accent).textSelection(.enabled)
                         .padding(.horizontal, 14).padding(.vertical, 10)
