@@ -40,6 +40,8 @@ const EMAIL_NOT = /^(?:this|return|break|continue|super)@|\.(?:png|jpe?g|gif|web
 const HOME_PLACEHOLDER = /^(?:[^\w$*{].*|<.*|x|linuxbrew|me|you|user|username|name|your-?name|example|<[^>]*>|\$\{?\w+\}?|\{[^}]*\}|\*|foo|bar|test|runner|shared|Shared|Library|Guest|root)$/i;
 const PRIVATE_IP = /(?<![\w.])(?:10(?:\.\d{1,3}){3}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2})(?![\w.]*\w)/g;
 const IP_DOCS = /^(?:10\.0\.0\.[0-9]|192\.168\.(?:0|1)\.(?:1|2|10|100)|192\.168\.0\.0|10\.0\.0\.0)$/;
+// RFC 6598's published CIDR block is safe to name. Individual addresses still get checked.
+const SHARED_ADDRESS_BLOCK = /^100\.64\.0\.0\/10\b/;
 
 const mask = value => value.length <= 6 ? '***' : `${value.slice(0, 2)}***${value.slice(-2)}`;
 const TOKENS = [
@@ -64,6 +66,7 @@ function scanLine(line, lenient, wordsOnly) {
   if (words.some(pattern => pattern.test(line))) found.push({ category: 'private word', rule: 'denylist' });
   if (wordsOnly) return found;
   for (const match of lenient ? [] : line.matchAll(PRIVATE_IP)) {
+    if (SHARED_ADDRESS_BLOCK.test(line.slice(match.index))) continue;
     if (!IP_DOCS.test(match[0])) found.push({ category: 'private IP', rule: 'ipv4', value: mask(match[0]) });
   }
   for (const match of lenient ? [] : line.matchAll(/(?<![\w.~])\/(?:Users|home)\/([^/\s'"`)\]}>:;,\\]+)/g)) {
