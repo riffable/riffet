@@ -23,6 +23,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Saved API keys and secrets on the web (providers, voice input, plugins, channel bots) show their last four characters, and can be shown or copied on demand. Reading one is refused over an unencrypted remote connection and through a server link, and each read is listed in the security record.
 
+- A message sent to a Cursor team member as its CLI resumes no longer arrives as a stray user message holding a stretch of the member's rules. A message the CLI did not receive whole is marked as not sent and can be restored and sent again.
+
 ## 0.13.0 - 2026-12-02
 
 ### Workbench

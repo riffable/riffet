@@ -32,6 +32,11 @@ const now = () => Date.now();
 export const CLI_BUSY_LIMIT_MS = 3 * 60_000;
 /** The terminal service refuses these launches before any process exists (`terminal/service.ts#assertLaunchSpec`). */
 const LAUNCH_REFUSED = new Set(['NATIVE_LAUNCH_REQUIRED', 'NATIVE_LAUNCH_INVALID', 'NATIVE_LAUNCH_CWD_INVALID', 'NATIVE_LAUNCH_ENV_INVALID']);
+/**
+ * A backend wrote the message, saw the CLI hold only part of it, emptied the prompt and never submitted it
+ * (Cursor: `plugins/riffet/cursor/native/service.ts#writePrompt`). Past the fence, yet nothing ran.
+ */
+const INPUT_NOT_TAKEN = 'NATIVE_INPUT_NOT_TAKEN';
 
 export interface SessionDispatchOptions {
   intervalMs?: number;
@@ -557,15 +562,15 @@ export class SessionActor {
     if (delivery === 'cancelled' || delivery === 'observed') return;
     const message = error instanceof Error ? error.message : '无法执行消息';
     const code = error instanceof AppError ? error.code : '';
-    if (delivery === 'dispatching' && LAUNCH_REFUSED.has(code)) {
-      // The fence went down before the spawn, but the terminal service refused the launch before any process
-      // existed: nothing was written, so this is a plain failure the message can be restored from, not an
-      // unconfirmed send. Dropping `dispatchAt` is what lets `control.ts#canRestore` offer it back.
+    if (delivery === 'dispatching' && (LAUNCH_REFUSED.has(code) || code === INPUT_NOT_TAKEN)) {
+      // The fence went down, but either the terminal service refused the launch before any process existed or
+      // the backend withdrew a partial write unsubmitted: nothing ran, so this is a plain failure the message can
+      // be restored from, not an unconfirmed send. Dropping `dispatchAt` is what lets `control.ts#canRestore` offer it back.
       const { dispatchAt: _dispatchAt, ...timings } = run.native?.timings ?? {};
       this.store.transitionNativeRun(runId, ['dispatching'], {
         delivery: 'failed', stage: 'prepare', timings,
         diagnostic: { code, message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() },
-      }, { state: 'failed', error: 'CLI 无法启动，消息未发送' });
+      }, { state: 'failed', error: code === INPUT_NOT_TAKEN ? 'CLI 未完整收到消息，消息未发送' : 'CLI 无法启动，消息未发送' });
     } else if (delivery === 'dispatching' || delivery === 'input_sent') {
       this.store.transitionNativeRun(runId, [delivery], {
         delivery: 'uncertain', stage: 'confirmation',

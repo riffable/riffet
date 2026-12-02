@@ -1089,6 +1089,24 @@ describe('NativeDispatcher durable delivery', () => {
     expect(native.deliverCalls).toHaveLength(1);
   });
 
+  it('fails a write the backend withdrew unsubmitted, restorably, instead of leaving it unconfirmed', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = createSession(), run = accept(session.id, 'command-not-taken', 'inspect the project');
+    store.updateSession(session.id, { terminalId: `terminal-${session.id}`, state: 'running' });
+    saveNativeTerminal(store, store.getSession(session.id));
+    const native = new FakeNative(store), runtime = makeRuntime(), send = dispatcher(store, native, runtime, workspace);
+    native.failAfterWrite = new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI did not receive the whole message; it was not sent', 409);
+    cleanups.push(() => store.close(), () => send.close());
+
+    send.kick();
+    await until(() => store.getRun(run.id).native?.delivery === 'failed', 'withdrawn write to fail the run');
+    expect(store.getRun(run.id)).toMatchObject({ state: 'failed', native: { stage: 'prepare', diagnostic: { code: 'NATIVE_INPUT_NOT_TAKEN' } } });
+    expect(store.getRun(run.id).native?.timings?.dispatchAt).toBeUndefined();
+    send.kick();
+    await pause();
+    expect(native.deliverCalls).toHaveLength(1);
+  });
+
   it.each([
     { delivery: 'input_sent' as const, terminalState: 'running' as const },
     { delivery: 'observed' as const, terminalState: 'detached' as const },

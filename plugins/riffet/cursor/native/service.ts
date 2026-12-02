@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { ApprovalMode, NativeInteractionResponse, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Session } from '@contracts';
 import { AppError, KeyedTurnTrackers, firstMessageTitlePatch, nativeTitlePatch, wallClock, type AwakeClock, type StatsSink } from '@riffet/plugin-api/kit';
 import { type AgentProjectView, type AgentSessionView, type AgentTerminalControl, type AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
-import { cursorAgentAdapter, CURSOR_AGENT_READY_PATTERN, cursorComposerHoldsPrompt, cursorPromptBar, cursorPromptBarEmpty } from '../cli-adapter.js';
+import { cursorAgentAdapter, CURSOR_AGENT_READY_PATTERN, cursorComposerHoldsPrompt, cursorComposerWriteBroken, cursorPromptBar, cursorPromptBarEmpty } from '../cli-adapter.js';
 import { approvalArgs, cursorApiUpstream, cursorLaunchSpec, runCursor, type CursorLaunchProfile } from '../cli-driver.js';
 import type { CursorPort } from '../host-port.js';
 import { strictInputHandle } from './strict-input-handle.js';
@@ -134,6 +134,14 @@ const CURSOR_SUBMIT_UNSEEN_RECHECK_MS = 500;
 const CURSOR_SUBMIT_UNSEEN_MS = 3_000;
 /** How many extra Enters one written prompt may cost while the bar keeps holding it. */
 const CURSOR_SUBMIT_RESEND_LIMIT = 3;
+/**
+ * How many times one prompt is written when the bar shows it mangled, and the pause before a rewrite (times the
+ * attempt). The first pause outlasts the ~1–1.5 s stall after a cold `--resume` that loses the start of a paste.
+ */
+const CURSOR_PASTE_ATTEMPTS = 3;
+const CURSOR_PASTE_RETRY_MS = 1_500;
+/** Ctrl+U presses spent emptying a mangled draft: two per row of a paste that came in as plain text, with room to spare. */
+const CURSOR_DISCARD_PRESS_LIMIT = 80;
 /**
  * How long a stop may take to confirm. It covers the moment after a submit in which Ctrl+C cannot
  * act yet (a second or more until `ctrl+c to stop` shows), plus one repeated press.
@@ -502,11 +510,50 @@ export class NativeService {
       if (this.hasOpenTurn(current, this.activeLiveTurn(current))) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
       await this.clearComposerInput(control, screen);
       await beforeWrite(await this.deliveryTarget(session.id, info));
-      // Write, then submit: `paste(text, true)` presses Enter 80 ms after the bytes, and a press that
-      // arrives before the CLI has taken the write goes nowhere. The prompt bar is the arbiter.
-      await control.paste(text, false);
-      await this.submitPaste(control, text);
+      await this.writePrompt(control, text);
     });
+  }
+
+  /**
+   * Write, then submit: `paste(text, true)` presses Enter 80 ms after the bytes, and a press that
+   * arrives before the CLI has taken the write goes nowhere. The prompt bar is the arbiter.
+   *
+   * A bar that shows the write mangled (`cursorComposerWriteBroken`: a CLI stalled after a cold
+   * `--resume` lost the start of a large paste) is never submitted. It is emptied and written again
+   * once the CLI has had time to catch up; a write that stays mangled is emptied and reported as not
+   * sent, so the message can be restored rather than a stretch of it running as a turn.
+   */
+  private async writePrompt(control: AgentTerminalControl, text: string): Promise<void> {
+    for (let attempt = 1; ; attempt += 1) {
+      await control.paste(text, false);
+      const shown = await this.waitForComposerText(control, text);
+      const screen = shown ? undefined : await control.screen().catch(() => undefined);
+      if (!screen || !cursorComposerWriteBroken(screen, text)) return await this.submitPaste(control, text, shown);
+      const after = await this.discardComposerDraft(control);
+      // A CLI that left idle ran something on its own (a stray line break in the bytes it got): sent, but not as written.
+      if (after === 'left-idle') throw new AppError('NATIVE_INPUT_PARTIAL', 'The CLI started a turn from part of the message', 409);
+      if (after === 'stuck' || attempt >= CURSOR_PASTE_ATTEMPTS) {
+        throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI did not receive the whole message; it was not sent', 409);
+      }
+      await new Promise(resolve => setTimeout(resolve, CURSOR_PASTE_RETRY_MS * attempt));
+    }
+  }
+
+  /**
+   * Empty the prompt bar of a draft Riffet wrote. cursor-agent's Ctrl+U clears one row's text or joins it to
+   * the row above, so a multi-line draft takes about two presses per row. Presses are written one at a time:
+   * the CLI drops whatever follows `\x15` in the same stdin chunk (`clearComposerInput`). `stuck` is a bar that
+   * still holds text when the presses run out; `left-idle` is a CLI that is no longer idle.
+   */
+  private async discardComposerDraft(control: AgentTerminalControl): Promise<'empty' | 'stuck' | 'left-idle'> {
+    for (let presses = 0; ; presses += 1) {
+      const screen = await control.screen().catch(() => undefined);
+      if (screen !== undefined && parseScreen(screen).phase !== 'idle') return 'left-idle';
+      if (screen !== undefined && cursorPromptBarEmpty(screen)) return 'empty';
+      if (presses >= CURSOR_DISCARD_PRESS_LIMIT) return 'stuck';
+      await control.keys(['C-u']);
+      await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS * 2));
+    }
   }
 
   /**
@@ -521,8 +568,7 @@ export class NativeService {
    * never took stays there. `CURSOR_SUBMIT_RESEND_LIMIT` bounds the presses; past that the CLI is
    * left alone and the dispatcher's own confirmation decides the run.
    */
-  private async submitPaste(control: AgentTerminalControl, text: string): Promise<void> {
-    const shown = await this.waitForComposerText(control, text);
+  private async submitPaste(control: AgentTerminalControl, text: string, shown: boolean): Promise<void> {
     await control.keys(['Enter']);
     if (!text) return;
     // The bar stays the arbiter for a bounded window: a paste that renders late, or a screen read that fails once, must not

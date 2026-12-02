@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cursorAgentAdapter, cursorAgentProjectSlug, cursorAgentTranscriptPath, cursorComposerHoldsPrompt, cursorPromptBar, cursorPromptBarEmpty, CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN } from './cli-adapter.js';
+import { cursorAgentAdapter, cursorAgentProjectSlug, cursorAgentTranscriptPath, cursorComposerHoldsPrompt, cursorComposerWriteBroken, cursorPromptBar, cursorPromptBarEmpty, CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN } from './cli-adapter.js';
 
 describe('cursor-agent adapter', () => {
   it('slugs the project directory the way the CLI does', () => {
@@ -104,7 +104,24 @@ describe('reading whether the cursor prompt bar still holds a written prompt', (
 
   it('recognizes cursor-agent collapsed multi-line paste placeholders in the prompt bar', () => {
     const multiLine = '<riffet-member>\nrules\n</riffet-member>\n\n你是谁';
-    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +145 lines]'), multiLine)).toBe(true);
-    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +145 lines]'), '短单行')).toBe(false);
+    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +5 lines]'), multiLine)).toBe(true);
+    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +5 lines]'), '短单行')).toBe(false);
+  });
+
+  // 2026-12-02: a cold `--resume` lost the start of a 15 KB standing-member paste, bracket marker included;
+  // ~1 KB from its middle was typed into the bar as plain text and Enter submitted it as the user's turn.
+  it('reads a long paste that lost its start as mangled, not as the prompt', () => {
+    const rules = Array.from({ length: 60 }, (_, index) => `- 规则 ${index}：阅读面与概览面分治，面与底永远差一步。`).join('\n');
+    const seeded = `<riffet-member>\n${rules}\n</riffet-member>\n\n也做减法，然后 review 本次改动，提交`;
+    const stretch = ['  → - 规则 20：阅读面与概览面分治，面与底永远差一步。', '    - 规则 21：阅读面与概览面分治，面与底永'].join('\n');
+    expect(cursorComposerWriteBroken(pane(stretch), seeded)).toBe(true);
+    expect(cursorComposerHoldsPrompt(pane(stretch), seeded)).toBe(false);
+    const lines = seeded.split('\n').length;
+    expect(cursorComposerWriteBroken(pane(`  → [Pasted text #1 +${lines - 40} lines]`), seeded)).toBe(true);
+    expect(cursorComposerWriteBroken(pane(`  → [Pasted text #1 +${lines} lines]`), seeded)).toBe(false);
+    expect(cursorComposerHoldsPrompt(pane(`  → [Pasted text #1 +${lines} lines]`), seeded)).toBe(true);
+    // Shown whole as text (a CLI that stops folding), its ending is in view.
+    expect(cursorComposerWriteBroken(pane('  → - 规则 59：阅读面与概览面分治，面与底永远差一步。\n    </riffet-member>\n    也做减法，然后 review 本次改动，提交'), seeded)).toBe(false);
+    expect(cursorComposerWriteBroken(pane('  → Add a follow-up'), seeded)).toBe(false);
   });
 });

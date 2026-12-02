@@ -136,6 +136,7 @@ export function cursorComposerHoldsPrompt(screen: string, text: string): boolean
   const barLines = cursorPromptBarLines(screen);
   const prompt = text.replace(/\s+/g, '');
   if (!barLines || !prompt) return false;
+  if (composerWriteBroken(barLines, text)) return false;
   const firstShown = barLines[0]!.replace(/^\s*→/, '').replace(/\s+/g, '');
   const fullShown = [barLines[0]!.replace(/^\s*→/, ''), ...barLines.slice(1)].join('').replace(/\s+/g, '');
   if (fullShown.includes(prompt.slice(0, PROMPT_BAR_PROMPT_CHARS))) return true;
@@ -155,6 +156,39 @@ export function cursorComposerHoldsPrompt(screen: string, text: string): boolean
     }
   }
   return false;
+}
+
+/**
+ * Whether the prompt bar shows a mangled copy of a pasted prompt — something Enter must never submit.
+ *
+ * cursor-agent (2026.11.22, `onPaste`) folds a bracketed paste longer than 800 characters into
+ * `[Pasted text #N +L lines]`, L being its line count. Right after a cold `--resume` the CLI can stall
+ * long enough to lose the start of a large paste, bracket marker included; the bytes that do arrive
+ * are then typed into the bar as plain text, a stretch from the middle of the prompt. Two shapes give
+ * that away: a placeholder whose line count is not the prompt's, and a long prompt shown as plain text
+ * without its own ending (the bar keeps the end of a draft in view, so a whole one always shows it).
+ */
+export function cursorComposerWriteBroken(screen: string, text: string): boolean {
+  const barLines = cursorPromptBarLines(screen);
+  return Boolean(barLines && text.trim()) && composerWriteBroken(barLines!, text);
+}
+
+/** cursor-agent's fold threshold, after it widens tabs to two spaces. */
+const CURSOR_PASTE_FOLD_CHARS = 800;
+
+function composerWriteBroken(barLines: string[], text: string): boolean {
+  const bar = barLines.join('\n');
+  if (CURSOR_PROMPT_EMPTY_LINE.test(barLines[0]!)) return false;
+  const folded = /\[Pasted text #\d+\s+\+(\d+)\s+lines?\]/i.exec(bar);
+  if (folded) {
+    // tmux sends line feeds as carriage returns; a CRLF pair may reach the CLI as one break or two.
+    const shown = Number(folded[1]);
+    return shown !== text.split(/\r\n|\r|\n/).length && shown !== text.split(/\r|\n/).length;
+  }
+  if (CURSOR_PASTED_TEXT_PLACEHOLDER_PATTERN.test(bar) || CURSOR_IMAGE_PLACEHOLDER_PATTERN.test(bar)) return false;
+  if (text.replace(/\t/g, '  ').length <= CURSOR_PASTE_FOLD_CHARS) return false;
+  const shown = [barLines[0]!.replace(/^\s*→/, ''), ...barLines.slice(1)].join('').replace(/\s+/g, '');
+  return !shown.includes(text.replace(/\s+/g, '').slice(-PROMPT_BAR_PROMPT_CHARS));
 }
 
 /** The single source of truth for how the Cursor plugin launches cursor-agent. */

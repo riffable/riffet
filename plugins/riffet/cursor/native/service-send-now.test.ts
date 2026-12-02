@@ -214,6 +214,24 @@ describe('NativeService.deliver', () => {
     expect(stalledCli.sent).toEqual(['fresh prompt']);
   });
 
+  it('empties a paste the CLI mangled and writes it again instead of submitting the stretch it got', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    const prompt = `<riffet-member>\n${'成员规则，面与底永远差一步。\n'.repeat(80)}</riffet-member>\n\n也做减法，然后提交`;
+    const folded = `[Pasted text #1 +${prompt.split('\n').length} lines]`;
+    let writes = 0;
+    host.control!.paste = async () => {
+      writes += 1;
+      // The first write lands after a stall that ate its start: a few lines from the middle, typed as plain text.
+      cli.bar += writes === 1 ? '成员规则，面与底永远差一步。成员规则，面与底永远差一步。成员规则' : folded;
+    };
+    await service.deliver(session, prompt, () => {});
+    expect(writes).toBe(2);
+    expect(cli.keys.indexOf('C-u')).toBeGreaterThanOrEqual(0);
+    expect(cli.keys.indexOf('C-u')).toBeLessThan(cli.keys.indexOf('Enter'));
+    expect(cli.sent).toEqual([folded]);
+  }, 15_000);
+
   it('writes nothing until an asynchronous fence has committed', async () => {
     const cli = new FakeCursorCli();
     const { service, session } = harness(cli);
