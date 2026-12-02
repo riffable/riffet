@@ -5,15 +5,15 @@ import RiffetKit
 /// The fill of a row of the drawn sidebar: a block when picked, a lighter one under the pointer.
 /// An inactive window softens the picked wash to the hover tone, as AppKit's source lists do.
 @MainActor
-private func rowFill(_ palette: Palette, selected: Bool, hovering: Bool, appearsActive: Bool) -> Color {
+func rowFill(_ palette: Palette, selected: Bool, hovering: Bool, appearsActive: Bool) -> Color {
     if selected { return appearsActive ? palette.bgActive : palette.bgHover }
     return hovering ? palette.bgHover : .clear
 }
 
 /// The icon column every row shares, and the row's inset: navigation, project and conversation titles
 /// all start 32 in (patterns.md 「侧栏导航」).
-private let iconColumn: CGFloat = 16
-private let rowInset: CGFloat = Space.sm
+let iconColumn: CGFloat = 16
+let rowInset: CGFloat = Space.sm
 
 /// An icon and a title in the main actions: new conversation, search, pages, menus.
 struct CustomNavRow: View {
@@ -156,6 +156,10 @@ private struct MaxWidth: Layout {
 /// rows that changed.
 struct CustomSessionRow: View, Equatable {
     let session: Session
+    /// What the row says instead of the conversation's title, such as 主对话 under a team member.
+    var title: String? = nil
+    /// One step quieter at rest: the rows listed under a team member.
+    var quiet = false
     /// The hover card's text, composed only as the card is about to show.
     let info: () -> SessionHoverInfo
     let selected: Bool
@@ -178,7 +182,7 @@ struct CustomSessionRow: View, Equatable {
     @State private var hovering = false
 
     static func == (lhs: CustomSessionRow, rhs: CustomSessionRow) -> Bool {
-        lhs.session == rhs.session && lhs.selected == rhs.selected && lhs.taskStatus == rhs.taskStatus
+        lhs.session == rhs.session && lhs.title == rhs.title && lhs.quiet == rhs.quiet && lhs.selected == rhs.selected && lhs.taskStatus == rhs.taskStatus
             && lhs.projectName == rhs.projectName && lhs.activity == rhs.activity && lhs.style == rhs.style
     }
 
@@ -191,11 +195,11 @@ struct CustomSessionRow: View, Equatable {
                 SessionLeadingMark(session: session, unread: !selected && UnreadStore.shared.isUnread(session), taskStatus: taskStatus)
                     .frame(width: iconColumn)
                 // The title takes every point the project name and time leave; a spacer beside it would add its own gap.
-                Text(session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
+                Text(title ?? (session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle))
                     .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(session.archivedAt != nil ? palette.fg3 : activeSelection || isHovered ? palette.fg : palette.fg2)
+                    .foregroundStyle(session.archivedAt != nil || (quiet && !selected && !isHovered) ? palette.fg3 : activeSelection || isHovered ? palette.fg : palette.fg2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .mask {
                         // The title fades out under the project name; a hidden copy of the name sizes the gap, so nothing is measured.

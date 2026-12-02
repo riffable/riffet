@@ -58,8 +58,11 @@ extension Workbench {
     /// [page]'s sidebar row is the open one: for the assistant, its conversation counts as the page.
     func shows(_ page: WorkbenchPage) -> Bool { page == .assistant ? onAssistantPage : self.page == page }
 
+    /// With team members the 团队 group stands in for the 个人助理 row, as on the Web.
     var sidebarDestinations: (pinned: [WorkbenchPage], more: [WorkbenchPage]) {
-        WorkbenchPage.split(saved: settings?.sidebarPinned)
+        let split = WorkbenchPage.split(saved: settings?.sidebarPinned)
+        guard showsTeamGroup else { return split }
+        return (split.pinned.filter { $0 != .assistant }, split.more.filter { $0 != .assistant })
     }
 
     /// The 更多 row's menu: the unpinned pages, then 自定义侧栏. The chosen action runs after the menu closes.

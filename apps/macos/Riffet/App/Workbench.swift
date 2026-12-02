@@ -227,6 +227,8 @@ final class Workbench {
             sidebar.openSessionChanged()
         }
     }
+    /// The team member whose new-conversation page `page == .assistant` shows; nil for the default member.
+    var memberPageId: String?
     /// The statistics page, kept as a flag for the callers that only know that page.
     var showingStats: Bool {
         get { page == .stats }
@@ -795,7 +797,10 @@ final class Workbench {
         if page != nil { page = nil }
         if attemptGroupSelection != nil { attemptGroupSelection = nil }
         if showingHome { showingHome = false }
-        if role == .main { UserDefaults.standard.set(session.id, forKey: lastSessionKey) }
+        if role == .main {
+            UserDefaults.standard.set(session.id, forKey: lastSessionKey)
+            rememberMemberSession(session)
+        }
         NotificationCenterBridge.shared.withdraw(sessionId: session.id)
     }
 

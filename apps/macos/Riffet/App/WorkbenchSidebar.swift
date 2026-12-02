@@ -205,7 +205,11 @@ final class WorkbenchSidebar {
                 if let page = WorkbenchPage(rawValue: String(id.dropFirst(5))) { workbench.show(page) } else { workbench.page = nil }
                 return
             }
-            workbench.open(sessionId: id)
+            if id.hasPrefix("member:") {
+                if let member = workbench.teamMembers?.first(where: { $0.id == String(id.dropFirst(7)) }) { workbench.openMember(member) }
+            } else {
+                workbench.open(sessionId: id)
+            }
             // A click hands the keyboard to the conversation; the composer's own request as it
             // appears can land before the click's tracking ends. Arrow keys stay in the list.
             if clicked {

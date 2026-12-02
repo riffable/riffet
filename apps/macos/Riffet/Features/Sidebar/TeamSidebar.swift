@@ -1,0 +1,248 @@
+import AppKit
+import SwiftUI
+import RiffetKit
+
+/// The 团队 group of the sidebar, between the destinations and the conversation list (docs/TEAM.md §5.1,
+/// DECISIONS 2026-12-02): one row per member, each unfolding in place to its conversations the way a
+/// project does. [row] draws a listed conversation, so it shares the list's menu, hover card and open path.
+struct TeamSidebarGroup<Row: View>: View {
+    let workbench: Workbench
+    let style: StyleSpec
+    @ViewBuilder let row: (_ session: Session, _ main: Bool) -> Row
+    @AppStorage("riffet.team-collapsed") private var collapsed = false
+    @AppStorage("riffet.expanded-members") private var expandedRaw = ""
+    /// Members whose whole history the reader unfolded; not remembered.
+    @State private var showingAll: Set<String> = []
+    @State private var contentHeight: CGFloat = 0
+    @State private var headerHovering = false
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let members = workbench.sortedTeamMembers
+        if !members.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                if !collapsed {
+                    let expandedIds = Set(expandedRaw.split(separator: ",").map(String.init))
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(members, id: \.id) { member in
+                                block(of: member, expanded: expandedIds.contains(member.id), members: members)
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: contentHeight > 0 ? min(contentHeight, style.layout.sidebarRow * 9) : nil)
+                }
+            }
+            .padding(.horizontal, Space.sm)
+            .padding(.bottom, Space.xs)
+        }
+    }
+
+    private var header: some View {
+        Button { collapsed.toggle() } label: {
+            HStack(spacing: Space.xs) {
+                Text("团队")
+                    .font(.riffet(size: S(style.text.label), weight: .medium))
+                    .tracking(0.25)
+                Image(icon: "chevron.right")
+                    .font(.riffet(size: S(style.text.label - 2), weight: .medium))
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(headerHovering ? palette.fg3 : palette.fg4)
+            .padding(.leading, rowInset)
+            .padding(.top, Space.xs)
+            .frame(height: style.layout.sidebarRow)
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : Motion.fast, value: collapsed)
+            .animation(reduceMotion ? nil : Motion.fast, value: headerHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { headerHovering = $0 }
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func block(of member: AgentMember, expanded wanted: Bool, members: [AgentMember]) -> some View {
+        let listed = workbench.listedSessions(of: member)
+        let open = wanted && !listed.isEmpty
+        let main = member.continuous
+            ? memberMain(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions)?.id
+            : nil
+        let (shown, hidden, canCollapse) = slice(listed, member: member)
+        let state = memberRowState(
+            member: member, projects: workbench.list.projects, sessions: workbench.list.sessions,
+            members: members, objectServers: workbench.list.objectServers
+        )
+        let openId = workbench.sidebarSelectedSessionId
+        // A listed conversation carries its own mark; the member keeps only what the list does not show.
+        let markShown = state.mark != .none && !(open && shown.contains { $0.id == state.session?.id })
+        let selected = workbench.isCurrent(member) && !(open && shown.contains { $0.id == openId })
+        TeamMemberRow(
+            workbench: workbench, member: member, style: style, expanded: open, canExpand: !listed.isEmpty,
+            mark: markShown ? state.mark : .none, selected: selected,
+            open: { workbench.sidebar.pick("member:" + member.id, clicked: true) },
+            newConversation: { workbench.openNewConversationPage(of: member) },
+            toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: member.id) }
+        )
+        if open {
+            ForEach(shown, id: \.id) { session in row(session, session.id == main) }
+            if hidden > 0 {
+                CustomLinkRow(symbol: "ellipsis", title: String(localized: "展开其余 \(hidden) 个会话"), style: style) {
+                    showingAll.insert(member.id)
+                }
+            } else if canCollapse {
+                CustomLinkRow(symbol: "chevron.up", title: String(localized: "收起历史会话"), style: style) {
+                    showingAll.remove(member.id)
+                }
+            }
+        }
+    }
+
+    /// The conversations to draw: the active ones and the first few others, all of them once unfolded, and the
+    /// open one wherever it is.
+    private func slice(_ all: [Session], member: AgentMember) -> (sessions: [Session], hidden: Int, canCollapse: Bool) {
+        let limit = max(WorkbenchSidebar.projectLimit, all.filter { $0.state.isActive }.count)
+        guard all.count > limit else { return (all, 0, false) }
+        if showingAll.contains(member.id) { return (all, 0, true) }
+        var visible = Array(all.prefix(limit))
+        if let openId = workbench.sidebarSelectedSessionId, let open = all.first(where: { $0.id == openId }),
+           !visible.contains(where: { $0.id == open.id }) {
+            visible.append(open)
+        }
+        return (visible, all.count - visible.count, false)
+    }
+}
+
+/// One member: avatar and name; the status of what it is doing at the end, giving way under the pointer to
+/// `+` and the chevron. Configuring a member is Web's (M 类), so there is no `⋯` menu here. Each tool is one view in a fixed place, so showing or hiding it never moves another.
+struct TeamMemberRow: View {
+    let workbench: Workbench
+    let member: AgentMember
+    let style: StyleSpec
+    let expanded: Bool
+    let canExpand: Bool
+    let mark: MemberRowMark
+    let selected: Bool
+    let open: () -> Void
+    let newConversation: () -> Void
+    let toggle: () -> Void
+    @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sidebarHoverGate) private var hoverGate
+    @State private var hovering = false
+
+    private var toolWidth: CGFloat { Space.lg + Space.xs }
+
+    var body: some View {
+        let isHovered = hovering && hoverGate?.blocked != true
+        let activeSelection = selected && appearsActive
+        HStack(spacing: 0) {
+            Button(action: open) {
+                HStack(spacing: Space.sm) {
+                    MemberAvatar(workbench: workbench, member: member, size: iconColumn)
+                    Text(member.name)
+                        .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
+                        .foregroundStyle(appearsActive ? palette.fg : palette.fg2)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            trailing(isHovered: isHovered)
+        }
+        .padding(.leading, rowInset)
+        .padding(.trailing, Space.xs)
+        .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .fill(rowFill(palette, selected: selected, hovering: isHovered, appearsActive: appearsActive))
+        )
+        .animation(reduceMotion ? nil : Motion.fast, value: isHovered)
+        .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private func trailing(isHovered: Bool) -> some View {
+        ZStack(alignment: .trailing) {
+            if mark != .none {
+                statusMark
+                    // An unfolded row keeps its chevron at rest; the status stands clear of it.
+                    .padding(.trailing, expanded ? toolWidth : Space.xs)
+                    .opacity(isHovered ? 0 : 1)
+                    .allowsHitTesting(false)
+            }
+            HStack(spacing: 0) {
+                Button(action: newConversation) { Image(icon: "plus") }
+                    .buttonStyle(QuietRowToolStyle(width: toolWidth, style: style))
+                    .opacity(isHovered ? 1 : 0)
+                    .allowsHitTesting(isHovered)
+                    .help("新对话")
+                    .accessibilityLabel("新对话")
+                let chevronVisible = canExpand && (isHovered || expanded)
+                Button(action: toggle) {
+                    Image(icon: "chevron.right")
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : Motion.fast, value: expanded)
+                }
+                .buttonStyle(QuietRowToolStyle(width: toolWidth, style: style))
+                .opacity(chevronVisible ? 1 : 0)
+                .allowsHitTesting(chevronVisible)
+                .help(expanded ? LocalizedStringKey("收起会话") : LocalizedStringKey("展开会话"))
+                .accessibilityLabel(expanded ? LocalizedStringKey("收起会话") : LocalizedStringKey("展开会话"))
+            }
+        }
+    }
+
+    /// What `SessionLeadingMark` draws for a conversation: waiting is a dot with a halo, running a spinner, unread a dot.
+    @ViewBuilder private var statusMark: some View {
+        switch mark {
+        case .waiting:
+            ZStack {
+                if appearsActive { Circle().fill(palette.warning.opacity(0.22)).frame(width: 11, height: 11) }
+                Circle().fill(palette.warning).frame(width: 7, height: 7)
+            }
+            .opacity(appearsActive ? 1 : 0.55)
+            .accessibilityLabel("待确认")
+        case .running:
+            Spinner(size: .mini).accessibilityLabel("运行中")
+        case .unread:
+            Circle().fill(appearsActive ? palette.accent : palette.fg3).frame(width: 7, height: 7)
+                .opacity(appearsActive ? 1 : 0.55)
+                .accessibilityLabel("未读")
+        default:
+            EmptyView()
+        }
+    }
+}
+
+/// A row's quiet tool: the glyph alone, faint at rest and darker under the pointer, with no fill, as the
+/// conversation list's header tools read.
+private struct QuietRowToolStyle: ButtonStyle {
+    let width: CGFloat
+    let style: StyleSpec
+    @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let foreground: Color = !appearsActive
+            ? (hovering ? palette.fg3 : palette.fg4)
+            : (hovering ? palette.fg : palette.fg3)
+        configuration.label
+            .font(.riffet(size: S(style.text.label), weight: .medium))
+            .foregroundStyle(foreground)
+            .frame(width: width, height: Space.xl)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+    }
+}

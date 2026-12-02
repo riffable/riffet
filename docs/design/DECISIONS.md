@@ -1335,3 +1335,11 @@
 - **原因**：Agent、项目或语言列表常有十余项，展开后会挤占其他设置的空间。详情弹窗加宽后可容纳 README 和多分组配置。
 - **否决**：按选项数量切换 `RadioGroup` 和 `Select`（有行内按钮的选项需要可直接操作的行）。让插件自绘选择器（声明式插件页由各端用已有组件绘制）。
 - **规则**：[插件界面](system/plugins.md) §2、§6.4，[模式](system/patterns.md) §2.2、§3。代码见 `apps/web/src/app/plugins/PluginsPage.tsx`、`apps/web/src/app/plugins/PluginPageView.tsx`、`apps/web/src/components/ui/controls.tsx`、`apps/server/src/plugins/page.ts`、`packages/contracts/src/plugin-page.ts`。
+
+## 2026-12-02 · 成员的会话在侧栏成员行下展开，去掉成员页的会话列
+
+- **决定**：Web 团队成员行行尾加展开箭头（悬停时与 `+`、`⋯` 一起露出，展开后常显），在原地列出该成员的会话：连续对话成员的主对话在首行，其余话题和收到的调用按活动排序，行首只放状态，不加发起方头像或 Agent 标志（成员行已表明归属，再加图标会让一列标题参差）。写法沿用项目行：不缩进、标题对齐侧栏标题轴，5 条后收进「展开其余 N 个会话」。展开时成员行只保留未列出的状态（例如它发起的调用在等确认），列出的会话被选中时选中态落在子行。点成员行仍打开上次看过的会话。成员页去掉页内会话列（`MemberSessionSidebar`）及页头、手机上的「会话列表」按钮；新对话改为成员行悬停时的 `+`，手机在 `⋯` 菜单里。
+- **原因**：会话列宽 224，常用会话只有三五条却占一整列，把正文挤到第三栏；每行重复同一个头像，「独立话题」「来信与调用」两个小标题在短列表里是噪音。同样是「一个对象下挂几条会话」，项目已在侧栏展开，成员另开一栏是第二套写法。
+- **否决**：保留会话列并可手动打开（两处入口长期并存）；打开成员时自动展开（切换成员时侧栏跳动）；子行保留分组小标题；超出部分用弹窗列全部（与项目的原地展开不一致）。
+- **范围**：Web 与 Mac。Mac 原来只有默认成员的「个人助理」一行，这次补上「团队」分组，有成员时替代那一行；行尾只有 `+` 与箭头，没有 `⋯`（配置成员属 M 类，Web 也没有可直达的地址）。成员列表较长时，Mac 的分组在固定区内限高 9 行、内部滚动（Mac 的会话列表头固定在滚动区外，分组放不进同一个滚动区）。
+- **规则**：[模式](system/patterns.md)「侧栏导航」，[TEAM.md](../TEAM.md) §5.1。代码见 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/app/team/MemberSidebarSessions.tsx`、`apps/macos/Riffet/Features/Sidebar/TeamSidebar.swift`、`apps/macos/Riffet/Features/Team/TeamMembers.swift`。

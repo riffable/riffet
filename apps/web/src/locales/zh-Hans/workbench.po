@@ -244,7 +244,7 @@ msgstr "个人资料"
 msgid "个人资料与更多"
 msgstr "个人资料与更多"
 
-#: src/app/team/MemberSessionSidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "主对话"
 msgstr "主对话"
 
@@ -368,10 +368,6 @@ msgstr "会话信息与操作"
 #: src/app/hostShortcuts.ts
 msgid "会话内查找"
 msgstr "会话内查找"
-
-#: src/app/Header.tsx
-msgid "会话列表"
-msgstr "会话列表"
 
 #: src/app/Sidebar.tsx
 msgid "会话操作"
@@ -1080,10 +1076,6 @@ msgstr "外观"
 msgid "外部插件已暂停"
 msgstr "外部插件已暂停"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "外部调用"
-msgstr "外部调用"
-
 #: src/app/use-project-actions.ts
 #: src/app/use-session-actions.ts
 msgid "多个标签用逗号分隔"
@@ -1124,10 +1116,6 @@ msgstr "安装和启停影响连接这台服务器的所有客户端"
 msgid "完成"
 msgstr "完成"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "对话"
-msgstr "对话"
-
 #: src/plugins/hostViews.ts
 msgctxt "session-view"
 msgid "对话"
@@ -1150,6 +1138,10 @@ msgstr "展开"
 #: src/plugins/TasksView.tsx
 msgid "展开 {0} 行"
 msgstr "展开 {0} 行"
+
+#: src/app/Sidebar.tsx
+msgid "展开会话"
+msgstr "展开会话"
 
 #: src/app/Workbench.tsx
 msgid "展开侧栏"
@@ -1358,6 +1350,7 @@ msgid "当前项目"
 msgstr "当前项目"
 
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr "待确认"
@@ -1750,9 +1743,9 @@ msgstr "收藏的目录"
 msgid "收起"
 msgstr "收起"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "收起会话列表"
-msgstr "收起会话列表"
+#: src/app/Sidebar.tsx
+msgid "收起会话"
+msgstr "收起会话"
 
 #: src/app/Header.tsx
 msgid "收起侧板"
@@ -1854,7 +1847,6 @@ msgid "新会话"
 msgstr "新会话"
 
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSessionSidebar.tsx
 msgid "新对话"
 msgstr "新对话"
 
@@ -2260,10 +2252,6 @@ msgstr "暂停所有外部插件？"
 msgid "暂无会话"
 msgstr "暂无会话"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "暂无历史对话"
-msgstr "暂无历史对话"
-
 #: src/app/ProjectHome.tsx
 #: src/app/use-session-actions.ts
 msgid "暂时无法确认是否已发送"
@@ -2364,7 +2352,7 @@ msgstr "未加密连接"
 msgid "未加密连接，只能查看"
 msgstr "未加密连接，只能查看"
 
-#: src/app/team/MemberSessionSidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "未命名会话"
 msgstr "未命名会话"
 
@@ -2412,10 +2400,6 @@ msgstr "权限"
 #: src/app/ProjectHome.tsx
 msgid "材料 {activeDocCount}"
 msgstr "材料 {activeDocCount}"
-
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "来信与调用"
-msgstr "来信与调用"
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "来源"
@@ -2704,10 +2688,6 @@ msgstr "状态未知"
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "独立一行"
 msgstr "独立一行"
-
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "独立话题"
-msgstr "独立话题"
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "用手机上的 Riffet 扫码，离开电脑也能处理审批"

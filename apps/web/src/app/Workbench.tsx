@@ -82,12 +82,11 @@ import { AppearanceBackdrop } from '@/components/appearance-backdrop';
 import { WorkbenchOverlays } from './WorkbenchOverlays';
 import { Onboarding } from './onboarding/Onboarding';
 import { useFirstRun } from './onboarding/useFirstRun';
-import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sessionsOfMember, sortProjectsByRecentUse } from '@/lib/project-family';
+import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sortProjectsByRecentUse } from '@/lib/project-family';
 import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { MemberConfigDialog } from './team/MemberConfigDialog';
 import { InboxAlertDock, type InboxAlertItem } from './work-items/InboxAlertDock';
-import { MemberSessionSheet, MemberSessionSidebar } from './team/MemberSessionSidebar';
 import { confirmDialog } from '@/lib/dialogs';
 const StatsPage = lazy(() => import('./stats/StatsPage').then((module) => ({ default: module.StatsPage })));
 const InboxPage = lazy(() => import('./work-items/InboxPage').then((module) => ({ default: module.InboxPage })));
@@ -183,9 +182,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const focusMessage = useNav((state) => state.focusMessage);
   const sidebarCollapsed = useUi((state) => state.sidebarCollapsed);
   const mobileSidebar = useUi((state) => state.mobileSidebar);
-  const memberSessionsPref = useUi((state) => state.memberSessionsOpen);
-  const mobileMemberSessions = useUi((state) => state.mobileMemberSessions);
-  const owner = useLists((state) => state.owner);
   const panelFullscreen = useUi((state) => state.panelFullscreen);
   const references = useUi((state) => state.references);
   const referencesBySession = useUi((state) => state.referencesBySession);
@@ -900,11 +896,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const sessionHeaderId = session?.id;
   const renderSessionHeader = useMemo(() => (slots: HeaderSlots) => <WorkbenchHeader sessionId={sessionHeaderId} slots={slots} />, [sessionHeaderId]);
 
-  const activeMemberSessions = useMemo(
-    () => (activeMember ? sessionsOfMember(activeMember, sessions) : []),
-    [activeMember, sessions],
-  );
-
   // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
   const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
   useEffect(() => {
@@ -1604,9 +1595,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     );
   };
 
-  const showMemberShell = Boolean(activeMember && !missingHome && !anyPageOpen && project);
-  const desktopMemberSessionsOpen = showMemberShell && desktop && (memberSessionsPref ?? (activeMember!.sessionMode === 'fresh' || activeMemberSessions.length > 1));
-
   const mainContent = useWorkspaceCanvas ? (
     <WorkspaceCanvas
       onSplitDirection={setSplitDirection}
@@ -1618,39 +1606,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       renderHome={() => renderHomeContent()}
       onError={pushError}
     />
-  ) : showMemberShell && activeMember ? (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      {desktopMemberSessionsOpen && (
-        <MemberSessionSidebar
-          member={activeMember}
-          sessions={activeMemberSessions}
-          allSessions={sessions}
-          teamMembers={teamMembers}
-          owner={owner}
-          activeSessionId={session?.id ?? ''}
-          onSelectSession={selectSession}
-          onNewSession={() => openNewMemberSession(activeMember)}
-          onCollapse={() => ui.set({ memberSessionsOpen: false })}
-        />
-      )}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {content}
-      </div>
-      {!desktop && (
-        <MemberSessionSheet
-          open={mobileMemberSessions}
-          onOpenChange={(open) => ui.set({ mobileMemberSessions: open })}
-          member={activeMember}
-          sessions={activeMemberSessions}
-          allSessions={sessions}
-          teamMembers={teamMembers}
-          owner={owner}
-          activeSessionId={session?.id ?? ''}
-          onSelectSession={selectSession}
-          onNewSession={() => openNewMemberSession(activeMember)}
-        />
-      )}
-    </div>
   ) : content;
 
   const shownTab = () => shownView(sidebarViews, ui.get().panelTab)?.id;

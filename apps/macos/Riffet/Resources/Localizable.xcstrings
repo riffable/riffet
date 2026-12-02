@@ -13456,6 +13456,26 @@
         }
       }
     },
+    "展开会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show conversations"
+          }
+        }
+      }
+    },
+    "收起会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide conversations"
+          }
+        }
+      }
+    },
     "收起终端面板": {
       "localizations": {
         "en": {
@@ -13812,6 +13832,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "New session"
+          }
+        }
+      }
+    },
+    "新对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New conversation"
           }
         }
       }

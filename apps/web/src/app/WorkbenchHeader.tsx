@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { promptDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
-import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { mainSessionIdOf } from '@/lib/project-family';
 import { ResumeInTerminalDialog } from './ResumeInTerminalDialog';
 import { Header, type HeaderSlots } from './Header';
@@ -14,7 +14,6 @@ import { useLists, useNav, useStores, useUi } from './state/stores';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { shownView, useSidebarViews } from './panels/useSidebarViews';
 import { useDeletionLoading } from './SessionDeletion';
-import { memberSessionsBadge, sessionsOfMember } from './team/MemberSessionSidebar';
 
 /**
  * The 变更 / 文件 toggle the header and the palette share: asking for the view already showing
@@ -54,10 +53,8 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
   const dockOpen = useUi((state) => state.dockOpen);
   const infoSessionId = useUi((state) => state.sessionInfoSessionId);
   const infoOpen = Boolean(sessionId && infoSessionId === sessionId);
-  const memberSessionsPref = useUi((state) => state.memberSessionsOpen);
   const selectedMemberId = useNav((state) => state.memberId);
   const teamMembers = useLists((state) => state.teamMembers);
-  const sessions = useLists((state) => state.sessions);
   const activeMember = session?.agentMemberId
     ? teamMembers.find((item) => item.id === session.agentMemberId)
     : selectedMemberId
@@ -68,18 +65,6 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
           ? (teamMembers.find((item) => !item.archivedAt && item.projectId === project.id)
             ?? teamMembers.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID))
           : undefined;
-  const memberSessions = useMemo(
-    () => (activeMember ? sessionsOfMember(activeMember, sessions) : []),
-    [activeMember, sessions],
-  );
-  const memberSessionCount = memberSessions.length;
-  const memberToggleBadge = useMemo(
-    () => (activeMember ? memberSessionsBadge(memberSessions, sessionId) : undefined),
-    [activeMember, memberSessions, sessionId],
-  );
-  const memberSessionsOpen = activeMember
-    ? (desktop ? (memberSessionsPref ?? (activeMember.sessionMode === 'fresh' || memberSessionCount > 1)) : false)
-    : false;
   const isAssistantMain = Boolean(
     (project && session && mainSessionIdOf(project) === session.id)
     || (activeMember && activeMember.sessionMode === 'continuous' && session && activeMember.mainSessionId === session.id),
@@ -113,16 +98,6 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
       onInfoOpenChange={(open) => ui.setSessionInfoOpen(sessionId, open)}
       onToggleTerminal={() => ui.setDockOpen((value) => !value)}
       onOpenMemberConfig={(memberId) => handlers.openMemberConfig(memberId)}
-      {...(activeMember ? {
-        memberSessionsToggle: {
-          open: memberSessionsOpen,
-          ...(memberToggleBadge ? { badge: memberToggleBadge } : {}),
-          onToggle: () => {
-            if (desktop) ui.set({ memberSessionsOpen: !memberSessionsOpen });
-            else ui.set({ mobileMemberSessions: true });
-          },
-        },
-      } : {})}
       {...(session ? {
         // Member topics and fresh runs can be renamed; tags and pins only apply to global sidebar lists.
         ...(isAssistantMain ? {} : { onRename: () => handlers.sessionAction(session, 'rename') }),

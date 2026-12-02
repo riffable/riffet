@@ -10,7 +10,7 @@ struct TeamRootView: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        let members = sortTeamMembers(members: workbench.teamMembers ?? [])
+        let members = sortTeamMembers(members: workbench.teamMembers ?? [], order: workbench.settings?.teamMemberOrder)
         List {
             ForEach(members, id: \.id) { member in
                 TeamMemberRow(workbench: workbench, member: member, onOpen: onOpen, onDelete: { deleting = $0 })

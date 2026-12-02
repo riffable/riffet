@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
-import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, type Session } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { AgentLogo } from '@/components/AgentLogo';
@@ -89,7 +89,6 @@ export interface HeaderProps extends HeaderSlots {
   onEditTags?: () => void;
   onTogglePin?: () => void;
   onOpenMemberConfig?: (memberId: string) => void;
-  memberSessionsToggle?: { open: boolean; badge?: 'accent' | 'warning'; onToggle: () => void };
   onToggleArchive?: () => void;
   onDelete?: () => void;
   deleteDisabled?: boolean;
@@ -111,7 +110,7 @@ function ActionMenuItem({ action, onSelect }: { action: HeaderAction; onSelect: 
   );
 }
 
-export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, memberSessionsToggle, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, approval, status, returnAction, menu = [] }: HeaderProps) {
+export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, approval, status, returnAction, menu = [] }: HeaderProps) {
   const { t } = useLingui();
   const infoHint = useShortcutHint('sessionInfo');
   const label = useBackendLabel();
@@ -330,22 +329,6 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
             <Button size="icon-sm" variant="quiet" className="size-7 shrink-0" aria-label={t`返回 ${returnAction.label}`} onClick={returnAction.onBack}><IconArrowLeft /></Button>
           </Tip>
         )}
-        {member && !mobile && memberSessionsToggle && !memberSessionsToggle.open && (
-          <Tip label={t`会话列表`}>
-            <Button size="icon-sm" variant="quiet" aria-label={t`会话列表`} className="relative size-7 shrink-0" onClick={memberSessionsToggle.onToggle}>
-              <IconList />
-              {memberSessionsToggle.badge && (
-                <span
-                  aria-hidden
-                  className={cn(
-                    'absolute right-1 top-1 size-1.5 rounded-full ring-2 ring-bg',
-                    memberSessionsToggle.badge === 'warning' ? 'bg-warning' : 'bg-accent',
-                  )}
-                />
-              )}
-            </Button>
-          </Tip>
-        )}
 
         {/* On a phone the title starts right after the menu button's own padding (mobile.md §10.2). */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm md:pl-1">
@@ -408,20 +391,6 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
       </div>
 
       {center && <div className="flex h-full min-h-12 min-w-0 items-center justify-center">{center}</div>}
-      {member && memberSessionsToggle && mobile && (
-        <Button size="icon-sm" variant="quiet" aria-label={t`会话列表`} onClick={memberSessionsToggle.onToggle} className="relative size-11 shrink-0">
-          <IconList />
-          {memberSessionsToggle.badge && (
-            <span
-              aria-hidden
-              className={cn(
-                'absolute right-2.5 top-2.5 size-1.5 rounded-full ring-2 ring-bg',
-                memberSessionsToggle.badge === 'warning' ? 'bg-warning' : 'bg-accent',
-              )}
-            />
-          )}
-        </Button>
-      )}
       {member && onOpenMemberConfig && mobile && (
         <Button size="icon-sm" variant="quiet" aria-label={t`成员设置`} onClick={() => onOpenMemberConfig(member.id)} className="size-11 shrink-0">
           <IconSettings2 />

@@ -7,6 +7,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - While scrolling on Android or iPhone, the session list and transcript hold routine background updates until scrolling stops. Approval requests, questions, and failures still appear during a scroll.
+- On the web, a team member in the sidebar now expands to list its main conversation, topics and incoming calls; the member page no longer has a separate conversation column.
+- The Mac sidebar gains a Team group: a member row expands to its conversations and can start a new conversation with that member, in the order arranged on the web.
+- The Team tab on iPhone and Android lists members in the order arranged in the web sidebar.
 
 ### Fixes
 

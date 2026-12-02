@@ -541,7 +541,7 @@ struct WorkbenchView: View {
                 .pageChrome(page, workbench: workbench)
         } else if let page = workbench.page {
             switch page {
-            case .assistant: AssistantPage(workbench: workbench)
+            case .assistant: AssistantPage(workbench: workbench).id(workbench.memberPageId ?? "")
             case .stats: StatsView(workbench: workbench)
             case .tasks: TasksPage(workbench: workbench)
             case .extensions: ExtensionsPage(workbench: workbench)
@@ -694,12 +694,12 @@ extension EnvironmentValues {
 extension View {
     /// A one-level page's title and actions, in a bar drawn over the hidden header (`CustomPageBar`).
     /// [search] filters the page: a field beside the actions.
-    func pageChrome<Actions: View>(_ page: WorkbenchPage, workbench: Workbench, search: PageSearch? = nil, @ViewBuilder actions: () -> Actions) -> some View {
-        modifier(PageChrome(page: page, workbench: workbench, search: search, actions: actions()))
+    func pageChrome<Actions: View>(_ page: WorkbenchPage, workbench: Workbench, title: String? = nil, search: PageSearch? = nil, @ViewBuilder actions: () -> Actions) -> some View {
+        modifier(PageChrome(page: page, workbench: workbench, title: title, search: search, actions: actions()))
     }
 
-    func pageChrome(_ page: WorkbenchPage, workbench: Workbench) -> some View {
-        pageChrome(page, workbench: workbench) { EmptyView() }
+    func pageChrome(_ page: WorkbenchPage, workbench: Workbench, title: String? = nil) -> some View {
+        pageChrome(page, workbench: workbench, title: title) { EmptyView() }
     }
 }
 
@@ -712,6 +712,8 @@ struct PageSearch {
 private struct PageChrome<Actions: View>: ViewModifier {
     let page: WorkbenchPage
     let workbench: Workbench
+    /// A page that serves several things (a team member's new-conversation page) names itself.
+    let title: String?
     let search: PageSearch?
     let actions: Actions
 
@@ -722,7 +724,7 @@ private struct PageChrome<Actions: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .top, spacing: 0) {
-            CustomPageBar(workbench: workbench, title: page.title) {
+            CustomPageBar(workbench: workbench, title: title ?? page.title) {
                 if let search { PageSearchField(search: search) }
                 webButton
                 actions

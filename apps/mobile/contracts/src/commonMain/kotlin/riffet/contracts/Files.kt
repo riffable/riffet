@@ -233,6 +233,8 @@ data class AppSettings(
     val agentDefaults: Map<String, NativeBackendDefaults>? = null,
     /** Ordered ids of the pages the sidebar pins; null is the default set. Account-wide. */
     val sidebarPinned: List<String>? = null,
+    /** The 团队 order the reader arranged on Web; ids it misses follow in the default order. Account-wide. */
+    val teamMemberOrder: List<String>? = null,
     /** The agent and model the 助理 starts with, on every device. */
     val assistant: AssistantSettings? = null,
     /** 任务看板: whether composer conversations open tasks, and the agent and model a new task starts with. */

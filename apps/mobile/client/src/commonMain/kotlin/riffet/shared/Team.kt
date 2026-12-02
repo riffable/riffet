@@ -96,6 +96,18 @@ fun sortTeamMembers(members: List<AgentMember>): List<AgentMember> = members
     .sortedWith(compareBy<AgentMember>({ it.pinned != true }, { !it.isDefault }, { it.createdAt }))
 
 /**
+ * [sortTeamMembers] after the order saved on Web (`AppSettings.teamMemberOrder`): listed members first in that
+ * order, the rest after them in the default order (`sortTeamMembers` in apps/web/src/app/work-items/assistant.ts).
+ */
+fun sortTeamMembers(members: List<AgentMember>, order: List<String>?): List<AgentMember> {
+    val sorted = sortTeamMembers(members)
+    if (order.isNullOrEmpty()) return sorted
+    val rank = HashMap<String, Int>()
+    order.forEachIndexed { index, id -> rank.getOrPut(id) { index } }
+    return sorted.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+}
+
+/**
  * The member's conversations, newest activity first: the ones it owns, and for a member with its own project the
  * conversations there that nobody else owns. Background runs and archived ones are left out.
  */

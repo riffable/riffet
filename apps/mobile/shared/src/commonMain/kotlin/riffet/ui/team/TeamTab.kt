@@ -109,7 +109,7 @@ internal fun TeamTab(
     val metrics = LocalInterfaceStyle.current.metrics
     val list by store.list.collectAsState()
     val scope = rememberCoroutineScope()
-    val sorted = remember(members) { sortTeamMembers(members) }
+    val sorted = remember(members, list.settings?.teamMemberOrder) { sortTeamMembers(members, list.settings?.teamMemberOrder) }
     val states = remember(sorted, members, list.projects, list.sessions, list.objectServers) {
         sorted.associate { it.id to memberRowState(it, list.projects, list.sessions, members, list.objectServers) }
     }

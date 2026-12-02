@@ -6,7 +6,7 @@ import { StatusDot } from '@/components/ui/controls';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { relativeTime } from '@/lib/utils';
-import { sessionsOfMember } from './MemberSessionSidebar';
+import { sessionsOfMember } from '@/lib/project-family';
 
 interface Props {
   member: AgentMember;

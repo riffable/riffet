@@ -244,7 +244,7 @@ msgstr "Personal info"
 msgid "个人资料与更多"
 msgstr "Personal info and more"
 
-#: src/app/team/MemberSessionSidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "主对话"
 msgstr "Main conversation"
 
@@ -368,10 +368,6 @@ msgstr "Session details and actions"
 #: src/app/hostShortcuts.ts
 msgid "会话内查找"
 msgstr "Find in session"
-
-#: src/app/Header.tsx
-msgid "会话列表"
-msgstr "Conversations"
 
 #: src/app/Sidebar.tsx
 msgid "会话操作"
@@ -1080,10 +1076,6 @@ msgstr "Appearance"
 msgid "外部插件已暂停"
 msgstr "External plugins are paused"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "外部调用"
-msgstr "External call"
-
 #: src/app/use-project-actions.ts
 #: src/app/use-session-actions.ts
 msgid "多个标签用逗号分隔"
@@ -1124,10 +1116,6 @@ msgstr "Installation and enablement affect every client connected to this server
 msgid "完成"
 msgstr "Done"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "对话"
-msgstr "Conversation"
-
 #: src/plugins/hostViews.ts
 msgctxt "session-view"
 msgid "对话"
@@ -1150,6 +1138,10 @@ msgstr "Expand"
 #: src/plugins/TasksView.tsx
 msgid "展开 {0} 行"
 msgstr "Show {0} lines"
+
+#: src/app/Sidebar.tsx
+msgid "展开会话"
+msgstr "Show conversations"
 
 #: src/app/Workbench.tsx
 msgid "展开侧栏"
@@ -1358,6 +1350,7 @@ msgid "当前项目"
 msgstr "Current project"
 
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr "Pending"
@@ -1750,8 +1743,8 @@ msgstr "Favorite folders"
 msgid "收起"
 msgstr "Collapse"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "收起会话列表"
+#: src/app/Sidebar.tsx
+msgid "收起会话"
 msgstr "Hide conversations"
 
 #: src/app/Header.tsx
@@ -1854,7 +1847,6 @@ msgid "新会话"
 msgstr "New"
 
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSessionSidebar.tsx
 msgid "新对话"
 msgstr "New conversation"
 
@@ -2260,10 +2252,6 @@ msgstr "Pause all external plugins?"
 msgid "暂无会话"
 msgstr "No sessions"
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "暂无历史对话"
-msgstr "No previous conversations"
-
 #: src/app/ProjectHome.tsx
 #: src/app/use-session-actions.ts
 msgid "暂时无法确认是否已发送"
@@ -2364,7 +2352,7 @@ msgstr "Unencrypted connection"
 msgid "未加密连接，只能查看"
 msgstr "Unencrypted connection: read only"
 
-#: src/app/team/MemberSessionSidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "未命名会话"
 msgstr "Untitled session"
 
@@ -2412,10 +2400,6 @@ msgstr "Permissions"
 #: src/app/ProjectHome.tsx
 msgid "材料 {activeDocCount}"
 msgstr "Docs {activeDocCount}"
-
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "来信与调用"
-msgstr "Calls & messages"
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "来源"
@@ -2704,10 +2688,6 @@ msgstr "Status unknown"
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "独立一行"
 msgstr "Own row"
-
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "独立话题"
-msgstr "Topics"
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "用手机上的 Riffet 扫码，离开电脑也能处理审批"

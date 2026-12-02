@@ -49,6 +49,7 @@ extension Workbench {
             Task { await assistant.refresh() }
             return
         }
+        memberPageId = nil
         page = .assistant
         Task {
             await assistant.refresh()
@@ -90,11 +91,13 @@ struct AssistantStatusMark: View {
 
 /// The 个人助理 page while there is no main conversation: its composer, then 记忆, 规则 and 能力
 /// (`AssistantSetup.tsx`). The first message creates the conversation in the assistant's project,
-/// where the server makes it the main one.
+/// where the server makes it the main one. For another team member (`Workbench.memberPageId`) it is that
+/// member's empty page: its name and avatar, its project, a composer and no cards; the conversation
+/// is created for the member (`agentMemberId`).
 struct AssistantPage: View {
     @Bindable var workbench: Workbench
     @Environment(\.palette) private var palette
-    private var composer: ComposerModel { workbench.pageModels.composers.model(for: "assistant") }
+    private var composer: ComposerModel { workbench.pageModels.composers.model(for: isDefaultMember ? "assistant" : "assistant:\(member?.id ?? "")") }
     @State private var backend = ""
     @State private var profileId: String?
     @State private var model: String?
@@ -109,8 +112,15 @@ struct AssistantPage: View {
     @State private var tools = ToolsPickerModel(remember: false)
     @State private var pickedToolGroups: (key: String, groups: [String])?
 
-    private var project: Project? { workbench.assistantProject }
-    private var member: AgentMember? { workbench.defaultTeamMember }
+    private var member: AgentMember? { workbench.memberOfPage }
+    private var isDefaultMember: Bool { member?.isDefault ?? true }
+    private var project: Project? { isDefaultMember ? workbench.assistantProject : member.flatMap { workbench.project($0.projectId) } }
+    private var pageTitle: String { isDefaultMember ? WorkbenchPage.assistant.title : member?.name ?? WorkbenchPage.assistant.title }
+    /// The agent and model the page opens on: the assistant's saved choice, or the member's own target.
+    private var savedChoice: AssistantModel.Choice {
+        guard let member, !member.isDefault else { return workbench.assistant.saved }
+        return .init(backendId: member.target?.backendId, profileId: member.target?.profileId, model: member.target?.model)
+    }
     private var memberToolGroupsKey: String { "\(member?.id ?? "")|\((member?.toolGroups ?? []).joined(separator: ","))" }
     private var hasCustomToolGroups: Bool { pickedToolGroups?.key == memberToolGroupsKey }
     private var effectiveToolGroups: [String] { hasCustomToolGroups ? (pickedToolGroups?.groups ?? []) : (member?.toolGroups ?? []) }
@@ -124,8 +134,12 @@ struct AssistantPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(spacing: Space.lg) {
-                    LiveBrandMark(front: palette.fg, back: palette.fg4).frame(width: 52, height: 52)
-                    Text("个人助理")
+                    if let member, !member.isDefault {
+                        MemberAvatar(workbench: workbench, member: member, size: 52)
+                    } else {
+                        LiveBrandMark(front: palette.fg, back: palette.fg4).frame(width: 52, height: 52)
+                    }
+                    Text(pageTitle)
                         .font(RiffetFont.text(RiffetTextSize.x2xl, weight: .medium))
                         .foregroundStyle(palette.fg)
                         .frame(minHeight: Space.xxl)
@@ -133,7 +147,7 @@ struct AssistantPage: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, Space.xl)
                 composerSection
-                cards.padding(.top, Space.xxl)
+                if isDefaultMember { cards.padding(.top, Space.xxl) }
             }
             .frame(maxWidth: 720)
             .padding(.horizontal, Column.gutter)
@@ -142,11 +156,11 @@ struct AssistantPage: View {
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .navigationTitle(WorkbenchPage.assistant.title)
-        .pageChrome(.assistant, workbench: workbench)
-        .onAppear { applyChoice(); Task { await setup.load(workbench) } }
+        .navigationTitle(pageTitle)
+        .pageChrome(.assistant, workbench: workbench, title: pageTitle)
+        .onAppear { applyChoice(); if isDefaultMember { Task { await setup.load(workbench) } } }
         .onChange(of: workbench.backends.map(\.agent)) { _, _ in if backend.isEmpty { applyChoice() } }
-        .onChange(of: workbench.assistant.saved) { _, _ in if backend.isEmpty { applyChoice() } }
+        .onChange(of: savedChoice) { _, _ in if backend.isEmpty { applyChoice() } }
         .task(id: catalogKey) { await loadCatalog() }
         .onDisappear { composer.flushDraft() }
         .assistantSetupSheets(setup, workbench: workbench)
@@ -266,7 +280,7 @@ struct AssistantPage: View {
     /// of `assistantAgents` that can run (`assistantChoice` in `packages/contracts/src/assistant-choice.ts`).
     private func applyChoice() {
         guard backend.isEmpty else { return }
-        let saved = workbench.assistant.saved
+        let saved = savedChoice
         guard let entry = workbench.backends.assistantEntry(saved: saved.backendId) else { return }
         // A saved provider and model belong to the saved agent only.
         guard entry.agent == saved.backendId else { return select(entry.agent, profile: nil, model: nil) }
@@ -284,6 +298,8 @@ struct AssistantPage: View {
     }
 
     private func saveChoice() {
+        // A member remembers its choice when a conversation starts with it.
+        guard isDefaultMember else { return }
         workbench.assistant.save(.init(backendId: backend, profileId: profileId, model: model))
     }
 
@@ -329,6 +345,7 @@ struct AssistantPage: View {
         let submission = composer.submission()
         let agent = backend, profile = profileId, selected = effectiveModel, mode = effectiveMode, permission = approval
         let localProject = !workbench.isRemoteProject(project)
+        let memberId = member.flatMap { $0.isDefault ? nil : $0.id }
         let selectedTools = tools.creation(
             capabilities: currentCatalog?.capabilities, agent: agent, projectId: project.id, scope: toolsScope,
             servers: workbench.servers, linkedStatus: workbench.linkedStatus,
@@ -340,8 +357,8 @@ struct AssistantPage: View {
         Task {
             var prepared: PendingSessionCreation?
             do {
-                let request = try workbench.store.prepareCreation(
-                    projectId: project.id, prompt: submission.text, attachments: submission.attachments,
+                let request = try workbench.store.prepareMemberCreation(
+                    agentMemberId: memberId, projectId: project.id, prompt: submission.text, attachments: submission.attachments,
                     backendId: nil, backendProfileId: profile, model: selected, mode: mode,
                     approval: permission, context: [], agentId: agent, toolGroups: explicitToolGroups, extensionsOff: selectedTools.off
                 )
@@ -350,7 +367,13 @@ struct AssistantPage: View {
                 composer.clear(sent: submission)
                 composer.flushDraft()
                 try? workbench.store.acknowledgePreparedCreation(id: request.id)
-                await workbench.assistant.refresh()
+                if let memberId {
+                    if let saved = try? await workbench.host.api?.rememberMemberTarget(id: memberId, backendId: agent, profileId: profile, model: selected) {
+                        workbench.store.applyTeamMember(member: saved)
+                    }
+                } else {
+                    await workbench.assistant.refresh()
+                }
             } catch {
                 if ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.creationRejectedBeforeAcceptance == true, let prepared {
                     try? workbench.store.discardPreparedCreation(id: prepared.id)

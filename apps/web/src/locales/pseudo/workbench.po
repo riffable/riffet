@@ -244,7 +244,7 @@ msgstr ""
 msgid "个人资料与更多"
 msgstr ""
 
-#: src/app/team/MemberSessionSidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "主对话"
 msgstr ""
 
@@ -367,10 +367,6 @@ msgstr ""
 
 #: src/app/hostShortcuts.ts
 msgid "会话内查找"
-msgstr ""
-
-#: src/app/Header.tsx
-msgid "会话列表"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -1080,10 +1076,6 @@ msgstr ""
 msgid "外部插件已暂停"
 msgstr ""
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "外部调用"
-msgstr ""
-
 #: src/app/use-project-actions.ts
 #: src/app/use-session-actions.ts
 msgid "多个标签用逗号分隔"
@@ -1124,10 +1116,6 @@ msgstr ""
 msgid "完成"
 msgstr ""
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "对话"
-msgstr ""
-
 #: src/plugins/hostViews.ts
 msgctxt "session-view"
 msgid "对话"
@@ -1149,6 +1137,10 @@ msgstr ""
 #. placeholder {0}: row.lines.length
 #: src/plugins/TasksView.tsx
 msgid "展开 {0} 行"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+msgid "展开会话"
 msgstr ""
 
 #: src/app/Workbench.tsx
@@ -1358,6 +1350,7 @@ msgid "当前项目"
 msgstr ""
 
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr ""
@@ -1750,8 +1743,8 @@ msgstr ""
 msgid "收起"
 msgstr ""
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "收起会话列表"
+#: src/app/Sidebar.tsx
+msgid "收起会话"
 msgstr ""
 
 #: src/app/Header.tsx
@@ -1854,7 +1847,6 @@ msgid "新会话"
 msgstr ""
 
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSessionSidebar.tsx
 msgid "新对话"
 msgstr ""
 
@@ -2260,10 +2252,6 @@ msgstr ""
 msgid "暂无会话"
 msgstr ""
 
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "暂无历史对话"
-msgstr ""
-
 #: src/app/ProjectHome.tsx
 #: src/app/use-session-actions.ts
 msgid "暂时无法确认是否已发送"
@@ -2364,7 +2352,7 @@ msgstr ""
 msgid "未加密连接，只能查看"
 msgstr ""
 
-#: src/app/team/MemberSessionSidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "未命名会话"
 msgstr ""
 
@@ -2411,10 +2399,6 @@ msgstr ""
 
 #: src/app/ProjectHome.tsx
 msgid "材料 {activeDocCount}"
-msgstr ""
-
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "来信与调用"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -2703,10 +2687,6 @@ msgstr ""
 
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "独立一行"
-msgstr ""
-
-#: src/app/team/MemberSessionSidebar.tsx
-msgid "独立话题"
 msgstr ""
 
 #: src/app/onboarding/Onboarding.tsx

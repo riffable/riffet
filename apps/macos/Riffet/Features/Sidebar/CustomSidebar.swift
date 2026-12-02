@@ -28,6 +28,9 @@ struct CustomSidebar: View {
         VStack(spacing: 0) {
             treeHeader(style)
             treeActions(style)
+            TeamSidebarGroup(workbench: workbench, style: style) { session, main in
+                sessionRow(session, showProject: false, style: style, title: main ? String(localized: "主对话") : nil, quiet: true)
+            }
             list(style, tree: tree)
                 .mask {
                     VStack(spacing: 0) {
@@ -492,7 +495,7 @@ struct CustomSidebar: View {
         return current
     }
 
-    private func sessionRow(_ session: Session, showProject: Bool, style: StyleSpec) -> some View {
+    private func sessionRow(_ session: Session, showProject: Bool, style: StyleSpec, title: String? = nil, quiet: Bool = false) -> some View {
         let project = workbench.project(session.projectId)
         let displayProject = originProject(for: project)
         let projectName: String? = showProject
@@ -501,6 +504,8 @@ struct CustomSidebar: View {
         let now = Int64(workbench.minute.timeIntervalSince1970 * 1000)
         return CustomSessionRow(
             session: session,
+            title: title,
+            quiet: quiet,
             info: { sessionHoverInfo(session: session, project: displayProject?.name, models: workbench.catalogs.cached(for: session)?.models ?? [], now: now) },
             selected: workbench.sidebarRowSelected(session),
             taskStatus: session.workItemId.flatMap { workbench.sidebar.taskStatuses[$0] },

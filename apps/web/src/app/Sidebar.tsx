@@ -46,6 +46,7 @@ import { SidebarSettingsButton, SidebarUserMenu } from './SidebarUserMenu';
 import { StatusIcon, useStatusLabel } from './work-items/parts';
 import { isDefaultMember, moveTeamMemberToTop, reorderTeamMembers, sortTeamMembers } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
+import { MemberSessionRow, orderMemberSessions } from './team/MemberSidebarSessions';
 
 export type EntityAction = 'rename' | 'tags' | 'archive' | 'pin';
 export type SessionAction = EntityAction | 'delete' | 'work-item';
@@ -127,6 +128,7 @@ interface Props {
 
 const COLLAPSED_KEY = 'riffet.collapsedProjects';
 const TEAM_COLLAPSED_KEY = 'riffet.teamCollapsed';
+const EXPANDED_MEMBERS_KEY = 'riffet.expandedMembers';
 const LAYOUT_KEY = 'riffet.sidebarLayout';
 const SORT_KEY = 'riffet.sidebarSort';
 const PROJECT_SESSION_LIMIT = 5;
@@ -206,12 +208,18 @@ function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void
   run();
 }
 
-function RowMenu({ children, label }: { children: ReactNode; label: string }) {
+/**
+ * A member row's tools sit on a navigation row, not a list item: they take the list header's weight
+ * (smaller glyph, `fg-4`, color-only hover) so three of them do not outweigh the name.
+ */
+const quietRowTool = 'grid size-6 shrink-0 place-items-center rounded-md text-fg-4 transition-colors hover:text-fg-2 data-[state=open]:text-fg-2';
+
+function RowMenu({ children, label, quiet = false }: { children: ReactNode; label: string; quiet?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} onClick={(event) => event.stopPropagation()} className="grid size-6 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg">
-          <IconEllipsis className="size-4" />
+        <button type="button" aria-label={label} onClick={(event) => event.stopPropagation()} className={quiet ? quietRowTool : 'grid size-6 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg'}>
+          <IconEllipsis className={quiet ? 'size-3.5' : 'size-4'} />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-44" onClick={(event) => event.stopPropagation()}>{children}</DropdownMenuContent>
@@ -440,6 +448,23 @@ const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobi
   );
 });
 
+/** Shows the rest of a cut-off conversation list (`hidden` of them), or without `hidden` cuts it back. */
+function FoldRow({ hidden, mobile, onClick }: { hidden?: number; mobile: boolean; onClick: () => void }) {
+  const hiddenCount = hidden ?? 0;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn('flex h-7 w-full items-center gap-2 rounded-lg text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-2', mobile ? 'px-2.5' : 'px-2')}
+    >
+      <span className="grid size-4 shrink-0 place-items-center text-fg-4">
+        {hiddenCount ? <IconEllipsis className="size-3.5" /> : <IconChevronRight className="-rotate-90 size-3.5" />}
+      </span>
+      <span>{hiddenCount ? <Trans>展开其余 {hiddenCount} 个会话</Trans> : <Trans>收起历史会话</Trans>}</span>
+    </button>
+  );
+}
+
 /** One line of the sidebar's conversation section. */
 type SidebarEntry =
   | { kind: 'label'; key: string; label: string }
@@ -498,7 +523,22 @@ export function Sidebar(props: Props) {
   const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(() => new Set());
   const [teamCollapsed, setTeamCollapsed] = useState(() => readStored(TEAM_COLLAPSED_KEY) === '1');
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
+  const [expandedMembers, setExpandedMembers] = useState<Set<string>>(() => new Set(readStored(EXPANDED_MEMBERS_KEY).split(',').filter(Boolean)));
+  /** Members whose whole conversation list is shown, past the first few. */
+  const [allMemberSessions, setAllMemberSessions] = useState<Set<string>>(() => new Set());
   useEffect(() => { setFilterCollapsed((current) => current.size ? new Set() : current); }, [needle]);
+
+  const toggleMember = (id: string) => setExpandedMembers((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    writeStored(EXPANDED_MEMBERS_KEY, next.size ? [...next].join(',') : undefined);
+    return next;
+  });
+  const toggleAllMemberSessions = (id: string) => setAllMemberSessions((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   const toggleTeam = () => setTeamCollapsed((current) => {
     const next = !current;
@@ -547,6 +587,10 @@ export function Sidebar(props: Props) {
     }
     return map;
   }, [orderedTeam, projects, sessions]);
+  const memberSessionsById = useMemo(
+    () => new Map(orderedTeam.map((member) => [member.id, orderMemberSessions(member, sessions)])),
+    [orderedTeam, sessions],
+  );
 
   const toggleProject = useCallback((id: string) => setCollapsed((current) => {
     const next = new Set(current);
@@ -767,30 +811,10 @@ export function Sidebar(props: Props) {
         return <div className={cn('flex h-7 items-end px-2 pb-1 font-medium', mobile ? 'text-xs text-fg-3' : 'text-2xs text-fg-4')}>{entry.label}</div>;
       case 'session':
         return renderSession(entry.session, entry.project);
-      case 'more': {
-        const hiddenCount = entry.hidden;
-        return (
-          <button
-            type="button"
-            onClick={() => toggleShowAll(entry.projectId)}
-            className={cn('flex h-7 w-full items-center gap-2 rounded-lg text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-2', mobile ? 'px-2.5' : 'px-2')}
-          >
-            <span className="grid size-4 shrink-0 place-items-center text-fg-4"><IconEllipsis className="size-3.5" /></span>
-            <span><Trans>展开其余 {hiddenCount} 个会话</Trans></span>
-          </button>
-        );
-      }
+      case 'more':
+        return <FoldRow hidden={entry.hidden} mobile={mobile} onClick={() => toggleShowAll(entry.projectId)} />;
       case 'less':
-        return (
-          <button
-            type="button"
-            onClick={() => toggleShowAll(entry.projectId)}
-            className={cn('flex h-7 w-full items-center gap-2 rounded-lg text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-2', mobile ? 'px-2.5' : 'px-2')}
-          >
-            <span className="grid size-4 shrink-0 place-items-center text-fg-4"><IconChevronRight className="-rotate-90 size-3.5" /></span>
-            <span><Trans>收起历史会话</Trans></span>
-          </button>
-        );
+        return <FoldRow mobile={mobile} onClick={() => toggleShowAll(entry.projectId)} />;
       case 'empty':
         return <div className="flex h-7 items-center pl-8 text-xs text-fg-3"><Trans>暂无会话</Trans></div>;
       case 'project': {
@@ -995,43 +1019,108 @@ export function Sidebar(props: Props) {
                 >
                   {(id) => {
                     const member = teamById.get(id)!;
-                    const selected = props.activeMemberId === member.id;
+                    const memberSessions = memberSessionsById.get(member.id) ?? [];
+                    const expanded = memberSessions.length > 0 && expandedMembers.has(member.id);
+                    const limit = Math.max(PROJECT_SESSION_LIMIT, memberSessions.filter(isActiveSession).length);
+                    const showAll = allMemberSessions.has(member.id);
+                    let shown = memberSessions;
+                    if (!showAll && memberSessions.length > limit) {
+                      shown = memberSessions.slice(0, limit);
+                      const current = memberSessions.find((item) => item.id === selectedSessionId);
+                      if (current && !shown.includes(current)) shown = [...shown, current];
+                    }
+                    const mainId = member.sessionMode === 'continuous' && memberSessions[0]?.origin?.kind !== 'call' ? memberSessions[0]?.id : undefined;
+                    // With its conversations listed, the open one is marked there rather than on the member.
+                    const selected = props.activeMemberId === member.id && !(expanded && shown.some((item) => item.id === selectedSessionId));
+                    // A listed conversation carries its own mark; the member row keeps only what is not listed (a call it started).
                     const memberSession = memberSessionById.get(member.id);
+                    const status = memberSession && !(expanded && memberSessions.includes(memberSession))
+                      ? <SessionIndicator session={memberSession} mobile={mobile} selected={memberSession.id === selectedSessionId} />
+                      : undefined;
                     const isFirst = orderedTeamIds[0] === member.id;
+                    const chevron = memberSessions.length > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        aria-label={expanded ? t`收起会话` : t`展开会话`}
+                        onClick={() => toggleMember(member.id)}
+                        className={quietRowTool}
+                      >
+                        <IconChevronRight className={cn('size-3 transition-transform duration-[var(--duration-fast)]', expanded && 'rotate-90')} />
+                      </button>
+                    );
                     return (
+                      <>
                       <ListRow
                         selected={selected}
                         aria-current={selected ? 'page' : undefined}
                         onClick={() => props.onSelectMember?.(member)}
                         leading={<MemberAvatar member={member} size={18} className={cn('-translate-x-0.5', selected && 'text-fg')} />}
                         className={cn('cursor-default select-none', mobile ? 'text-fg hover:text-fg' : 'px-2')}
-                        trailing={memberSession ? <span className="inline-flex shrink-0"><SessionIndicator session={memberSession} mobile={mobile} selected={selected} /></span> : undefined}
                         actions={
-                          <span data-sort-ignore className={cn('flex shrink-0', rowReveal)}>
-                            <RowMenu label={t`成员操作`}>
-                              {props.onNewMemberSession && (
-                                <DropdownMenuItem onSelect={() => props.onNewMemberSession?.(member)}><IconSquarePen /><Trans>新对话</Trans></DropdownMenuItem>
-                              )}
-                              {props.onEditMember && (
-                                <DropdownMenuItem onSelect={() => props.onEditMember?.(member)}><IconSettings2 /><Trans>配置…</Trans></DropdownMenuItem>
-                              )}
-                              {canEditTeamOrder && !isFirst && (
-                                <DropdownMenuItem onSelect={() => saveTeamOrder((current) => moveTeamMemberToTop(current, orderedTeamIds, member.id))}>
-                                  <IconArrowUp /><Trans>移到顶部</Trans>
-                                </DropdownMenuItem>
-                              )}
-                              {!isDefaultMember(member) && props.onDeleteMember && (
-                                <>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuItem variant="danger" onSelect={() => props.onDeleteMember?.(member)}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
-                                </>
-                              )}
-                            </RowMenu>
+                          <span data-sort-ignore className="flex shrink-0 items-center">
+                            {status && <span className="hidden shrink-0 items-center no-hover:inline-flex">{status}</span>}
+                            <span className="grid shrink-0 items-center justify-items-end">
+                              {/* An expanded row keeps its chevron at rest, so the mark stands clear of it. */}
+                              {status && <span className={cn('col-start-1 row-start-1 flex items-center no-hover:hidden', rowConceal, expanded && 'mr-7')}>{status}</span>}
+                              {/* One node per tool in a fixed order: toggling only changes what shows, nothing moves. */}
+                              <span className="col-start-1 row-start-1 z-10 flex shrink-0 items-center gap-0.5">
+                                <span className={cn('flex items-center gap-0.5', rowReveal)}>
+                                {!mobile && props.onNewMemberSession && (
+                                  <Tip label={t`新对话`}>
+                                    <button type="button" aria-label={t`新对话`} onClick={() => props.onNewMemberSession?.(member)} className={quietRowTool}>
+                                      <IconPlus className="size-3.5" />
+                                    </button>
+                                  </Tip>
+                                )}
+                                <RowMenu quiet label={t`成员操作`}>
+                                  {mobile && props.onNewMemberSession && (
+                                    <DropdownMenuItem onSelect={() => props.onNewMemberSession?.(member)}><IconSquarePen /><Trans>新对话</Trans></DropdownMenuItem>
+                                  )}
+                                  {props.onEditMember && (
+                                    <DropdownMenuItem onSelect={() => props.onEditMember?.(member)}><IconSettings2 /><Trans>配置…</Trans></DropdownMenuItem>
+                                  )}
+                                  {canEditTeamOrder && !isFirst && (
+                                    <DropdownMenuItem onSelect={() => saveTeamOrder((current) => moveTeamMemberToTop(current, orderedTeamIds, member.id))}>
+                                      <IconArrowUp /><Trans>移到顶部</Trans>
+                                    </DropdownMenuItem>
+                                  )}
+                                  {!isDefaultMember(member) && props.onDeleteMember && (
+                                    <>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem variant="danger" onSelect={() => props.onDeleteMember?.(member)}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
+                                    </>
+                                  )}
+                                </RowMenu>
+                                </span>
+                                {chevron && <span className={cn('flex', !expanded && rowReveal)}>{chevron}</span>}
+                              </span>
+                            </span>
                           </span>
                         }
                       >
                         {member.name}
                       </ListRow>
+                      <Collapse open={expanded}>
+                        <div data-sort-ignore className="flex flex-col gap-px pt-px">
+                          {shown.map((item) => (
+                            <MemberSessionRow
+                              key={item.id}
+                              session={item}
+                              main={item.id === mainId}
+                              selected={item.id === selectedSessionId}
+                              mobile={mobile}
+                              time={relativeTime(sessionActivityAt(item))}
+                              onSelect={props.onSelectSession}
+                            />
+                          ))}
+                          {shown.length < memberSessions.length && (
+                            <FoldRow hidden={memberSessions.length - shown.length} mobile={mobile} onClick={() => toggleAllMemberSessions(member.id)} />
+                          )}
+                          {showAll && memberSessions.length > limit && <FoldRow mobile={mobile} onClick={() => toggleAllMemberSessions(member.id)} />}
+                        </div>
+                      </Collapse>
+                      </>
                     );
                   }}
                 </SortableList>
