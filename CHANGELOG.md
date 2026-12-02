@@ -4,6 +4,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-02
+
 ### Workbench
 
 - Web documents request origin-keyed process isolation (`Origin-Agent-Cluster: ?1`), preventing other pages on different ports of the same loopback or site host from sharing the main thread and V8 heap with Riffet.
