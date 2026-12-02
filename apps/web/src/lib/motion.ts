@@ -61,6 +61,30 @@ export function cssDurationMs(raw: string, fallback: number): number {
   return num;
 }
 
+interface LoopMotion {
+  keyframes: Keyframe[];
+  duration: number;
+}
+
+/** Start a compositor loop without CSS animationiteration wakeups. Dispose with the element. */
+export function playLoop(element: Element, normal: LoopMotion, reduced?: LoopMotion): (() => void) | undefined {
+  if (!element.animate) return;
+  const preference = element.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let animation: Animation | undefined;
+  const play = () => {
+    animation?.cancel();
+    const motion = preference?.matches ? reduced : normal;
+    // motion-loop: visible activity indicator, cancelled when its element is removed
+    animation = motion && element.animate(motion.keyframes, { duration: motion.duration, iterations: Infinity });
+  };
+  play();
+  preference?.addEventListener('change', play);
+  return () => {
+    preference?.removeEventListener('change', play);
+    animation?.cancel();
+  };
+}
+
 /** Longer than a frame or two of slack: the timer only matters when the animation never runs. */
 const EXIT_MARGIN_MS = 100;
 

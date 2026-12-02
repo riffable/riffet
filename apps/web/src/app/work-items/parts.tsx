@@ -3,7 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import type { WorkItem, WorkItemAssignee, WorkItemStatus, WorkItemVerification } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
-import { Spinner, StatusDot } from '@/components/ui/controls';
+import { Spinner, StatusDot, spinnerRef } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
@@ -65,12 +65,12 @@ export function StatusIcon({ status, running, className }: { status: WorkItemSta
       </svg>
     );
   }
-  // The ring turns as its own <svg>: a transform on an element inside an SVG is repainted every
-  // frame, one on the <svg> itself is moved by the compositor.
+  // Rotate the ring's HTML layer so the SVG stays still in its own coordinate space.
   return (
     <span role="img" aria-label={label} className={cn('inline-grid size-3.5 shrink-0 *:col-start-1 *:row-start-1 *:size-full', className)}>
-      {/* motion-loop: the spinner's rotation, on the ring; `ui-spinner` fades it instead under reduced motion */}
-      <svg viewBox="0 0 14 14" aria-hidden className="ui-spinner animate-spin">{ring('24 10.6')}</svg>
+      <span ref={spinnerRef} aria-hidden className="ui-spinner">
+        <svg viewBox="0 0 14 14" className="size-full">{ring('24 10.6')}</svg>
+      </span>
       <svg viewBox="0 0 14 14" aria-hidden>{marks}</svg>
     </span>
   );

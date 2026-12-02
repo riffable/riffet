@@ -57,6 +57,8 @@ co-change:
 
 ## 排障
 
+- 静止的运行会话频繁触发 Chrome `UpdateLayoutTree`：检查 `TimelineBlocks.tsx` 的运行指示是否仍复用 `apps/web/src/components/ui/controls.tsx` 的 `ShimmerText` 和 `StatusDot`。无限 CSS 动画会在循环边界前唤醒主线程。用 `pnpm perf:web run runningAnimations` 核对。
+
 - 文件链接打开后停在第一行：先查链接目标或同名链接文字是否带行号，再查文件面板和分栏标签页是否把该行绑定到了本次预览返回的路径。服务器会把项目内的绝对路径和唯一匹配的短名统一成项目相对路径。
 
 - 回合结束正文上跳：先看 `readingAnchor.ts#decideProcessFold`、`TurnProcess.tsx#TurnProcess`（`deferredFold` / `instantFold`）与 `useTranscriptScroll.ts#useTranscriptScroll`（`data-transcript-following` 是否同步），再用 `pnpm replay:transcript` 复现；若仅在完整 `Workbench`（带顶栏且有 `empty:hidden` `FeedbackNotice` 子节点）出现，检查 `readingAnchor.ts#captureReadingAnchor` 对非布局节点的二分跳过是否破坏单调性。

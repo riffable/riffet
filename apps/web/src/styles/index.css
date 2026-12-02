@@ -2276,12 +2276,8 @@ html:root {
   font-size: 12px;
 }
 
-/* `ShimmerText`: a band of `fg` sweeping across a dimmed label. Only transforms move, so the
-   compositor runs it and the page is not repainted each frame (an animated `background-position`
-   under `background-clip: text` was). The band is a masked window over a full-colour copy of the
-   label; the window travels one way and the copy inside it the other way by the same distance, so
-   the copy's glyphs stay on top of the label's. The copy inherits the label's wrapping and
-   ellipsis, so the two lay out alike. */
+/* The mask and the reversed text copy move on separate layers. The copy's glyphs stay on
+   the label and inherit its wrapping and ellipsis. */
 @layer components {
   .ui-shimmer {
     position: relative;
@@ -2296,47 +2292,25 @@ html:root {
   inset: 0;
   overflow: hidden;
   text-overflow: inherit;
-  /* motion-loop: in-progress text shimmer; window and copy share one timing so they stay locked */
-  animation: shimmer-window 2.2s linear infinite;
+  will-change: transform;
 }
 .ui-shimmer-band {
   pointer-events: none;
   user-select: none;
   mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
+  transform: translateX(-100%);
 }
 .ui-shimmer-band > span {
   color: var(--fg);
-  animation-name: shimmer-copy;
-}
-@keyframes shimmer-window {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(100%);
-  }
-}
-@keyframes shimmer-copy {
-  from {
-    transform: translateX(100%);
-  }
-  to {
-    transform: translateX(-100%);
-  }
+  transform: translateX(100%);
 }
 
-@keyframes pulse-dot {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
+.ui-pulse-dot {
+  will-change: opacity;
 }
-/* motion-loop: liveness dot while a run is in progress */
-.animate-pulse-dot {
-  animation: pulse-dot 1.4s ease-in-out infinite;
+
+.ui-spinner {
+  will-change: transform;
 }
 
 /* The conversation canvas. Its ground has three steps: the desk under everything, with the dots; the
@@ -2835,10 +2809,12 @@ html:root {
     display: none;
   }
 
-  /* Still says "working", without rotation: a slow fade outranks the blanket rules above. */
-  /* motion-loop: replaces the spinner's rotation with a slow fade under reduced motion */
+  /* The activity indicator fades under reduced motion. */
   .ui-spinner {
-    animation: spinner-breathe 2.4s ease-in-out infinite !important;
+    will-change: opacity;
+  }
+  .ui-pulse-dot {
+    will-change: auto;
   }
 }
 /* After the phone sheet rules, which set the rise with the same specificity. */
@@ -2851,15 +2827,6 @@ html:root {
   }
 }
 
-@keyframes spinner-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
 
 /*
  * The code palette: the colours the code view's Shiki tokens and the chat's Prism tokens draw from.

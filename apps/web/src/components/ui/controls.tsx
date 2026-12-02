@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Switch as SwitchPrimitive } from 'radix-ui';
 import { IconChevronDown, IconLoaderCircle } from '@/components/icons';
+import { playLoop } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './dropdown-menu';
 import { Tip } from './tooltip';
@@ -119,9 +120,29 @@ export function Kbd({ children, className }: { children: React.ReactNode; classN
   return <kbd className={cn('inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-2xs font-medium text-fg-3', className)}>{children}</kbd>;
 }
 
-// motion-loop: in-progress spinner; a global reduced-motion rule in index.css swaps the rotation for a slow fade
+const spin = { keyframes: [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], duration: 1000 };
+const breathe = { keyframes: [{ opacity: 1, easing: 'ease-in-out' }, { opacity: 0.4, easing: 'ease-in-out' }, { opacity: 1 }], duration: 2400 };
+
+export function spinnerRef(node: HTMLSpanElement | null) {
+  return node ? playLoop(node, spin, breathe) : undefined;
+}
+
 export function Spinner({ className }: { className?: string }) {
-  return <IconLoaderCircle aria-hidden className={cn('ui-spinner size-3.5 animate-spin text-fg-3', className)} />;
+  return (
+    <span ref={spinnerRef} aria-hidden className={cn('ui-spinner block size-3.5 text-fg-3', className)}>
+      <IconLoaderCircle className="size-full" />
+    </span>
+  );
+}
+
+const shimmerWindow = { keyframes: [{ transform: 'translateX(-100%)' }, { transform: 'translateX(100%)' }], duration: 2200 };
+const shimmerCopy = { keyframes: [{ transform: 'translateX(100%)' }, { transform: 'translateX(-100%)' }], duration: 2200 };
+
+function shimmerRef(node: HTMLSpanElement | null) {
+  if (!node?.firstElementChild) return;
+  const stopWindow = playLoop(node, shimmerWindow);
+  const stopCopy = playLoop(node.firstElementChild, shimmerCopy);
+  return () => { stopWindow?.(); stopCopy?.(); };
 }
 
 /**
@@ -133,8 +154,7 @@ export function ShimmerText({ active = true, className, children }: { active?: b
   return (
     <span className={cn(active && 'ui-shimmer', className)}>
       {children}
-      {/* motion-loop: in-progress text shimmer (index.css `.ui-shimmer-band`) */}
-      {active && <span aria-hidden className="ui-shimmer-band"><span>{children}</span></span>}
+      {active && <span ref={shimmerRef} aria-hidden className="ui-shimmer-band"><span>{children}</span></span>}
     </span>
   );
 }
@@ -310,16 +330,22 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
   );
 }
 
+const statusPulse = { keyframes: [{ opacity: 1, easing: 'ease-in-out' }, { opacity: 0.35, easing: 'ease-in-out' }, { opacity: 1 }], duration: 1400 };
+
+function pulseRef(node: HTMLSpanElement | null) {
+  return node ? playLoop(node, statusPulse) : undefined;
+}
+
 /** `ring` is the hollow variant, so two states that differ only by hue still differ by shape. */
 export function StatusDot({ tone, pulse, shape = 'dot', label, className }: { tone: 'success' | 'warning' | 'danger' | 'accent' | 'idle'; pulse?: boolean; shape?: 'dot' | 'ring'; label?: string; className?: string }) {
   const color = shape === 'ring'
     ? { success: 'border-success', warning: 'border-warning', danger: 'border-danger', accent: 'border-accent', idle: 'border-fg-4' }[tone]
     : { success: 'bg-success', warning: 'bg-warning', danger: 'bg-danger', accent: 'bg-accent', idle: 'bg-fg-4' }[tone];
-  // motion-loop: `pulse` marks a live status (running, recording, reconnecting) and a session waiting on the user, whose ring pulses to ask for attention
   return (
     <span
+      ref={pulse ? pulseRef : undefined}
       {...(label ? { role: 'img', 'aria-label': label, title: label } : { 'aria-hidden': true })}
-      className={cn('inline-block size-1.5 shrink-0 rounded-full', shape === 'ring' && 'border-[1.5px]', color, pulse && 'animate-pulse-dot', className)}
+      className={cn('inline-block size-1.5 shrink-0 rounded-full', shape === 'ring' && 'border-[1.5px]', color, pulse && 'ui-pulse-dot', className)}
     />
   );
 }

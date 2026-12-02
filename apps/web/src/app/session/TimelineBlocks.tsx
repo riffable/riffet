@@ -7,7 +7,7 @@ import {
 import type { ActiveTurnState, OutputRate } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
-import { ShimmerText } from '@/components/ui/controls';
+import { ShimmerText, StatusDot } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Notice } from '@/components/ui/notice';
 import { Tip } from '@/components/ui/tooltip';
@@ -513,7 +513,7 @@ export function WorkingIndicator({ startedAt, outputRate, connected = true, labe
   const estimated = outputRate?.tokens === 'estimated' || outputRate?.tokens === 'mixed';
   const dot = (
     // motion-loop: liveness dot while the run is working
-    <span className="grid size-4 shrink-0 place-items-center"><span className="size-2 rounded-full bg-accent animate-pulse-dot" /></span>
+    <span className="grid size-4 shrink-0 place-items-center"><StatusDot tone="accent" className="size-2" pulse /></span>
   );
   // Keep the ticking values out of the live announcement for the label.
   const elapsed = startedAt !== undefined && Number.isFinite(startedAt)

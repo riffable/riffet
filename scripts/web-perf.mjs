@@ -78,7 +78,7 @@ async function connect(cdp) {
 
 // Collects long animation frames, slow interactions, layout shifts and frame intervals in the page.
 const PROBE = `(() => {
-  if (window.__perf) return;
+  if (window !== top || window.__perf) return;
   const perf = window.__perf = { loaf: [], events: [], shifts: 0, shiftSources: [], frames: [], recording: true };
   const observe = (type, options, each) => { try { new PerformanceObserver(list => list.getEntries().forEach(each)).observe({ type, ...options }); } catch {} };
   observe('long-animation-frame', { buffered: true }, entry => perf.recording && perf.loaf.push({
@@ -108,6 +108,7 @@ async function browser({ cdp, url, mobile, cpu }) {
   const page = await connect(cdp);
   const { send } = page;
   await send('Page.enable');
+  await send('Page.bringToFront');
   await send('Runtime.enable');
   await send('Performance.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
@@ -260,9 +261,7 @@ async function startTrace(page) {
     throw error;
   }
   const mark = name => page.evaluate(`console.timeStamp(${JSON.stringify(`riffet-perf-${name}`)})`);
-  await mark('start');
-  return async () => {
-    await mark('end');
+  const stop = async () => {
     const complete = page.once('Tracing.tracingComplete');
     try {
       await page.send('Tracing.end');
@@ -294,6 +293,7 @@ async function startTrace(page) {
     }
     return { phases, renderingMs: rendering / 1000, renderingPct: rendering / (end.ts - start.ts) * 100 };
   };
+  return { mark, stop };
 }
 
 const counters = ['Nodes', 'Documents', 'Frames', 'JSEventListeners', 'JSHeapUsedSize'];
@@ -318,9 +318,10 @@ const quantile = (values, q) => { const sorted = [...values].sort((a, b) => a - 
 async function measure(page, label, action, { profile, alloc, trace, settle = 600, fresh = false, countFrames = true } = {}) {
   // A navigation measures from the new document's start, which records on its own.
   if (!fresh) await page.evaluate(`window.__perf.start(${countFrames})`);
+  const traceRun = trace ? await startTrace(page) : undefined;
   if (alloc) { await page.send('HeapProfiler.enable'); await page.send('HeapProfiler.startSampling', { samplingInterval: 16384 }); }
   if (profile) { await page.send('Profiler.enable'); await page.send('Profiler.setSamplingInterval', { interval: 250 }); await page.send('Profiler.start'); }
-  const endTrace = trace ? await startTrace(page) : undefined;
+  await traceRun?.mark('start');
   const started = Date.now();
   page.network.start();
   try {
@@ -329,17 +330,18 @@ async function measure(page, label, action, { profile, alloc, trace, settle = 60
   } catch (error) {
     if (profile) await page.send('Profiler.stop').catch(() => {});
     if (alloc) await page.send('HeapProfiler.stopSampling').catch(() => {});
-    if (endTrace) await endTrace().catch(() => {});
+    if (traceRun) await traceRun.stop().catch(() => {});
     page.network.stop();
     await page.evaluate('window.__perf.stop()').catch(() => {});
     throw error;
   }
   const elapsed = Date.now() - started;
   const network = page.network.stop();
-  const rendering = await endTrace?.();
-  const result = await page.evaluate('window.__perf.stop()');
+  await traceRun?.mark('end');
   const cpu = profile ? (await page.send('Profiler.stop')).profile : null;
   const allocations = alloc ? (await page.send('HeapProfiler.stopSampling')).profile : null;
+  const result = await page.evaluate('window.__perf.stop()');
+  const rendering = await traceRun?.stop();
   // Garbage collection stays outside the observation window.
   const footprint = await memory(page);
   const frames = result.frames;
@@ -350,10 +352,12 @@ async function measure(page, label, action, { profile, alloc, trace, settle = 60
   const line = [
     label.padEnd(30),
     `${elapsed}ms`.padStart(7),
-    `frames ${frames.length}`.padEnd(11),
-    `>33ms ${frames.filter(f => f > 33.4).length}`.padEnd(9),
-    `p95 ${quantile(frames, 0.95).toFixed(0)}`.padEnd(7),
-    `max ${Math.max(0, ...frames).toFixed(0)}`.padEnd(8),
+    ...(countFrames ? [
+      `frames ${frames.length}`.padEnd(11),
+      `>33ms ${frames.filter(f => f > 33.4).length}`.padEnd(9),
+      `p95 ${quantile(frames, 0.95).toFixed(0)}`.padEnd(7),
+      `max ${Math.max(0, ...frames).toFixed(0)}`.padEnd(8),
+    ] : ['rAF probe off']),
     `LoAF ${loaf.length}/${blocking.toFixed(0)}ms`.padEnd(15),
     `INP ${inp ? `${inp.duration}ms ${inp.name}` : '-'}`.padEnd(22),
     `CLS ${result.shifts.toFixed(3)}`,
@@ -382,7 +386,7 @@ function hottest(profile, limit = 12) {
   const deltas = profile.timeDeltas;
   const byId = new Map(profile.nodes.map(node => [node.id, node]));
   const time = new Map();
-  profile.samples.forEach((id, index) => time.set(id, (time.get(id) ?? 0) + (deltas[index] ?? 0)));
+  profile.samples.forEach((id, index) => time.set(id, (time.get(id) ?? 0) + Math.max(0, deltas[index] ?? 0)));
   const key = ({ callFrame }) => `${callFrame.functionName || '(anonymous)'} ${callFrame.url.split('/').pop()}:${callFrame.lineNumber + 1}`;
   const self = new Map();
   let total = 0;
@@ -625,6 +629,7 @@ const SCENARIOS = {
     await observeIdle(page, 'idle on a session', opts);
   },
   async runningAnimations(page, opts) {
+    await page.waitFor(`document.visibilityState === 'visible'`);
     const cadence = await page.evaluate(`new Promise(resolve => {
       const intervals = [];
       let last;
@@ -636,21 +641,37 @@ const SCENARIOS = {
       requestAnimationFrame(tick);
     })`);
     console.log(`    Chrome rAF cadence before tracing ${(1000 / quantile(cadence, 0.5)).toFixed(1)}Hz (p50 over ${cadence.length} intervals)`);
-    for (const [chapter, label, selector] of [
-      ['feedback', 'visible shimmer and spinners', '.ui-shimmer'],
-      ['display', 'visible pulse dots', '.animate-pulse-dot'],
-    ]) {
-      await page.goto(`/design/components/${chapter}`);
-      await page.waitFor(`!!document.querySelector(${JSON.stringify(selector)})`);
-      await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
-      await page.sleep(2500);
-      const active = await page.evaluate(`(() => {
-        const effect = document.querySelector(${JSON.stringify(selector)});
-        return effect?.checkVisibility() && effect.getBoundingClientRect().bottom > 0 && effect.getBoundingClientRect().top < innerHeight;
-      })()`);
-      if (!active) throw new Error(`${label} are outside the viewport`);
-      await observeIdle(page, label, opts);
-    }
+    const pulseSelector = '.ui-pulse-dot, .animate-pulse-dot';
+    await page.goto('/design/components/display');
+    await page.waitFor(`!!document.querySelector(${JSON.stringify(pulseSelector)})`);
+    const dot = await page.evaluate(`(() => {
+      const element = document.querySelector(${JSON.stringify(pulseSelector)});
+      const animation = element.getAnimations().find(animation => !(animation instanceof CSSAnimation));
+      return { html: element.outerHTML, keyframes: animation?.effect.getKeyframes(), timing: animation?.effect.getTiming() };
+    })()`);
+    await page.goto('/design/components/feedback');
+    await page.waitFor(`!!document.querySelector('.ui-shimmer') && !!document.querySelector('.ui-spinner')`);
+    // Use the design page's real controls and bring the dot from Display into the same specimen.
+    await page.evaluate(`(() => {
+      const shimmer = document.querySelector('.ui-shimmer');
+      const dot = ${JSON.stringify(dot)};
+      shimmer.insertAdjacentHTML('afterend', dot.html);
+      if (dot.keyframes) shimmer.nextElementSibling.animate(dot.keyframes, { ...dot.timing, iterations: Infinity });
+      // Placeholder examples are independent of the persistent activity indicators.
+      for (const skeleton of document.querySelectorAll('.ui-skeleton')) {
+        for (const animation of skeleton.getAnimations({ subtree: true })) animation.pause();
+      }
+      shimmer.scrollIntoView({ block: 'center', behavior: 'instant' });
+    })()`);
+    await page.sleep(2500);
+    const active = await page.evaluate(`['.ui-shimmer', '.ui-spinner', ${JSON.stringify(pulseSelector)}].map(selector => {
+      return [...document.querySelectorAll(selector)].filter(effect => effect.checkVisibility()
+        && effect.getBoundingClientRect().bottom > 0 && effect.getBoundingClientRect().top < innerHeight
+        && effect.getAnimations({ subtree: true }).some(animation => animation.playState === 'running')).length;
+    })`);
+    if (active.some(count => !count)) throw new Error(`expected running animations in the viewport; shimmer/spinner/pulse dot ${active.join('/')}`);
+    console.log(`    visible running shimmer/spinner/pulse dot ${active.join('/')}`);
+    await observeIdle(page, 'visible running animations', opts);
   },
   async terminalActivity(page, opts) {
     // Feed titles to a pane on the isolated server from a separate process during this window.
@@ -667,12 +688,23 @@ const SCENARIOS = {
     for (const [title, last] of seeds) {
       const id = await sessionByTitle(page, title);
       if (!id) throw new Error(`seeded session is missing: ${title}`);
-      sessions.push({ path: `/c/${id}`, last });
+      sessions.push({ id, title, path: `/c/${id}`, last });
     }
     const [anchor] = sessions;
-    const ready = ({ path, last }) => page.waitFor(`location.pathname === ${JSON.stringify(path)} && document.querySelector('main')?.innerText.includes(${JSON.stringify(last)})`, 30_000);
+    const ready = ({ path, last }) => page.waitFor(`location.pathname === ${JSON.stringify(path)} && document.querySelector('[data-transcript-scroll]')?.innerText.includes(${JSON.stringify(last)})`, 30_000);
     const switchTo = async session => {
-      await page.evaluate(`history.pushState(null, '', ${JSON.stringify(session.path)}); dispatchEvent(new PopStateEvent('popstate'))`);
+      const tab = `[role="tab"][data-tab-id=${JSON.stringify(session.id)}]`;
+      if (await page.locate(tab)) await page.click(tab);
+      else {
+        if (page.mobile) await page.click('[aria-label="打开侧边栏"], [aria-label="打开导航"]');
+        await page.click('搜索内容');
+        await page.waitFor(`document.activeElement?.matches('input[aria-controls="session-search-results"]')`);
+        await page.send('Input.insertText', { text: session.title });
+        const option = `[...document.querySelectorAll('#session-search-results [role=option]')].find(row => row.textContent.includes(${JSON.stringify(session.title)}))?.id`;
+        await page.waitFor(option);
+        await page.click(`#${await page.evaluate(option)}`);
+        await page.waitFor(`!document.querySelector('input[aria-controls="session-search-results"]')`);
+      }
       await ready(session);
     };
     await page.goto(anchor.path);
@@ -747,15 +779,15 @@ async function markTranscript(page) {
 
 /**
  * A Vite config that wraps the web's own: output in <dir>/public (never dist/, which a running server
- * serves), preview on its own port proxying to the perf server. It lives under node_modules/.cache so
- * the packages it imports resolve.
+ * serves), preview on its own port proxying to the perf server. The runner resolves the base
+ * config's imports from the checkout, so the wrapper can stay in the isolated perf directory.
  */
 function viteWrapper(dir) {
   const root = fileURLToPath(new URL('..', import.meta.url));
-  const folder = join(root, 'node_modules/.cache/web-perf');
+  const folder = resolve(dir);
   mkdirSync(folder, { recursive: true });
   const path = join(folder, 'vite.config.mjs');
-  writeFileSync(path, `import base from '../../../apps/web/vite.config.ts';
+  writeFileSync(path, `import base from ${JSON.stringify(join(root, 'apps/web/vite.config.ts'))};
 const target = process.env.PERF_BACKEND ?? 'http://127.0.0.1:4417';
 const port = Number(process.env.PERF_PORT ?? 5273);
 export default async (env) => {
@@ -781,7 +813,7 @@ if (command === 'build' || command === 'preview') {
     writeFileSync(info, execFileSync(process.execPath, [join(root, 'scripts/build-info.mjs'), '--stdout'], { cwd: root }));
     env.RIFFET_BUILD_INFO_FILE = info;
   }
-  const result = spawnSync('npx', ['vite', command, '--config', path], { cwd: root, env, stdio: 'inherit' });
+  const result = spawnSync('npx', ['vite', command, '--config', path, '--configLoader', 'runner'], { cwd: root, env, stdio: 'inherit' });
   process.exit(result.status ?? 1);
 } else if (command === 'seed') {
   await seed(names[0], flag('server', 'http://127.0.0.1:4417'), { shortSessions: Number(flag('sessions', 3000)) });

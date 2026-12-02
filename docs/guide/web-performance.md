@@ -70,7 +70,7 @@
 见 [performance.md](performance.md) §3.1。Web 的缓存登记到 `lib/cache-registry.ts`，上限取自 `budgets.ts`：所有文本类缓存合计不超过 `TEXT_CACHE_BYTES.web`，按用途分份。
 
 - 这次补登记的有 `highlighted-code`、`line-diff-alignments`、`image-natural-sizes`、`shown-previews`。对齐缓存原来只限 48 项、不计重量，而它的键里就带着两份全文。
-- `localStorage` 是同步 I/O。持久化列表前合并变更，只有列表数据实际改变时才序列化和写入。新增写入走带预算的存储封装，`pnpm check:perf` 的基线只允许裸 `localStorage.setItem` 减少。
+- `localStorage` 是同步 I/O。持久化列表前按间隔合并变更，序列化结果相同就跳过写入。列表请求收到 304 时不重新序列化。新增写入走带预算的存储封装，`pnpm check:perf` 的基线只允许裸 `localStorage.setItem` 减少。
 
 ### 2.7 看不见就不轮询
 
@@ -105,6 +105,7 @@
 运行中的会话会持续显示转圈、流光和呼吸点。把位移、旋转和透明度变化放在合成器可独立处理的 HTML 元素上。遮罩、嵌套变换和 SVG 元素可能让浏览器回退到主线程，即使动画只改 `transform` 或 `opacity`。
 
 - 扫过的高光用独立的子元素或伪元素平移。文字流光用 `ShimmerText`（`components/ui/controls.tsx`）。SVG 图形要旋转时，先用 HTML 包裹 SVG，再验证包裹层是否由合成器处理。
+- 长期显示的运行指示用 `lib/motion.ts` 的 `playLoop`。无限的 Web Animation 无需派发 CSS 的 `animationiteration`，Chrome 无需在循环交界前预唤醒主线程。随元素卸载取消动画和动效偏好订阅。
 - 用 `runningAnimations` 录制静止窗口内 `UpdateLayoutTree`、`PrePaint`、`Layerize`、`Commit`、`Paint` 的次数和耗时。检查每帧开销有没有消失，再用合并后的渲染耗时除以观测时长。`Paint` 为 0 时仍需核对其余阶段。
 - `pnpm check:design` 拦下 `@keyframes` 里的 `background-position` 和 SVG 内部元素上的 `animate-*`。
 - 120 Hz 现场的 3.5 秒 Trace 中，`UpdateLayoutTree`、`Layerize` 和 `Commit` 各执行 426 次，`PrePaint` 执行 443 次。重现时同时记录 Chrome 版本、观测时长和实际帧率。`runningAnimations` 会先采样屏幕帧间隔，并在 Trace 期间停掉采样用的 `requestAnimationFrame`。
@@ -129,11 +130,11 @@ pnpm perf:web preview $D          # 5273 端口，代理到 4417
   --remote-debugging-address=127.0.0.1 --user-data-dir=$D/chrome --window-size=1440,900
 ```
 
-`build` 和 `preview` 用的是 `node_modules/.cache/web-perf/` 下一份包装 `apps/web/vite.config.ts` 的配置。输出不写进 `dist/`，那是正式服务在用的目录。
+`build` 和 `preview` 把包装 `apps/web/vite.config.ts` 的配置和生产构建都放进指定的临时目录。
 
 `perf:web` 绕过 Service Worker：重新构建之后，页面不会从上一版的缓存里加载。要和改动之前比较，用 `git worktree add --detach` 检出 HEAD，把根目录的 `node_modules` 软链进去，在那里 `pnpm perf:web build` 到另一个目录，再用 `preview --port` 起在另一个端口上，`run --url` 指向它。
 
-测高刷新率时用独立 profile 的 Chrome 窗口打开在目标屏幕上，以场景输出的 `rAF cadence` 为准。测完关闭临时 Chrome、预览和服务进程，再删除本次的临时目录。
+测高刷新率时，用独立 profile 的有头 Chrome 窗口打开在目标屏幕上，以场景输出的 `rAF cadence` 为准。Mac 上 120 Hz 测试用 `--disable-gpu-vsync`，无头 Chrome 在同一环境下测得约 60 Hz。测完关闭临时 Chrome、预览和服务进程，再删除本次的临时目录。
 
 ### 3.2 运行与读数
 
@@ -161,9 +162,33 @@ pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持�
 
 - `--profile`：CPU 采样，展示包含 `(program)` 的忙碌占比和 `(program)` 单项占比，再按自身时间和包含时间列出最热的函数。
 - `--trace`：在该步录制 Chrome Trace。静止与运行指示场景自动开启，渲染合计对重叠阶段去重。
+- `runningAnimations` 用设计规范页的真实流光、转圈和呼吸点，把三种动画放进同一个视口。暂停独立的骨架屏样张，记录运行指示的开销。
 - `--alloc`：按函数列出分配量。
 - 滑动类场景另外输出阅读行的可见跳动（§2.9）。
-- `terminalActivity` 需要在隔离终端里额外持续更新标题。在脚本打印观测开始后，用同一服务的两个终端以 8–10 Hz 循环发送形如 `ESC ] 0 ; ⠼ worker BEL` 的 OSC 标题。可以用 `--path /c/<id>` 在指定会话观察后台流量。
+- `terminalActivity` 在会话界面观察后台流量。可以用 `--path /c/<id>` 指定会话。标题由隔离服务的两个原生 Agent pane 提供。
+
+### 3.3 复现标题流量
+
+在隔离实例打开两个空闲的原生 Agent 终端。在另一页面保留其中一个终端的 viewer。用临时状态目录的 tmux socket 找到两个 pane 的 tty。
+
+```bash
+tmux -S "$D/state/tmux.sock" list-panes -a -F '#{session_name}:#{pane_index} #{pane_tty}'
+```
+
+给 `PANE1`、`PANE2` 填上相应的 tty。运行 `terminalActivity --seconds 10`，等它打印 `observing terminal title stream` 后开始发送。标题的正文固定，循环只换盲文字符。
+
+```bash
+for round in {1..30}; do
+  for glyph in ⠼ ⠧ ⠏ ⠸; do
+    for pane in "$PANE1" "$PANE2"; do
+      printf '\033]0;%s Perf worker\007' "$glyph" > "$pane"
+    done
+    sleep 0.1
+  done
+done
+```
+
+在 viewer 的终端 WebSocket 中检查持续收到带 OSC 的 `output`，以及 `state` 的 `terminal.paneTitle` 稳定为 `Perf worker`。测量页的 `list changed` 与 `terminals` 请求应均为 0。
 
 ## 4. 场景回归清单
 
@@ -212,4 +237,5 @@ pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持�
 - §2.4：上传把文件读成 base64 放进 JSON（`app/session/image-upload.ts`、`lib/api.ts` 的 `upload`），内存里的副本约为文件大小的 1.33 倍，序列化时还要再复制一次。改成二进制上传需要服务端配合。
 - §2.4：每张 Mermaid 图起一个 iframe，各自加载渲染器（`app/session/MermaidDiagram.tsx`），没有共享的渲染器，也没有并发上限。
 - §2.4：转录分组每次发布都对整个窗口做几遍扫描（[performance.md](performance.md) §6 的 `transcriptTurns`）：打开 260 轮的会话时，桌面自身时间 18 ms，`--cpu 4` 下 77 ms。
+- §1：2026-12-02 现场 Full GC 后仍有约 126,000 个 CDP `Nodes` 和 5 个 `Documents`。用 3004 个导入会话执行 `switchReload`，真实打开并切换 18 次，整页刷新 4 次。各次刷新后 Full GC 回到约 3600 个节点、1 个文档和 1 个 frame。隔离场景未复现现场滞留，现场对象的引用路径待查。
 - Service Worker 安装时预缓存全部按需加载的分块（`sw.ts`），与首屏的请求抢带宽。

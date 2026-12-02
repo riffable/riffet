@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On high-refresh displays, the Web workbench keeps running indicators animated without scheduling layout and rendering work on every frame.
+
 - Large title backfills and cold timeline cleanups now yield between batches, keeping the server responsive while conversation history is maintained.
 
 - Agent call cards reuse unchanged results and load current progress only for active calls, keeping conversations with long call histories responsive.
