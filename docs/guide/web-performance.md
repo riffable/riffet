@@ -155,7 +155,7 @@ pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持�
 - 超过 33 ms 的帧、p95 与最长帧；
 - 长动画帧的个数与阻塞时长（`LoAF n/ms`）；
 - 最慢的一次输入（`INP`）、布局偏移（`CLS`）；
-- CDP `Nodes`、`Documents`、`Frames`、`JSEventListeners` 和 JS 堆在 Full GC 前后的读数。`elements` 只数当前文档树上的元素，CDP 计数还含未回收的节点。`localStorage` 输出当前来源的键值总字节。
+- CDP `Nodes`、`Documents`、`Frames`、`JSEventListeners` 和 JS 堆在 Full GC 前后的读数。`elements` 只数当前文档树上的元素，CDP 计数覆盖整个渲染进程（含未回收节点及同站点共享进程的其他文档；服务端对 HTML 响应统一发送 `Origin-Agent-Cluster: ?1` 以按精确端口隔离回环/同站点页面）。`localStorage` 输出当前来源的键值总字节。
 - HTTP 请求数、每秒速率、CDP 记录的编码响应字节，并单独列出 `/api/terminals`、`/api/sessions/:id/calls` 和全局列表 `changed` 消息。若响应仍在传输，统计截至观测结束已报告的字节。
 
 有超过 50 ms 的帧时，接着列出那一帧里最慢的脚本入口，以及它们的强制布局时长。
@@ -237,5 +237,4 @@ done
 - §2.4：上传把文件读成 base64 放进 JSON（`app/session/image-upload.ts`、`lib/api.ts` 的 `upload`），内存里的副本约为文件大小的 1.33 倍，序列化时还要再复制一次。改成二进制上传需要服务端配合。
 - §2.4：每张 Mermaid 图起一个 iframe，各自加载渲染器（`app/session/MermaidDiagram.tsx`），没有共享的渲染器，也没有并发上限。
 - §2.4：转录分组每次发布都对整个窗口做几遍扫描（[performance.md](performance.md) §6 的 `transcriptTurns`）：打开 260 轮的会话时，桌面自身时间 18 ms，`--cpu 4` 下 77 ms。
-- §1：2026-12-02 现场 Full GC 后仍有约 126,000 个 CDP `Nodes` 和 5 个 `Documents`。用 3004 个导入会话执行 `switchReload`，真实打开并切换 18 次，整页刷新 4 次。各次刷新后 Full GC 回到约 3600 个节点、1 个文档和 1 个 frame。隔离场景未复现现场滞留，现场对象的引用路径待查。
 - Service Worker 安装时预缓存全部按需加载的分块（`sw.ts`），与首屏的请求抢带宽。

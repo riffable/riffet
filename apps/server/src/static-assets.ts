@@ -130,6 +130,7 @@ export function registerWebAssets(app: FastifyInstance, root?: string, documentP
       const body = selected === 'identity' ? document : await compress(document, selected);
       reply.headers(CRASH_REPORTING).header('Content-Type', mime['.html'])
         .header('Content-Security-Policy', CSP).header('Cross-Origin-Opener-Policy', 'same-origin')
+        .header('Origin-Agent-Cluster', '?1')
         .header('Vary', vary).header('Cache-Control', 'private, no-store').header('Content-Length', body.length);
       if (selected !== 'identity') reply.header('Content-Encoding', selected);
       return reply.send(body);
@@ -139,7 +140,8 @@ export function registerWebAssets(app: FastifyInstance, root?: string, documentP
       .header('Content-Security-Policy', CSP).header('Vary', vary).header('ETag', etag)
       .header('Cache-Control', path.startsWith(join(webRoot, 'assets') + sep) && /-[\w-]{8,}\.[^.]+$/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache');
     if (selected !== 'identity') reply.header('Content-Encoding', selected);
-    if (extname(path) === '.html') reply.headers(CRASH_REPORTING);
+    // Isolate loopback/same-site ports into their own renderer process and main thread.
+    if (extname(path) === '.html') reply.headers(CRASH_REPORTING).header('Origin-Agent-Cluster', '?1');
     if (request.headers['if-none-match']?.split(',').some((value) => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag)) return reply.code(304).send();
     let body = asset.body;
     if (selected !== 'identity') {

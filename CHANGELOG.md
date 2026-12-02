@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Web documents request origin-keyed process isolation (`Origin-Agent-Cluster: ?1`), preventing other pages on different ports of the same loopback or site host from sharing the main thread and V8 heap with Riffet.
+
 - On high-refresh displays, the Web workbench keeps running indicators animated without scheduling layout and rendering work on every frame.
 
 - Large title backfills and cold timeline cleanups now yield between batches, keeping the server responsive while conversation history is maintained.

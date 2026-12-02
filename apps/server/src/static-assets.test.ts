@@ -24,10 +24,14 @@ test('keeps one-use workbench proofs in top-level shell navigations, outside sha
     const fetched = await app.inject({ url: '/index.html' });
     expect(fetched.body).toBe(html);
     expect(fetched.headers.etag).toBeDefined();
+    expect(fetched.headers['origin-agent-cluster']).toBe('?1');
     const framed = await app.inject({ url: '/c/existing-session', headers: { ...navigation, 'sec-fetch-dest': 'iframe' } });
     const preview = await app.inject({ url: '/preview.html', headers: navigation });
     const insecure = await app.inject({ url: '/', headers: { ...navigation, host: 'dev.example:4317' } });
-    for (const other of [framed, preview, insecure]) expect(other.body).toBe(html);
+    for (const other of [framed, preview, insecure]) {
+      expect(other.body).toBe(html);
+      expect(other.headers['origin-agent-cluster']).toBe('?1');
+    }
 
     const request = { url: '/c/existing-session', headers: { ...navigation, 'if-none-match': fetched.headers.etag! } };
     const first = await app.inject(request);
@@ -35,6 +39,7 @@ test('keeps one-use workbench proofs in top-level shell navigations, outside sha
     expect(first.statusCode).toBe(200);
     expect(first.headers['cache-control']).toBe('private, no-store');
     expect(first.headers['cross-origin-opener-policy']).toBe('same-origin');
+    expect(first.headers['origin-agent-cluster']).toBe('?1');
     expect(first.headers.etag).toBeUndefined();
     const firstProof = proofMeta.exec(first.body)?.[1];
     const secondProof = proofMeta.exec(second.body)?.[1];
