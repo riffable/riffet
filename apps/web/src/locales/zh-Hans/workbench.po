@@ -2576,6 +2576,10 @@ msgstr "没有插件"
 msgid "没有未读会话"
 msgstr "没有未读会话"
 
+#: src/app/plugins/PluginPageView.tsx
+msgid "没有符合条件的项"
+msgstr "没有符合条件的项"
+
 #: src/plugins/LogRecords.tsx
 msgid "没有符合筛选的记录"
 msgstr "没有符合筛选的记录"
@@ -2839,8 +2843,14 @@ msgid "等待确认"
 msgstr "等待确认"
 
 #: src/app/ImportSessionDialog.tsx
+#: src/app/plugins/PluginPageView.tsx
 msgid "筛选"
 msgstr "筛选"
+
+#. placeholder {0}: section.title
+#: src/app/plugins/PluginPageView.tsx
+msgid "筛选{0}"
+msgstr "筛选{0}"
 
 #: src/app/Sidebar.tsx
 msgid "筛选会话或项目"
@@ -3246,6 +3256,7 @@ msgstr "近 7 天"
 #: src/app/onboarding/Onboarding.tsx
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "返回"

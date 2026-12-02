@@ -368,6 +368,8 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
     if (provider !== undefined && !(list(declarations.tasks) as TaskProviderDeclaration[] | undefined)?.some(declared => declared.id === provider)) return `contributes.views[${index}].renderer.provider "${provider}" is not declared in contributes.tasks`;
     const commands = renderer?.kind === 'form' ? [renderer.command] : renderer?.kind === 'list' ? renderer.items.flatMap(item => item.command ? [item.command] : []) : renderer?.kind === 'detail' ? (renderer.actions ?? []).map(item => item.command) : [];
     if (commands.some(command => !(list(declarations.commands) as CommandDeclaration[] | undefined)?.some(declared => declared.id === command))) return `contributes.views[${index}].renderer references an undeclared command`;
+    if (renderer?.kind === 'page' && declarations.page === undefined) return `contributes.views[${index}].renderer is the page, which contributes.page does not declare`;
+    if (renderer?.kind === 'page' && (item as ViewDeclaration).locations.some(location => location !== 'main')) return `contributes.views[${index}].renderer page is drawn only at main`;
   }
   return declarations.appearance === undefined ? undefined : appearance(pluginId, declarations.appearance, seen);
 }
@@ -461,6 +463,7 @@ export const rendererSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list'), items: z.array(z.object({ id: z.string().min(1).max(64), title: titleSchema, description: localizedSchema(400).optional(), command: z.string().min(1).optional(), args: z.record(z.string(), primitiveSchema).optional() })).max(200) }),
   z.object({ kind: z.literal('form'), command: z.string().min(1), fields: paramsSchema.optional(), submit: titleSchema.optional() }),
   z.object({ kind: z.literal('detail'), fields: z.array(z.object({ label: titleSchema, value: localizedSchema(4000) })).max(100), actions: z.array(actionSchema).max(16).optional() }),
+  z.object({ kind: z.literal('page') }),
 ]);
 /** The extensions a file view declares: lowercase, no dot, as `extname` gives them without it. */
 const MAX_VIEW_EXTENSIONS = 32;

@@ -2576,6 +2576,10 @@ msgstr "No plugins"
 msgid "没有未读会话"
 msgstr "No unread conversations"
 
+#: src/app/plugins/PluginPageView.tsx
+msgid "没有符合条件的项"
+msgstr "Nothing matches"
+
 #: src/plugins/LogRecords.tsx
 msgid "没有符合筛选的记录"
 msgstr "No records match the filter"
@@ -2839,8 +2843,14 @@ msgid "等待确认"
 msgstr "Awaiting confirmation"
 
 #: src/app/ImportSessionDialog.tsx
+#: src/app/plugins/PluginPageView.tsx
 msgid "筛选"
 msgstr "Filter"
+
+#. placeholder {0}: section.title
+#: src/app/plugins/PluginPageView.tsx
+msgid "筛选{0}"
+msgstr "Filter {0}"
 
 #: src/app/Sidebar.tsx
 msgid "筛选会话或项目"
@@ -3246,6 +3256,7 @@ msgstr "Last 7 days"
 #: src/app/onboarding/Onboarding.tsx
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "返回"

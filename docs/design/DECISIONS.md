@@ -1352,3 +1352,11 @@
 - **范围**：Web。Mac 与手机的提供商设置按 M 类冻结，不跟进；它们的解码忽略新字段。
 - **规则**：[输入](system/components/inputs.md)「SecretInput」，[文案](system/content.md) 存储位置一例，[TRANSPORT-SECURITY.md](../TRANSPORT-SECURITY.md) §7。代码见 `packages/contracts/src/secrets.ts`、`apps/server/src/routes/secrets.ts`、`apps/server/src/links/policy.ts`、`apps/web/src/components/ui/secret-input.tsx`。
 
+
+## 2026-12-02 · 插件的全屏页用插件页画，插件页支持子页和插件自己保存的值
+
+- **决定**：插件要一个全屏工作页时，声明 `renderer: { kind: 'page' }` 的 `main` 视图（要求 `contributes.page`，位置只能是 `main`）。Web 在文档栏里画同一份插件页，状态行放在主页顶部。插件页加三样通用能力：`link` 打开子页，读取和修改都带 `path`，最多两层，超过 12 行的组加筛选框；`row` 可带 `tone`、`badges` 和 `ref: session`，有 `ref` 的整行点开会话；插件实现 `PluginPageProvider.set` 后，页面上不是设置的 `key` 交给插件保存，宿主先确认当前这一页确实显示了这个 `key`。`agent` 加 `placeholder`，用来写继承来的值。
+- **原因**：飞书替身的全屏页原来是隔离视图，只能用原生 `<select>` 和自绘的 Agent 选择，和宿主的 `Select`、`ModelPicker` 是两套样子，也只有 Web 能看。它要的东西（一列对象、进去改这个对象的字段、跳到会话）其他插件也会要，做成插件页的通用能力后，三端可以共用一份描述。按对象保存的字段原来借设置键暂存，靠表单编号防串写，复杂且容易丢改动。
+- **否决**：在隔离视图里复刻宿主组件（第二套视觉语言，长期跟不上宿主的变化）；把飞书替身改成内置的应用内模块（个人插件不进核心仓库）；把每个群的字段登记成 manifest 设置（设置是插件级的，不能按对象存）。
+- **范围**：Web。Mac 与手机收到退化后的 `row`，不画子页；飞书替身的视图只声明 `clients: ["web"]`。
+- **规则**：[插件界面](system/plugins.md) §1、§6.4、§6.5。代码见 `packages/contracts/src/plugin-page.ts`、`packages/plugin-api/src/index.ts`、`apps/server/src/plugins/pages.ts`、`apps/server/src/plugins/page.ts`、`apps/web/src/app/plugins/PluginPageView.tsx`、`apps/web/src/plugins/PluginPageMainView.tsx`。

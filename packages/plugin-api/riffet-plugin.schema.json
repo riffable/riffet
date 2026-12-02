@@ -750,6 +750,18 @@
                       "kind",
                       "fields"
                     ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "page"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
                   }
                 ]
               },

@@ -16,6 +16,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Isolated plugins can now run on Linux with bubblewrap. On Linux and macOS their network grant allows proxied public destinations within their declared hosts and configured endpoints, and blocks local services and private networks.
 - Image previews on the web keep the thumbnail visible while the original loads. Closing during the opening animation returns the image smoothly to its thumbnail.
 
+- A plugin's full-screen page can now be drawn as its plugin page: it opens subpages, filters long lists and links to related conversations, with the same dropdowns and Agent picker as Settings.
+
 - Saved API keys and secrets on the web (providers, voice input, plugins, channel bots) show their last four characters, and can be shown or copied on demand. Reading one is refused over an unencrypted remote connection and through a server link, and each read is listed in the security record.
 
 ## 0.13.0 - 2026-12-02

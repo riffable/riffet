@@ -394,6 +394,10 @@ msgstr ""
 msgid "bg-active，文字 fg；调用方传对应的 ARIA。"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "Claude Code · 运行中"
+msgstr ""
+
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 #: src/app/settings/QuickChatSection.tsx
@@ -1195,6 +1199,10 @@ msgstr ""
 msgid "产品功能"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "产品周会"
+msgstr ""
+
 #: src/app/settings/PreferencesSections.tsx
 msgid "仅作用于 Riffet 启动的新 Shell，不修改本地 rc 文件"
 msgstr ""
@@ -1714,6 +1722,7 @@ msgstr ""
 msgid "值"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "停止"
 msgstr ""
@@ -1925,6 +1934,10 @@ msgstr ""
 
 #: src/app/settings/DevicesSection.tsx
 msgid "全部移除"
+msgstr ""
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "全部群聊"
 msgstr ""
 
 #: src/app/design/foundations/ColorChapter.tsx
@@ -2699,6 +2712,10 @@ msgstr ""
 msgid "发布清单"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "发布群"
+msgstr ""
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "发布说明"
 msgstr ""
@@ -3204,6 +3221,10 @@ msgstr ""
 
 #: src/app/settings/channels/CardSettings.tsx
 msgid "回复中"
+msgstr ""
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "回复用时超过 15 分钟"
 msgstr ""
 
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -4699,12 +4720,20 @@ msgstr ""
 msgid "待办与目标"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "待处理"
+msgstr ""
+
 #: src/app/settings/channels/BotDetail.tsx
 msgid "待完成"
 msgstr ""
 
 #: src/app/settings/ChannelsSection.tsx
 msgid "待完成 {pending} 项"
+msgstr ""
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "待审核"
 msgstr ""
 
 #: src/app/design/components/ActionsChapter.tsx

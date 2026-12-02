@@ -394,6 +394,10 @@ msgstr "Android does not hand-write these values: change the source, run the gen
 msgid "bg-active，文字 fg；调用方传对应的 ARIA。"
 msgstr "bg-active, text fg; the caller passes the matching ARIA."
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "Claude Code · 运行中"
+msgstr "Claude Code · Running"
+
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 #: src/app/settings/QuickChatSection.tsx
@@ -1195,6 +1199,10 @@ msgstr "The clash is whether reach or retention is the goal of a first version. 
 msgid "产品功能"
 msgstr "Product features"
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "产品周会"
+msgstr "Product weekly"
+
 #: src/app/settings/PreferencesSections.tsx
 msgid "仅作用于 Riffet 启动的新 Shell，不修改本地 rc 文件"
 msgstr "Applies only to new shells launched by Riffet without modifying local rc files"
@@ -1714,6 +1722,7 @@ msgstr "Edit configuration"
 msgid "值"
 msgstr "Value"
 
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "停止"
 msgstr "Stop"
@@ -1926,6 +1935,10 @@ msgstr "All models"
 #: src/app/settings/DevicesSection.tsx
 msgid "全部移除"
 msgstr "Remove all"
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "全部群聊"
+msgstr "All chats"
 
 #: src/app/design/foundations/ColorChapter.tsx
 msgid "全部角色"
@@ -2699,6 +2712,10 @@ msgstr "Release tag conflict"
 msgid "发布清单"
 msgstr "Release checklist"
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "发布群"
+msgstr "Release chat"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "发布说明"
 msgstr "Release notes"
@@ -3205,6 +3222,10 @@ msgstr "Reply…"
 #: src/app/settings/channels/CardSettings.tsx
 msgid "回复中"
 msgstr "Replying"
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "回复用时超过 15 分钟"
+msgstr "Reply took over 15 minutes"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "回答"
@@ -4699,6 +4720,10 @@ msgstr "Colour carries information only"
 msgid "待办与目标"
 msgstr "To-dos and goals"
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "待处理"
+msgstr "Pending"
+
 #: src/app/settings/channels/BotDetail.tsx
 msgid "待完成"
 msgstr "To do"
@@ -4706,6 +4731,10 @@ msgstr "To do"
 #: src/app/settings/ChannelsSection.tsx
 msgid "待完成 {pending} 项"
 msgstr "{pending} to do"
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "待审核"
+msgstr "To review"
 
 #: src/app/design/components/ActionsChapter.tsx
 msgid "待恢复"

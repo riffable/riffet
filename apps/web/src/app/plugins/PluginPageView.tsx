@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { parseSelection, PLUGIN_PAGE_BUDGET, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption } from '@contracts';
+import { parseSelection, PLUGIN_PAGE_BUDGET, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { IconChevronDown, IconX } from '@/components/icons';
+import { IconArrowLeft, IconChevronDown, IconChevronRight, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { fieldClass, Input, Select, Spinner, Switch, Textarea } from '@/components/ui/controls';
+import { Badge, fieldClass, Input, Select, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
+import { SearchField } from '@/components/ui/search-field';
 import { SecretInput } from '@/components/ui/secret-input';
 import { Progress } from '@/components/ui/progress';
 import { RadioGroup } from '@/components/ui/radio-group';
@@ -15,17 +16,24 @@ import { errorMessage, cn } from '@/lib/utils';
 import { type AgentModelValue, useAgentModelChoice } from '../session/agentModelChoice';
 import { classifyEnterGesture, isComposingKey } from '../session/composerKeyboard';
 import { ModelPicker } from '../session/ModelPicker';
-import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
-import { useCatalog, useLists } from '../state/stores';
+import { SettingsExternalLinkRow, SettingsGroup, SettingsLinkRow, SettingsRow } from '../settings/SettingsLayout';
+import { useCatalog, useLists, useStores } from '../state/stores';
 import { MemberAvatar } from '../team/MemberAvatar';
+
+/** Subpages a page may open within one another (docs/design/system/plugins.md §6.5). */
+const MAX_SUBPAGE_DEPTH = 2;
 
 /**
  * A plugin's own page (docs/PLUGIN_ARCHITECTURE.md「插件页」): what the plugin builds, drawn with the settings' controls.
- * Each change is saved at once and answered with the page read again; one change at a time.
+ * Each change is saved at once and answered with the page read again; one change at a time. A `link` opens a subpage
+ * here, with the way back at the top; `header` and `footer` belong to the page itself and are not shown on a subpage.
  */
-export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, footer }: { pluginId: string; refreshKey?: number; disabled?: boolean; onChanged?: () => void; footer?: ReactNode }) {
+export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, header, footer }: { pluginId: string; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
+  const { lists, handlers } = useStores();
+  const [trail, setTrail] = useState<string[]>([]);
+  const path = trail.at(-1);
   const [page, setPage] = useState<PluginPage>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -39,12 +47,12 @@ export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, 
 
   const silentRead = useCallback((signal?: AbortSignal) => {
     const seq = ++requestSeqRef.current;
-    void api.pluginPage(pluginId, locale, signal)
+    void api.pluginPage(pluginId, locale, signal, path)
       .then(answer => {
         if (alive.current && !signal?.aborted && !busyRef.current && seq === requestSeqRef.current) setPage(answer.page);
       })
       .catch(() => undefined);
-  }, [pluginId, locale]);
+  }, [pluginId, locale, path]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,12 +60,12 @@ export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, 
     lastRefreshKeyRef.current = refreshKey;
     pendingRefreshRef.current = false;
     setPage(undefined); setError(''); setMessage('');
-    api.pluginPage(pluginId, locale, controller.signal)
+    api.pluginPage(pluginId, locale, controller.signal, path)
       .then(answer => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setPage(answer.page); })
       .catch(e => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '无法读取' }))); });
     return () => controller.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pluginId, locale]);
+  }, [pluginId, locale, path]);
 
   // Silent in-place refresh when an external flow (e.g. device-code sign-in) finishes.
   useEffect(() => {
@@ -85,7 +93,7 @@ export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, 
     // Invalidate any in-flight background GET so stale reads never overwrite this write.
     const seq = ++requestSeqRef.current;
     try {
-      const answer = await api.changePluginPage(pluginId, { ...body, locale });
+      const answer = await api.changePluginPage(pluginId, { ...body, locale, ...(path ? { path } : {}) });
       if (!alive.current || seq !== requestSeqRef.current) return;
       setPage(answer.page); setMessage(answer.message ?? '');
       onChanged?.();
@@ -108,18 +116,50 @@ export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, 
   };
   const locked = disabled || busy;
   const reveal = async (key: string) => (await api.revealSecret({ kind: 'plugin', pluginId, key })).value;
+  const open = (next: string) => { if (trail.length < MAX_SUBPAGE_DEPTH) setTrail([...trail, next]); };
+  const openSession = (id: string) => {
+    const target = lists.get().sessions.find(session => session.id === id);
+    if (target) handlers.selectSession(target);
+  };
+  const navigation = { open, openSession, canOpen: trail.length < MAX_SUBPAGE_DEPTH };
 
-  if (!page) return error ? <p role="alert" className="text-sm text-danger">{error}</p> : <div className="flex justify-center p-6"><Spinner /></div>;
+  const back = path !== undefined && <div className="-mb-2 flex min-w-0 items-center gap-2">
+    <Button type="button" size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={() => setTrail(trail.slice(0, -1))}><IconArrowLeft /></Button>
+    {page?.title && <h3 className="min-w-0 truncate text-sm font-medium text-fg">{page.title}</h3>}
+  </div>;
+  if (!page) return <div className="flex min-w-0 flex-col gap-6">
+    {path === undefined ? header : back}
+    {error ? <p role="alert" className="text-sm text-danger">{error}</p> : <div className="flex justify-center p-6"><Spinner /></div>}
+  </div>;
   return <div className="flex min-w-0 flex-col gap-6">
+    {path === undefined ? header : back}
     {(error || message) && <p role={error ? 'alert' : 'status'} className={cn('text-sm', error ? 'text-danger' : 'text-fg-3')}>{error || message}</p>}
-    {page.sections.map(section => <SettingsGroup key={section.id} title={section.title} note={section.footer}>
-      {section.items.map((item, index) => <PageItem key={itemKey(item, index)} item={item} heading={section.title} locked={locked} set={set} press={press} reveal={reveal} />)}
-    </SettingsGroup>)}
-    {footer}
+    {page.sections.map(section => <PageSection key={`${path ?? ''}:${section.id}`} section={section} locked={locked} set={set} press={press} reveal={reveal} navigation={navigation} />)}
+    {path === undefined && footer}
   </div>;
 }
 
-const itemKey = (item: PluginPageItem, index: number) => item.kind === 'row' || item.kind === 'meter' ? item.kind + ':' + item.id : item.kind === 'buttons' ? 'buttons:' + index : item.kind + ':' + item.key;
+export interface PageNavigation { open(path: string): void; openSession(id: string): void; canOpen: boolean }
+
+/** A section; one with more rows than `filterThreshold` gets a filter over its rows' text (plugins.md §6.5). */
+function PageSection({ section, locked, set, press, reveal, navigation }: { section: PluginPageSection; locked: boolean; set: (key: string, value: string | boolean | string[] | null) => void; press: (button: PluginPageButton) => void; reveal: (key: string) => Promise<string>; navigation: PageNavigation }) {
+  const { t } = useLingui();
+  const [query, setQuery] = useState('');
+  const filterable = section.items.length > PLUGIN_PAGE_BUDGET.filterThreshold;
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const items = filterable && words.length ? section.items.filter(item => {
+    const text = [item.kind === 'buttons' ? '' : item.label, 'value' in item ? item.value : '', 'detail' in item ? item.detail : '', ...('badges' in item ? item.badges ?? [] : [])].join(' ').toLowerCase();
+    return words.every(word => text.includes(word));
+  }) : section.items;
+  return <div className="flex min-w-0 flex-col gap-2">
+    {filterable && <SearchField value={query} onChange={setQuery} placeholder={t`筛选`} aria-label={section.title ? t`筛选${section.title}` : t`筛选`} />}
+    {items.length ? <SettingsGroup title={section.title} note={section.footer}>
+      {items.map((item, index) => <PageItem key={itemKey(item, index)} item={item} heading={section.title} locked={locked} set={set} press={press} reveal={reveal} navigation={navigation} />)}
+    </SettingsGroup> : <p className="py-6 text-center text-sm text-fg-3"><Trans>没有符合条件的项</Trans></p>}
+  </div>;
+}
+
+const itemKey = (item: PluginPageItem, index: number) => item.kind === 'row' || item.kind === 'meter' || item.kind === 'link' ? item.kind + ':' + item.id : item.kind === 'buttons' ? 'buttons:' + index : item.kind + ':' + item.key;
 
 function PageButton({ button, locked, press }: { button: PluginPageButton; locked: boolean; press: (button: PluginPageButton) => void }) {
   return <Button type="button" size="xs" variant="secondary" disabled={locked || button.disabled} onClick={() => press(button)}>{button.label}</Button>;
@@ -134,7 +174,9 @@ function optionIcon(option: PluginPageOption) {
 }
 
 /** `heading` is the section's title: a choice named the same does not say it again. */
-function PageItem({ item, heading, locked, set, press, reveal }: { item: PluginPageItem; heading?: string; locked: boolean; set: (key: string, value: string | boolean | string[] | null) => void; press: (button: PluginPageButton) => void; reveal: (key: string) => Promise<string> }) {
+const ROW_TONES = { ok: 'success', warning: 'warning', danger: 'danger', neutral: 'idle' } as const;
+
+export function PageItem({ item, heading, locked, set, press, reveal, navigation }: { item: PluginPageItem; heading?: string; locked: boolean; set: (key: string, value: string | boolean | string[] | null) => void; press: (button: PluginPageButton) => void; reveal: (key: string) => Promise<string>; navigation: PageNavigation }) {
   switch (item.kind) {
     case 'choice': {
       if (item.options.some(option => option.button)) {
@@ -181,12 +223,37 @@ function PageItem({ item, heading, locked, set, press, reveal }: { item: PluginP
     case 'toggle': return <SettingsRow title={item.label} description={item.detail}><Switch checked={item.on} disabled={locked} aria-label={item.label} onCheckedChange={on => set(item.key, on)} /></SettingsRow>;
     case 'text': return <TextItem item={item} locked={locked} set={set} reveal={item.secret && item.set ? () => reveal(item.key) : undefined} />;
     case 'list': return <ListItem item={item} locked={locked} set={set} />;
-    case 'row': return <SettingsRow title={item.label} description={item.detail}>
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {item.value && <span className="text-sm tabular-nums text-fg-2">{item.value}</span>}
-        {item.buttons?.map((button, index) => <PageButton key={index} button={button} locked={locked} press={press} />)}
-      </div>
-    </SettingsRow>;
+    case 'row': {
+      const title = item.badges?.length ? <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate">{item.label}</span>{item.badges.map(badge => <Badge key={badge}>{badge}</Badge>)}</span> : item.label;
+      const value = (item.value || item.tone) && <span className="flex items-center gap-2 text-sm tabular-nums text-fg-2">
+        {item.tone && <StatusDot tone={ROW_TONES[item.tone]} />}
+        {item.value}
+      </span>;
+      const buttons = item.buttons?.map((button, index) => <PageButton key={index} button={button} locked={locked} press={press} />);
+      const ref = item.ref;
+      // A row standing for a conversation opens it; its buttons stay buttons of their own beside it.
+      if (ref) return <div className="-mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
+        <button type="button" onClick={() => navigation.openSession(ref.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:pl-3">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-sm font-medium text-fg">{title}</span>
+            {item.detail && <span className="line-clamp-2 text-xs text-fg-3">{item.detail}</span>}
+          </span>
+          {value}
+          <IconChevronRight className="size-4 shrink-0 text-fg-4" />
+        </button>
+        {buttons && <div className="flex shrink-0 items-center gap-2">{buttons}</div>}
+      </div>;
+      return <SettingsRow title={title} description={item.detail}>
+        <div className="flex flex-wrap items-center justify-end gap-2">{value}{buttons}</div>
+      </SettingsRow>;
+    }
+    case 'link': {
+      const meta = item.badges?.map(badge => <Badge key={badge}>{badge}</Badge>);
+      if (item.url) return <SettingsExternalLinkRow title={item.label} value={item.value} href={item.url} />;
+      const target = item.page;
+      if (!target || !navigation.canOpen) return <SettingsRow title={item.label} description={item.detail}>{item.value && <span className="text-sm text-fg-3">{item.value}</span>}</SettingsRow>;
+      return <SettingsLinkRow title={item.label} value={item.value} description={item.detail} meta={meta} onClick={() => navigation.open(target)} />;
+    }
     case 'meter': return <MeterItem item={item} locked={locked} press={press} />;
     case 'buttons': return <div className="flex flex-wrap gap-2 py-3">{item.buttons.map((button, index) => <PageButton key={index} button={button} locked={locked} press={press} />)}</div>;
     default: return null;
@@ -268,7 +335,7 @@ function AgentItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind
           {...picker}
           alternateChoices={alternateChoices}
           leading={member ? <MemberAvatar size={16} /> : picker.leading}
-          placeholder={member ? t`成员 · ${member.memberId}` : choice ? t`默认模型` : t`默认 Agent`}
+          placeholder={member ? t`成员 · ${member.memberId}` : choice ? t`默认模型` : item.placeholder ?? t`默认 Agent`}
           className={cn(fieldClass, 'h-8 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:pr-8 max-md:text-base')}
           labelClassName="min-w-0 flex-1 max-w-none truncate text-left sm:max-w-none"
           params={params}

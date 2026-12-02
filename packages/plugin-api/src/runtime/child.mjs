@@ -137,6 +137,9 @@ const host = {
   error: (code, message, statusCode) => Object.assign(new Error(message), { code, ...(statusCode !== undefined ? { statusCode } : {}) }),
 };
 
+/** A page context as the plugin reads it: no `path` on the page itself. */
+const pageContext = (locale, path) => (path ? { locale, path } : { locale });
+
 function projectOf({ handle, id, name }) {
   return {
     id, name,
@@ -229,6 +232,7 @@ const handlers = {
       status: typeof contributions.status === 'function',
       doctorChecks: typeof contributions.doctorChecks === 'function',
       page: typeof contributions.page?.read === 'function',
+      pageSet: typeof contributions.page?.set === 'function',
       unsupported: unsupportedKinds,
     };
   },
@@ -268,11 +272,16 @@ const handlers = {
   },
   status() { return activation.contributions.status(); },
   doctorChecks() { return activation.contributions.doctorChecks(); },
-  'page.read'({ locale }) { return activation.contributions.page.read({ locale }); },
-  async 'page.run'({ locale, action, item }) {
+  'page.read'({ locale, path }) { return activation.contributions.page.read(pageContext(locale, path)); },
+  async 'page.run'({ locale, path, action, item }) {
     const page = activation.contributions.page;
     if (typeof page.run !== 'function') throw new Error('this page has no buttons');
-    return (await page.run({ locale }, action, item)) ?? {};
+    return (await page.run(pageContext(locale, path), action, item)) ?? {};
+  },
+  async 'page.set'({ locale, path, key, value }) {
+    const page = activation.contributions.page;
+    if (typeof page.set !== 'function') throw new Error('this page keeps no values of its own');
+    return (await page.set(pageContext(locale, path), key, value)) ?? {};
   },
 
   'modelSource.catalog'({ id, backend, overrides, protocol }) {

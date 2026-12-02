@@ -109,3 +109,4 @@ export function useSettingsPages(): ViewEntry[] {
 registerDeclarativeRenderer('tasks', lazy(() => import('./TasksView').then((module) => ({ default: module.TasksView }))));
 
 for (const kind of ['list', 'form', 'detail']) registerDeclarativeRenderer(kind, lazy(() => import('./DeclarativeView').then(module => ({ default: module.DeclarativeView }))));
+registerDeclarativeRenderer('page', lazy(() => import('./PluginPageMainView').then(module => ({ default: module.PluginPageMainView }))));

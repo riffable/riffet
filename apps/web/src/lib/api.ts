@@ -138,7 +138,7 @@ import type {
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
 import { registerBounded } from './cache-registry';
-import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_KINDS_PARAM, TERMINAL_APPEARANCE_HEADER, TERMINAL_BINARY_PROTOCOL } from '@contracts';
+import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_APPEARANCE_HEADER, TERMINAL_BINARY_PROTOCOL } from '@contracts';
 import { pageTerminalAppearance } from './terminal-theme';
 import { HttpError } from './errors';
 import { newId } from './utils';
@@ -150,7 +150,7 @@ import { readNativeOutbox, removeNativeOutbox, writeNativeOutbox } from './nativ
  * cannot set headers (the browser's `EventSource`) carries the same value in its URL instead.
  */
 /** The plugin page's item kinds this client draws beyond the base six (`PluginPageView`). */
-const PAGE_KINDS = `${PLUGIN_PAGE_KINDS_PARAM}=meter,agent`;
+const PAGE_KINDS = `${PLUGIN_PAGE_KINDS_PARAM}=${PLUGIN_PAGE_EXTRA_KINDS.join(',')}`;
 
 export const CLIENT_FEATURES = 'quick-chat,pi-agent,antigravity-agent,projectless-tasks,plugin-agents,session-references-v1';
 
@@ -1039,8 +1039,9 @@ export const api = {
   setPluginDefaults: (update: PluginDefaultsUpdate) => request<PluginsResponse>('/api/integrations', json('PATCH', update)),
   updatePlugin: (id: string, update: PluginUpdate) => request<PluginDescriptor>(`/api/integrations/${encodeURIComponent(id)}`, json('PATCH', update)),
   /** The plugin's own page (docs/PLUGIN_ARCHITECTURE.md「插件页」), in `locale`. */
-  pluginPage: (id: string, locale: string, signal?: AbortSignal) =>
-    request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?locale=${encodeURIComponent(locale)}&${PAGE_KINDS}`, { signal }),
+  /** `path` is a subpage the page linked to; absent is the page itself. */
+  pluginPage: (id: string, locale: string, signal?: AbortSignal, path?: string) =>
+    request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?locale=${encodeURIComponent(locale)}&${PAGE_KINDS}${path ? `&${PLUGIN_PAGE_PATH_PARAM}=${encodeURIComponent(path)}` : ''}`, { signal }),
   changePluginPage: (id: string, change: import('@contracts').PluginPageChange) =>
     request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?${PAGE_KINDS}`, json('POST', change)),
   pluginReadme: (id: string, locale: string, signal?: AbortSignal) =>

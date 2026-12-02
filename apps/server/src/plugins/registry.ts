@@ -357,7 +357,7 @@ export class PluginRegistry {
 
   // ── The plugin's page and README (docs/PLUGIN_ARCHITECTURE.md「插件页」) ──────
 
-  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds); }
+  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>, path?: unknown): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds, path); }
   changePage(id: string, input: unknown, kinds?: ReadonlySet<PluginPageExtraKind>): Promise<PluginPageResponse> { return this.pages.changePage(id, input, kinds); }
   readme(id: string, locale: string | undefined): Promise<PluginReadmeResponse> { return this.pages.readme(id, locale); }
 

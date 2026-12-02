@@ -2,8 +2,9 @@
 // what it can do, built by the plugin at run time and drawn by each client with its own controls. The plugin writes
 // no interface code, so the page is the same on the web, the Mac and the phones.
 //
-// Every keyed item names one of the manifest's `settings`; a change is saved there, the same value
-// `PluginHost.settings()` reads. Texts are in the language the client asked for (`locale`).
+// A keyed item names one of the manifest's `settings`, where a change is saved (the value `PluginHost.settings()` reads),
+// or, with a provider that implements `set`, a value the plugin keeps itself, such as one object's on a subpage.
+// Texts are in the language the client asked for (`locale`).
 
 /** A button. `item` goes back to the plugin with `action`, e.g. which project's data to clear. */
 export interface PluginPageButton {
@@ -31,6 +32,12 @@ export interface PluginPageOption {
   button?: PluginPageButton;
 }
 
+/** A host object a row stands for: the host shows it under its current name and opens it from the row. */
+export interface PluginPageRef { kind: 'session'; id: string }
+
+/** The state a row's value is in, drawn as a dot before it. */
+export type PluginPageTone = 'ok' | 'warning' | 'danger' | 'neutral';
+
 export type PluginPageItem =
   /** One of `options`, saved to `key`. */
   | { kind: 'choice'; key: string; label: string; value: string; options: PluginPageOption[] }
@@ -45,7 +52,19 @@ export type PluginPageItem =
   /** Saved as a JSON array of strings (`listSetting` in the plugin API reads it). */
   | { kind: 'list'; key: string; label: string; values: string[]; placeholder?: string }
   /** Read only: something the plugin knows, with what can be done to it. */
-  | { kind: 'row'; id: string; label: string; value?: string; detail?: string; buttons?: PluginPageButton[] }
+  | {
+    kind: 'row'; id: string; label: string; value?: string; detail?: string; buttons?: PluginPageButton[];
+    tone?: PluginPageTone;
+    /** At most three short tags after the label. */
+    badges?: string[];
+    /** The row opens this object. */
+    ref?: PluginPageRef;
+  }
+  /**
+   * Goes to a subpage of this page (`page`, a path the plugin reads back as `PluginPageContext.path`) or to an https
+   * address (`url`). Clients that do not list `link` in `PLUGIN_PAGE_KINDS_PARAM` receive a `row`.
+   */
+  | { kind: 'link'; id: string; label: string; value?: string; detail?: string; badges?: string[]; page?: string; url?: string }
   /**
    * A bounded amount or a progress, drawn with a bar under the label. `percent` is 0–100: of the allowance used when `sense`
    * is `quota`, done when it is `progress`. `value` replaces the figure the client writes (n%, or 剩余 n%), e.g. `1.2 GB / 5 GB`.
@@ -58,7 +77,11 @@ export type PluginPageItem =
    * `{ memberId, backendId?, profileId?, model? }`. Clients that do not list `agent` in
    * `PLUGIN_PAGE_KINDS_PARAM` receive a `row`.
    */
-  | { kind: 'agent'; key: string; label: string; value?: string; detail?: string; projectId?: string; includeMembers?: boolean }
+  | {
+    kind: 'agent'; key: string; label: string; value?: string; detail?: string; projectId?: string; includeMembers?: boolean;
+    /** Shown while nothing is chosen, e.g. what applies instead. */
+    placeholder?: string;
+  }
   | { kind: 'buttons'; buttons: PluginPageButton[] };
 
 /**
@@ -66,7 +89,9 @@ export type PluginPageItem =
  * query parameter of the page's GET and POST, comma separated. The server turns the kinds a client did not list into rows.
  */
 export const PLUGIN_PAGE_KINDS_PARAM = 'kinds';
-export const PLUGIN_PAGE_EXTRA_KINDS = ['meter', 'agent'] as const;
+export const PLUGIN_PAGE_EXTRA_KINDS = ['meter', 'agent', 'link'] as const;
+/** The query parameter of the page's GET naming the subpage; a change names it in its body. */
+export const PLUGIN_PAGE_PATH_PARAM = 'path';
 export type PluginPageExtraKind = typeof PLUGIN_PAGE_EXTRA_KINDS[number];
 
 export interface PluginPageSection {
@@ -78,6 +103,8 @@ export interface PluginPageSection {
 }
 
 export interface PluginPage {
+  /** A subpage's title, drawn beside the way back. */
+  title?: string;
   sections: PluginPageSection[];
   /** While shown, read again after this many milliseconds: for state that changes on its own, such as a download. */
   refreshMs?: number;
@@ -89,6 +116,8 @@ export interface PluginPageResponse { page: PluginPage; message?: string }
 /** `POST /api/integrations/:id/page`: one change, `set` or `run`. A list is sent whole. `null` clears the setting. */
 export interface PluginPageChange {
   locale?: string;
+  /** The subpage the change was made on. */
+  path?: string;
   set?: { key: string; value: string | boolean | string[] | null };
   run?: { action: string; item?: string };
 }

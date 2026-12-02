@@ -4,7 +4,8 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PLUGIN_PAGE_BUDGET, PLUGIN_PAGE_EXTRA_KINDS, type PluginPage, type PluginPageButton, type PluginPageExtraKind, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_PAGE_BUDGET, PLUGIN_PAGE_EXTRA_KINDS, type PluginPage, type PluginPageButton, type PluginPageExtraKind, type PluginPageItem, type PluginPageOption, type PluginPageRef, type PluginPageSection, type PluginPageTone } from '../../../../packages/contracts/src/index.js';
+import { AppError } from '../errors.js';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const malformed = (what: string) => new Error(`the plugin's page has a malformed ${what}`);
@@ -66,12 +67,47 @@ function option(raw: unknown): PluginPageOption {
   });
 }
 
-/** `secret` is whether the item's key is a secret setting: its value is dropped; whether one is saved and its masked form are told. */
-function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean, hintOf?: (key: string) => string | undefined): PluginPageItem {
+const PATH = /^[^\u0000-\u001f\u007f]+$/u;
+
+/** A subpage path as a client or a `link` names it; absent or empty is the page itself. */
+export function pagePath(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw !== 'string' || raw.length > PLUGIN_PAGE_BUDGET.pathChars || !PATH.test(raw)) throw new AppError('INVALID_INPUT', 'path must be a short line of text');
+  return raw;
+}
+
+const TONES: readonly PluginPageTone[] = ['ok', 'warning', 'danger', 'neutral'];
+const tone = (raw: unknown): PluginPageTone | undefined => raw === undefined || raw === null ? undefined
+  : TONES.includes(raw as PluginPageTone) ? raw as PluginPageTone : (() => { throw malformed('tone'); })();
+const badges = (raw: unknown): string[] | undefined => raw === undefined || raw === null ? undefined
+  : list(raw, 3, 'badges').map(value => text(value, 24, 'badge'));
+function ref(raw: unknown): PluginPageRef | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw) || raw.kind !== 'session') throw malformed('ref');
+  return { kind: 'session', id: text(raw.id, 128, 'ref') };
+}
+function linkTarget(raw: Record<string, unknown>): { page?: string; url?: string } {
+  if ((raw.page === undefined) === (raw.url === undefined)) throw malformed('link');
+  if (raw.page !== undefined) {
+    if (typeof raw.page !== 'string' || !raw.page || raw.page.length > PLUGIN_PAGE_BUDGET.pathChars || !PATH.test(raw.page)) throw malformed('link');
+    return { page: raw.page };
+  }
+  const url = text(raw.url, 2048, 'link');
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw malformed('link'); }
+  if (parsed.protocol !== 'https:') throw malformed('link');
+  return { url: parsed.href };
+}
+
+/**
+ * `secret` is whether the item's key is a secret setting: its value is dropped; whether one is saved and its masked form are told.
+ * `ownKeys`: the provider keeps values of its own (`PluginPageProvider.set`), so a key need not be a setting.
+ */
+function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean, hintOf?: (key: string) => string | undefined, ownKeys = false): PluginPageItem {
   if (!isRecord(raw)) throw malformed('item');
   const keyed = () => {
     const key = text(raw.key, 64, 'item');
-    if (!settings.has(key)) throw new Error(`the plugin's page names "${key}", which is not one of its settings`);
+    if (!settings.has(key) && !ownKeys) throw new Error(`the plugin's page names "${key}", which is not one of its settings`);
     if (settings.get(key) === 'secret' && raw.kind !== 'text') throw new Error(`the plugin's page shows the secret "${key}" as a ${String(raw.kind)}`);
     return key;
   };
@@ -92,6 +128,11 @@ function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, se
     case 'row': return defined({
       kind: 'row' as const, id: text(raw.id, 200, 'row'), label: label(), value: optionalText(raw.value, 200, 'row'), detail: optionalText(raw.detail, 400, 'row'),
       buttons: raw.buttons === undefined ? undefined : list(raw.buttons, 4, 'row').map(button),
+      tone: tone(raw.tone), badges: badges(raw.badges), ref: ref(raw.ref),
+    });
+    case 'link': return defined({
+      kind: 'link' as const, id: text(raw.id, 200, 'link'), label: label(), value: optionalText(raw.value, 200, 'link'), detail: optionalText(raw.detail, 400, 'link'),
+      badges: badges(raw.badges), ...linkTarget(raw),
     });
     case 'meter': {
       if (typeof raw.percent !== 'number' || !Number.isFinite(raw.percent)) throw malformed('meter');
@@ -108,13 +149,14 @@ function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, se
       detail: optionalText(raw.detail, 200, 'agent'),
       projectId: optionalText(raw.projectId, 128, 'agent'),
       includeMembers: raw.includeMembers === true || undefined,
+      placeholder: optionalText(raw.placeholder, 120, 'agent'),
     });
     case 'buttons': return { kind: 'buttons', buttons: list(raw.buttons, 8, 'buttons').map(button) };
     default: throw malformed(`item kind ${String(raw.kind)}`);
   }
 }
 
-export function checkedPage(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean, hintOf?: (key: string) => string | undefined): PluginPage {
+export function checkedPage(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean, hintOf?: (key: string) => string | undefined, ownKeys = false): PluginPage {
   if (!isRecord(raw)) throw malformed('answer');
   const ids = new Set<string>();
   const sections = list(raw.sections, 32, 'section list').map((section): PluginPageSection => {
@@ -122,10 +164,10 @@ export function checkedPage(raw: unknown, settings: ReadonlyMap<string, 'text' |
     const id = text(section.id, 64, 'section');
     if (ids.has(id)) throw malformed(`section id ${id}`);
     ids.add(id);
-    return defined({ id, title: optionalText(section.title, 80, 'section'), footer: optionalText(section.footer, 400, 'section'), items: list(section.items, 200, 'section').map(entry => item(entry, settings, secretSet, hintOf)) });
+    return defined({ id, title: optionalText(section.title, 80, 'section'), footer: optionalText(section.footer, 400, 'section'), items: list(section.items, 200, 'section').map(entry => item(entry, settings, secretSet, hintOf, ownKeys)) });
   });
   const refreshMs = typeof raw.refreshMs === 'number' && Number.isFinite(raw.refreshMs) ? Math.min(Math.max(Math.round(raw.refreshMs), 500), 60_000) : undefined;
-  return defined({ sections, refreshMs });
+  return defined({ title: optionalText(raw.title, 120, 'title'), sections, refreshMs });
 }
 
 function describeAgentValue(raw: string | undefined, zh: boolean): string {
@@ -149,7 +191,7 @@ function describeAgentValue(raw: string | undefined, zh: boolean): string {
  * an extra kind it cannot draw becomes a row with its summary as the value.
  */
 export function pageForClient(page: PluginPage, kinds: ReadonlySet<PluginPageExtraKind>, locale: string | undefined): PluginPage {
-  if (kinds.has('meter') && kinds.has('agent')) return page;
+  if (PLUGIN_PAGE_EXTRA_KINDS.every(kind => kinds.has(kind))) return page;
   const zh = (locale ?? '').toLowerCase().startsWith('zh');
   const figure = (percent: number, sense: 'quota' | 'progress') => {
     const shown = Math.round(sense === 'quota' ? 100 - percent : percent);
@@ -165,6 +207,9 @@ export function pageForClient(page: PluginPage, kinds: ReadonlySet<PluginPageExt
             kind: 'row' as const, id: entry.id, label: entry.label, value: entry.value ? `${entry.value} · ${figure(entry.percent, entry.sense)}` : figure(entry.percent, entry.sense),
             detail: entry.detail, buttons: entry.buttons,
           });
+        }
+        if (entry.kind === 'link' && !kinds.has('link')) {
+          return defined({ kind: 'row' as const, id: entry.id, label: entry.label, value: entry.value, detail: entry.detail });
         }
         if (entry.kind === 'agent' && !kinds.has('agent')) {
           return defined({

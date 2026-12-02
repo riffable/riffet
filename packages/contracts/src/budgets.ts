@@ -697,6 +697,8 @@ export const PLUGIN_PAGE_BUDGET = {
   summaryRows: 5,
   /** Row count above which a subpage adds a local filter input. */
   filterThreshold: 12,
+  /** Characters of a subpage path (`PluginPageContext.path`). */
+  pathChars: 256,
 } as const;
 
 /** Outlines plugin views declare as their icon (`VIEW_ICON_ROUTE`), as the web client keeps them. */

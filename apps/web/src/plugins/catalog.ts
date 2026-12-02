@@ -15,7 +15,7 @@ import { localizedText } from '@/lib/plugins';
 /** Ids a stored value may still carry from before views had stable ids. Applied wherever one is read. */
 const LEGACY_VIEW_IDS: Readonly<Record<string, string>> = { git: 'changes', canvas: 'riffet.canvas/canvas' };
 
-export const WEB_VIEW_CAPABILITIES = new Set(['renderer.tasks', 'renderer.list', 'renderer.form', 'renderer.detail', 'bridge.host.info', 'bridge.context.get', 'bridge.theme.get', 'bridge.projects.list', 'bridge.sessions.list', 'bridge.sessions.get', 'bridge.sessions.outline', 'bridge.sessions.turnSummary', 'bridge.sessions.turnSummaries', 'bridge.sessions.timeline', 'bridge.sessions.runs', 'bridge.commands.execute', 'bridge.plugin.query', 'bridge.navigation.openSession', 'bridge.navigation.openPath', 'bridge.navigation.openView', 'bridge.navigation.openAssistant', 'bridge.navigation.openExternal', 'bridge.files.read', 'bridge.notify.info', 'bridge.notify.error']);
+export const WEB_VIEW_CAPABILITIES = new Set(['renderer.tasks', 'renderer.list', 'renderer.form', 'renderer.detail', 'renderer.page', 'bridge.host.info', 'bridge.context.get', 'bridge.theme.get', 'bridge.projects.list', 'bridge.sessions.list', 'bridge.sessions.get', 'bridge.sessions.outline', 'bridge.sessions.turnSummary', 'bridge.sessions.turnSummaries', 'bridge.sessions.timeline', 'bridge.sessions.runs', 'bridge.commands.execute', 'bridge.plugin.query', 'bridge.navigation.openSession', 'bridge.navigation.openPath', 'bridge.navigation.openView', 'bridge.navigation.openAssistant', 'bridge.navigation.openExternal', 'bridge.files.read', 'bridge.notify.info', 'bridge.notify.error']);
 
 export const migrateViewId = (id: string): string => LEGACY_VIEW_IDS[id] ?? id;
 

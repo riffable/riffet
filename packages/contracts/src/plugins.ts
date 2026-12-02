@@ -95,7 +95,9 @@ export type DeclarativeViewRenderer =
   | { kind: 'tasks'; provider: string }
   | { kind: 'list'; provider?: never; items: DeclarativeListItem[] }
   | { kind: 'form'; provider?: never; command: string; fields?: TaskParamField[]; submit?: LocalizedText }
-  | { kind: 'detail'; provider?: never; fields: Array<{ label: LocalizedText; value: LocalizedText }>; actions?: DeclarativeViewAction[] };
+  | { kind: 'detail'; provider?: never; fields: Array<{ label: LocalizedText; value: LocalizedText }>; actions?: DeclarativeViewAction[] }
+  /** The plugin's page (`contributes.page`) as a page of the workbench, with its subpages. */
+  | { kind: 'page'; provider?: never };
 
 /** What context a command needs; the server checks it again when the command runs. Absent means `project`. */
 export const COMMAND_SCOPES = ['global', 'project', 'session'] as const;

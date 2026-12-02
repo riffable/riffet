@@ -9,14 +9,14 @@
 // refuses a manifest whose `apiVersion` is outside [`PLUGIN_API_MIN_VERSION`, `PLUGIN_API_VERSION`].
 
 import type {
-  ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageSection, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo,
+  ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo,
   CommandMessage, CommandSelection, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams,
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
 import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult } from '@riffet/contracts';
 
-export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageSection, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
+export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
 export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
 export type { CommandMessage, CommandSelection, PluginCommandResult };
@@ -200,6 +200,8 @@ export interface PluginQueryHandler {
 export interface PluginPageContext {
   /** The client's language, a BCP-47 tag such as `zh-Hans` or `en`. */
   readonly locale: string;
+  /** The subpage shown, as a `link` item named it; absent on the page itself. */
+  readonly path?: string;
 }
 
 /**
@@ -211,6 +213,12 @@ export interface PluginPageProvider {
   read(context: PluginPageContext): PluginPage | Promise<PluginPage>;
   /** A button. Work that outlasts a request runs on after this returns; the page shows it, with `refreshMs` while it runs. */
   run?(context: PluginPageContext, action: string, item?: string): Promise<{ message?: string } | void>;
+  /**
+   * A change to a keyed item whose key is not one of the manifest's settings: a value the plugin keeps itself, such as
+   * one object's on a subpage (`context.path` says which). `value` is stored the way a setting would be: text, `true` or
+   * `false`, a list as a JSON array (`listSetting` reads it), or `null` to clear. Without it such keys are refused.
+   */
+  set?(context: PluginPageContext, key: string, value: string | null): Promise<{ message?: string } | void>;
 }
 
 /** A `list` item's setting: a JSON array of strings, or a comma-separated line written by hand or before the page existed. */

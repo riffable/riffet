@@ -86,6 +86,42 @@ describe('plugin page', () => {
     } finally { await booted.app.close(); await rm(dir, { recursive: true, force: true }); }
   });
 
+  it('reads a subpage by path and hands its own keys to the plugin, only for keys that subpage shows', async () => {
+    const kept = new Map<string, string | null>();
+    const seen: Array<string | undefined> = [];
+    const probe: Plugin = {
+      manifest: { id: 'acme.rooms', vendor: 'acme', name: 'rooms', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, settings: [{ key: 'mode', label: 'Mode', kind: 'text' }], contributes: { page: {} } },
+      activate: () => ({ page: {
+        read: ({ path }) => {
+          seen.push(path);
+          if (!path) return { sections: [{ id: 'rooms', items: [{ kind: 'link', id: 'a', label: 'Room A', page: 'room/a' }] }] };
+          return { title: `Room ${path.slice(5)}`, sections: [{ id: 'room', items: [{ kind: 'text', key: 'room.name', label: 'Name', value: kept.get(`${path}:room.name`) ?? '' }] }] };
+        },
+        set: async ({ path }, key, value) => { kept.set(`${path}:${key}`, value); },
+      } }),
+    };
+    const dir = await mkdtemp(join(tmpdir(), 'riffet-plugin-subpage-'));
+    const booted = await createApp({ stateDir: dir, auth: false, cliPath: '/nonexistent/cursor-agent', plugins: [probe] });
+    try {
+      await booted.dispatch.close();
+      await booted.plugins.refresh();
+      const status = await booted.app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
+      const headers = { host: '127.0.0.1:4317', cookie: String(status.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': (status.json() as { csrfToken: string }).csrfToken };
+      const page = (method: 'GET' | 'POST', payload?: object, query = '') => booted.app.inject({ method, url: `/api/integrations/acme.rooms/page${query}`, headers, ...(payload ? { payload } : {}) });
+
+      // A client that does not draw links reads a row.
+      expect((await page('GET')).json().page.sections[0].items[0]).toEqual({ kind: 'row', id: 'a', label: 'Room A' });
+      expect((await page('GET', undefined, '?kinds=link')).json().page.sections[0].items[0]).toEqual({ kind: 'link', id: 'a', label: 'Room A', page: 'room/a' });
+      const saved = await page('POST', { path: 'room/a', set: { key: 'room.name', value: 'North' } });
+      expect(saved.json().page).toEqual({ title: 'Room a', sections: [{ id: 'room', items: [{ kind: 'text', key: 'room.name', label: 'Name', value: 'North' }] }] });
+      expect(kept.get('room/a:room.name')).toBe('North');
+      // The page itself does not show that key, and a path is a line of text.
+      expect((await page('POST', { set: { key: 'room.name', value: 'x' } })).statusCode).toBe(400);
+      expect((await page('GET', undefined, `?path=${encodeURIComponent('a\nb')}`)).statusCode).toBe(400);
+      expect(seen).toContain('room/a');
+    } finally { await booted.app.close(); await rm(dir, { recursive: true, force: true }); }
+  });
+
   it('keeps multiline only for non-secret text settings', () => {
     const settings = new Map<string, 'text' | 'secret'>([['prompt', 'text'], ['token', 'secret']]);
     const page = checkedPage({ sections: [{ id: 'main', items: [

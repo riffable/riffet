@@ -143,7 +143,7 @@ function describedByChild(raw: unknown): ChildContributions {
   for (const item of list(raw.avatarStyles ?? [], 'an avatar style')) if (!text(item, 200)) throw malformed('an avatar style');
   for (const item of list(raw.actions, 'an action')) if (!isRecord(item) || !text(item.id, 64) || !text(item.label, 200) || (item.kind !== 'run' && item.kind !== 'device-flow')) throw malformed('an action');
   if (!list(raw.unsupported, 'the unsupported list').every(item => text(item, 64))) throw malformed('the unsupported list');
-  if (typeof raw.status !== 'boolean' || typeof raw.doctorChecks !== 'boolean' || !optional(raw.page, value => typeof value === 'boolean')) throw malformed('the activation');
+  if (typeof raw.status !== 'boolean' || typeof raw.doctorChecks !== 'boolean' || !optional(raw.page, value => typeof value === 'boolean') || !optional(raw.pageSet, value => typeof value === 'boolean')) throw malformed('the activation');
   return raw as unknown as ChildContributions;
 }
 
@@ -486,12 +486,12 @@ export function remotePlugin(options: RemoteOptions): Plugin {
       if (description.doctorChecks) contributions.doctorChecks = async () => checksFromChild(await call('doctorChecks', {}, TIMEOUTS.doctor));
       // The registry checks the page, for every package alike.
       if (description.page) {
+        const at = (path: string | undefined) => (path ? { path } : {});
+        const answered = (outcome: unknown) => isRecord(outcome) && typeof outcome.message === 'string' ? { message: outcome.message } : {};
         contributions.page = {
-          read: async ({ locale }) => await call('page.read', { locale }, TIMEOUTS.status) as never,
-          run: async ({ locale }, action, item) => {
-            const outcome: unknown = await call('page.run', { locale, action, ...(item !== undefined ? { item } : {}) }, TIMEOUTS.action);
-            return isRecord(outcome) && typeof outcome.message === 'string' ? { message: outcome.message } : {};
-          },
+          read: async ({ locale, path }) => await call('page.read', { locale, ...at(path) }, TIMEOUTS.status) as never,
+          run: async ({ locale, path }, action, item) => answered(await call('page.run', { locale, ...at(path), action, ...(item !== undefined ? { item } : {}) }, TIMEOUTS.action)),
+          ...(description.pageSet ? { set: async ({ locale, path }, key, value) => answered(await call('page.set', { locale, ...at(path), key, value }, TIMEOUTS.action)) } : {}),
         };
       }
       if (isolation.kind === 'none') {

@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { THEME_ROLES, VIEW_LOCATIONS, type ViewLocation } from '@contracts';
+import { THEME_ROLES, VIEW_LOCATIONS, type PluginPageItem, type ViewLocation } from '@contracts';
 import { PLUGIN_BASE_STYLE } from '@riffet/plugin-web';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Field, Input, Segmented, Select, Spinner, StatusDot, Switch } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
 import { cn } from '@/lib/utils';
 import { capabilityLabel } from '../../plugins/PluginGrantDialog';
-import { TextItem } from '../../plugins/PluginPageView';
+import { PageItem, TextItem, type PageNavigation } from '../../plugins/PluginPageView';
 import { ModelPicker } from '../../session/ModelPicker';
 import { SettingsGroup, SettingsRow } from '../../settings/SettingsLayout';
 import { MemberAvatar } from '../../team/MemberAvatar';
@@ -159,6 +159,7 @@ function Kit() {
 }
 
 const PLUGIN_PAGE_MODELS = [{ id: 'opus', label: 'Claude Opus' }];
+const SAMPLE_NAVIGATION: PageNavigation = { open: () => undefined, openSession: () => undefined, canOpen: true };
 
 function Page() {
   const { t } = useLingui();
@@ -174,6 +175,12 @@ function Page() {
       onChange: (member: string) => setTarget({ member }),
     };
   }, [t, target.member]);
+  // A row standing for a conversation, and links into subpages (plugins.md §6.4, §6.5).
+  const pendingItems: PluginPageItem[] = [
+    { kind: 'row', id: 'run', label: t`产品周会`, tone: 'ok', detail: t`Claude Code · 运行中`, ref: { kind: 'session', id: 'sample' }, buttons: [{ action: 'stop', label: t`停止` }] },
+    { kind: 'link', id: 'draft', label: t`发布群`, detail: t`回复用时超过 15 分钟`, badges: [t`待审核`], page: 'draft' },
+    { kind: 'link', id: 'all', label: t`全部群聊`, value: '33', page: 'chats' },
+  ];
   return (
     <Frame className="flex justify-center p-8 max-md:p-4">
       <div className="flex w-full max-w-xl flex-col gap-6">
@@ -195,6 +202,9 @@ function Page() {
           <SettingsRow title={t`缓存`}>
             <div className="flex items-center gap-3"><span className="text-sm tabular-nums text-fg-2">128 MB</span><Button type="button" size="xs" variant="secondary">{t`清除`}</Button></div>
           </SettingsRow>
+        </SettingsGroup>
+        <SettingsGroup title={t`待处理`}>
+          {pendingItems.map(item => <PageItem key={item.kind === 'buttons' ? 'buttons' : 'id' in item ? item.id : item.key} item={item} locked={false} set={() => undefined} press={() => undefined} reveal={async () => ''} navigation={SAMPLE_NAVIGATION} />)}
         </SettingsGroup>
         <SettingsGroup>
           <SettingsRow title={t`Agent 与模型`}>

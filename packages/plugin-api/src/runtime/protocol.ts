@@ -46,6 +46,8 @@ export interface ChildContributions {
   doctorChecks: boolean;
   /** Whether it gives a page (`Contributions.page`); absent from a child written before pages existed. */
   page?: boolean;
+  /** Whether that page keeps values of its own (`PluginPageProvider.set`); absent from a child written before it. */
+  pageSet?: boolean;
   /** Contribution kinds the package returned that cannot run out of process in this version. */
   unsupported: string[];
 }
@@ -73,8 +75,9 @@ export type HostToChild = {
   status: { params: Record<string, never>; result: PluginStatus };
   doctorChecks: { params: Record<string, never>; result: DoctorCheck[] };
   /** The server checks the page before a client sees it. */
-  'page.read': { params: { locale: string }; result: unknown };
-  'page.run': { params: { locale: string; action: string; item?: string }; result: { message?: string } };
+  'page.read': { params: { locale: string; path?: string }; result: unknown };
+  'page.run': { params: { locale: string; path?: string; action: string; item?: string }; result: { message?: string } };
+  'page.set': { params: { locale: string; path?: string; key: string; value: string | null }; result: { message?: string } };
   /** `protocol` is absent from a host older than it; `backend` from one asking for a protocol without an older name. */
   'modelSource.catalog': { params: { id: string; backend?: ModelSourceBackend; overrides: SourceOverrides; protocol?: GatewayProtocol }; result: ModelInfo[] };
   'modelSource.prepare': { params: { id: string; overrides: SourceOverrides }; result: ResolvedSource };

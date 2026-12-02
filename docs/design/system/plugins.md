@@ -11,12 +11,12 @@
 | 谁绘制 | 宿主组件，按插件给出的结构 | 插件的 React 组件，用 `UiKit` | 插件自带的页面，在 iframe 或 `WKWebView` 里 |
 | 平台 | Web、Mac、手机 | Web | Web、Mac |
 | 样式来源 | 宿主组件 | `UiKit` 与应用相同的 Tailwind 类 | 颜色角色变量、`--riffet-*`、元素规则 |
-| 可用位置 | `settings`、`sidebar`、`session-view` | 全部 | `session-view`、`sidebar`、`file`、单实例 `main` |
+| 可用位置 | `settings`、`sidebar`、`session-view`；插件页还可作 `main` | 全部 | `session-view`、`sidebar`、`file`、单实例 `main` |
 | 谁能用 | 所有插件 | 内置插件（画布、Cursor 设置页） | 本地开发包与独立安装包 |
 
 选择顺序：
 
-1. 内容是状态、设置、检测结果、数据列表、动作：用声明式描述。插件详情的第二个页签（插件页，见 §6）和侧栏的 `list`、`form`、`detail`、`tasks` 渲染器都属此类。三个平台一份描述，不为每端写界面（DECISIONS「插件详情：介绍、插件自己的页、管理」否决了以自定义网页为主要形式）。
+1. 内容是状态、设置、检测结果、数据列表、动作：用声明式描述。插件详情的第二个页签（插件页，见 §6）和侧栏的 `list`、`form`、`detail`、`tasks` 渲染器都属此类。插件要一个全屏页面时，声明 `renderer: { kind: 'page' }` 的 `main` 视图，宿主在文档栏里画同一份插件页（§6.5），不另写网页。三个平台一份描述，不为每端写界面（DECISIONS「插件详情：介绍、插件自己的页、管理」否决了以自定义网页为主要形式）。
 2. 需要宿主没有的交互（画布、时间线、拖拽），且是内置插件：应用内模块，只用 `UiKit` 和宿主服务。
 3. 需要宿主没有的交互，且是第三方包：隔离视图。它拿不到主应用的 DOM 和凭据，所有能力经消息桥，见 PLUGIN_ARCHITECTURE「自定义视图」。
 
@@ -206,7 +206,9 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 `text` 可为普通文本声明 `multiline: true`。Web 在标签行右侧放「展开」和「收起」按钮，下方用全宽 `Textarea`，初始 3 行，展开后 10 行，可拖动调整高度。回车换行，改动后在失焦或按 `⌘+Enter` / `Ctrl+Enter` 时保存。多行文本保留换行和首尾空白，长度上限取自 `PLUGIN_PAGE_BUDGET.textChars`。`secret` 字段始终使用密码框，旧客户端按单行文本绘制。
 
-`agent` 声明 `includeMembers: true` 时，Web 在同一选择器中列出本服务器的团队成员，选中后将 `{"memberId":"…"}` 存入 `key`。Mac：M 类，原生插件设置以只读行显示当前值。
+`agent` 声明 `includeMembers: true` 时，Web 在同一选择器中列出本服务器的团队成员，选中后将 `{"memberId":"…"}` 存入 `key`。`value` 为空时选择器显示 `placeholder`，用来写「跟随全局 · …」这类继承来的值。Mac：M 类，原生插件设置以只读行显示当前值。
+
+条目的 `key` 通常是 manifest 里的一个设置。插件自己保存的值（某个群、某条草稿的字段）不进设置：插件实现 `PluginPageProvider.set(context, key, value)`，宿主收到不是设置的 `key` 时，先确认当前这一页（含 `path`）确实显示了它，再交给 `set`。这类值在子页里最常见，`context.path` 告诉插件改的是哪个对象。
 
 `row` 可选的附加项：
 
@@ -233,7 +235,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 ### 6.5 子页、视图与任务
 
-- **子页**放一类对象的完整列表，或者一个对象的详情；主页只放摘要，再加一个 `link` 进入子页。打开子页时，读取请求带上 `path`，子页的标题取 `PluginPage.title`。返回按钮由宿主画在页签内容的顶部，最多嵌套两层。切换页签后再回来，仍停在原来的子页；关闭插件详情后，下次回到主页。一组超过 12 行时，宿主加筛选框，在本地按名称、值和标签过滤。一页的条目数有上限，取自 `budgets.ts`。
+- **子页**放一类对象的完整列表，或者一个对象的详情；主页只放摘要，再加一个 `link` 进入子页。打开子页时，读取请求带上 `path`，子页的标题取 `PluginPage.title`。返回按钮由宿主画在页签内容的顶部，最多嵌套两层。切换页签后再回来，仍停在原来的子页；关闭插件详情后，下次回到主页。插件页作为 `main` 视图打开时，状态行只画在主页顶部，子页只有返回和标题。一组超过 12 行时，宿主加筛选框，在本地按名称、值和标签过滤。一页的条目数有上限，取自 `budgets.ts`。
 - **视图**：需要持续操作的工作界面，比如画布、构建输出、图表，放在插件的视图里（`main` 或 `sidebar`）。插件页只放视图的摘要和一个 `link`（`view`）。客户端画不出这个视图时（手机，或者 Mac 上只有 Web 版的视图），这一行不显示，所以页面上必须用得到的信息，不能只放在视图里。
 - **任务**：超过一次请求就结束不了、需要日志或可以取消的工作，用宿主的任务来跑（`host.tasks.start`）。页面显示状态，并用 `ref: task` 指向这个任务。只有下载这类既不需要日志、也不需要取消的工作，才用 `refreshMs` 由页面自己定时重读。
 
@@ -293,7 +295,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 - Web 已画 §6.3 的 `agentBackends`、`taskProviders`、`sharePublisher`、`imChannels` 区块（2026-11-20，`app/plugins/Plugin*Block.tsx`）；Mac 与手机尚未跟进。「最近任务」只列最近 `summaryRows` 条，没有「全部 n 个」；其余三组的「全部 n 个」在组内切换，没有按 §6.5 做成子页；`agentBackends` 每个配置单独读一次目录来取登录状态；`imChannels` 空状态的按钮只打开「设置 › 机器人」，不直接开始添加。
 - `status()` 拿不到客户端语言，`PluginStatus.message` 只能是一种语言：Android 构建和 TRAE 排队加速的状态只带 `state`，原因写在插件页里。
 - Android 构建的插件页（[riffet-plugins / android/page.ts](https://github.com/riffable/riffet-plugins/blob/main/plugins/android/page.ts)）只有缺失的工具和设备，没有 §6.8 的「产物」：插件页读不到项目目录（`PluginHost` 没有列出项目、读写项目目录的接口）。
-- 以下内容都还没有实现（2026-11-16 写入规范）：§6.4 新增的 `link`、`row` 附加项（含 `ref`）、区块附加项、`flow` 按钮，以及 `meter` 的 `time`；§6.5 的插件自定义子页。
+- Web 已实现（2026-12-02）：§6.4 的 `link`（`page`、`url`）、`row` 的 `tone`、`badges` 与 `ref`、`agent` 的 `placeholder`、插件自己保存的值（`set`），§6.5 的插件自定义子页与超过 12 行的筛选，以及 `renderer: { kind: 'page' }` 的 `main` 视图。还没有实现：`link` 的 `view`；`ref` 只支持 `session`；`row` 的 `time`、`copy`；区块附加项；`flow` 按钮；`meter` 的 `time`。子页停留在 `PluginPageView` 的组件状态里，切换页签后回到主页。Mac 与手机不画 `link`（退化为 `row`），也不画子页。
 - Web 已实现 §6.2 状态行、§6.3.1 的 `modelSources` 提供商与额度区块（含展开额度条、模型子页、超过 5 行的全部提供商子页和筛选，以及直达「设置 › 模型提供商」编辑/添加），并与提供商编辑、模型菜单共用额度缓存；网关适配器的 `settings` 按 §6.8 呈现为带回退说明的「默认连接」组。Mac 与手机尚未跟进。
 - `meter` 与按客户端能力降级已实现（2026-11-17）：客户端在读取和修改页面时带 `?kinds=meter`（`PLUGIN_PAGE_KINDS_PARAM`），没带的客户端收到一行 `row`，数值是「n%」或带 `value`。Web（`app/plugins/PluginPageView.tsx`）画 `meter`；Mac（`Features/Plugins/PluginPageForm.swift`）和手机仍只画原有的六种条目。
 - 手机端客户端已有接口（`apps/mobile/client/src/commonMain/kotlin/riffet/shared/RiffetApiPlugins.kt`），但没有绘制，手机上看不到插件页。
