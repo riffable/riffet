@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +29,7 @@ import riffet.contracts.AssistantMemoryEntry
 import riffet.ui.app.PaneIcon
 import riffet.ui.app.PaneRow
 import riffet.ui.app.PaneSection
+import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.design.Group
 import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
@@ -127,7 +127,7 @@ private fun MemorySheet(setup: AssistantSetup, onDismiss: () -> Unit) {
         when {
             memory == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (setup.memoryFailed) Text(stringResource(Res.string.assistant_memory_failed), style = type.body, color = colors.fg3)
-                else CircularProgressIndicator(color = colors.accent)
+                else RiffetProgressIndicator(color = colors.accent)
             }
             memory.profile.isBlank() && notes.isEmpty() && memory.index.isBlank() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.assistant_memory_empty), style = type.body, color = colors.fg3)
@@ -192,7 +192,7 @@ private fun RulesSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
         }
     }
     PickerOverlay(title = stringResource(Res.string.assistant_rules), onDismiss = onDismiss, fullHeight = true) {
-        if (loaded == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = colors.accent) }
+        if (loaded == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RiffetProgressIndicator(color = colors.accent) }
         else Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Group {
                 GroupField(
@@ -253,7 +253,7 @@ private fun DelegationsSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf<String?>(null) }
     PickerOverlay(title = stringResource(Res.string.assistant_delegations), onDismiss = onDismiss) {
         when {
-            items == null -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = colors.accent) }
+            items == null -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) { RiffetProgressIndicator(color = colors.accent) }
             items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.assistant_delegations_empty), style = type.body, color = colors.fg3)
             }

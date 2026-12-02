@@ -1,5 +1,6 @@
-import { WORK_ITEM_STATUSES, type AgentMember, type WorkItemSummary } from '@contracts';
+import { WEB_STORAGE_BUDGET, WORK_ITEM_STATUSES, type AgentMember, type WorkItemSummary } from '@contracts';
 import type { Bootstrap } from './api';
+import { writeLocalCache } from './cache-registry';
 import { isSessionDeleted } from './session-deletion';
 import { isActiveSession, sessionActivityAt } from './session-order';
 import { readStored, writeStored } from './utils';
@@ -111,8 +112,8 @@ let signOuts = 0;
 function createListCache(key: string, linked = false): ListCache {
   /** The copy was found or written, so `refresh` may update it; sign-out clears it. */
   let held = false;
-  let lastText = '';
-  let pending: { cancel: () => void } | undefined;
+  let queued: Bootstrap | undefined;
+  let cancelPending: (() => void) | undefined;
   let retired = false;
   const born = signOuts;
   /** The servers named by the last bootstrap; a refresh carries only lists, and must not drop them. */
@@ -123,48 +124,64 @@ function createListCache(key: string, linked = false): ListCache {
   });
   const write = (bootstrap: Bootstrap): void => {
     if (retired || (linked && born !== signOuts)) return;
-    const text = serializeCachedLists(boundedLists(bootstrap), Date.now());
-    // `savedAt` differs every time; only the lists decide whether there is anything new to store.
-    const body = withoutSavedAt(text);
-    if (body === lastText) return;
-    lastText = body;
-    writeStored(key, text);
-    held = true;
+    writeLocalCache(key, WEB_STORAGE_BUDGET.listBytes, limit => {
+      const now = Date.now();
+      let lists = boundedLists(bootstrap);
+      let text = serializeCachedLists(lists, now);
+      if (text.length > limit) {
+        // Keep pinned/running conversations and recent activity first when individual records are large.
+        const priority = (item: Bootstrap['sessions'][number]) => Number(Boolean(item.pinnedAt) || isActiveSession(item));
+        const ranked = [...lists.sessions].sort((a, b) => priority(b) - priority(a) || Date.parse(sessionActivityAt(b)) - Date.parse(sessionActivityAt(a)));
+        while (text.length > limit && ranked.length) {
+          ranked.length = Math.floor(ranked.length / 2);
+          const ids = new Set(ranked.map((item) => item.id));
+          lists = boundedLists({ ...lists, sessions: lists.sessions.filter((item) => ids.has(item.id)) });
+          text = serializeCachedLists(lists, now);
+        }
+      }
+      return text;
+    }, (previous, next) => withoutSavedAt(previous) === withoutSavedAt(next));
   };
-  /** Writes the copy when the page is idle (at the latest after a second); a newer call replaces one still waiting. */
+  // A burst replaces the queued value, keeping one timer and one serialization at idle per interval.
   const schedule = (bootstrap: Bootstrap): void => {
-    pending?.cancel();
-    const run = () => { pending = undefined; write(bootstrap); };
-    if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(run, { timeout: 1_000 });
-      pending = { cancel: () => window.cancelIdleCallback(id) };
-    } else {
-      const id = window.setTimeout(run, 50);
-      pending = { cancel: () => window.clearTimeout(id) };
-    }
+    queued = bootstrap;
+    if (cancelPending) return;
+    const flush = () => {
+      const next = queued;
+      cancelPending = undefined;
+      queued = undefined;
+      if (next) write(next);
+    };
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback !== 'function') { flush(); return; }
+      const id = window.requestIdleCallback(flush, { timeout: WEB_STORAGE_BUDGET.listWriteMs });
+      cancelPending = () => window.cancelIdleCallback(id);
+    }, WEB_STORAGE_BUDGET.listWriteMs);
+    cancelPending = () => window.clearTimeout(timer);
+  };
+  const cancel = () => {
+    cancelPending?.();
+    cancelPending = undefined;
+    queued = undefined;
   };
   return {
     load() {
       const raw = readStored(key);
       const lists = parseCachedLists(raw);
       held = Boolean(lists);
-      lastText = lists ? withoutSavedAt(raw) : '';
       links = lists ? linksOf(lists.bootstrap) : {};
       return lists;
     },
     save(bootstrap) { if (retired) return; held = true; links = linksOf(bootstrap); schedule(bootstrap); },
     refresh(bootstrap) { if (held && !retired) schedule({ ...links, ...bootstrap }); },
     clear() {
-      pending?.cancel();
-      pending = undefined;
+      cancel();
       held = false;
-      lastText = '';
       writeStored(key, undefined);
     },
     retire() {
       retired = true;
-      pending?.cancel();
-      pending = undefined;
+      cancel();
     },
   };
 }

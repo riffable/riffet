@@ -10,7 +10,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { installFocusRingPolicy } from './lib/focus-ring';
 import { startMainThreadMonitor } from './lib/main-thread-monitor';
 import { startClientMetrics } from './lib/client-metrics';
-import { startCacheIdleTrim } from './lib/cache-registry';
+import { clearLegacyLocalStorage, startCacheIdleTrim } from './lib/cache-registry';
 import { toast } from './lib/toast';
 import './lib/theme';
 import './lib/display-settings';
@@ -20,6 +20,7 @@ import '@fontsource-variable/jetbrains-mono/wght.css';
 import './styles/font-metrics.css';
 import './styles/index.css';
 
+clearLegacyLocalStorage();
 installFocusRingPolicy();
 startMainThreadMonitor();
 startClientMetrics();

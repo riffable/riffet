@@ -1,6 +1,8 @@
-import { describe,expect,it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { WEB_STORAGE_BUDGET } from '@contracts';
 import type { Bootstrap } from './api';
-import { boundedLists, parseCachedLists,serializeCachedLists } from './list-cache';
+import { clearLegacyLocalStorage, localStorageUsage } from './cache-registry';
+import { boundedLists, linkedListCache, parseCachedLists, serializeCachedLists } from './list-cache';
 
 const bootstrap = (overrides: Partial<Bootstrap> = {}): Bootstrap => ({
   projects: [{ id: 'project-1' }],
@@ -64,4 +66,46 @@ describe('list cache', () => {
     const cached = parseCachedLists(serializeCachedLists(bootstrap({ teamMembers }), 1));
     expect(cached?.bootstrap.teamMembers).toEqual(teamMembers);
   });
+});
+
+it('fits linked lists around drafts, coalesces writes and cancels a retired store', () => {
+  vi.useFakeTimers();
+  const draft = 'x'.repeat(WEB_STORAGE_BUDGET.originBytes / 2 - 10_000);
+  const values = new Map([['riffet.draft', draft], ['workan.lists', 'old'], ['workan.tabs', 'old']]);
+  const storage = {
+    get length() { return values.size; },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: vi.fn((key: string, value: string) => { values.set(key, value); }),
+    removeItem: (key: string) => values.delete(key),
+  };
+  vi.stubGlobal('window', { localStorage: storage, setTimeout, clearTimeout });
+  const cache = linkedListCache('remote');
+  try {
+    clearLegacyLocalStorage();
+    expect([...values.keys()]).toEqual(['riffet.draft']);
+    const sessions = Array.from({ length: 80 }, (_, n) => ({
+      id: String(n), createdAt: new Date(n).toISOString(), title: '测'.repeat(500), pinnedAt: n === 0 ? 'pinned' : undefined,
+    })) as Bootstrap['sessions'];
+    const data = bootstrap({ sessions });
+    const key = 'riffet.lists.remote';
+    cache.save(data);
+    for (let i = 0; i < 10; i++) cache.refresh(data);
+    vi.runAllTimers();
+    const cached = parseCachedLists(values.get(key)!)!.bootstrap.sessions;
+    expect(cached.map((item) => item.id)).toContain('0');
+    expect(cached.length).toBeLessThan(sessions.length);
+    expect(localStorageUsage().weight).toBeLessThanOrEqual(WEB_STORAGE_BUDGET.originBytes);
+    expect(values.get('riffet.draft')).toBe(draft);
+    cache.refresh(data);
+    vi.runAllTimers();
+    cache.refresh(bootstrap());
+    cache.retire();
+    vi.runAllTimers();
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  } finally {
+    cache.retire();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });

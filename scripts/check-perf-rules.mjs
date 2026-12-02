@@ -92,7 +92,7 @@ const RATCHETS = {
   webLocalStorage: {
     lang: /^apps\/web\/src\/.*\.tsx?$/,
     test: (line) => /\blocalStorage\s*\??\.\s*setItem\s*\(/.test(line),
-    hint: 'use writeStored for preferences and budget rebuildable caches (performance.md §3.1)',
+    hint: 'use writeStored for preferences and writeLocalCache for rebuildable caches (performance.md §3.1)',
   },
   standardDefaults: {
     lang: /^apps\/mobile\/iosApp\/Riffet\/.*\.swift$/,

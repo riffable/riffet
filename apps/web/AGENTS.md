@@ -63,4 +63,5 @@
 
 - 快捷键只有一张表：`packages/contracts/src/shortcuts.ts`。Web 的处理一律问 `src/app/shortcuts/` 的 `matches(event, id)`，显示用 `shortcutHint` / `shortcutCaps`，不在业务代码里写键位；`src/app/hostShortcuts.ts` 只放名称与分组。用户改键存在 `riffet.shortcuts.v1`，插件快捷键的禁用表读的是生效后的键位。
 - 插件能用的组件和样式在 `packages/plugin-web`；给它加的 UiKit 成员设为可选，SDK 在旧宿主上要能退回。基础样式由 `pnpm gen:plugin-style` 生成，Mac 用的那份也会一起生成。
+- 写入列表副本前从同源存储预算里扣除草稿、偏好和其他服务器的键。超限时优先保留置顶和运行中的会话。监控里的 `localStorage` 按键和值的 UTF-16 字节数统计。
 - 侧栏、导航栏、标签栏和会话信息等首屏壳层依赖的状态，统一随 `/api/bootstrap`（轻量摘要）和 `list-cache.ts` 同步水合，不在 `WorkbenchEffects` 里用 `useEffect(loaded)` 串行拉取，避免刷新首帧缺图标后再跳出来。
