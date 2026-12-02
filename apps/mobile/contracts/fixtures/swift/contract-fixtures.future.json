@@ -5613,6 +5613,13 @@
         "ownerRunId": "text",
         "futureField": 4
       },
+      "turnProgress": {
+        "kind": "awaiting_turn_end",
+        "since": "text",
+        "detail": "text",
+        "turnId": "text",
+        "futureField": 4
+      },
       "outputRate": {
         "state": "no_data",
         "windowSeconds": 1,
@@ -5993,6 +6000,12 @@
         "nativeSessionId": "text",
         "nativeTurnId": "text",
         "phase": "starting",
+        "progress": {
+          "kind": "awaiting_turn_end",
+          "since": "text",
+          "detail": "text",
+          "futureField": 4
+        },
         "startedAt": "text",
         "canStop": true,
         "canSteer": true,
@@ -6465,6 +6478,13 @@
         "nativeSessionId": "text",
         "turnId": "text",
         "ownerRunId": "text",
+        "futureField": 4
+      },
+      "turnProgress": {
+        "kind": "awaiting_turn_end",
+        "since": "text",
+        "detail": "text",
+        "turnId": "text",
         "futureField": 4
       },
       "outputRate": {
@@ -7165,6 +7185,12 @@
         "nativeSessionId": "text",
         "nativeTurnId": "text",
         "phase": "starting",
+        "progress": {
+          "kind": "awaiting_turn_end",
+          "since": "text",
+          "detail": "text",
+          "futureField": 4
+        },
         "startedAt": "text",
         "canStop": true,
         "canSteer": true,
@@ -9863,6 +9889,12 @@
         "turnId": "text",
         "ownerRunId": "text"
       },
+      "turnProgress": {
+        "kind": "future-value",
+        "since": "text",
+        "detail": "text",
+        "turnId": "text"
+      },
       "outputRate": {
         "state": "future-value",
         "windowSeconds": 1,
@@ -10203,6 +10235,11 @@
         "nativeSessionId": "text",
         "nativeTurnId": "text",
         "phase": "future-value",
+        "progress": {
+          "kind": "future-value",
+          "since": "text",
+          "detail": "text"
+        },
         "startedAt": "text",
         "canStop": true,
         "canSteer": true

@@ -67,7 +67,7 @@ export interface CodexNotificationsContext {
   /** A root turn started: the thread's earlier error is over, and only this turn can explain a later one. */
   rootTurnStarted(turnId: string | undefined): void;
   applyThreadStatus(status: RpcThread['status']): void;
-  refreshStatus(change: {
+  refreshStatus(change?: {
     link?: 'quiet' | 'working'; model?: string;
     notice?: { text: string; level: NativeStatus['noticeLevel']; source: 'transient' | 'other' } | undefined;
     requiredAction?: NativeStatus['requiredAction'];
@@ -88,7 +88,8 @@ export interface CodexNotificationsContext {
 export class CodexNotifications {
   /** A provider notice that holds only while its condition does, such as a queue position or retry warning. */
   private transientNotice: string | undefined;
-  private transientKind: 'retry' | 'other' | undefined;
+  /** Older providers may omit the turn ID. Keep their warning without reporting turn progress. */
+  private retryNoticeTurnId: string | null | undefined;
   /** Notifications of the conversation's own thread. */
   private readonly routes = new Map<string, (params: Params) => void>();
   /** Notifications of a child thread: the child tracker reads the rest (see `routeChild`). */
@@ -98,6 +99,7 @@ export class CodexNotifications {
     const { interactions } = ctx;
     const streamed = (method: string) => this.routes.set(method, params => this.streamDelta(method, params));
     for (const method of ['item/agentMessage/delta', 'item/reasoning/textDelta', 'item/reasoning/summaryTextDelta']) streamed(method);
+    this.routes.set('item/commandExecution/outputDelta', params => this.deltaActivity(params));
     for (const method of ['item/started', 'item/completed']) this.routes.set(method, params => this.item(method, params));
     this.routes.set('turn/started', params => this.turnStarted('turn/started', params));
     this.routes.set('turn/completed', params => this.turnCompleted(params));
@@ -164,9 +166,13 @@ export class CodexNotifications {
 
   private turnStarted(method: string, params: Params): void {
     const { ctx } = this;
-    ctx.turns.clearForegroundEnded();
     const turn = asRecord(params.turn);
     const id = str(turn?.id);
+    if (id && ctx.turns.hasConfirmedEnd(id)) {
+      ctx.log.forward(method, params);
+      return;
+    }
+    ctx.turns.clearForegroundEnded();
     ctx.rootTurnStarted(id);
     const command = ctx.nativeCommand();
     if (id) {
@@ -182,9 +188,12 @@ export class CodexNotifications {
       if (typeof turn?.startedAt === 'number') meter.requestStartAt = turn.startedAt * 1000;
       else meter.requestStartAt ??= Date.now();
     }
-    this.transientNotice = undefined;
-    this.transientKind = undefined;
-    ctx.refreshStatus({ link: 'working', notice: undefined, requiredAction: undefined });
+    const retainRetry = Boolean(id && this.retryNoticeTurnId === id && ctx.turns.turnProgress?.kind === 'retrying');
+    if (!retainRetry) {
+      this.transientNotice = undefined;
+      this.retryNoticeTurnId = undefined;
+    }
+    ctx.refreshStatus({ link: 'working', ...(retainRetry ? {} : { notice: undefined }), requiredAction: undefined });
     ctx.log.forward(method, params);
   }
 
@@ -194,8 +203,7 @@ export class CodexNotifications {
    */
   private streamDelta(method: string, params: Params): void {
     const { ctx } = this;
-    // Output means the turn is no longer waiting in a provider queue.
-    if (this.transientNotice) this.showTransientNotice(undefined);
+    if (this.deltaActivity(params) && this.transientNotice && this.retryNoticeTurnId === undefined) this.showTransientNotice(undefined);
     ctx.metering.noteStreamDelta(str(params.turnId), params.delta, method, str(params.itemId));
     const threadId = ctx.threadId() ?? 'unknown';
     const kind = method === 'item/agentMessage/delta' ? 'assistant' : 'thinking';
@@ -204,6 +212,15 @@ export class CodexNotifications {
     const text = partial && str(asRecord(partial.data.content)?.text);
     const noted = ctx.drafts.note(method, params, threadId, partial && text !== undefined ? { text, sequence: partial.sequence, phase: partial.data.phase } : undefined);
     if (partial && text !== undefined && noted === partial.nativeId) ctx.log.dropRow(partial);
+  }
+
+  /** Nonempty text or tool output from an open item means this turn is working again. */
+  private deltaActivity(params: Params): boolean {
+    const turnId = str(params.turnId);
+    const itemId = str(params.itemId);
+    if (!str(params.delta) || !turnId || !itemId || !this.ctx.turns.acceptsProgressItem(turnId, itemId)) return false;
+    this.turnActivity(turnId);
+    return true;
   }
 
   private tokenUsage(params: Params): void {
@@ -216,13 +233,18 @@ export class CodexNotifications {
   private planUpdated(params: Params): void {
     const turnId = str(params.turnId);
     const entries = normalizePlanEntries(params.plan);
-    if (turnId && entries) this.ctx.log.publishPlanSnapshot(turnId, entries, params);
+    if (turnId && entries) {
+      this.turnActivity(turnId);
+      this.ctx.log.publishPlanSnapshot(turnId, entries, params);
+    }
   }
 
   private turnCompleted(params: Params): void {
     const { ctx } = this;
     const turn = asRecord(params.turn);
     const turnId = str(turn?.id);
+    const foreground = ctx.turns.activeTurnId;
+    const ownsForeground = !foreground || foreground === turnId;
     ctx.observation?.release(ctx.threadId());
     ctx.thread.clearStandingWrites();
     const command = ctx.nativeCommand();
@@ -241,13 +263,15 @@ export class CodexNotifications {
     if (turn && turnId) ctx.activities.noteTurn(turn as unknown as RpcTurn, true, true);
     if (turnId) ctx.activities.turnCompleted(turnId, turn?.status as RpcTurn['status']);
     ctx.activities.hint();
-    this.transientNotice = undefined;
-    this.transientKind = undefined;
+    if (ownsForeground) {
+      this.transientNotice = undefined;
+      this.retryNoticeTurnId = undefined;
+    }
     void ctx.usage.refreshContextBreakdown();
     if (turn && turnId) {
       const completedTurn = turn as unknown as RpcTurn;
       ctx.log.projectKnownUserReceipts(completedTurn);
-      ctx.log.emitTurnOutcome(completedTurn, turnId);
+      ctx.log.emitTurnOutcome(completedTurn, turnId, true);
     }
     if (turnId) ctx.interactions.clearTurnInteractions(turnId);
     if (turnId) {
@@ -258,13 +282,13 @@ export class CodexNotifications {
     if (turnId) ctx.drafts.dropTurn(turnId);
     const rejectedCredentials = asRecord(turn?.error)?.codexErrorInfo === 'unauthorized';
     const ownProvider = rejectedCredentials && usesOwnProvider(ctx.profileConfig);
-    ctx.refreshStatus({
+    ctx.refreshStatus(ownsForeground ? {
       link: ctx.turns.dispatchCommandId ? 'working' : 'quiet',
       notice: rejectedCredentials && !ownProvider ? {
         text: `Run ${ctx.flavor.command} login on the server, then retry.`, level: 'warning', source: 'other',
       } : undefined,
       requiredAction: rejectedCredentials ? { reason: ownProvider ? 'configuration' : 'login', target: 'provider' } : undefined,
-    });
+    } : undefined);
     if (ctx.terminal.appearancePending && ctx.status().phase === 'idle') {
       // This handler can inherit the async scope of a locked operation; queue behind it instead.
       const relaunch = () => ctx.terminal.relaunchTuiForAppearance();
@@ -304,9 +328,42 @@ export class CodexNotifications {
     // Terminal turn failures (willRetry !== true) belong to `turn/completed` and its status row,
     // not a second notice (DECISIONS 2026-11-12). Only retrying transport/provider errors surface
     // while the turn is still trying to reach the provider.
-    if (params.willRetry !== true) return;
+    const turnId = str(params.turnId);
+    if (turnId && turnId !== this.ctx.turns.unsettledActiveTurnId) return;
+    if (params.willRetry !== true) {
+      this.turnActivity(turnId);
+      return;
+    }
+    // A blocking request owns the foreground until it is answered. A retry notification
+    // received during that wait must not reappear as the next action after approval.
+    if (turnId && this.ctx.interactions.blocking) return;
     const message = safeTurnError(params.error, this.ctx.profileConfig);
-    this.showTransientNotice(message, 'warning', 'retry');
+    if (turnId) this.ctx.turns.setTurnProgress(turnId, 'retrying', message);
+    this.showTransientNotice(message, 'warning', turnId ?? null);
+  }
+
+  /** A new activity supersedes the hint only for the active turn that produced it. */
+  turnActivity(turnId: string | undefined): void {
+    if (!turnId || turnId !== this.ctx.turns.activeTurnId) return;
+    const changed = this.ctx.turns.clearTurnProgress(turnId);
+    const clearedNotice = this.clearRetryNotice(turnId);
+    if (changed || clearedNotice) this.ctx.refreshStatus(clearedNotice ? { notice: undefined } : undefined);
+  }
+
+  /** Drops the retry warning on new activity or connection loss. Returns whether it is still shown. */
+  clearRetryNotice(turnId?: string): boolean {
+    if (this.retryNoticeTurnId === undefined
+      || (turnId && this.retryNoticeTurnId !== null && this.retryNoticeTurnId !== turnId)) return false;
+    this.transientNotice = undefined;
+    this.retryNoticeTurnId = undefined;
+    return this.ctx.noticeSource() === 'transient';
+  }
+
+  clearObsoleteRetryNotice(): boolean {
+    if (typeof this.retryNoticeTurnId === 'string' && this.retryNoticeTurnId !== this.ctx.turns.unsettledActiveTurnId) {
+      return this.clearRetryNotice();
+    }
+    return false;
   }
 
   private settingsUpdated(params: Params): void {
@@ -326,7 +383,9 @@ export class CodexNotifications {
     const item = asRecord(params.item) as RpcItem | undefined;
     const turnId = str(params.turnId);
     if (!item || !turnId) return;
-    if (this.transientKind === 'retry' && item.type !== 'userMessage') this.showTransientNotice(undefined);
+    const itemId = str(item.id);
+    const completed = method === 'item/completed';
+    const progressItem = itemId && ctx.turns.noteProgressItem(turnId, itemId, completed);
     const command = ctx.nativeCommand();
     if (item.type === 'userMessage' && command?.type === 'compact') command.userTurns.add(turnId);
     if (item.type === 'fileChange' && typeof item.id === 'string' && ctx.thread.isStanding()) {
@@ -335,6 +394,7 @@ export class CodexNotifications {
         : undefined);
     }
     if (item.type === 'contextCompaction') {
+      if (progressItem) this.turnActivity(turnId);
       if (command?.type === 'compact') ctx.confirmNativeCommand(turnId);
       if (ctx.thread.isStanding() && method === 'item/started') {
         try { ctx.host.standing?.compacting?.(ctx.sessionId); } catch { /* a standing host's trouble is not the turn's */ }
@@ -371,7 +431,19 @@ export class CodexNotifications {
       : ctx.log.projectItem(item, itemTurn, { span });
     if (item.type === 'userMessage') this.noteUserMessage(turnId, projected);
     if (method === 'item/completed') ctx.metering.noteCompletedOutput(turnId, item, itemTiming);
-    if (method === 'item/completed' && item.type === 'agentMessage') ctx.interactions.noteAsyncQuestions(item, turnId);
+    if (completed && item.type === 'agentMessage') ctx.interactions.noteAsyncQuestions(item, turnId);
+    if (progressItem) {
+      // Projection recovers an explicit phase from this same item's start or delta if the
+      // completed item omits it. A completed commentary item still stays ordinary progress.
+      if (completed && item.type === 'agentMessage' && str(item.text)?.trim() && !ctx.interactions.current
+        && projected.some(event => event.type === 'agent_message_chunk' && event.data.phase === 'final_answer')) {
+        const changed = ctx.turns.setTurnProgress(turnId, 'awaiting_turn_end');
+        const clearedNotice = this.clearRetryNotice(turnId);
+        if (changed || clearedNotice) ctx.refreshStatus(clearedNotice ? { notice: undefined } : undefined);
+      } else {
+        this.turnActivity(turnId);
+      }
+    }
     if (item.type === 'userMessage') {
       // Answered from the TUI or another client: the envelope names the questions it settles.
       const answered = new Set(parseAsyncQuestionReplies(userMessageText(item))?.map(reply => reply.questionItemId));
@@ -403,9 +475,9 @@ export class CodexNotifications {
   }
 
   /** Shows a notice that lasts only while its condition holds, without clearing an unrelated one. */
-  private showTransientNotice(text: string | undefined, level: 'info' | 'warning' = 'info', kind: 'retry' | 'other' = 'other'): void {
+  private showTransientNotice(text: string | undefined, level: 'info' | 'warning' = 'info', retryTurnId?: string | null): void {
     this.transientNotice = text;
-    this.transientKind = text ? kind : undefined;
+    this.retryNoticeTurnId = text ? retryTurnId : undefined;
     if (text) this.ctx.refreshStatus({ notice: { text, level, source: 'transient' } });
     else if (this.ctx.noticeSource() === 'transient') this.ctx.refreshStatus({ notice: undefined });
   }

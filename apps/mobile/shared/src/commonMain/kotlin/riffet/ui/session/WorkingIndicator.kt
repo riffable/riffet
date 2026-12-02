@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.pluralStringResource
@@ -76,6 +77,7 @@ internal fun WorkingIndicator(
     run: Run?,
     outputRate: OutputRate?,
     stopping: Boolean = false,
+    progressLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRiffetColors.current
@@ -116,7 +118,12 @@ internal fun WorkingIndicator(
                 .background(colors.accent),
         )
         Spacer(Modifier.width(metrics.controlInset / 2))
-        Text(text = if (stopping) L10n.uiText("activity.state.stopping") else stringResource(Res.string.session_working), style = typography.label, color = colors.accent, maxLines = 1)
+        val label = when {
+            stopping -> L10n.uiText("activity.state.stopping")
+            progressLabel != null -> progressLabel
+            else -> stringResource(Res.string.session_working)
+        }
+        Text(text = label, style = typography.label, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!stopping && run != null && seconds > 0L) {
             Spacer(Modifier.width(metrics.controlInset / 2))
             Text(text = formatElapsed(seconds), style = elapsedStyle, color = colors.fg3, maxLines = 1)

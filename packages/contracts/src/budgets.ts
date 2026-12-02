@@ -220,6 +220,8 @@ export const ASSISTANT_QUERY_BUDGET = { pageItems: 50, settingConfirmationMs: 5 
 
 /** The server's own budgets. */
 export const SERVER_BUDGET = {
+  /** Only show a delivered answer waiting on its native turn end after this grace period. */
+  turnEndHintDelayMs: 10_000,
   /** Timeline rows of a session idle this long, and not held open, are dropped; they refold from the journal on open. */
   coldTimelineDays: 7,
   /** Exited unreferenced terminal records older than this (days) are pruned during periodic maintenance. */

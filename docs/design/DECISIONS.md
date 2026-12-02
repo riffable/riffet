@@ -1321,3 +1321,9 @@
 - **否决**：在不支持工作模式的 Agent（如 Claude、Codex）里保留「暂不支持选择」占位行（制造困惑）；为「默认工作模式」增加无实际含义的「沿用 CLI 默认」项；在设置行继续直接嵌入会话工具栏的胶囊式 `ApprovalPicker`。
 - **范围**：全端落地（Web、Mac、Android、iOS）；同时各 Agent 在 `NativeBackendCapabilities` 上声明各自默认的 `defaultMode` 与 `defaultPermission`（取不含全部放行档的最宽松档位，保留原有菜单排序），服务端与四端统一回退读取。
 - **规则**：[输入](system/components/inputs.md)「Select」；[界面](system/surfaces.md) §1.8；[文案](system/content.md) §6；[术语表](../GLOSSARY.md)；代码 `packages/contracts/src/backends.ts`、`apps/server/src/native/session-input.ts`、`apps/web/src/components/ui/controls.tsx`、`apps/web/src/app/settings/DefaultApprovalSetting.tsx`、`apps/web/src/app/settings/AgentSettingsSection.tsx`、`apps/web/src/app/session/ApprovalPicker.tsx`、`apps/web/src/app/ProjectHome.tsx`、`apps/macos/Riffet/Features/Settings/AgentSettings.swift`、`apps/mobile/client/src/commonMain/kotlin/riffet/ui/home/NewSessionDraft.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/settings/DefaultApprovalRow.kt`、`apps/mobile/iosApp/Riffet/Features/Management/NativeProvidersView.swift`。
+
+## 2026-12-02 · 回合等待和重试显示在工作行
+
+2026-11-30 的重试浮条在旧服务端和缺少回合归属的提示上沿用。服务端确认是当前回合重试时，工作行显示「正在重试」，原始诊断保留一份。最终答复已交付、回合持续等待 10 秒时，工作行改为「等待 {Agent} 结束本轮」。等待和重试时收起速度读数。
+
+正文在整个回合结束前就能交付。工作行显示服务端核实的当前进度；停止、引导和排队仍由回合控制快照决定。

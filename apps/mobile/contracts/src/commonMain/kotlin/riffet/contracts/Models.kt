@@ -717,7 +717,12 @@ data class NativeStatus(
     /** Where the queued messages stand; sync stream only. Absent on older servers. */
     val queue: NativeQueue? = null,
     val requiredAction: NativeRequiredAction? = null,
+    val turnProgress: NativeTurnProgress? = null,
 )
+
+/** The adapter's observation. Clients render the verified [ActiveTurnState.progress]. */
+@Serializable
+data class NativeTurnProgress(val turnId: String, val kind: String, val since: String, val detail: String? = null)
 
 @Serializable
 data class NativeRequiredAction(val reason: String, val target: String)

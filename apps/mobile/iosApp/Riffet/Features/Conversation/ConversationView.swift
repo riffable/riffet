@@ -190,7 +190,8 @@ struct ConversationView: View {
             result.append(.init(key: "history", text: message, retry: true))
         }
         // Info is routine progress and lives in the information sheet; a missing level is a warning.
-        if let notice = status?.notice, !notice.isEmpty, status?.noticeLevel != "info", notice != connectionMessage, notice != historyMessage {
+        let progressDetail = workbench.connection is RiffetConnectionStateLive ? workbench.control?.activeTurn?.progress?.retryDetail : nil
+        if let notice = status?.notice ?? progressDetail, !notice.isEmpty, status?.noticeLevel != "info", notice != connectionMessage, notice != historyMessage {
             result.append(.init(key: "notice:" + notice, text: notice, error: status?.noticeLevel == "error", warning: true))
         }
         return result
@@ -561,21 +562,19 @@ struct ConversationView: View {
             let rowKeys = Set(rows.map(\.key))
             appendRecords(records.filter { $0.afterRow.map { !rowKeys.contains($0) } ?? false })
         }
-        // The compaction activity already shows progress in the timeline.
-        let showsWorking = workbench.selected?.id == sessionID && (workbench.sendState.interrupting || workbench.status?.phase == .busy && !workbench.dock.compacting)
-        if showsWorking {
-            // Just that it is working: the current step is already the live row above.
-            append("working", revision: workbench.sendState.interrupting, top: 12,
+        let workingLabel = workingFooterLabel
+        if let label = workingLabel {
+            append("working", revision: label, top: 12,
                    content: HStack(spacing: 8) {
                 ProgressView().controlSize(.small).tint(palette.fg3).frame(width: 18)
-                Text(workbench.sendState.interrupting ? "停止中" : "正在处理").riffetFont(.label, weight: .regular)
+                Text(label).riffetFont(.label, weight: .regular).lineLimit(1)
                 Spacer(minLength: 0)
             }.foregroundStyle(palette.fg3)
-                .accessibilityElement(children: .ignore).accessibilityLabel(workbench.sendState.interrupting ? "停止中" : "正在处理")
+                .accessibilityElement(children: .ignore).accessibilityLabel(label)
                 .accessibilityIdentifier("conversationWorking"))
         }
         let agents = workbench.delegatedAgents, workflows = workbench.delegatedWorkflows
-        if !showsWorking && workbench.selected?.id == sessionID && agents + workflows > 0 && !entries.isEmpty {
+        if workingLabel == nil && workbench.selected?.id == sessionID && agents + workflows > 0 && !entries.isEmpty {
             let label = agents > 0 && workflows > 0 ? String(localized: "\(agents) 个子 Agent、\(workflows) 个工作流运行中", bundle: .riffet)
                 : agents > 0 ? String(localized: "\(agents) 个子 Agent 运行中", bundle: .riffet)
                 : String(localized: "\(workflows) 个工作流运行中", bundle: .riffet)
@@ -593,6 +592,20 @@ struct ConversationView: View {
         append("transcriptEnd", revision: 0, content: Color.clear.frame(height: 18).accessibilityHidden(true))
         rowCache.end(keeping: result)
         return result
+    }
+
+    private var workingFooterLabel: String? {
+        guard workbench.selected?.id == sessionID else { return nil }
+        let control = workbench.connection is RiffetConnectionStateLive ? workbench.control : nil
+        let turn = control?.activeTurn
+        if workbench.sendState.interrupting || turn?.phase == "stopping" {
+            return String(localized: "停止中", bundle: .riffet)
+        }
+        // The interaction card and the compaction row already show progress.
+        let busy = control == nil ? workbench.status?.phase == .busy : turn != nil && turn?.phase != "attention"
+        guard busy, liveInteraction == nil, !workbench.dock.compacting else { return nil }
+        let agent = catalog?.label ?? session?.backendId.map { conversationBackendLabel(workbench, $0) }
+        return L10n.shared.turnProgressTitle(kind: turn?.progress?.kind, agent: agent) ?? String(localized: "正在处理", bundle: .riffet)
     }
 
     /// The entries drawn as native prose: a reply, a reply inside a turn's process, and a finished turn's line.

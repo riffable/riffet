@@ -7,6 +7,7 @@ import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type NativeSessionCreateResult } from '@/lib/api';
+import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { catalogParams, catalogSelection, parseSelection, serializeSelection } from '@/lib/models';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { Composer } from './Composer';
@@ -405,11 +406,18 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
   const { t } = useLingui();
   const [error, setError] = useState('');
   const [switchingModel, setSwitchingModel] = useState(false);
+  const labelOf = useBackendLabel();
   const models = useDiscussionModels(session);
   const [restoreDraft, setRestoreDraft] = useState<{ text: string; attachments: []; onPersisted?: () => void; nonce: number }>();
   const native = useSessionSync(session, { onSessionChanged, onError: setError, notificationsEnabled: false, initialRun });
-  const working = native.status.phase === 'busy' || native.sending || native.interrupting || native.runs.some(run => run.state === 'running');
-  const transcript = useSessionTranscript(native, { working, busy: working, compacting: false });
+  const activeTurn = native.control?.activeTurn;
+  const stopping = native.interrupting || activeTurn?.phase === 'stopping';
+  const working = stopping || native.sending || (native.control ? Boolean(activeTurn)
+    : native.status.phase === 'busy' || native.runs.some(run => run.state === 'running'));
+  const busy = stopping || (working && activeTurn?.phase !== 'attention');
+  const turnProgress = !stopping && native.connected && !native.status.interaction && !native.status.requiredAction
+    && activeTurn?.phase === 'running' ? activeTurn.progress : undefined;
+  const transcript = useSessionTranscript(native, { working, busy, compacting: false });
   const activities = useActivityControls(session.id, () => native.activities);
   const source = useMemo(() => sessionImageSource(session.projectId, session.id), [session.projectId, session.id]);
   return <>
@@ -453,7 +461,7 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
           const restoredRun = await native.recoverNativeRun(run);
           if (restoredRun) setRestoreDraft({ text: restoredRun.text, attachments: [], onPersisted: restoredRun.onPersisted, nonce: Date.now() });
         }}
-        progress={working ? <WorkingIndicator connected={native.connected} /> : undefined}
+        progress={busy ? <WorkingIndicator connected={native.connected} label={stopping ? t`停止中` : undefined} progress={turnProgress} agentLabel={labelOf(sessionBackend(session))} /> : undefined}
       />
     </ActivityContext.Provider>
     </NativeJobStoreContext.Provider>
@@ -487,8 +495,8 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
         mobileSettingsLabel={parseSelection(session.model).model.split(':').slice(2).join(':')}
         running={working}
         onStop={() => void native.cancel()}
-        stopping={native.interrupting}
-        stopDisabled={native.interrupting || native.sending || !native.connected}
+        stopping={stopping}
+        stopDisabled={stopping || native.sending || !native.connected}
         submitDisabled={working || switchingModel || !native.connected || native.hasUnknownSubmission || Boolean(session.archivedAt)}
         restoreDraft={restoreDraft}
         onSubmit={async (prompt, attachments, references, onStored) => { setError(''); return native.send(prompt, attachments, references, onStored); }}

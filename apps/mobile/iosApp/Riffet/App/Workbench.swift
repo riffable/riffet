@@ -115,17 +115,11 @@ final class Workbench {
             self?.projectRoots = Dictionary($0.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
             self?.sweepNotifications()
         }
-        subscriptions.observe(store.selected) { [weak self] in self?.selected = $0 }
+        subscriptions.observe(store.openSession) { [weak self] in self?.applyForeground($0) }
         subscriptions.observe(store.removedSessions) { [weak self] ids in self?.sessionsRemoved(ids) }
-        subscriptions.observe(store.status) { [weak self] in self?.status = $0 }
-        subscriptions.observe(store.control) { [weak self] in self?.control = $0 }
         subscriptions.observe(store.runs) { [weak self] in self?.runs = $0 }
         subscriptions.observe(store.queued) { [weak self] in self?.queued = $0 }
         subscriptions.observe(store.uncertain) { [weak self] in self?.uncertain = $0 }
-        subscriptions.observe(store.working) { [weak self] in self?.working = $0.boolValue }
-        subscriptions.observe(store.interaction) { [weak self] in self?.interaction = $0 }
-        subscriptions.observe(store.sendState) { [weak self] in self?.sendState = $0 }
-        subscriptions.observe(store.connection) { [weak self] in self?.connection = $0 }
         subscriptions.observe(store.connectionView) { [weak self] in self?.connectionView = $0 }
         subscriptions.observe(store.listConnection) { [weak self] in self?.listConnection = $0 }
         subscriptions.observe(store.context) { [weak self] in self?.context = $0 }
@@ -158,6 +152,17 @@ final class Workbench {
             }
         }
         Task { await loadBackends() }
+    }
+
+    /// Update control together with the conversation and connection it describes.
+    private func applyForeground(_ state: OpenSessionState) {
+        if state.selected != selected { selected = state.selected }
+        if state.status != status { status = state.status }
+        if state.control != control { control = state.control }
+        if state.working != working { working = state.working }
+        if state.interaction != interaction { interaction = state.interaction }
+        if state.sendState != sendState { sendState = state.sendState }
+        if (state.connection as? NSObject)?.isEqual(connection) != true { connection = state.connection }
     }
 
     func close() { subscriptions.cancelAll(); drafts.flush(); store.flush() }

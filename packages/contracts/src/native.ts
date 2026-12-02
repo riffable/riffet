@@ -96,6 +96,15 @@ export interface NativeRuntimeAction {
 }
 export interface NativeRuntimeActionRequest { action: string; revision: string; }
 
+/** An observation about one foreground turn. It never settles the turn or releases its queue. */
+export interface TurnProgress {
+  kind: 'awaiting_turn_end' | 'retrying';
+  /** ISO timestamp when the driver first observed this condition. */
+  since: string;
+  /** Sanitized provider diagnostic for the current retry. */
+  detail?: string;
+}
+
 /** What the CLI screen currently shows: working, waiting at its prompt, or a dialog that needs the terminal. */
 export interface NativeStatus {
   /** The connected process keeps its launch settings until explicitly restarted or it exits. */
@@ -115,6 +124,8 @@ export interface NativeStatus {
   activeTurnId?: string;
   /** Exact provider identity for steering; absent when an active turn cannot be verified. */
   activeTurn?: NativeTurnTarget & { ownerRunId?: string };
+  /** Driver observation scoped to the native turn ID. Clients display the matched control snapshot. */
+  turnProgress?: TurnProgress & { turnId: string };
   /** Server-sampled throughput; distinct from the persisted average of an individual turn. */
   outputRate?: OutputRate;
   /** Whether Riffet can currently use the provider session. This is separate from the CLI phase. */

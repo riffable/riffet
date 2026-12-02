@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { Run } from '@contracts';
+import type { OutputRate, Run } from '@contracts';
 import { IconFilePenLine, IconFileText, IconGitBranch, IconSearch, IconSquareTerminal } from '@/components/icons';
 import { Kbd, Spinner } from '@/components/ui/controls';
 import { Button } from '@/components/ui/button';
@@ -368,13 +368,21 @@ function Approvals() {
   );
 }
 
+const LIVE_OUTPUT_RATE: OutputRate = { state: 'live', windowSeconds: 180, outputTokens: 80, tokensPerSecond: 11, tokens: 'estimated' };
+
 function States() {
   const { t } = useLingui();
   const [started] = useState(() => Date.now() - 83_000);
   return (
     <div className="grid gap-6 md:grid-cols-2">
       <Specimen name={t`处理中`} prop="WorkingIndicator">
-        <div className="w-full"><WorkingIndicator startedAt={started} /></div>
+        <div className="w-full"><WorkingIndicator startedAt={started} outputRate={LIVE_OUTPUT_RATE} /></div>
+      </Specimen>
+      <Specimen name={t`等待本轮结束`} prop="awaiting_turn_end">
+        <div className="w-full"><WorkingIndicator startedAt={started} outputRate={LIVE_OUTPUT_RATE} agentLabel="Codex" progress={{ kind: 'awaiting_turn_end', since: ISO }} /></div>
+      </Specimen>
+      <Specimen name={t`正在重试`} prop="retrying">
+        <div className="w-full"><WorkingIndicator startedAt={started} outputRate={LIVE_OUTPUT_RATE} progress={{ kind: 'retrying', since: ISO, detail: 'idle timeout waiting for websocket' }} /></div>
       </Specimen>
       <Specimen name={t`后台运行中`} prop="BackgroundWorkIndicator">
         <div className="w-full"><BackgroundWorkIndicator agents={3} onOpen={() => {}} /></div>

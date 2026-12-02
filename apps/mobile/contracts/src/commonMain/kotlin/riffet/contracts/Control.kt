@@ -42,7 +42,18 @@ data class ActiveTurnState(
     val startedAt: String? = null,
     val canStop: Boolean,
     val canSteer: Boolean,
+    val progress: TurnProgress? = null,
 )
+
+@Serializable
+data class TurnProgress(
+    /** `awaiting_turn_end` or `retrying`. Unknown values keep the usual working label. */
+    val kind: String,
+    val since: String,
+    val detail: String? = null,
+) {
+    val retryDetail: String? get() = detail?.takeIf { kind == "retrying" && it.isNotBlank() }
+}
 
 /** Top-level action permissions for the composer and the toolbar. */
 @Serializable

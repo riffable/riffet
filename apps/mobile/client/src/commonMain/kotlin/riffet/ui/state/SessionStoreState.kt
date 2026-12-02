@@ -113,7 +113,7 @@ data class OpenSessionState(
      * its own rules for stop, steer, and the queue.
      */
     val control: SessionControlSnapshot? = null,
-    /** The store's `working`: the CLI reports BUSY or ATTENTION. */
+    /** The foreground has a turn or needs attention. */
     val working: Boolean = false,
     val connection: RiffetConnectionState = RiffetConnectionState.Idle,
     val epoch: Int = 0,

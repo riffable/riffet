@@ -222,7 +222,7 @@ internal class SessionSync(
         var token = 0
         core.update { state ->
             token = state.dial + 1
-            val opened = state.copy(dial = token, sessionId = sessionId, connection = RiffetConnectionState.Connecting, historyRetries = 0).withoutOutputRate()
+            val opened = state.copy(dial = token, sessionId = sessionId, connection = RiffetConnectionState.Connecting, historyRetries = 0).withoutLiveStatus()
             if (redial) {
                 if (session != null) opened.copy(selected = session, context = measuredContext(session, sessionId, opened.context)) else opened
             } else {
@@ -319,7 +319,7 @@ internal class SessionSync(
     /** The stream of [lane], until it is replaced or ends for good. */
     private suspend fun run(token: Int, lane: MainLane) {
         if (hooks.unauthenticated.value) {
-            core.reduceDial(token) { it.withoutOutputRate().copy(connection = RiffetConnectionState.Failed(UNAUTHENTICATED_REASON)) }
+            core.reduceDial(token) { it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(UNAUTHENTICATED_REASON)) }
             return
         }
         if (_serverTooOld.value) return tooOld(token)
@@ -354,11 +354,12 @@ internal class SessionSync(
                                     is StreamConnection.Reconnecting -> RiffetConnectionState.Reconnecting
                                 },
                             )
-                            if (state !is StreamConnection.Live) next.withoutOutputRate() else next
+                            if (state !is StreamConnection.Live) next.withoutLiveStatus() else next
                         }
                     }
                 }
                 overflowed = stream.sized().collectBounded(STREAM_QUEUE_FRAMES, STREAM_QUEUE_BYTES, background, { it.bytes }) { handle(token, lane, it.frame) }
+                if (overflowed) core.reduceDial(token) { it.withoutLiveStatus() }
             } while (overflowed)
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -371,7 +372,7 @@ internal class SessionSync(
                 is RiffetUnauthenticatedException -> hooks.signedOut()
                 is SyncServerTooOldException -> tooOld(token)
                 else -> core.reduceDial(token) {
-                    it.withoutOutputRate().copy(connection = RiffetConnectionState.Failed(syncFailureText(error)))
+                    it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(syncFailureText(error)))
                 }
             }
         }
@@ -391,7 +392,7 @@ internal class SessionSync(
 
     private fun tooOld(token: Int) {
         _serverTooOld.value = true
-        core.reduceDial(token) { it.withoutOutputRate().copy(connection = RiffetConnectionState.Failed(SERVER_TOO_OLD_REASON)) }
+        core.reduceDial(token) { it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(SERVER_TOO_OLD_REASON)) }
     }
 
     private suspend fun handle(token: Int, lane: MainLane, frame: SyncFrame) {
@@ -448,7 +449,7 @@ internal class SessionSync(
                 cache?.let { stored -> scope.launch { runCatching { stored.forget(lane.sessionId) } } }
             }
             is SyncFrame.Status -> core.reduceDial(token) { state ->
-                val status = if (state.connection is RiffetConnectionState.Live) frame.status else frame.status.copy(outputRate = null, activeTurn = null, runtimeControl = null)
+                val status = if (state.connection is RiffetConnectionState.Live) frame.status else frame.status.withoutLiveDetails()
                 state.copy(status = status, interaction = status.interaction)
             }
             is SyncFrame.Interaction -> core.reduceDial(token) { it.withInteraction(frame.interaction) }

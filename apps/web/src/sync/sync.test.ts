@@ -708,6 +708,52 @@ describe('sync v3 session state', () => {
     expect(frames).toEqual(['control', 'hello', 'control', 'control', 'control', 'hello']);
   });
 
+  it('expires turn progress until the replacement stream confirms it', async () => {
+    const sync = await started();
+    const activeTurn = { turnId: 'turn:1', phase: 'running', canStop: true, canSteer: true } as const;
+    const retrying = { kind: 'retrying', since: '2026-10-25T00:00:00Z', detail: 'idle timeout waiting for websocket' } as const;
+    const first: SessionControlSnapshot = {
+      revision: 7, runtime: 'ready',
+      activeTurn: { ...activeTurn, progress: retrying },
+      notice: retrying.detail, noticeLevel: 'warning',
+      inbox: [], held: { reason: 'turn_running' }, interaction: null, activity: { compacting: false, background: 0 },
+      capabilities: { canStop: true, canSteer: true, canSendNow: true },
+    };
+    const stream = server.live;
+    stream.open();
+    stream.send(hello('G1', 0, 'snapshot', {
+      control: first, status: { phase: 'busy', turnProgress: { ...retrying, turnId: activeTurn.turnId }, notice: retrying.detail, noticeLevel: 'warning' },
+    }));
+    stream.send(snapshot('G1', 0, []));
+    expect(sync.store.get().control).toEqual(first);
+
+    stream.fail(false);
+    expect(sync.store.get().connection).toBe('retrying');
+    const detached = { ...first, activeTurn, notice: undefined, noticeLevel: undefined };
+    expect(sync.store.get().control).toEqual(detached);
+    expect(sync.store.get().status).toEqual({ phase: 'busy' });
+    stream.open();
+    expect(sync.store.get().connection).toBe('open');
+    expect(sync.store.get().control).toEqual(detached);
+    expect(sync.store.get().status).toEqual({ phase: 'busy' });
+
+    const warning = { notice: 'Other diagnostic', noticeLevel: 'warning' } as const;
+    const confirmed: SessionControlSnapshot = {
+      ...first, ...warning, revision: 1,
+      activeTurn: { ...activeTurn, progress: { kind: 'awaiting_turn_end', since: '2026-10-25T00:00:10Z' } },
+    };
+    stream.send(hello('G1', 0, 'delta', { control: confirmed, status: { phase: 'busy', ...warning } }));
+    expect(sync.store.get().control).toEqual(confirmed);
+
+    sync.retry();
+    expect(sync.store.get().control).toEqual({ ...confirmed, activeTurn });
+    expect(sync.store.get().status).toEqual({ phase: 'busy', ...warning });
+    server.live.open();
+    expect(sync.store.get().control).toEqual({ ...confirmed, activeTurn });
+    server.live.send(hello('G1', 0, 'delta'));
+    expect(sync.store.get().control).toBeUndefined();
+  });
+
   it('closes the streams after the tab has been hidden a minute and resumes from what it holds', async () => {
     const visibility = new FakeVisibility();
     const sync = await synced({ visibility });

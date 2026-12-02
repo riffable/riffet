@@ -5041,6 +5041,12 @@
         "turnId": "text",
         "ownerRunId": "text"
       },
+      "turnProgress": {
+        "kind": "awaiting_turn_end",
+        "since": "text",
+        "detail": "text",
+        "turnId": "text"
+      },
       "outputRate": {
         "state": "no_data",
         "windowSeconds": 1,
@@ -5381,6 +5387,11 @@
         "nativeSessionId": "text",
         "nativeTurnId": "text",
         "phase": "starting",
+        "progress": {
+          "kind": "awaiting_turn_end",
+          "since": "text",
+          "detail": "text"
+        },
         "startedAt": "text",
         "canStop": true,
         "canSteer": true
@@ -5803,6 +5814,12 @@
         "nativeSessionId": "text",
         "turnId": "text",
         "ownerRunId": "text"
+      },
+      "turnProgress": {
+        "kind": "awaiting_turn_end",
+        "since": "text",
+        "detail": "text",
+        "turnId": "text"
       },
       "outputRate": {
         "state": "no_data",
@@ -6426,6 +6443,11 @@
         "nativeSessionId": "text",
         "nativeTurnId": "text",
         "phase": "starting",
+        "progress": {
+          "kind": "awaiting_turn_end",
+          "since": "text",
+          "detail": "text"
+        },
         "startedAt": "text",
         "canStop": true,
         "canSteer": true

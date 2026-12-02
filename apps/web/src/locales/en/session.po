@@ -585,6 +585,7 @@ msgid "停止"
 msgstr "Stop"
 
 #: src/app/session/Activities.tsx
+#: src/app/session/SideDiscussion.tsx
 msgid "停止中"
 msgstr "Stopping"
 
@@ -2249,6 +2250,10 @@ msgstr "Reading HTML file…"
 msgid "正在载入预览…"
 msgstr "Loading preview…"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "正在重试"
+msgstr "Retrying"
+
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话"
 msgstr "No matching sessions"
@@ -2441,6 +2446,10 @@ msgstr "Remove document {0}"
 msgid "等你确认"
 msgstr "Needs you"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "等待 {agentLabel} 结束本轮"
+msgstr "Waiting for {agentLabel} to finish the turn"
+
 #: src/app/session/ComposerDock.tsx
 msgid "等待上一条消息确认"
 msgstr "Waiting for the previous message to be confirmed"
@@ -2448,6 +2457,10 @@ msgstr "Waiting for the previous message to be confirmed"
 #: src/app/session/Attempts.tsx
 msgid "等待处理"
 msgstr "Waiting"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "等待本轮结束"
+msgstr "Waiting for the turn to finish"
 
 #: src/app/session/SubagentSession.tsx
 msgctxt "terminal-awaiting-confirmation"

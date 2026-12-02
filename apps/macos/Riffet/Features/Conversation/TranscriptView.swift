@@ -215,8 +215,18 @@ struct TranscriptHost: NSViewControllerRepresentable {
             guard let activity = item as? TimelineItemActivity else { return false }
             return activity.activity.kind == .compaction && activity.activity.status.active
         }
-        let working: WorkingSpec? = workbench.sendState.interrupting || presentation.showsWorking && !compactionShowsProgress
-            ? WorkingSpec(step: workbench.sendState.interrupting ? nil : presentation.step, since: workbench.sendState.interrupting ? nil : workbench.runs.first { $0.state == .running }.flatMap { ServerTime.date($0.updatedAt) }, speed: workbench.sendState.interrupting ? nil : presentation.sessionSpeed, stopping: workbench.sendState.interrupting)
+        let foreground = workbench.connection is RiffetConnectionStateLive ? workbench.control?.activeTurn : nil
+        let stopping = workbench.sendState.interrupting || foreground?.phase == "stopping"
+        let showsWorking = presentation.showsWorking && !compactionShowsProgress && workbench.interaction == nil && foreground?.phase != "attention"
+        let progressLabel = (foreground?.progress).flatMap { progress in
+            let agent = workbench.selected.flatMap { workbench.catalogs.cached(for: $0)?.label ?? $0.agent.map(backendLabel) }
+            return L10n.shared.turnProgressTitle(kind: progress.kind, agent: agent)
+        }
+        let working: WorkingSpec? = stopping || showsWorking
+            ? WorkingSpec(step: stopping || progressLabel != nil ? nil : presentation.step,
+                          since: stopping ? nil : workbench.runs.first { $0.state == .running }.flatMap { ServerTime.date($0.updatedAt) },
+                          speed: stopping || progressLabel != nil ? nil : presentation.sessionSpeed,
+                          stopping: stopping, progressLabel: progressLabel)
             : nil
         let agents = Int(presentation.delegatedAgents), workflows = Int(presentation.delegatedWorkflows)
         let background: WorkingSpec? = working == nil && agents + workflows > 0 && !presentation.grouping.rows.isEmpty
@@ -230,7 +240,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
             },
             older: older,
             working: working ?? background,
-            suppressesHeldFooter: compactionShowsProgress && !workbench.sendState.interrupting,
+            suppressesHeldFooter: compactionShowsProgress && !stopping,
             sessionWorking: workbench.working,
             root: workbench.project(projectId)?.cwd,
             projectId: projectId,

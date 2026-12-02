@@ -34,6 +34,8 @@ co-change:
 
 ## 外部行为
 
+- 前台回合的 `control.activeTurn.progress` 只随主车道发布。最终答复写完满 10 秒才显示等待，重试立即显示。即使没有新事件，到点也重读当前快照；回合、交互或连接已变化时撤下提示。订阅结束时释放定时器。
+
 - 客户端是 Web、Mac、iOS、Android，请求带 `generation` 与 `after`，generation 相同且缺口在预算内才发增量，否则发快照（`service.ts#SyncRequest`）。
 - 契约在 `packages/contracts/src/sync.ts`；Kotlin 解码器的共享数据由 `pnpm gen:timeline-fixtures` 生成。
 - 压测与探测脚本：`scripts/bench-sync-v3.ts`、`scripts/probe-sync-v3.ts`；真实 CLI 的端到端用 `scripts/probe-sync-e2e-lib.ts`。

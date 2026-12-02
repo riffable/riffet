@@ -411,7 +411,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         history: !current.generation ? undefined
           : previous.history?.generation === current.generation && previous.history.hasMore === current.hasBefore ? previous.history
           : { generation: current.generation, hasMore: current.hasBefore },
-        ...(previous.connected && !connected ? { status: withoutLive(previous.status) } : {}),
+        ...(previous.connected && !connected ? { status: withoutLive(statusWith(current.status, current.interaction)) } : {}),
       }));
       view.set((previous) => {
         const activities = liveTasks(current.activities);
@@ -426,7 +426,10 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     });
     const stopPublishing = sync.store.subscribe(() => {
       hydrateSummaries();
-      publish.schedule();
+      // A replaced stream can report HTTP open before the next paint. Publish the loss now so
+      // the previous turn's progress and its retry warning cannot come back with that open.
+      if (sync.store.get().connection !== 'open' && store.get().connected) publish.flush();
+      else publish.schedule();
     });
 
     // Subagent lanes: streamed while a panel shows one, each published per frame like the main lane.

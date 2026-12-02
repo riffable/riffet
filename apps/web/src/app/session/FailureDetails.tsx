@@ -9,7 +9,7 @@ import { presentFailure } from './failurePresentation';
 import { useRemembered } from './rememberedState';
 
 /** A readable reason stays visible; provider diagnostics are available without filling the page. */
-export function FailureDetails({ text, detail, leading, className, reveal, retrying }: { text: string; detail?: string; leading?: ReactNode; className?: string; reveal?: number; retrying?: boolean }) {
+export function FailureDetails({ text, detail, leading, trailing, className, reveal, retrying }: { text: string; detail?: string; leading?: ReactNode; trailing?: ReactNode; className?: string; reveal?: number; retrying?: boolean }) {
   const { t } = useLingui();
   const description = presentFailure(text, detail, { retrying });
   const [open, setOpen] = useRemembered(`failure:${detail ?? text}`, false);
@@ -23,6 +23,7 @@ export function FailureDetails({ text, detail, leading, className, reveal, retry
       {description.detail && <Tip label={t`详情`}><button type="button" aria-expanded={open} aria-controls={id} aria-label={t`详情`} onClick={() => setOpen(!open)} className="inline-grid size-6 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg no-hover:size-11">
           <IconChevronRight aria-hidden className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
         </button></Tip>}
+      {trailing}
     </div>
     {description.detail && <Collapse open={open} className={leading ? 'col-start-2 row-start-2' : undefined}>
         <span id={id} className="relative mt-1 block rounded-lg bg-subtle text-xs text-fg-3">

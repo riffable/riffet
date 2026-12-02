@@ -4,7 +4,7 @@ import {
   IconChevronRight, IconCircle, IconCircleAlert, IconCircleCheck, IconCircleDashed,
   IconDownload, IconListTodo, IconRefreshCw, IconFolder, IconX,
 } from '@/components/icons';
-import type { OutputRate } from '@contracts';
+import type { ActiveTurnState, OutputRate } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { ShimmerText } from '@/components/ui/controls';
@@ -495,19 +495,38 @@ function ElapsedSince({ startedAt }: { startedAt: number }) {
  * `startedAt` (epoch ms) is when the run in progress began; without it no elapsed time is shown.
  * `outputRate` is the server's rolling wall-clock output window for this session.
  */
-export function WorkingIndicator({ startedAt, outputRate, connected = true, label }: { startedAt?: number; outputRate?: OutputRate; connected?: boolean; label?: string }) {
+export function WorkingIndicator({ startedAt, outputRate, connected = true, label, progress, agentLabel }: {
+  startedAt?: number;
+  outputRate?: OutputRate;
+  connected?: boolean;
+  label?: string;
+  progress?: ActiveTurnState['progress'];
+  agentLabel?: string;
+}) {
   const { t } = useLingui();
-  const shownLabel = label ?? t`正在处理`;
-  const rate = outputTokensPerSecond(outputRate, connected);
+  const awaiting = !label && progress?.kind === 'awaiting_turn_end';
+  const retrying = !label && progress?.kind === 'retrying';
+  const shownLabel = label ?? (retrying ? t`正在重试`
+    : awaiting ? (agentLabel ? t`等待 ${agentLabel} 结束本轮` : t`等待本轮结束`)
+    : t`正在处理`);
+  const rate = awaiting || retrying ? undefined : outputTokensPerSecond(outputRate, connected);
   const estimated = outputRate?.tokens === 'estimated' || outputRate?.tokens === 'mixed';
+  const dot = (
+    // motion-loop: liveness dot while the run is working
+    <span className="grid size-4 shrink-0 place-items-center"><span className="size-2 rounded-full bg-accent animate-pulse-dot" /></span>
+  );
+  // Keep the ticking values out of the live announcement for the label.
+  const elapsed = startedAt !== undefined && Number.isFinite(startedAt)
+    ? <span aria-live="off" className="contents"><ElapsedSince startedAt={startedAt} /></span>
+    : undefined;
+  if (retrying && progress.detail) {
+    return <div role="status"><FailureDetails text={shownLabel} detail={progress.detail} leading={dot} trailing={elapsed} className="text-sm" /></div>;
+  }
   return (
-    // The clock and the rate tick every second; `aria-live="off"` keeps a screen reader from
-    // reading them out each time while the status itself is still announced once.
     <div role="status" className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-      {/* motion-loop: liveness dot while the run is working */}
-      <span className="grid size-4 shrink-0 place-items-center"><span className="size-2 rounded-full bg-accent animate-pulse-dot" /></span>
+      {dot}
       <ShimmerText className="font-medium">{shownLabel}</ShimmerText>
-      {startedAt !== undefined && Number.isFinite(startedAt) && <span aria-live="off" className="contents"><ElapsedSince startedAt={startedAt} /></span>}
+      {elapsed}
       {rate !== undefined && outputRate && (
         // An estimate is dimmed and marked `~`, so it never reads as a measurement even in a screenshot.
         <Tip label={outputRateDescription(outputRate)}>

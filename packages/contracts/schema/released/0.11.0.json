@@ -3820,6 +3820,33 @@
                       "turnId"
                     ]
                   },
+                  "turnProgress": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "awaiting_turn_end",
+                          "retrying"
+                        ],
+                        "open": true
+                      },
+                      "since": {
+                        "type": "string"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "turnId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "since",
+                      "turnId"
+                    ]
+                  },
                   "outputRate": {
                     "type": "object",
                     "properties": {
@@ -5247,6 +5274,29 @@
                               "attention"
                             ],
                             "open": true
+                          },
+                          "progress": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "awaiting_turn_end",
+                                  "retrying"
+                                ],
+                                "open": true
+                              },
+                              "since": {
+                                "type": "string"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "since"
+                            ]
                           },
                           "startedAt": {
                             "type": "string"
@@ -9650,6 +9700,33 @@
                       "turnId"
                     ]
                   },
+                  "turnProgress": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "awaiting_turn_end",
+                          "retrying"
+                        ],
+                        "open": true
+                      },
+                      "since": {
+                        "type": "string"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "turnId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "since",
+                      "turnId"
+                    ]
+                  },
                   "outputRate": {
                     "type": "object",
                     "properties": {
@@ -12269,6 +12346,29 @@
                               "attention"
                             ],
                             "open": true
+                          },
+                          "progress": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "awaiting_turn_end",
+                                  "retrying"
+                                ],
+                                "open": true
+                              },
+                              "since": {
+                                "type": "string"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "since"
+                            ]
                           },
                           "startedAt": {
                             "type": "string"

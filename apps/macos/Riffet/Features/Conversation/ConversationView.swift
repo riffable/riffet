@@ -450,7 +450,8 @@ struct ConversationView: View {
 
     private func readingNotices(_ state: ConversationState) -> ReadingNotices {
         var notices = ReadingNotices(history: state.historyWarning)
-        if let notice = state.notice, state.noticeLevel != "info", notice != state.historyWarning,
+        let progressDetail = workbench.connection is RiffetConnectionStateLive ? workbench.control?.activeTurn?.progress?.retryDetail : nil
+        if let notice = state.notice ?? progressDetail, state.noticeLevel != "info", notice != state.historyWarning,
            state.requiredAction == nil || notice != workbench.status?.connection?.message {
             notices.native = notice
             notices.nativeError = state.noticeLevel == "error"

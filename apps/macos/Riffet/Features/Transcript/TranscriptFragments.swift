@@ -238,6 +238,7 @@ struct WorkingSpec {
     let since: Date?
     let speed: SpeedTag?
     var stopping = false
+    var progressLabel: String?
     /// The turn has ended but delegated work still runs: the quiet line says so, in place of the working line.
     var background: String?
 }

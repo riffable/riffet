@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Conversations show when an Agent is retrying or has delivered its answer and is still finishing the turn. Codex and TRAE CLI report these states when their protocol identifies them.
+
 - Claude question cards on the Web now show option descriptions and scrollable monospace previews; when a preview question falls back to the terminal, Riffet recognizes it as waiting for terminal input.
 
 - Antigravity team member conversations can now run Riffet tools (such as managing team members or calling other Agents) and accept mid-turn steering instead of rejecting tool calls with a native conversation mismatch error.

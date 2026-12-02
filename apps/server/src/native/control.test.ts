@@ -59,13 +59,20 @@ describe('buildSessionControlSnapshot', () => {
   it('places a run behind a live turn in the queue and offers send_now, plus steer only when the turn can be steered', () => {
     const run = queued('run-q');
     const held = { next: run.id, held: { reason: 'turn_running' as const } };
-    const steered = snap({ status: running, queue: held, runs: [run] });
+    const retrying: NativeStatus = {
+      ...running, turnProgress: { turnId: 'turn-1', kind: 'retrying', since: at },
+    };
+    const steered = snap({ status: retrying, queue: held, runs: [run] });
     expect(steered.activeTurn).toMatchObject({ phase: 'running', canStop: true, canSteer: true });
+    expect(steered.activeTurn?.progress).toEqual({ kind: 'retrying', since: at });
     expect(steered.inbox[0]).toMatchObject({ placement: 'queued' });
     expect(steered.inbox[0]!.actions).toEqual(['send_now', 'steer', 'edit', 'cancel']);
 
     const plain = snap({ status: running, queue: held, runs: [run], capabilities: { supportsInterrupt: true, supportsTargetedStop: true } });
     expect(plain.activeTurn?.canSteer).toBe(false);
+    expect(plain.activeTurn?.progress).toBeUndefined();
+    const stopping = snap({ status: retrying, queue: { held: { reason: 'stopping' } }, runs: [run] });
+    expect(stopping.activeTurn?.progress).toBeUndefined();
     expect(plain.inbox[0]!.actions).toEqual(['send_now', 'edit', 'cancel']);
     expect(plain.inbox[0]!.actions).not.toContain('steer');
   });

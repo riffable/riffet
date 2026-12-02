@@ -114,8 +114,11 @@ internal data class StoreState(
         subagents = subagents,
     )
 
-    /** Until the stream reports a status, the session list's state answers, so an open does not start idle. */
+    /** The live control snapshot owns the foreground. Older servers fall back to status, runs and rows. */
     fun isWorking(): Boolean {
+        if (control != null && connection is RiffetConnectionState.Live) {
+            return control.activeTurn != null || control.interaction != null || status?.phase == NativeStatusPhase.ATTENTION
+        }
         val phaseWorking = status?.let { it.phase == NativeStatusPhase.BUSY || it.phase == NativeStatusPhase.ATTENTION }
             ?: (selected?.state == SessionState.RUNNING || selected?.state == SessionState.WAITING || selected?.state == SessionState.CANCELLING)
         if (phaseWorking) return true
@@ -281,10 +284,20 @@ internal data class StoreState(
     fun droppingHistory(next: NativeHistoryState?): StoreState =
         copy(history = next, hasNewerHistory = false, historyRequest = historyRequest + 1, loadingHistory = false, historyError = null)
 
-    /** Disconnected streams cannot retain live action targets or fresh rate samples. */
-    fun withoutOutputRate(): StoreState =
-        if (status?.outputRate == null && status?.activeTurn == null && status?.runtimeControl == null) this
-        else copy(status = status?.copy(outputRate = null, activeTurn = null, runtimeControl = null))
+    /** Keep the inbox and its actions while waiting for a new hello. Live progress expires with the stream. */
+    fun withoutLiveStatus(): StoreState {
+        val snapshot = control
+        val turn = snapshot?.activeTurn
+        val retryDetail = turn?.progress?.retryDetail
+        val nextStatus = status?.withoutLiveDetails(retryDetail)
+        val nextControl = if (snapshot != null && turn?.progress != null) {
+            val next = snapshot.copy(activeTurn = turn.copy(progress = null))
+            if (snapshot.noticeLevel == "warning" && retryDetail != null && snapshot.notice == retryDetail) {
+                next.copy(notice = null, noticeLevel = null)
+            } else next
+        } else snapshot
+        return if (nextStatus === status && nextControl === snapshot) this else copy(status = nextStatus, control = nextControl)
+    }
 
     /* ---- delivery table ---- */
 
@@ -502,4 +515,21 @@ internal class Projection<S, T>(
             }
         }
     }
+}
+
+/** Remove live data and the warning that matches a verified retry on the same turn. */
+internal fun NativeStatus.withoutLiveDetails(retryDetail: String? = null): NativeStatus {
+    // A status frame may arrive before the control snapshot. Its native turn identity can verify
+    // the retry warning in that frame.
+    val rawRetryDetail = turnProgress?.takeIf { it.kind == "retrying" && it.turnId == activeTurn?.turnId }?.detail
+    val retryNotice = noticeLevel == "warning" && !notice.isNullOrBlank() && (notice == retryDetail || notice == rawRetryDetail)
+    if (outputRate == null && activeTurn == null && runtimeControl == null && turnProgress == null && !retryNotice) return this
+    return copy(
+        outputRate = null,
+        activeTurn = null,
+        runtimeControl = null,
+        turnProgress = null,
+        notice = if (retryNotice) null else notice,
+        noticeLevel = if (retryNotice) null else noticeLevel,
+    )
 }

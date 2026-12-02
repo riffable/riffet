@@ -75,6 +75,8 @@ export class CodexSessionRuntime implements CodexThreadReader {
   private readonly turns: CodexTurns;
   private readonly turn = new TurnTracker('starting', { activePollMs: HISTORY_POLL_MS, fallbackPollMs: HISTORY_FALLBACK_POLL_MS });
   status: NativeStatus = { phase: 'starting', connection: { state: 'reconnecting' }, history: { state: 'loading' } };
+  /** Changes for lifecycle evidence, even when the status later returns to the same value. */
+  private historyStatusRevision = 0;
   private readonly subagents: CodexSubagents;
   private readonly metering: CodexTurnMetering;
   private readonly drafts = new CodexDraftStream({
@@ -169,6 +171,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       terminalEndpointUnreachable: () => {
         this.facts = { link: 'offline', connection: { state: 'failed', message: `The ${this.label} terminal endpoint could not be reached.` }, history: { state: 'error', message: `${this.label} history could not be loaded from the running terminal.` } };
         this.status = { phase: this.turnPhase('offline'), connection: this.facts.connection, history: this.facts.history };
+        this.historyStatusRevision++;
       },
       onNotification: (method, params) => this.onNotification(method, params),
       onServerRequest: request => this.onServerRequest(request),
@@ -234,7 +237,10 @@ export class CodexSessionRuntime implements CodexThreadReader {
       interrupt: (turnId, threadId) => this.interrupt(turnId, threadId),
       scopedRequestId: (threadId, id) => this.scopedRequestId(threadId, id),
       refreshStatus: () => this.refreshStatus(),
-      requestRaised: () => this.refreshStatus({ link: this.resumed(), notice: undefined }),
+      requestRaised: turnId => {
+        this.notifications.turnActivity(turnId);
+        this.refreshStatus({ link: this.resumed(), notice: undefined });
+      },
       requestSettled: notice => this.refreshStatus({ link: 'quiet', notice: notice ? { text: notice, level: 'warning', source: 'other' } : undefined }),
       adoptMode: mode => this.settings.adoptMode(mode),
       reconcileMode: threadId => this.settings.startModeReconciliation(threadId),
@@ -320,6 +326,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       connection: this.connection,
       threadId: () => this.nativeSessionId,
       status: () => this.status,
+      historyStatusRevision: () => this.historyStatusRevision,
       interaction: () => this.interaction,
       interactionsIdle: () => this.interactions.idle,
       turns: () => this.turns,
@@ -562,6 +569,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       history: this.facts.history,
       ...(this.connection.profilePending ? { profilePending: true } : {}),
     };
+    this.historyStatusRevision++;
     const control = this.runtimeControl();
     if (control) this.status.runtimeControl = control;
   }
@@ -709,6 +717,17 @@ export class CodexSessionRuntime implements CodexThreadReader {
   /** The one place a status is computed, from `facts` (updated by `change` first), the interaction and the active turn. */
   private refreshStatus(change: Partial<typeof this.facts> = {}): void {
     const facts = Object.assign(this.facts, change);
+    const attached = this.connection.attached && this.transport?.isOnline
+      && !this.connection.bindingScopeMismatch && !this.connection.endpointBlocked;
+    const online = attached && facts.connection?.state === 'connected';
+    // A verified resume is already receiving live events while its binding is being saved.
+    // Publish that progress once the connection is ready. An unverified transport keeps none.
+    if (!attached || (facts.connection?.state !== 'connected' && facts.connection?.state !== 'disconnected')) {
+      this.turns.clearTurnProgress(this.activeTurnId);
+      if (this.notifications?.clearRetryNotice()) facts.notice = undefined;
+    } else if (this.notifications?.clearObsoleteRetryNotice()) {
+      facts.notice = undefined;
+    }
     // Thread failure is a condition, independent of statuses rebuilt by child/interaction events.
     // Once recovered or owned by a failed turn, discard copies of its projected notice.
     if (this.threadError && (!this.threadErrorTurnId || this.turns.settledType(this.threadErrorTurnId) !== 'run_failed')) {
@@ -726,13 +745,14 @@ export class CodexSessionRuntime implements CodexThreadReader {
     });
     const control = this.runtimeControl({ ...this.status, ...requested });
     const turnId = requested.phase === 'busy' || requested.phase === 'attention' ? this.activeTurnId : undefined;
+    const progress = online && requested.phase === 'busy' && !requested.interaction ? this.turns.turnProgress : undefined;
     const next: NativeStatus = withActivity({
       ...requested,
       profilePending: this.connection.profilePending || undefined,
       phase: this.turnPhase(requested.phase),
       ...(turnId ? { activeTurnId: this.turns.turnRun(turnId)?.runId ?? turnId } : {}),
-      ...(turnId && this.connection.attached && this.transport?.isOnline && !this.connection.bindingScopeMismatch && !this.connection.endpointBlocked &&
-        facts.connection?.state === 'connected' && this.nativeSessionId
+      ...(progress ? { turnProgress: progress } : {}),
+      ...(turnId && online && this.nativeSessionId
         && supportsSteerVersion(this.transport.serverUserAgent, this.flavor.id)
         ? { activeTurn: { nativeSessionId: this.nativeSessionId, turnId, ...(this.turns.turnRun(turnId)?.runId ? { ownerRunId: this.turns.turnRun(turnId)!.runId } : {}) } } : {}),
       ...(control ? { runtimeControl: control } : {}),
@@ -740,6 +760,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
     // Compared by content: two paths that build the same status in a different key order (a notice
     // spread before or after the connection) are not a change, and every repeat is a frame to clients.
     if (canonicalJson(next) === canonicalJson(this.status)) return;
+    if (!sameHistoryStatus(this.status, next)) this.historyStatusRevision++;
     this.status = next;
     this.log.emit({ type: 'status', status: next });
     // Losing (or regaining) the push feed is a gap: read at once rather than at the next slow tick.
@@ -810,4 +831,17 @@ export class CodexSessionRuntime implements CodexThreadReader {
     // A socket disconnect does not prove the child exited. Keep its handle so a
     // subsequent reopen or service shutdown can dispose it before starting another writer.
   }
+}
+
+/** Only turn progress and its mirrored warning describe display, rather than history authority. */
+function sameHistoryStatus(before: NativeStatus, after: NativeStatus): boolean {
+  if (!before.turnProgress && !after.turnProgress) return false;
+  const withoutProgress = ({ turnProgress, ...status }: NativeStatus) => {
+    if (turnProgress?.kind === 'retrying' && turnProgress.detail && turnProgress.detail === status.notice && status.noticeLevel === 'warning') {
+      delete status.notice;
+      delete status.noticeLevel;
+    }
+    return canonicalJson(status);
+  };
+  return withoutProgress(before) === withoutProgress(after);
 }

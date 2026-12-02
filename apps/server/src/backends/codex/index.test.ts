@@ -10,7 +10,7 @@ import { JournalLaneWriter, pullLane } from '../../journal/ingest.js';
 import { rowsOf } from '../../journal/ingest-contract.js';
 import { activityOfEvent } from '../../journal/activity.js';
 import type {
-  NativeBackendId, NativeInteractionResponse, Project, Run, RunMetrics, Session,
+  NativeBackendId, NativeInteractionResponse, NativeStatus, Project, Run, RunMetrics, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import type { UsageRecord } from '../../stats/types.js';
 import type {
@@ -1155,37 +1155,173 @@ describe('Codex native protocol controls', () => {
     } finally { await h.adapter.close(h.host); }
   });
 
-  it('surfaces retrying provider errors as a transient warning and clears them on output or turn end', async () => {
+  it('tracks the current turn from a completed answer through a retry to its own end', async () => {
     const h = makeHarness();
     try {
       await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
       await h.send('cmd-retrying');
+      const transport = h.transport!;
+      const native = { threadId: 'native-thread', turnId: 'turn-1' };
+      const status = () => h.adapter.status(h.host, h.session);
+      const answer = { type: 'agentMessage', id: 'first-answer', phase: 'final_answer', text: 'A complete answer.' };
+      transport.emitNativeNotification('error', { threadId: native.threadId, willRetry: true, error: { message: 'Legacy provider retry' } });
+      expect(status().notice).toBe('Legacy provider retry');
+      expect(status().turnProgress).toBeUndefined();
+      transport.emitNativeNotification('item/started', { ...native, item: { ...answer, text: '' } });
+      expect(status().notice).toBeUndefined();
+      expect(status().turnProgress).toBeUndefined();
+      transport.emitNativeNotification('item/completed', { ...native, item: { ...answer, phase: null } });
+      expect(status()).toMatchObject({
+        phase: 'busy', turnProgress: { turnId: 'turn-1', kind: 'awaiting_turn_end' },
+      });
+      transport.emitNativeNotification('item/agentMessage/delta', { ...native, itemId: answer.id, delta: 'Replayed output' });
+      expect(status().turnProgress?.kind).toBe('awaiting_turn_end');
+
       h.transport!.emitNativeNotification('error', {
-        threadId: 'native-thread',
-        turnId: 'turn-1',
+        ...native,
         willRetry: true,
         error: { message: 'workspace routing discovery failed' },
       });
-      expect(h.adapter.status(h.host, h.session)).toMatchObject({
+      expect(status()).toMatchObject({
+        phase: 'busy',
+        turnProgress: { turnId: 'turn-1', kind: 'retrying', detail: 'workspace routing discovery failed' },
         notice: 'workspace routing discovery failed',
         noticeLevel: 'warning',
       });
+      transport.emitNativeNotification('item/completed', { ...native, item: answer });
+      transport.emitNativeNotification('item/agentMessage/delta', { ...native, turnId: 'older-turn', itemId: 'older-answer', delta: 'Late output' });
+      transport.finishTurn('older-turn', 'completed');
+      transport.emitNativeNotification('turn/started', { threadId: native.threadId, turn: { id: 'older-turn' } });
+      transport.finishTurn('older-cancelled-turn', 'interrupted');
+      transport.emitNativeNotification('turn/started', { threadId: native.threadId, turn: { id: 'older-cancelled-turn' } });
+      expect(status().activeTurn?.turnId).toBe('turn-1');
+      expect(status().turnProgress?.kind).toBe('retrying');
+      expect(status().notice).toBe('workspace routing discovery failed');
+
       // Non-retrying terminal errors are owned by turn/completed, not duplicated into the notice.
-      h.transport!.emitNativeNotification('item/agentMessage/delta', {
-        threadId: 'native-thread',
-        turnId: 'turn-1',
+      transport.emitNativeNotification('item/agentMessage/delta', {
+        ...native,
         itemId: 'msg-1',
         delta: 'Recovered',
       });
-      expect(h.adapter.status(h.host, h.session).notice).toBeUndefined();
-      h.transport!.emitNativeNotification('error', {
-        threadId: 'native-thread',
-        turnId: 'turn-1',
+      expect(status().notice).toBeUndefined();
+      expect(status().turnProgress).toBeUndefined();
+      transport.emitNativeNotification('error', {
+        ...native,
         willRetry: false,
         error: { message: 'terminal failure' },
       });
-      expect(h.adapter.status(h.host, h.session).notice).toBeUndefined();
+      expect(status().notice).toBeUndefined();
+      transport.emitNativeNotification('item/completed', { ...native, item: { ...answer, id: 'msg-1', text: 'Recovered' } });
+      expect(status().turnProgress?.kind).toBe('awaiting_turn_end');
+      transport.emitNativeNotification('item/commandExecution/outputDelta', { ...native, itemId: 'running-command', delta: 'Output' });
+      expect(status().turnProgress).toBeUndefined();
+      transport.finishTurn('turn-1', 'completed');
+      expect(status().turnProgress).toBeUndefined();
+      transport.emitNativeNotification('error', { ...native, willRetry: true, error: { message: 'Late retry' } });
+      expect(status().turnProgress).toBeUndefined();
+      expect(status().notice).toBeUndefined();
     } finally { await h.adapter.close(h.host); }
+  });
+
+  it.each([
+    { outcome: 'completed', invalidated: false },
+    { outcome: 'interrupted', invalidated: false },
+    { outcome: 'interrupted', invalidated: true },
+  ] as const)('applies $outcome history with concurrent progress only while current (invalidated: $invalidated)', async ({ outcome, invalidated }) => {
+    const h = makeHarness();
+    try {
+      await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      await h.send('history-outcome');
+      const transport = h.transport!;
+      transport.setTurnsListAvailable(true);
+      transport.setThreadStatus('idle');
+      transport.setTurns([{ id: 'turn-1', status: outcome, items: [] }]);
+      const checkpoint = outcome === 'completed' ? 'thread/turns/list' : 'thread/read';
+      const request = transport.request.bind(transport);
+      let injected = false;
+      let progressAtRead: NativeStatus['turnProgress'];
+      transport.request = async (method, params) => {
+        if (!injected && method === checkpoint) {
+          injected = true;
+          const ids = { threadId: 'native-thread', turnId: 'turn-1' };
+          if (invalidated) {
+            // A different lifecycle state invalidates this read even if the foreground and
+            // visible connection return to exactly the snapshot from which the read started.
+            transport.emitNativeNotification('thread/status/changed', { threadId: ids.threadId, status: { type: 'systemError' } });
+            transport.emitNativeNotification('thread/status/changed', { threadId: ids.threadId, status: { type: 'active' } });
+          }
+          if (outcome === 'completed') {
+            transport.emitNativeNotification('item/completed', {
+              ...ids, item: { type: 'agentMessage', id: 'final-answer', phase: 'final_answer', text: 'Ready' },
+            });
+          } else {
+            transport.emitNativeNotification('error', { ...ids, willRetry: true, error: { message: 'Retrying request' } });
+          }
+          progressAtRead = h.adapter.status(h.host, h.session).turnProgress;
+          if (outcome === 'completed') {
+            transport.emitNativeNotification('item/commandExecution/outputDelta', { ...ids, itemId: 'continued-tool', delta: 'More output' });
+            expect(h.adapter.status(h.host, h.session).turnProgress).toBeUndefined();
+          }
+        }
+        return await request(method, params);
+      };
+      const { status } = await prime(h);
+      expect(injected).toBe(true);
+      expect(progressAtRead?.kind).toBe(outcome === 'completed' ? 'awaiting_turn_end' : 'retrying');
+      if (invalidated) {
+        expect(status).toMatchObject({ phase: 'busy', activeTurn: { turnId: 'turn-1' } });
+      } else {
+        expect(status.phase).toBe('idle');
+        expect(status.activeTurn).toBeUndefined();
+        expect(status.turnProgress).toBeUndefined();
+        expect(status.notice).toBeUndefined();
+      }
+    } finally { await h.adapter.close(h.host); }
+  });
+
+  it('holds progress from the verified writer until its binding is published', async () => {
+    let entered!: () => void;
+    let release!: () => void;
+    const binding = new Promise<void>(resolve => { entered = resolve; });
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const h = makeHarness({
+      runtimeHooks: hooksOf('acme.route', {
+        backendId: 'codex',
+        prepare: async () => undefined,
+        recover: async () => ({
+          id: 'existing-sidecar', launchEnv: {},
+          bindNative: async () => { entered(); await wait; },
+          detach: () => undefined, stop: async () => undefined,
+        }),
+      }),
+    });
+    const endpoint = 'unix:///progress-binding.sock';
+    const owner = h.registerEndpoint(endpoint);
+    owner.setThreadStatus('active');
+    owner.setTurnsListAvailable(true);
+    h.session.nativeRuntime = { ...makeBinding(h, endpoint), attachment: { hook: 'acme.route', id: 'existing-sidecar' } };
+    const opening = h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+    try {
+      await Promise.race([binding, opening.then(() => { throw new Error('Opened without binding the verified writer'); })]);
+      const transport = h.transport!;
+      const ids = { threadId: 'native-thread', turnId: 'native-turn' };
+      const answer = { type: 'agentMessage', id: 'answer', phase: 'final_answer', text: 'Ready' };
+      transport.emitNativeNotification('turn/started', { threadId: ids.threadId, turn: { id: ids.turnId } });
+      transport.emitNativeNotification('item/completed', { ...ids, item: answer });
+      expect(h.adapter.status(h.host, h.session).turnProgress).toBeUndefined();
+      owner.setTurns([{ id: ids.turnId, status: 'inProgress', items: [answer] }]);
+      release();
+      await opening;
+      expect(h.adapter.status(h.host, h.session)).toMatchObject({
+        connection: { state: 'connected' },
+        turnProgress: { turnId: ids.turnId, kind: 'awaiting_turn_end' },
+      });
+    } finally {
+      release();
+      await opening.catch(() => undefined);
+      await h.adapter.close(h.host);
+    }
   });
 
   it('does not assign a new thread error to a failed root turn from before recovery', async () => {
@@ -2321,6 +2457,9 @@ describe('Codex native protocol controls', () => {
     await h.send('cmd-approval');
     const interaction = await waitFor(() => h.adapter.interaction(h.host, h.session));
     expect(h.adapter.status(h.host, h.session)).toMatchObject({ phase: 'attention', activeTurn: { nativeSessionId: 'native-thread', turnId: 'turn-1' } });
+    h.transport!.emitNativeNotification('error', {
+      threadId: 'native-thread', turnId: 'turn-1', willRetry: true, error: { message: 'Provider retry during approval' },
+    });
     // A TUI scan that cannot verify its endpoint blocks new writes, never the reply to a request this
     // socket holds; the answer reports completed once the provider says the request is resolved.
     h.setTerminalEndpoint(undefined);
@@ -2328,6 +2467,7 @@ describe('Codex native protocol controls', () => {
       interactionId: interaction!.id, revision: interaction!.revision, requestId: 'web-approval', action: 'approveForSession',
     });
     expect(answered.status).toBe('completed');
+    expect(h.adapter.status(h.host, h.session).turnProgress).toBeUndefined();
     h.setTerminalEndpoint(h.transport!.remoteAddress);
     const response = await waitFor(() => h.transport!.responses.get('approval-1'));
     expect(response).toEqual({ decision: 'acceptForSession' });
@@ -2719,8 +2859,12 @@ describe('Codex reconnects', () => {
     expect(endMarks(h, 'turn-1')).toHaveLength(0);
 
     // Losing the socket is not evidence that the provider ended the turn.
+    first.emitNativeNotification('error', { threadId: 'native-thread', turnId: 'turn-1', willRetry: true, error: { message: 'Retrying the model request' } });
+    expect(h.adapter.status(h.host, h.session).turnProgress?.kind).toBe('retrying');
     first.disconnect();
     expect(h.adapter.status(h.host, h.session).phase).toBe('offline');
+    expect(h.adapter.status(h.host, h.session).turnProgress).toBeUndefined();
+    expect(h.adapter.status(h.host, h.session).notice).toBeUndefined();
     expect(endMarks(h, 'turn-1')).toHaveLength(0);
     expect(terminalRuns(h)).toHaveLength(0);
 
@@ -2738,6 +2882,7 @@ describe('Codex reconnects', () => {
     expect(first.disposed).toBe(false);
     // A read while the turn is still running must not write its end.
     expect(endMarks(h, 'turn-1')).toHaveLength(0);
+    expect(h.adapter.status(h.host, h.session).turnProgress).toBeUndefined();
 
     // Output and the turn's own end arrive on the recovered connection.
     const completed = {

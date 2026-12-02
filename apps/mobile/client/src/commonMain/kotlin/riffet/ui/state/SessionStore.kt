@@ -251,11 +251,7 @@ class SessionStore(
      */
     val queued: StateFlow<List<Run>> = Projection(core.state) { it.queued }
 
-    /**
-     * Whether the CLI is working, from its own status frames (the web's `working`). Runs are not
-     * used for this: a run can settle without the transcript echo its delivery waits for, and a
-     * stop button derived from it then stays up for good.
-     */
+    /** Whether the foreground has a turn or needs attention. The control snapshot wins when live. */
     val working: StateFlow<Boolean> = Projection(core.state) { it.isWorking() }
 
     /** Sends whose HTTP result is unknown; the composer offers a same-request retry for these. */
@@ -622,7 +618,7 @@ class SessionStore(
                     epoch = state.epoch + 1, dial = state.dial + 1, sessionId = null, selected = null,
                     timeline = emptyList(), loaded = false, connection = RiffetConnectionState.Idle,
                     status = null, interaction = null, control = null, subagents = emptyList(),
-                ).withoutOutputRate().withoutOpenDeliveries()
+                ).withoutOpenDeliveries()
             }
         }
         _removedSessions.tryEmit(ids)
@@ -902,7 +898,7 @@ class SessionStore(
         // Stopped on purpose, not lost: what is on screen is the last thing received, and coming back
         // reads as catching up ([ConnectionView.Syncing]), never as a failure.
         core.update { state ->
-            state.copy(
+            state.withoutLiveStatus().copy(
                 dial = state.dial + 1,
                 connection = if (state.sessionId != null && !_unauthenticated.value) RiffetConnectionState.Connecting else state.connection,
             )
@@ -947,7 +943,7 @@ class SessionStore(
         log("unauthenticated: device token rejected")
         _unauthenticated.value = true
         core.update { state ->
-            state.withoutOutputRate().copy(
+            state.withoutLiveStatus().copy(
                 dial = state.dial + 1,
                 connection = if (state.sessionId != null) RiffetConnectionState.Failed(UNAUTHENTICATED_REASON) else state.connection,
             )

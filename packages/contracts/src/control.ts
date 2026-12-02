@@ -1,4 +1,4 @@
-import type { NativeInteraction, NativeQueue, NativeStatus } from './native.js';
+import type { NativeInteraction, NativeQueue, NativeStatus, TurnProgress } from './native.js';
 import type { NativeRunInput, OutputRate } from './run.js';
 import type { CapturedSessionReference } from './session.js';
 
@@ -41,6 +41,7 @@ export interface ActiveTurnState {
   nativeSessionId?: string;
   nativeTurnId?: string;
   phase: 'starting' | 'running' | 'stopping' | 'attention';
+  progress?: TurnProgress;
   startedAt?: string;
   canStop: boolean;
   canSteer: boolean;

@@ -48,7 +48,8 @@ struct TranscriptFeed {
         commandResults == other.commandResults && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
             && suppressesHeldFooter == other.suppressesHeldFooter
             && emptyText == other.emptyText && startingText == other.startingText && working?.step == other.working?.step && working?.since == other.working?.since
-            && working?.speed?.label == other.working?.speed?.label && working?.stopping == other.working?.stopping && working?.background == other.working?.background && (working == nil) == (other.working == nil) && lineage == other.lineage && handedOff == other.handedOff
+            && working?.speed?.label == other.working?.speed?.label && working?.stopping == other.working?.stopping && working?.progressLabel == other.working?.progressLabel
+            && working?.background == other.working?.background && (working == nil) == (other.working == nil) && lineage == other.lineage && handedOff == other.handedOff
     }
 }
 
@@ -777,7 +778,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             gap = g; speed = s?.label
             hidesFooter = suppressesHeldFooter && row.footer == .held
             readsStale = (row as? TimelineRowSingle)?.item is TimelineItemTool
-        case let .working(spec): speed = "\(spec.step ?? "")|\(spec.since?.timeIntervalSince1970 ?? 0)|\(spec.speed?.label ?? "")|\(spec.stopping)|\(spec.background ?? "")"
+        case let .working(spec): speed = "\(spec.step ?? "")|\(spec.since?.timeIntervalSince1970 ?? 0)|\(spec.speed?.label ?? "")|\(spec.stopping)|\(spec.progressLabel ?? "")|\(spec.background ?? "")"
         case let .lineage(spec): speed = "lineage|\(spec.forked)|\(spec.agent ?? "")|\(spec.title)|\(spec.parentId)"
         case let .handedOff(spec): speed = "handedOff|\(spec.agent ?? "")|\(spec.successorId)"
         case let .commandResult(spec): speed = "result|\(spec.token)|\(spec.symbol)|\(spec.title)|\(spec.text?.hashValue ?? 0)|\(spec.error?.hashValue ?? 0)|\(spec.chooseModel)|\(spec.chooseUse)"

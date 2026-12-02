@@ -585,6 +585,7 @@ msgid "停止"
 msgstr "停止"
 
 #: src/app/session/Activities.tsx
+#: src/app/session/SideDiscussion.tsx
 msgid "停止中"
 msgstr "停止中"
 
@@ -2249,6 +2250,10 @@ msgstr "正在读取 HTML 文件…"
 msgid "正在载入预览…"
 msgstr "正在载入预览…"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "正在重试"
+msgstr "正在重试"
+
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话"
 msgstr "没有匹配的会话"
@@ -2441,6 +2446,10 @@ msgstr "移除材料 {0}"
 msgid "等你确认"
 msgstr "等你确认"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "等待 {agentLabel} 结束本轮"
+msgstr "等待 {agentLabel} 结束本轮"
+
 #: src/app/session/ComposerDock.tsx
 msgid "等待上一条消息确认"
 msgstr "等待上一条消息确认"
@@ -2448,6 +2457,10 @@ msgstr "等待上一条消息确认"
 #: src/app/session/Attempts.tsx
 msgid "等待处理"
 msgstr "等待处理"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "等待本轮结束"
+msgstr "等待本轮结束"
 
 #: src/app/session/SubagentSession.tsx
 msgctxt "terminal-awaiting-confirmation"

@@ -601,6 +601,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const backgroundTotal = Math.max(native.status.activity?.background ?? 0, phase === 'idle' ? runningSubagents : 0);
   const backgroundCount = phase === 'idle' ? backgroundTotal : 0;
   const compacting = Boolean(native.status.activity?.compacting);
+  const activeTurn = native.control?.activeTurn;
+  const stoppingTurn = native.interrupting || activeTurn?.phase === 'stopping';
   const latestWorking = useRef(working);
   latestWorking.current = working;
   // The page the reader is on should not sleep mid-turn. Same `working` the rest of this view
@@ -693,6 +695,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
 
   const timeline = native.timeline;
   const { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince, workingInTimeline } = useSessionTranscript(native, { working, busy, compacting, root, goal: session.goal, activeSince: session.activeSince });
+  const progressVisible = native.loaded && showWorking && !stoppingTurn && !compacting && !sendingTurn && !needsYou && !interaction && !native.status.requiredAction
+    && !serverOffline && !connectionNotice && activeTurn?.phase === 'running';
+  const turnProgress = progressVisible ? activeTurn.progress : undefined;
   const timelineRef = useRef(visibleTimeline);
   timelineRef.current = visibleTimeline;
   const stores = useStores();
@@ -976,11 +981,16 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   // During startup an info notice can explain a long wait. Other info goes in the header's info.
   const startupNotice = phase === 'starting' && !archived && native.status.noticeLevel === 'info' ? native.status.notice : undefined;
   const infoNotice = !startupNotice && native.status.noticeLevel === 'info' ? native.status.notice : undefined;
+  // Status arrives ahead of control. Avoid creating the floating mirror while the same turn's
+  // new retry details are on their way to the progress row.
+  const statusProgress = native.status.turnProgress;
+  const retryDiagnostic = turnProgress?.kind === 'retrying' ? turnProgress.detail
+    : progressVisible && statusProgress?.kind === 'retrying' && statusProgress.turnId === activeTurn.nativeTurnId ? statusProgress.detail : undefined;
   // Session feedback belongs outside the transcript. Keep suppressing mirrors from older backends
   // only when the detailed reason is already visible in its connection or history owner.
   const sessionNotices = [
     { text: failureNotice, tone: 'danger' as const },
-    { text: native.status.noticeLevel === 'info' ? undefined : native.status.notice, tone: native.status.noticeLevel === 'error' ? 'danger' as const : 'warning' as const },
+    { text: native.status.noticeLevel === 'info' || (native.status.noticeLevel === 'warning' && native.status.notice === retryDiagnostic) ? undefined : native.status.notice, tone: native.status.noticeLevel === 'error' ? 'danger' as const : 'warning' as const },
   ].filter((notice): notice is typeof notice & { text: string } => {
     if (!notice.text || displayedNotices.has(notice.text)) return false;
     displayedNotices.add(notice.text);
@@ -1710,8 +1720,15 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           lead={lineage}
           runActionPending={runActionPending}
           focus={discussionFocus ?? focus}
-          progress={native.interrupting || showWorking
-            ? <WorkingIndicator startedAt={native.interrupting || sendingTurn ? undefined : workingSince} outputRate={native.interrupting || sendingTurn || !workingInTimeline ? undefined : native.status.outputRate} connected={native.connected} label={native.interrupting ? t`停止中` : compacting ? t`正在压缩上下文` : resumingTurn ? t`恢复中` : sendingTurn ? t`正在发送` : undefined} />
+          progress={stoppingTurn || showWorking
+            ? <WorkingIndicator
+                startedAt={stoppingTurn || sendingTurn ? undefined : workingSince}
+                outputRate={stoppingTurn || sendingTurn || !workingInTimeline ? undefined : native.status.outputRate}
+                connected={native.connected}
+                label={stoppingTurn ? t`停止中` : compacting ? t`正在压缩上下文` : resumingTurn ? t`恢复中` : sendingTurn ? t`正在发送` : undefined}
+                progress={turnProgress}
+                agentLabel={backendLabel}
+              />
             : delegatedAgents + delegatedWorkflows > 0 && visibleTimeline.length > 0
               ? <BackgroundWorkIndicator
                   agents={delegatedAgents}

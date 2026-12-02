@@ -1652,9 +1652,12 @@ final class WorkingView: FragmentView, HoverTarget {
             needsDisplay = true
             return
         }
-        setAccessibilityElement(false)
         dot.configure(BoxSpec(fill: style.color(style.mark), radius: 3.5))
-        label.text = NSAttributedString(string: spec.stopping ? String(localized: "停止中") : String(localized: "正在处理"), attributes: [.font: labelFont(style), .foregroundColor: style.color(\.fg2)])
+        let title = spec.stopping ? String(localized: "停止中") : spec.progressLabel ?? String(localized: "正在处理")
+        label.text = NSAttributedString(string: title, attributes: [.font: labelFont(style), .foregroundColor: style.color(\.fg2)])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(title)
         if dot.layer?.animation(forKey: "pulse") == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let pulse = CABasicAnimation(keyPath: "opacity")
             pulse.fromValue = 1
@@ -1693,7 +1696,7 @@ final class WorkingView: FragmentView, HoverTarget {
         host?.perform(.openSessionInfo)
     }
 
-    private var labelWidth: CGFloat { ceil(label.text.lineWidth) }
+    private var labelWidth: CGFloat { min(ceil(label.text.lineWidth), max(0, bounds.width - 24)) }
 
     override func layout() {
         super.layout()
@@ -1711,7 +1714,7 @@ final class WorkingView: FragmentView, HoverTarget {
             if seconds > 0 {
                 let value = NSAttributedString(string: seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s", attributes: [.font: font, .foregroundColor: style.color(\.fg3)])
                 let width = ceil(value.lineWidth)
-                value.drawLine(in: NSRect(x: x, y: 0, width: width, height: bounds.height))
+                value.drawLine(in: NSRect(x: x, y: 0, width: min(width, max(0, bounds.width - x)), height: bounds.height))
                 x += width + 8
             }
         }

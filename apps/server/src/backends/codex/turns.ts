@@ -1,4 +1,5 @@
-import type { NativeRunConfig, Run } from '../../../../../packages/contracts/src/index.js';
+import type { NativeRunConfig, NativeStatus, Run } from '../../../../../packages/contracts/src/index.js';
+import { RESIDENT_EVENTS } from './runtime-limits.js';
 import type { RpcItem, RpcTurn, TurnRun } from './types.js';
 import { turnStatus, userItemText } from './transcript.js';
 import { asArray } from './util.js';
@@ -44,6 +45,9 @@ export interface SettledOutcome {
  */
 export class CodexTurns {
   private active: string | undefined;
+  private progress: NativeStatus['turnProgress'];
+  /** A repeated item notification cannot revive a hint or clear newer progress. */
+  private readonly progressItems = new Set<string>();
   /** The newest foreground turn observed ended, including native TUI turns with no command mapping. */
   private foregroundEnded: string | undefined;
   private dispatching: string | undefined;
@@ -51,7 +55,7 @@ export class CodexTurns {
   /** Every confirmed input belongs to one execution; the owner remains its first input. */
   private readonly commands = new Map<string, Set<string>>();
   private readonly configs = new Map<string, NativeRunConfig>();
-  private readonly outcomes = new Map<string, RpcTurn>();
+  private readonly outcomes = new Map<string, { turn: RpcTurn; confirmed: boolean }>();
   private readonly waiters = new Map<string, Set<{ resolve(): void; reject(error: Error): void }>>();
   private readonly commandRuns = new Map<string, TurnRun>();
   /**
@@ -75,6 +79,39 @@ export class CodexTurns {
     return this.active && !this.settled.has(this.active) ? this.active : undefined;
   }
 
+  get turnProgress(): NativeStatus['turnProgress'] {
+    return this.progress?.turnId === this.unsettledActiveTurnId ? this.progress : undefined;
+  }
+
+  acceptsProgressItem(turnId: string, itemId: string): boolean {
+    return turnId === this.unsettledActiveTurnId && !this.progressItems.has(`end:${itemId}`);
+  }
+
+  noteProgressItem(turnId: string, itemId: string, completed: boolean): boolean {
+    if (!this.acceptsProgressItem(turnId, itemId)) return false;
+    const key = completed ? `end:${itemId}` : `start:${itemId}`;
+    if (this.progressItems.has(key)) return false;
+    this.progressItems.add(key);
+    if (this.progressItems.size > RESIDENT_EVENTS) this.progressItems.delete(this.progressItems.values().next().value!);
+    return true;
+  }
+
+  setTurnProgress(turnId: string, kind: NonNullable<NativeStatus['turnProgress']>['kind'], detail?: string): boolean {
+    if (turnId !== this.unsettledActiveTurnId) return false;
+    const previous = this.progress;
+    const retryContinues = kind === 'retrying' && previous?.turnId === turnId && previous.kind === kind;
+    if (retryContinues && previous.detail === detail) return false;
+    const since = retryContinues ? previous.since : new Date().toISOString();
+    this.progress = { turnId, kind, since, ...(detail ? { detail } : {}) };
+    return true;
+  }
+
+  clearTurnProgress(turnId: string | undefined): boolean {
+    if (!this.progress || this.progress.turnId !== turnId) return false;
+    this.progress = undefined;
+    return true;
+  }
+
   // The foreground turn. Each method is one transition; the callers say why it happens.
 
   /** The foreground as it is now, for a read that must not publish over a change made while it ran. */
@@ -89,17 +126,23 @@ export class CodexTurns {
 
   /** A turn is now in the foreground; the end recorded for an earlier one no longer applies. */
   startForeground(turnId: string): void {
-    this.active = turnId;
+    this.markActive(turnId);
     this.foregroundEnded = undefined;
   }
 
   /** The turn in the foreground is named without touching the recorded end (a native `turn/started`). */
   markActive(turnId: string): void {
+    if (this.active !== turnId) {
+      this.progress = undefined;
+      this.progressItems.clear();
+    }
     this.active = turnId;
   }
 
   /** The foreground turn ended. */
   endForeground(turnId: string): void {
+    this.progress = undefined;
+    this.progressItems.clear();
     this.active = undefined;
     this.foregroundEnded = turnId;
   }
@@ -290,16 +333,23 @@ export class CodexTurns {
 
   // Outcomes.
 
-  pendingOutcome(turnId: string): RpcTurn | undefined { return this.outcomes.get(turnId); }
+  pendingOutcome(turnId: string): RpcTurn | undefined { return this.outcomes.get(turnId)?.turn; }
   hasPendingOutcome(turnId: string): boolean { return this.outcomes.has(turnId); }
   isSettled(turnId: string): boolean { return this.settled.has(turnId); }
   settledType(turnId: string): string | undefined { return this.settled.get(turnId); }
+
+  /** A start can supersede only a provisional interruption from history. */
+  hasConfirmedEnd(turnId: string): boolean {
+    const pending = this.outcomes.get(turnId);
+    const status = turnStatus(pending?.turn.status);
+    return this.settled.has(turnId) || pending?.confirmed === true || status === 'completed' || status === 'failed';
+  }
 
   /** Takes the outcome that arrived before its turn was acknowledged. */
   takePendingOutcome(turnId: string): RpcTurn | undefined {
     const outcome = this.outcomes.get(turnId);
     if (outcome) this.outcomes.delete(turnId);
-    return outcome;
+    return outcome?.turn;
   }
 
   /**
@@ -307,11 +357,11 @@ export class CodexTurns {
    * now names its active turn; committed workbench outcomes still keep their first end.
    */
   dropProvisionalInterrupt(turnId: string): void {
-    if (turnStatus(this.outcomes.get(turnId)?.status) === 'interrupted' && !this.settled.has(turnId)) this.outcomes.delete(turnId);
+    if (turnStatus(this.pendingOutcome(turnId)?.status) === 'interrupted' && !this.hasConfirmedEnd(turnId)) this.outcomes.delete(turnId);
   }
 
-  private rememberOutcome(turnId: string, turn: RpcTurn): void {
-    this.outcomes.set(turnId, turn);
+  private rememberOutcome(turnId: string, turn: RpcTurn, confirmed: boolean): void {
+    this.outcomes.set(turnId, { turn, confirmed: confirmed || this.outcomes.get(turnId)?.confirmed === true });
     if (this.outcomes.size > 64) this.outcomes.delete(this.outcomes.keys().next().value!);
   }
 
@@ -320,7 +370,7 @@ export class CodexTurns {
    * there is nothing to write: the status is not an end, the turn already ended otherwise, or no
    * command of it is known yet (the outcome then waits in `pendingOutcome`).
    */
-  settleOutcome(turn: RpcTurn, turnId: string): SettledOutcome | undefined {
+  settleOutcome(turn: RpcTurn, turnId: string, confirmed = false): SettledOutcome | undefined {
     const status = turnStatus(turn.status);
     const type = status === 'completed' ? 'run_completed' : status === 'failed' ? 'run_failed' : status === 'interrupted' ? 'run_cancelled' : undefined;
     if (!type) return undefined;
@@ -328,8 +378,10 @@ export class CodexTurns {
     // an older status; settling on that would flip a completed run to cancelled.
     const settled = this.settled.get(turnId);
     if (settled && settled !== type) return undefined;
+    const pending = this.outcomes.get(turnId);
+    if (pending?.confirmed && turnStatus(pending.turn.status) !== status) return undefined;
     this.completeWaiters(turnId);
-    this.rememberOutcome(turnId, turn);
+    this.rememberOutcome(turnId, turn, confirmed);
     this.restoreCommands(turnId);
     const ids = new Set([...(this.commands.get(turnId) ?? []), ...asArray<RpcItem>(turn.items)
       .filter(item => item.type === 'userMessage')
@@ -338,10 +390,7 @@ export class CodexTurns {
     const mapped = this.runs.get(turnId);
     if (mapped?.commandId) ids.add(mapped.commandId);
     const known = [...ids].filter(commandId => this.commandRuns.has(commandId));
-    if (!known.length) {
-      if (this.dispatching) this.rememberOutcome(turnId, turn);
-      return undefined;
-    }
+    if (!known.length) return undefined;
     this.settled.set(turnId, type);
     if (this.settled.size > 256) this.settled.delete(this.settled.keys().next().value!);
     return { type, status, known, mapped };

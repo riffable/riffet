@@ -184,6 +184,12 @@ const NativeRequiredActionSchema = z.object({
   target: z.enum(['terminal', 'settings', 'provider', 'interaction']).meta({ open: true }),
 });
 
+const TurnProgressSchema = z.object({
+  kind: z.enum(['awaiting_turn_end', 'retrying']).meta({ open: true }),
+  since: z.string(),
+  detail: z.string().optional(),
+});
+
 export const NativeStatusSchema = z.object({
   requiredAction: NativeRequiredActionSchema.optional(),
   profilePending: z.boolean().optional(),
@@ -192,6 +198,7 @@ export const NativeStatusSchema = z.object({
   phase: z.enum(['offline', 'starting', 'busy', 'idle', 'attention']).meta({ open: true }),
   activeTurnId: z.string().optional(),
   activeTurn: NativeActiveTurnSchema.optional(),
+  turnProgress: TurnProgressSchema.extend({ turnId: z.string() }).optional(),
   outputRate: OutputRateSchema.optional(),
   connection: z.object({ state: z.enum(['connected', 'disconnected', 'reconnecting', 'conflict', 'failed']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
   history: z.object({ state: z.enum(['loading', 'ready', 'error']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
@@ -337,6 +344,7 @@ export const ActiveTurnStateSchema = z.object({
   nativeSessionId: z.string().optional(),
   nativeTurnId: z.string().optional(),
   phase: ActiveTurnPhaseSchema,
+  progress: TurnProgressSchema.optional(),
   startedAt: z.string().optional(),
   canStop: z.boolean(),
   canSteer: z.boolean(),

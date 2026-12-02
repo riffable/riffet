@@ -1,5 +1,6 @@
 import type { NativeActivity, NativeContext, NativeQueue, NativeStatus, NativeStreamMessage, Run, Session, SessionControlSnapshot, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { SYNC_BUDGET, type SyncFrame, type SyncLane } from '../../../../packages/contracts/src/sync.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { isLiveActivity } from '../journal/activity.js';
 import type { Budget, TimelineChange, TimelineService } from '../timeline/service.js';
 import type { SyncConnection } from './connection.js';
@@ -161,6 +162,22 @@ export class SyncService {
       try { queue = this.deps.queue?.(sessionId, status); } catch { /* a conversation deleted meanwhile */ }
       return queue ? { ...status, queue } : status;
     };
+    // A quiet turn may have no further events until it ends. Wake only the open main stream
+    // at the display deadline and reread its current snapshot, including stops and turn changes.
+    let progressTimer: NodeJS.Timeout | undefined;
+    let progressDeadline: number | undefined;
+    const refreshAt = (deadline?: number) => {
+      if (progressDeadline === deadline) return;
+      clearTimeout(progressTimer);
+      progressDeadline = deadline;
+      if (deadline !== undefined) {
+        progressTimer = setTimeout(() => {
+          progressDeadline = undefined;
+          if (!connection.ended) sendControl();
+        }, Math.max(0, deadline - Date.now())).unref();
+      }
+    };
+    offs.push(() => clearTimeout(progressTimer));
     const takeControl = (): SessionControlSnapshot | undefined => {
       if (!main || !this.deps.controlSnapshot) return undefined;
       const revision = controlRevision + 1;
@@ -168,6 +185,17 @@ export class SyncService {
       try { snapshot = this.deps.controlSnapshot(sessionId, withQueue(provider), revision); }
       catch { return undefined; }
       if (!snapshot) return undefined;
+      const active = snapshot.activeTurn;
+      const progress = active?.progress;
+      const now = Date.now();
+      const since = progress ? Date.parse(progress.since) : NaN;
+      const deadline = since + SERVER_BUDGET.turnEndHintDelayMs;
+      const waiting = progress?.kind === 'awaiting_turn_end' && since <= now && deadline > now;
+      refreshAt(waiting ? deadline : undefined);
+      if (active && progress && (waiting || !Number.isFinite(since) || since > now)) {
+        const { progress: _pending, ...visible } = active;
+        snapshot = { ...snapshot, activeTurn: visible };
+      }
       const { revision: _revision, ...body } = snapshot;
       const json = JSON.stringify(body);
       if (json === controlBody) return undefined;

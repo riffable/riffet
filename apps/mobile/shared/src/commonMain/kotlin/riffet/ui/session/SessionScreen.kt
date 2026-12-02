@@ -113,6 +113,7 @@ import riffet.ui.composer.VisibleFeedback
 import riffet.ui.composer.FeedbackVisible
 import riffet.ui.composer.rememberFeedback
 import riffet.i18n.L10n
+import riffet.ui.settings.backendLabel
 import riffet.ui.pickers.ApprovalPickerPage
 import riffet.ui.pickers.ContextBreakdownSheet
 import riffet.ui.pickers.ModePickerPage
@@ -290,6 +291,7 @@ fun SessionScreen(
     val status by remember(statusFeed) {
         derivedStateOf { statusFeed.value?.let { if (it.outputRate == null) it else it.copy(outputRate = null) } }
     }
+    val openSession = store.openSession.collectAsState()
     val cachedAt by store.cachedAt.collectAsState()
     val runs by store.runs.collectAsState()
     val sendState by store.sendState.collectAsState()
@@ -436,10 +438,17 @@ fun SessionScreen(
             ticks.indexOfLast { it.index <= anchor }.coerceAtLeast(0)
         }
     }
-    // The web's gate (`NativeSession.tsx`), with the store's `working` (busy or waiting on the
-    // reader) as on iOS and macOS: the turn has shown more than thinking.
-    // Compaction's timeline activity already carries its own progress indicator and clock.
-    val workingVisible = sendState.interrupting || presentation?.showsWorking == true && !presentation.dock.compacting
+    // Compaction has its own progress row, and an open interaction says what the turn needs.
+    val foreground by remember(openSession, current.id) {
+        derivedStateOf {
+            val snapshot = openSession.value
+            snapshot.control?.activeTurn?.takeIf { snapshot.sessionId == current.id && snapshot.connection is RiffetConnectionState.Live }
+        }
+    }
+    val stopping = sendState.interrupting || foreground?.phase == "stopping"
+    val workingVisible = stopping || presentation?.showsWorking == true && !presentation.dock.compacting
+        && interaction == null && foreground?.phase != "attention"
+    val progressLabel = L10n.turnProgressTitle(foreground?.progress?.kind, current.backendId?.let(::backendLabel))
     // Delegated work that outlives the turn; the presenter keeps it zero while the main agent works.
     val delegatedAgents = presentation?.delegatedAgents ?: 0
     val delegatedWorkflows = presentation?.delegatedWorkflows ?: 0
@@ -610,12 +619,20 @@ fun SessionScreen(
         it.message ?: stringResource(Res.string.session_history_sync_failed)
     }?.takeIf { it != connectionMessage }
     // Info is routine progress, not something to act on: it never becomes a banner. A missing level is a warning.
-    val nativeNotice = status?.notice?.takeIf { it.isNotBlank() && status?.noticeLevel != "info" && it != connectionMessage && it != historyMessage }
+    val noticeState by remember(openSession, current.id) {
+        derivedStateOf {
+            val scoped = openSession.value.takeIf { it.sessionId == current.id }?.status
+            scoped?.notice to scoped?.noticeLevel
+        }
+    }
+    val (notice, noticeLevel) = noticeState
+    val nativeNotice = (notice ?: foreground?.progress?.retryDetail)
+        ?.takeIf { it.isNotBlank() && noticeLevel != "info" && it != connectionMessage && it != historyMessage }
     var noticeDetail by remember(store, current.id) { mutableStateOf<Pair<String, SessionBanner>?>(null) }
     val bannerSource = listOfNotNull(
         connectionMessage?.let { FeedbackValue("connection:$it", SessionBanner("connection", it, SettingsNoticeKind.WARNING)) },
         historyMessage?.let { FeedbackValue("history:$it", SessionBanner("history", it, SettingsNoticeKind.WARNING)) },
-        nativeNotice?.let { FeedbackValue("notice:$it", SessionBanner("notice", it, if (status?.noticeLevel == "error") SettingsNoticeKind.ERROR else SettingsNoticeKind.WARNING)) },
+        nativeNotice?.let { FeedbackValue("notice:$it", SessionBanner("notice", it, if (noticeLevel == "error") SettingsNoticeKind.ERROR else SettingsNoticeKind.WARNING)) },
     )
     val feedbackVisible = sheet == null && !contextOpen && profileRestartTarget == null && noticeDetail == null
     // Every notice stays in the feedback source, so one that is only hidden is not read as resolved.
@@ -962,7 +979,7 @@ fun SessionScreen(
                                 // The turn navigator scrolls this same state, so a tap actually moves the transcript.
                                 listState = listState,
                                 footer = if (workingVisible) {
-                                    { WorkingFooter(statusFeed, run = running, live = connection is RiffetConnectionState.Live, stopping = sendState.interrupting) }
+                                    { WorkingFooter(statusFeed, run = running, live = connection is RiffetConnectionState.Live, stopping = stopping, progressLabel = progressLabel) }
                                 } else if (delegatedAgents + delegatedWorkflows > 0) {
                                     { DelegatedWorkIndicator(agents = delegatedAgents, workflows = delegatedWorkflows, onClick = onOpenDetails) }
                                 } else {
@@ -1445,8 +1462,9 @@ private data class SessionBanner(val kind: String, val text: String, val tone: S
 
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */
 @Composable
-private fun WorkingFooter(feed: State<NativeStatus?>, run: riffet.contracts.Run?, live: Boolean, stopping: Boolean) {
-    WorkingIndicator(run = run, outputRate = feed.value?.outputRate?.takeIf { live }, stopping = stopping)
+private fun WorkingFooter(feed: State<NativeStatus?>, run: riffet.contracts.Run?, live: Boolean, stopping: Boolean, progressLabel: String?) {
+    val rate = if (live && !stopping && progressLabel == null) feed.value?.outputRate else null
+    WorkingIndicator(run = run, outputRate = rate, stopping = stopping, progressLabel = progressLabel)
 }
 
 /** How much of a message a quote carries into the draft. */

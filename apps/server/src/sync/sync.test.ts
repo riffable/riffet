@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGunzip } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeInteraction, NativeStatus, NativeWorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import type { SyncLane, TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import { createApp } from '../app.js';
@@ -203,6 +204,28 @@ function expectSameRows(app: Awaited<ReturnType<typeof boot>>, sessionId: string
 }
 
 describe('sync v3 stream', () => {
+  it('publishes a quiet turn’s delayed hint without a new provider event and drops it on replacement', async () => {
+    const dir = await stateDir();
+    const app = await boot(dir, new NativeTranscript());
+    const sessionId = newSession(app, dir);
+    const turn = { nativeSessionId: 'thread', turnId: 'first' };
+    app.control.set({ phase: 'busy', activeTurn: turn });
+    const stream = app.open(sessionId);
+    await waitFor(() => expect(finalPart(stream.frames)).toBeDefined());
+    const since = new Date(Date.now() - SERVER_BUDGET.turnEndHintDelayMs + 300).toISOString();
+    const evidence = { turnId: turn.turnId, kind: 'awaiting_turn_end' as const, since };
+    app.control.set({ phase: 'busy', activeTurn: turn, turnProgress: evidence });
+    await waitFor(() => {
+      expect(of(stream.frames, 'control').at(-1)?.data.control.activeTurn.progress).toEqual({ kind: evidence.kind, since });
+    });
+    expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(since) + SERVER_BUDGET.turnEndHintDelayMs);
+
+    const next = { ...turn, turnId: 'second' };
+    app.control.set({ phase: 'busy', activeTurn: next, turnProgress: evidence });
+    await waitFor(() => expect(of(stream.frames, 'control').at(-1)?.data.control.activeTurn.nativeTurnId).toBe(next.turnId));
+    expect(of(stream.frames, 'control').at(-1)?.data.control.activeTurn.progress).toBeUndefined();
+  });
+
   it('opens with hello and a snapshot, then sends every change as rows contiguous in seq', async () => {
     const dir = await stateDir();
     const native = new NativeTranscript();

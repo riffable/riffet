@@ -140,6 +140,50 @@ class QueuedDraftRecoveryTest {
         assertEquals("control-inbox", synthetic.native?.fingerprint)
     }
 
+    @Test
+    fun reconnectingDropsTurnProgressWithoutLosingQueueActions() {
+        val detail = "Provider stream closed"
+        val progress = TurnProgress("retrying", "2026-10-15T08:00:00Z", detail)
+        val snapshot = snapshot("queued", queued.id, queued.commandId, actions = listOf("send_now", "steer", "edit"), active = true)
+        val activeTurn = snapshot.activeTurn!!.copy(progress = progress)
+        val retry = StoreState(
+            sessionId = session.id,
+            connection = RiffetConnectionState.Live,
+            control = snapshot.copy(activeTurn = activeTurn, notice = detail, noticeLevel = "warning"),
+            status = NativeStatus(
+                NativeStatusPhase.BUSY,
+                turnProgress = NativeTurnProgress("turn-one", progress.kind, progress.since, detail),
+                notice = detail,
+                noticeLevel = "warning",
+            ),
+        )
+
+        val disconnected = retry.copy(connection = RiffetConnectionState.Reconnecting).withoutLiveStatus()
+        // The transport can become live before the store applies the new hello.
+        val beforeHello = disconnected.copy(connection = RiffetConnectionState.Live)
+        assertEquals(snapshot, beforeHello.control)
+        assertEquals(listOf("send_now", "steer", "edit"), beforeHello.actionsForQueued(queued.id, queued.commandId))
+        assertEquals(NativeStatus(NativeStatusPhase.BUSY), beforeHello.status)
+
+        val unrelated = "A separate provider warning"
+        val warned = retry.copy(status = retry.status!!.copy(notice = unrelated))
+        assertEquals(unrelated, warned.withoutLiveStatus().status?.notice)
+
+        val failed = retry.copy(
+            control = retry.control!!.copy(noticeLevel = "error"),
+            status = retry.status.copy(noticeLevel = "error"),
+        ).withoutLiveStatus()
+        assertEquals("error", failed.control?.noticeLevel)
+        assertEquals(detail, failed.control?.notice)
+        assertEquals("error", failed.status?.noticeLevel)
+        assertEquals(detail, failed.status?.notice)
+
+        val statusBeforeControl = retry.status.copy(activeTurn = NativeActiveTurn("native-session", "turn-one"))
+        assertNull(statusBeforeControl.withoutLiveDetails().notice)
+        val otherTurn = statusBeforeControl.copy(activeTurn = NativeActiveTurn("native-session", "new-turn"))
+        assertEquals(detail, otherTurn.withoutLiveDetails().notice)
+    }
+
     private fun entry(id: String, commandId: String, placement: String, actions: List<String> = emptyList()) = InboxEntry(
         id = id, commandId = commandId, kind = "message", placement = placement, status = placement,
         prompt = NativeRunInput("hello", emptyList(), emptyList()),

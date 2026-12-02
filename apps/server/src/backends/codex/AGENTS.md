@@ -32,6 +32,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 - App Server 是线程唯一的读取来源。日志实体按 item 自己的 id 命名（`project-item.ts`），实时通知、重读和重启写的是同一个实体。
 - 回合读到定稿副本才算结束。历史读取暂时返回 `interrupted` 时，`transcript-source.ts#turnReopened` 撤销结束标记，但只恢复最后一个已结算的回合，更早的不回填。
+- 历史补读用同一线程、连接和运行状态版本确认结果仍属于当前回合。等待和重试提示的变化不更新这个版本。原生已经确认结束的回合收到迟到的开始通知时，不再抢占前台。
 - 运行时必须在宿主提供 `host.transcript` 之后创建。否则 `event-log.ts#CodexEventLog` 的 `journalRead` 为 false，草稿流把片段写进转写源写的同一个实体。
 - 预热的 App Server 只交给预热键完全一致的新会话（`launch.ts#warmKey`）；不一致时静默冷启动，不报错。会话一侧的键由 `launch.ts#sessionWarmKey` 从 `apps/server/src/backends/shared/launch-input.ts#SessionLaunchInput` 派生，新增启动字段时类型检查会要求在这里处理。
 - 发送期间（`turn/start` 还没应答）开始的回合，只在有证据是自己的时候才绑给这次发送的 Run：回合里的用户项带这条命令的标记（`turns.ts#bindDispatchedTurn`、`noteUserMessage`），或 `turn/start` 的应答给出这个回合 ID。不按到达顺序认领：同一 App Server 的另一个客户端或目标续跑的回合会在同一窗口开始，认领后它的结束会结算我们的 Run。`turn/started` 不带 items 时等应答或标记项；这之前到达的事件按回合 ID 写入，归属由日志按回合与命令的对应补上。审批请求（`onServerRequest`）也不再据此认领。
@@ -40,6 +41,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 ## 外部行为
 
 - App Server 通过 `turn/completed` 明确报告 `codexErrorInfo: unauthorized` 时，会话显示登录或提供商配置入口。该回合按原生结局失败，后续回合开始时清掉旧提示。
+- 当前回合的 `item/completed` 带有正文和 `final_answer` 时，发布等待回合结束的进度提示。`error.willRetry` 明确为真时，发布重试提示。两种提示随同回合的新活动、待用户操作、结束或 App Server 断连撤下。回合结局仍取定稿记录。
 
 - Codex 和 TRAE 的 Riffet MCP 配置共用秒级 `tool_timeout_sec`，与后端上报的超时取同一预算。
 - Codex 和 TRAE 的子任务活动按后端、子线程和该次回合生成停止目标。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。

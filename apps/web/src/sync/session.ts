@@ -1,4 +1,4 @@
-import type { NativeActivity, NativeContext, NativeInteraction, NativeInteractionResponse, NativeStatus, LaneFind, Run, RunMetrics, Session, SessionControlSnapshot, SessionOutputsSummary, StepMetrics, SyncLane, TimelineRow } from '@contracts';
+import type { NativeActivity, NativeContext, NativeInteraction, NativeInteractionResponse, NativeStatus, LaneFind, Run, RunMetrics, Session, SessionControlSnapshot, SessionOutputsSummary, StepMetrics, SyncLane, TimelineRow, TurnProgress } from '@contracts';
 import { createStore, type Store } from '@/lib/store';
 import type { SyncCache } from './cache';
 import { LaneSync, type ControlFrame, type LaneConnection, type LaneOutline, type PageResult } from './lane';
@@ -61,7 +61,7 @@ export interface SessionSyncState {
   /**
    * Authoritative foreground turn, inbox, and actions. A `hello` replaces it and is that
    * connection's revision baseline; a later `control` frame applies only when its revision has not
-   * gone backwards.
+   * gone backwards. Turn progress is live and expires when the connection drops.
    */
   control?: SessionControlSnapshot;
 }
@@ -104,6 +104,10 @@ function upsertRun(runs: Run[], run: Run): Run[] {
   const index = runs.findIndex((item) => item.id === run.id);
   const next = index < 0 ? [...runs, run] : runs.map((item, at) => (at === index ? run : item));
   return index < 0 ? next.sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : next;
+}
+
+function mirrorsRetry({ notice, noticeLevel }: Pick<NativeStatus, 'notice' | 'noticeLevel'>, progress?: TurnProgress): boolean {
+  return noticeLevel === 'warning' && notice !== undefined && progress?.kind === 'retrying' && progress.detail === notice;
 }
 
 /**
@@ -318,12 +322,29 @@ export class SessionSync {
   private publish(): void {
     if (this.disposed) return;
     const { main } = this;
-    this.store.set({
-      connection: main.connection, error: main.error, loaded: main.window.count > 0 || main.synced, synced: main.synced,
-      // A stream that ended will bring nothing more: what shows is all there is.
-      catchingUp: !main.current && !['failed', 'outdated', 'closed'].includes(main.connection),
-      generation: main.generation, hasBefore: main.window.hasBefore, hasAfter: main.window.hasAfter,
-      loadingBefore: main.loadingBefore, loadingAfter: main.loadingAfter, outline: main.outline, outputs: main.outputs,
+    this.store.set(({ control, status }) => {
+      const activeTurn = control?.activeTurn;
+      const progress = activeTurn?.progress;
+      const disconnected = main.connection !== 'open';
+      const retryWarning = disconnected && mirrorsRetry(status, status.turnProgress ?? progress);
+      return {
+        connection: main.connection, error: main.error, loaded: main.window.count > 0 || main.synced, synced: main.synced,
+        // A stream that ended will bring nothing more: what shows is all there is.
+        catchingUp: !main.current && !['failed', 'outdated', 'closed'].includes(main.connection),
+        generation: main.generation, hasBefore: main.window.hasBefore, hasAfter: main.window.hasAfter,
+        loadingBefore: main.loadingBefore, loadingAfter: main.loadingAfter, outline: main.outline, outputs: main.outputs,
+        // HTTP open comes before hello. Keep the last controls for layout and queue state, but only
+        // the new stream can vouch that this turn is still waiting or retrying.
+        ...(disconnected && control && activeTurn && progress
+          ? { control: {
+              ...control, activeTurn: { ...activeTurn, progress: undefined },
+              ...(mirrorsRetry(control, progress) ? { notice: undefined, noticeLevel: undefined } : {}),
+            } }
+          : {}),
+        ...(disconnected && (status.turnProgress || retryWarning)
+          ? { status: { ...status, turnProgress: undefined, ...(retryWarning ? { notice: undefined, noticeLevel: undefined } : {}) } }
+          : {}),
+      };
     });
   }
 

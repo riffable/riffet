@@ -1835,10 +1835,20 @@ describe('NativeDispatcher durable delivery', () => {
     native.emit(session.id, { type: 'events', events: [makeEvent(session.id, 12, 'agent_message_chunk', 'new answer')] });
     expect(store.getRun(run.id).native?.timings?.firstOutputAt).toEqual(expect.any(Number));
     expect(store.getRun(run.id).state).toBe('running');
+    const queued = accept(session.id, 'after-answer', 'next message');
+    for (const kind of ['awaiting_turn_end', 'retrying'] as const) {
+      native.emit(session.id, { type: 'status', status: {
+        phase: 'busy', activeTurn: { nativeSessionId: session.cursorSessionId!, turnId: 'live-turn' },
+        turnProgress: { kind, turnId: 'live-turn', since: new Date().toISOString() },
+      } });
+      expect(store.getRun(queued.id).native?.delivery).toBe('queued');
+    }
     native.emit(session.id, { type: 'status', status: { phase: 'idle' } });
     expect(store.getRun(run.id).state).toBe('running');
     native.emit(session.id, { type: 'events', events: [{ ...makeEvent(session.id, 13, 'run_completed', ''), data: { commandId: run.commandId } }] });
     expect(store.getRun(run.id)).toMatchObject({ state: 'completed', native: { delivery: 'observed', stage: 'completed' } });
+    await until(() => store.getRun(queued.id).native?.delivery === 'observed', 'next message after the turn ends');
+    expect(native.writes.map(write => write.text)).toEqual([run.prompt, queued.prompt]);
   });
 
   it('closes an observed run as unconfirmed once the provider stays idle with no turn, and sends the next message without resending it', async () => {

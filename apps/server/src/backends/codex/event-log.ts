@@ -387,8 +387,8 @@ export class CodexEventLog {
     return buildEvent(this.ctx.sessionId, this.ctx.turns().turnRun(turnId)?.createdAt, nativeId, turnId, runId, type, data, raw);
   }
 
-  emitTurnOutcome(turn: RpcTurn, turnId: string): NativeWorkbenchEvent[] {
-    const settled = this.ctx.turns().settleOutcome(turn, turnId);
+  emitTurnOutcome(turn: RpcTurn, turnId: string, confirmed = false): NativeWorkbenchEvent[] {
+    const settled = this.ctx.turns().settleOutcome(turn, turnId, confirmed);
     if (!settled) return [];
     const { type, status, known, mapped } = settled;
     const outcomes: NativeWorkbenchEvent[] = [];

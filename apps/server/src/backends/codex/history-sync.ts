@@ -29,6 +29,7 @@ export interface CodexHistorySyncContext {
   readonly connection: CodexConnection;
   threadId(): string | undefined;
   status(): NativeStatus;
+  historyStatusRevision(): number;
   /** The blocking request the card shows. */
   interaction(): NativeInteraction | undefined;
   interactionsIdle(): boolean;
@@ -197,10 +198,11 @@ export class CodexHistorySync {
 
   private async readEvents(): Promise<NativeWorkbenchEvent[] | undefined> {
     const materializationBeforeRead = this.ctx.reader().materialization;
-    const statusBeforeRead = this.ctx.status();
+    const revisionBeforeRead = this.ctx.historyStatusRevision();
     const turnsBeforeRead = this.ctx.turns().snapshot();
     const threadId = this.ctx.threadId();
-    if (!threadId || !this.ctx.connection.transport?.isOnline) {
+    const transport = this.ctx.connection.transport;
+    if (!threadId || !transport?.isOnline) {
       this.historySnapshotReady = false;
       return;
     }
@@ -298,7 +300,9 @@ export class CodexHistorySync {
       this.ctx.drafts().resequence(nativeId => this.log.space.seqOf(nativeId));
       this.log.space.markInitialized();
     }
-    const phaseStillCurrent = this.ctx.status() === statusBeforeRead && this.ctx.turns().unchangedSince(turnsBeforeRead);
+    const bindingStillCurrent = () => this.ctx.threadId() === threadId && this.ctx.connection.transport === transport && transport.isOnline;
+    const phaseStillCurrent = bindingStillCurrent() && revisionBeforeRead === this.ctx.historyStatusRevision()
+      && this.ctx.turns().unchangedSince(turnsBeforeRead);
     if (turns.length && phaseStillCurrent) {
       const latest = turns.at(-1)!;
       const target = this.ctx.turns().activeTurnId ? turns.find(turn => turn.id === this.ctx.turns().activeTurnId) : undefined;
@@ -332,7 +336,7 @@ export class CodexHistorySync {
         this.ctx.turns().clearForegroundEnded();
       }
     }
-    const statusBeforeThread = this.ctx.status();
+    const revisionBeforeThread = this.ctx.historyStatusRevision();
     const turnsBeforeThread = this.ctx.turns().snapshot();
     // The first real turn page can arrive before the provider's metadata view catches up. Use
     // this read's initial evidence even if that page just completed materialization; later reads
@@ -343,7 +347,8 @@ export class CodexHistorySync {
       this.ctx.adoptProviderTitle(typeof thread.name === 'string' ? thread.name : undefined);
       // `notLoaded` is an observation about this reader connection. It cannot prove that another
       // Codex endpoint stopped the thread, so only an explicitly attached owner drives phase.
-      if (phaseStillCurrent && this.ctx.status() === statusBeforeThread && this.ctx.turns().unchangedSince(turnsBeforeThread) &&
+      if (phaseStillCurrent && bindingStillCurrent() && revisionBeforeThread === this.ctx.historyStatusRevision() &&
+        this.ctx.turns().unchangedSince(turnsBeforeThread) &&
         (this.ctx.connection.attached || this.ctx.connection.loadedOwnerFresh(threadId))) {
         const target = this.ctx.turns().activeTurnId ? turns.find(turn => turn.id === this.ctx.turns().activeTurnId) : undefined;
         // Unlike a provisional interrupted copy on an active thread, the same target plus the
@@ -351,7 +356,7 @@ export class CodexHistorySync {
         if (target && turnStatus(target.status) === 'interrupted' &&
           (thread.status?.type === 'idle' || thread.status?.type === 'systemError')) {
           this.ctx.turns().endForeground(target.id);
-          this.log.emitTurnOutcome(target, target.id);
+          this.log.emitTurnOutcome(target, target.id, true);
           this.log.noteTurnEnd(target);
         }
         this.ctx.applyThreadStatus(thread.status);

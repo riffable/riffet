@@ -54,12 +54,22 @@ function activeTurnOf(input: ControlSnapshotInput, foreground: Run | undefined):
   const nativeTurnId = active?.turnId ?? owner?.native?.nativeTurnId;
   const nativeSessionId = active?.nativeSessionId ?? owner?.native?.nativeSessionId;
   const ownerRunId = active?.ownerRunId ?? owner?.id;
+  const evidence = status.turnProgress;
+  // With no steer target the provider may name the native turn directly or use its owning Run.
+  const namedTurnId = active?.turnId ?? (status.activeTurnId === owner?.id ? owner?.native?.nativeTurnId : status.activeTurnId);
+  const progress = evidence && status.phase === 'busy' && phase === 'running'
+    && !status.interaction && !status.requiredAction && evidence.turnId === namedTurnId
+    && (!nativeTurnId || evidence.turnId === nativeTurnId)
+    && (!status.connection || status.connection.state === 'connected')
+    ? { kind: evidence.kind, since: evidence.since, ...(evidence.detail ? { detail: evidence.detail } : {}) }
+    : undefined;
   return {
     ...(turnId ? { turnId } : {}),
     ...(ownerRunId ? { ownerRunId } : {}),
     ...(nativeSessionId ? { nativeSessionId } : {}),
     ...(nativeTurnId ? { nativeTurnId } : {}),
     phase,
+    ...(progress ? { progress } : {}),
     ...(owner?.createdAt ? { startedAt: owner.createdAt } : {}),
     canStop: !archived && Boolean(capabilities?.supportsInterrupt) && phase !== 'stopping',
     canSteer: !archived && Boolean(capabilities?.supportsSteer && active && phase === 'running' && !status.interaction && queue.held?.reason !== 'unconfirmed'),

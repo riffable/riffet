@@ -62,6 +62,12 @@ object L10n {
         }
     }
 
+    fun turnProgressTitle(kind: String?, agent: String?): String? = when (kind) {
+        "awaiting_turn_end" -> if (agent.isNullOrBlank()) uiText("turn.awaitingEnd") else uiText("turn.awaitingAgent", agent)
+        "retrying" -> uiText("turn.retrying")
+        else -> null
+    }
+
     fun requiredActionDetail(target: String, canOpen: Boolean, hasQueuedMessages: Boolean): String? = when {
         !canOpen && (target == "settings" || target == "provider") -> uiText("requiredAction.webSettings")
         !canOpen && target == "terminal" -> uiText("requiredAction.agentComputer")

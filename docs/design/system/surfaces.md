@@ -197,6 +197,7 @@
 | 状态 | 表现 |
 |---|---|
 | 处理中 | `WorkingIndicator`：16 的格里一个 8 的强调色圆点，1.4 s 呼吸；「正在处理」`text-sm` 500、流光；计时 `text-xs` 等宽数字，预留 3 位宽；`tok/s` 在其后 |
+| 答复后等待、重试 | 沿用处理中这一行。最终答复写完满 10 秒且本轮仍在等待时显示「等待 {Agent} 结束本轮」；Agent 确认重试时立即显示「正在重试」。这两种状态隐藏输出速度。需要用户操作或正在停止时优先显示对应状态。 |
 | 后台运行中 | 主 agent 的回合已结束、它委派的子 Agent 或工作流仍在运行：`BackgroundWorkIndicator`，放在「处理中」的位置；同一格里一个 8 的 `fg-4` 静止圆点，「N 个子 Agent 运行中」（有工作流时分别计数，如「2 个子 Agent、1 个工作流运行中」）`text-sm` 500 `fg-3`，行高与「处理中」相同；不计时、不显示速度；点击打开会话信息（Mac 为页头的会话信息浮层，手机为会话详情）。Mac 是 `WorkingView` 的后台模式，iPhone 是 `ConversationView` 的 `conversationBackground` 行，Android 是 `DelegatedWorkIndicator`；计数取共享 presenter 的 `delegatedAgents` / `delegatedWorkflows`。后台命令和监控不计入：它们可能一直运行（开发服务、watch），只在会话信息里列出 |
 | 已停止 | 过程组标题改为「已停止」；回答脚注以「已停止」开头并常驻 |
 | 失败 | `Notice tone="danger"` 卡片（`StatusRow`）：可读结论（`text-sm font-medium text-fg`）加一句排查建议（`text-xs text-fg-2`）；原始上游错误折叠在「查看原始错误」内（等宽，最高 192，可复制）；最新失败回合提供就地「重试」，鉴权或端点配置错误提供「提供商设置」 |

@@ -34,7 +34,7 @@ export interface CodexInteractionsContext {
   /** Recomputes the published status after the interactions changed. */
   refreshStatus(): void;
   /** A request is waiting: the link is live, and a notice that held until now no longer does. */
-  requestRaised(): void;
+  requestRaised(turnId?: string): void;
   /** A request ended; `notice` says why when the reader should be told. */
   requestSettled(notice?: string): void;
   /** The thread's own tables take over a native mode change (`runtime.ts#adoptMode`) or read the settings back. */
@@ -98,7 +98,7 @@ export class CodexInteractions {
       if (main && requestedTurnId && question) this.ctx.projectQuestion(question, requestedTurnId);
     }
     this.interaction = pending.interaction;
-    this.ctx.requestRaised();
+    this.ctx.requestRaised(main ? requestedTurnId : undefined);
     return await new Promise(resolve => {
       // A server request remains pending until a web answer or the shared TUI resolves it.
       // This promise is intentionally settled by respond() or the protocol's resolved notice.
@@ -466,7 +466,7 @@ export class CodexInteractions {
     this.modeRequests.set(pending, { observation: this.ctx.modeObservation() });
     this.pending.set(key, pending);
     this.interaction = interaction;
-    this.ctx.requestRaised();
+    this.ctx.requestRaised(str(params.threadId) === this.ctx.threadId() ? str(params.turnId) : undefined);
   }
 
   settleModeChange(params: Record<string, unknown>): void {
