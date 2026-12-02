@@ -196,7 +196,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 |---|---|---|---|
 | `choice` | 单选；选项可带 `detail`（说明）、`icon`（如 Agent 图标）和 `button` | 无行内按钮时用 `SettingsRow` + `Select`（当前项 `detail` 作行说明）；含行内按钮时用单选组 | 立即 |
 | `toggle` | 开关 | `SettingsRow` + `Switch` | 立即 |
-| `text` | 文本；`secret` 时是密码框，值不回传，只回 `set` | `SettingsRow` + `Input` | 回车或失焦 |
+| `text` | 文本；`secret` 时是密码框，值不回传，只回 `set`；不给 `value` 的是输入项（如「加入监听」），提交后清空 | `SettingsRow` + `Input` | 回车或失焦 |
 | `list` | 字符串列表 | 标签列表 + 输入框 | 整个列表一起 |
 | `row` | 只读的事实或对象，见下 | `SettingsRow` | 无 |
 | `meter` | 有上限的量或进度：额度、空间、下载 | 名称、数值，下方一条进度条 | 无 |

@@ -16,7 +16,7 @@ export function PluginPageMainView({ declaration }: DeclarativeViewProps) {
   return (
     <div className="h-full min-h-0 overflow-y-auto">
       <div className="mx-auto box-content max-w-3xl px-4 pb-16 pt-6 md:px-8 md:pt-10">
-        <PluginPageView pluginId={pluginId} header={status?.message && <SettingsGroup>
+        <PluginPageView key={pluginId} pluginId={pluginId} header={status?.message && <SettingsGroup>
           <div className="flex items-center gap-2.5 py-3">
             <StatusDot tone={TONES[status.state]} className="shrink-0" />
             <span className="min-w-0 break-words text-sm text-fg">{status.message}</span>

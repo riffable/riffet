@@ -230,22 +230,10 @@ export function PageItem({ item, heading, locked, set, press, reveal, navigation
         {item.value}
       </span>;
       const buttons = item.buttons?.map((button, index) => <PageButton key={index} button={button} locked={locked} press={press} />);
-      const ref = item.ref;
-      // A row standing for a conversation opens it; its buttons stay buttons of their own beside it.
-      if (ref) return <div className="-mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
-        <button type="button" onClick={() => navigation.openSession(ref.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:pl-3">
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-sm font-medium text-fg">{title}</span>
-            {item.detail && <span className="line-clamp-2 text-xs text-fg-3">{item.detail}</span>}
-          </span>
-          {value}
-          <IconChevronRight className="size-4 shrink-0 text-fg-4" />
-        </button>
-        {buttons && <div className="flex shrink-0 items-center gap-2">{buttons}</div>}
-      </div>;
-      return <SettingsRow title={title} description={item.detail}>
+      const plain = <SettingsRow title={title} description={item.detail}>
         <div className="flex flex-wrap items-center justify-end gap-2">{value}{buttons}</div>
       </SettingsRow>;
+      return item.ref ? <SessionRow sessionId={item.ref.id} title={title} detail={item.detail} value={value} buttons={buttons} plain={plain} navigation={navigation} /> : plain;
     }
     case 'link': {
       const meta = item.badges?.map(badge => <Badge key={badge}>{badge}</Badge>);
@@ -370,6 +358,23 @@ function MeterItem({ item, locked, press }: { item: Extract<PluginPageItem, { ki
   </div>;
 }
 
+/** A row standing for a conversation opens it, with its buttons beside it; one this client does not list stays text. */
+function SessionRow({ sessionId, title, detail, value, buttons, plain, navigation }: { sessionId: string; title: ReactNode; detail?: string; value: ReactNode; buttons?: ReactNode; plain: ReactNode; navigation: PageNavigation }) {
+  const known = useLists(state => state.sessions.some(session => session.id === sessionId));
+  if (!known) return plain;
+  return <div className="-mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
+    <button type="button" onClick={() => navigation.openSession(sessionId)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:pl-3">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm font-medium text-fg">{title}</span>
+        {detail && <span className="line-clamp-2 text-xs text-fg-3">{detail}</span>}
+      </span>
+      {value}
+      <IconChevronRight className="size-4 shrink-0 text-fg-4" />
+    </button>
+    {buttons && <div className="flex shrink-0 items-center gap-2">{buttons}</div>}
+  </div>;
+}
+
 export function TextItem({ item, locked, set, reveal }: { item: Extract<PluginPageItem, { kind: 'text' }>; locked: boolean; set: (key: string, value: string | null) => void; reveal?: () => Promise<string> }) {
   const { t } = useLingui();
   const fieldId = useId();
@@ -382,7 +387,8 @@ export function TextItem({ item, locked, set, reveal }: { item: Extract<PluginPa
     const value = multiline ? draft : draft.trim();
     if (item.secret ? !value : value === (multiline ? saved : saved.trim())) return;
     set(item.key, value || null);
-    if (item.secret) setDraft('');
+    // A secret, or a field the page gives no `value` for (an entry such as "add"), is empty again once sent.
+    if (item.secret || item.value === undefined) setDraft('');
   };
   if (multiline) return <div className="flex min-w-0 flex-col gap-2 py-3.5 max-md:py-3">
     <div className="flex items-center justify-between gap-3">
