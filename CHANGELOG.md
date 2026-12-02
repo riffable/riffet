@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- In a Claude team member’s main conversation, `/new` keeps the current view open on Web and Mac. The timeline now shows one entry for the command. Repeating it in an empty topic keeps the current native session.
+
 - Conversations show when an Agent is retrying or has delivered its answer and is still finishing the turn. Codex and TRAE CLI report these states when their protocol identifies them.
 
 - Claude question cards on the Web now show option descriptions and scrollable monospace previews; when a preview question falls back to the terminal, Riffet recognizes it as waiting for terminal input.

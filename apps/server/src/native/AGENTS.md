@@ -40,6 +40,8 @@ verify:
 
 ## 外部行为
 
+- 主会话的无参 `/new` 可以由驱动在启动 CLI 前结算。驱动确认话题为空后先提交发送栅栏，调度器再完成 Run；已有对话的请求继续走原有启动和投递流程。
+
 - 驱动用 `phase: attention` 和 `requiredAction` 报告已经识别的启动设置、登录或信任提示。队列等到驱动重新报告就绪，期间可编辑或取消原消息。启动设置本身没有可中断的前台回合；完成设置后按原发送记录恢复投递。
 
 - 输入：各驱动的 `AgentBackend` 回传的事件与状态（`dispatch.ts#DispatchObservation`），以及终端画面。画面录制在 `apps/server/src/backends/claude/fixtures/screens/`，CLI 升级后的重录见 docs/guide/aif.md §5.4；dispatch 本身没有独立录制，用 `dispatch.test.ts` 的场景，以及 `dispatch.property.test.ts`：模拟的 CLI 加随机交错（命令、CLI 事件、迟到或缺失的状态推送、异步步骤的完成与失败、时钟、重启），检查至多一次写入、回合隔离、停止后必结算、静止后无残留。改调度逻辑后用 `RIFFET_PROPERTY_RUNS=5000 RIFFET_PROPERTY_SEED=<n>` 多跑几个种子。

@@ -47,6 +47,13 @@ struct ConversationView: View {
     /// A quick chat has no agent controls, terminal, project directory or context meter.
     private var quickChat: Bool { session.agentID == AgentDirectory.quickChat }
 
+    private var isStandingMain: Bool {
+        if let project = workbench.project(session.projectId), project.isAssistant,
+           (project.mainSessionId ?? workbench.assistant.mainSessionId) == session.id { return true }
+        guard let memberId = session.agentMemberId else { return false }
+        return workbench.teamMembers?.contains { $0.id == memberId && $0.continuous && $0.mainSessionId == session.id } == true
+    }
+
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
     private var providerMissing: Bool { workbench.providerMissing(for: session) }
     private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() }
@@ -688,6 +695,7 @@ struct ConversationView: View {
         guard composer.canSend, !providerMissing, catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live else { return }
         let submission = composer.submission()
         let text = submission.text
+        let startsNewTopic = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/new" && isStandingMain
         // Before the message lands: once it does, the latest turn is the one being sent.
         TranscriptController.followSent(in: session.id)
         if await workbench.send(text, attachments: submission.attachments, interrupt: interrupt, enqueue: enqueue, onStored: {
@@ -697,6 +705,7 @@ struct ConversationView: View {
             // The source draft was transferred to the Outbox before the network request.
             // As the fullscreen button leaves it.
             if fullscreen && composer.text.isEmpty && composer.items.isEmpty { withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { fullscreen = false } }
+            guard !startsNewTopic else { return }
             if let command = text.trimmingCharacters(in: .whitespaces).firstMatch(of: /^\/(\S+)/)?.1 {
                 let name = String(command)
                 let skill = slash?.items.contains { $0.name == name && $0.isSkill } == true

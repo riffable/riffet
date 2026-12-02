@@ -48,28 +48,45 @@ function sameTimelineItem(left: TimelineItem | undefined, right: TimelineItem): 
  * recorded qualifies — a queued or preparing run has not been delivered — and only the latest
  * dispatch that precedes the receipt, so a repeated prompt consumes one run each.
  */
-function unconfirmedNativeRun({ runs, nativeChatId }: TimelineContext, stored: string, event: ProjectedEvent, echoed: Set<string>): Run | undefined {
+function unconfirmedNativeRun({ runs, nativeChatId, previousNativeChatIds }: TimelineContext, stored: string, event: ProjectedEvent, echoed: Set<string>): Run | undefined {
   const receiptAt = Date.parse(event.createdAt);
   const samePrompt = (sent: string) => samePromptText(sent, stored);
+  const clearEcho = stored.trim() === '/clear' && event.type === 'user_message_chunk' && event.data.commandId === undefined
+    && chunkText(event).trim() === '/clear' && nativeSourceIds(event).some(id => id.startsWith('claude:'));
   let receiptUploadIds: string[] | undefined;
   let match: Run | undefined;
   let matchAt = Number.NEGATIVE_INFINITY;
+  let matchedNewTopic = false;
   for (const run of runs) {
     const native = run.native;
     if (!native || native.intent === 'steer' || native.nativeMessageId || echoed.has(run.id)) continue;
     const chat = runChatId(native);
-    if (nativeChatId && chat && chat !== nativeChatId) continue;
     if (native.delivery === 'queued' || native.delivery === 'preparing') continue;
-    if (!samePrompt(native.renderedText ?? run.prompt)) continue;
+    const newTopic = native.backendId === 'claude' && native.slashCommand === true
+      && native.renderedText?.trim() === '/clear' && run.prompt.trim() === '/new';
+    if (newTopic) {
+      if (!clearEcho || !chat || !previousNativeChatIds?.includes(chat) || run.state !== 'completed') continue;
+    } else if ((nativeChatId && chat && chat !== nativeChatId) || !samePrompt(native.renderedText ?? run.prompt)) continue;
     const dispatchedAt = native.timings?.dispatchAt ?? Date.parse(run.createdAt);
     if (!Number.isFinite(dispatchedAt)) continue;
-    // The stored receipt's stamp is coarse — observed up to a minute *before* the dispatch it
-    // belongs to — so the window is generous on both sides while still refusing an old submission.
-    if (Number.isFinite(receiptAt) && (receiptAt < dispatchedAt - 120_000 || receiptAt > dispatchedAt + 600_000)) continue;
+    if (newTopic) {
+      // Claude records /clear after changing chats. History imported after several clears can
+      // even carry the newest chat id on every echo. Require the old dispatch chat and the exact
+      // send interval so that a later /clear typed in the terminal stays a separate message.
+      const sentAt = native.timings?.inputSentAt ?? Date.parse(run.updatedAt);
+      if (!(dispatchedAt <= receiptAt && receiptAt <= sentAt)) continue;
+    } else {
+      // Other receipts have coarse stamps, sometimes before the dispatch they belong to.
+      if (Number.isFinite(receiptAt) && (receiptAt < dispatchedAt - 120_000 || receiptAt > dispatchedAt + 600_000)) continue;
+    }
     // CLI paths, labels and data URLs cannot identify an upload. A Riffet upload id on the receipt can rule out a same-text send.
     receiptUploadIds ??= messageAttachments(event).flatMap(({ id }) => id && /^[a-f0-9-]{36}$/i.test(id) ? [id] : []);
     if (receiptUploadIds.some(id => !native.input.attachmentIds.includes(id))) continue;
-    if (dispatchedAt > matchAt) { matchAt = dispatchedAt; match = run; }
+    if ((newTopic && !matchedNewTopic) || (newTopic === matchedNewTopic && dispatchedAt > matchAt)) {
+      matchAt = dispatchedAt;
+      match = run;
+      matchedNewTopic = newTopic;
+    }
   }
   return match;
 }
@@ -102,19 +119,20 @@ interface TimelineContext {
   runs: Run[];
   jobs: Map<string, NativeJob> | undefined;
   nativeChatId: string | undefined;
+  previousNativeChatIds: readonly string[] | undefined;
   runById: Map<string, Run>;
   nativeRunByMessageId: Map<string, Run>;
   fileReferenceRuns: Map<string, Run>;
 }
 
-function timelineContext(runs: Run[], jobs: Map<string, NativeJob> | undefined, nativeChatId: string | undefined): TimelineContext {
+function timelineContext(runs: Run[], jobs: Map<string, NativeJob> | undefined, nativeChatId: string | undefined, previousNativeChatIds: readonly string[] | undefined): TimelineContext {
   const fileReferenceRuns = new Map<string, Run>();
   for (const run of runs) {
     if (!run.prompt || run.native) continue;
     if (!fileReferenceRuns.has(run.prompt)) fileReferenceRuns.set(run.prompt, run);
   }
   return {
-    runs, jobs, nativeChatId, fileReferenceRuns,
+    runs, jobs, nativeChatId, previousNativeChatIds, fileReferenceRuns,
     runById: new Map(runs.map((run) => [run.id, run])),
     nativeRunByMessageId: new Map(runs.flatMap((run) => run.native?.nativeMessageId
       && (!nativeChatId || runChatId(run.native) === nativeChatId) ? [[run.native.nativeMessageId, run] as const] : [])),
@@ -561,10 +579,10 @@ function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: 
   return items;
 }
 
-export function buildTimeline(events: ProjectedEvent[], runs: Run[], jobs?: Map<string, NativeJob>, previousItems?: TimelineItem[], nativeChatId?: string, log?: TimelineLog): TimelineItem[] {
+export function buildTimeline(events: ProjectedEvent[], runs: Run[], jobs?: Map<string, NativeJob>, previousItems?: TimelineItem[], nativeChatId?: string, log?: TimelineLog, previousNativeChatIds?: readonly string[]): TimelineItem[] {
   const previousByKey = previousItems ? new Map(previousItems.map((item) => [item.key, item])) : undefined;
   const previous: PreviousRow = (key) => previousByKey?.get(key);
-  const context = timelineContext(runs, jobs, nativeChatId);
+  const context = timelineContext(runs, jobs, nativeChatId, previousNativeChatIds);
   const pass = timelinePass();
   const items: TimelineItem[] = [];
   events.forEach((event, index) => {
@@ -611,9 +629,11 @@ export class IncrementalTimeline {
     this.runRows = new Map();
   }
 
-  build(events: ProjectedEvent[], runs: Run[], jobs?: Map<string, NativeJob>, nativeChatId?: string): TimelineItem[] {
+  build(events: ProjectedEvent[], runs: Run[], jobs?: Map<string, NativeJob>, nativeChatId?: string, previousNativeChatIds?: readonly string[]): TimelineItem[] {
     const context = this.context;
-    if (!context || context.runs !== runs || context.jobs !== jobs || context.nativeChatId !== nativeChatId) return this.full(events, timelineContext(runs, jobs, nativeChatId));
+    if (!context || context.runs !== runs || context.jobs !== jobs || context.nativeChatId !== nativeChatId || context.previousNativeChatIds !== previousNativeChatIds) {
+      return this.full(events, timelineContext(runs, jobs, nativeChatId, previousNativeChatIds));
+    }
     const shared = Math.min(events.length, this.events.length);
     let from = 0;
     while (from < shared && events[from] === this.events[from]) from += 1;

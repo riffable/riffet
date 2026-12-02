@@ -13,7 +13,7 @@ import { ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from
 import { activeTurnOf, initialState, reduce } from './session-state.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
-import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, leadingRowType, MAPPED_TYPES, parseRow, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, isClearCommandRow, leadingRowType, MAPPED_TYPES, parseRow, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
 import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
@@ -344,12 +344,13 @@ export class LaneRead {
 
   private mainRow(row: ClaudeRow, start: number, length: number): void {
     const m = this.mapper;
+    const clear = isClearCommandRow(row);
     const signals = claudeRowSignals(row, this.parents, this.turn?.open ? this.turn.p : undefined);
     const prompt = signals.find(signal => signal.type === 'prompt');
     // The CLI's interruption marker names the prompt it ends: it closes a turn and never opens one.
     const marker = signals.some(signal => signal.type === 'turn_end' && signal.reason === 'interrupted');
     const before = m.turnId;
-    const { visible, activities, uuid, at } = this.map(row, start, length, signals);
+    const { visible, activities, uuid, at } = this.map(row, start, length, signals, clear);
     if (m.turnId !== before && !marker && m.turnId) {
       const text = visible.find(event => event.type === 'user_message_chunk')?.data.content as { text?: unknown } | undefined;
       const typed = typeof text?.text === 'string' ? text.text : '';
@@ -359,6 +360,8 @@ export class LaneRead {
       this.open(m.nativeTurnId ?? m.turnId, uuid, at, { ...(promptId ? { p: promptId } : {}), ...(compact ? { c: 1 } : {}), ...(slash ? { s: 1 } : {}) });
     }
     this.place(visible, activities, uuid, at);
+    // `/clear` is recorded in the new transcript and has no Stop or duration row of its own.
+    if (clear && m.turnId !== before) this.end('completed', at);
     for (const signal of signals) {
       const turn = this.turn;
       if (!turn?.open) break;
@@ -394,7 +397,7 @@ export class LaneRead {
     else if (settles === true && this.turn?.open) this.end('completed', at);
   }
 
-  private map(row: ClaudeRow, start: number, length: number, signals: ReturnType<typeof claudeRowSignals> = []) {
+  private map(row: ClaudeRow, start: number, length: number, signals: ReturnType<typeof claudeRowSignals> = [], clear = false) {
     const uuid = typeof row.uuid === 'string' ? row.uuid : `line-${start}`;
     const at = typeof row.timestamp === 'string' ? row.timestamp : NO_TIME;
     // The conversation's hooks match its own input and belong to the main lane; what a command changed is looked up
@@ -435,6 +438,13 @@ export class LaneRead {
     }
     if (this.main && row.type === 'user') {
       const prompt = visible.find(event => event.type === 'user_message_chunk');
+      if (clear) {
+        if (prompt) {
+          const commandId = this.source.commandForClear(row, this.f);
+          if (commandId) prompt.data.commandId = commandId;
+        }
+        return { visible, activities, uuid, at };
+      }
       const content = prompt?.data.content as { text?: unknown } | undefined;
       // Notifications and hidden peer prompts consume the native queue too; their message
       // need not render as a human bubble. Use the same classification that opened the turn.

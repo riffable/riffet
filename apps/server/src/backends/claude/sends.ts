@@ -294,8 +294,7 @@ export class ClaudeSends {
     // `/compact` is a turn: it runs for a while, ends with its own record, and is the Run's to wait for.
     const compact = /^\/compact(?:\s|$)/.test(request.input.text.trim());
     const isSlashCommand = !compact && (options.command ?? request.input.text.trimStart().startsWith('/'));
-    // A rewrite is `/name ` in front of the user's text, so what follows the first space is theirs.
-    const echo = deliverText === undefined ? text : text.slice(text.indexOf(' ') + 1);
+    const echo = deliverText === undefined ? text : request.sourceText ?? request.input.text;
     if (deliverText !== undefined) this.rememberRewrite(text, echo);
     const baselineSequence = this.deps.transcript.lastSequence();
     const baselineUserIds = this.deps.transcript.userMessageIds();

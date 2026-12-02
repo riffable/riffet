@@ -474,6 +474,15 @@ export class NativeBackendService {
   availableBackendIds(): Promise<NativeBackendId[]> { return this.catalog.availableBackendIds(); }
   readOnlyTranscriptBackendIds(): NativeBackendId[] { return this.registry.list().filter((driver) => driver.stored?.readOnly).map((driver) => driver.id); }
 
+  async settleBeforeLaunch(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { settled: true }> {
+    if (!run.native) return;
+    const { driver, profile } = await this.resolve(session);
+    return driver.settleBeforeLaunch?.(this.host, {
+      session, project: this.host.getProject(session.projectId), profile, commandId: run.commandId, runId: run.id,
+      input: run.native.input, config: run.native.config, commitDispatchFence,
+    });
+  }
+
   sendRun(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options: { now?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void | { settled: true }> {
     return dispatchOps.sendRun(this.dispatchDeps, session, run, commitDispatchFence, options);
   }

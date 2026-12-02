@@ -284,6 +284,7 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
     ...(string(row.uuid) ? { uuid: string(row.uuid)! } : {}),
   }];
   const text = stripPastedContent(rowText(content)).trim();
+  if (isClearCommandRow(row, text)) return [];
   // A Stop hook that blocks hands the model its reason, before the summary of that round, and the model goes on.
   if (row.isMeta === true && text.startsWith(STOP_HOOK_FEEDBACK)) return [{ type: 'stop_blocked' }];
   if (text.startsWith(INTERRUPTED_MARKER)) return [{ type: 'turn_end', source: 'transcript', reason: 'interrupted', ...(promptId ? { promptId } : {}) }];
@@ -374,6 +375,13 @@ export function commandPrompt(text: string): string {
   if (!name) return text;
   const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim() ?? '';
   return args ? `/${name} ${args}` : `/${name}`;
+}
+
+/** The input row of Claude's local `/clear`, which never starts a model turn. */
+export function isClearCommandRow(row: ClaudeRow, text?: string): boolean {
+  if (row.type !== 'user' || row.isMeta === true || row.isCompactSummary === true || isTranscriptOnly(row)) return false;
+  const origin = record(row.origin)?.kind;
+  return (origin === undefined || origin === 'human') && commandPrompt(text ?? stripPastedContent(rowText(row.message?.content)).trim()) === '/clear';
 }
 
 /**

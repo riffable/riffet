@@ -1101,12 +1101,13 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     const ok = await (submitIntent === 'steer'
       ? native.steer(text, attachments, context, onStored)
       : native.send(text, attachments, context, onStored, assistantMain ? workbenchAppearanceConnection : undefined));
-    const command = /^\/(\S+)/.exec(text.trim())?.[1];
+    const trimmed = text.trim();
+    if (!ok || (assistantMain && trimmed === '/new')) return ok;
+    const command = /^\/(\S+)/.exec(trimmed)?.[1];
     // A skill runs as an ordinary turn whose answer lands in the transcript, not the CLI's pane.
     const skill = slashCommands.some((item) => item.name === command && item.kind === 'skill');
-    // Claude has no /summarize (its compaction is /compact, already quiet); everything else it
-    // answers only in its pane, as the Mac client has it.
-    if (ok && command && !skill && (backendId === 'claude' && command !== 'compact' || paneAnswers && commandNeedsTerminal(command))) setDrawer(true);
+    // Claude's /compact appears in the transcript. Its other CLI commands answer in the terminal.
+    if (command && !skill && (backendId === 'claude' && command !== 'compact' || paneAnswers && commandNeedsTerminal(command))) setDrawer(true);
     return ok;
   }, []);
   const retryableFailedRunId = useMemo(() => {

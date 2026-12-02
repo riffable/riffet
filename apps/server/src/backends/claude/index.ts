@@ -7,7 +7,7 @@ import { rm, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AGENT_CALL_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/index.js';
-import { AppError } from '../../errors.js';
+import { AppError, sessionInTerminal } from '../../errors.js';
 import { activityId } from '../../journal/activity.js';
 import { ClaudeActivities } from './activity.js';
 import { claudeContextProjection } from './context-transcript.js';
@@ -30,7 +30,7 @@ import { readClaudeImage } from './image-snapshots.js';
 import { readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
 import { claudeSamePrompt, type ClaudeRow } from './rows.js';
-import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
+import { ClaudeTranscriptChanges, ClaudeTranscriptSource, hasClaudeConversation } from './transcript-source.js';
 import { ClaudeScreenFeed } from './live/feed.js';
 import { claudeHolders, scanClaudeSessions } from './external.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
@@ -374,10 +374,54 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     });
   }
 
-  async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void> {
-    await host.withSessionLock(request.session.id, async () => {
+  async settleBeforeLaunch(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
+    if (!host.standing?.newTopic?.(request.session.id, request.sourceText ?? request.input.text)) return;
+    return await host.withSessionLock(request.session.id, () => this.settleEmptyTopic(host, request));
+  }
+
+  private async settleEmptyTopic(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
+    if (request.input.attachmentIds.length || request.input.context.length || request.input.references?.length) {
+      throw new AppError('NATIVE_COMMAND_ARGUMENTS', 'Remove attachments and context references before running this command.', 400);
+    }
+    const session = host.getSession(request.session.id);
+    const nativeSessionId = session.nativeSessionId;
+    const assertCurrent = () => {
+      const current = host.getSession(session.id);
+      if (current.terminalHold) throw sessionInTerminal();
+      if (this.clearing.has(session.id) || current.nativeSessionId !== nativeSessionId) {
+        throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
+      }
+    };
+    const hasLiveConversation = () => {
+      const runtime = this.runtimes.get(session.id);
+      return runtime !== undefined && runtime.nativeSessionId === nativeSessionId && runtime.hasConversation;
+    };
+    assertCurrent();
+    if (nativeSessionId) {
+      // A Riffet send is fenced before its observed prompt is written. A terminal send may be
+      // known only from its prompt hook while Claude is still writing the transcript.
+      if (hasLiveConversation() || host.listRuns?.(session.id).some(({ native }) => native?.nativeSessionId === nativeSessionId
+        && !(native.slashCommand ?? native.input.text.trimStart().startsWith('/'))
+        && ['dispatching', 'input_sent', 'observed', 'uncertain'].includes(native.delivery))) return;
+      const file = await findClaudeTranscript(configDirOf(request.profile), nativeSessionId, request.project.cwd);
+      const hasTranscriptConversation = file && await hasClaudeConversation(file, session).catch(() => true);
+      assertCurrent();
+      if (hasTranscriptConversation || hasLiveConversation()) return;
+    }
+    request.commitDispatchFence({ backendId, slashCommand: true, renderedText: request.sourceText ?? request.input.text });
+    return { settled: true };
+  }
+
+  async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
+    return await host.withSessionLock(request.session.id, async () => {
       const session = host.getSession(request.session.id);
       if (this.clearing.has(session.id)) throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
+      const sourceText = request.sourceText ?? request.input.text;
+      const newTopic = host.standing?.newTopic?.(request.session.id, sourceText);
+      if (newTopic) {
+        const settled = await this.settleEmptyTopic(host, request);
+        if (settled) return settled;
+      }
       const runtime = await this.ensureRuntime(host, session, request.project, request.profile, true);
       const guardedRequest: NativeBackendSendRequest = { ...request, commitDispatchFence: binding => {
         if (this.clearing.has(session.id) || host.getSession(session.id).nativeSessionId !== runtime.nativeSessionId) {
@@ -386,11 +430,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         return request.commitDispatchFence(binding);
       } };
       await runtime.start();
+      // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
+      if (newTopic) { await runtime.send(guardedRequest, { deliverText: '/clear', command: true }); return; }
       // Only a message naming a `/token` needs the catalog; one that cannot be listed is sent as
       // typed and judged by its text alone.
-      const sourceText = request.sourceText ?? request.input.text;
-      // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
-      if (host.standing?.newTopic?.(request.session.id, sourceText)) { await runtime.send(guardedRequest, { deliverText: '/clear', command: true }); return; }
       const items = slashTokens(sourceText).length
         ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, standingArgs(host, request.project, session)).catch(() => undefined)
         : undefined;

@@ -6,14 +6,14 @@ import { blobSha256 } from '../journal/blob-store.js';
 import { servingKey } from '../journal/ingest.js';
 import { META_PREFIX, TOMBSTONE_KIND, type Journal, type SessionBlobResult } from '../journal/journal.js';
 import { materializeRowImages } from './budget.js';
-import { timelineRuns } from './fold.js';
+import { timelineRuns, type FoldChat } from './fold.js';
 import type { TimelineTables } from './tables.js';
 
 export interface TruncatedRowExpanderDeps {
   journal: Journal;
   tables: TimelineTables;
   listRuns: (sessionId: string) => Run[];
-  nativeChatId?: (sessionId: string) => string | undefined;
+  nativeChat?: (sessionId: string) => FoldChat | undefined;
   maxEntries?: number;
   maxBytes?: number;
 }
@@ -62,8 +62,8 @@ export class TruncatedRowExpander {
     if (!events.length) return undefined;
     events.sort((a, b) => a.sequence - b.sequence);
     const runs = stored.lane === 'main' && preview.kind === 'user' ? timelineRuns(this.deps.listRuns(sessionId)) : [];
-    const chatId = stored.lane === 'main' ? this.deps.nativeChatId?.(sessionId) : undefined;
-    const items = buildTimeline(projectEvents(events), runs, undefined, undefined, chatId);
+    const chat = stored.lane === 'main' ? this.deps.nativeChat?.(sessionId) : undefined;
+    const items = buildTimeline(projectEvents(events), runs, undefined, undefined, chat?.nativeSessionId, undefined, chat?.previousNativeSessionIds);
     const matched = items.find(item => item.key === stored.key) ?? (items.length === 1 && items[0]!.kind === preview.kind ? items[0] : undefined);
     if (!matched) return undefined;
     const rebuilt = { ...rowContent(matched, { pos: stored.pos, turn: stored.turn }), key: stored.key } as RowContent;

@@ -91,7 +91,7 @@ function openHost(sessionId: string, source: TranscriptSource): PipelineHost {
   const feed = new JournalFeed(journal);
   const ingest = new TranscriptIngest({ journal, source: id => (id === sessionId ? source : undefined) });
   const timeline = new TimelineService({
-    db, journal, listRuns: () => [], nativeChatId: () => source.identity(),
+    db, journal, listRuns: () => [], nativeChat: () => ({ nativeSessionId: source.identity() }),
     coldSweep: false, busy: () => false, debounceMs: 0, rebuildSettleMs: 0,
   });
   const key = laneKey(sessionId, 'main');
@@ -123,7 +123,7 @@ export async function foldedFromScratch(sourceDb: DatabaseSync, sessionId: strin
   const insertEvent = scratchDb.prepare('INSERT INTO journal_events(session_id, seq, kind, native_id, rev, turn_id, at, digest, blob_ref, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   for (const row of events) insertEvent.run(row.session_id!, row.seq!, row.kind!, row.native_id!, row.rev!, row.turn_id!, row.at!, row.digest!, row.blob_ref!, row.payload!);
   const scratchTimeline = new TimelineService({
-    db: scratchDb, journal: scratchJournal, listRuns: () => [], nativeChatId: () => nativeChatId,
+    db: scratchDb, journal: scratchJournal, listRuns: () => [], nativeChat: () => ({ nativeSessionId: nativeChatId }),
     coldSweep: false, busy: () => false, debounceMs: 0, rebuildSettleMs: 0,
   });
   try {

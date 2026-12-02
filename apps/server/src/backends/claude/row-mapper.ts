@@ -443,7 +443,8 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
     }
     const raw = stripPastedContent(rowText(content)).trim();
     const typed = commandPrompt(raw);
-    const text = hooks.promptText?.(typed) ?? typed;
+    // `/clear` is shared with the terminal. Only an attributed Run supplies its Riffet text.
+    const text = typed === '/clear' ? typed : hooks.promptText?.(typed) ?? typed;
     if (text && !toolResults.length) {
       // A task's report is stored as a user-role row the CLI injected. Unless it is transcript-only,
       // it opens the turn the reply belongs to, but it is not a human prompt: rendering its XML as one buries
@@ -537,7 +538,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
       // turn boundary, and a compaction it cut short is still reported.
       const interrupted = raw.startsWith(INTERRUPTED_MARKER);
       if (!interrupted) {
-        const commandId = hooks.commandForUserMessage?.({ uuid, ...(promptId ? { promptId } : {}), text });
+        const commandId = typed === '/clear' ? undefined : hooks.commandForUserMessage?.({ uuid, ...(promptId ? { promptId } : {}), text });
         events.push({ ...base(0), runId: state.turnId, type: 'user_message_chunk', data: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text }, ...(commandId ? { commandId } : {}) } });
       }
       if (activities) {

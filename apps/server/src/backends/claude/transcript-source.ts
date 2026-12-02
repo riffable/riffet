@@ -11,7 +11,7 @@ import { projectOversizedClaudeRow } from './context-transcript.js';
 import { activeTurnOf, initialState, isNotificationText, reduce } from './session-state.js';
 import { ClaudeSubagentDiscovery, type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, readImageSnapshot, type ClaudeTranscriptHooks, type MapperState } from './row-mapper.js';
-import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, leadingRowType, MAPPED_TYPES, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, isClaudeSyntheticPlaceholder, isClearCommandRow, leadingRowType, MAPPED_TYPES, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
 import { ClaudeLiveDrafts, type LiveDrift } from './live/drafts.js';
 import type { ClaudeScreenFeed } from './live/feed.js';
 import { LaneRead, NO_TIME, OpenCalls, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLine, parseLineText, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
@@ -75,6 +75,26 @@ function parseScannedRow(file: string, stamp: TranscriptFileStamp, line: Transcr
 
 const INPUT_ROWS = new Set(['user', 'queue-operation']);
 const LATER_TURN_ROWS = new Set(['user', 'queue-operation', 'system']);
+const CONVERSATION_ROWS = new Set(['user', 'assistant']);
+
+/** Check only the current native transcript, including prompts sent outside Riffet. */
+export async function hasClaudeConversation(path: string, session: Session): Promise<boolean> {
+  const stamp = await captureTranscriptFile(path);
+  const state: MapperState = { turnAt: '', calls: new Map(), tasks: new Map(), activities: new ClaudeActivities(session.id) };
+  for await (const line of transcriptLines(path, { stamp, allowAppend: true })) {
+    const row = await parseScannedRow(path, stamp, line, undefined, CONVERSATION_ROWS);
+    if (!row || row.isSidechain === true || row.agentId !== undefined
+      || (row.sessionId !== undefined && row.sessionId !== session.nativeSessionId)) continue;
+    if (row.type === 'assistant' && row.message && row.isMeta !== true && !isClaudeSyntheticPlaceholder(row)) return true;
+    if (row.type !== 'user') continue;
+    if (claudeRowSignals(row).some(signal => signal.type === 'prompt' && !signal.slash)) return true;
+    // Older transcripts can omit `origin` on a regular prompt. Read it with the same filters as history.
+    const message = mapRow(row, line.start, session, state, {}).find(event => event.type === 'user_message_chunk');
+    const text = message && promptText(message);
+    if (text && !text.startsWith('/') && !text.startsWith('!')) return true;
+  }
+  return false;
+}
 
 /** What a receipt scan keeps of a transcript suffix, in file order: the CLI's queue moves and its prompt rows. */
 type SuffixStep =
@@ -88,7 +108,7 @@ type SuffixStep =
 /** A human prompt of the suffix; `queued` when the CLI ran it from its queue, placed at the row that queued it. */
 interface SuffixPrompt { event: NativeWorkbenchEvent; offset: number; at: number; queued?: true }
 
-function promptText(event: NativeWorkbenchEvent): string | undefined {
+function promptText(event: Pick<NativeWorkbenchEvent, 'data'>): string | undefined {
   const text = (event.data.content as { text?: unknown } | undefined)?.text;
   return typeof text === 'string' ? text : undefined;
 }
@@ -182,6 +202,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   private lanes?: { owner: LaneWriter; generation: string; writers: Map<string, LaneWriter>; bound: Map<string, { spawner: LaneWriter; info: string }>; read: Map<string, string> };
 
   private readonly inputCommands = new Map<string, string>();
+  private clearRuns: readonly Run[] = [];
   private inputScan?: string;
   private readonly repairedInputs = new Set<string>();
 
@@ -198,6 +219,26 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     return { ...hooks, commandForUserMessage: hooks.inputRuns
       ? message => this.inputCommands.get(message.uuid)
       : hooks.commandForUserMessage };
+  }
+
+  /** Claude writes the local command to the file opened by the confirmed clear handoff. */
+  commandForClear(row: ClaudeRow, fileIndex: number): string | undefined {
+    const previous = this.options.previousNativeSessionIds?.() ?? [];
+    const before = previous[fileIndex - 1];
+    const after = previous[fileIndex] ?? this.options.nativeSessionId();
+    const at = Date.parse(row.timestamp ?? '');
+    if (!before || !after || row.sessionId !== after || !row.uuid || !Number.isFinite(at)) return undefined;
+    const candidates = this.clearRuns.filter(run => {
+      const native = run.native!;
+      const timing = native.timings;
+      if (native.nativeSessionId !== before || timing?.dispatchAt === undefined || at < timing.dispatchAt) return false;
+      if (native.nativeMessageId && !native.nativeMessageId.endsWith(`:${row.uuid}:0`)) return false;
+      return timing.inputSentAt === undefined
+        ? native.delivery === 'dispatching'
+        : run.state === 'completed' && at <= timing.inputSentAt;
+    });
+    if (candidates.length === 1) return candidates[0]!.commandId;
+    return undefined;
   }
 
   identity(): string | undefined {
@@ -395,7 +436,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
           }
           continue;
         }
-        if (row.type !== 'user') continue;
+        if (row.type !== 'user' || isClearCommandRow(row)) continue;
         const prompt = signals.some(signal => signal.type === 'prompt');
         const human = typeof row.uuid === 'string' && row.isMeta !== true && row.isCompactSummary !== true && row.isVisibleInTranscriptOnly !== true
           && (record(row.origin)?.kind === undefined || record(row.origin)?.kind === 'human');
@@ -453,6 +494,8 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     const runs = this.options.hooks?.inputRuns?.();
     const nativeSessionId = this.options.nativeSessionId();
     if (!runs || !nativeSessionId) return [];
+    this.clearRuns = runs.filter(run => run.native?.backendId === 'claude' && run.native.slashCommand === true
+      && run.native.input.text.trim() === '/new' && run.native.renderedText?.trim() === '/clear');
     const fences = runs.flatMap(run => {
       const native = run.native;
       if (native?.backendId !== 'claude' || native.nativeSessionId !== nativeSessionId || !native.nativeInputBoundary) return [];
@@ -516,7 +559,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
           else if (row.operation === 'remove') steps.push({ op: 'remove', ...(text !== undefined ? { text } : {}) });
           continue;
         }
-        if (row.type !== 'user') continue;
+        if (row.type !== 'user' || isClearCommandRow(row)) continue;
         const prompt = claudeRowSignals(row).some(signal => signal.type === 'prompt');
         const human = typeof row.uuid === 'string' && row.isMeta !== true && row.isCompactSummary !== true && row.isVisibleInTranscriptOnly !== true
           && (record(row.origin)?.kind === undefined || record(row.origin)?.kind === 'human');

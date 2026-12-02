@@ -81,6 +81,8 @@ export class ClaudeSessionRuntime {
   private replayedTurn = false;
   /** Counts the turns that have started, so a stop can tell "my turn ended" from "another began". */
   private turnSeq = 0;
+  /** A prompt hook can arrive before the conversation is committed to its transcript. */
+  private conversationSubmitted = false;
   /** Last sign of life from the CLI (a hook, transcript growth), for the long-silence notice. */
   private lastActivityAt = Date.now();
   private silenceNoticed = false;
@@ -324,6 +326,7 @@ export class ClaudeSessionRuntime {
 
   /** Polling the transcript, so each settled response reaches the ledger without a backfill read. */
   get recordsUsage(): boolean { return this.monitorStarted && !this.disposed; }
+  get hasConversation(): boolean { return this.conversationSubmitted; }
 
   async monitor(): Promise<void> {
     if (this.monitorStarted || this.disposed) return;
@@ -476,6 +479,7 @@ export class ClaudeSessionRuntime {
    * to publish alongside; the phase in it is always the state's.
    */
   private dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition {
+    if (signal.type === 'prompt' && signal.source === 'hook' && !signal.slash) this.conversationSubmitted = true;
     const transition = reduce(this.state, signal);
     // The CLI queue can drain while the reported phase stays idle, including after screen convergence.
     const queueDrained = this.state.cliQueue.length > 0 && transition.state.cliQueue.length === 0;

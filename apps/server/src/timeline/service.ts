@@ -7,7 +7,7 @@ import { hasTurnEnded, servingKey, turnMetaId } from '../journal/ingest.js';
 import type { BlobWriter } from './budget.js';
 import { ColdTimelineSweeper } from './cold-sweep.js';
 import { TruncatedRowExpander } from './expand.js';
-import { generationOf, LaneFold, rowFrames, type FoldContext, type FoldInputs, type ResetReason, type RowEntry, type TimelineChange } from './fold.js';
+import { generationOf, LaneFold, rowFrames, type FoldChat, type FoldContext, type FoldInputs, type ResetReason, type RowEntry, type TimelineChange } from './fold.js';
 import { LaneFinder } from './find.js';
 import { aggregateSessionOutputs, OutputDiffCache, readSessionOutputDiff, summaryChangesToOutputs, type StoredRowOutput } from './outputs.js';
 import { rowOf, TimelineTables, type StoredSubagentSummary } from './tables.js';
@@ -32,8 +32,8 @@ export interface TimelineDeps {
   listRuns(sessionId: string): Run[];
   /** Committed run changes (`Store.onRunChanged`). */
   onRunChanged?(listener: (run: Run) => void): () => void;
-  /** The native chat a session's main lane is read from (`Session.nativeSessionId`). */
-  nativeChatId?(sessionId: string): string | undefined;
+  /** The current and previous native chats of the session's main lane. */
+  nativeChat?(sessionId: string): FoldChat | undefined;
   /** A session's background jobs, by the tool call that started each. */
   listJobs?(sessionId: string): NativeJob[];
   onJobChanged?(listener: (sessionId: string, job: NativeJob) => void): () => void;
@@ -134,7 +134,7 @@ export class TimelineService {
       journal: deps.journal,
       tables: this.tables,
       listRuns: id => deps.listRuns(id),
-      ...(deps.nativeChatId ? { nativeChatId: id => deps.nativeChatId!(id) } : {}),
+      ...(deps.nativeChat ? { nativeChat: id => deps.nativeChat!(id) } : {}),
       ...(deps.expandedRowCacheEntries !== undefined ? { maxEntries: deps.expandedRowCacheEntries } : {}),
       ...(deps.expandedRowCacheBytes !== undefined ? { maxBytes: deps.expandedRowCacheBytes } : {}),
     });
@@ -589,8 +589,8 @@ export class TimelineService {
 
   private inputs(sessionId: string, lane: SyncLane): FoldInputs {
     // A subagent's lane is folded as the web folded it: without runs, jobs or chat (`SubagentSession`).
-    if (lane !== 'main') return { runs: [], jobs: [], chatId: undefined };
-    return { runs: this.deps.listRuns(sessionId), jobs: this.deps.listJobs?.(sessionId) ?? [], chatId: this.deps.nativeChatId?.(sessionId) };
+    if (lane !== 'main') return { runs: [], jobs: [], chat: undefined };
+    return { runs: this.deps.listRuns(sessionId), jobs: this.deps.listJobs?.(sessionId) ?? [], chat: this.deps.nativeChat?.(sessionId) };
   }
 
   /** Folds a step of what the lane's log gained; false when more is left for the next. */
@@ -611,7 +611,7 @@ export class TimelineService {
     } else {
       if (work.runs) hot.fold.setInputs(this.inputs(sessionId, lane));
       for (const job of work.jobs) hot.fold.setJob(job);
-      if (lane === 'main') hot.fold.setChat(this.deps.nativeChatId?.(sessionId));
+      if (lane === 'main' && !work.runs) hot.fold.setChat(this.deps.nativeChat?.(sessionId));
       for (const toolCallId of work.subagents) hot.fold.decorationChanged(toolCallId);
       caughtUp = hot.fold.sync(step);
       hot.fold.flush();

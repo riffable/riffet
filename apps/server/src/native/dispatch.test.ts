@@ -978,6 +978,24 @@ describe('NativeDispatcher durable delivery', () => {
     expect(native.writes).toEqual([{ sessionId: session.id, text: '/clear' }]);
   });
 
+  it('completes a fenced empty new topic without starting the runtime', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = createSession(), run = accept(session.id, 'empty-topic', '/new');
+    const native = Object.assign(new FakeNative(store), {
+      async settleBeforeLaunch(_session, _run, fence) {
+        fence({ slashCommand: true, renderedText: '/new' });
+        return { settled: true };
+      },
+    } satisfies Pick<NativeDispatcherBackend, 'settleBeforeLaunch'>);
+    const runtime = makeRuntime(), send = dispatcher(store, native, runtime, workspace);
+    cleanups.push(() => store.close(), () => send.close());
+    send.kick();
+    await until(() => store.getRun(run.id).state === 'completed', 'empty topic settlement');
+    expect(store.getRun(run.id).native).toMatchObject({ delivery: 'input_sent', stage: 'command_sent', renderedText: '/new' });
+    expect(runtime.ensureCalls).toEqual([]);
+    expect(native.writes).toEqual([]);
+  });
+
   it('routes a brand-new session\'s first message through the positional argv path', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession(), run = accept(session.id, 'first-message', 'inspect the project');

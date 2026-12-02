@@ -1718,7 +1718,7 @@ describe('Claude sending into the composer', () => {
    * Start one send on a faked clock. The promise is handed back inside an object on purpose: an
    * async function that returns it would adopt it and wait for the receipt the test is about to fake.
    */
-  const startSend = async (h: FakeHarness, screens: string[]): Promise<{ sending: Promise<void> }> => {
+  const startSend = async (h: FakeHarness, screens: string[]) => {
     await h.open();
     await h.deliverSessionStart('default');
     h.control.screens = screens;
@@ -1754,6 +1754,47 @@ describe('Claude sending into the composer', () => {
     expect(h.launches).toHaveLength(1);
     await h.deliver({ hook_event_name: 'SessionStart', source: 'clear', session_id: opened.nativeSessionId, riffet_owner: session.id });
     expect(h.getSession().nativeSessionId).toBe(next);
+  });
+
+  it('settles an empty main topic without opening Claude and clears a topic with a committed message', async () => {
+    const h = await makeHarness();
+    h.host.standing = { launch: () => undefined, newTopic: (_id, text) => text.trim() === '/new' };
+    const first = h.getSession().nativeSessionId!;
+    h.store.update({ nativeSessionId: undefined });
+    const fence = vi.fn(() => ({} as Run));
+    await expect(h.adapter.settleBeforeLaunch(h.host, { ...request(h, '/new'), commitDispatchFence: fence })).resolves.toEqual({ settled: true });
+    expect(fence).toHaveBeenCalledWith({ backendId: 'claude', slashCommand: true, renderedText: '/new' });
+    expect(h.launches).toHaveLength(0);
+
+    h.store.update({ nativeSessionId: first });
+    const opened = await h.open();
+    watchNativeId(h);
+    await h.deliverSessionStart('default');
+    const next = randomUUID();
+    // The dispatcher fenced a normal input before Claude's write reached the filesystem.
+    h.host.listRuns = () => [{ native: { nativeSessionId: first, slashCommand: false, delivery: 'input_sent' } } as Run];
+    const send = h.adapter.send(h.host, request(h, '/new'));
+    await waitFor(() => h.control.keys.some(keys => keys.includes('Enter')) || undefined);
+    expect(h.control.pastes).toEqual(['/clear']);
+    // When the next runtime replays history this old prompt must stay in the old topic.
+    await appendRows(h, humanRow('old-topic'), durationRow());
+    const nextPath = join(dirname(h.transcriptPath), next + '.jsonl');
+    await appendRows({ ...h, transcriptPath: nextPath }, {
+      type: 'user', sessionId: next, message: { role: 'user', content: '<command-name>/clear</command-name>\n<command-args></command-args>' },
+    });
+    await h.deliver({ hook_event_name: 'SessionStart', source: 'clear', session_id: next, riffet_owner: h.getSession().id, transcript_path: nextPath });
+    await send;
+    await expect(h.adapter.send(h.host, request(h, ' /new '))).resolves.toEqual({ settled: true });
+    expect(h.getSession()).toMatchObject({ nativeSessionId: next, previousNativeSessionIds: [first], terminalId: opened.terminalId });
+    expect(h.control.pastes).toEqual(['/clear']);
+    expect(h.launches).toHaveLength(1);
+
+    await appendRows({ ...h, transcriptPath: nextPath }, { ...humanRow('manual-prompt'), origin: undefined });
+    await expect(h.adapter.settleBeforeLaunch(h.host, request(h, '/new'))).resolves.toBeUndefined();
+
+    const withAttachment = request(h, '/new');
+    withAttachment.input.attachmentIds.push('image');
+    await expect(h.adapter.settleBeforeLaunch(h.host, withAttachment)).rejects.toMatchObject({ code: 'NATIVE_COMMAND_ARGUMENTS' });
   });
 
   it('drains the old transcript for a durable receipt before binding a terminal /clear', async () => {
@@ -2067,13 +2108,13 @@ describe('Claude status while a turn runs', () => {
 
     // A send in flight owns the web turn the Stop hook would otherwise close.
     const prompt = 'riffet 肯定需要可以批准 plan';
-    const pending = (h.adapter.send(h.host, {
+    const pending = h.adapter.send(h.host, {
       session, project: h.host.getProject(session.projectId), profile: h.profile,
       commandId: 'command-stop', runId: 'run-stop',
       input: { text: prompt, attachmentIds: [], context: [] },
       config: { mode: 'agent' },
       commitDispatchFence: () => ({} as Run),
-    }) satisfies Promise<void>).catch(() => undefined);
+    }).catch(() => undefined);
     await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
     await h.deliver({
       hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,

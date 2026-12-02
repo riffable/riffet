@@ -1,4 +1,4 @@
-import type { NativeActivity, NativeJob, NativeWorkbenchEvent, Run, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import type { NativeActivity, NativeJob, NativeWorkbenchEvent, Run, Session, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { PENDING_ROW_POS, type SyncLane, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
 import { buildTimeline, IncrementalTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
 import type { TimelineItem } from '../../../../packages/timeline/src/model.js';
@@ -50,7 +50,7 @@ export { rowFrames, timelineRuns, type ResetReason, type RowEntry, type Timeline
  */
 
 /** Bumped when a change to the fold rules must refold every lane: it changes every lane's generation. */
-export const FOLD_VERSION = 20;
+export const FOLD_VERSION = 21;
 const READ_BATCH = 2000;
 const TERMINAL_RUN = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);
@@ -58,7 +58,14 @@ const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);
 /** `epoch` counts the times a lane's rows were dropped for being cold: it changes the generation, so a client holding the old rows is sent a snapshot. */
 export const generationOf = (journalGeneration: string | undefined, epoch = 0): string => sha1(`${journalGeneration ?? ''}\n${FOLD_VERSION}${epoch ? `\n${epoch}` : ''}`);
 
-export interface FoldInputs { runs: Run[]; jobs: NativeJob[]; chatId: string | undefined }
+export type FoldChat = Pick<Session, 'nativeSessionId' | 'previousNativeSessionIds'>;
+export interface FoldInputs { runs: Run[]; jobs: NativeJob[]; chat: FoldChat | undefined }
+
+function sameChat(left: FoldChat | undefined, right: FoldChat | undefined): boolean {
+  const previous = left?.previousNativeSessionIds ?? [];
+  const next = right?.previousNativeSessionIds ?? [];
+  return left?.nativeSessionId === right?.nativeSessionId && previous.length === next.length && previous.every((id, index) => id === next[index]);
+}
 
 export interface FoldContext {
   journal: Journal;
@@ -108,7 +115,7 @@ export class LaneFold {
   private runSigs = new Map<string, string>();
   private runFailures = new Map<string, string>();
   private jobs = new Map<string, NativeJob>();
-  private chatId: string | undefined;
+  private chat: FoldChat | undefined;
   /** Changes made since the last `take`, for subscribers. */
   private out: { upserts: TimelineRow[]; deletes: Array<{ key: string; seq: number }>; turns: Map<string, TurnOutlineV3> } = { upserts: [], deletes: [], turns: new Map() };
   /** Whether any tool row's pre-truncation file outputs changed since the last `takeOutputsDirty`. */
@@ -150,8 +157,8 @@ export class LaneFold {
 
   /** New runs, jobs or chat; a run change that reaches into a folded turn unfreezes it. */
   setInputs(inputs: FoldInputs, opening = false): void {
-    const chatChanged = this.chatId !== inputs.chatId;
-    this.chatId = inputs.chatId;
+    const chatChanged = !sameChat(this.chat, inputs.chat);
+    if (chatChanged) this.chat = inputs.chat;
     for (const job of inputs.jobs) this.setJob(job);
     const runs = timelineRuns(inputs.runs);
     const sigs = new Map(runs.map(run => [run.id, runSignature(run)]));
@@ -161,7 +168,7 @@ export class LaneFold {
     const previous = this.runs;
     this.runs = runs;
     const previousFailures = this.runFailures;
-    this.runFailures = boundRunFailures(this.runs, this.chatId);
+    this.runFailures = boundRunFailures(this.runs, this.chat?.nativeSessionId);
     const failureChanges = [...new Set([...previousFailures.keys(), ...this.runFailures.keys()])]
       .filter(turnId => previousFailures.get(turnId) !== this.runFailures.get(turnId));
     if (failureChanges.length) this.reproject = true;
@@ -182,8 +189,8 @@ export class LaneFold {
     return new IncrementalTimeline({ ...this.seed, ...(this.journalGeneration ? { log: { generation: this.journalGeneration, from: this.windowStart } } : {}) });
   }
 
-  setChat(chatId: string | undefined): void {
-    if (this.chatId !== chatId) this.setInputs({ chatId, runs: this.runs, jobs: [] });
+  setChat(chat: FoldChat | undefined): void {
+    if (!sameChat(this.chat, chat)) this.setInputs({ chat, runs: this.runs, jobs: [] });
   }
 
   /** Compare persisted derived rows with the exact Run error, including updates made while the lane was cold. */
@@ -696,7 +703,7 @@ export class LaneFold {
     }
     this.reproject = false;
     this.fresh = [];
-    this.items = this.timeline.build(this.projected, this.runs, this.jobs, this.chatId);
+    this.items = this.timeline.build(this.projected, this.runs, this.jobs, this.chat?.nativeSessionId, this.chat?.previousNativeSessionIds);
     this.places = rowPlaces(this.items, { base: this.windowStart });
   }
 

@@ -639,6 +639,8 @@ export interface NativeBackendDriver {
 
   /** `initialPrompt` is only supplied to backends whose capabilities declare `supportsInitialPromptArgs`. */
   openOrResume(host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig, options?: NativeBackendOpenOptions): Promise<NativeBackendOpenResult>;
+  /** Settle an empty standing /new before spawning the CLI. Returning void keeps ordinary dispatch. */
+  settleBeforeLaunch?(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }>;
   /** `settled`: the driver carried the message out itself and no native turn follows; its run completes now. */
   send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }>;
   /** Append to exactly this active turn; never starts a turn or falls back to a queued send. */

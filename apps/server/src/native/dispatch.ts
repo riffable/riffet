@@ -44,6 +44,7 @@ export interface NativeDispatcherBackend {
   status(sessionId: string): NativeStatus;
   /** Whether a driver is bound to the session; without it every session counts as possibly live. */
   hasRuntime?(sessionId: string): boolean;
+  settleBeforeLaunch?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { settled: true }>;
   /** `settled`: the backend carried the message out itself and no native turn follows. */
   sendRun?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options?: { now?: boolean; expectedStop?: NativeStopRequest }): Promise<void | { settled: true }>;
   supportsSteer?(session: Session): Promise<boolean>;

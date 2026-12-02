@@ -529,7 +529,7 @@ export async function createApp(options: AppOptions = {}) {
     listJobs:id=>nativeBackends.listJobs(id),onJobChanged:listener=>nativeBackends.onJobChanged(listener),
     activity:id=>store.sessionActivity(id),
     projectRoot:id=>{try{const session=store.getSession(id);const project=store.getProject(session.projectId);return project.system==='quick-chat'||project.system==='assistant'?undefined:project.cwd;}catch{return undefined;}},
-    nativeChatId:id=>{try{const session=store.getSession(id);return session.nativeSessionId;}catch{return undefined;}},deleted:id=>store.isSessionDeleted(id)});
+    nativeChat:id=>{try{const {nativeSessionId,previousNativeSessionIds}=store.getSession(id);return {nativeSessionId,previousNativeSessionIds};}catch{return undefined;}},deleted:id=>store.isSessionDeleted(id)});
   pluginAgentsRef=createPluginAgentHostFactory({store,settings,nativeBackends,auth,team,memberMain:id=>memberMainRef?.(id),sessionCommands,dispatch,ingest,timeline});
   cacheRegistry.register({name:'store',stats:()=>store.cacheStats(),trim:()=>store.trimCaches()});
   cacheRegistry.register({name:'timeline',stats:()=>timeline.cacheStats(),trim:()=>timeline.trimCaches()});

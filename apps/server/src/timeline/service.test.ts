@@ -7,7 +7,7 @@ import type { NativeJob, NativeRunDetails, NativeWorkbenchEvent, Run, WorkbenchE
 import { PENDING_ROW_POS, SYNC_BUDGET, type SyncLane, type TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import { buildTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
 import { projectEvents } from '../../../../packages/timeline/src/projectEvents.js';
-import { timelineRuns } from './fold.js';
+import { timelineRuns, type FoldChat } from './fold.js';
 import { timelineRows } from '../../../../packages/timeline/src/rows.js';
 import { JournalLaneWriter, subagentMetaId, turnMetaId } from '../journal/ingest.js';
 import { Journal, laneKey } from '../journal/journal.js';
@@ -24,7 +24,7 @@ beforeEach(async () => { dir = await realpath(await mkdtemp(join(tmpdir(), 'riff
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 /** One database, journal, writer and timeline service; `reopen` is a restart. */
-function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebuildSettleMs?: number; jobs?: NativeJob[]; stepRows?: number; idleSince?: string; activity?: (id: string) => { at?: string; running: boolean } | undefined } = {}) {
+function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebuildSettleMs?: number; jobs?: NativeJob[]; stepRows?: number; chat?: () => FoldChat; idleSince?: string; activity?: (id: string) => { at?: string; running: boolean } | undefined } = {}) {
   const db = new DatabaseSync(path);
   const journal = new Journal(db);
   const writer = JournalLaneWriter.open(journal, S);
@@ -32,18 +32,19 @@ function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebu
   const runListeners = new Set<(run: Run) => void>();
   const jobListeners = new Set<(sessionId: string, job: NativeJob) => void>();
   const ranges: number[] = [];
+  const chat: () => FoldChat = options.chat ?? (() => ({ nativeSessionId: 'chat-1' }));
   const range = journal.range.bind(journal);
   journal.range = (key, after, limit) => { ranges.push(after); return range(key, after, limit); };
   const service = new TimelineService({
     db, journal, listRuns: () => runs, onRunChanged: listener => { runListeners.add(listener); return () => runListeners.delete(listener); },
-    nativeChatId: () => 'chat-1', listJobs: () => options.jobs ?? [],
+    nativeChat: chat, listJobs: () => options.jobs ?? [],
     onJobChanged: listener => { jobListeners.add(listener); return () => jobListeners.delete(listener); },
     coldSweep: false, busy: () => false, activity: options.activity ?? (() => ({ at: options.idleSince ?? new Date().toISOString(), running: false })),
     debounceMs: options.debounceMs ?? 5, ...(options.rebuildSettleMs !== undefined ? { rebuildSettleMs: options.rebuildSettleMs } : {}), ...(options.stepRows ? { stepRows: options.stepRows } : {}),
   });
   const frames: TimelineChange[] = [];
   return {
-    db, journal, writer, runs, service, frames, ranges,
+    db, journal, writer, runs, service, frames, ranges, chat,
     setRun(run: Run) { const at = runs.findIndex(item => item.id === run.id); if (at >= 0) runs[at] = run; else runs.push(run); for (const listener of runListeners) listener(run); },
     setJob(job: NativeJob) { for (const listener of jobListeners) listener(S, job); },
     listen(lane: SyncLane = 'main') { return service.subscribe(S, lane, change => frames.push(change)); },
@@ -97,7 +98,8 @@ function foldedFromScratch(env: ReturnType<typeof open>, lane: SyncLane = 'main'
     .map(entity => ({ ...(entity.payload as object), sessionId: S, sequence: entity.identity }) as WorkbenchEvent);
   const runs = lane === 'main' ? timelineRuns(env.runs) : [];
   const generation = env.journal.peek(key)?.generation;
-  return timelineRows(buildTimeline(projectEvents(events), runs, undefined, undefined, lane === 'main' ? 'chat-1' : undefined, generation ? { generation, from: 1 } : undefined));
+  const chat = lane === 'main' ? env.chat() : undefined;
+  return timelineRows(buildTimeline(projectEvents(events), runs, undefined, undefined, chat?.nativeSessionId, generation ? { generation, from: 1 } : undefined, chat?.previousNativeSessionIds));
 }
 
 const withoutSeq = (rows: TimelineRow[]) => rows.map(({ seq: _seq, rev: _rev, ...row }) => row);
@@ -115,6 +117,51 @@ function expectContiguous(frames: TimelineChange[], headSeq: number, from = 1): 
 }
 
 describe('timeline service', () => {
+  it('joins historical Claude clear echoes across native chats and preserves a later terminal clear', async () => {
+    let chat: FoldChat = { nativeSessionId: 'chat-1' };
+    const options = { chat: () => chat, stepRows: 1 };
+    const newTopic = (id: string, nativeSessionId: string) => nativeRun(id, 'completed', '/new', {
+      backendId: 'claude', nativeSessionId, delivery: 'input_sent', slashCommand: true, renderedText: '/clear',
+      timings: { dispatchAt: Date.parse(stamp(tick + 1)), inputSentAt: Date.parse(stamp(tick + 4)) },
+    });
+    let env = open(undefined, options);
+    const first = newTopic('new-1', 'chat-1');
+    env.setRun(first);
+    const firstClear = user('claude:chat-4:first:0', 'first', '/clear');
+    commit(env, firstClear);
+    await env.ready();
+
+    // A rebuild can stamp every echo with the same latest native chat, even through repeated /new.
+    tick += 5;
+    const second = newTopic('new-2', 'chat-2');
+    env.setRun(second);
+    const secondClear = user('claude:chat-4:second:0', 'second', '/clear');
+    commit(env, secondClear);
+    tick += 5;
+    const unrecorded = newTopic('new-3', 'chat-3');
+    chat = { nativeSessionId: 'chat-4', previousNativeSessionIds: ['chat-1', 'chat-2', 'chat-3'] };
+    env.setRun(unrecorded);
+    tick += 5;
+    const manualClear = user('claude:chat-4:manual:0', 'manual', '/clear');
+    commit(env, manualClear);
+    await env.ready();
+
+    const rows = env.all();
+    expect(rows.flatMap(row => row.kind === 'user' ? [[row.text, row.event.nativeId, row.runId]] : [])).toEqual([
+      ['/new', firstClear.nativeId, first.id], ['/new', secondClear.nativeId, second.id],
+      ['/new', undefined, unrecorded.id], ['/clear', manualClear.nativeId, undefined],
+    ]);
+    expect(withoutSeq(rows)).toEqual(foldedFromScratch(env));
+    env.close();
+
+    env = open(undefined, options);
+    env.runs.push(first, second, unrecorded);
+    try {
+      await env.ready();
+      expect(env.all()).toEqual(rows);
+    } finally { env.close(); }
+  });
+
   it('merges a falsely split continuation back into its original turn across restart', async () => {
     let env = open(undefined, { stepRows: 1 });
     commit(env, user('original', 't1', 'work'));

@@ -920,7 +920,7 @@ cd ../macos
 | Worktree 徽标 | `Header.tsx:265` | ✅ 标题与侧栏项目头显示分支与「Worktree」 | — |
 | **子 Agent 与后台任务计数和弹层** | `SessionWorkActions.tsx` | ✅ 工具栏计数（运行中带点），弹层列出并可打开子 Agent | — |
 | **对话 ⇄ 终端整页切换**、对话下方半屏终端抽屉 | `NativeSession.tsx:414,562` | ✅ ⇧⌘T 整页切换；对话下方终端抽屉 | — |
-| 发送 `/summarize` 这类只在 TUI 输出的命令后自动打开终端 | `NativeSession.tsx:664` | ✅ 移植 `commandNeedsTerminal`；Claude Code 的命令总是打开 | — |
+| 发送 `/summarize` 这类只在 TUI 输出的命令后自动打开终端 | `NativeSession.tsx` | ✅ `ConversationView` 沿用 `commandNeedsTerminal`。Claude Code 的 `/compact` 和常驻主会话里的无参 `/new` 留在对话视图 | — |
 | **重新打开 / 恢复 CLI**（进程退出或参数陈旧时） | `NativeSession.tsx:338` | ✅ 离线横幅「恢复会话」与终端页「重新打开」（`POST /api/sessions/:id/start`） | — |
 | 运行中防止休眠（Wake Lock） | `NativeSession.tsx:206` | ✅ `ProcessInfo.beginActivity` | — |
 

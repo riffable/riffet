@@ -143,6 +143,35 @@ export class ExecutionAdapter {
     session = this.store.getSession(run.sessionId);
     if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', 'This conversation is archived', 409);
     if (!params.now && params.isInterrupting()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the message was not sent', 409);
+    const commitFence = (binding?: NativeDispatchBinding) => {
+      if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting; the message was not sent', 409);
+      if (!params.now && params.isInterrupting()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the message was not sent', 409);
+      const latest = this.store.getSession(session.id);
+      // No configuration comparison here: `runtime.ensure` re-reads the store and `sendRun`
+      // delivers under the live settings, so a switch made while the message waited is meant to
+      // govern it rather than fail it.
+      if (this.native.commitDispatchFence) return this.native.commitDispatchFence(runId, binding);
+      const changed = this.store.transitionNativeRun(runId, ['preparing'], {
+        delivery: 'dispatching', stage: 'input', backendId: latest.backendId,
+        ...(binding?.nativeSessionId ? { nativeSessionId: binding.nativeSessionId } : {}),
+        ...(binding?.terminalId ? { terminalId: binding.terminalId } : latest.terminalId ? { terminalId: latest.terminalId } : {}),
+        ...(binding?.terminalEpoch !== undefined ? { terminalEpoch: binding.terminalEpoch } : {}),
+        ...(binding?.baselineSequence !== undefined ? { baselineSequence: binding.baselineSequence } : {}),
+        ...(binding?.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),
+        ...(binding?.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
+        ...(binding?.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
+        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
+      });
+      if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
+      return changed;
+    };
+    if (!params.now && initial.input.text.trim() === '/new' && (await this.native.settleBeforeLaunch?.(session, run, commitFence))?.settled) {
+      const current = this.store.getRun(runId);
+      this.store.transitionNativeRun(runId, ['dispatching'], {
+        delivery: 'input_sent', stage: 'command_sent', timings: { ...current.native?.timings, inputSentAt: now() },
+      }, { state: 'completed' });
+      return { settled: true };
+    }
     // A queued input is delivered under the settings in effect when it actually starts, the way
     // DSH resolves a selection at step assembly. `initial.config` remains the record of what was
     // accepted — `sendRun` reads the live session, and what it really used lands in the fence's
@@ -232,28 +261,7 @@ export class ExecutionAdapter {
         });
       }
     } else if (this.native.sendRun) {
-      settled = (await this.native.sendRun(session, run, binding => {
-        if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting; the message was not sent', 409);
-        if (!params.now && params.isInterrupting()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the message was not sent', 409);
-        const latest = this.store.getSession(session.id);
-        // No configuration comparison here: `runtime.ensure` re-reads the store and `sendRun`
-        // delivers under the live settings, so a switch made while the message waited is meant to
-        // govern it rather than fail it.
-        if (this.native.commitDispatchFence) return this.native.commitDispatchFence(runId, binding);
-        const changed = this.store.transitionNativeRun(runId, ['preparing'], {
-          delivery: 'dispatching', stage: 'input', backendId: latest.backendId,
-          ...(binding?.nativeSessionId ? { nativeSessionId: binding.nativeSessionId } : {}),
-          ...(binding?.terminalId ? { terminalId: binding.terminalId } : latest.terminalId ? { terminalId: latest.terminalId } : {}),
-          ...(binding?.terminalEpoch !== undefined ? { terminalEpoch: binding.terminalEpoch } : {}),
-          ...(binding?.baselineSequence !== undefined ? { baselineSequence: binding.baselineSequence } : {}),
-          ...(binding?.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),
-          ...(binding?.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
-          ...(binding?.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
-          timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
-        });
-        if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
-        return changed;
-      }, params.now ? { now: true, ...(params.expectedStop ? { expectedStop: params.expectedStop } : {}) } : undefined))?.settled === true;
+      settled = (await this.native.sendRun(session, run, commitFence, params.now ? { now: true, ...(params.expectedStop ? { expectedStop: params.expectedStop } : {}) } : undefined))?.settled === true;
     } else {
       const text = await this.render(initial.input);
       const deliver = params.now ? this.native.deliverNow : this.native.deliver;

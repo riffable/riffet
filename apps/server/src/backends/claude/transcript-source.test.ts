@@ -746,6 +746,41 @@ describe('Claude transcript source', () => {
     checkSession(journal, 'wb');
   });
 
+  it('claims a /new in the next native transcript and closes terminal /clear independently', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-clear-'));
+    dirs.push(dir);
+    const first = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('old');
+    const next = new SessionFile(dir, '22222222-2222-4333-8444-555555555555');
+    const last = new SessionFile(dir, '33333333-2222-4333-8444-555555555555');
+    const content = '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>';
+    next.prompt('new', content, { promptId: undefined, origin: undefined });
+    last.prompt('terminal', content, { promptId: undefined, origin: undefined });
+    const dispatchAt = Date.UTC(2026, 9, 20);
+    const run: Run = {
+      id: 'run-new-topic', commandId: 'new-topic', sessionId: 'wb', createdAt: '', updatedAt: '', state: 'completed', prompt: '/new',
+      native: {
+        backendId: 'claude', nativeSessionId: first.id, input: { text: '/new', attachmentIds: [], context: [] }, config: { mode: 'agent' },
+        fingerprint: 'new-topic', attempt: 1, configRevision: 1, renderedText: '/clear', slashCommand: true,
+        delivery: 'input_sent', timings: { dispatchAt, inputSentAt: dispatchAt + 2000 },
+      },
+    };
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const source = () => new ClaudeTranscriptSource({
+      sessionId: 'wb', nativeSessionId: () => last.id, previousNativeSessionIds: () => [first.id, next.id],
+      locate: async id => [first, next, last].find(file => file.id === id)?.path,
+      hooks: { inputRuns: () => [run], promptText: () => '/new' },
+    });
+    const writer = await importAll(source(), journal);
+    const clears = rowsOf(journal, 'wb').filter(row => row.kind === 'user_message_chunk'
+      && ((row.payload as NativeWorkbenchEvent).data.content as { text?: string })?.text === '/clear');
+    expect(clears.map(({ payload }) => (payload as NativeWorkbenchEvent).data.commandId)).toEqual(['new-topic', undefined]);
+    for (const row of clears) expect(writer.turnEndStatus(row.turnId!)).toBe('completed');
+    checkSession(journal, 'wb');
+    const before = snapshot(journal, 'wb');
+    await importAll(source(), journal);
+    assertUnchanged(before, snapshot(journal, 'wb'), 're-read closed clear turns');
+  });
+
   it('reads a `!` command as its own turn, ended by its output or by the answer to it, and claims the run it was sent by', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-shell-'));
     dirs.push(dir);

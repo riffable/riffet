@@ -42,6 +42,7 @@ co-change:
 - 折叠结果的契约是 `packages/contracts/src/sync.ts#SYNC_BUDGET` 与 `TimelineRow`；Kotlin 解码器的共享数据由 `pnpm gen:timeline-fixtures`（`scripts/gen-timeline-fixtures.ts`）生成，Web 转写的回放用 `scripts/replay-transcript.ts`。
 - 折叠规则的场景测试在 `packages/timeline/src/projectEvents.test.ts`；性能基线 `scripts/bench-timeline.ts`。
 - CLI 只回传附件名称或路径时，已关联的消息按 `Run.native.input.attachmentIds` 的上传顺序显示附件。回执中的名称、类型按上传 ID 匹配；直接在 CLI 发送的附件沿用原生记录。
+- Claude 的历史 `/clear` 转写缺少 `commandId` 时，只有前序原生会话中已完成的 `/new` Run 可以在自己的发送时间内认领该行。切换会话后重读旧文件时，多个 `/clear` 行可能带同一个当前原生会话 ID。独立的终端 `/clear` 保留原文字。
 
 ## 排障
 
