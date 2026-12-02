@@ -1505,6 +1505,12 @@
                     "maxLength": 256,
                     "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000]+$"
                   },
+                  "darkAsset": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000]+$"
+                  },
                   "areas": {
                     "minItems": 1,
                     "type": "array",
@@ -1524,8 +1530,35 @@
                     "type": "string",
                     "enum": [
                       "cover",
-                      "tile"
+                      "tile",
+                      "contain"
                     ]
+                  },
+                  "placement": {
+                    "type": "string",
+                    "enum": [
+                      "overlay",
+                      "underlay"
+                    ]
+                  },
+                  "position": {
+                    "type": "string",
+                    "enum": [
+                      "center",
+                      "top",
+                      "bottom",
+                      "left",
+                      "right",
+                      "top-left",
+                      "top-right",
+                      "bottom-left",
+                      "bottom-right"
+                    ]
+                  },
+                  "surfaceOpacity": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
                   },
                   "license": {
                     "type": "object",
@@ -1544,6 +1577,58 @@
                   "title",
                   "asset",
                   "areas"
+                ]
+              }
+            },
+            "logos": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "asset": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000]+$"
+                  },
+                  "darkAsset": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000]+$"
+                  },
+                  "license": {
+                    "type": "object",
+                    "properties": {
+                      "redistributable": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "redistributable"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "asset"
                 ]
               }
             },
@@ -1584,6 +1669,9 @@
                     "additionalProperties": false
                   },
                   "background": {
+                    "type": "string"
+                  },
+                  "logo": {
                     "type": "string"
                   }
                 },
