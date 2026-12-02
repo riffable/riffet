@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
+import { sameRecord } from '@/lib/reconcile';
 import { confirmDialog } from '@/lib/dialogs';
 import { pageTerminalAppearance, resolveTerminalFontFamily, terminalFont, terminalTheme } from '@/lib/terminal-theme';
 import { customThemeAnsi } from '@/lib/theme-library';
@@ -254,6 +255,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const { themeId, resolved, revision, pluginAnsi } = useTheme();
   // Compare requests against the pane's own stream: the list copy can lag behind a colour change.
   const [streamAppearance, setStreamAppearance] = useState<{ value: TerminalInfo['appearance'] }>();
+  const [agentPaneTitle, setAgentPaneTitle] = useState<{ id: string; title?: string }>();
   const appearance = streamAppearance ? streamAppearance.value : terminal.appearance;
   // Paint with this page's current theme immediately. A busy CLI can keep its launch appearance
   // until it is safe to relaunch; that must not pin the viewer to the previous light/dark mode.
@@ -771,6 +773,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       let streamId: string | undefined;
       const retiredStreams = new Set<string>();
       let sequence = -1;
+      let listedState: TerminalInfo | undefined;
       socket = new WebSocket(terminalSocketUrl(terminal.id));
       socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
@@ -865,7 +868,15 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           setStreamAppearance(current => current && current.value?.foreground === next.appearance?.foreground && current.value?.background === next.appearance?.background
             ? current : { value: next.appearance });
           remoteSizeRef.current = { cols: next.cols, rows: next.rows };
-          onChangedRef.current(next);
+          if (next.kind === 'shell') onChangedRef.current(next);
+          else {
+            const { paneTitle, ...listed } = next;
+            setAgentPaneTitle(current => current?.id === next.id && current.title === paneTitle ? current : { id: next.id, title: paneTitle });
+            if (!listedState || !sameRecord(listedState, listed)) {
+              listedState = listed;
+              onChangedRef.current(listed);
+            }
+          }
           const ownsControl = next.ownerId === clientId;
           if (controlRef.current !== ownsControl) lastResizeRef.current = undefined;
           controlRef.current = ownsControl;
@@ -1089,7 +1100,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     termRef.current?.focus();
   }, []);
 
-  const displayTitle = terminal.paneTitle || terminal.foregroundCommand || terminal.title;
+  const paneTitle = agentPaneTitle?.id === terminal.id ? agentPaneTitle.title : terminal.paneTitle;
+  const displayTitle = paneTitle || terminal.foregroundCommand || terminal.title;
   const tone = connection === 'connected' ? 'success' : connection === 'closed' ? 'idle' : 'warning';
   const connectionLabel = { connecting: t`连接中`, connected: t`已连接`, reconnecting: t`重连中`, closed: t`已退出` }[connection];
   const appliedVerticalShift = Math.min(terminalPaddingVertical, verticalSlackShift);

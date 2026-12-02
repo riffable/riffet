@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import type { NativeBackendId, Project, TerminalInfo, TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
+import { TERMINAL_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
@@ -19,6 +20,10 @@ import {
   type TerminalBehaviour, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
   type TerminalSubscription, type Viewer,
 } from './shared.js';
+
+function settledPaneTitle(title: string | undefined): string | undefined {
+  return title?.replace(/^[\u2800-\u28ff]+\s*/, '').trim() || undefined;
+}
 
 export interface TerminalStreamDeps {
   store: Store;
@@ -68,7 +73,7 @@ export class TerminalStream {
       const info = this.deps.store.getTerminal(id);
       if (info.state !== 'exited') await this.attach(info, this.deps.store.getProject(info.projectId));
       if (viewer.closed) return;
-      callback({ type: 'state', terminal: this.deps.store.getTerminal(id) });
+      callback({ type: 'state', terminal: this.viewerState(this.deps.store.getTerminal(id)) });
       if (viewer.seeding && !viewer.seedInFlight) this.seedViewers(id, [viewer]);
     }).catch(error => {
       callback({ type: 'error', code: error instanceof AppError ? error.code : 'TERMINAL_UNAVAILABLE', message: error instanceof AppError ? error.message : 'Terminal is unavailable' });
@@ -163,7 +168,7 @@ export class TerminalStream {
         if (seed) {
           if (!metadataSynced) {
             metadataSynced = true;
-            this.updateMetadata(id, { cwd: seed.cwd, foregroundCommand: seed.foregroundCommand, paneTitle: seed.paneTitle });
+            this.updateMetadata(runtime, { cwd: seed.cwd, foregroundCommand: seed.foregroundCommand, paneTitle: seed.paneTitle });
           }
           this.sendSnapshot(viewer, runtime, seed);
         } else failed.push(viewer);
@@ -223,14 +228,14 @@ export class TerminalStream {
       windowRenamed: renamed => {
         if (this.deps.runtime.get(info.id) !== runtime || this.deps.isShuttingDown()) return;
         const cleaned = renamed.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 200);
-        if (cleaned) this.updateMetadata(info.id, { paneTitle: cleaned });
+        if (cleaned) this.updateMetadata(runtime, { paneTitle: cleaned });
       },
       exit: () => { void this.onAttachExit(info.id, runtime); },
     }, {
       cwd: existsSync(project.cwd) ? project.cwd : homedir(),
       env: this.deps.tmuxProcessEnv(),
     });
-    const runtime: TerminalRuntime = { terminalId: info.id, kind: info.kind, ...this.behaviourOf(info), control, pane, sequence: 0, streamId: randomUUID(), modes: new OuterTerminalState(), output: new OutputTail(), pending: [], lastOutputAt: Date.now(), attachedAt: Date.now(), snapshotGeneration: 0 };
+    const runtime: TerminalRuntime = { terminalId: info.id, kind: info.kind, ...this.behaviourOf(info), control, pane, sequence: 0, streamId: randomUUID(), modes: new OuterTerminalState(), paneTitle: info.kind === 'shell' ? size.paneTitle : settledPaneTitle(size.paneTitle), output: new OutputTail(), pending: [], lastOutputAt: Date.now(), attachedAt: Date.now(), snapshotGeneration: 0 };
     this.deps.runtime.set(info.id, runtime);
     const current = this.deps.store.getTerminal(info.id);
     const updated = this.deps.store.updateTerminal(info.id, { state: 'running', ownerId: undefined, epoch: current.epoch + 1 });
@@ -261,7 +266,7 @@ export class TerminalStream {
     const prevRunning = runtime.modes.commandRunning;
     runtime.modes.accept(data);
     if (runtime.modes.cwd !== prevCwd || runtime.modes.paneTitle !== prevTitle || runtime.modes.commandRunning !== prevRunning) {
-      this.updateMetadata(id, {
+      this.updateMetadata(runtime, {
         ...(runtime.modes.cwd !== prevCwd ? { cwd: runtime.modes.cwd } : {}),
         ...(runtime.modes.paneTitle !== prevTitle ? { paneTitle: runtime.modes.paneTitle } : {}),
         ...(runtime.modes.commandRunning !== prevRunning ? { commandRunning: runtime.modes.commandRunning } : {}),
@@ -273,6 +278,8 @@ export class TerminalStream {
 
   private async onAttachExit(id: string, runtime: TerminalRuntime): Promise<void> {
     if (this.deps.runtime.get(id) !== runtime) return;
+    clearTimeout(runtime.shellTitleTimer);
+    runtime.shellTitleTimer = undefined;
     runtime.snapshotGeneration += 1;
     const pendingSnapshot = this.deps.snapshotTimers.get(id);
     if (pendingSnapshot) { clearTimeout(pendingSnapshot); this.deps.snapshotTimers.delete(id); }
@@ -343,7 +350,10 @@ export class TerminalStream {
     this.cancelIdleDetach(id);
     const attached = this.deps.runtime.get(id);
     this.deps.runtime.delete(id);
-    if (attached) attached.control.kill();
+    if (attached) {
+      clearTimeout(attached.shellTitleTimer);
+      attached.control.kill();
+    }
     this.reportLinkedTerminal(updated, false, startupError);
     this.emit(id, { type: 'state', terminal: updated });
     this.emit(id, { type: 'exit', exitCode: exitCode ?? undefined });
@@ -399,18 +409,41 @@ export class TerminalStream {
     } catch { return {}; }
   }
 
-  private updateMetadata(id: string, patch: { cwd?: string; foregroundCommand?: string; paneTitle?: string; commandRunning?: boolean }): void {
+  private updateMetadata(runtime: TerminalRuntime, { paneTitle, cwd, foregroundCommand, commandRunning }: { cwd?: string; foregroundCommand?: string; paneTitle?: string; commandRunning?: boolean }): void {
     if (this.deps.isShuttingDown()) return;
+    const id = runtime.terminalId;
+    const title = runtime.kind === 'shell' ? paneTitle : settledPaneTitle(paneTitle);
+    const titleChanged = Boolean(title && title !== runtime.paneTitle);
+    if (titleChanged) {
+      runtime.paneTitle = title;
+      if (runtime.kind === 'shell') this.scheduleShellTitleWrite(runtime);
+    }
+    const viewerTitleChanged = titleChanged && runtime.kind !== 'shell' && this.hasViewer(id);
+    if (!viewerTitleChanged && !cwd && !foregroundCommand && commandRunning === undefined) return;
     const current = this.deps.store.findTerminal(id);
     if (!current || current.state === 'exited') return;
     const nextPatch: Partial<TerminalInfo> = {};
-    if (patch.cwd && patch.cwd !== current.cwd) nextPatch.cwd = patch.cwd;
-    if (patch.foregroundCommand && patch.foregroundCommand !== current.foregroundCommand) nextPatch.foregroundCommand = patch.foregroundCommand;
-    if (patch.paneTitle && patch.paneTitle !== current.paneTitle) nextPatch.paneTitle = patch.paneTitle;
-    if (patch.commandRunning !== undefined && patch.commandRunning !== current.commandRunning) nextPatch.commandRunning = patch.commandRunning;
-    if (!Object.keys(nextPatch).length) return;
-    const updated = this.deps.store.updateTerminal(id, nextPatch);
-    this.emit(id, { type: 'state', terminal: updated });
+    if (cwd && cwd !== current.cwd) nextPatch.cwd = cwd;
+    if (foregroundCommand && foregroundCommand !== current.foregroundCommand) nextPatch.foregroundCommand = foregroundCommand;
+    if (commandRunning !== undefined && commandRunning !== current.commandRunning) nextPatch.commandRunning = commandRunning;
+    if (Object.keys(nextPatch).length) {
+      this.emit(id, { type: 'state', terminal: this.deps.store.updateTerminal(id, nextPatch) });
+    } else if (viewerTitleChanged) {
+      this.emitViewers(id, { type: 'state', terminal: this.viewerState(current) });
+    }
+  }
+
+  private scheduleShellTitleWrite(runtime: TerminalRuntime): void {
+    if (runtime.shellTitleTimer) return;
+    const id = runtime.terminalId;
+    runtime.shellTitleTimer = setTimeout(() => {
+      runtime.shellTitleTimer = undefined;
+      if (this.deps.isShuttingDown() || this.deps.stopping.has(id) || this.deps.runtime.get(id) !== runtime) return;
+      const current = this.deps.store.findTerminal(id);
+      if (!current || current.state === 'exited' || current.paneTitle === runtime.paneTitle) return;
+      this.emit(id, { type: 'state', terminal: this.deps.store.updateTerminal(id, { paneTitle: runtime.paneTitle }) });
+    }, TERMINAL_BUDGET.shellTitleWriteMs);
+    runtime.shellTitleTimer.unref();
   }
 
   cancelIdleDetach(id: string): void {
@@ -433,6 +466,7 @@ export class TerminalStream {
       const current = this.deps.store.findTerminal(id);
       if (!current || current.state === 'exited') return;
       this.deps.runtime.delete(id);
+      clearTimeout(attached.shellTitleTimer);
       attached.snapshotGeneration += 1;
       const pendingSnapshot = this.deps.snapshotTimers.get(id);
       if (pendingSnapshot) { clearTimeout(pendingSnapshot); this.deps.snapshotTimers.delete(id); }
@@ -456,6 +490,18 @@ export class TerminalStream {
   }
 
   emit(id: string, message: TerminalServerMessage): void {
+    this.emitViewers(id, message.type === 'state' ? { type: 'state', terminal: this.viewerState(message.terminal) } : message);
+    const observation = observationFor(id, message);
+    if (observation) this.deliver(id, observation);
+  }
+
+  private viewerState(terminal: TerminalInfo): TerminalInfo {
+    if (terminal.kind === 'shell') return terminal;
+    const paneTitle = this.deps.runtime.get(terminal.id)?.paneTitle ?? settledPaneTitle(terminal.paneTitle);
+    return { ...terminal, paneTitle };
+  }
+
+  private emitViewers(id: string, message: TerminalServerMessage): void {
     for (const viewer of [...this.deps.listeners.get(id) ?? []]) {
       if (message.type === 'output') {
         if (viewer.seeding) continue;
@@ -466,8 +512,6 @@ export class TerminalStream {
       }
       try { viewer.send(message); } catch { /* Disconnected browsers do not own the tmux process. */ }
     }
-    const observation = observationFor(id, message);
-    if (observation) this.deliver(id, observation);
   }
 
   private deliver(id: string, observation: TerminalObservation): void {

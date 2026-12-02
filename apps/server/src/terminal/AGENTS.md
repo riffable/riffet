@@ -32,6 +32,7 @@ Riffet 私有 tmux 服务器上的终端：创建与回收 pane，经 control mo
 
 ## 外部行为
 
+- Agent 和登录终端的 `paneTitle` 去掉盲文转圈前缀后只发给这个终端的查看者。Shell 标题去重，按 `TERMINAL_BUDGET.shellTitleWriteMs` 合并入库。
 - `secretEnv` 从 tmux 客户端传给目标会话。目标客户端用 `-N`，只有清理过凭据的客户端能启动 tmux 服务并执行启动配置。创建会话前也清理旧 tmux 服务全局环境中的同名变量。
 - 外部输入是 tmux（至少 3.2）的 control 流与 `capture-pane`、`list-panes` 输出，以及 WebSocket 客户端的 `protocol` 1 至 3 帧（`apps/server/src/routes/terminals.ts`）。
 - 录制：移动端 VT 引擎的 tmux 流录制由 `scripts/record-terminal-fixtures.ts` 生成，位于 `apps/mobile/terminal/fixtures/tmux/`，与本模块用同一套 tmux 环境。服务端没有独立的录制回放，`history.test.ts` 对拍 tmux 的网格。
@@ -39,6 +40,7 @@ Riffet 私有 tmux 服务器上的终端：创建与回收 pane，经 control mo
 
 ## 排障
 
+- 终端没有出现在工作台列表时，先查 `GET /api/terminals/:id` 的状态。列表只取运行和分离的终端，已退出记录仍可按 id 读取。
 - 终端创建报 `TMUX_COMMAND_FAILED` 或 `TMUX_TOO_OLD`：先看 `service.ts#assertTmuxVersion` 的版本，缺任务目录会先报目录不存在，再看 tmux。
 - 重连后历史重复或错位：检查 `stream.ts#sendSnapshot` 的 `sequence`、`streamId` 与客户端 ack，再看是否触发了 `MAX_UNACKED_CHARS` 重新种状态。
 - 孤儿 tmux 服务器或残留终端：`orphans.ts#listRiffetTmuxServers`，回收日志 `reaped stray terminal sessions`、`ended unreachable tmux servers`（无 scope，按文本过滤 `riffet logs`）。

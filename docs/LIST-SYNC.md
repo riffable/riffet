@@ -16,7 +16,7 @@
 | 修订 | 何时前进 | 列表的 ETag |
 | --- | --- | --- |
 | `sessions` | 会话的增、删、改；项目的分类（`system`）变化时，该项目下的会话也算变化（对旧客户端的可见性随之改变） | `GET /api/sessions` |
-| `terminals` | 终端的增、删、改；项目的分类变化 | `GET /api/terminals` |
+| `terminals` | 活跃终端增、删、改或退出；项目的分类变化 | `GET /api/terminals` |
 | `projects` | 项目的增、删、改 | `GET /api/projects` |
 | `marks`、`workItems`、`favorites` | 各自的写入 | 各自的接口 |
 
@@ -28,12 +28,19 @@ ETag 为 `W/"<修订>"`，`If-None-Match` 命中回 304。
 GET /api/bootstrap               → {…, workItemSummaries, revisions: {sessions, terminals, projects, workItems}}
 GET /api/sessions                → Session[]（全量，不变）
 GET /api/sessions?since=<修订>    → SessionListDelta
+GET /api/terminals               → TerminalInfo[]（运行中和分离的终端）
 GET /api/lists/stream            SSE 或 WebSocket；连上立即发一帧 changed，之后去抖 250 ms 发送
 ```
 
 Web 在服务声明 `list-stream-ws` 时使用 WebSocket。HTTP/1.1 下，多个标签页的侧栏订阅因而不会占用聊天请求所需的 HTTP 连接。WebSocket 帧是 `{event, data}`。旧服务或代理不支持升级时沿用 SSE。
 
 `changed` 的 `data`：`{revision, terminals, projects, marks, workItems, favorites}`。`revision` 是会话修订（沿用旧字段名）。
+
+`bootstrap.terminals` 与终端列表取同一个活跃集合，已退出的记录仍能按 terminal id 读取。Agent 和登录终端的面板标题经终端自己的 WebSocket 更新，Shell 标题合并后进入列表修订。
+
+多服务器（A 类工作对象）。各端从终端归属的服务器读列表、详情和 WebSocket。终端 id 与列表修订的作用域照旧，远端也使用自己的活跃集合。
+
+Mac：W 类。共享列表与 Web 同步，终端页继续按 id 连接自己的终端。
 
 `SessionListDelta`（`packages/contracts/src/schema/session.ts`）：
 

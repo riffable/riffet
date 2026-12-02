@@ -132,17 +132,18 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   // Native creation returns before the dispatcher has materialized its PTY. Resolve the exact
   // terminal id as soon as the session reports it so the first accepted run appears live without
   // waiting for the background terminal-list refresh.
+  const selectedSessionId = session?.id;
+  const selectedTerminalId = session?.kind === 'native' ? session.terminalId : undefined;
+  const selectedTerminalListed = terminals.some(item => item.id === selectedTerminalId);
   useEffect(() => {
-    const terminalId = session?.kind === 'native' ? session.terminalId : undefined;
-    if (!session || !terminalId || terminals.some((item) => item.id === terminalId)) return;
-    const sessionId = session.id;
+    if (!selectedSessionId || !selectedTerminalId || selectedTerminalListed) return;
     let active = true;
-    void api.getTerminal(terminalId).then((found) => {
-      if (!active || found.id !== terminalId || found.sessionId !== sessionId || isShellTerminal(found)) return;
-      lists.adoptTerminal(found, sessionId);
+    void apiFor(serverOfObject(selectedSessionId)).getTerminal(selectedTerminalId).then((found) => {
+      if (!active || found.id !== selectedTerminalId || found.sessionId !== selectedSessionId || found.state === 'exited' || isShellTerminal(found)) return;
+      lists.adoptTerminal(found, selectedSessionId);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [session?.id, session?.kind, session?.terminalId, terminals, lists]);
+  }, [selectedSessionId, selectedTerminalId, selectedTerminalListed, lists]);
 
   // The seed stays until another create replaces it. The session view keeps it only while its run
   // is an un-echoed receipt, so a remount can still show the first prompt inline; once the server

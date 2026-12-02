@@ -209,7 +209,8 @@ export interface StorePort {
   runChanged(run: Run): void;
   sessionsChanged(ids: readonly string[]): void;
   projectsChanged(classified?: string): void;
-  terminalsChanged(): void;
+  /** Invalidate stored history. Only mutations that reach the hot list advance its revision. */
+  terminalsChanged(listed: boolean): void;
   marksChanged(): void;
   favoritesChanged(): void;
   refreshDisplayTitles(): number;

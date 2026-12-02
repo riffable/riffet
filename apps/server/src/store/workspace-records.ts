@@ -93,7 +93,7 @@ export function deleteProject(port: StorePort, id: string): void {
     }
     port.sql('DELETE FROM folder_favorites WHERE project_id=?').run(id);
     port.sql('DELETE FROM projects WHERE id=?').run(id);
-    if (terminals.length) port.terminalsChanged();
+    if (terminals.length) port.terminalsChanged(false);
     port.projectsChanged();
     port.favoritesChanged();
   });
@@ -156,9 +156,9 @@ export function stateCounts(port: StorePort): { sessions: Record<string, number>
 
 export function deleteTerminal(port: StorePort, id: string): void {
   port.transaction(() => {
-    port.sql('DELETE FROM terminals WHERE id=?').run(id);
+    const deleted = port.sql("DELETE FROM terminals WHERE id=? RETURNING json_extract(json, '$.state') AS state").get(id) as { state: string } | undefined;
     port.sql('DELETE FROM settings WHERE key LIKE ?').run(`terminal-paste:${id}:%`);
-    port.terminalsChanged();
+    if (deleted) port.terminalsChanged(deleted.state !== 'exited');
   });
 }
 

@@ -1414,7 +1414,7 @@ describe('app route surface after ACP removal', () => {
     expect(revisions).toEqual({ sessions: store.listRevision, terminals: store.terminalsRevision, projects: store.projectRevision, workItems: store.workItemsRevision });
     expect((await call('GET', `/api/sessions?since=${revisions.sessions}`)).json()).toEqual({ revision: revisions.sessions, sessions: [] });
     // A terminal or project change moves only its own list.
-    store.saveTerminal({ id: 't-delta', projectId, state: 'exited', epoch: 0, createdAt: new Date().toISOString() } as never);
+    store.saveTerminal({ id: 't-delta', projectId, state: 'detached', epoch: 0, createdAt: new Date().toISOString() } as never);
     await call('PATCH', `/api/projects/${projectId}`, { name: 'Renamed project' });
     expect(store.listRevision).toBe(revisions.sessions);
     expect(store.terminalsRevision).toBeGreaterThan(revisions.terminals);
@@ -1427,6 +1427,28 @@ describe('app route surface after ACP removal', () => {
     const full = (await call('GET', `/api/sessions?since=${revisions.sessions - 1_000_000}`)).json() as { full?: boolean; sessions: Array<{ id: string }> };
     expect(full.full).toBe(true);
     expect(full.sessions.map(item => item.id).sort()).toEqual([kept.id, renamed.id].sort());
+  });
+
+  it('lists active terminals and keeps exited terminal records readable by id', async () => {
+    const { projectDir, call, store } = await boot();
+    const project = store.createProject(projectDir, 'Terminal history test');
+    const shell = { id: 'listed-terminal', projectId: project.id, title: 'Shell', kind: 'shell' as const,
+      persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: new Date().toISOString() };
+    store.saveTerminal({ ...shell, state: 'detached' });
+    const listed = await call('GET', '/api/terminals');
+    store.saveTerminal({ ...shell, id: 'historical-terminal', state: 'exited' });
+    const withHistory = await call('GET', '/api/terminals');
+    expect(withHistory.json().map((item: { id: string }) => item.id)).toEqual(['listed-terminal']);
+    expect(withHistory.headers.etag).toBe(listed.headers.etag);
+    expect((await call('GET', '/api/bootstrap')).json().terminals).toEqual(withHistory.json());
+    expect((await call('GET', '/api/terminals/historical-terminal')).json()).toMatchObject({ id: 'historical-terminal', state: 'exited' });
+    store.deleteTerminal('historical-terminal');
+    expect((await call('GET', '/api/terminals')).headers.etag).toBe(listed.headers.etag);
+
+    store.updateTerminal(shell.id, { state: 'exited' });
+    const afterExit = await call('GET', '/api/terminals');
+    expect(afterExit.json()).toEqual([]);
+    expect(afterExit.headers.etag).not.toBe(listed.headers.etag);
   });
 
   it('pins and unpins ordinary projects while rejecting system projects and non-boolean values', async () => {

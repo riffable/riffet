@@ -272,12 +272,12 @@ export class TerminalService {
     await this.ready;
     const terminals = this.listSnapshot();
     await this.restoreMany(terminals.map(item => item.id));
-    return terminals.map(item => this.store.getTerminal(item.id)).filter(item => !isWarmupTerminal(item));
+    return terminals.map(item => this.store.getTerminal(item.id)).filter(item => item.state !== 'exited' && !isWarmupTerminal(item));
   }
 
-  /** Read stored terminal metadata without attaching every persistent tmux session. */
+  /** The hot list of live or detached panes; old records remain readable by id. */
   listSnapshot(): TerminalInfo[] {
-    return this.store.listTerminals().filter(item => !isWarmupTerminal(item));
+    return this.store.listActiveTerminals().filter(item => !isWarmupTerminal(item));
   }
 
   async get(id: string): Promise<TerminalInfo> {
@@ -659,6 +659,7 @@ export class TerminalService {
       const currentRuntime = this.runtime.get(id);
       if (currentRuntime) {
         this.runtime.delete(id);
+        clearTimeout(currentRuntime.shellTitleTimer);
         currentRuntime.control.kill();
       }
       const updated = this.store.updateTerminal(id, { state: 'exited', ownerId: undefined });
@@ -680,6 +681,7 @@ export class TerminalService {
     const attachedIds = new Set(this.runtime.keys());
     for (const [id, attached] of this.runtime) {
       attached.snapshotGeneration += 1;
+      clearTimeout(attached.shellTitleTimer);
       const info = this.store.getTerminal(id);
       const updated = this.store.updateTerminal(id, { state: 'detached', ownerId: undefined, epoch: info.epoch + 1 });
       this.streams.emit(id, { type: 'state', terminal: updated });

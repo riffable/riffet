@@ -129,6 +129,9 @@ export interface TerminalRuntime {
   streamId: string;
   /** Modes the pane's own output set that tmux has no format for. */
   modes: OuterTerminalState;
+  /** Last meaningful title observed on this control client. Only a shell persists it. */
+  paneTitle?: string;
+  shellTitleTimer?: NodeJS.Timeout;
   output: OutputTail;
   /** Output decoded in one read of the control stream, delivered together (see `flushOutput`). */
   pending: string[];

@@ -162,6 +162,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id), json TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS event_session_seq ON events(session_id,sequence);
       CREATE TABLE IF NOT EXISTS terminals (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS terminals_active ON terminals(id) WHERE json_extract(json, '$.state') <> 'exited';
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workbench_document_proofs (digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS event_session_type ON events(session_id, json_extract(json,'$.type'), sequence);
@@ -229,7 +230,7 @@ export class Store {
       runChanged: run => this.runChanged(run),
       sessionsChanged: ids => this.sessionsChanged(ids),
       projectsChanged: classified => this.projectsChanged(classified),
-      terminalsChanged: () => this.terminalsChanged(),
+      terminalsChanged: listed => this.terminalsChanged(listed),
       marksChanged: () => this.marksChanged(),
       favoritesChanged: () => this.favoritesChanged(),
       refreshDisplayTitles: () => this.refreshDisplayTitles(),
@@ -366,13 +367,16 @@ export class Store {
     for (const id of ids) this.sessionRevisions.set(id, this.listRevisionValue);
     this.notifyLists();
   }
-  private terminalsChanged() { this.terminalCache = undefined; this.terminalsRevisionValue += 1; this.notifyLists(); }
+  private terminalsChanged(listed: boolean) {
+    this.terminalCache = undefined;
+    if (listed) { this.terminalsRevisionValue += 1; this.notifyLists(); }
+  }
   private projectsChanged(classified?: string) {
     this.projectCache = undefined;
     this.projectRevisionValue += 1;
     if (classified === undefined) { this.notifyLists(); return; }
     this.sessionsChanged((this.sql('SELECT id FROM sessions WHERE project_id=?').all(classified) as Array<{ id: string }>).map(row => row.id));
-    this.terminalsChanged();
+    if (this.sql("SELECT 1 FROM terminals WHERE json_extract(json, '$.state') <> 'exited' AND json_extract(json, '$.projectId')=? LIMIT 1").get(classified)) this.terminalsChanged(true);
   }
   marksChanged() { this.marksRevisionValue += 1; this.notifyLists(); }
   workItemsChanged() { this.workItemsRevisionValue += 1; this.notifyLists(); }
@@ -681,9 +685,20 @@ export class Store {
     return () => { group!.delete(listener); if (!group!.size) this.listeners.delete(sessionId); };
   }
   private broadcast(event: WorkbenchEvent) { for (const listener of this.listeners.get(event.sessionId) ?? []) { try { listener(event); } catch { /* A disconnected subscriber must not fail a committed event. */ } } }
-  saveTerminal(item: TerminalInfo): TerminalInfo { this.sql('INSERT INTO terminals(id,json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(item.id, JSON.stringify(item)); this.terminalsChanged(); return item; }
+  saveTerminal(item: TerminalInfo): TerminalInfo {
+    return this.writeTerminal(item, this.findTerminal(item.id));
+  }
+  private writeTerminal(item: TerminalInfo, previous: TerminalInfo | undefined): TerminalInfo {
+    this.sql('INSERT INTO terminals(id,json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(item.id, JSON.stringify(item));
+    this.terminalsChanged(item.state !== 'exited' || (previous !== undefined && previous.state !== 'exited'));
+    return item;
+  }
   getTerminal(id: string): TerminalInfo { const item = this.get<TerminalInfo>('terminals', id); if (!item) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal does not exist', 404); return item; }
   findTerminal(id: string): TerminalInfo | undefined { return this.get<TerminalInfo>('terminals', id); }
+  listActiveTerminals(): TerminalInfo[] {
+    return (this.sql("SELECT json FROM terminals INDEXED BY terminals_active WHERE json_extract(json, '$.state') <> 'exited' ORDER BY rowid").all() as Array<{ json: string }>)
+      .map(row => JSON.parse(row.json) as TerminalInfo);
+  }
   listTerminals(): TerminalInfo[] {
     this.terminalCache ??= this.all<TerminalInfo>('terminals').map(terminal => {
       for (const value of Object.values(terminal)) if (value && typeof value === 'object') deepFreeze(value);
@@ -691,7 +706,10 @@ export class Store {
     });
     return this.terminalCache.map(terminal => ({ ...terminal }));
   }
-  updateTerminal(id: string, patch: Partial<TerminalInfo>): TerminalInfo { return this.saveTerminal({ ...this.getTerminal(id), ...patch, id }); }
+  updateTerminal(id: string, patch: Partial<TerminalInfo>): TerminalInfo {
+    const current = this.getTerminal(id);
+    return this.writeTerminal({ ...current, ...patch, id }, current);
+  }
   sessionsWithMarks(): Set<string> { return new Set((this.sql('SELECT DISTINCT session_id FROM marks').all() as Array<{ session_id: string }>).map(row => row.session_id)); }
   getSetting<T>(key: string, fallback: T): T { const row = this.sql('SELECT json FROM settings WHERE key=?').get(key) as { json: string } | undefined; return row ? JSON.parse(row.json) : fallback; }
   deleteSetting(key: string): void { this.sql('DELETE FROM settings WHERE key=?').run(key); }

@@ -222,7 +222,7 @@ export function pruneExitedTerminals(port: StorePort, before: string): number {
     }
   });
   if (detachSessions.length) port.sessionsChanged(detachSessions.map(item => item.id));
-  if (removed) port.terminalsChanged();
+  if (removed) port.terminalsChanged(false);
   return removed;
 }
 

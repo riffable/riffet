@@ -97,7 +97,7 @@ export function createListsStore(deps: ListsDeps) {
     fileWrites: cached?.bootstrap.protocol?.features.includes('file-write-v1') ?? false,
     projects: cached?.bootstrap.projects ?? [],
     sessions: cached?.bootstrap.sessions ?? [],
-    terminals: cached?.bootstrap.terminals ?? [],
+    terminals: cached?.bootstrap.terminals.filter(item => item.state !== 'exited') ?? [],
     teamMembers: cached?.bootstrap.teamMembers ?? [],
     owner: cached?.bootstrap.owner,
     access: linked ? undefined : cached?.bootstrap.access,
@@ -241,7 +241,8 @@ export function createListsStore(deps: ListsDeps) {
         const receivedSessions = data.sessions.filter((item) => !isSessionDeleted(item.id)).map(withShownTitle);
         const sessions = reconcileById(current.sessions, mergeBootstrapSessions(sessionsAtRequest, current.sessions, receivedSessions));
         if (applyProjects) { projectsGeneration += 1; projectsVersion = data.revisions?.projects; }
-        const next = { ...data, sessions, settings, ...(linked ? { owner: undefined, workItemSummaries: undefined, teamMembers: undefined } : {}) };
+        const terminals = reconcileById(current.terminals, data.terminals.filter(item => item.state !== 'exited'));
+        const next = { ...data, sessions, terminals, settings, ...(linked ? { owner: undefined, workItemSummaries: undefined, teamMembers: undefined } : {}) };
         listCache.save(next);
         // The baseline a later delta's state changes are told against.
         sessionStates = new Map(sessions.map((item) => [item.id, item.state]));
@@ -254,7 +255,7 @@ export function createListsStore(deps: ListsDeps) {
           fileWrites: data.protocol?.features.includes('file-write-v1') ?? false,
           projects: applyProjects ? reconcileById(current.projects, data.projects) : current.projects,
           sessions,
-          terminals: reconcileById(current.terminals, data.terminals),
+          terminals,
           ...(!linked && data.teamMembers ? { teamMembers: reconcileById(current.teamMembers, data.teamMembers) } : {}),
           // A full read is the server's word: its revision can go down (a restored backup, a fresh state directory).
           ...(data.owner && !linked ? { owner: data.owner } : {}),
@@ -400,6 +401,7 @@ export function createListsStore(deps: ListsDeps) {
       terminalsGeneration += 1;
       mutate((current) => {
         const previous = current.terminals.find((item) => item.id === updated.id);
+        if (updated.state === 'exited') return previous ? { terminals: current.terminals.filter(item => item.id !== updated.id) } : current;
         if (previous && sameRecord(previous, updated)) return current;
         return { terminals: previous ? current.terminals.map((item) => item.id === updated.id ? updated : item) : [...current.terminals, updated] };
       });
@@ -417,6 +419,7 @@ export function createListsStore(deps: ListsDeps) {
     },
     /** A native session's terminal, once the session reports it, unless the lists already hold it or a newer one. */
     adoptTerminal(found: TerminalInfo, sessionId: string) {
+      if (found.state === 'exited') return;
       terminalsGeneration += 1;
       mutate((current) => {
         if (current.sessions.find((item) => item.id === sessionId)?.terminalId !== found.id) return current;
@@ -576,7 +579,7 @@ export function createListsStore(deps: ListsDeps) {
             if (startedAt !== terminalsGeneration) { terminalsAgain = true; return; }
             etags.terminals = answer.etag;
             const current = store.get();
-            const terminals = reconcileById(current.terminals, answer.data);
+            const terminals = reconcileById(current.terminals, answer.data.filter(item => item.state !== 'exited'));
             if (terminals !== current.terminals) { store.set({ terminals }); saveSoon(); }
           })
           .catch(onReadError)

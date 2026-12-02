@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Terminal activity no longer refreshes the workbench on every CLI spinner frame. Terminal lists show live panes and keep exited panes available by ID.
+
 - Web reloads keep pinned, running and recent conversations within the browser storage budget and clear obsolete workbench cache keys. The Android assistant pauses loading indicators when their sheets are hidden.
 - In a Claude team member’s main conversation, `/new` keeps the current view open on Web and Mac. The timeline now shows one entry for the command. Repeating it in an empty topic keeps the current native session.
 - Conversations show when an Agent is retrying or has delivered its answer and is still finishing the turn. Codex and TRAE CLI report these states when their protocol identifies them.
