@@ -5660,16 +5660,6 @@
         }
       }
     },
-    "MAX": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MAX"
-          }
-        }
-      }
-    },
     "MCP 与动态工具": {
       "localizations": {
         "en": {

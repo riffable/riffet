@@ -250,6 +250,8 @@ describe('Git release protocol', () => {
     await writeFile(join(clone, 'apps/server/src/backends/shared/hook-target.mjs'), '// fixture');
     await mkdir(join(clone, 'apps/server/src/backends/claude'), { recursive: true });
     await writeFile(join(clone, 'apps/server/src/backends/claude/statusline-cli.mjs'), '// fixture');
+    await mkdir(join(clone, 'apps/server/src/backends/pi'), { recursive: true });
+    await writeFile(join(clone, 'apps/server/src/backends/pi/bridge-extension.mjs'), '// fixture');
     await mkdir(join(clone, 'apps/server/src/riffet-mcp'), { recursive: true });
     await writeFile(join(clone, 'apps/server/src/riffet-mcp/riffet-mcp.mjs'), '// fixture');
     await mkdir(join(clone, 'apps/server/src/workspace/symbols/grammars'), { recursive: true });
