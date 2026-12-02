@@ -107,7 +107,7 @@ export function cursorConfigDirectory(cli:string|CursorLaunchProfile):string {
  * Derives a launch profile pointed at another configuration directory (the personal assistant's
  * isolated directory) while keeping the same executable, endpoints, secret key and startup-cache front.
  */
-export function withCursorConfigDir(profile:CursorLaunchProfile,configDir:string):CursorLaunchProfile {
+export function withCursorConfigDir(profile:CursorLaunchProfile,configDir:string,options?:{followApiFront?:boolean}):CursorLaunchProfile {
   const resolved=resolve(configDir);
   if(resolved===profile.configDir)return profile;
   const identityKey=createHash('sha256').update(JSON.stringify({executable:profile.executable,configDir:resolved,apiEndpoint:profile.apiEndpoint,agentEndpoint:profile.agentEndpoint,disableAutoUpdate:profile.disableAutoUpdate})).digest('hex');
@@ -116,6 +116,7 @@ export function withCursorConfigDir(profile:CursorLaunchProfile,configDir:string
   if(secret!==undefined)profileSecrets.set(derived,secret);
   const front=apiFronts.get(profile);
   if(front)apiFronts.set(derived,front);
+  if(options?.followApiFront===false)return derived;
   let set=derivedProfiles.get(profile);
   if(!set){set=new Set();derivedProfiles.set(profile,set);}
   set.add(derived);
@@ -278,6 +279,19 @@ export function cursorUsesAccountLogin(profile: CursorLaunchProfile): boolean {
   return !(profileSecrets.has(profile) || process.env.CURSOR_API_KEY || process.env.CURSOR_AUTH_TOKEN || process.env.CURSOR_AUTH_TOKEN_FILE);
 }
 
+/** A side chat may reuse the owner's login only on Cursor's HTTPS endpoints. */
+export function cursorCanReuseAccountLogin(profile: CursorLaunchProfile): boolean {
+  // An owner-supplied shell function can set its own endpoints after Riffet builds the command.
+  if (profile.executable.startsWith('shell:')) return false;
+  return [profile.apiEndpoint ?? process.env.CURSOR_API_ENDPOINT, profile.agentEndpoint ?? process.env.CURSOR_AGENT_ENDPOINT].every(endpoint => {
+    if (!endpoint?.trim()) return true;
+    try {
+      const url = new URL(endpoint);
+      return url.protocol === 'https:' && /(^|\.)(cursor\.com|cursor\.sh)$/.test(url.hostname);
+    } catch { return false; }
+  });
+}
+
 export function runCursor(cliPath:string|CursorLaunchProfile,args:string[],options:ProcessOptions&{env?:NodeJS.ProcessEnv;includeApiKey?:boolean;isolatedHome?:string;endpoint?:string}) {
   const spec=cursorCommand(cliPath,args,options.env,{includeApiKey:options.includeApiKey,...(options.endpoint?{endpoint:options.endpoint}:{})});
   // Resolve a shell launcher's function in the owner's login shell before selecting the
@@ -295,13 +309,16 @@ export function runCursor(cliPath:string|CursorLaunchProfile,args:string[],optio
       spec.args[1] = assignments + ' ' + spec.args[1];
     } else Object.assign(spec.env, env);
   }
-  const secret=spec.env.CURSOR_API_KEY;
+  const secrets = [spec.env.CURSOR_API_KEY, spec.env.CURSOR_AUTH_TOKEN]
+    .filter((value): value is string => Boolean(value))
+    .sort((a, b) => b.length - a.length);
+  const redact = (output: string) => secrets.reduce(redactOutput, output);
   const onLine = options.onStdoutLine;
   return runProcess(spec.command,spec.args,{...options,env:spec.env,
-    ...(secret && onLine ? { onStdoutLine: line => onLine(redactOutput(line, secret)) } : {}),
+    ...(secrets.length && onLine ? { onStdoutLine: line => onLine(redact(line)) } : {}),
   }).then(result=>{
-    if(!secret)return result;
-    const stdout=redactOutput(result.stdout,secret),stderr=redactOutput(result.stderr,secret);
+    if(!secrets.length)return result;
+    const stdout=redact(result.stdout),stderr=redact(result.stderr);
     return {...result,stdout,stderr,stdoutData:Buffer.from(stdout),stderrData:Buffer.from(stderr)};
   });
 }

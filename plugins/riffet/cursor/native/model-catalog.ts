@@ -199,6 +199,14 @@ export function assertNativeModelSelection(model: string, nativeEntries: NativeM
 
 function findMatchingFlatVariant(rawBase: string, variants: readonly NativeModelEntry[], params: readonly BracketParam[]): string | undefined {
   if (!variants.length) return undefined;
+  const effortKeys = ['effort', 'reasoning_effort', 'reasoning'];
+  const dimensions = new Set<string>();
+  for (const { key, value } of params) {
+    const dimension = effortKeys.includes(key) ? 'effort' : key;
+    if (dimensions.has(dimension) || !value) return undefined;
+    if (dimension !== 'effort' && (!['thinking', 'fast'].includes(dimension) || !['true', 'false'].includes(value))) return undefined;
+    dimensions.add(dimension);
+  }
   const members = variants.map((entry) => ({ entry, slots: familyOf(entry.value).slots }));
   const bare = members.find((item) => !item.slots.effort && !item.slots.thinking && !item.slots.fast);
   const label = familyLabel(variants.map(familyDisplayName));
@@ -240,9 +248,17 @@ function findMatchingFlatVariant(rawBase: string, variants: readonly NativeModel
 export function normalizeNativeModelSelection(model: string, nativeEntries: NativeModelEntry[], parameterized: readonly CursorParameterizedModel[] = []): string {
   const value = model.trim();
   const match = /^([^\[\]]+)(?:\[([^\]]*)\])?$/.exec(value);
-  assertNativeModelSelection(value, nativeEntries);
+  const describedSelection = parameterized.find((item) => item.variants.some((variant) => variant.selector === value));
+  const describedFamilies = describedSelection ? new Set([
+    describedSelection.name,
+    ...describedSelection.legacySlugs,
+    ...describedSelection.variants.flatMap((item) => item.legacySlug ?? []),
+  ].map((id) => familyOf(id).id)) : undefined;
+  const listedFamily = describedFamilies && nativeEntries.map((entry) => familyOf(entry.value).id).find((id) => describedFamilies.has(id));
+  const nativeSelection = listedFamily && match?.[2] !== undefined ? `${listedFamily}[${match[2]}]` : value;
+  assertNativeModelSelection(nativeSelection, nativeEntries);
   if (nativeEntries.some((entry) => entry.value === value)) return model;
-  if (parameterized.some((item) => item.variants.some((variant) => variant.selector === value))) return model;
+  if (describedSelection) return model;
   if (!match) return model;
 
   const familyId = familyOf(match[1]!).id;
@@ -255,7 +271,7 @@ export function normalizeNativeModelSelection(model: string, nativeEntries: Nati
 
   const described = context ? parameterizedModelFor(parameterized, familyId, familyVariants.map((entry) => entry.value)) : undefined;
   if (described && context && launchableValues(described, 'context').some((item) => item.value === context)) {
-    const values = baseValues(described, flat);
+    const values = flat || !params.length ? baseValues(described, flat) : undefined;
     const variant = values && variantWith(described, { ...values, context });
     if (!variant) {
       throw new AppError('INVALID_NATIVE_MODEL', 'This model does not offer that context window with these settings; choose another context window', 400, undefined, { reason: 'context', model: value });
@@ -268,4 +284,28 @@ export function normalizeNativeModelSelection(model: string, nativeEntries: Nati
   const serialized = params.map((param) => param.normalized);
   if (family && !family.hasFast && !params.some((param) => param.key === 'fast')) serialized.push('fast=false');
   return `${match[1]}[${serialized.sort().join(',')}]`;
+}
+
+/**
+ * The flat `--list-models` id matching a parameterized selection (ignoring `context`).
+ * Used when `cursor-agent --print` rejects a parameterized `variant_string_representation` selector.
+ */
+export function flatNativeModelVariant(model: string, nativeEntries: NativeModelEntry[], parameterized: readonly CursorParameterizedModel[] = []): string | undefined {
+  const value = model.trim();
+  const match = /^([^\[\]]+)\[([^\]]*)\]$/.exec(value);
+  if (!match || !nativeEntries.length) return undefined;
+  const flatEntries = nativeEntries.filter((entry) => !/[\[\]]/.test(entry.value));
+  for (const described of parameterized) {
+    const selected = described.variants.find((variant) => variant.selector === value);
+    if (!selected) continue;
+    const available = described.variants.filter((variant) => flatEntries.some((entry) => entry.value === variant.legacySlug));
+    const sameSettings = (values: Record<string, string>) => Object.entries(values).every(([key, item]) => key === 'context' || selected.values[key] === item)
+      && Object.entries(selected.values).every(([key, item]) => key === 'context' || values[key] === item);
+    return available.find((variant) => variant === selected)?.legacySlug
+      ?? available.find((variant) => sameSettings(variant.values))?.legacySlug;
+  }
+  const familyId = familyOf(match[1]!).id;
+  const familyVariants = flatEntries.filter((entry) => familyOf(entry.value).id === familyId);
+  const params = parseBracketParams(match[2]).filter((param) => param.key !== 'context');
+  return findMatchingFlatVariant(match[1]!, familyVariants, params);
 }

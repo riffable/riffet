@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,7 +11,7 @@ import {
   type AgentTerminalBehaviour, type AgentTraits, type AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
 import { CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN, CURSOR_CLI_VERSIONS, cursorAgentStartupError, cursorPromptBarEmpty } from './cli-adapter.js';
-import { CURSOR_LAUNCH_ENV, cursorConfigDirectory, cursorLaunchProfileOf, cursorLaunchSpec, redactCursorOutput, runCursor, withCursorConfigDir, type CursorLaunchProfile } from './cli-driver.js';
+import { CURSOR_LAUNCH_ENV, cursorCanReuseAccountLogin, cursorConfigDirectory, cursorLaunchProfileOf, cursorLaunchSpec, cursorUsesAccountLogin, redactCursorOutput, runCursor, withCursorConfigDir, type CursorLaunchProfile } from './cli-driver.js';
 import { cursorCapabilityReport, cursorNeedsLogin, describeCursorProfile, runCursorOperation } from './config.js';
 import { cursorPort, type CursorPort } from './host-port.js';
 import { CursorActivities } from './backend/activity.js';
@@ -30,7 +31,7 @@ import { CursorTranscriptSource, type CursorTranscriptSignals } from './backend/
 import { CursorUsageIngest } from './backend/usage.js';
 import { ChatReader, chatStorePath, userQuery, workspaceChatsDir } from './native/chat-store.js';
 import { CursorLive, cursorPromptAlias } from './native/live.js';
-import { nativeModelCatalogFromVariants } from './native/model-catalog.js';
+import { flatNativeModelVariant, nativeModelCatalogFromVariants, normalizeNativeModelSelection } from './native/model-catalog.js';
 import { emptyRuntimeStats, NativeRuntimeManager, type NativeLaunchExtras } from './native/runtime.js';
 import { parseScreen, promptSettled, turnControls } from './native/screen.js';
 import { NativeService } from './native/service.js';
@@ -776,8 +777,36 @@ export class CursorBackend implements AgentBackend {
     });
   }
 
-  streamDiscussion(_host: AgentHost, profile: AgentProfile, request: AgentDiscussionRequest): Promise<void> {
-    return streamCursorDiscussion(this.launchFor(profile), request);
+  async streamDiscussion(host: AgentHost, profile: AgentProfile, request: AgentDiscussionRequest): Promise<void> {
+    const { signal } = request;
+    signal.throwIfAborted();
+    const launch = this.launchFor(profile);
+    let model = request.model;
+    let fallbackModel: string | undefined;
+    if (model && model !== 'auto' && (!cursorUsesAccountLogin(launch) || cursorCanReuseAccountLogin(launch))) {
+      const { native } = this.parts(host, profile);
+      let abortListener: ReturnType<typeof addAbortListener> | undefined;
+      const aborted = new Promise<never>((_, reject) => {
+        abortListener = addAbortListener(signal, () => reject(signal.reason));
+      });
+      const readCatalog = async () => {
+        const context = { cwd: await queryDirectory(undefined, { backendId: this.id, id: profile.id }) };
+        signal.throwIfAborted();
+        const variants = await native.models(context, launch);
+        return { variants, parameters: native.modelParameters(context, launch) };
+      };
+      try {
+        // The catalog lookup is shared. Cancelling the chat stops only its own wait.
+        const catalog = await Promise.race([readCatalog().catch(() => undefined), aborted]);
+        if (catalog?.variants.length) {
+          const { variants, parameters } = catalog;
+          try { model = normalizeNativeModelSelection(model, variants, parameters); }
+          catch (error) { if (!(error instanceof AppError) || error.code !== 'INVALID_NATIVE_MODEL') throw error; }
+          fallbackModel = flatNativeModelVariant(model, variants, parameters);
+        }
+      } finally { abortListener?.[Symbol.dispose](); }
+    }
+    return streamCursorDiscussion(launch, { ...request, model }, { fallbackModel });
   }
 
   async listModels(host: AgentHost, query: AgentModelQuery) {

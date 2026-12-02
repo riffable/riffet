@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nativeModelCatalogFromVariants, normalizeNativeModelSelection } from './model-catalog.js';
+import { flatNativeModelVariant, nativeModelCatalogFromVariants, normalizeNativeModelSelection } from './model-catalog.js';
 import { decodeAvailableModels } from './model-parameters.js';
 
 describe('normalizeNativeModelSelection', () => {
@@ -79,6 +79,25 @@ describe('normalizeNativeModelSelection', () => {
     expect(normalizeNativeModelSelection('gemini-4-neon[context=272k,effort=high,fast=false]', entries, parameterized)).toBe('gemini-4-neon-high');
     expect(normalizeNativeModelSelection('gemini-4-argon[context=300k,effort=high,fast=false]', entries, parameterized)).toBe('gemini-4-argon-high');
     expect(normalizeNativeModelSelection('gemini-4-neon[context=1m,effort=high]', entries)).toBe('gemini-4-neon-high');
+    expect(flatNativeModelVariant('gemini-4-neon[context=1m,reasoning_effort=high]', entries)).toBe('gemini-4-neon-high');
+    expect(flatNativeModelVariant('gemini-4-neon[context=1m,effort=medium]', entries)).toBe('gemini-4-neon-medium');
+    expect(flatNativeModelVariant('gemini-4-neon[context=1m,fast=turbo]', entries)).toBeUndefined();
+    expect(flatNativeModelVariant('gemini-4-neon[context=1m,thinking=true]', entries)).toBeUndefined();
+  });
+
+  it('uses Cursor’s exact selector and documented flat variants when the parameterized family has a different name', () => {
+    const selector = 'native-alias[context=1m,reasoning_effort=high]';
+    const aliased = parameterized.map(model => ({ ...model, variants: model.variants.map(item =>
+      item.selector === 'gemini-4-neon[context=1m,reasoning_effort=high]' ? { ...item, selector } : item,
+    ) }));
+    expect(normalizeNativeModelSelection(selector, entries, aliased)).toBe(selector);
+    expect(flatNativeModelVariant(selector, entries, aliased)).toBe('gemini-4-neon-high');
+    expect(flatNativeModelVariant(selector, entries.filter(entry => entry.value !== 'gemini-4-neon-high'), aliased)).toBeUndefined();
+    expect(() => normalizeNativeModelSelection(selector, [{ value: 'auto', name: 'Auto' }], aliased))
+      .toThrow(expect.objectContaining({ code: 'INVALID_NATIVE_MODEL' }));
+    const fastSelector = 'native-alias[context=1m,reasoning_effort=high,fast=true]';
+    const fast = aliased.map(model => ({ ...model, variants: [...model.variants, { values: { fast: 'true' }, selector: fastSelector, defaultNonMax: false }] }));
+    expect(() => normalizeNativeModelSelection(fastSelector, entries, fast)).toThrow('The native CLI does not support Fast for this model');
   });
 });
 
