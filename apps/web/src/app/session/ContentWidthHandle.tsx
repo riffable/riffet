@@ -92,18 +92,20 @@ export function ContentWidthHandle({ left, onStart, onDrag, onCommit, onCancel, 
     if (!dragging.current) return;
     dragging.current = false;
     event.currentTarget.toggleAttribute('data-dragging', false);
+    event.currentTarget.style.removeProperty('--width-handle-y');
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     cancelFrame();
     latest.current = event.clientX;
-    // A press that never moved commits nothing: a click must not overwrite a saved preference with
-    // the window-clamped width it happened to be displaying.
+    // Releasing at the starting X drops the preview without saving a window-clamped width.
     if (latest.current !== origin.current) callbacks.current.onCommit(width());
+    else callbacks.current.onCancel();
   }, []);
 
   const onPointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging.current) return;
     dragging.current = false;
     event.currentTarget.toggleAttribute('data-dragging', false);
+    event.currentTarget.style.removeProperty('--width-handle-y');
     cancelFrame();
     callbacks.current.onCancel();
   }, []);
@@ -119,7 +121,7 @@ export function ContentWidthHandle({ left, onStart, onDrag, onCommit, onCancel, 
 
   if (left === null) return null;
   return (
-    <Tip label={t`双击恢复默认宽度`}>
+    <Tip label={t`双击恢复默认宽度`} side="left">
       <div
         role="separator"
         aria-orientation="vertical"
