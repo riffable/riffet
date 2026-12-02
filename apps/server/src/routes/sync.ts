@@ -6,6 +6,7 @@ import { encodingFor } from '../static-assets.js';
 import { SyncConnection } from '../sync/connection.js';
 import type { SyncService } from '../sync/service.js';
 import { MEDIA_MAX_BYTES, canServeSessionImage, type SessionMedia, type ServedImage } from '../timeline/media.js';
+import { toolImageBlobHash } from '../timeline/tool-images.js';
 import { previewImageMimeType } from '../workspace/index.js';
 import type { Budget, TimelineService } from '../timeline/service.js';
 import type { TurnSummaryService } from '../turn-summary/service.js';
@@ -169,7 +170,12 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
     const session = store.getSession(request.params.id);
     let image: ServedImage | undefined;
     if (typeof snapshot === 'string' && snapshot && path === undefined) {
-      const bytes = await deps.nativeBackends.readToolImage(session, snapshot, MEDIA_MAX_BYTES);
+      // A tool image the conversation kept itself; otherwise a reference the session's driver resolves.
+      const hash = toolImageBlobHash(snapshot);
+      const blob = hash ? store.journal.sessionBlob(session.id, hash) : undefined;
+      const bytes = hash
+        ? blob?.type.startsWith('image/') && blob.size <= MEDIA_MAX_BYTES ? blob.bytes() : undefined
+        : await deps.nativeBackends.readToolImage(session, snapshot, MEDIA_MAX_BYTES);
       if (bytes) {
         const type = previewImageMimeType(bytes);
         if (canServeSessionImage(type, bytes.length)) image = { bytes, type };

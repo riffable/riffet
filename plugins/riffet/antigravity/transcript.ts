@@ -349,10 +349,9 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = '', steerRecei
           for (const i of images.slice(0, 4)) {
             const data = text(record(i).base64Data ?? record(i).data),
               mimeType = text(record(i).mimeType);
-            // Output text and all inline images share the journal's 64KB row budget.
-            const fits = data && Buffer.byteLength(JSON.stringify(content)) + data.length < 48_000;
+            // The journal keeps the bytes as the session's own image and drops them from the row.
             content.push(
-              toolImageContent({ ...(fits ? { data } : {}), ...(data ? { bytes: Buffer.byteLength(data, 'base64') } : {}), mimeType }),
+              toolImageContent({ ...(data ? { data, bytes: Buffer.byteLength(data, 'base64') } : {}), mimeType }, { capture: true }),
             );
           }
         event(

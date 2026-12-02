@@ -45,11 +45,16 @@ function known(source: ToolImageSource, bytes: number | undefined): Record<strin
   };
 }
 
-/** One tool content item for an image; `omitted` when it has no path and is too large to inline. */
-export function toolImageContent(source: ToolImageSource, options: { unbounded?: boolean } = {}): Record<string, unknown> {
+/**
+ * One tool content item for an image; `omitted` when it has no path and is too large to inline.
+ * `capture`: the item is committed to the session's transcript, which keeps the image's bytes itself and then
+ * drops them from the row; the data travels in full and beside a path, so the row survives the file moving.
+ */
+export function toolImageContent(source: ToolImageSource, options: { unbounded?: boolean; capture?: boolean } = {}): Record<string, unknown> {
   const mimeType = source.mimeType?.startsWith('image/') ? source.mimeType : undefined;
-  if (source.path) return { type: 'content', content: { type: 'image', path: source.path.trim(), ...known(source, source.bytes), ...(mimeType ? { mimeType } : {}) } };
-  if (source.data && mimeType && (options.unbounded || source.data.length <= INLINE_IMAGE_LIMIT)) return { type: 'content', content: { type: 'image', data: source.data, mimeType, ...known(source, source.bytes) } };
+  const carried = options.capture && source.data && mimeType ? source.data : undefined;
+  if (source.path) return { type: 'content', content: { type: 'image', path: source.path.trim(), ...known(source, source.bytes), ...(mimeType ? { mimeType } : {}), ...(carried ? { data: carried } : {}) } };
+  if (source.data && mimeType && (options.unbounded || carried || source.data.length <= INLINE_IMAGE_LIMIT)) return { type: 'content', content: { type: 'image', data: source.data, mimeType, ...known(source, source.bytes) } };
   return { type: 'content', content: { type: 'image', omitted: true, ...known(source, source.bytes ?? (source.data ? encodedBytes(source.data) : undefined)), ...(mimeType ? { mimeType } : {}) } };
 }
 

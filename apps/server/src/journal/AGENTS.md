@@ -49,6 +49,7 @@ co-change:
 - 后台整理（`journal.ts#compactSuperseded`、`sweepBlobs`、`recompressSmallBlobs`）会剥掉旧修订、将历史中小 JSON blob 升级到字典压缩并清理无引用 blob，只剥超过最小年龄的旧修订；在线备份期间由 `holdBlobGc()` 持有屏障推迟外部文件清理。
 - 契约测试夹具由各后端自带：`apps/server/src/backends/` 下各 `transcript-source` 测试调用 `ingest-contract.ts`。
 - 会话引用可用 `Journal.blobChunks` 按块读取解压后的载荷，流结束时校验明文长度与内容摘要。
+- `putSessionImage` 存工具图片，按会话累计大小，超过上限返回 `undefined`。`rebuild` 保留 `image/*` 类型的会话 blob：重读时原文件可能已经不在。
 
 ## 排障
 

@@ -259,7 +259,8 @@ export class Journal {
 
   rebuild(sessionId: string): JournalHead {
     return this.tx(() => {
-      this.sql("DELETE FROM session_blobs WHERE session_id=? AND type NOT IN ('application/vnd.riffet.discussion+json','application/vnd.riffet.session-reference+json')").run(sessionId);
+      // Tool images outlive a rebuild: the file a re-read would capture again may be gone by then.
+      this.sql("DELETE FROM session_blobs WHERE session_id=? AND type NOT IN ('application/vnd.riffet.discussion+json','application/vnd.riffet.session-reference+json') AND type NOT LIKE 'image/%'").run(sessionId);
       this.sql('DELETE FROM journal_events WHERE session_id=?').run(sessionId);
       this.sql('DELETE FROM journal_heads WHERE session_id=?').run(sessionId);
       const head = this.head(sessionId);
@@ -336,6 +337,24 @@ export class Journal {
     this.refuseDeleted(sessionId);
     const prepared = prepareBlob(bytes, { mimeType: type, blobsDir: this.blobsDir });
     return this.tx(() => {
+      this.storePreparedBlob(prepared);
+      this.sql('INSERT OR IGNORE INTO session_blobs(session_id,hash,type) VALUES(?,?,?)').run(sessionId, prepared.hash, type);
+      return prepared.hash;
+    });
+  }
+
+  /**
+   * An image a tool returned, owned by the session like `putSessionBlob`, while the session's images stay within
+   * `limit` bytes. One the session already holds is not counted again. `undefined` when it would exceed the limit.
+   */
+  putSessionImage(sessionId: string, bytes: Buffer, type: string, limit: number): string | undefined {
+    this.refuseDeleted(sessionId);
+    const prepared = prepareBlob(bytes, { mimeType: type, blobsDir: this.blobsDir });
+    return this.tx(() => {
+      if (this.sql('SELECT 1 AS one FROM session_blobs WHERE session_id=? AND hash=?').get(sessionId, prepared.hash)) return prepared.hash;
+      const held = this.sql("SELECT COALESCE(SUM(b.size),0) AS total FROM session_blobs s JOIN blobs b ON b.hash=s.hash WHERE s.session_id=? AND s.type LIKE 'image/%'")
+        .get(sessionId) as { total: number };
+      if (Number(held.total) + prepared.size > limit) return undefined;
       this.storePreparedBlob(prepared);
       this.sql('INSERT OR IGNORE INTO session_blobs(session_id,hash,type) VALUES(?,?,?)').run(sessionId, prepared.hash, type);
       return prepared.hash;

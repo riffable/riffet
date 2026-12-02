@@ -194,7 +194,7 @@ function resultContent(content: unknown, unbounded = false): { body: string; ima
       images.push(toolImageContent({
         ...(text(block.data) ? { data: text(block.data) } : {}),
         ...(text(block.mimeType) ? { mimeType: text(block.mimeType) } : {}),
-      }, { unbounded }));
+      }, { unbounded, capture: !unbounded }));
     }
   }
   return { body: parts.join('\n'), images };

@@ -1,5 +1,6 @@
 import type { Journal } from '../journal/journal.js';
 import { hasTurnEnded, JournalLaneWriter, pullLane, type TranscriptSource, type TurnEndStatus } from '../journal/ingest.js';
+import { sessionToolImages } from '../timeline/tool-images.js';
 
 /*
  * Sync v3's ingest (docs/SYNC-V3.md, 写入契约): reading a conversation's transcript into its journal
@@ -52,7 +53,7 @@ export class TranscriptIngest {
   /** The session's writer: the one every write to its lanes goes through, including the control path's. */
   writer(sessionId: string): JournalLaneWriter {
     let writer = this.writers.get(sessionId);
-    if (!writer) this.writers.set(sessionId, writer = JournalLaneWriter.open(this.deps.journal, sessionId));
+    if (!writer) this.writers.set(sessionId, writer = JournalLaneWriter.open(this.deps.journal, sessionId, sessionToolImages(this.deps.journal, sessionId)));
     return writer;
   }
 

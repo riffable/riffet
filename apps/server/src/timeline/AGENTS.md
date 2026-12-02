@@ -44,6 +44,7 @@ co-change:
 - 折叠规则的场景测试在 `packages/timeline/src/projectEvents.test.ts`；性能基线 `scripts/bench-timeline.ts`。
 - CLI 只回传附件名称或路径时，已关联的消息按 `Run.native.input.attachmentIds` 的上传顺序显示附件。回执中的名称、类型按上传 ID 匹配；直接在 CLI 发送的附件沿用原生记录。
 - Claude 的历史 `/clear` 转写缺少 `commandId` 时，只有前序原生会话中已完成的 `/new` Run 可以在自己的发送时间内认领该行。切换会话后重读旧文件时，多个 `/clear` 行可能带同一个当前原生会话 ID。独立的终端 `/clear` 保留原文字。
+- 工具返回的图片在进入日志时由 `tool-images.ts#captureToolImages` 存成会话自己的 blob（类型 `image/*`），行内写 `snapshot: 'blob:<sha256>'`，原路径只用于显示和打开文件。只带路径的图片在入库时读取文件，所以 Agent 之后移动或删除文件不影响显示。超出内联预算的数据也从行里移走。所有 Agent 都经 `sync/ingest.ts` 打开的写入器截存；后端用 `toolImageContent(..., { capture: true })` 交出完整数据。每个会话的总量上限是 `STORAGE_BUDGET.toolImageSessionBytes`，超过后只记路径。读取走 `/api/sessions/:id/media?snapshot=`，只返回该会话拥有的 blob，不经工作区读取策略：图片字节 Agent 已经读过。入库前已经丢失的文件、此前写入的旧行不回填。
 
 ## 排障
 

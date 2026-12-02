@@ -1082,7 +1082,7 @@ function toolResultImages(part: ToolResultPart, message: ChatMessage, call?: { t
       ...(index === 0 && sourcePath ? { path: sourcePath } : {}),
       data: block.data as string,
       ...(str(block.mimeType) ?? str(block.mediaType) ? { mimeType: str(block.mimeType) ?? str(block.mediaType) } : {}),
-    }, { unbounded }));
+    }, { unbounded, capture: !unbounded }));
   }
   if (identity.name !== 'GenerateImage' && !/screenshot|capture|image/i.test(identity.name)) return [];
   const paths = new Set([...imagePathFields(success), ...announcedImagePaths(resultText(part.result))]);

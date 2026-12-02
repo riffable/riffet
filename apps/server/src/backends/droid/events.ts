@@ -213,7 +213,7 @@ function resultText(content: unknown, unbounded = false): { body: string; images
       const source = record(block.source);
       const data = text(source?.data) ?? text(block.data);
       const mimeType = text(source?.media_type) ?? text(block.mediaType) ?? text(block.mimeType);
-      images.push(toolImageContent({ ...(data ? { data } : {}), ...(mimeType ? { mimeType } : {}) }, { unbounded }));
+      images.push(toolImageContent({ ...(data ? { data } : {}), ...(mimeType ? { mimeType } : {}) }, { unbounded, capture: !unbounded }));
     }
   }
   return { body: parts.join('\n'), images };

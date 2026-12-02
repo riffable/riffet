@@ -175,7 +175,10 @@ function turnStartInput(turnId: string, at: string, runId?: string): JournalEven
 }
 
 /** The writers of one session, shared so that every writer of it hands out the same child. */
-interface SessionLanes { readonly journal: Journal; readonly sessionId: string; readonly children: Map<string, JournalLaneWriter> }
+/** What a committed event becomes before it is stored: tool images kept as the session's own blobs (`timeline/tool-images.ts`). */
+export type PrepareEvent = (event: NativeWorkbenchEvent, known: () => NativeWorkbenchEvent | undefined) => NativeWorkbenchEvent;
+
+interface SessionLanes { readonly journal: Journal; readonly sessionId: string; readonly children: Map<string, JournalLaneWriter>; readonly prepare?: PrepareEvent }
 
 /**
  * {@link LaneWriter} over a {@link Journal}: one log per lane (`laneKey`), and the scratch window of a
@@ -190,8 +193,8 @@ export class JournalLaneWriter implements LaneWriter {
   /** The main lane started over and has not been read up to the present since (T10). */
   private rebuilt = false;
 
-  static open(journal: Journal, sessionId: string): JournalLaneWriter {
-    return new JournalLaneWriter({ journal, sessionId, children: new Map() }, 'main', laneKey(sessionId, 'main'));
+  static open(journal: Journal, sessionId: string, prepare?: PrepareEvent): JournalLaneWriter {
+    return new JournalLaneWriter({ journal, sessionId, children: new Map(), ...(prepare ? { prepare } : {}) }, 'main', laneKey(sessionId, 'main'));
   }
 
   private constructor(private readonly lanes: SessionLanes, readonly lane: SyncLane, readonly key: string, private readonly owner?: JournalLaneWriter) {}
@@ -242,6 +245,9 @@ export class JournalLaneWriter implements LaneWriter {
   }
 
   commit(batch: LaneBatch): void {
+    // Outside the transaction: preparing may read a file the event names.
+    const prepare = this.lanes.prepare;
+    if (prepare) batch = { ...batch, events: batch.events.map(event => prepare(event, () => this.journal.entity(this.key, event.nativeId)?.payload as NativeWorkbenchEvent | undefined)) };
     this.journal.tx(() => {
       const inputs: JournalEventInput[] = [];
       const started = new Set<string>();

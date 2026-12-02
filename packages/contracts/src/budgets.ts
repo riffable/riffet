@@ -364,6 +364,11 @@ export const STORAGE_BUDGET = {
   blobDictMaxBytes: 16 * KIB,
   /** Compressed blobs at or above this size live as immutable files under `blobs/aa/<hash>.<codec>` instead of SQLite pages. */
   blobExternalBytes: 128 * KIB,
+  /**
+   * Images a conversation's tools returned, kept as its own blobs so a row still shows one after the file moved
+   * (`journal/tool-images.ts`). Past this total per conversation, further images keep only their path.
+   */
+  toolImageSessionBytes: 512 * MIB,
   /** Maximum characters indexed for a `tool` call row in `message_index` / FTS5. */
   toolIndexChars: 256,
   /** Ceiling on total folded row payload bytes kept in `derived.db` (`timeline_rows`); oldest idle sessions evict first past this cap. */
