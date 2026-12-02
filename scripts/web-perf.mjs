@@ -8,7 +8,7 @@
 //       screenshots and <sessions> short sessions over 4 git projects, imported into the server.
 //   node scripts/web-perf.mjs stream <dir> [--turns 20] [--every 500]
 //       Appends turns to the seeded 「进行中」 session so the server streams it as a turn in progress.
-//   node scripts/web-perf.mjs run [scenario ...] [--mobile] [--cpu 4] [--profile] [--url …] [--cdp …]
+//   node scripts/web-perf.mjs run [scenario ...] [--mobile] [--cpu 4] [--profile] [--trace] [--url …] [--cdp …]
 //       Runs the scenarios (all when none named) and prints one line per step: frames, dropped frames,
 //       worst frame, long animation frames and their blocking time, the slowest input-to-paint, layout
 //       shift. --profile adds the hottest functions by self time. --mobile emulates a 390×844 touch
@@ -23,7 +23,7 @@
 //   node scripts/web-perf.mjs build <dir> && node scripts/web-perf.mjs preview <dir>
 //   "Google Chrome" --headless=new --remote-debugging-port=9577 --remote-debugging-address=127.0.0.1 \
 //     --user-data-dir=<dir>/chrome --window-size=1440,900
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +36,8 @@ const flag = (name, fallback) => {
   const value = argv[at + 1];
   return value === undefined || value.startsWith('--') ? true : value;
 };
-const positional = argv.filter((value, index) => !value.startsWith('--') && !(index > 0 && argv[index - 1].startsWith('--') && !['--mobile', '--profile', '--alloc', '--minify'].includes(argv[index - 1])));
+const booleanFlags = new Set(['--mobile', '--profile', '--alloc', '--minify', '--trace']);
+const positional = argv.filter((value, index) => !value.startsWith('--') && !(index > 0 && argv[index - 1].startsWith('--') && !booleanFlags.has(argv[index - 1])));
 const [command, ...names] = positional;
 
 // ---- CDP ----------------------------------------------------------------------------------------
@@ -59,13 +60,20 @@ async function connect(cdp) {
     } else if (message.method) for (const listener of listeners.get(message.method) ?? []) listener(message.params);
   };
   const send = (method, params = {}) => new Promise((ok, fail) => { pending.set(++id, { ok, fail }); socket.send(JSON.stringify({ id, method, params })); });
+  const on = (method, listener) => {
+    const handlers = listeners.get(method) ?? new Set();
+    handlers.add(listener);
+    listeners.set(method, handlers);
+    return () => handlers.delete(listener);
+  };
   const once = method => new Promise(ok => {
-    const list = listeners.get(method) ?? [];
-    const listener = params => { list.splice(list.indexOf(listener), 1); ok(params); };
-    list.push(listener);
-    listeners.set(method, list);
+    const unsubscribe = on(method, params => { unsubscribe(); ok(params); });
   });
-  return { send, once, close: () => socket.close() };
+  socket.onclose = () => {
+    for (const { fail } of pending.values()) fail(new Error('Chrome DevTools connection closed'));
+    pending.clear();
+  };
+  return { send, on, once, close: () => socket.close() };
 }
 
 // Collects long animation frames, slow interactions, layout shifts and frame intervals in the page.
@@ -85,10 +93,15 @@ const PROBE = `(() => {
     if (entry.value > 0.02) perf.shiftSources.push({ value: entry.value, sources: entry.sources.map(s => ({ node: s.node?.dataset?.rowKey || s.node?.getAttribute?.('aria-label') || s.node?.className?.toString?.().slice(0, 48) || s.node?.nodeName, dy: Math.round(s.currentRect.top - s.previousRect.top), dh: Math.round(s.currentRect.height - s.previousRect.height) })) });
   });
   let last = 0;
-  const tick = now => { if (perf.recording && last) perf.frames.push(now - last); last = now; requestAnimationFrame(tick); };
-  requestAnimationFrame(tick);
-  perf.start = () => { perf.loaf = []; perf.events = []; perf.shifts = 0; perf.shiftSources = []; perf.frames = []; perf.recording = true; };
-  perf.stop = () => { perf.recording = false; return { loaf: perf.loaf, events: perf.events, shifts: perf.shifts, shiftSources: perf.shiftSources.sort((a, b) => b.value - a.value).slice(0, 3), frames: perf.frames, heap: performance.memory?.usedJSHeapSize ?? 0, nodes: document.getElementsByTagName('*').length }; };
+  let raf = 0;
+  const tick = now => { if (last) perf.frames.push(now - last); last = now; raf = requestAnimationFrame(tick); };
+  perf.start = (countFrames = true) => {
+    perf.loaf = []; perf.events = []; perf.shifts = 0; perf.shiftSources = []; perf.frames = []; perf.recording = true;
+    cancelAnimationFrame(raf); last = 0;
+    if (countFrames) raf = requestAnimationFrame(tick);
+  };
+  perf.stop = () => { cancelAnimationFrame(raf); perf.recording = false; return { loaf: perf.loaf, events: perf.events, shifts: perf.shifts, shiftSources: perf.shiftSources.sort((a, b) => b.value - a.value).slice(0, 3), frames: perf.frames, elements: document.getElementsByTagName('*').length }; };
+  perf.start();
 })()`;
 
 async function browser({ cdp, url, mobile, cpu }) {
@@ -96,11 +109,13 @@ async function browser({ cdp, url, mobile, cpu }) {
   const { send } = page;
   await send('Page.enable');
   await send('Runtime.enable');
+  await send('Performance.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
   // A rebuilt client must not come from the previous build's service-worker cache.
   await send('Network.enable');
   await send('Network.setBypassServiceWorker', { bypass: true });
   await send('Network.setCacheDisabled', { cacheDisabled: false });
+  const network = observeNetwork(page);
   if (mobile) {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -167,34 +182,166 @@ async function browser({ cdp, url, mobile, cpu }) {
     await send('Page.navigate', { url: new URL(path, url).href });
     await loaded;
   };
-  return { ...page, evaluate, waitFor, sleep, click, key, type, scroll, goto, locate, mobile };
+  const reload = async () => {
+    const loaded = page.once('Page.loadEventFired');
+    await send('Page.reload');
+    await loaded;
+  };
+  return { ...page, evaluate, waitFor, sleep, click, key, type, scroll, goto, reload, locate, mobile, network };
 }
 
 // ---- measuring ----------------------------------------------------------------------------------
 
+function observeNetwork(page) {
+  const requests = new Map();
+  const listSockets = new Set();
+  let counts;
+  page.on('Network.requestWillBeSent', ({ requestId, request, redirectResponse }) => {
+    if (!counts || !/^https?:/.test(request.url)) return;
+    const redirected = requests.get(requestId);
+    if (redirectResponse && redirected) redirected.bytes = redirectResponse.encodedDataLength;
+    const path = new URL(request.url).pathname;
+    const endpoint = path === '/api/terminals' ? 'terminals' : /^\/api\/sessions\/[^/]+\/calls$/.test(path) ? 'calls' : 'other';
+    const item = { endpoint, bytes: 0 };
+    counts.http.push(item);
+    requests.set(requestId, item);
+  });
+  page.on('Network.responseReceived', ({ requestId, response }) => {
+    const request = requests.get(requestId);
+    if (request) request.bytes = response.encodedDataLength;
+  });
+  page.on('Network.dataReceived', ({ requestId, encodedDataLength }) => {
+    const request = requests.get(requestId);
+    if (request) request.bytes += encodedDataLength;
+  });
+  page.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
+    const request = requests.get(requestId);
+    if (request) request.bytes = encodedDataLength;
+    requests.delete(requestId);
+  });
+  page.on('Network.loadingFailed', ({ requestId }) => requests.delete(requestId));
+  page.on('Network.webSocketCreated', ({ requestId, url }) => {
+    if (new URL(url).pathname === '/api/lists/stream') listSockets.add(requestId);
+  });
+  page.on('Network.webSocketClosed', ({ requestId }) => listSockets.delete(requestId));
+  page.on('Network.webSocketFrameReceived', ({ requestId, response }) => {
+    if (counts && listSockets.has(requestId) && response.opcode === 1 && response.payloadData.includes('"event":"changed"')) counts.changed++;
+  });
+  page.on('Network.eventSourceMessageReceived', ({ eventName }) => {
+    if (counts && eventName === 'changed') counts.changed++;
+  });
+  return {
+    start() { counts = { http: [], changed: 0 }; },
+    stop() {
+      const { http, changed } = counts;
+      counts = undefined;
+      requests.clear();
+      const summarize = items => ({ requests: items.length, responseBytes: items.reduce((bytes, item) => bytes + item.bytes, 0) });
+      return { ...summarize(http), terminals: summarize(http.filter(item => item.endpoint === 'terminals')), calls: summarize(http.filter(item => item.endpoint === 'calls')), listChanges: changed };
+    },
+  };
+}
+
+const renderEvents = ['UpdateLayoutTree', 'PrePaint', 'Layerize', 'Commit', 'Paint'];
+
+async function startTrace(page) {
+  const events = [];
+  const unsubscribe = page.on('Tracing.dataCollected', ({ value }) => {
+    for (const event of value) {
+      if ((event.ph === 'X' && renderEvents.includes(event.name)) || event.name === 'TimeStamp') events.push(event);
+    }
+  });
+  try {
+    await page.send('Tracing.start', {
+      traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline'] },
+    });
+  } catch (error) {
+    unsubscribe();
+    throw error;
+  }
+  const mark = name => page.evaluate(`console.timeStamp(${JSON.stringify(`riffet-perf-${name}`)})`);
+  await mark('start');
+  return async () => {
+    await mark('end');
+    const complete = page.once('Tracing.tracingComplete');
+    try {
+      await page.send('Tracing.end');
+      const { dataLossOccurred } = await complete;
+      if (dataLossOccurred) throw new Error('Chrome Trace buffer exhausted; shorten the scenario');
+    } finally {
+      unsubscribe();
+    }
+    const marker = name => events.find(event => event.name === 'TimeStamp' && event.args?.data?.message === `riffet-perf-${name}`);
+    const start = marker('start');
+    const end = marker('end');
+    if (!start || !end) throw new Error('Chrome Trace is missing the observation window');
+    const threads = new Set([`${start.pid}:${start.tid}`, `${end.pid}:${end.tid}`]);
+    const phases = Object.fromEntries(renderEvents.map(name => [name, { count: 0, ms: 0 }]));
+    const intervals = [];
+    for (const { pid, tid, name, ts, dur } of events) {
+      if (!phases[name] || !threads.has(`${pid}:${tid}`) || !(ts >= start.ts && ts < end.ts)) continue;
+      const bounded = Math.min(dur, end.ts - ts);
+      phases[name].count++;
+      phases[name].ms += bounded / 1000;
+      intervals.push([ts, ts + bounded]);
+    }
+    let rendering = 0;
+    let right = start.ts;
+    for (const [from, to] of intervals.sort((a, b) => a[0] - b[0])) {
+      // Paint can nest in other slices. Count overlapping work only once in the total.
+      rendering += Math.max(0, to - Math.max(from, right));
+      right = Math.max(right, to);
+    }
+    return { phases, renderingMs: rendering / 1000, renderingPct: rendering / (end.ts - start.ts) * 100 };
+  };
+}
+
+const counters = ['Nodes', 'Documents', 'Frames', 'JSEventListeners', 'JSHeapUsedSize'];
+async function memory(page) {
+  const read = async () => {
+    const { metrics } = await page.send('Performance.getMetrics');
+    return Object.fromEntries(metrics.filter(({ name }) => counters.includes(name)).map(({ name, value }) => [name, value]));
+  };
+  const before = await read();
+  await page.send('HeapProfiler.collectGarbage');
+  const after = await read();
+  const storage = await page.evaluate(`Object.entries(localStorage).reduce((bytes, [key, value]) => bytes + 2 * (key.length + value.length), 0)`);
+  return { before, after, storage };
+}
+
+function printMemory({ before, after, storage }) {
+  console.log(`    Full GC ${counters.map(name => `${name} ${before[name] ?? 'n/a'}→${after[name] ?? 'n/a'}`).join(' | ')} | localStorage ${storage} B`);
+}
+
 const quantile = (values, q) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0; };
 
-async function measure(page, label, action, { profile, alloc, settle = 600, fresh = false } = {}) {
+async function measure(page, label, action, { profile, alloc, trace, settle = 600, fresh = false, countFrames = true } = {}) {
   // A navigation measures from the new document's start, which records on its own.
-  if (!fresh) await page.evaluate('window.__perf.start()');
+  if (!fresh) await page.evaluate(`window.__perf.start(${countFrames})`);
   if (alloc) { await page.send('HeapProfiler.enable'); await page.send('HeapProfiler.startSampling', { samplingInterval: 16384 }); }
   if (profile) { await page.send('Profiler.enable'); await page.send('Profiler.setSamplingInterval', { interval: 250 }); await page.send('Profiler.start'); }
+  const endTrace = trace ? await startTrace(page) : undefined;
   const started = Date.now();
+  page.network.start();
   try {
     await action();
     await page.sleep(settle);
   } catch (error) {
     if (profile) await page.send('Profiler.stop').catch(() => {});
+    if (alloc) await page.send('HeapProfiler.stopSampling').catch(() => {});
+    if (endTrace) await endTrace().catch(() => {});
+    page.network.stop();
     await page.evaluate('window.__perf.stop()').catch(() => {});
     throw error;
   }
   const elapsed = Date.now() - started;
+  const network = page.network.stop();
+  const rendering = await endTrace?.();
   const result = await page.evaluate('window.__perf.stop()');
   const cpu = profile ? (await page.send('Profiler.stop')).profile : null;
   const allocations = alloc ? (await page.send('HeapProfiler.stopSampling')).profile : null;
-  // performance.memory counts garbage too; collect first (outside the profile) so the figure is what the page keeps.
-  await page.send('HeapProfiler.collectGarbage').catch(() => {});
-  result.heap = (await page.send('Runtime.getHeapUsage').catch(() => ({ usedSize: result.heap }))).usedSize;
+  // Garbage collection stays outside the observation window.
+  const footprint = await memory(page);
   const frames = result.frames;
   const loaf = result.loaf;
   const blocking = loaf.reduce((sum, f) => sum + f.blocking, 0);
@@ -210,9 +357,12 @@ async function measure(page, label, action, { profile, alloc, settle = 600, fres
     `LoAF ${loaf.length}/${blocking.toFixed(0)}ms`.padEnd(15),
     `INP ${inp ? `${inp.duration}ms ${inp.name}` : '-'}`.padEnd(22),
     `CLS ${result.shifts.toFixed(3)}`,
-    `heap ${(result.heap / 2 ** 20).toFixed(0)}MB nodes ${result.nodes}`,
+    `elements ${result.elements}`,
   ].join(' ');
   console.log(line);
+  printMemory(footprint);
+  console.log(`    HTTP ${network.requests} requests (${(network.requests / (elapsed / 1000)).toFixed(2)}/s) / ${network.responseBytes} B received | terminals ${network.terminals.requests}/${network.terminals.responseBytes} B | calls ${network.calls.requests}/${network.calls.responseBytes} B | list changed ${network.listChanges}`);
+  if (rendering) console.log(`    Chrome Trace ${rendering.renderingMs.toFixed(2)}ms (${rendering.renderingPct.toFixed(2)}%) | ${Object.entries(rendering.phases).map(([name, stats]) => `${name} ${stats.count}/${stats.ms.toFixed(2)}ms`).join(' | ')}`);
   if (worst && worst.duration > 50) {
     const scripts = [...worst.scripts].sort((a, b) => b.duration - a.duration).slice(0, 3)
       .map(s => `${s.invoker} → ${s.fn || '?'}@${s.src}:${s.at} ${s.duration.toFixed(0)}ms${s.layout ? ` (forced layout ${s.layout.toFixed(0)}ms)` : ''}`);
@@ -225,8 +375,8 @@ async function measure(page, label, action, { profile, alloc, settle = 600, fres
 }
 
 /**
- * The functions with the most self time in a CPU profile, skipping idle and GC buckets, then the app's
- * own functions (not React's or the browser's) by inclusive time, which is where a fix goes.
+ * The functions with the most self time in a CPU profile, including native (program) samples, then
+ * the app's own functions by inclusive time.
  */
 function hottest(profile, limit = 12) {
   const deltas = profile.timeDeltas;
@@ -236,9 +386,11 @@ function hottest(profile, limit = 12) {
   const key = ({ callFrame }) => `${callFrame.functionName || '(anonymous)'} ${callFrame.url.split('/').pop()}:${callFrame.lineNumber + 1}`;
   const self = new Map();
   let total = 0;
+  let program = 0;
   for (const [id, micros] of time) {
     const node = byId.get(id);
-    if (['(idle)', '(program)', '(root)'].includes(node.callFrame.functionName)) continue;
+    if (['(idle)', '(root)'].includes(node.callFrame.functionName)) continue;
+    if (node.callFrame.functionName === '(program)') program += micros;
     total += micros;
     self.set(key(node), (self.get(key(node)) ?? 0) + micros);
   }
@@ -257,7 +409,8 @@ function hottest(profile, limit = 12) {
     }
   }
   const rows = map => [...map].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, micros]) => `${(micros / 1000).toFixed(1).padStart(7)}ms  ${name}`);
-  return [`busy ${(total / 1000).toFixed(0)}ms, self:`, ...rows(self), 'app functions, inclusive:', ...rows(inclusive)];
+  const duration = profile.endTime - profile.startTime;
+  return [`busy ${(total / 1000).toFixed(1)}ms (${(100 * total / duration).toFixed(2)}%), (program) ${(program / 1000).toFixed(1)}ms (${(100 * program / duration).toFixed(2)}%)`, 'self:', ...rows(self), 'app functions, inclusive:', ...rows(inclusive)];
 }
 
 /** The functions that allocated the most during the step (sampled), by self size. */
@@ -469,9 +622,85 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '转录渲染（超长）');
     await page.goto(`/c/${id}`);
     await page.sleep(3000);
-    await measure(page, `idle ${flag('seconds', 10)}s on a session`, () => page.sleep(Number(flag('seconds', 10)) * 1000), { ...opts, settle: 0 });
+    await observeIdle(page, 'idle on a session', opts);
+  },
+  async runningAnimations(page, opts) {
+    const cadence = await page.evaluate(`new Promise(resolve => {
+      const intervals = [];
+      let last;
+      const tick = now => {
+        if (last !== undefined) intervals.push(now - last);
+        last = now;
+        if (intervals.length < 30) requestAnimationFrame(tick); else resolve(intervals);
+      };
+      requestAnimationFrame(tick);
+    })`);
+    console.log(`    Chrome rAF cadence before tracing ${(1000 / quantile(cadence, 0.5)).toFixed(1)}Hz (p50 over ${cadence.length} intervals)`);
+    for (const [chapter, label, selector] of [
+      ['feedback', 'visible shimmer and spinners', '.ui-shimmer'],
+      ['display', 'visible pulse dots', '.animate-pulse-dot'],
+    ]) {
+      await page.goto(`/design/components/${chapter}`);
+      await page.waitFor(`!!document.querySelector(${JSON.stringify(selector)})`);
+      await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
+      await page.sleep(2500);
+      const active = await page.evaluate(`(() => {
+        const effect = document.querySelector(${JSON.stringify(selector)});
+        return effect?.checkVisibility() && effect.getBoundingClientRect().bottom > 0 && effect.getBoundingClientRect().top < innerHeight;
+      })()`);
+      if (!active) throw new Error(`${label} are outside the viewport`);
+      await observeIdle(page, label, opts);
+    }
+  },
+  async terminalActivity(page, opts) {
+    // Feed titles to a pane on the isolated server from a separate process during this window.
+    await page.goto(flag('path', '/'));
+    await page.waitFor(`!!document.querySelector('textarea')`);
+    await page.sleep(2500);
+    await observeIdle(page, 'terminal title stream', opts);
+  },
+  async switchReload(page, opts) {
+    const seeds = [
+      ['转录渲染（超长）', '第 260 轮'], ['大 diff 与长输出', '第 6 轮'], ['截图审阅（大量图片）', '第 40 轮'],
+    ];
+    const sessions = [];
+    for (const [title, last] of seeds) {
+      const id = await sessionByTitle(page, title);
+      if (!id) throw new Error(`seeded session is missing: ${title}`);
+      sessions.push({ path: `/c/${id}`, last });
+    }
+    const [anchor] = sessions;
+    const ready = ({ path, last }) => page.waitFor(`location.pathname === ${JSON.stringify(path)} && document.querySelector('main')?.innerText.includes(${JSON.stringify(last)})`, 30_000);
+    const switchTo = async session => {
+      await page.evaluate(`history.pushState(null, '', ${JSON.stringify(session.path)}); dispatchEvent(new PopStateEvent('popstate'))`);
+      await ready(session);
+    };
+    await page.goto(anchor.path);
+    await ready(anchor);
+    await page.sleep(1500);
+    console.log('    switch/reload baseline on the 260-turn session');
+    printMemory(await memory(page));
+    await measure(page, 'switch 18 times in app', async () => {
+      for (let cycle = 0; cycle < 6; cycle++) {
+        for (const session of [...sessions.slice(1), anchor]) await switchTo(session);
+      }
+    }, { ...opts, settle: 1500 });
+    for (let cycle = 1; cycle <= 4; cycle++) {
+      await measure(page, `reload ${cycle}/4 on the anchor`, async () => {
+        await page.reload();
+        await ready(anchor);
+      }, { ...opts, fresh: true, settle: 1500 });
+    }
   },
 };
+
+function observeIdle(page, label, opts) {
+  const seconds = Number(flag('seconds', 10));
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('--seconds must be a positive finite number');
+  console.log(`    observing ${label} for ${seconds}s`);
+  // A perpetual requestAnimationFrame probe would itself drive BeginMainFrame on an otherwise idle page.
+  return measure(page, label, () => page.sleep(seconds * 1000), { ...opts, trace: true, settle: 0, countFrames: false });
+}
 
 /**
  * A virtualized list that keeps the reader's place compensates rows mounting above by moving
@@ -546,6 +775,12 @@ if (command === 'build' || command === 'preview') {
   if (!names[0]) throw new Error(`${command} needs the perf directory`);
   const { root, path } = viteWrapper(names[0]);
   const env = { ...process.env, PERF_MINIFY: flag('minify', false) ? '1' : '0', PERF_PORT: String(flag('port', 5273)), PERF_BACKEND: flag('server', 'http://127.0.0.1:4417') };
+  if (command === 'build' && !env.RIFFET_BUILD_INFO_FILE) {
+    const info = join(resolve(names[0]), 'build-info.json');
+    mkdirSync(resolve(names[0]), { recursive: true });
+    writeFileSync(info, execFileSync(process.execPath, [join(root, 'scripts/build-info.mjs'), '--stdout'], { cwd: root }));
+    env.RIFFET_BUILD_INFO_FILE = info;
+  }
   const result = spawnSync('npx', ['vite', command, '--config', path], { cwd: root, env, stdio: 'inherit' });
   process.exit(result.status ?? 1);
 } else if (command === 'seed') {
@@ -556,16 +791,26 @@ if (command === 'build' || command === 'preview') {
 } else if (command === 'list') {
   console.log(Object.keys(SCENARIOS).join('\n'));
 } else if (command === 'run') {
-  const opts = { profile: !!flag('profile', false), alloc: !!flag('alloc', false) };
+  const opts = { profile: !!flag('profile', false), alloc: !!flag('alloc', false), trace: !!flag('trace', false) };
   const page = await browser({ cdp: flag('cdp', 'http://127.0.0.1:9577'), url: flag('url', 'http://127.0.0.1:5273'), mobile: !!flag('mobile', false), cpu: flag('cpu', 1) });
-  await page.goto('/');
-  await page.sleep(1000);
-  for (const name of names.length ? names : Object.keys(SCENARIOS)) {
-    if (!SCENARIOS[name]) { console.error(`unknown scenario ${name}`); continue; }
-    try { await SCENARIOS[name](page, opts); } catch (error) { console.log(`${name}: ${error.message}`); }
+  try {
+    await page.goto('/');
+    await page.sleep(1000);
+    // Terminal activity needs an external producer. A run of the built-in scenarios has none.
+    const selected = names.length ? names : Object.keys(SCENARIOS).filter(name => name !== 'terminalActivity');
+    for (const name of selected) {
+      try {
+        if (!Object.hasOwn(SCENARIOS, name)) throw new Error('unknown scenario');
+        await SCENARIOS[name](page, opts);
+      } catch (error) {
+        console.error(`${name}: ${error.message}`);
+        process.exitCode = 1;
+      }
+    }
+  } finally {
+    page.close();
   }
-  page.close();
 } else {
-  console.error('usage: web-perf.mjs seed <dir> | build <dir> | preview <dir> | stream <dir> | run [scenario ...] [--mobile] [--cpu N] [--profile] [--alloc] | list');
+  console.error('usage: web-perf.mjs seed <dir> | build <dir> | preview <dir> | stream <dir> | run [scenario ...] [--mobile] [--cpu N] [--profile] [--alloc] [--trace] | list');
   process.exit(2);
 }

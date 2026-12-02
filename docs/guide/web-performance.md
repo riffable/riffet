@@ -16,8 +16,11 @@
 | 一次交互（点击、按键、打开菜单、面板、弹窗） | INP ≤ 100 ms；单帧 ≤ 50 ms | 超过的部分分帧、延后或挪到 worker |
 | 应用内打开会话 | 单帧 ≤ 100 ms | 打开路径只算窗口内的行 |
 | 冷启动与刷新 | 单帧 ≤ 200 ms；壳层从缓存同步水合（apps/web/AGENTS.md「其他」） | 首帧不等网络 |
-| 静止页面 | 无长动画帧；主线程忙碌 ≤ 1% | 只有可见的动效与计时器出帧 |
-| 常驻规模 | 3000 个会话时任一页面的 DOM 节点 ≤ 5000；GC 后的 JS 堆不超过 `STEADY_FOOTPRINT_BYTES.web` | 节点数决定每次样式计算的价钱（§2.2） |
+| 静止页面 | 无长动画帧；主线程忙碌 ≤ 1% | 用 `idle --seconds 65 --profile`，记录含 `(program)` 的忙碌时间 |
+| 静止且有运行指示 | 120 Hz 下主线程渲染管线占比 ≤ 2%；循环动画造成的 `UpdateLayoutTree`、`PrePaint`、`Layerize`、`Commit` 每帧开销为 0 | 等页面稳定后录制 Chrome Trace（§2.12） |
+| 静止网络 | 有推送时最多执行 `LIST_POLL_MS.pushed` 规定的兜底刷新；仅原生 Agent 的终端标题变化时，`/api/terminals` 请求与列表变更帧为 0 | 记录 HTTP 请求数、每秒速率与响应字节，另计调用列表轮询和全局列表变更帧 |
+| 常驻规模 | 3000 个会话时任一页面的在树元素 ≤ 5000；Full GC 后的 JS 堆不超过 `STEADY_FOOTPRINT_BYTES.web` | 同一页面在会话切换和多次整页刷新后，CDP `Nodes`、`Documents`、`Frames` 和 `JSEventListeners` 回到同一量级 |
+| 浏览器存储 | `localStorage` ≤ `WEB_STORAGE_BUDGET.originBytes`；列表缓存 ≤ `WEB_STORAGE_BUDGET.listBytes` | 键和值都按 UTF-16 字节计（§2.6） |
 | 后台与断线 | 隐藏的标签页不轮询界面数据；断线不形成请求风暴；重连有抖动的退避 | §2.7、§2.8 |
 
 `--cpu 4`（近似中端手机）下 CDP 靠暂停主线程来降速，帧间隔会出现与应用无关的长空档：这时以 LoAF 里的脚本时长和 `--profile` 的忙碌时间为准，不看帧间隔。
@@ -67,6 +70,7 @@
 见 [performance.md](performance.md) §3.1。Web 的缓存登记到 `lib/cache-registry.ts`，上限取自 `budgets.ts`：所有文本类缓存合计不超过 `TEXT_CACHE_BYTES.web`，按用途分份。
 
 - 这次补登记的有 `highlighted-code`、`line-diff-alignments`、`image-natural-sizes`、`shown-previews`。对齐缓存原来只限 48 项、不计重量，而它的键里就带着两份全文。
+- `localStorage` 是同步 I/O。持久化列表前合并变更，只有列表数据实际改变时才序列化和写入。新增写入走带预算的存储封装，`pnpm check:perf` 的基线只允许裸 `localStorage.setItem` 减少。
 
 ### 2.7 看不见就不轮询
 
@@ -98,12 +102,12 @@
 
 ### 2.12 循环动画只交给合成器
 
-运行中的会话一直挂着转圈、流光和呼吸点，循环动画每一帧都在跑。只有元素自身的 `transform` 和 `opacity` 由合成器执行；`background-position` 的动画，以及 `<svg>` 内部元素（`<g>`、`<circle>`）的变换，每帧都要在主线程上重新计算样式、绘制和栅格化，代价还会随页面的 DOM 规模和图层面积增长。
+运行中的会话会持续显示转圈、流光和呼吸点。把位移、旋转和透明度变化放在合成器可独立处理的 HTML 元素上。遮罩、嵌套变换和 SVG 元素可能让浏览器回退到主线程，即使动画只改 `transform` 或 `opacity`。
 
-- 扫过的高光做成独立的子元素或伪元素，用 `transform` 平移；文字流光用 `ShimmerText`（`components/ui/controls.tsx`）：带遮罩的窗口与窗口里的文字副本反向平移，字形保持不动。
-- SVG 里只有一部分要转时，把这部分拆成单独的 `<svg>` 叠在上面，旋转加在这个 `<svg>` 上（`work-items/parts.tsx` 的 `StatusIcon`）。
+- 扫过的高光用独立的子元素或伪元素平移。文字流光用 `ShimmerText`（`components/ui/controls.tsx`）。SVG 图形要旋转时，先用 HTML 包裹 SVG，再验证包裹层是否由合成器处理。
+- 用 `runningAnimations` 录制静止窗口内 `UpdateLayoutTree`、`PrePaint`、`Layerize`、`Commit`、`Paint` 的次数和耗时。检查每帧开销有没有消失，再用合并后的渲染耗时除以观测时长。`Paint` 为 0 时仍需核对其余阶段。
 - `pnpm check:design` 拦下 `@keyframes` 里的 `background-position` 和 SVG 内部元素上的 `animate-*`。
-- 实例：一个开了 5 天的会话页挂着 7 个循环动画，JS 几乎空闲，主线程却有约 28% 的时间花在样式与绘制上，渲染进程 CPU 持续约 40%。原因是文字流光（`background-clip: text` 加 `background-position`）和任务状态环（`<g>` 上的 `animate-spin`）。骨架屏和画布卡片的高光条也是同一种写法。全部改为 `transform` 之后，在只放这几种动画的页面上，5 秒内的绘制从 600 次降到 0 次，主线程忙碌从 2.3% 降到 0.1%。
+- 120 Hz 现场的 3.5 秒 Trace 中，`UpdateLayoutTree`、`Layerize` 和 `Commit` 各执行 426 次，`PrePaint` 执行 443 次。重现时同时记录 Chrome 版本、观测时长和实际帧率。`runningAnimations` 会先采样屏幕帧间隔，并在 Trace 期间停掉采样用的 `requestAnimationFrame`。
 
 ## 3. 测量
 
@@ -112,9 +116,9 @@
 一套与正式服务互不影响的预览：独立的状态目录与端口、独立 profile 的无头 Chrome。端口与 `pnpm dev` 错开。
 
 ```bash
-D=/tmp/riffet-web-perf
+D=$(mktemp -d /tmp/riffet-web-perf.XXXXXX)
 CLAUDE_CONFIG_DIR=$D/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR npx tsx apps/server/src/cli.ts serve --dev \
-  --state-dir $D/state --port 4417 --no-auth --no-mdns
+  --state-dir $D/state --host 127.0.0.1 --port 4417 --no-auth --no-mdns
 pnpm perf:web seed $D --server http://127.0.0.1:4417 --sessions 3000     # 约 20 秒
 ```
 
@@ -129,6 +133,8 @@ pnpm perf:web preview $D          # 5273 端口，代理到 4417
 
 `perf:web` 绕过 Service Worker：重新构建之后，页面不会从上一版的缓存里加载。要和改动之前比较，用 `git worktree add --detach` 检出 HEAD，把根目录的 `node_modules` 软链进去，在那里 `pnpm perf:web build` 到另一个目录，再用 `preview --port` 起在另一个端口上，`run --url` 指向它。
 
+测高刷新率时用独立 profile 的 Chrome 窗口打开在目标屏幕上，以场景输出的 `rAF cadence` 为准。测完关闭临时 Chrome、预览和服务进程，再删除本次的临时目录。
+
 ### 3.2 运行与读数
 
 ```bash
@@ -136,6 +142,9 @@ pnpm perf:web run                         # 全部场景
 pnpm perf:web run longTranscript palette  # 指定场景；pnpm perf:web list 列出全部
 pnpm perf:web run composer --mobile --cpu 4 --profile
 pnpm perf:web run settings --section 服务管理 --alloc
+pnpm perf:web run runningAnimations --profile --seconds 10
+pnpm perf:web run switchReload
+pnpm perf:web run terminalActivity --seconds 10
 pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持续收到新的回合
 ```
 
@@ -145,13 +154,16 @@ pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持�
 - 超过 33 ms 的帧、p95 与最长帧；
 - 长动画帧的个数与阻塞时长（`LoAF n/ms`）；
 - 最慢的一次输入（`INP`）、布局偏移（`CLS`）；
-- GC 之后的 JS 堆和 DOM 节点数。
+- CDP `Nodes`、`Documents`、`Frames`、`JSEventListeners` 和 JS 堆在 Full GC 前后的读数。`elements` 只数当前文档树上的元素，CDP 计数还含未回收的节点。`localStorage` 输出当前来源的键值总字节。
+- HTTP 请求数、每秒速率、CDP 记录的编码响应字节，并单独列出 `/api/terminals`、`/api/sessions/:id/calls` 和全局列表 `changed` 消息。若响应仍在传输，统计截至观测结束已报告的字节。
 
 有超过 50 ms 的帧时，接着列出那一帧里最慢的脚本入口，以及它们的强制布局时长。
 
-- `--profile`：CPU 采样，按自身时间列出最热的函数，再按包含时间列出应用自己的函数，改动就落在后者。
+- `--profile`：CPU 采样，展示包含 `(program)` 的忙碌占比和 `(program)` 单项占比，再按自身时间和包含时间列出最热的函数。
+- `--trace`：在该步录制 Chrome Trace。静止与运行指示场景自动开启，渲染合计对重叠阶段去重。
 - `--alloc`：按函数列出分配量。
 - 滑动类场景另外输出阅读行的可见跳动（§2.9）。
+- `terminalActivity` 需要在隔离终端里额外持续更新标题。在脚本打印观测开始后，用同一服务的两个终端以 8–10 Hz 循环发送形如 `ESC ] 0 ; ⠼ worker BEL` 的 OSC 标题。可以用 `--path /c/<id>` 在指定会话观察后台流量。
 
 ## 4. 场景回归清单
 
@@ -170,6 +182,9 @@ pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持�
 | 设置 | `settings` | 每个分区打开与滑动时单帧 ≤ 50 ms |
 | 统计 | `stats` | 切换范围时单帧 ≤ 100 ms |
 | 进行中的会话 | `streaming` | 每 0.4 秒到达一轮时无长动画帧 |
+| 运行指示 | `runningAnimations` | Chromium 主线程渲染管线满足 §1 的运行指示预算 |
+| 终端标题 | `terminalActivity` | 原生 Agent 的高频盲文标题变化时没有全局列表变更帧或 `/api/terminals` 请求 |
+| 会话切换和整页刷新 | `switchReload` | 18 次切换和 4 次刷新后，回到同一会话。Full GC 后的 DOM、文档和监听器数量无持续增长 |
 | 断线与弱网 | `offline` | 断线 20 秒、恢复、弱网打开会话，都无请求风暴，恢复后数据补齐 |
 | 静止 | `idle --seconds 65` | 主线程忙碌 ≤ 1% |
 
