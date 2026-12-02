@@ -3627,36 +3627,6 @@
               "status": {
                 "type": "object",
                 "properties": {
-                  "requiredAction": {
-                    "type": "object",
-                    "properties": {
-                      "reason": {
-                        "type": "string",
-                        "enum": [
-                          "setup",
-                          "login",
-                          "trust",
-                          "configuration",
-                          "terminal"
-                        ],
-                        "open": true
-                      },
-                      "target": {
-                        "type": "string",
-                        "enum": [
-                          "terminal",
-                          "settings",
-                          "provider",
-                          "interaction"
-                        ],
-                        "open": true
-                      }
-                    },
-                    "required": [
-                      "reason",
-                      "target"
-                    ]
-                  },
                   "profilePending": {
                     "type": "boolean"
                   },
@@ -3817,33 +3787,6 @@
                     },
                     "required": [
                       "nativeSessionId",
-                      "turnId"
-                    ]
-                  },
-                  "turnProgress": {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": [
-                          "awaiting_turn_end",
-                          "retrying"
-                        ],
-                        "open": true
-                      },
-                      "since": {
-                        "type": "string"
-                      },
-                      "detail": {
-                        "type": "string"
-                      },
-                      "turnId": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "since",
                       "turnId"
                     ]
                   },
@@ -4087,12 +4030,6 @@
                             },
                             "selected": {
                               "type": "boolean"
-                            },
-                            "description": {
-                              "type": "string"
-                            },
-                            "preview": {
-                              "type": "string"
                             }
                           },
                           "required": [
@@ -4272,12 +4209,6 @@
                             },
                             "selected": {
                               "type": "boolean"
-                            },
-                            "description": {
-                              "type": "string"
-                            },
-                            "preview": {
-                              "type": "string"
                             }
                           },
                           "required": [
@@ -5204,36 +5135,6 @@
               "control": {
                 "type": "object",
                 "properties": {
-                  "requiredAction": {
-                    "type": "object",
-                    "properties": {
-                      "reason": {
-                        "type": "string",
-                        "enum": [
-                          "setup",
-                          "login",
-                          "trust",
-                          "configuration",
-                          "terminal"
-                        ],
-                        "open": true
-                      },
-                      "target": {
-                        "type": "string",
-                        "enum": [
-                          "terminal",
-                          "settings",
-                          "provider",
-                          "interaction"
-                        ],
-                        "open": true
-                      }
-                    },
-                    "required": [
-                      "reason",
-                      "target"
-                    ]
-                  },
                   "revision": {
                     "type": "number"
                   },
@@ -5274,29 +5175,6 @@
                               "attention"
                             ],
                             "open": true
-                          },
-                          "progress": {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "string",
-                                "enum": [
-                                  "awaiting_turn_end",
-                                  "retrying"
-                                ],
-                                "open": true
-                              },
-                              "since": {
-                                "type": "string"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "kind",
-                              "since"
-                            ]
                           },
                           "startedAt": {
                             "type": "string"
@@ -5738,12 +5616,6 @@
                                 },
                                 "selected": {
                                   "type": "boolean"
-                                },
-                                "description": {
-                                  "type": "string"
-                                },
-                                "preview": {
-                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -9507,36 +9379,6 @@
               "status": {
                 "type": "object",
                 "properties": {
-                  "requiredAction": {
-                    "type": "object",
-                    "properties": {
-                      "reason": {
-                        "type": "string",
-                        "enum": [
-                          "setup",
-                          "login",
-                          "trust",
-                          "configuration",
-                          "terminal"
-                        ],
-                        "open": true
-                      },
-                      "target": {
-                        "type": "string",
-                        "enum": [
-                          "terminal",
-                          "settings",
-                          "provider",
-                          "interaction"
-                        ],
-                        "open": true
-                      }
-                    },
-                    "required": [
-                      "reason",
-                      "target"
-                    ]
-                  },
                   "profilePending": {
                     "type": "boolean"
                   },
@@ -9697,33 +9539,6 @@
                     },
                     "required": [
                       "nativeSessionId",
-                      "turnId"
-                    ]
-                  },
-                  "turnProgress": {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": [
-                          "awaiting_turn_end",
-                          "retrying"
-                        ],
-                        "open": true
-                      },
-                      "since": {
-                        "type": "string"
-                      },
-                      "detail": {
-                        "type": "string"
-                      },
-                      "turnId": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "since",
                       "turnId"
                     ]
                   },
@@ -9967,12 +9782,6 @@
                             },
                             "selected": {
                               "type": "boolean"
-                            },
-                            "description": {
-                              "type": "string"
-                            },
-                            "preview": {
-                              "type": "string"
                             }
                           },
                           "required": [
@@ -10165,12 +9974,6 @@
                             },
                             "selected": {
                               "type": "boolean"
-                            },
-                            "description": {
-                              "type": "string"
-                            },
-                            "preview": {
-                              "type": "string"
                             }
                           },
                           "required": [
@@ -12276,36 +12079,6 @@
               "control": {
                 "type": "object",
                 "properties": {
-                  "requiredAction": {
-                    "type": "object",
-                    "properties": {
-                      "reason": {
-                        "type": "string",
-                        "enum": [
-                          "setup",
-                          "login",
-                          "trust",
-                          "configuration",
-                          "terminal"
-                        ],
-                        "open": true
-                      },
-                      "target": {
-                        "type": "string",
-                        "enum": [
-                          "terminal",
-                          "settings",
-                          "provider",
-                          "interaction"
-                        ],
-                        "open": true
-                      }
-                    },
-                    "required": [
-                      "reason",
-                      "target"
-                    ]
-                  },
                   "revision": {
                     "type": "number"
                   },
@@ -12346,29 +12119,6 @@
                               "attention"
                             ],
                             "open": true
-                          },
-                          "progress": {
-                            "type": "object",
-                            "properties": {
-                              "kind": {
-                                "type": "string",
-                                "enum": [
-                                  "awaiting_turn_end",
-                                  "retrying"
-                                ],
-                                "open": true
-                              },
-                              "since": {
-                                "type": "string"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "kind",
-                              "since"
-                            ]
                           },
                           "startedAt": {
                             "type": "string"
@@ -12810,12 +12560,6 @@
                                 },
                                 "selected": {
                                   "type": "boolean"
-                                },
-                                "description": {
-                                  "type": "string"
-                                },
-                                "preview": {
-                                  "type": "string"
                                 }
                               },
                               "required": [

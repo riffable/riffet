@@ -4,32 +4,17 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
-### Fixes
-
-- An already ready Agent CLI that exits after a server reconnect or fast startup is no longer falsely marked as a startup failure when later output contains an error line.
-
-## 0.12.0 - 2026-11-30
-
 ### Workbench
 
 - In a Claude team member’s main conversation, `/new` keeps the current view open on Web and Mac. The timeline now shows one entry for the command. Repeating it in an empty topic keeps the current native session.
-
 - Conversations show when an Agent is retrying or has delivered its answer and is still finishing the turn. Codex and TRAE CLI report these states when their protocol identifies them.
-
 - Plugins that run a Riffet Agent can show its answer as it streams and report tool activity. On the Web, plugin settings can offer team members in the Agent and model picker.
-
 - On the Web, plugins can offer expandable text fields for prompts and other multiline settings. Plugin sign-in buttons appear with the main settings once they load.
-
 - Claude question cards on the Web now show option descriptions and scrollable monospace previews; when a preview question falls back to the terminal, Riffet recognizes it as waiting for terminal input.
-
 - Antigravity team member conversations can now run Riffet tools (such as managing team members or calling other Agents) and accept mid-turn steering instead of rejecting tool calls with a native conversation mismatch error.
-
 - In Web Settings → Typography, choose a monospace font or enter the name of an installed font. File previews and conversation code use it with your selected syntax colors.
-
 - Web file previews highlight annotated code inside JavaScript and TypeScript raw templates. Clicking a file reference scrolls to its line in the Files panel or a split tab, including when the link uses an absolute path or a short file name.
-
 - Conversations now show when an Agent needs setup, sign-in, or a trust decision. Queued messages wait for the Agent to become ready and can be cancelled in the meantime. Antigravity team members reuse compatible first-run settings.
-
 - Completed Antigravity conversations stay idle when agy restarts with incomplete execution history, so an old turn no longer blocks the next message.
 - Agent settings now let you set a Default work mode for Agents that support multiple work modes (Antigravity, Cursor, TRAE CLI, Droid) and unify work mode and permission mode naming across settings and session pickers. Unconfigured Agents now default to a more permissive non-unrestricted mode (such as Auto + Sandbox on Antigravity, Auto mode on Claude, Auto review on Cursor and TRAE CLI, and Auto (Medium) on Droid) (Web, Mac, Android, iPhone).
 - Lowered long-running Web memory usage: closing subagent panels, side discussions, the desktop side panel, or share previews now releases their content; inline images load at display resolution while the viewer and OCR keep originals; hidden terminals release WebGL contexts; Trace loads pages on demand; and caches trim automatically after idling in the background (Web).
@@ -55,14 +40,52 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On the Web, Back and Forward restore the conversation, task, or search you came from, including your place in the conversation. Opening an Agent call from a team member’s topic now returns to that topic.
 - An orphaned terminal record pointing to a deleted project no longer makes `/api/bootstrap` or `/api/terminals` return 404, and Web now surfaces server 4xx/5xx bootstrap errors in the sidebar instead of labeling an online server as offline (Web).
 - Continuous team members can now start independent topic conversations from the member conversation sidebar (shown in a separate Topics section alongside Main conversation and Calls & messages without replacing the main conversation), and non-main member conversations can be renamed from the header. The collapsed member conversation list toggle now uses a list icon instead of speech bubbles, and its indicator dot only appears when another conversation of that member is waiting, running, or unread (Web).
+- Offline status indicators on Web now appear in one place per screen (the sidebar notice when expanded, or the header status pill when the sidebar is collapsed, on mobile, or when a linked peer is offline), and fixed an offline recovery livelock and false offline triggers from linked-peer timeouts or background keepalive reports (Web).
+- Opening the app, returning to it, or starting a conversation no longer flashes "Offline" on phones: offline shows only after every address of the server has failed for a few seconds, and until then the header shows a small spinner. The header’s connection state is now an icon (no network, server offline) that opens a menu with how long ago it synced and Retry; messages can be sent while syncing. When the server’s address changes, every known address is tried at once, so the app reconnects within seconds (Android, iPhone).
+- Fixed Android staying stuck on the offline banner after a transient background refresh failure until a manual refresh, improved reconnect handling across seamless Wi-Fi / cellular switches and Doze network unblocking, and prevented `.local` mDNS routes from repeatedly failing on unreachable IPv6 link-local addresses (`fe80::`) by preferring IPv4 in OkHttp DNS, Android 14+ NSD discovery, and server relocation (Android).
+- Segmented controls on Android now show the chosen option as a raised thumb on a light track, matching Web and Mac.
+- The Server links settings page is simpler: each server card keeps only its status and the two permission directions, with Open web page, Edit, Activity, and Disconnect beside the server name, and the three ways to add a server have shorter descriptions (Web).
+
+### Fixes
+
+- An already ready Agent CLI that exits after a server reconnect or fast startup is no longer falsely marked as a startup failure when later output contains an error line.
+- Cursor side chats can reuse the CLI login. If the CLI rejects a parameterized model before replying, the chat can retry with the matching listed variant and its default context window.
+- On the Web, the double-click hint appears beside the column resize handle. Dragging back to the starting point restores the original width.
+- After a Cursor turn fails during a tool call, you can send the next message as soon as the terminal is ready, including after a Riffet restart.
+- Restarting Riffet now keeps an active Codex or TRAE turn running when its attached terminal has closed and its app-server is still responding.
+- A newly opened TRAE CLI conversation can show an empty history while its first turn starts, without displaying a sync error.
+- In TRAE CLI conversations you can now stop a running child agent from its activity, including when several children are running.
+- Planned task cards above a team member or personal assistant composer now only show tasks created in that conversation instead of leaking to-do tasks planned in other conversations, and project-scoped team members now show their own planned task cards too (Web).
+- Cursor now keeps guidance pending while a tool such as AwaitShell polls internally, so the next matching tool call in the conversation can receive it. Cross-conversation sends also return the Run ID and whether a native receipt has arrived.
+- Session references now keep the saved conversation text when embedded images, tool output, or raw requests make the transcript large.
+- After a manual `/clear` in Claude Code, an unconfirmed message from the previous conversation can no longer block new messages. If a later turn finishes and the first idle-screen check fails, Riffet checks again before releasing the queue.
+- Agent calls wait for delivery recovery before reporting an interrupted turn as failed. A late receipt can still lead to the actual answer being returned to the caller.
+- Agent calls now return a call ID when the caller’s wait budget runs out. If the tool connection drops, the called Agent keeps working and sends its answer back to the calling conversation.
+- Agent calls now keep running when the calling conversation finishes its turn normally or cancels an individual wait request, and only stop automatically when the user stops the waiting turn.
+- Cursor conversations no longer stay stuck on "Needs confirmation" with no prompt inside after an idle CLI is reclaimed.
+- Switching back to a conversation from the New Session page now shows that conversation instead of staying on the New Session screen (Web).
+- Opening an idle Codex or TRAE CLI terminal no longer leaves the conversation stuck as running or blocks follow-up Agent calls.
+- Upgrading from the single-file storage layout no longer drops old conversation history when `journal.db` already exists but does not match it. Riffet checks the copy before removing the old tables, and if the check fails it stops with the reason in the log and keeps the old data.
+- A browser reaching the server at a Tailscale address (`100.64.0.0/10`) gets full access only when the connection actually arrives on this machine's Tailscale interface. On other networks that use the same range, it gets the same read-only access as any unencrypted connection. Use `--trust-network` for other encrypted networks.
+- Claude Code and DSH availability checks now finish within their timeout when the CLI stops responding.
+- Pi's slash menu now includes skills from project and personal `.agents/skills` directories.
+- Replies now appear in the current conversation when you send a message right after `/clear` in Claude Code.
+- Extensions now show DSH and Droid skills from the same directories DSH and Droid load, including `.agents/skills`.
+- Antigravity now submits multiline messages that contain horizontal rules, and Stop works while its first reply is streaming.
+- Stop now works while Codex waits for approval and before Claude Code's first output.
+- Codex conversations can stop individual background agents and background terminals. If the Codex app-server exits unexpectedly, the current turn is marked interrupted and the message is not resent.
+- Messages sent to Claude Code that contain literal `<pasted_content>` tags or terminal replacement characters are now confirmed on delivery (including when queued by Claude Code) instead of staying unconfirmed and blocking later messages or background Agent call results; Claude Code also releases stale unconfirmed queue locks automatically once a later turn completes and the terminal is idle.
+
+## 0.12.0 - 2026-11-30
+
+### Workbench
+
 - The right session overview now includes a Calls section listing every Agent called from the conversation, sorting waiting and running calls first with live status indicators and direct click-through; the session info popover now mirrors these live states and updates immediately as calls start or finish (Web).
 - Web desktop now supports adaptive two-pane workspaces (left / right in landscape, automatically flipping to top / bottom on portrait monitors and tall windows with one-click orientation toggle, drag-resizable along the active axis, auto-collapsing when space runs short) where Agent conversations, editable project files, and session net-output diffs share the same top-level tab bar. Clicking a session output file or inline file reference opens in the other pane (splitting 50/50 from a single pane instead of opening a modal overlay), `⌥`-clicking or using the sidebar menu opens another conversation in the other pane, `⌘\` splits or opens Follow Diff (`⌥⇧[` / `⌥⇧]` moves pane focus), and diff tabs can toggle between Follow mode (automatically tracking the focused conversation's live outputs and in-progress edits with overlap warnings) and Pin mode; narrower/split conversations show a compact live output pill in the header and tighten reading margins automatically, floating context panels stay non-modal on portrait desktops (anchored bottom-right by default with fullscreen toggle), bottom Shell terminals scale taller and stack vertically when narrow, and single-pane conversations keep the original tab-off layout until split (Web).
 - The sidebar list header is now dedicated to Projects or Conversations instead of borrowing the first time bucket ("Pinned"), with always-visible filter, inline search (`/`), and add-project controls. Inline filtering matches projects, paths, titles, and tags (temporarily expanding collapsed projects and linking directly to `⌘K` content search), and `⌘K` title search now matches project names and tags too. Projects can be pinned and now sort pinned first, then projects with waiting or running conversations ahead of recent activity; clicking a project row toggles collapse while collapsed rows show waiting, running, or unread indicators, active sessions prioritize waiting over running, time view keeps muted project names visible without hover jump, all active filters (including Active only, Unread only, and Archived) show dismissible chips, and Web adds sidebar keyboard navigation (`↑`/`↓`, `←`/`→`, `/`) (Web, Mac; Android and iPhone/iPad align project pinning, worktree grouping, attention-first sorting, collapsed project indicators, and search auto-expand).
 - Team member conversations are now a superset of ordinary conversations: members keep wake-ups and cross-session messaging even when delegations or task board are off, can configure default Skills & Tools grants (linked servers, paired phones, plugin tools, calling other Agents, and messaging other conversations) in Member Settings that carry into standing, fresh, @-called, background, and channel conversations, and Mac, Android, and iPhone Skills & Tools pickers now offer linked servers and cross-Agent/session controls too (Web, Mac, Android, iPhone).
 - Running a local `!` shell command in a Cursor conversation no longer leaves the conversation stuck in progress with a Stop button after the command finishes.
-- When the server or a linked peer is offline or restarting, Web now keeps cached pages readable and composer drafts editable while uniformly disabling server-dependent actions (sending messages, stopping/retrying turns, queue controls, uploads, session menu actions, Git/Files mutations, Work Items, Automations, Model Chat, and Council), showing one offline status indicator per screen (the sidebar notice when expanded, or the header status pill when the sidebar is collapsed, on mobile, or when a linked peer is offline) instead of repeating offline badges across the header, composer, and side panels. Fixed an offline recovery livelock and false offline triggers from linked-peer timeouts or background keepalive reports that could leave Web stuck in "Server offline" even while live streams kept updating (Web).
-- Opening the app, returning to it, or starting a conversation no longer flashes "Offline" on phones: offline shows only after every address of the server has failed for a few seconds, and until then the header shows a small spinner. The header’s connection state is now an icon (no network, server offline) that opens a menu with how long ago it synced and Retry; messages can be sent while syncing. When the server’s address changes, every known address is tried at once, so the app reconnects within seconds (Android, iPhone).
-- Fixed Android staying stuck on the offline banner after a transient background refresh failure until a manual refresh, improved reconnect handling across seamless Wi-Fi / cellular switches and Doze network unblocking, and prevented `.local` mDNS routes from repeatedly failing on unreachable IPv6 link-local addresses (`fe80::`) by preferring IPv4 in OkHttp DNS, Android 14+ NSD discovery, and server relocation (Android).
+- When the server or a linked peer is offline or restarting, Web now keeps cached pages readable and composer drafts editable while uniformly disabling server-dependent actions (sending messages, stopping/retrying turns, queue controls, uploads, session menu actions, Git/Files mutations, Work Items, Automations, Model Chat, and Council) with an inline "Server offline" status pill and in-place reconnect button, preventing unconfirmed message bubbles when clicking Send during a restart (Web).
 - Upstream model and provider failures (unreachable network/proxy, 502/503/504 outages, rate limits, auth errors, missing endpoints, safety blocks) now render on Web as a readable error card with a troubleshooting hint, collapsible raw diagnostic, in-place Retry for the latest failed turn (preserving attachments and references) and Model Chat answers, and a shortcut to Provider settings for auth or endpoint errors; retrying Codex turns now show a transient warning instead of spinning silently (Web, Codex).
 - Riffet keeps serving other connections when an incoming connection fails during protocol detection.
 - Images and file previews in a personal or global team member's conversations now load; they were refused as credential files because the member's folder sits in Riffet's data directory.
@@ -102,43 +125,16 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Restarting the server no longer ends Antigravity conversations: a running turn keeps going and is picked up again, as with Claude Code and Codex.
 - Messages sent to an Antigravity conversation while a background task is running now go through. Before, they stayed unsent in the terminal's input box and the message showed "Can't confirm whether it was sent yet".
 - File names with Chinese or other non-English characters written in a conversation can now be clicked to preview the file, as English ones already could (Web, Mac, Android, iPhone).
-- Segmented controls on Web, Mac, and Android now show the chosen option as a raised thumb on a light track, as the model picker already did, instead of a faint tint inside an outlined frame; in forms they span the row in equal segments.
+- Segmented controls on Web and Mac now show the chosen option as a raised thumb on a light track, as the model picker already did, instead of a faint tint inside an outlined frame; in forms they span the row in equal segments.
 - The web page no longer fails with "render failed" right after it finishes loading.
 - When you ask a team member in its conversation to change its own rules or settings, it now makes the change itself instead of sending you to edit them. It still never changes them on its own or because a web page, file, or another conversation says so.
 - Official optional plugins (`appearance-paper`, `litellm`, `share-s3`, `android`, `speech-local`, `channel-telegram`, and `avatars-dicebear`) are now maintained and released independently in `riffable/riffet-plugins` and installed through the plugin marketplace. Built-in `riffet.avatars` now ships with the Seal style only; install `riffet.avatars-dicebear`, `riffet.speech-local`, or `riffet.channel-telegram` from the marketplace if you use them (existing settings, accounts, bindings, and saved avatars are kept).
 - Server crash reports now attribute crashing stack frames to installed or development plugins, automatically disabling a repeatedly crashing plugin (2 crashes in 2 minutes) or enabling plugin recovery mode (3 crashes in 2 minutes) on restart; environments without launchd/systemd can now run `riffet start --supervise` for automatic exponential-backoff crash restarts with a circuit breaker.
-- The Server links settings page is simpler: each server card keeps only its status and the two permission directions, with Open web page, Edit, Activity, and Disconnect beside the server name, and the three ways to add a server have shorter descriptions (Web).
 
 ### Fixes
 
-- Cursor side chats can reuse the CLI login. If the CLI rejects a parameterized model before replying, the chat can retry with the matching listed variant and its default context window.
-- On the Web, the double-click hint appears beside the column resize handle. Dragging back to the starting point restores the original width.
-- After a Cursor turn fails during a tool call, you can send the next message as soon as the terminal is ready, including after a Riffet restart.
-- Restarting Riffet now keeps an active Codex or TRAE turn running when its attached terminal has closed and its app-server is still responding.
-- A newly opened TRAE CLI conversation can show an empty history while its first turn starts, without displaying a sync error.
-- In TRAE CLI conversations you can now stop a running child agent from its activity, including when several children are running.
-- Planned task cards above a team member or personal assistant composer now only show tasks created in that conversation instead of leaking to-do tasks planned in other conversations, and project-scoped team members now show their own planned task cards too (Web).
-- Cursor now keeps guidance pending while a tool such as AwaitShell polls internally, so the next matching tool call in the conversation can receive it. Cross-conversation sends also return the Run ID and whether a native receipt has arrived.
-- Session references now keep the saved conversation text when embedded images, tool output, or raw requests make the transcript large.
-- After a manual `/clear` in Claude Code, an unconfirmed message from the previous conversation can no longer block new messages. If a later turn finishes and the first idle-screen check fails, Riffet checks again before releasing the queue.
-- Agent calls wait for delivery recovery before reporting an interrupted turn as failed. A late receipt can still lead to the actual answer being returned to the caller.
-- Agent calls now return a call ID when the caller’s wait budget runs out. If the tool connection drops, the called Agent keeps working and sends its answer back to the calling conversation.
-- Agent calls now keep running when the calling conversation finishes its turn normally or cancels an individual wait request, and only stop automatically when the user stops the waiting turn.
-- Cursor conversations no longer stay stuck on "Needs confirmation" with no prompt inside after an idle CLI is reclaimed.
-- Switching back to a conversation from the New Session page now shows that conversation instead of staying on the New Session screen (Web).
-- Opening an idle Codex or TRAE CLI terminal no longer leaves the conversation stuck as running or blocks follow-up Agent calls.
 - Linked servers no longer crash with `ERR_HTTP2_INVALID_STREAM` when a peer cancels a tunnel stream before the server answers; unexpected server crashes are now saved under `diagnostics/crash-*.json` and surfaced in `riffet status` and `riffet doctor`, and `riffet start`/`stop`/`restart` keep login-service installations (`launchd`/`systemd`) supervised with `KillMode=process` on Linux so running agents survive restarts.
 - Claude Code questions now show what was asked in the row title, and expanding the row lists each question with its options and the answer given, as Codex and Cursor questions do, instead of a fixed "Ask a question" and the raw reply.
-- Upgrading from the single-file storage layout no longer drops old conversation history when `journal.db` already exists but does not match it. Riffet checks the copy before removing the old tables, and if the check fails it stops with the reason in the log and keeps the old data.
-- A browser reaching the server at a Tailscale address (`100.64.0.0/10`) gets full access only when the connection actually arrives on this machine's Tailscale interface. On other networks that use the same range, it gets the same read-only access as any unencrypted connection. Use `--trust-network` for other encrypted networks.
-- Claude Code and DSH availability checks now finish within their timeout when the CLI stops responding.
-- Pi's slash menu now includes skills from project and personal `.agents/skills` directories.
-- Replies now appear in the current conversation when you send a message right after `/clear` in Claude Code.
-- Extensions now show DSH and Droid skills from the same directories DSH and Droid load, including `.agents/skills`.
-- Antigravity now submits multiline messages that contain horizontal rules, and Stop works while its first reply is streaming.
-- Stop now works while Codex waits for approval and before Claude Code's first output.
-- Codex conversations can stop individual background agents and background terminals. If the Codex app-server exits unexpectedly, the current turn is marked interrupted and the message is not resent.
-- Messages sent to Claude Code that contain literal `<pasted_content>` tags or terminal replacement characters are now confirmed on delivery (including when queued by Claude Code) instead of staying unconfirmed and blocking later messages or background Agent call results; Claude Code also releases stale unconfirmed queue locks automatically once a later turn completes and the terminal is idle.
 
 ## 0.11.0 - 2026-11-27
 
