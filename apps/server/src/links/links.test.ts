@@ -178,6 +178,24 @@ describe('server links', () => {
     }
   });
 
+  it('reveals a saved secret to its own clients only, and keeps its masked form from a peer', async () => {
+    const key = 'sk-test-0123456789abcdefgh';
+    expect((await b.call('PATCH', '/api/settings', { voiceInput: { remote: { apiKey: key } } })).status).toBe(200);
+    const own = await b.call<{ voiceInput?: { remote?: { hasApiKey?: boolean; secretHint?: string } } }>('GET', '/api/settings');
+    expect(own.body.voiceInput?.remote).toMatchObject({ hasApiKey: true, secretHint: 'sk-••••efgh' });
+    expect((await b.call<{ value: string }>('POST', '/api/settings/secrets/reveal', { kind: 'voice' })).body.value).toBe(key);
+    const events = await b.call<{ events: Array<{ kind: string }> }>('GET', '/api/security/events');
+    expect(events.body.events.filter(event => event.kind === 'secret-revealed')).toHaveLength(1);
+
+    const peer = await a.call<{ voiceInput?: { remote?: { hasApiKey?: boolean; secretHint?: string } } }>('GET', `/api/servers/${b.serverId}/settings`);
+    expect(peer.status).toBe(200);
+    expect(peer.body.voiceInput?.remote?.hasApiKey).toBe(true);
+    expect(peer.body.voiceInput?.remote).not.toHaveProperty('secretHint');
+    const reveal = await a.call('POST', `/api/servers/${b.serverId}/settings/secrets/reveal`, { kind: 'voice' });
+    expect(reveal.status).toBe(403);
+    expect(reveal.body.error?.code).toBe('LINK_FORBIDDEN');
+  });
+
   it('renames this server and linked peers with unique aliases preserved across updates', async () => {
     const renamedSelf = await b.call<{ self: { name: string } }>('PATCH', '/api/links/self', { name: 'Build Mac' });
     expect(renamedSelf.status).toBe(200);

@@ -6,6 +6,7 @@ import type {
   ChannelAccountInfo, ChannelAccountInput, ChannelConnectionStatus, ChannelHealth,
   ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState,
 } from '../../../../packages/contracts/src/channels.js';
+import { secretHint } from '../../../../packages/contracts/src/secrets.js';
 import { AppError, requireString } from '../errors.js';
 import { atomicWritePrivateFile, readPrivateSettingsFile } from '../settings/private-file.js';
 import { accountConfig, channelKind, mergeCard, type CardPatch, type StoredAccount } from './bindings.js';
@@ -99,6 +100,14 @@ export class ChannelAccounts {
     }
     // Pre-generalization Feishu secret files stored the raw appSecret as plain text.
     return { appSecret: raw };
+  }
+
+  /** `{ secretHints }`: the masked form of each saved secret long enough to mask. */
+  private secretHints(id: string): { secretHints?: Record<string, string> } {
+    let secrets: Record<string, string>;
+    try { secrets = this.readSecrets(id); } catch { return {}; }
+    const hints = Object.fromEntries(Object.entries(secrets).flatMap(([key, value]) => { const hint = secretHint(value); return hint ? [[key, hint]] : []; }));
+    return Object.keys(hints).length ? { secretHints: hints } : {};
   }
 
   writeSecrets(id: string, secrets: Record<string, string>): void {
@@ -217,6 +226,7 @@ export class ChannelAccounts {
       ...(badge ? { badge } : {}),
       ...(identity ? { identity } : {}),
       secretSet: existsSync(this.secretPath(account.id)),
+      ...this.secretHints(account.id),
       status,
       links,
       card: mergeCard(account.card),

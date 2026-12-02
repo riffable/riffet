@@ -8,12 +8,12 @@ import { AppError } from '../errors.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import { AUXILIARY_MODEL_BACKENDS } from '../auxiliary/gateway.js';
 import { CursorSettingsCompat, type StoredCursorCli } from './cursor-compat.js';
-import { atomicWritePrivateFile, readPrivateSettingsFile, validateApiKey } from './private-file.js';
+import { atomicWritePrivateFile, readPrivateSettingsFile, validateApiKey, withHint } from './private-file.js';
 import { validateTitleRules } from './title-rules.js';
 
 const MAX_NATIVE_PROFILE_BYTES = 512 * 1024;
 
-interface StoredNativeProfile extends Omit<NativeBackendProfileSettings, 'hasApiKey' | 'isDefault'> { apiKey?: string; }
+interface StoredNativeProfile extends Omit<NativeBackendProfileSettings, 'hasApiKey' | 'secretHint' | 'isDefault'> { apiKey?: string; }
 type StoredNativeProfiles = Partial<Record<NativeBackendId, StoredNativeProfile[]>>;
 
 /** A curated model allowlist. An empty array is a meaningful choice and is preserved. */
@@ -162,7 +162,7 @@ export class SettingsService {
     const profiles=this.readNativeProfiles()[backendId]??[];
     const saved=this.getSettings();
     const defaultProfileId=saved.nativeBackendDefaults?.[backendId]?.profileId??this.cursor.defaultProfileId(backendId);
-    const mapped=profiles.map(({apiKey,...profile})=>({...profile,...(apiKey?{hasApiKey:true}:{hasApiKey:false}),...(profile.id===defaultProfileId?{isDefault:true}:{})}));
+    const mapped=profiles.map(({apiKey,...profile})=>({...profile,...(apiKey?{hasApiKey:true,...withHint(apiKey)}:{hasApiKey:false}),...(profile.id===defaultProfileId?{isDefault:true}:{})}));
     this.cursor.addDefaultProfile(backendId,mapped,saved,defaultProfileId);
     return {profiles:mapped,...(defaultProfileId?{defaultProfileId}:{})};
   }
@@ -330,8 +330,8 @@ export class SettingsService {
     const {cursorCli:legacyCursorCli,...rest}=general;
     // Readers always see the presets in effect; only a list someone saved is stored.
     const settings:AppSettings={...rest,quickChat:{...rest.quickChat,presets:rest.quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS.map(preset=>({...preset}))}};
-    // The transcription key never leaves the server: clients see whether one is saved.
-    if(settings.voiceInput?.remote){const {apiKey,...remote}=settings.voiceInput.remote as StoredRemoteSpeech;settings.voiceInput={...settings.voiceInput,remote:{...remote,hasApiKey:Boolean(apiKey)}};}
+    // Clients see whether a transcription key is saved and its masked form; the key itself only through the reveal route.
+    if(settings.voiceInput?.remote){const {apiKey,...remote}=settings.voiceInput.remote as StoredRemoteSpeech;settings.voiceInput={...settings.voiceInput,remote:{...remote,hasApiKey:Boolean(apiKey),...withHint(apiKey)}};}
     return this.cursor.expose(settings,legacyCursorCli);
   }
 
@@ -689,7 +689,7 @@ function validateQuickChat(raw: unknown): QuickChatSettings {
 }
 
 /** `voiceInput.remote` as settings.json holds it: the key is stored, `hasApiKey` is only what clients read. */
-type StoredRemoteSpeech = Omit<RemoteSpeechSettings, 'hasApiKey'> & { apiKey?: string };
+type StoredRemoteSpeech = Omit<RemoteSpeechSettings, 'hasApiKey' | 'secretHint'> & { apiKey?: string };
 /** `recognizer`: `remote` or a plugin id; a plugin that is off or gone is kept, and dictation says why it cannot start. */
 const RECOGNIZER_ID = /^[a-z0-9][a-z0-9.-]{0,127}$/;
 
@@ -728,8 +728,8 @@ function validateVoiceInput(raw: unknown): VoiceInputSettings {
     const remote = values.remote;
     if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new AppError('INVALID_SETTINGS', 'voiceInput.remote must be an object');
     const fields = remote as Record<string, unknown>;
-    // `hasApiKey` is what a client read back; sending it again changes nothing.
-    if (Object.keys(fields).some(key => !['baseUrl', 'model', 'apiKey', 'hasApiKey'].includes(key))) throw new AppError('INVALID_SETTINGS', 'voiceInput.remote contains an unknown field');
+    // `hasApiKey` and `secretHint` are what a client read back; sending them again changes nothing.
+    if (Object.keys(fields).some(key => !['baseUrl', 'model', 'apiKey', 'hasApiKey', 'secretHint'].includes(key))) throw new AppError('INVALID_SETTINGS', 'voiceInput.remote contains an unknown field');
     const stored: StoredRemoteSpeech = {};
     if (fields.baseUrl !== undefined) {
       let url: URL | undefined;

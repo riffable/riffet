@@ -325,6 +325,7 @@ msgstr ""
 
 #: src/components/ui/copy-button.tsx
 #: src/components/ui/feedback-notice.tsx
+#: src/components/ui/secret-input.tsx
 msgid "复制"
 msgstr ""
 
@@ -532,8 +533,13 @@ msgstr ""
 msgid "无法打包下载"
 msgstr ""
 
+#: src/components/ui/secret-input.tsx
 #: src/lib/files.ts
 msgid "无法访问剪贴板"
+msgstr ""
+
+#: src/components/ui/secret-input.tsx
+msgid "无法读取密钥"
 msgstr ""
 
 #: src/components/ContentPreview.tsx
@@ -546,6 +552,11 @@ msgstr ""
 
 #: src/lib/stats-format.ts
 msgid "昨天 {time}"
+msgstr ""
+
+#: src/components/ui/secret-input.tsx
+msgctxt "secret-visibility"
+msgid "显示"
 msgstr ""
 
 #: src/lib/themes.ts
@@ -888,6 +899,11 @@ msgstr ""
 
 #: src/components/ui/server-state.tsx
 msgid "重试连接"
+msgstr ""
+
+#: src/components/ui/secret-input.tsx
+msgctxt "secret-visibility"
+msgid "隐藏"
 msgstr ""
 
 #: src/lib/theme-role-labels.ts

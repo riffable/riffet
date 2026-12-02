@@ -1199,14 +1199,13 @@ msgstr "产品功能"
 msgid "仅作用于 Riffet 启动的新 Shell，不修改本地 rc 文件"
 msgstr "仅作用于 Riffet 启动的新 Shell，不修改本地 rc 文件"
 
-#: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
-msgid "仅保存到服务器，不会回显"
-msgstr "仅保存到服务器，不会回显"
+msgid "仅保存到服务器"
+msgstr "仅保存到服务器"
 
 #: src/app/settings/BackendProfilesSection.tsx
-msgid "仅保存到服务器；留空保留现有 Key，不会回显"
-msgstr "仅保存到服务器；留空保留现有 Key，不会回显"
+msgid "仅保存到服务器；留空保留现有 Key"
+msgstr "仅保存到服务器；留空保留现有 Key"
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "仅保存在这个浏览器"
@@ -6465,6 +6464,10 @@ msgstr "朝霞"
 msgid "未下载模型"
 msgstr "未下载模型"
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "未保存与已保存"
+msgstr "未保存与已保存"
+
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "未保存的文件"
 msgstr "未保存的文件"
@@ -9177,6 +9180,10 @@ msgstr "读取"
 msgid "读取中…"
 msgstr "读取中…"
 
+#: src/app/settings/SecurityLog.tsx
+msgid "读取了密钥 {subject}"
+msgstr "读取了密钥 {subject}"
+
 #: src/app/settings/ProviderModelList.tsx
 msgid "读取失败，可以在下方手动填写模型 ID。"
 msgstr "读取失败，可以在下方手动填写模型 ID。"
@@ -9409,6 +9416,7 @@ msgstr "辅助模型规则与调用"
 msgid "输入"
 msgstr "输入"
 
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "输入 API Key"
 msgstr "输入 API Key"

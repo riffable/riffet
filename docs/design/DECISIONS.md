@@ -1343,3 +1343,12 @@
 - **否决**：保留会话列并可手动打开（两处入口长期并存）；打开成员时自动展开（切换成员时侧栏跳动）；子行保留分组小标题；超出部分用弹窗列全部（与项目的原地展开不一致）。
 - **范围**：Web 与 Mac。Mac 原来只有默认成员的「个人助理」一行，这次补上「团队」分组，有成员时替代那一行；行尾只有 `+` 与箭头，没有 `⋯`（配置成员属 M 类，Web 也没有可直达的地址）。成员列表较长时，Mac 的分组在固定区内限高 9 行、内部滚动（Mac 的会话列表头固定在滚动区外，分组放不进同一个滚动区）。
 - **规则**：[模式](system/patterns.md)「侧栏导航」，[TEAM.md](../TEAM.md) §5.1。代码见 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/app/team/MemberSidebarSessions.tsx`、`apps/macos/Riffet/Features/Sidebar/TeamSidebar.swift`、`apps/macos/Riffet/Features/Team/TeamMembers.swift`。
+
+## 2026-12-02 · 已存的密钥显示尾号，可按需显示和复制
+
+- **决定**：保存在服务器上的凭据（提供商与 Cursor 的 API Key、语音输入的 Key、插件的 `secret` 设置与插件页的密钥项、通道机器人的密钥）不再是只写。列表与设置接口在 `hasApiKey`、`set`、`secretSet` 之外返回脱敏的 `secretHint`（厂商前缀加末四位，如 `sk-••••a1b2`；不足 16 个字符的不给）。原文只经 `POST /api/settings/secrets/reveal` 一次读一项：需要 `admin`，未加密的远程浏览器没有这项能力；经互联一律拒绝，互联请求的回答也去掉 `secretHint`；每次读取写入安全记录（`secret-revealed`）。Web 的密钥框统一为 `SecretInput`：空时占位符是尾号，右侧「显示」「复制」，显示 30 秒后收起。
+- **原因**：只回「已设置」时，用户分不清存的是哪一把 Key、要不要换，也无法从 Riffet 取回自己填过的 Key 用到别处。服务器的主人本来就能读数据目录里的文件，只写挡不住他，只挡住了他自己；需要挡的是网络上的中间人、互联的对端和日志，这几条由能力表、互联策略和安全记录分别承担。
+- **否决**：在列表接口里直接返回原文（每次打开设置都会经网络传一遍所有密钥，也会进互联的回答）；显示时把原文填成输入框的草稿（只看一眼也会让表单变成「有改动」）；只做尾号不做复制（解决不了取回）。
+- **范围**：Web。Mac 与手机的提供商设置按 M 类冻结，不跟进；它们的解码忽略新字段。
+- **规则**：[输入](system/components/inputs.md)「SecretInput」，[文案](system/content.md) 存储位置一例，[TRANSPORT-SECURITY.md](../TRANSPORT-SECURITY.md) §7。代码见 `packages/contracts/src/secrets.ts`、`apps/server/src/routes/secrets.ts`、`apps/server/src/links/policy.ts`、`apps/web/src/components/ui/secret-input.tsx`。
+

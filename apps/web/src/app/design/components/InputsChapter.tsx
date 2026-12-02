@@ -7,6 +7,7 @@ import { Field, Input, Kbd, Segmented, Select, Switch, Textarea } from '@/compon
 import { ChoiceCards } from '@/components/ui/choice-card';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { SearchField } from '@/components/ui/search-field';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Slider } from '@/components/ui/slider';
 import { PermissionIcon } from '@/app/session/ApprovalPicker';
 import { Chapter, Family, Specimen } from '../specimen';
@@ -24,6 +25,7 @@ export function InputsChapter() {
   const [mode, setMode] = useState('light');
   const [size, setSize] = useState('standard');
   const [search, setSearch] = useState('');
+  const [secret, setSecret] = useState('');
   const [picks, setPicks] = useState<string[]>(['a']);
   const all = picks.length === 2 ? true : picks.length > 0 ? 'indeterminate' : false;
   const [radio, setRadio] = useState('local');
@@ -122,6 +124,17 @@ export function InputsChapter() {
         </Specimen>
         <Specimen name={t`禁用`} prop="disabled">
           <div className="w-64"><SearchField disabled value="" onChange={() => {}} placeholder={t`搜索插件`} aria-label={t`搜索插件`} /></div>
+        </Specimen>
+      </Family>
+      <Family title="SecretInput">
+        <Specimen name={t`未保存与已保存`} prop="set · hint · reveal">
+          <div className="flex w-64 flex-col gap-3">
+            <SecretInput value="" onChange={() => {}} placeholder={t`输入 API Key`} aria-label="API Key" />
+            <SecretInput value={secret} onChange={setSecret} set hint="sk-••••a1b2" reveal={async () => 'sk-example-0000000000a1b2'} aria-label="API Key" />
+          </div>
+        </Specimen>
+        <Specimen name={t`禁用`} prop="disabled">
+          <div className="w-64"><SecretInput disabled value="" onChange={() => {}} set hint="sk-••••a1b2" reveal={async () => ''} aria-label="API Key" /></div>
         </Specimen>
       </Family>
       <Family title="Checkbox">

@@ -36,9 +36,9 @@ export type PluginPageItem =
   | { kind: 'choice'; key: string; label: string; value: string; options: PluginPageOption[] }
   /** Saved as `true` or `false`. */
   | { kind: 'toggle'; key: string; label: string; on: boolean; detail?: string }
-  /** Saved when the user is done typing. A secret's value never leaves the server; `set` says whether one is saved. */
+  /** Saved when the user is done typing. A secret's value is not sent; `set` says whether one is saved, `secretHint` masks it. */
   | {
-    kind: 'text'; key: string; label: string; value?: string; placeholder?: string; secret?: boolean; set?: boolean;
+    kind: 'text'; key: string; label: string; value?: string; placeholder?: string; secret?: boolean; set?: boolean; secretHint?: string;
     /** Shows multiple lines for non-secret fields. Older clients ignore this and show a single line. */
     multiline?: boolean;
   }

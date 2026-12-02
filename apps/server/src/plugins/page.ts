@@ -66,8 +66,8 @@ function option(raw: unknown): PluginPageOption {
   });
 }
 
-/** `secret` is whether the item's key is a secret setting: its value is dropped and only whether one is saved is told. */
-function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean): PluginPageItem {
+/** `secret` is whether the item's key is a secret setting: its value is dropped; whether one is saved and its masked form are told. */
+function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean, hintOf?: (key: string) => string | undefined): PluginPageItem {
   if (!isRecord(raw)) throw malformed('item');
   const keyed = () => {
     const key = text(raw.key, 64, 'item');
@@ -85,7 +85,7 @@ function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, se
       return defined({
         kind: 'text' as const, key, label: label(), placeholder: optionalText(raw.placeholder, 200, 'text'),
         multiline: !secret && raw.multiline === true ? true : undefined,
-        ...(secret ? { secret: true, set: secretSet(key) } : { value: typeof raw.value === 'string' ? raw.value.slice(0, PLUGIN_PAGE_BUDGET.textChars) : undefined }),
+        ...(secret ? { secret: true, set: secretSet(key), secretHint: hintOf?.(key) } : { value: typeof raw.value === 'string' ? raw.value.slice(0, PLUGIN_PAGE_BUDGET.textChars) : undefined }),
       });
     }
     case 'list': return defined({ kind: 'list' as const, key: keyed(), label: label(), values: list(raw.values, 200, 'list').map(value => text(value, 512, 'list')), placeholder: optionalText(raw.placeholder, 200, 'list') });
@@ -114,7 +114,7 @@ function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, se
   }
 }
 
-export function checkedPage(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean): PluginPage {
+export function checkedPage(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, secretSet: (key: string) => boolean, hintOf?: (key: string) => string | undefined): PluginPage {
   if (!isRecord(raw)) throw malformed('answer');
   const ids = new Set<string>();
   const sections = list(raw.sections, 32, 'section list').map((section): PluginPageSection => {
@@ -122,7 +122,7 @@ export function checkedPage(raw: unknown, settings: ReadonlyMap<string, 'text' |
     const id = text(section.id, 64, 'section');
     if (ids.has(id)) throw malformed(`section id ${id}`);
     ids.add(id);
-    return defined({ id, title: optionalText(section.title, 80, 'section'), footer: optionalText(section.footer, 400, 'section'), items: list(section.items, 200, 'section').map(entry => item(entry, settings, secretSet)) });
+    return defined({ id, title: optionalText(section.title, 80, 'section'), footer: optionalText(section.footer, 400, 'section'), items: list(section.items, 200, 'section').map(entry => item(entry, settings, secretSet, hintOf)) });
   });
   const refreshMs = typeof raw.refreshMs === 'number' && Number.isFinite(raw.refreshMs) ? Math.min(Math.max(Math.round(raw.refreshMs), 500), 60_000) : undefined;
   return defined({ sections, refreshMs });

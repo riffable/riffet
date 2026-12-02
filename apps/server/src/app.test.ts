@@ -1520,7 +1520,7 @@ describe('app route surface after ACP removal', () => {
       expect([cursorCli, rejected.statusCode, (rejected.json() as { error: { code: string } }).error.code]).toEqual([cursorCli, 400, 'INVALID_SETTINGS']);
     }
     const saved = await call('PATCH', '/api/settings', { cursorCli: { executable: '/nonexistent/cursor-two', apiKey: 'cursor-private-test-key' } });
-    expect(saved.json().cursorCli).toEqual({ executable: '/nonexistent/cursor-two', hasApiKey: true });
+    expect(saved.json().cursorCli).toEqual({ executable: '/nonexistent/cursor-two', hasApiKey: true, secretHint: '••••-key' });
     expect(saved.body).not.toContain('cursor-private-test-key');
     expect(statSync(join(stateDir, 'cursor-cli.json')).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(join(stateDir, 'cursor-cli.json'), 'utf8'))).toEqual({ executable: '/nonexistent/cursor-two', apiKey: 'cursor-private-test-key' });

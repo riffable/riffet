@@ -3,6 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { IconFolder, IconPlus, IconSearch } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, Field, Input, Kbd, Segmented, Select, Spinner, StatusDot, StatusPill, Switch, UnderlineTabs } from '@/components/ui/controls';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Notice } from '@/components/ui/notice';
 import { Tip } from '@/components/ui/tooltip';
 import { ModelParameterSetting } from '../../settings/AgentSettingsSection';
@@ -168,7 +169,7 @@ function ProviderSettings() {
         <SettingsRow title={t`接入方式`}><Select label={t`接入方式`} value="api" options={[{ value: 'login', label: t`CLI 自带登录` }, { value: 'api', label: 'API' }]} onChange={() => undefined} className="w-48" /></SettingsRow>
         <SettingsRow title={t`网关类型`}><Select label={t`网关类型`} value={type} options={[{ value: 'generic', label: t`通用` }, { value: 'adapter', label: t`示例网关` }]} onChange={setType} className="w-48" /></SettingsRow>
         <SettingsRow title={t`服务地址`}><Input aria-label={t`服务地址`} defaultValue="https://gateway.example/v1" className="w-64 font-mono max-md:w-full" /></SettingsRow>
-        <SettingsRow title="API Key" description={t`仅保存到服务器，不会回显`}><Input aria-label="API Key" type="password" defaultValue="example-key" className="w-64 max-md:w-full" /></SettingsRow>
+        <SettingsRow title="API Key"><SecretInput aria-label="API Key" value="" onChange={() => undefined} set hint="sk-••••a1b2" reveal={async () => 'sk-example-0000000000a1b2'} className="w-64 max-md:w-full" /></SettingsRow>
         {type === 'adapter' && <SettingsRow title={t`额度`}><span className="text-sm text-fg-3 tabular-nums">72%</span></SettingsRow>}
       </SettingsGroup>
     </div>

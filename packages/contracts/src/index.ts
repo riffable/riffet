@@ -40,6 +40,7 @@ export * from './terminal.js';
 export * from './budgets.js';
 export type * from './servers.js';
 export type * from './security.js';
+export * from './secrets.js';
 export type * from './native.js';
 export { NATIVE_STARTUP_SLOW_NOTICE } from './native.js';
 export type * from './workspace.js';

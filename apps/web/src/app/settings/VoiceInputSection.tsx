@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { REMOTE_SPEECH_RECOGNIZER, type AppSettings, type PluginDescriptor, type VoiceInputSettingsUpdate } from '@contracts';
 import { Input, Select } from '@/components/ui/controls';
+import { SecretInput } from '@/components/ui/secret-input';
 import { api } from '@/lib/api';
 import { localizedText } from '@/lib/plugins';
 import { errorMessage } from '@/lib/utils';
@@ -12,12 +13,23 @@ const LANGUAGE_AUTO = 'auto';
 /** Each language in its own name, whatever the interface language. */
 const LANGUAGES = [{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]; // i18n-ignore
 
+/** The service's key: a new one is saved when the field loses focus or Enter is pressed. */
+function KeyInput({ saved, hint, disabled, onCommit }: { saved: boolean; hint?: string; disabled?: boolean; onCommit: (value: string) => void }) {
+  const { t } = useLingui();
+  const [draft, setDraft] = useState('');
+  const commit = () => { const value = draft.trim(); if (!value) return; onCommit(value); setDraft(''); };
+  return <SecretInput aria-label="API Key" className="w-72 max-md:w-full" inputClassName="max-md:h-11" disabled={disabled} value={draft} onChange={setDraft}
+    set={saved} hint={hint} placeholder={saved ? t`已保存，输入新 Key 替换` : undefined}
+    reveal={saved ? async () => (await api.revealSecret({ kind: 'voice' })).value : undefined}
+    onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
+}
+
 /** A text field saved when it loses focus or Enter is pressed, if it changed. */
-function CommitInput({ label, value, onCommit, disabled, type, placeholder }: { label: string; value: string; onCommit: (value: string) => void; disabled?: boolean; type?: 'password' | 'url'; placeholder?: string }) {
+function CommitInput({ label, value, onCommit, disabled, type, placeholder }: { label: string; value: string; onCommit: (value: string) => void; disabled?: boolean; type?: 'url'; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => { if (draft.trim() !== value) onCommit(draft.trim()); };
-  return <Input aria-label={label} type={type} autoComplete={type === 'password' ? 'new-password' : 'off'} spellCheck={false} placeholder={placeholder} disabled={disabled}
+  return <Input aria-label={label} type={type} autoComplete="off" spellCheck={false} placeholder={placeholder} disabled={disabled}
     className="h-8 w-72 font-mono max-md:h-11 max-md:w-full" value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit}
     onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
 }
@@ -76,7 +88,7 @@ export function VoiceInputSection({ settings, onSaved, onError, onOpenPlugin }: 
         <CommitInput label={t`模型`} placeholder="gpt-4o-transcribe" value={voice.remote?.model ?? ''} disabled={busy} onCommit={(value) => void persist({ remote: { model: value || null } })} />
       </Row>
       <Row title="API Key">
-        <CommitInput label="API Key" type="password" placeholder={voice.remote?.hasApiKey ? t`已保存，输入新 Key 替换` : undefined} value="" disabled={busy} onCommit={(value) => { if (value) void persist({ remote: { apiKey: value } }); }} />
+        <KeyInput saved={Boolean(voice.remote?.hasApiKey)} hint={voice.remote?.secretHint} disabled={busy} onCommit={(value) => void persist({ remote: { apiKey: value } })} />
       </Row>
     </>}
     {plugin && <SettingsLinkRow title={t`本机模型`} value={plugin.status && plugin.status.state !== 'ready' ? t`未下载模型` : undefined} onClick={() => onOpenPlugin(plugin.id)} />}

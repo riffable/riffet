@@ -29,7 +29,7 @@ export interface PluginActivationState {
 }
 
 /** A setting. A secret's value never leaves the server; `set` says whether one is saved. */
-export interface PluginField { key: string; label: string; kind: 'text' | 'secret'; value?: string; set?: boolean }
+export interface PluginField { key: string; label: string; kind: 'text' | 'secret'; value?: string; set?: boolean; secretHint?: string }
 
 export interface PluginAction { id: string; label: string; kind: 'run' | 'device-flow' }
 

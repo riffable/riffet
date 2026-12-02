@@ -11,6 +11,8 @@
  *   pairing, tokens, devices), every write to this machine's configuration (it is changed in this server's own web
  *   app, SERVER-LINKS.md §10), and the person's own and the entry's own services (classes B, C and D of the guide).
  */
+import { SECRET_HINT_FIELDS } from '../../../../packages/contracts/src/secrets.js';
+
 export type LinkPolicy = 'serve' | 'serve-local' | 'deny';
 
 interface Rule {
@@ -142,4 +144,13 @@ export function classifyLinkRoute(method: string, route: string): LinkPolicy | u
 /** What a link request gets: an unmatched route (a 404, or a route the table misses) is denied. */
 export function linkPolicy(method: string, route: string | undefined): LinkPolicy {
   return (route && classifyLinkRoute(method, route)) || 'deny';
+}
+
+const HINT_FIELDS: ReadonlySet<string> = new Set(SECRET_HINT_FIELDS);
+
+/** `payload` without masked secrets (`secretHint`, `secretHints`) at any depth, for an answer to a linked server. */
+export function withoutSecretHints<T>(payload: T): T {
+  if (Array.isArray(payload)) return payload.map(withoutSecretHints) as T;
+  if (!payload || typeof payload !== 'object' || Object.getPrototypeOf(payload) !== Object.prototype) return payload;
+  return Object.fromEntries(Object.entries(payload).filter(([key]) => !HINT_FIELDS.has(key)).map(([key, value]) => [key, withoutSecretHints(value)])) as T;
 }

@@ -5,6 +5,7 @@ import { AgentLogo } from '@/components/AgentLogo';
 import { IconChevronDown, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { fieldClass, Input, Select, Spinner, Switch, Textarea } from '@/components/ui/controls';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Progress } from '@/components/ui/progress';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { api } from '@/lib/api';
@@ -106,12 +107,13 @@ export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, 
     await change({ run: { action: button.action, ...(button.item !== undefined ? { item: button.item } : {}) } });
   };
   const locked = disabled || busy;
+  const reveal = async (key: string) => (await api.revealSecret({ kind: 'plugin', pluginId, key })).value;
 
   if (!page) return error ? <p role="alert" className="text-sm text-danger">{error}</p> : <div className="flex justify-center p-6"><Spinner /></div>;
   return <div className="flex min-w-0 flex-col gap-6">
     {(error || message) && <p role={error ? 'alert' : 'status'} className={cn('text-sm', error ? 'text-danger' : 'text-fg-3')}>{error || message}</p>}
     {page.sections.map(section => <SettingsGroup key={section.id} title={section.title} note={section.footer}>
-      {section.items.map((item, index) => <PageItem key={itemKey(item, index)} item={item} heading={section.title} locked={locked} set={set} press={press} />)}
+      {section.items.map((item, index) => <PageItem key={itemKey(item, index)} item={item} heading={section.title} locked={locked} set={set} press={press} reveal={reveal} />)}
     </SettingsGroup>)}
     {footer}
   </div>;
@@ -132,7 +134,7 @@ function optionIcon(option: PluginPageOption) {
 }
 
 /** `heading` is the section's title: a choice named the same does not say it again. */
-function PageItem({ item, heading, locked, set, press }: { item: PluginPageItem; heading?: string; locked: boolean; set: (key: string, value: string | boolean | string[] | null) => void; press: (button: PluginPageButton) => void }) {
+function PageItem({ item, heading, locked, set, press, reveal }: { item: PluginPageItem; heading?: string; locked: boolean; set: (key: string, value: string | boolean | string[] | null) => void; press: (button: PluginPageButton) => void; reveal: (key: string) => Promise<string> }) {
   switch (item.kind) {
     case 'choice': {
       if (item.options.some(option => option.button)) {
@@ -177,7 +179,7 @@ function PageItem({ item, heading, locked, set, press }: { item: PluginPageItem;
     }
     case 'agent': return <AgentItem item={item} locked={locked} set={set} />;
     case 'toggle': return <SettingsRow title={item.label} description={item.detail}><Switch checked={item.on} disabled={locked} aria-label={item.label} onCheckedChange={on => set(item.key, on)} /></SettingsRow>;
-    case 'text': return <TextItem item={item} locked={locked} set={set} />;
+    case 'text': return <TextItem item={item} locked={locked} set={set} reveal={item.secret && item.set ? () => reveal(item.key) : undefined} />;
     case 'list': return <ListItem item={item} locked={locked} set={set} />;
     case 'row': return <SettingsRow title={item.label} description={item.detail}>
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -301,7 +303,7 @@ function MeterItem({ item, locked, press }: { item: Extract<PluginPageItem, { ki
   </div>;
 }
 
-export function TextItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind: 'text' }>; locked: boolean; set: (key: string, value: string | null) => void }) {
+export function TextItem({ item, locked, set, reveal }: { item: Extract<PluginPageItem, { kind: 'text' }>; locked: boolean; set: (key: string, value: string | null) => void; reveal?: () => Promise<string> }) {
   const { t } = useLingui();
   const fieldId = useId();
   const multiline = item.multiline && !item.secret;
@@ -334,9 +336,12 @@ export function TextItem({ item, locked, set }: { item: Extract<PluginPageItem, 
   </div>;
   return <SettingsRow title={item.label}>
     <div className="flex w-72 max-w-full items-center gap-2 max-md:w-full">
-      <Input type={item.secret ? 'password' : 'text'} autoComplete="off" spellCheck={false} disabled={locked} value={draft} aria-label={item.label}
-        placeholder={item.secret && item.set ? t({ message: '已设置' }) : item.placeholder}
-        onChange={e => setDraft(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />
+      {item.secret
+        ? <SecretInput className="flex-1" disabled={locked} value={draft} aria-label={item.label} set={item.set} hint={item.secretHint} reveal={reveal}
+          placeholder={item.set ? t({ message: '已设置' }) : item.placeholder}
+          onChange={setDraft} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />
+        : <Input autoComplete="off" spellCheck={false} disabled={locked} value={draft} aria-label={item.label} placeholder={item.placeholder}
+          onChange={e => setDraft(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />}
       {item.secret && item.set && <Button type="button" size="xs" variant="secondary" disabled={locked} onClick={() => set(item.key, null)}><Trans>清除</Trans></Button>}
     </div>
   </SettingsRow>;

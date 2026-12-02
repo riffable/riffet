@@ -110,6 +110,7 @@ import { CONTEXT_LIMITS } from './context-references/input.js';
 import { SessionReferenceService } from './context-references/service.js';
 import { SessionCommands } from './orchestration/session-commands.js';
 import { registerSettingsRoutes } from './routes/settings.js';
+import { registerSecretRoutes } from './routes/secrets.js';
 import { registerThemeRoutes } from './routes/themes.js';
 import { registerExtensionRoutes } from './routes/extensions.js';
 import type { Plugin } from '@riffet/plugin-api';
@@ -155,7 +156,7 @@ import { PushService, type PushTiming } from './push/service.js';
 import { registerPushRoutes } from './push/routes.js';
 import { readServerId } from './server-id.js';
 import { LinkService } from './links/service.js';
-import { linkPolicy } from './links/policy.js';
+import { linkPolicy, withoutSecretHints } from './links/policy.js';
 import { RoutePatterns } from './access/capabilities.js';
 import { SecurityAudit } from './access/audit.js';
 import { acceptTlsOnSamePort, loadServerTlsIdentity } from './access/tls.js';
@@ -502,6 +503,8 @@ export async function createApp(options: AppOptions = {}) {
   });
   registerProjectVisibilityHook(app,store);
   registerSessionVisibilityHook(app,id=>store.getSession(id));
+  // Masked secrets stay with this server's own clients: a linked server sees only whether one is saved.
+  app.addHook('preSerialization',async(request,_reply,payload)=>linkOfRequest(request.raw)?withoutSecretHints(payload):payload);
   // Static assets negotiate their own encoding; this covers the JSON a phone fetches on every visit.
   app.addHook('onSend',async(request,reply,payload)=>{
     if(typeof payload!=='string'||payload.length<1024||reply.hasHeader('content-encoding')||!String(reply.getHeader('content-type')??'').startsWith('application/json'))return payload;
@@ -650,6 +653,7 @@ export async function createApp(options: AppOptions = {}) {
   registerGitRoutes(app,deps);
   registerOrchestrationRoutes(app,deps);
   registerSettingsRoutes(app,deps);
+  registerSecretRoutes(app,deps);
   registerThemeRoutes(app,deps);
   registerExtensionRoutes(app,deps);
   registerPluginRoutes(app,deps);

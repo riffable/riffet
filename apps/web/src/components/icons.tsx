@@ -1,7 +1,7 @@
 import {
   Clock, Blocks, Link, Unlink, Activity, Archive, ArchiveRestore, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRightLeft, ArrowUp, ArrowUpRight, AtSign, Binary, Bookmark, BookmarkMinus, BookmarkPlus,
   BookOpen, Bot, Brain, CaseSensitive, ChartColumn, ChevronRight, ChevronsDownUp, Circle, CircleDashed, CircleHelp, Columns2, Copy, CornerDownLeft,
-  CornerUpRight, Cpu, Database, Dices, Download, Ellipsis, ExternalLink, Eye, File, FileCode2, FileCog, FilePenLine, FilePlus,
+  CornerUpRight, Cpu, Database, Dices, Download, Ellipsis, ExternalLink, Eye, EyeOff, File, FileCode2, FileCog, FilePenLine, FilePlus,
   FileText, FoldHorizontal, Folder, FolderArchive, FolderClosed, FolderCode, FolderCog, FolderDot, FolderKanban, FolderOpen, FolderPlus, Gauge, GitBranch, GitCommitHorizontal, GitCompare, GitFork,
   GitMerge, GitPullRequest, Globe, GripVertical, Hand, HardDriveDownload, History, Highlighter, Home, Image, ImageDown, Infinity, Info,
   Keyboard, KeyRound, Languages, Laptop, Layers, ListChecks, ListFilter, ListTodo, Lock, LogOut, Maximize, MemoryStick, Menu, Mic, MessageCirclePlus,
@@ -62,6 +62,7 @@ export const IconEllipsis = icon(Ellipsis);
 export const IconGripVertical = icon(GripVertical);
 export const IconExternalLink = icon(ExternalLink);
 export const IconEye = icon(Eye);
+export const IconEyeOff = icon(EyeOff);
 export const IconFile = icon(File);
 export const IconFileCode2 = icon(FileCode2);
 export const IconFileCog = icon(FileCog);

@@ -25,8 +25,9 @@ export interface CursorCliSettings {
   disableAutoUpdate?: boolean;
   /** Read-only status of the server-saved key. */
   hasApiKey?: boolean;
+  secretHint?: string;
 }
-export type CursorCliSettingsUpdate = Omit<CursorCliSettings, 'hasApiKey'> & { apiKey?: string | null; hasApiKey?: never };
+export type CursorCliSettingsUpdate = Omit<CursorCliSettings, 'hasApiKey' | 'secretHint'> & { apiKey?: string | null; hasApiKey?: never; secretHint?: never };
 export interface NativeBackendDefaults {
   profileId?: string; model?: string; mode?: string; approval?: string;
   /**
@@ -117,8 +118,8 @@ export interface VoiceInputSettings {
   language?: string;
   remote?: RemoteSpeechSettings;
 }
-/** An OpenAI-format `/v1/audio/transcriptions` service. The key is write-only: clients see `hasApiKey`. */
-export interface RemoteSpeechSettings { baseUrl?: string; model?: string; hasApiKey?: boolean }
+/** An OpenAI-format `/v1/audio/transcriptions` service. Clients see `hasApiKey` and a masked `secretHint`, not the key. */
+export interface RemoteSpeechSettings { baseUrl?: string; model?: string; hasApiKey?: boolean; secretHint?: string }
 /** Each field given replaces its own; `null` clears it. `remote.apiKey` sets or (with `null`) removes the key. */
 export interface VoiceInputSettingsUpdate {
   recognizer?: string | null;

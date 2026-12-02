@@ -720,6 +720,13 @@ export class PluginRegistry {
   diagnostics(id: string): Promise<DoctorCheck[]> { return descriptorsApi.diagnostics(this.ctx, id); }
   doctorChecks(): Promise<DoctorCheck[]> { return descriptorsApi.doctorChecks(this.ctx); }
 
+  /** A saved secret setting's value, for the reveal route (`routes/secrets.ts`); undefined when none is saved. */
+  secret(id: string, key: string): string | undefined {
+    const entry = this.require(id);
+    if (!entry.plugin.manifest.settings?.some(field => field.key === key && field.kind === 'secret')) return undefined;
+    try { return this.store.item(id).secrets[key] || undefined; } catch { return undefined; }
+  }
+
   async update(id: string, input: unknown, multilineKey?: string): Promise<PluginDescriptor> {
     const entry = this.require(id);
     const { patch, force } = descriptorsApi.patchInput(this.ctx, entry, input, multilineKey);

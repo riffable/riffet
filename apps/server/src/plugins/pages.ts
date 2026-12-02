@@ -1,5 +1,5 @@
 import type { PluginPageProvider } from '@riffet/plugin-api';
-import { PLUGIN_PAGE_BUDGET, type PluginPage, type PluginPageExtraKind, type PluginPageResponse, type PluginReadmeResponse } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_PAGE_BUDGET, secretHint, type PluginPage, type PluginPageExtraKind, type PluginPageResponse, type PluginReadmeResponse } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { bounded, describeError, type Entry } from './entry.js';
 import { builtinPackageRoot } from './package-root.js';
@@ -98,7 +98,7 @@ export class Pages {
     return this.port.guarded(entry, async () => {
       let raw: unknown;
       await bounded(async () => { raw = await provider.read({ locale: locale ?? '' }); }, 10_000);
-      return checkedPage(raw, settings, key => Boolean(secrets[key]));
+      return checkedPage(raw, settings, key => Boolean(secrets[key]), key => secretHint(secrets[key]));
     }, 'INTEGRATION_PAGE_FAILED');
   }
 }

@@ -11,7 +11,7 @@ import type {
   ApiError,
   BuildInfo,
   DeviceInfo, PushKeyInput, PushKeyStatus,
-  LinkAuditEntry, LinkInfo, LinkInviteRequest, LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkUpdateRequest, ServerInfo, SecurityEventsResponse,
+  LinkAuditEntry, LinkInfo, LinkInviteRequest, LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkUpdateRequest, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
   CouncilContinueRequest, CouncilCreateRequest, CouncilDiscussion, CouncilExportRequest, CouncilExportResult, CouncilPatchRequest, CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest,
   ChannelAccountInfo, ChannelAccountInput, ChannelBindCode, ChannelChat, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
   UpdateCheck,
@@ -1174,6 +1174,7 @@ export const api = {
   deleteOwnerAvatarHistory: (sha256: string) => request<OwnerInfo>(`/api/owner/avatar/history/${encodeURIComponent(sha256)}`, { method: 'DELETE' }),
   settings: () => request<AppSettings>('/api/settings'),
   updateSettings: (body: AppSettingsUpdate) => request<AppSettings>('/api/settings', json('PATCH', body)),
+  revealSecret: (ref: SecretRef) => request<SecretRevealResponse>('/api/settings/secrets/reveal', json('POST', ref)),
   /** The shared custom-theme library, not this device's selection. */
   themes: () => request<ThemeLibrary>(API.themes),
   updateThemes: (body: ThemeLibraryUpdate) => request<ThemeLibrary>(API.themes, json('PUT', body)),

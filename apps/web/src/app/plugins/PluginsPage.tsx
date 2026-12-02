@@ -5,6 +5,7 @@ import { IconEllipsis, IconRefreshCw, IconSquareArrowOutUpRight, IconUpload } fr
 import { Button } from '@/components/ui/button';
 import { SearchField } from '@/components/ui/search-field';
 import { Badge, EmptyState, Field, Input, Kbd, Select, Spinner, StatusDot, Switch, UnderlineTabs } from '@/components/ui/controls';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Tile, TileColumns } from '@/components/ui/tile';
 import { rowReveal } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
@@ -408,18 +409,29 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
                 return (
                   <SettingsRow key={field.key} title={field.label}>
                     <div className="flex w-80 max-w-full items-center gap-2 max-md:w-full">
-                      <Input
-                        type={field.kind === 'secret' ? 'password' : 'text'}
-                        className={cn(field.key === 'baseUrl' || field.kind === 'secret' ? 'font-mono' : undefined)}
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-label={field.label}
-                        disabled={working}
-                        readOnly={unavailable}
-                        value={value}
-                        placeholder={field.kind === 'secret' && field.set && !cleared ? t({ message: '已设置' }) : undefined}
-                        onChange={e => setDraft(current => ({ ...current, [field.key]: e.target.value }))}
-                      />
+                      {field.kind === 'secret'
+                        ? <SecretInput
+                          className="flex-1"
+                          aria-label={field.label}
+                          disabled={working}
+                          readOnly={unavailable}
+                          value={value}
+                          set={field.set && !cleared}
+                          hint={field.secretHint}
+                          placeholder={field.set && !cleared ? t({ message: '已设置' }) : undefined}
+                          reveal={field.set && !cleared ? async () => (await api.revealSecret({ kind: 'plugin', pluginId: selected.id, key: field.key })).value : undefined}
+                          onChange={next => setDraft(current => ({ ...current, [field.key]: next }))}
+                        />
+                        : <Input
+                          className={cn(field.key === 'baseUrl' ? 'font-mono' : undefined)}
+                          autoComplete="off"
+                          spellCheck={false}
+                          aria-label={field.label}
+                          disabled={working}
+                          readOnly={unavailable}
+                          value={value}
+                          onChange={e => setDraft(current => ({ ...current, [field.key]: e.target.value }))}
+                        />}
                       {field.kind === 'secret' && field.set && !cleared && (
                         <Button type="button" size="xs" variant="secondary" disabled={working || unavailable} onClick={() => setDraft(current => ({ ...current, [field.key]: null }))}><Trans>清除</Trans></Button>
                       )}

@@ -16,7 +16,8 @@ export type SecurityEventKind =
   | 'setting-changed'
   | 'access-denied'
   | 'terminal-opened'
-  | 'remote-exec';
+  | 'remote-exec'
+  | 'secret-revealed';
 
 /** Who did it, as far as the server could tell. */
 export interface SecurityActor {

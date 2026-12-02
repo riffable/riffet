@@ -1199,14 +1199,13 @@ msgstr "Product features"
 msgid "仅作用于 Riffet 启动的新 Shell，不修改本地 rc 文件"
 msgstr "Applies only to new shells launched by Riffet without modifying local rc files"
 
-#: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
-msgid "仅保存到服务器，不会回显"
-msgstr "Saved on the server only; never shown"
+msgid "仅保存到服务器"
+msgstr "Saved on the server only"
 
 #: src/app/settings/BackendProfilesSection.tsx
-msgid "仅保存到服务器；留空保留现有 Key，不会回显"
-msgstr "Saved on the server only. Leave blank to keep the current key; it is never shown."
+msgid "仅保存到服务器；留空保留现有 Key"
+msgstr "Saved on the server only. Leave empty to keep the current key"
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "仅保存在这个浏览器"
@@ -6465,6 +6464,10 @@ msgstr "Dawn"
 msgid "未下载模型"
 msgstr "No model downloaded"
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "未保存与已保存"
+msgstr "Unsaved and saved"
+
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "未保存的文件"
 msgstr "Unsaved files"
@@ -9177,6 +9180,10 @@ msgstr "Reading"
 msgid "读取中…"
 msgstr "Loading…"
 
+#: src/app/settings/SecurityLog.tsx
+msgid "读取了密钥 {subject}"
+msgstr "Read the key {subject}"
+
 #: src/app/settings/ProviderModelList.tsx
 msgid "读取失败，可以在下方手动填写模型 ID。"
 msgstr "Couldn't read the list. You can add model IDs manually below."
@@ -9409,6 +9416,7 @@ msgstr "Auxiliary model rules & calls"
 msgid "输入"
 msgstr "Input"
 
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "输入 API Key"
 msgstr "Enter API key"

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, chmodSync, constants as fsConstants, fstatSync, fsyncSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { secretHint } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 
 /** Files that hold credentials: one owner, mode 0600, read without following links, written whole and atomically. */
@@ -39,4 +40,10 @@ export function atomicWritePrivateFile(target:string,contents:string):void {
 export function validateApiKey(value:unknown,key='cursorCli.apiKey'):string {
   if(typeof value!=='string'||!value||value.length>64*1024||/[\r\n\0]|\s/.test(value))throw new AppError('INVALID_SETTINGS',`${key} must be a non-empty single-line key`);
   return value;
+}
+
+/** `{ secretHint }` for a saved secret long enough to mask, else nothing (`contracts/secrets.ts`). */
+export function withHint(value: string | undefined): { secretHint?: string } {
+  const hint = secretHint(value);
+  return hint ? { secretHint: hint } : {};
 }

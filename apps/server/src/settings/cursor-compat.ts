@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { AppSettings, CursorCliSettings, NativeBackendId, NativeBackendProfileSettings } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
-import { atomicWritePrivateFile, readPrivateSettingsFile, validateApiKey } from './private-file.js';
+import { atomicWritePrivateFile, readPrivateSettingsFile, validateApiKey, withHint } from './private-file.js';
 
 const BACKEND = 'cursor';
 const PROFILE = 'default';
@@ -64,7 +64,7 @@ export class CursorSettingsCompat {
   expose(settings: AppSettings, legacy?: CursorCliSettings): AppSettings {
     const stored = this.read(legacy);
     if (!Object.keys(stored.settings).length && !stored.apiKey) return settings;
-    return { ...settings, cursorCli: { ...stored.settings, hasApiKey: stored.apiKey !== undefined } };
+    return { ...settings, cursorCli: { ...stored.settings, hasApiKey: stored.apiKey !== undefined, ...withHint(stored.apiKey) } };
   }
 
   /** A save of `cursorCli`: the stored settings with the request merged over them, validated in structure and then by the driver. */
@@ -72,6 +72,8 @@ export class CursorSettingsCompat {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AppError('INVALID_SETTINGS', 'cursorCli must be an object');
     const cursor = { ...(raw as Record<string, unknown>) };
     if (Object.prototype.hasOwnProperty.call(cursor, 'hasApiKey')) throw new AppError('INVALID_SETTINGS', 'cursorCli.hasApiKey is read-only');
+    // Computed from the stored key; a client that echoes it back changes nothing.
+    delete cursor.secretHint;
     let apiKey = stored.apiKey;
     if (Object.prototype.hasOwnProperty.call(cursor, 'apiKey')) {
       apiKey = cursor.apiKey === null ? undefined : validateApiKey(cursor.apiKey);
@@ -111,11 +113,11 @@ export class CursorSettingsCompat {
   /** Puts the built-in profile, made from `cursorCli`, first in a listing that has no stored profile of that id. */
   addDefaultProfile(backendId: NativeBackendId, profiles: NativeBackendProfileSettings[], saved: AppSettings, defaultProfileId: string | undefined): void {
     if (backendId !== BACKEND || profiles.some(profile => profile.id === PROFILE)) return;
-    const { hasApiKey, ...cli } = saved.cursorCli ?? {};
+    const { hasApiKey, secretHint, ...cli } = saved.cursorCli ?? {};
     // The new-session model is the default provider's; once another provider is the default, the built-in keeps only what it remembered.
     const defaults = saved.nativeBackendDefaults?.cursor;
     const defaultModel = !defaults?.profileId || defaults.profileId === PROFILE ? defaults?.model ?? saved.defaultModel : defaults.profileModels?.[PROFILE];
-    profiles.unshift({ id: PROFILE, backendId, name: DEFAULT_NAME, ...cli, ...(defaultModel ? { defaultModel } : {}), hasApiKey: Boolean(hasApiKey), isDefault: defaultProfileId === PROFILE });
+    profiles.unshift({ id: PROFILE, backendId, name: DEFAULT_NAME, ...cli, ...(defaultModel ? { defaultModel } : {}), hasApiKey: Boolean(hasApiKey), ...(secretHint ? { secretHint } : {}), isDefault: defaultProfileId === PROFILE });
   }
 
   /** The built-in profile's config, when `profileId` names it. */
@@ -138,7 +140,7 @@ export class CursorSettingsCompat {
     if (create) throw new AppError('NATIVE_PROFILE_EXISTS', 'Cursor default profile already exists', 409);
     // `cursorCli` keeps no name, so a rename would be dropped without a word.
     if (typeof values.name === 'string' && values.name.trim() && values.name.trim() !== DEFAULT_NAME) throw new AppError('INVALID_BACKEND_PROFILE', 'The built-in Cursor profile cannot be renamed');
-    const next: Record<string, unknown> = { ...(current() ?? {}) }; delete next.hasApiKey;
+    const next: Record<string, unknown> = { ...(current() ?? {}) }; delete next.hasApiKey; delete next.secretHint;
     // An agent endpoint equal to the API endpoint follows it, as the Cursor provider page saved the pair.
     const linked = (next.agentEndpoint ?? '') === (next.apiEndpoint ?? '');
     for (const key of ['executable', 'configDir', 'apiEndpoint', 'agentEndpoint', 'disableAutoUpdate'] as const) {

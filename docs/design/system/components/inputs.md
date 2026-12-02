@@ -1,6 +1,6 @@
 # 输入
 
-取得一个值的控件：`Input` `Textarea` `Field` `Select` `Switch` `Segmented`（`apps/web/src/components/ui/controls.tsx`），以及 `SearchField` `Checkbox` `RadioGroup` `Slider`（同目录各自的文件）。画面在 `/design/components/inputs`。选用规则（值、视图、对象各用哪个）在 [patterns.md](../patterns.md) 的选择一节。
+取得一个值的控件：`Input` `Textarea` `Field` `Select` `Switch` `Segmented`（`apps/web/src/components/ui/controls.tsx`），以及 `SearchField` `SecretInput` `Checkbox` `RadioGroup` `Slider`（同目录各自的文件）。画面在 `/design/components/inputs`。选用规则（值、视图、对象各用哪个）在 [patterns.md](../patterns.md) 的选择一节。
 
 字段共用 `fieldClass`（`controls.tsx:7`）：`rounded-lg`、`border-line-strong`、`bg-elevated`；悬停边框加深；聚焦时边框 `accent`，外加 `ring-3 accent/15`；禁用不透明度 50%。
 
@@ -168,6 +168,43 @@ Radix `role="switch"`，`aria-checked`；Space 切换。名称来自 `aria-label
 
 - `CommandPalette.tsx`、`SessionSearchDialog.tsx`、`ImportSessionDialog.tsx` 用 `QuickInput`（`SessionSearchDialog.tsx:29`）：组合框与列表框键盘模型、无边框的整行外观、Escape 属于浮层，不并入 `SearchField`。
 - `Sidebar.tsx:445` 是打开搜索浮层的按钮，不是输入框。
+
+## SecretInput
+
+### 用途
+
+API Key、Token、App Secret 等保存在服务器上的凭据。`Input` 加右侧的「显示」「复制」两个图标按钮（`Button size="icon-xs" variant="quiet"`），`font-mono`。`components/ui/secret-input.tsx`。
+
+### 变体与尺寸
+
+同 `Input`。有按钮时 `pr-14`，`no-hover` 下按钮 32、`pr-18`。
+
+### 状态
+
+| 状态 | 表现 |
+|---|---|
+| 未保存、未输入 | 占位符由调用方给；没有按钮 |
+| 已保存、未输入 | 占位符是脱敏尾号（`sk-••••a1b2`，服务端 `secretHint`；24 个字符以上才带厂商前缀）；不足 16 个字符没有尾号，用调用方的占位符 |
+| 输入中 | 值是新的草稿，保存后替换已存的值；按钮作用于草稿 |
+| 已显示 | 读取已存的值显示为明文，30 秒后或已存的值变化时收起；在明文上改动即成为草稿 |
+| 读取中 | 点下的按钮 `busy`，另一个禁用 |
+| 读取失败 | `toast.error`；未加密的远程连接、经互联的请求会被服务端拒绝 |
+
+复制成功时复制图标换成对勾。
+
+### 键盘与无障碍
+
+两个按钮可 Tab 到达，名称「显示」/「隐藏」「复制」，显示按钮带 `aria-pressed`。必须传 `aria-label`。
+
+### 文案
+
+不在行说明里写「不会回显」。已保存与否由占位符表达，不另加「已设置」文字。
+
+### 不要
+
+- 业务代码里写 `type="password"` 的 `Input`：用它。
+- 把读到的值存进页面状态或缓存：每次显示、复制都经 `POST /api/settings/secrets/reveal` 读取，服务端记入安全记录。
+- 首次添加（没有已存的值）时传 `reveal`。
 
 ## ShortcutRecorder
 

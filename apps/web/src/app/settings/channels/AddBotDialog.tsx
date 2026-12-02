@@ -4,6 +4,7 @@ import type { ChannelAccountInfo, ChannelFieldSpec, ChannelProviderInfo, Channel
 import { Button } from '@/components/ui/button';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconRefreshCw } from '@/components/icons';
 import { Field, Input, Segmented, Select, Spinner } from '@/components/ui/controls';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { api } from '@/lib/api';
@@ -239,14 +240,30 @@ function ManualStep({ provider, account, expandAdvanced, onClose, onSaved }: {
           : <Select label={label} value={value} disabled={disabled} onChange={(next) => setValue(field.key, next)} options={options} />}
       </Field>;
     }
+    if (field.kind === 'secret') {
+      const saved = account?.secretSet ? account : undefined;
+      return <Field key={field.key} label={label}>
+        <SecretInput
+          autoFocus={field.key === firstEditableKey}
+          aria-label={label}
+          placeholder={placeholder}
+          inputClassName="max-md:h-11"
+          value={value}
+          disabled={disabled}
+          set={Boolean(saved)}
+          hint={saved?.secretHints?.[field.key]}
+          reveal={saved ? async () => (await api.revealSecret({ kind: 'channel', accountId: saved.id, key: field.key })).value : undefined}
+          onChange={(next) => setValue(field.key, next)}
+        />
+      </Field>;
+    }
     return <Field key={field.key} label={label}>
       <Input
         autoFocus={field.key === firstEditableKey}
         aria-label={label}
         placeholder={placeholder}
-        type={field.kind === 'secret' ? 'password' : 'text'}
         className={cn('max-md:h-11', field.mono && 'font-mono')}
-        autoComplete={field.kind === 'secret' ? 'new-password' : 'off'}
+        autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}
         value={value}

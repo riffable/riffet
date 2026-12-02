@@ -17,6 +17,7 @@ import { AgentMark } from '@/components/agent-marks';
 import { IconArrowLeft, IconChevronRight, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
+import { SecretInput } from '@/components/ui/secret-input';
 import { api, type ProjectRecord } from '@/lib/api';
 import { agentMarkStyle, backendLabel, backendSelection } from '@/lib/backends';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
@@ -589,9 +590,12 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         </SettingsRow>
                       )}
                       {openOverridable.includes('apiKey') && (named || draft.apiEndpoint) && (
-                        <SettingsRow title="API Key" description={!isApi(source) && named ? t`可覆盖来源凭据；已存 Key 留空保留，清除后使用来源凭据` : t`仅保存到服务器；留空保留现有 Key，不会回显`}>
+                        <SettingsRow title="API Key" description={!isApi(source) && named ? t`可覆盖来源凭据；已存 Key 留空保留，清除后使用来源凭据` : t`仅保存到服务器；留空保留现有 Key`}>
                           <div className="flex w-64 flex-col gap-1.5 max-md:w-full">
-                            <Input aria-label="API Key" type="password" autoComplete="new-password" className="h-8 font-mono max-md:h-11" value={apiKey} disabled={busy} placeholder={provider.hasApiKey ? t`输入新 Key 替换现有值` : t`输入 API Key`} onChange={(event) => { setApiKey(event.target.value); setClearKey(false); }} />
+                            <SecretInput aria-label="API Key" inputClassName="max-md:h-11" value={apiKey} disabled={busy}
+                              set={provider.hasApiKey && !clearKey && !credentialsSourceChanged} hint={provider.secretHint}
+                              reveal={provider.hasApiKey && !clearKey && !credentialsSourceChanged ? async () => (await api.revealSecret({ kind: 'provider', backendId, profileId: provider.id })).value : undefined}
+                              placeholder={provider.hasApiKey ? t`输入新 Key 替换现有值` : t`输入 API Key`} onChange={(next) => { setApiKey(next); setClearKey(false); }} />
                             <span className="inline-flex items-center gap-1.5 text-xs text-fg-3">
                               {(clearKey || !provider.hasApiKey) && <><StatusDot tone="idle" />{clearKey ? t`保存后清除已存 Key` : t`未配置 Key`}</>}
                               {provider.hasApiKey && !credentialsSourceChanged && <Button size="xs" variant="ghost" disabled={busy} onClick={() => { setApiKey(''); setClearKey((value) => !value); }}>{clearKey ? t({ message: '取消', context: 'settings-cancel-action' }) : t`清除`}</Button>}
@@ -697,8 +701,8 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                   </SettingsRow>
                 )}
                 {addingOverridable.includes('apiKey') && (
-                  <SettingsRow title="API Key" description={isApi(adding.source) ? t`仅保存到服务器，不会回显` : t`留空则使用服务器解析出的凭据`}>
-                    <Input aria-label="API Key" type="password" autoComplete="new-password" className="h-8 w-64 font-mono max-md:h-11 max-md:w-full" value={adding.apiKey} disabled={busy} onChange={(event) => setAdding((current) => current && { ...current, apiKey: event.target.value })} />
+                  <SettingsRow title="API Key" description={isApi(adding.source) ? t`仅保存到服务器` : t`留空则使用服务器解析出的凭据`}>
+                    <SecretInput aria-label="API Key" className="w-64 max-md:w-full" inputClassName="max-md:h-11" value={adding.apiKey} disabled={busy} onChange={(next) => setAdding((current) => current && { ...current, apiKey: next })} />
                   </SettingsRow>
                 )}
                 {loginRow(addingEntry)}

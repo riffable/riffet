@@ -1,6 +1,6 @@
 /*
  * IM channels (docs/design/channels.md): what `GET /api/channels` and its writes exchange with the
- * Web settings page. Secrets never appear here: `secretSet` only says they are stored.
+ * Web settings page. Secret values never appear here: `secretSet` says they are stored, `secretHints` masks them.
  */
 
 import type { LocalizedText } from './plugins.js';
@@ -99,6 +99,8 @@ export interface ChannelAccountInfo {
   /** Optional copyable identifier shown under the bot name on the detail page. */
   identity?: ChannelAccountIdentity;
   secretSet: boolean;
+  /** Masked saved secrets by field key (`secrets.ts`); a short secret has none. */
+  secretHints?: Record<string, string>;
   status: ChannelConnectionStatus;
   /** `open`: a chat with the bot in the platform's client; `console`: the app in the developer console. */
   links: { open?: string; console?: string };

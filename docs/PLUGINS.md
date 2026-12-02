@@ -93,7 +93,7 @@ Web 和 macOS 的工作台侧栏 →「插件」，无需打开项目或模型�
 | `activation` | 可选事件数组：`startup`、`command`、`model-source`、`task`、`view`。缺省按启动激活；其余事件须有对应的静态声明，模型源须声明协议。启用与正在运行分别由 `enabled`、`active` 表达 |
 | `version` | 独立包必需，semver；同一版本不能换内容 |
 | `title`、`description` | `LocalizedText`：BCP-47 标签到文本，如 `{ "zh-Hans": "…", "en": "…" }`；缺失时用 `name` |
-| `settings` | `[{ key, label, kind: "text" \| "secret" }]`。文本值在插件管理页可见，密钥只在服务端读取，接口只返回是否已设置 |
+| `settings` | `[{ key, label, kind: "text" \| "secret" }]`。文本值在插件管理页可见，密钥的原文不随设置返回，只给是否已设置和脱敏尾号，用户可在插件管理页按需显示 |
 | `requires` | `[{ id, optional? }]`：必需的依赖未启用时本插件保持关闭；循环依赖被拒绝；可选依赖上线或下线时本插件先关再开。同进程的内置、开发包与可信安装包可以在运行时提供 `services: { [名称]: { version, ...方法 } }`，依赖方用 `host.services.get(提供方 id, 名称, semver 范围)` 取得对象：提供方没开、版本不符、没有这个服务或可选依赖缺席时是 `undefined`，提供方没有列在 `requires` 里则抛错；调用不带额外权限。隔离安装包不提供也拿不到服务，`host.services` 不存在 |
 | `hostApi` | `{ server?, web?, agent? }`，semver 范围，对照宿主的 `PLUGIN_API_VERSION`、`PLUGIN_WEB_API_VERSION`、`AGENT_PROTOCOL_VERSION`。入口不兼容时不使用，原因显示在插件管理页 |
 | `dataVersion` | 包在状态目录里保存的数据格式版本，见「版本、回滚与数据」 |

@@ -1,7 +1,7 @@
 import type { Contributions, DoctorCheck, PluginManifest } from '@riffet/plugin-api';
 import { protocolBackends, sourceProtocols } from '@riffet/plugin-api/kit';
 import { AGENT_PROTOCOL_VERSION } from '@riffet/plugin-api/experimental/agent';
-import { PLUGIN_PAGE_BUDGET, type InstalledPluginInfo, type ModelSourceDescriptor, type PluginDescriptor, type PluginEnablement, type PluginStatus } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_PAGE_BUDGET, secretHint, type InstalledPluginInfo, type ModelSourceDescriptor, type PluginDescriptor, type PluginEnablement, type PluginStatus } from '../../../../packages/contracts/src/index.js';
 import { PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
 import { compatibility, requestedCapabilities } from '../plugins-host/compat.js';
@@ -188,7 +188,7 @@ export async function describeEntry(ctx: RegistryContext, entry: Entry): Promise
     ...(status ? { status } : {}),
     ...(waiting ? { stopping: { running, ...(waiting.kind === 'switch' ? { version: waiting.version } : {}) } } : {}),
     settings: (manifest.settings ?? []).map(({ key, label, kind }) => kind === 'secret'
-      ? { key, label, kind, set: Boolean(item?.secrets[key]) }
+      ? { key, label, kind, set: Boolean(item?.secrets[key]), secretHint: secretHint(item?.secrets[key]) }
       : { key, label, kind, ...(item?.settings[key] !== undefined ? { value: item.settings[key] } : {}) }),
     actions: contributions?.actions ? Object.entries(contributions.actions).map(([id, action]) => ({ id, label: action.label, kind: action.kind })) : isAvailable ? manifest.contributes?.actions ?? [] : [],
     contributes: { ...(sources?.length ? { modelSources: sources } : {}), ...(publisher ? { sharePublisher: { label: publisher.label, audience: publisher.audience } } : {}) },

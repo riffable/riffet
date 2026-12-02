@@ -158,6 +158,8 @@ export class ChannelService {
   }
 
   createAccount(input: ChannelAccountInput): Promise<ChannelAccountInfo> { return this.accounts.createAccount(input); }
+  /** A saved credential's value, for the reveal route (`routes/secrets.ts`); undefined when none is saved. */
+  secret(accountId: string, key: string): string | undefined { this.accounts.account(accountId); return this.accounts.readSecrets(accountId)[key] || undefined; }
   updateAccount(id: string, patch: Partial<ChannelAccountInput>): Promise<ChannelAccountInfo> { return this.accounts.updateAccount(id, patch); }
   deleteAccount(id: string): Promise<void> { return this.accounts.deleteAccount(id); }
   health(id: string, refresh = false): Promise<ChannelHealth> { return this.accounts.health(id, refresh); }

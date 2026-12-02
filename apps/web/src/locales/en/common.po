@@ -325,6 +325,7 @@ msgstr "Write instructions here."
 
 #: src/components/ui/copy-button.tsx
 #: src/components/ui/feedback-notice.tsx
+#: src/components/ui/secret-input.tsx
 msgid "复制"
 msgstr "Copy"
 
@@ -532,9 +533,14 @@ msgstr "Couldn't save the outgoing message. Check the browser's storage space."
 msgid "无法打包下载"
 msgstr "Couldn't download the archive"
 
+#: src/components/ui/secret-input.tsx
 #: src/lib/files.ts
 msgid "无法访问剪贴板"
 msgstr "Couldn't access the clipboard"
+
+#: src/components/ui/secret-input.tsx
+msgid "无法读取密钥"
+msgstr "Couldn't read the key"
 
 #: src/components/ContentPreview.tsx
 msgid "无法预览此文件"
@@ -547,6 +553,11 @@ msgstr "Old-book paper and oxblood."
 #: src/lib/stats-format.ts
 msgid "昨天 {time}"
 msgstr "Yesterday {time}"
+
+#: src/components/ui/secret-input.tsx
+msgctxt "secret-visibility"
+msgid "显示"
+msgstr "Show"
 
 #: src/lib/themes.ts
 msgid "暖紫玫瑰调，低饱和的纸感配色。"
@@ -889,6 +900,11 @@ msgstr "Retry"
 #: src/components/ui/server-state.tsx
 msgid "重试连接"
 msgstr "Retry connection"
+
+#: src/components/ui/secret-input.tsx
+msgctxt "secret-visibility"
+msgid "隐藏"
+msgstr "Hide"
 
 #: src/lib/theme-role-labels.ts
 msgid "青"

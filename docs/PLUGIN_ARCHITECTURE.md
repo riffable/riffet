@@ -403,7 +403,7 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 
 `defaultSharePublisher` 可省略：新分享用哪个发布目标，存在这里是因为它属于插件而不是某个 Agent 或设置项，settings.json 也拒绝未知字段。未设置，或所选插件未启用时，用第一个启用的发布目标。已有分享不受影响，总是用记录里的发布方。启用了多个发布目标时，Web 的「会话分享」设置和 Mac 的分享窗口显示选择器，只有一个时不显示。
 
-与 settings.json 分开，因为后者拒绝未知字段。本构建不认识的条目原样保留。文件无法解析时，所有插件视为关闭，且不会被覆盖，doctor 会提示修复或删除。密钥只在服务端读取，接口只返回是否已设置。
+与 settings.json 分开，因为后者拒绝未知字段。本构建不认识的条目原样保留。文件无法解析时，所有插件视为关闭，且不会被覆盖，doctor 会提示修复或删除。接口只返回密钥是否已设置和脱敏尾号；原文经 `/api/settings/secrets/reveal` 按需读取（[TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §7）。
 
 ## 接口
 

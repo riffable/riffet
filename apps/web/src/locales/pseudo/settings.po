@@ -1199,13 +1199,12 @@ msgstr ""
 msgid "仅作用于 Riffet 启动的新 Shell，不修改本地 rc 文件"
 msgstr ""
 
-#: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
-msgid "仅保存到服务器，不会回显"
+msgid "仅保存到服务器"
 msgstr ""
 
 #: src/app/settings/BackendProfilesSection.tsx
-msgid "仅保存到服务器；留空保留现有 Key，不会回显"
+msgid "仅保存到服务器；留空保留现有 Key"
 msgstr ""
 
 #: src/app/settings/PreferencesSections.tsx
@@ -6465,6 +6464,10 @@ msgstr ""
 msgid "未下载模型"
 msgstr ""
 
+#: src/app/design/components/InputsChapter.tsx
+msgid "未保存与已保存"
+msgstr ""
+
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "未保存的文件"
 msgstr ""
@@ -9175,6 +9178,10 @@ msgstr ""
 msgid "读取中…"
 msgstr ""
 
+#: src/app/settings/SecurityLog.tsx
+msgid "读取了密钥 {subject}"
+msgstr ""
+
 #: src/app/settings/ProviderModelList.tsx
 msgid "读取失败，可以在下方手动填写模型 ID。"
 msgstr ""
@@ -9407,6 +9414,7 @@ msgstr ""
 msgid "输入"
 msgstr ""
 
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "输入 API Key"
 msgstr ""

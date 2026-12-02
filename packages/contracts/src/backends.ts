@@ -99,12 +99,12 @@ export const NATIVE_MODEL_API_PROTOCOLS = ['openai-completions', 'openai-respons
 export type NativeModelApiProtocol = typeof NATIVE_MODEL_API_PROTOCOLS[number];
 /** Public profile metadata. Runtime secrets and provider-specific settings stay on the server. */
 export interface NativeBackendProfile { id: string; backendId: NativeBackendId; name: string; description?: string; isDefault?: boolean; }
-/** Safe editable profile fields. Credentials are write-only; responses report only `hasApiKey`. */
+/** Safe editable profile fields. Responses report `hasApiKey` and a masked `secretHint`, never the key (`secrets.ts`). */
 export interface NativeBackendProfileSettings extends NativeBackendProfile {
   executable?: string; configDir?: string; sourceDir?: string;
   apiEndpoint?: string; agentEndpoint?: string; disableAutoUpdate?: boolean;
   apiProtocol?: NativeModelApiProtocol;
-  defaultModel?: string; hasApiKey?: boolean;
+  defaultModel?: string; hasApiKey?: boolean; secretHint?: string;
   /**
    * Model ids offered in session pickers. `undefined` means the whole catalog, so a freshly
    * configured endpoint is usable before anyone curates it; `[]` is an explicit empty selection
@@ -136,7 +136,7 @@ export interface NativeBackendProfileSettings extends NativeBackendProfile {
   modelSource?: NativeModelSource;
 }
 /** `null` clears a field: it drops the stored credential, or restores the uncurated full catalog. */
-export type NativeBackendProfileSettingsUpdate = Partial<Omit<NativeBackendProfileSettings, 'id' | 'backendId' | 'hasApiKey' | 'isDefault' | 'enabledModels' | 'modelInputModalities' | 'modelContextWindows' | 'modelSource' | 'apiProtocol'>> & { apiKey?: string | null; enabledModels?: string[] | null; modelInputModalities?: ModelInputModalities | null; modelContextWindows?: ModelContextWindows | null; modelSource?: NativeModelSource | null; apiProtocol?: NativeModelApiProtocol | null };
+export type NativeBackendProfileSettingsUpdate = Partial<Omit<NativeBackendProfileSettings, 'id' | 'backendId' | 'hasApiKey' | 'secretHint' | 'isDefault' | 'enabledModels' | 'modelInputModalities' | 'modelContextWindows' | 'modelSource' | 'apiProtocol'>> & { apiKey?: string | null; enabledModels?: string[] | null; modelInputModalities?: ModelInputModalities | null; modelContextWindows?: ModelContextWindows | null; modelSource?: NativeModelSource | null; apiProtocol?: NativeModelApiProtocol | null };
 export interface NativeBackendProfilesResponse { profiles: NativeBackendProfileSettings[]; defaultProfileId?: string; }
 export interface NativeBackendProfileFields {
   /** Placeholder shown in the CLI executable input (e.g. `agy` for Antigravity). */
