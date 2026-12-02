@@ -974,7 +974,8 @@ export const api = {
   sessionCheckpoints: (sessionId: string) => request<Checkpoint[]>(`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`),
   forkSession: (sessionId: string, body: LaunchIds & { runId?: string; target?: LaunchTarget; isolate?: boolean; note?: string }) => request<ForkSessionResult>(`/api/sessions/${encodeURIComponent(sessionId)}/fork`, json('POST', body)),
   /** The Agent calls a conversation made (docs/AGENT-CALLS.md). */
-  agentCalls: async (sessionId: string, signal?: AbortSignal) => (await request<{ calls: AgentCall[] }>(`/api/sessions/${encodeURIComponent(sessionId)}/calls`, { signal })).calls,
+  agentCalls: (sessionId: string, etag?: string, signal?: AbortSignal) =>
+    requestList<{ calls: AgentCall[] }>(`/api/sessions/${encodeURIComponent(sessionId)}/calls`, etag, signal),
   discussions: async (sessionId: string, signal?: AbortSignal) => (await request<Session[]>(`/api/sessions/${encodeURIComponent(sessionId)}/discussions`, { signal })).map(withShownTitle),
   discussionModels: (sessionId: string, signal?: AbortSignal) => request<{ model: string; models: import('@contracts').ModelInfo[]; providerName: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/discussions/models`, { signal }),
   createDiscussion: (sessionId: string, body: DiscussionCreateRequest) => request<NativeSessionCreateResult>(`/api/sessions/${encodeURIComponent(sessionId)}/discussions`, json('POST', body)),

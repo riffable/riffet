@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentMember, AgentMention, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, Run, Session } from '../../../../packages/contracts/src/index.js';
+import Fastify from 'fastify';
+import type { AgentMember, AgentMention, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, Run, Session, TimelineRow } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { registerAgentCallRoutes } from '../routes/agent-calls.js';
 import { Store } from '../store.js';
 import { AgentCallService, type AgentCallDeps } from './service.js';
 
@@ -31,6 +33,7 @@ function harness(members: AgentMember[] = [], options: {
   const store = new Store(':memory:');
   const project = store.createProject('/tmp/agent-calls', 'Example');
   const answers = new Map<string, string>();
+  const progress = new Map<string, TimelineRow[]>();
   const messages: Array<{ sessionId: string; text: string; commandId: string }> = [];
   const cancel = vi.fn((_sessionId: string, runId: string) => {
     const cancelled = store.transitionNativeRun(runId, ['queued', 'preparing'], { delivery: 'cancelled' }, { state: 'cancelled' });
@@ -50,7 +53,7 @@ function harness(members: AgentMember[] = [], options: {
       },
       outline: sessionId => ({ generation: 'g', turnCount: 0, turns: store.listRuns(sessionId).map(run => ({ turn: run.id, turnId: run.id, startPos: 0, status: 'completed' as const, at: run.createdAt, rows: 0, runId: run.id })) }),
       turnText: (_sessionId, turn) => answers.has(turn) ? { question: '', answer: answers.get(turn)! } : undefined,
-      page: () => ({ generation: 'g', rows: [], hasBefore: false, hasAfter: false }),
+      page: sessionId => ({ generation: 'g', rows: progress.get(sessionId) ?? [], hasBefore: false, hasAfter: false }),
     },
     orchestration: {
       async start(body, first, origin, ids) {
@@ -75,6 +78,7 @@ function harness(members: AgentMember[] = [], options: {
     worktree: async () => { throw new AppError('NO_WORKTREE', 'not in this test'); },
     cancel,
     interruptRun,
+    systemCommand: commandId => commandId.startsWith('wakeup-'),
     notify: () => {},
     label: backendId => backendId === 'codex' ? 'Codex' : backendId === 'droid' ? 'Droid' : backendId,
   });
@@ -90,13 +94,56 @@ function harness(members: AgentMember[] = [], options: {
     store.updateSession(run.sessionId, { state: 'running' });
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-  return { store, project, service, caller, finish, start, settle, messages, cancel, interruptRun };
+  return { store, project, service, caller, finish, start, settle, messages, cancel, interruptRun, progress };
 }
 
 let open: ReturnType<typeof harness> | undefined;
 afterEach(() => { open?.service.close(); open = undefined; vi.useRealTimers(); });
 
 describe('AgentCallService', () => {
+  it('revalidates the call list when progress, completion, or takeover changes its representation', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+    const app = Fastify();
+    registerAgentCallRoutes(app, { store: h.store, agentCalls: h.service });
+    const url = `/api/sessions/${caller.id}/calls`;
+    const read = (etag?: string) => app.inject({ url, ...(etag ? { headers: { 'if-none-match': etag } } : {}) });
+    try {
+      const first = await read();
+      expect(first.statusCode).toBe(200);
+      expect(first.json().calls).toMatchObject([{ id: call, state: 'working' }]);
+      expect(first.headers.etag).toMatch(/^W\//);
+      const unchanged = await read(first.headers.etag);
+      expect(unchanged.statusCode).toBe(304);
+      expect(unchanged.body).toBe('');
+
+      h.progress.set(call, [{
+        kind: 'assistant', text: 'Checking the diff', turn: run.id, key: 'answer', pos: 1, seq: 1, rev: 1,
+        event: { type: 'agent_message_chunk', data: {}, createdAt: run.createdAt, lastAt: run.createdAt, sourceIds: [] },
+      }]);
+      const progress = await read(first.headers.etag);
+      expect(progress.statusCode).toBe(200);
+      expect(progress.json().calls).toMatchObject([{ id: call, latest: 'Checking the diff' }]);
+
+      h.store.updateRun(run.id, { state: 'completed' });
+      const complete = await read(progress.headers.etag);
+      expect(complete.statusCode).toBe(200);
+      expect(complete.json().calls).toMatchObject([{ id: call, state: 'completed' }]);
+      expect(complete.json().calls[0]).not.toHaveProperty('latest');
+
+      h.store.acceptNativeRun(call, 'wakeup-test', text('background'), { mode: 'default' });
+      expect((await read()).json().calls[0]).not.toHaveProperty('takenOver');
+      h.store.acceptNativeRun(call, 'direct-test', text('follow up from the owner'), { mode: 'default' });
+      const takeover = await read(complete.headers.etag);
+      expect(takeover.statusCode).toBe(200);
+      expect(takeover.json().calls).toMatchObject([{ id: call, takenOver: true }]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('calls only an Agent the owner mentioned, in a conversation of its own that the caller cannot be called back from', async () => {
     const h = open = harness();
     const stranger = h.caller();

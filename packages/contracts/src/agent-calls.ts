@@ -33,7 +33,7 @@ export interface AgentCall {
   takenOver?: boolean;
   /** The worktree branch a `work` call runs on. */
   branch?: string;
-  /** While a turn runs, the newest line of its work; after, the end of its answer. */
+  /** The newest line of work while the call is running or waiting for input. */
   latest?: string;
   turns: AgentCallTurn[];
   createdAt: string;

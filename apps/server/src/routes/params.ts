@@ -8,13 +8,16 @@ export function tags(value:unknown):string[]{if(!Array.isArray(value)||value.len
 export function paths(value:unknown):string[]{if(!Array.isArray(value)||!value.length||value.length>500||value.some(p=>typeof p!=='string'))throw new AppError('INVALID_PATHS','Select between 1 and 500 file paths');return value as string[];}
 
 /**
- * Serves a list under a weak ETag made from the store's list revision: a client whose
- * `If-None-Match` still matches gets a bodiless 304 and skips the read as well as the transfer.
+ * Serves a list under a weak ETag made from its revision or a content digest.
+ * A matching `If-None-Match` gets a bodiless 304 before `read` is called.
  */
-export function revisionedList<T>(request: FastifyRequest, reply: FastifyReply, revision: number, read: () => T): T | FastifyReply {
-  const etag = `W/"${revision}"`;
-  reply.header('ETag', etag).header('Cache-Control', 'no-cache').header('Vary', CLIENT_FEATURES_HEADER);
+export function revisionedList<T>(request: FastifyRequest, reply: FastifyReply, revision: number | string, read: () => T): T | FastifyReply {
+  const tag = `"${revision}"`;
+  reply.header('ETag', `W/${tag}`).header('Cache-Control', 'no-cache').header('Vary', CLIENT_FEATURES_HEADER);
   const match = request.headers['if-none-match'];
-  if (match !== undefined && match.split(',').some(candidate => candidate.trim() === etag)) return reply.code(304).send();
+  if (match?.split(',').some(candidate => {
+    const value = candidate.trim();
+    return value === '*' || value.replace(/^W\//, '') === tag;
+  })) return reply.code(304).send();
   return read();
 }

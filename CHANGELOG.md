@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Agent call cards reuse unchanged results and load current progress only for active calls, keeping conversations with long call histories responsive.
+
 - Opening a historical Codex call now lets its app-server exit after the last viewer leaves and the idle period expires.
 
 - Terminal activity no longer refreshes the workbench on every CLI spinner frame. Terminal lists show live panes and keep exited panes available by ID.

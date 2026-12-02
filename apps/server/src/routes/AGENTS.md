@@ -35,6 +35,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 - 外部输入是 Web、Mac、iOS、Android 客户端的 HTTP、SSE 与 WebSocket 请求，以及带 `?features=` 的 EventSource（不能设头）。
 - 契约来源是 `packages/contracts/src/`。`pnpm gen:contracts` 生成 JSON Schema 快照到 `packages/contracts/schema/released/<版本>.json`，`pnpm gen:contracts:check` 在 CI 里要求相对最新快照只增不破；破坏性变更需要 `pnpm version:bump` 后重新生成。
 - 服务端忽略未知的输入字段，所以新增可选字段对旧客户端是安全的；删字段或改类型不是。
+- 调用列表的 ETag 取自实际响应，包含进行中的最新进展。路由先校验调用方会话的可见性，再处理条件请求。
 - 终端 WebSocket 的 `error` 带 `request`，指明它回应的是哪条客户端消息（`terminals.ts`）；打开流时遇到的失败不带。客户端只对用户自己的输入、粘贴、释放和主动认领报错，连接时的认领和 resize 失败只改状态（docs/design/system/patterns.md §5.1）。
 - 没有 HTTP 层的录制；用 `apps/server/src/app.test.ts` 与本目录的 `*.test.ts` 经 `app.inject` 验证。
 - 图片 OCR 的项目文件和会话媒体与原图共用读取函数。OCR 使用 `POST` 携带来源，权限仍是 `read`，连接断开时取消识别。只有入口服务器接收未上传的草稿图。

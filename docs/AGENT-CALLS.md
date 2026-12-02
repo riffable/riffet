@@ -109,7 +109,7 @@
 ## 7. 接口与数据
 
 - `NativeRunInput.agents?: AgentMention[]`（`{backendId, backendProfileId?, model?}`，每个 Agent 一条，最多 `AGENT_CALL_BUDGET.mentions` 个；`model` 是选择串）；时间线的用户行带同名字段。
-- `GET /api/sessions/:id/calls`：这个会话发起的调用 `AgentCall[]`，按创建时间。链接策略沿用 `/api/sessions` 前缀的 `serve`：被调用会话与调用方在同一台服务器上。
+- `GET /api/sessions/:id/calls` 返回 `{ calls: AgentCall[] }`，按调用创建时间排列。进行中或等读者处理的调用带最新一行进展。会话可见性校验通过后，匹配 `If-None-Match` 的请求返回 304。链接策略沿用 `/api/sessions` 前缀的 `serve`。
 - `NativeBackendCapabilities.consultPermission?: string`。
 - `ToolGroupId` 增加 `riffet.agents`。
 - 表 `agent_call_turns(run_id, call_id, caller_session_id, caller_run_id, prompt, mode, background, delivered_at, created_at)`，被调用会话删除时一并删除。
@@ -118,6 +118,8 @@
 ## 8. 多服务器
 
 被调用会话属于 A 类工作对象，留在调用方所在的服务器。Agent 默认用不到链接（[服务器链接](SERVER-LINKS.md)），所以第一期只能调用本机的 Agent。跨服务器调用要按链接方向另行授权，以后再做。
+
+Web 按会话所在服务器读取调用列表。条件请求与 ETag 经链接转发，只保留当前会话的列表和 ETag。所连服务器较旧时，Web 继续读取完整响应。
 
 Mac：W 类，主侧栏按调用方过滤；其他原生入口见 §9。
 

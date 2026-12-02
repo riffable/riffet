@@ -1,5 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import type { AgentCallMode, Run } from '../../../../packages/contracts/src/index.js';
+import type { AgentCallMode, Run, Session } from '../../../../packages/contracts/src/index.js';
+import { normalizeRunIdentity, normalizeSessionIdentity, type IdentifiedSession } from '../session-identity.js';
 
 /** One turn a caller asked of a called conversation (`agent_call_turns`, docs/AGENT-CALLS.md §7). */
 export interface CallTurnRow {
@@ -21,6 +22,14 @@ export interface CallTurnRow {
 interface Raw {
   run_id: string; call_id: string; caller_session_id: string; caller_run_id: string | null; prompt: string;
   mode: string; background: number; delivered_at: string | null; created_at: string;
+}
+
+export interface CallListEntry {
+  session: IdentifiedSession;
+  turns: CallTurnRow[];
+  runs: Map<string, Run>;
+  directCommands: string[];
+  branch?: string;
 }
 
 const row = (raw: Raw): CallTurnRow => ({
@@ -57,10 +66,46 @@ export class AgentCallStore {
     return (this.sql('SELECT * FROM agent_call_turns WHERE call_id=? ORDER BY created_at, rowid').all(callId) as unknown as Raw[]).map(row);
   }
 
-  /** The calls a conversation made, by the time of their first turn. */
-  callIds(callerSessionId: string): string[] {
-    return (this.sql(`SELECT call_id FROM agent_call_turns WHERE caller_session_id=? GROUP BY call_id ORDER BY MIN(created_at), MIN(rowid)`)
-      .all(callerSessionId) as Array<{ call_id: string }>).map(item => item.call_id);
+  /** Reads the call list in bulk, with just the requested runs and commands that could have taken it over. */
+  forCaller(callerSessionId: string): CallListEntry[] {
+    const entries = new Map<string, CallListEntry>();
+    const rows = this.sql(`WITH calls AS (
+      SELECT call_id, MIN(created_at) AS first_at, MIN(rowid) AS first_row
+      FROM agent_call_turns WHERE caller_session_id=? GROUP BY call_id
+    )
+    SELECT t.*, s.json AS session_json, r.json AS run_json, json_extract(p.json,'$.worktree.branch') AS branch
+    FROM calls c JOIN sessions s ON s.id=c.call_id
+    JOIN agent_call_turns t ON t.call_id=c.call_id LEFT JOIN runs r ON r.id=t.run_id
+    LEFT JOIN projects p ON t.mode='work' AND p.id=json_extract(s.json,'$.projectId')
+    ORDER BY c.first_at, c.first_row, t.created_at, t.rowid`)
+      .all(callerSessionId) as unknown as Array<Raw & { session_json: string; run_json: string | null; branch: string | null }>;
+    for (const raw of rows) {
+      let entry = entries.get(raw.call_id);
+      if (!entry) {
+        entry = {
+          session: normalizeSessionIdentity(JSON.parse(raw.session_json) as Session),
+          turns: [], runs: new Map(), directCommands: [],
+          ...(raw.branch !== null ? { branch: raw.branch } : {}),
+        };
+        entries.set(raw.call_id, entry);
+      }
+      entry.turns.push(row(raw));
+      if (raw.run_json !== null) {
+        const { backendId } = entry.session;
+        entry.runs.set(raw.run_id, normalizeRunIdentity(JSON.parse(raw.run_json) as Run, () => backendId));
+      }
+    }
+    if (entries.size) {
+      const commands = this.sql(`WITH calls AS (
+        SELECT call_id FROM agent_call_turns WHERE caller_session_id=? GROUP BY call_id
+      )
+      SELECT c.call_id, r.command_id FROM calls c JOIN runs r ON r.session_id=c.call_id
+      WHERE NOT EXISTS (SELECT 1 FROM agent_call_turns t WHERE t.run_id=r.id AND t.call_id=c.call_id)
+        AND json_extract(r.json,'$.createdAt') >= (SELECT MAX(t.created_at) FROM agent_call_turns t WHERE t.call_id=c.call_id)`)
+        .all(callerSessionId) as Array<{ call_id: string; command_id: string }>;
+      for (const command of commands) entries.get(command.call_id)?.directCommands.push(command.command_id);
+    }
+    return [...entries.values()];
   }
 
   /** Calls and follow-ups one turn of the caller made. */

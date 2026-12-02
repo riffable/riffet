@@ -33,8 +33,13 @@ export function agentToolName(data: Record<string, unknown>): 'agent_call' | 'ag
   return undefined;
 }
 
-interface CallsSource {
-  calls: AgentCall[];
+interface CallsIndex {
+  byId: ReadonlyMap<string, AgentCall>;
+  byPrompt: ReadonlyMap<string, AgentCall>;
+  hasWorking: boolean;
+}
+
+interface CallsSource extends CallsIndex {
   /** The caller's project, whose model lists the composer already read: they name a call's model. */
   projectId: string;
   open(callId: string): void;
@@ -47,15 +52,34 @@ interface CallsSource {
 export const AgentCallsContext = createContext<CallsSource | null>(null);
 
 const working = (call: AgentCall) => call.state === 'working' || call.state === 'input-required';
-const NO_CALLS: AgentCall[] = [];
+const NO_CALLS: CallsIndex = { byId: new Map(), byPrompt: new Map(), hasWorking: false };
+
+function indexCalls(calls: AgentCall[], previous: CallsIndex): CallsIndex {
+  const byId = new Map<string, AgentCall>();
+  const byPrompt = new Map<string, AgentCall>();
+  let hasWorking = false;
+  for (const call of calls) {
+    const known = previous.byId.get(call.id);
+    const entry = known && JSON.stringify(known) === JSON.stringify(call) ? known : call;
+    byId.set(entry.id, entry);
+    // Calls arrive oldest first. If a prompt repeats, the newest matching call wins.
+    for (const turn of entry.turns) byPrompt.set(turn.prompt, entry);
+    hasWorking ||= working(entry);
+  }
+  if (byId.size === previous.byId.size && byPrompt.size === previous.byPrompt.size
+    && [...byId].every(([key, call]) => previous.byId.get(key) === call)
+    && [...byPrompt].every(([key, call]) => previous.byPrompt.get(key) === call)) return previous;
+  return { byId, byPrompt, hasWorking };
+}
 
 /**
  * The calls a conversation made, read while one of them runs or a row asks. Polled, at
  * `AGENT_CALL_BUDGET.cardPollMs` while a call or an active row is unresolved and the page is shown.
  */
 export function AgentCallsProvider({ sessionId, projectId, onOpenSession, children }: { sessionId: string; projectId: string; onOpenSession?: (id: string) => void; children: ReactNode }) {
-  const [loaded, setLoaded] = useState<{ sessionId: string; calls: AgentCall[] }>();
+  const [loaded, setLoaded] = useState<{ sessionId: string; calls: CallsIndex }>();
   const [missing, setMissing] = useState(0);
+  const validator = useRef<{ sessionId: string; etag?: string }>(undefined);
   const inFlight = useRef<{ sessionId: string; controller: AbortController }>(undefined);
   const lastAsk = useRef<{ sessionId: string; at: number }>(undefined);
   const refresh = useCallback(() => {
@@ -64,8 +88,16 @@ export function AgentCallsProvider({ sessionId, projectId, onOpenSession, childr
     const controller = new AbortController();
     const request = { sessionId, controller };
     inFlight.current = request;
-    void api.agentCalls(sessionId, controller.signal).then(calls => {
-      if (!controller.signal.aborted) setLoaded({ sessionId, calls });
+    const etag = validator.current?.sessionId === sessionId ? validator.current.etag : undefined;
+    if (validator.current?.sessionId !== sessionId) validator.current = undefined;
+    void api.agentCalls(sessionId, etag, controller.signal).then(result => {
+      if (controller.signal.aborted || result.unchanged) return;
+      validator.current = { sessionId, etag: result.etag };
+      setLoaded(previous => {
+        const known = previous?.sessionId === sessionId ? previous.calls : NO_CALLS;
+        const calls = indexCalls(result.data.calls, known);
+        return previous?.sessionId === sessionId && calls === known ? previous : { sessionId, calls };
+      });
     }, () => undefined).finally(() => {
       if (inFlight.current === request) inFlight.current = undefined;
     });
@@ -81,6 +113,7 @@ export function AgentCallsProvider({ sessionId, projectId, onOpenSession, childr
     setMissing(count => count + 1);
     return () => setMissing(count => count - 1);
   }, []);
+  const open = useCallback((id: string) => onOpenSession?.(id), [onOpenSession]);
   useEffect(() => () => {
     if (lastAsk.current?.sessionId === sessionId) lastAsk.current = undefined;
     if (inFlight.current?.sessionId === sessionId) {
@@ -88,14 +121,14 @@ export function AgentCallsProvider({ sessionId, projectId, onOpenSession, childr
       inFlight.current = undefined;
     }
   }, [sessionId]);
-  useVisibleInterval(refresh, AGENT_CALL_BUDGET.cardPollMs, missing > 0 || calls.some(working));
+  useVisibleInterval(refresh, AGENT_CALL_BUDGET.cardPollMs, missing > 0 || calls.hasWorking);
   const value = useMemo<CallsSource>(() => ({
-    calls,
+    ...calls,
     projectId,
-    open: id => onOpenSession?.(id),
+    open,
     refresh: ask,
     watchMissing,
-  }), [calls, projectId, onOpenSession, ask, watchMissing]);
+  }), [calls, projectId, open, ask, watchMissing]);
   return <AgentCallsContext.Provider value={value}>{children}</AgentCallsContext.Provider>;
 }
 
@@ -121,22 +154,15 @@ function modelLine(call: AgentCall, projectId: string): string | undefined {
   return [cleanLabel(info.name), tags.effort, tags.fast && 'Fast', tags.max && 'MAX'].filter(Boolean).join(' ');
 }
 
-/** The call a row asked for: the id it named or was answered with, else the turn whose request it sent. */
-function callOf(calls: readonly AgentCall[], id: string | undefined, prompt: string | undefined): AgentCall | undefined {
-  if (id) return calls.find(call => call.id === id);
-  if (!prompt) return undefined;
-  return calls.findLast(call => call.turns.some(turn => turn.prompt === prompt));
-}
-
 /** An `agent_call` in the caller's transcript: who was asked, what, and how it is going; it opens the called conversation. */
 export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: Extract<TimelineItem, { kind: 'tool' }>; stale?: boolean }) {
-  const { t } = useLingui();
   const source = useContext(AgentCallsContext);
   const view = useMemo(() => toolView(item.event), [item.event]);
   const input = isRecord(view.rawInput) ? view.rawInput : undefined;
   const output = useMemo(() => parsedOutput(view.rawOutput), [view.rawOutput]);
   const reportedCallId = str(output?.call) ?? str(input?.call);
-  const call = source ? callOf(source.calls, reportedCallId, str(input?.prompt)?.trim()) : undefined;
+  const prompt = str(input?.prompt)?.trim();
+  const call = reportedCallId ? source?.byId.get(reportedCallId) : prompt ? source?.byPrompt.get(prompt) : undefined;
   const missing = Boolean(source) && !call;
   const rowActive = activeToolStates.has(view.status) && !stale;
   const refresh = source?.refresh;
@@ -146,7 +172,22 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
     refresh?.();
     if (rowActive) return watchMissing?.();
   }, [missing, refresh, watchMissing, reportedCallId, rowActive]);
-  const state = call?.state ?? (rowActive ? 'working' : str(output?.state) as AgentCall['state'] | undefined ?? (view.status === 'failed' ? 'failed' : 'completed'));
+  return <AgentCallCard itemKey={item.key} call={call} input={input} output={output} status={view.status}
+    rowActive={rowActive} projectId={source?.projectId} open={source?.open} />;
+});
+
+const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output, status, rowActive, projectId, open }: {
+  itemKey: string;
+  call?: AgentCall;
+  input?: Record<string, unknown>;
+  output?: Record<string, unknown>;
+  status: string;
+  rowActive: boolean;
+  projectId?: string;
+  open?: (id: string) => void;
+}) {
+  const { t } = useLingui();
+  const state = call?.state ?? (rowActive ? 'working' : str(output?.state) as AgentCall['state'] | undefined ?? (status === 'failed' ? 'failed' : 'completed'));
   const running = state === 'working';
   const teamMembers = useLists((state) => state.teamMembers);
   const rawAgent = str(input?.agent);
@@ -156,15 +197,15 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
   const backend = call?.backendId ?? (!rawMemberId ? (rawAgent?.split('/')[0] as NativeBackendId | undefined) : undefined);
   // A follow-up names what it asked this time; the call's own title is its first request.
   const title = str(input?.prompt)?.split('\n').map(line => line.trim()).find(Boolean) ?? call?.title ?? t`调用 Agent`;
-  const runsOn = call && source ? modelLine(call, source.projectId) : undefined;
+  const runsOn = call && projectId !== undefined ? modelLine(call, projectId) : undefined;
   const actorName = member?.name ?? call?.memberName ?? (backend ? backendLabel(backend) : 'Agent');
   const name = [actorName, runsOn].filter(Boolean).join(' · ');
   const latest = running && call?.latest ? call.latest : undefined;
   return (
-    <div data-agent-call={call && item.key} className="flex min-w-0 flex-col">
+    <div data-agent-call={call && itemKey} className="flex min-w-0 flex-col">
       <Disclosure
         touchCompact
-        opensPage={Boolean(call && source)}
+        opensPage={Boolean(call && open)}
         expandable={false}
         icon={running ? <Spinner className="size-3.5" /> : member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <Spinner className="size-3.5" />}
         title={title}
@@ -172,7 +213,7 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
         inline={state === 'failed' ? <RowOutcome failed /> : undefined}
         status={state === 'input-required' ? <span className="text-xs text-warning">{t`等你确认`}</span> : state === 'cancelled' ? <span className="text-xs text-fg-4">{t`已停止`}</span> : undefined}
         open={false}
-        onToggle={() => { if (call) source?.open(call.id); }}
+        onToggle={() => { if (call) open?.(call.id); }}
       />
       {latest && <p className="ml-6 min-w-0 truncate text-xs text-fg-3">{latest}</p>}
     </div>

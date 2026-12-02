@@ -10,7 +10,7 @@ import type { NativeSessionRequest } from '../native/session-input.js';
 import type { Store } from '../store.js';
 import type { TimelineService } from '../timeline/service.js';
 import { booleanArg, paramsArg, stringArg, waitArg } from './arguments.js';
-import { AgentCallStore, type CallTurnRow } from './store.js';
+import { AgentCallStore, type CallListEntry, type CallTurnRow } from './store.js';
 
 /*
  * One conversation's Agent calling another (docs/AGENT-CALLS.md). The called Agent is a real conversation of this
@@ -143,12 +143,14 @@ export class AgentCallService {
     return session.origin?.kind !== 'call';
   }
 
-  /** The calls a conversation made, for its clients (`GET /api/sessions/:id/calls`). */
-  list(callerSessionId: string): AgentCall[] {
-    return this.calls.callIds(callerSessionId).flatMap(id => {
-      const view = this.view(id);
-      return view ? [view] : [];
-    });
+  /** Client cards include current progress. The caller's tool list also omits server-initiated calls. */
+  list(callerSessionId: string, audience: 'client' | 'caller' = 'client'): AgentCall[] {
+    const clientView = audience === 'client';
+    const entries = this.calls.forCaller(callerSessionId).filter(entry => clientView || !entry.turns[0]?.byServer);
+    const members = entries.some(entry => entry.session.agentMemberId)
+      ? new Map(this.deps.team?.()?.list({ includeArchived: true }).map(member => [member.id, member.name]))
+      : undefined;
+    return entries.map(entry => this.view(entry, clientView, members?.get(entry.session.agentMemberId ?? '')));
   }
 
   /** Forgets the turns of deleted conversations. */
@@ -243,7 +245,7 @@ export class AgentCallService {
 
   /** What the caller's tools see: not the calls the server made on its behalf. */
   private callsOf(caller: Session) {
-    return this.list(caller.id).filter(call => !this.byServer(call.id)).map(call => ({
+    return this.list(caller.id, 'caller').map(call => ({
       call: call.id,
       agent: call.memberId ? memberValue(call.memberId) : agentValue(call.backendId, call.backendProfileId),
       ...(call.memberName ? { memberName: call.memberName } : {}),
@@ -918,28 +920,20 @@ export class AgentCallService {
 
   // ---- Views ---------------------------------------------------------------------------------
 
-  private view(callId: string): AgentCall | undefined {
-    const { store } = this.deps;
-    let session: Session;
-    try { session = store.getSession(callId); } catch { return undefined; }
-    const turns = this.calls.turns(callId);
-    const first = turns[0];
-    if (!first || !session.backendId) return undefined;
-    const runs = new Map(store.listRuns(callId).map(run => [run.id, run]));
+  private view({ session, turns, runs, directCommands, branch }: CallListEntry, includeLatest: boolean, memberName?: string): AgentCall {
+    const first = turns[0]!;
     const views = turns.map(turn => {
       const run = runs.get(turn.runId);
       return { runId: turn.runId, ...(turn.callerRunId ? { callerRunId: turn.callerRunId } : {}), prompt: turn.prompt, state: run ? this.turnState(run, session) : 'failed' as AgentCallState, createdAt: turn.createdAt };
     });
     const last = views.at(-1)!;
-    const worktree = first.mode === 'work' ? (() => { try { return store.getProject(session.projectId).worktree; } catch { return undefined; } })() : undefined;
-    const latest = this.latest(session.id, last.runId);
-    const memberName = session.agentMemberId ? this.deps.team?.()?.find(session.agentMemberId)?.name : undefined;
+    const latest = includeLatest && (last.state === 'working' || last.state === 'input-required') ? this.latest(session.id, last.runId) : undefined;
     return {
-      id: callId, callerSessionId: first.callerSessionId, backendId: session.backendId,
+      id: session.id, callerSessionId: first.callerSessionId, backendId: session.backendId,
       ...(session.backendProfileId ? { backendProfileId: session.backendProfileId } : {}), ...(session.model ? { model: session.model } : {}),
       ...(session.agentMemberId ? { memberId: session.agentMemberId, ...(memberName ? { memberName } : {}) } : {}),
       mode: first.mode, title: session.displayTitle ?? session.title, state: last.state,
-      ...(this.takenOver(callId, turns) ? { takenOver: true } : {}), ...(worktree ? { branch: worktree.branch } : {}),
+      ...(directCommands.some(command => !this.deps.systemCommand?.(command)) ? { takenOver: true } : {}), ...(branch !== undefined ? { branch } : {}),
       ...(latest ? { latest } : {}), turns: views, createdAt: first.createdAt, updatedAt: session.lastActivityAt ?? last.createdAt,
     };
   }
