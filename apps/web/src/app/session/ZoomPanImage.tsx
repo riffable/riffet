@@ -18,7 +18,7 @@ interface Anchor { u: number; v: number; x: number; y: number; scale: number }
  * dragging or scrolling pans, and a double-click toggles between the fitted and the actual size.
  * The frame scrolls natively, so a trackpad or wheel pans the way it does anywhere else.
  */
-export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, initialSize, ocr, onImageLoad, onError, onBackgroundClick, onImageClick }: {
+export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, initialSize, ocr, onImageLoad, onImageLayout, onError, onBackgroundClick, onImageClick }: {
   src: string;
   alt: string;
   /** `overlay` sits on the dark lightbox; `surface` on a panel of the workbench. */
@@ -29,6 +29,8 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
   initialSize?: Size | undefined;
   ocr?: { result: ImageOcrResult; active: boolean } | undefined;
   onImageLoad?: (size: Size) => void;
+  /** Natural dimensions used in the committed layout, after the frame has been measured. */
+  onImageLayout?: (size: Size) => void;
   onError?: () => void;
   /** A click outside the image that did not end a drag. */
   onBackgroundClick?: () => void;
@@ -79,6 +81,10 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  useLayoutEffect(() => {
+    if (image && box) onImageLayout?.(image);
+  }, [image, box, onImageLayout]);
 
   const scales = image && box ? { fit: fitScale(image, box) } : { fit: 1 };
   const scale = zoom ?? scales.fit;

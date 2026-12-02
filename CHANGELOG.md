@@ -11,6 +11,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Isolated plugins can now run on Linux with bubblewrap. On Linux and macOS their network grant allows proxied public destinations within their declared hosts and configured endpoints, and blocks local services and private networks.
+- Image previews on the web keep the thumbnail visible while the original loads. Closing during the opening animation returns the image smoothly to its thumbnail.
 
 ## 0.13.0 - 2026-12-02
 

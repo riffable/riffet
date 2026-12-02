@@ -174,8 +174,10 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
       );
     }
     const shown = loaded || seen !== undefined;
+    // The thumbnail can fill in the display box, but only the attachment metadata describes the original.
+    const originalSize = declaredSize(metadata);
     return (
-      <ImageViewer src={originalSource} name={name}>
+      <ImageViewer src={originalSource} name={name} originalSize={originalSize}>
           {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
           <button
             type="button"

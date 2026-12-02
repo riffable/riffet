@@ -205,9 +205,8 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const renderable = Boolean(preview?.render || (preview && isHtmlPath(preview.path)));
   const showingRendered = renderable && rendered && !preview?.image && !edit.editing;
   const [imageLoadError, setImageLoadError] = useState(false);
-  const [imageViewerOpen, setImageViewerOpen] = useState(false);
+  const [openImageKey, setOpenImageKey] = useState<string>();
   const previewImageThumb = useRef<HTMLImageElement>(null);
-  useEffect(() => { setImageViewerOpen(false); }, [project.id, previewFilePath, panelOpen, shown]);
   // A missing or outside-blocked file says so in place; retrying missing cannot help, and a toast would say it twice.
   const [previewMissing, setPreviewMissing] = useState(false);
   /** Another way to look at the open file: its bytes, or the end of a long text. */
@@ -215,6 +214,10 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const [viewAs, setViewAs] = useState<'hex' | 'tail' | (string & {})>();
   const fileViews = useFileViews(project, previewFilePath);
   const pluginFileView = fileViews.find((view) => view.id === viewAs);
+  const imageKey = preview?.image && panelOpen && shown && !pluginFileView && viewAs !== 'hex' && viewAs !== 'tail' && !imageLoadError
+    ? `${project.id}\0${preview.path}\0${preview.hash}`
+    : undefined;
+  if (openImageKey !== undefined && openImageKey !== imageKey) setOpenImageKey(undefined);
   const [previewBlocked, setPreviewBlocked] = useState(false);
   const previewRequest = useRef(0);
   /** `openPreview` / `clearPreview`, for handlers set up before them. */
@@ -970,14 +973,14 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
               imgRef={previewImageThumb}
               initialSize={known ? { w: known.width, h: known.height } : undefined}
               onImageLoad={(size) => rememberImageSize(imageSrc, size.w, size.h)}
-              onImageClick={() => setImageViewerOpen(true)}
+              onImageClick={() => setOpenImageKey(imageKey)}
               onError={() => setImageLoadError(true)}
             />
             <ImageViewer
               src={imageSrc}
               name={imageName}
-              open={imageViewerOpen}
-              onOpenChange={setImageViewerOpen}
+              open={openImageKey !== undefined && openImageKey === imageKey}
+              onOpenChange={(open) => setOpenImageKey(open ? imageKey : undefined)}
               thumb={() => previewImageThumb.current}
             />
           </>

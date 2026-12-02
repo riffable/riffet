@@ -1014,6 +1014,7 @@ msgstr ""
 msgid "图片不可用"
 msgstr ""
 
+#: src/app/session/ImageViewer.tsx
 #: src/app/session/printRendering.tsx
 msgid "图片无法加载 · {name}"
 msgstr ""

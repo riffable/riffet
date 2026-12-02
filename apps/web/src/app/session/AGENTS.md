@@ -57,6 +57,8 @@ co-change:
 
 ## 排障
 
+- 图片全屏预览在起飞前闪黑或中途关闭跳帧时，检查 `imageViewerMotion.ts#startViewerMotion`。能确定终点并有已解码的图片时才同时启动飞行与遮罩；限边缩略图在 100% 时只能提供比例。交接须等原图解码且 `ZoomPanImage` 已按原图尺寸排版，反向退场从屏幕上的飞行副本取矩形。
+
 - 静止的运行会话频繁触发 Chrome `UpdateLayoutTree`：检查 `TimelineBlocks.tsx` 的运行指示是否仍复用 `apps/web/src/components/ui/controls.tsx` 的 `ShimmerText` 和 `StatusDot`。无限 CSS 动画会在循环边界前唤醒主线程。用 `pnpm perf:web run runningAnimations` 核对。
 
 - 文件链接打开后停在第一行：先查链接目标或同名链接文字是否带行号，再查文件面板和分栏标签页是否把该行绑定到了本次预览返回的路径。服务器会把项目内的绝对路径和唯一匹配的短名统一成项目相对路径。

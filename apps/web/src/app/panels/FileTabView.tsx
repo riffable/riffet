@@ -111,7 +111,7 @@ export function FileTabView({
   const [viewAs, setViewAs] = useState<'hex' | 'tail'>();
   const [refreshToken, setRefreshToken] = useState(0);
   const [imageLoadError, setImageLoadError] = useState(false);
-  const [imageViewerOpen, setImageViewerOpen] = useState(false);
+  const [openImageKey, setOpenImageKey] = useState<string>();
   const previewImageThumb = useRef<HTMLImageElement>(null);
   const previewRequest = useRef(0);
   // The tab's loaded file. Following a link inside its HTML preview changes only `preview`.
@@ -139,6 +139,11 @@ export function FileTabView({
   const parentDir = previewPath.includes('/') ? previewPath.replace(/\/[^/]+$/, '') : '';
   const sourceKey = `${project.id}\0${path}`;
   const currentSource = source?.key === sourceKey ? source : undefined;
+  const imageKey = currentSource && preview?.image && visible && view === 'code' && !viewAs && !imageLoadError
+    ? `${sourceKey}\0${preview.path}\0${preview.hash}`
+    : undefined;
+  // The portal belongs to the visible file version, even when React reuses this tab.
+  if (openImageKey !== undefined && openImageKey !== imageKey) setOpenImageKey(undefined);
   const jump: CodeTarget | undefined = line && currentSource?.resolvedPath && currentSource.resolvedPath === preview?.path
     ? { line, column, token: lineRequest ?? 0 }
     : undefined;
@@ -290,14 +295,14 @@ export function FileTabView({
           imgRef={previewImageThumb}
           initialSize={known ? { w: known.width, h: known.height } : undefined}
           onImageLoad={(size) => rememberImageSize(imageSrc, size.w, size.h)}
-          onImageClick={() => setImageViewerOpen(true)}
+          onImageClick={() => setOpenImageKey(imageKey)}
           onError={() => setImageLoadError(true)}
         />
         <ImageViewer
           src={imageSrc}
           name={imageName}
-          open={imageViewerOpen}
-          onOpenChange={setImageViewerOpen}
+          open={openImageKey !== undefined && openImageKey === imageKey}
+          onOpenChange={(open) => setOpenImageKey(open ? imageKey : undefined)}
           thumb={() => previewImageThumb.current}
         />
       </>

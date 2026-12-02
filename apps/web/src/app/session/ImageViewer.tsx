@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { ImageOcrResult } from '@contracts';
@@ -13,10 +13,10 @@ import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '
 import { boundedCache } from '@/lib/bounded-cache';
 import { registerBounded } from '@/lib/cache-registry';
 import { cn } from '@/lib/utils';
-import { cssDurationMs, exit } from '@/lib/motion';
+import { startViewerMotion } from './imageViewerMotion';
 import { isTextField } from '@/lib/tap-focus';
 import { SaveImageButton } from './marks';
-import { fitScale, IMAGE_GUTTER, type Size } from './imageFit';
+import type { Size } from './imageFit';
 import { ASSEMBLY_MS, useLingering } from './sessionLayout';
 import { ZoomPanImage } from './ZoomPanImage';
 import { PrintImage, PrintRenderingContext } from './printRendering';
@@ -199,7 +199,7 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
     : known ? { width: fitWidth(known, maxHeight), ...(settling !== undefined ? { height: settling } : {}) } : undefined;
   return (
     <span ref={frame} className="group/image relative block w-fit max-w-full">
-      <ImageViewer src={src} name={name}>
+      <ImageViewer src={src} name={name} originalSize={size}>
         <button type="button" aria-label={t`预览图片`} className="relative block w-fit max-w-full cursor-zoom-in">
           {placeholder && <span aria-hidden data-image-placeholder className={cn('absolute inset-0 rounded-lg bg-muted transition-opacity duration-[var(--duration-base)]', !pending && 'opacity-0')} />}
           <img
@@ -248,69 +248,10 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
 /** A close is played by the open viewer: it calls `done` once the viewer has left the screen. */
 type Closer = (done: () => void) => void;
 
-const FALLBACK_ENTER_EASING = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
-const FALLBACK_STANDARD_EASING = 'cubic-bezier(0.2, 0, 0, 1)';
-
-/** The shared duration and easing tokens, read where WAAPI cannot resolve `var()` itself. */
-function motionTokens() {
-  const style = getComputedStyle(document.documentElement);
-  return {
-    enterDuration: cssDurationMs(style.getPropertyValue('--duration-slow'), 300),
-    enterEasing: style.getPropertyValue('--ease-out-soft').trim() || FALLBACK_ENTER_EASING,
-    exitDuration: cssDurationMs(style.getPropertyValue('--duration-base'), 200),
-    exitFadeDuration: cssDurationMs(style.getPropertyValue('--duration-exit-base'), 140),
-    standardEasing: style.getPropertyValue('--ease-standard').trim() || FALLBACK_STANDARD_EASING,
-  };
-}
-
-/** The on-screen rect of `element` when it is laid out and at least partly in the viewport. */
-function visibleRect(element: Element | null | undefined): DOMRect | undefined {
-  if (!element?.isConnected) return undefined;
-  const rect = element.getBoundingClientRect();
-  const inside = rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
-  return rect.width > 0 && rect.height > 0 && inside ? rect : undefined;
-}
-
-/**
- * Thumbnail rect suitable for a shared-element flight: skips when the thumbnail is zoomed past its
- * scrollable panel frame (`ZoomPanImage`), so opening never flies from an oversized off-panel box.
- */
-function thumbRect(element: Element | null | undefined): DOMRect | undefined {
-  const rect = visibleRect(element);
-  if (!rect || !element) return undefined;
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    const style = getComputedStyle(parent);
-    if (style.overflow === 'visible' && style.overflowX === 'visible' && style.overflowY === 'visible') continue;
-    const clip = parent.getBoundingClientRect();
-    if (rect.width > clip.width + 2 || rect.height > clip.height + 2) return undefined;
-    if (rect.right <= clip.left || rect.left >= clip.right || rect.bottom <= clip.top || rect.top >= clip.bottom) return undefined;
-    break;
-  }
-  return rect;
-}
-
-function sameAspectRatio(a: DOMRect, b: DOMRect): boolean {
-  return Math.abs(a.width / a.height - b.width / b.height) <= 0.02;
-}
-
-/** `transform` that maps a box laid out at `to` onto `from` (top-left origin, centered fit for cropped tiles). */
-function flipTransform(from: DOMRect, to: DOMRect): string {
-  const scale = Math.min(from.width / to.width, from.height / to.height);
-  const dx = from.left + (from.width - to.width * scale) / 2 - to.left;
-  const dy = from.top + (from.height - to.height * scale) / 2 - to.top;
-  return `translate(${dx}px, ${dy}px) scale(${scale})`;
-}
-
-/**
- * The lightbox's content. Opening grows the image from the thumbnail to its fitted place while the
- * backdrop and bar fade in; closing runs it backwards. The flying image is a copy laid over the
- * viewer (the viewer's frame scrolls and would clip it, and the zoom/pan layout stays untouched),
- * while the real one stays hidden until the copy lands. Without a thumbnail on screen, or with
- * reduced motion, a centered scale-fade plays instead.
- */
-function ViewerBody({ src, name, thumb, closer, onClose }: {
+function ViewerBody({ src, name, originalSize, thumb, closer, onClose }: {
   src: string;
   name: string;
+  originalSize?: PixelSize | undefined;
   thumb: () => Element | null | undefined;
   closer: RefObject<Closer | null>;
   onClose: () => void;
@@ -319,8 +260,7 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
   const backdrop = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  // Stops whatever flight is running and puts the real image back.
-  const settle = useRef<(() => void) | null>(null);
+  const [failed, setFailed] = useState(false);
   const [landed, setLanded] = useState(false);
   const [available, setAvailable] = useState(false);
   const [result, setResult] = useState<ImageOcrResult>();
@@ -366,192 +306,55 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
   };
   const thumbOf = useRef(thumb);
   thumbOf.current = thumb;
-  const known = loadedImageSize(src);
-  const initialSize: Size | undefined = known ? { w: known.width, h: known.height } : undefined;
+  const known = loadedImageSize(src) ?? originalSize;
+  const width = known?.width;
+  const height = known?.height;
+  const initialSize = useMemo(() => width && height ? { w: width, h: height } : undefined, [width, height]);
 
-  const fades = (from: number, to: number, { zoomStage = false }: { zoomStage?: boolean } = {}, done?: () => void) => {
-    const tokens = motionTokens();
-    const entering = from < to;
-    const duration = entering ? tokens.enterDuration : tokens.exitFadeDuration;
-    const fadeEasing = entering ? 'cubic-bezier(0.25, 0.1, 0.25, 1)' : tokens.standardEasing;
-    const stops = [backdrop, bar, stage].map((target, index) => {
-      const element = target.current;
-      if (!element) return () => {};
-      const keyframes = zoomStage && target === stage
-        ? (entering
-            ? [{ opacity: from, transform: 'scale(0.96)' }, { opacity: to, transform: 'none' }]
-            : [{ opacity: from, transform: 'none' }, { opacity: to, transform: 'scale(0.96)' }])
-        : [{ opacity: from }, { opacity: to }];
-      const stop: () => void = exit(element, keyframes, { duration, easing: fadeEasing }, () => {
-        if (to === 1) stop();
-        if (index === 0) done?.();
-      });
-      return stop;
-    });
-    return () => stops.forEach((stop) => stop());
-  };
-
-  /** Flies a copy of the image between two rects; `laid` is where the copy is laid out. */
-  const fly = (root: HTMLElement, source: DOMRect, laid: DOMRect, forward: boolean, thumbEl: Element | null | undefined, done: () => void) => {
-    const tokens = motionTokens();
-    const duration = forward ? tokens.enterDuration : tokens.exitDuration;
-    const easing = forward ? tokens.enterEasing : tokens.standardEasing;
-    const bounds = root.getBoundingClientRect();
-    const copy = document.createElement('img');
-    copy.src = thumbEl instanceof HTMLImageElement && thumbEl.complete && thumbEl.naturalWidth > 0 ? (thumbEl.currentSrc || src) : src;
-    copy.alt = '';
-    copy.setAttribute('aria-hidden', 'true');
-    copy.draggable = false;
-    copy.decoding = 'sync';
-    copy.className = 'pointer-events-none absolute z-10 max-w-none rounded-md';
-    Object.assign(copy.style, { left: `${laid.left - bounds.left}px`, top: `${laid.top - bounds.top}px`, width: `${laid.width}px`, height: `${laid.height}px`, transformOrigin: '0 0' });
-    root.appendChild(copy);
-    const shifted = flipTransform(source, laid);
-    const keyframes = forward ? [{ transform: shifted }, { transform: 'none' }] : [{ transform: 'none' }, { transform: shifted }];
-    const stop = exit(copy, keyframes, { duration, easing }, done);
-    return () => { stop(); copy.remove(); };
-  };
-
+  const layoutSize = useRef<Size>(null);
+  const layoutChanged = useRef<() => void>(null);
+  const knownSize = useRef(initialSize);
+  // Attachment metadata may arrive while an uncached original is still downloading.
   useLayoutEffect(() => {
-    const root = backdrop.current?.parentElement;
-    const real = stage.current?.querySelector('img');
-    if (!root || !real) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const thumbEl = thumbOf.current();
-    const source = thumbRect(thumbEl);
-    let alive = true;
-    let stopFades: (() => void) | undefined;
-    let stopFly: (() => void) | undefined;
-    let waiting: (() => void) | undefined;
-    let hiddenThumb: HTMLElement | undefined;
-    const restoreThumb = () => { if (hiddenThumb) { hiddenThumb.style.visibility = ''; hiddenThumb = undefined; } };
-    const land = () => { stopFly?.(); stopFly = undefined; waiting?.(); waiting = undefined; restoreThumb(); real.style.visibility = ''; if (alive && !leaving.current) setLanded(true); };
-    settle.current = () => { stopFades?.(); stopFades = undefined; land(); };
-
-    if (!source || reduced) {
-      stopFades = fades(0, 1, { zoomStage: !reduced }, () => { if (alive && !leaving.current) setLanded(true); });
-      return () => { alive = false; settle.current?.(); settle.current = null; };
-    }
-
-    const thumbSrc = thumbEl?.getAttribute('src');
-    const natural: Size | undefined = initialSize ?? (
-      thumbEl instanceof HTMLImageElement && thumbEl.complete && thumbEl.naturalWidth > 0
-        ? { w: thumbEl.naturalWidth, h: thumbEl.naturalHeight }
-        : undefined);
-    const cappedThumb = !initialSize && thumbSrc && imageOriginalUrl(thumbSrc) !== thumbSrc;
-
-    const isRealReady = () => real.complete && real.naturalWidth > 0 && real.dataset.zoomPanReady === 'true';
-
-    const measureLaidBox = (): DOMRect | undefined => {
-      if (isRealReady()) return visibleRect(real);
-      if (!natural) return undefined;
-      const frameEl = stage.current?.querySelector<HTMLElement>('[data-zoom-pan-frame]');
-      if (!frameEl) return undefined;
-      const box = { w: Math.max(0, Math.floor(frameEl.offsetWidth - 1)), h: Math.max(0, Math.floor(frameEl.offsetHeight - 1)) };
-      if (box.w <= 0 || box.h <= 0) return undefined;
-      const scale = fitScale(natural, box);
-      // A thumbnail can predict a fit that scales down. At 100%, the original may fill more of the viewer.
-      if (cappedThumb && scale === 1) return undefined;
-      const width = natural.w * scale;
-      const height = natural.h * scale;
-      const innerW = Math.max(box.w, Math.floor(width + IMAGE_GUTTER * 2));
-      const innerH = Math.max(box.h, Math.floor(height + IMAGE_GUTTER * 2));
-      const frameRect = frameEl.getBoundingClientRect();
-      return new DOMRect(frameRect.left + (innerW - width) / 2, frameRect.top + (innerH - height) / 2, width, height);
-    };
-
-    const startFlight = (laid: DOMRect) => {
-      let flightDone = false;
-      let realReady = isRealReady();
-      const tryLand = () => { if (alive && flightDone && realReady) land(); };
-      if (thumbEl instanceof HTMLElement && sameAspectRatio(source, laid)) {
-        hiddenThumb = thumbEl;
-        hiddenThumb.style.visibility = 'hidden';
-      }
-      stopFades = fades(0, 1);
-      stopFly = fly(root, source, laid, true, thumbEl, () => { flightDone = true; tryLand(); });
-      if (!realReady) {
-        let attempts = 0;
-        const waitReal = () => {
-          if (!alive) return;
-          if (isRealReady()) {
-            realReady = true;
-            tryLand();
-            return;
-          }
-          if (++attempts > 600 || (real.complete && real.naturalWidth === 0)) { land(); return; }
-          frame = requestAnimationFrame(waitReal);
-        };
-        let frame = requestAnimationFrame(waitReal);
-        waiting = () => cancelAnimationFrame(frame);
-      }
-    };
-
-    real.style.visibility = 'hidden';
-    const immediateLaid = measureLaidBox();
-    if (immediateLaid) {
-      startFlight(immediateLaid);
-    } else {
-      // Wait for laid box before fading backdrop, so the screen never turns black before the image starts flying.
-      let attempts = 0;
-      const measure = () => {
-        if (!alive) return;
-        const laid = measureLaidBox();
-        if (laid) { startFlight(laid); return; }
-        if (++attempts > 600 || (real.complete && real.naturalWidth === 0)) {
-          stopFades = fades(0, 1, { zoomStage: true });
-          land();
-          return;
-        }
-        frame = requestAnimationFrame(measure);
-      };
-      let frame = requestAnimationFrame(measure);
-      waiting = () => cancelAnimationFrame(frame);
-    }
-    return () => { alive = false; settle.current?.(); settle.current = null; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    knownSize.current = initialSize;
+    layoutChanged.current?.();
+  }, [initialSize]);
+  const onImageLayout = useCallback((size: Size) => {
+    layoutSize.current = size;
+    layoutChanged.current?.();
   }, []);
 
-  useEffect(() => {
-    let hiddenThumb: HTMLElement | undefined;
-    const restoreThumb = () => { if (hiddenThumb) { hiddenThumb.style.visibility = ''; hiddenThumb = undefined; } };
+  // ViewerBody is keyed by the original URL. This effect owns one opening, including its exit.
+  useLayoutEffect(() => {
+    const surface = stage.current!;
+    const motion = startViewerMotion({
+      backdrop: backdrop.current!, bar: bar.current!, stage: surface,
+      real: surface.querySelector('img')!, frame: surface.querySelector('[data-zoom-pan-frame]')!,
+      thumb: () => thumbOf.current(), originalSize: () => knownSize.current, layoutSize: () => layoutSize.current,
+      onLanded: () => setLanded(true), onFailure: () => setFailed(true),
+    });
+    layoutChanged.current = motion.update;
     closer.current = (done) => {
-      leaving.current = true;
       recognizing.current?.abort();
-      if (stage.current) getImageOcrSelection(stage.current)?.removeAllRanges();
-      setLanded(false);
-      const root = backdrop.current?.parentElement;
-      const real = stage.current?.querySelector('img');
-      settle.current?.();
-      settle.current = null;
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const thumbEl = thumbOf.current();
-      const target = thumbRect(thumbEl);
-      const current = real && real.dataset.zoomPanReady === 'true' ? visibleRect(real) : undefined;
-      if (!root || !target || !current || reduced) {
-        fades(1, 0, { zoomStage: !reduced }, done);
-        return;
-      }
-      real!.style.visibility = 'hidden';
-      if (thumbEl instanceof HTMLElement && sameAspectRatio(target, current)) {
-        hiddenThumb = thumbEl;
-        hiddenThumb.style.visibility = 'hidden';
-      }
-      fly(root, target, current, false, thumbEl, () => { restoreThumb(); done(); });
-      // Fade the backdrop, bar and stage out ahead of the flight so the dark scrim never lingers after the image lands.
-      fades(1, 0);
+      getImageOcrSelection(surface)?.removeAllRanges();
+      leaving.current = true;
+      motion.close(done);
     };
-    return () => { closer.current = null; restoreThumb(); };
+    return () => {
+      layoutChanged.current = null;
+      closer.current = null;
+      motion.dispose();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [closer]);
+  }, []);
 
   return (
     <>
       {/* Opaque: a translucent stage lets the page's text show through around the picture. */}
-      <div ref={backdrop} className="pointer-events-none absolute inset-0 -z-10 bg-black" />
+      <div ref={backdrop} className="pointer-events-none absolute inset-0 -z-10 bg-black opacity-0" />
       <div
         ref={bar}
-        className="flex h-14 shrink-0 items-center gap-2 pl-4 pr-2 pt-[env(safe-area-inset-top,0px)]"
+        className="flex h-14 shrink-0 items-center gap-2 pl-4 pr-2 opacity-0 pt-[env(safe-area-inset-top,0px)]"
         onPointerDownCapture={(event) => {
           barHadSelection.current = !(event.target instanceof Element && event.target.closest('a, button'))
             && Boolean(stage.current && getImageOcrSelection(stage.current));
@@ -572,7 +375,7 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
         <span role="status" className="min-w-0 flex-1 truncate text-sm text-white/75">
           {status === 'error' ? t`文字识别失败，请重试` : result?.lines.length === 0 ? t`未识别到文字` : null}
         </span>
-        {available && (
+        {available && !failed && (
           <Tip label={t`识别文字`}>
             <Button variant="ghost" size="icon" aria-label={t`识别文字`} aria-pressed={active}
               busy={status === 'loading'} disabled={result?.lines.length === 0}
@@ -593,17 +396,26 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
           <IconX className="size-5" />
         </DialogClose>
       </div>
-      <div ref={stage} className="flex min-h-0 flex-1 flex-col">
-        <ZoomPanImage
-          src={src}
-          alt={name}
-          tone="overlay"
-          ocr={result && { result, active: active && landed }}
-          initialSize={initialSize}
-          onImageLoad={(size) => rememberImageSize(src, size.w, size.h)}
-          className="min-h-0 flex-1 pb-[env(safe-area-inset-bottom,0px)]"
-          onBackgroundClick={onClose}
-        />
+      <div
+        ref={stage}
+        className="flex min-h-0 flex-1 flex-col opacity-0"
+        onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      >
+        {failed ? (
+          <span role="status" className="pointer-events-none m-auto text-sm text-white/75"><Trans>图片无法加载 · {name}</Trans></span>
+        ) : (
+          <ZoomPanImage
+            src={src}
+            alt={name}
+            tone="overlay"
+            ocr={result && { result, active: active && landed }}
+            initialSize={initialSize}
+            onImageLayout={onImageLayout}
+            onImageLoad={(size) => rememberImageSize(src, size.w, size.h)}
+            className="min-h-0 flex-1 pb-[env(safe-area-inset-bottom,0px)]"
+            onBackgroundClick={onClose}
+          />
+        )}
       </div>
     </>
   );
@@ -613,9 +425,11 @@ function ViewerBody({ src, name, thumb, closer, onClose }: {
  * In-app lightbox. Images must never open as a top-level tab: browsers refuse to navigate to
  * `data:` URLs, which leaves the user on a blank page.
  */
-export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thumb, children }: {
+export function ImageViewer({ src, name, originalSize, open: controlledOpen, onOpenChange, thumb, children }: {
   src: string;
   name: string;
+  /** Dimensions supplied with the original asset, independent of any inline thumbnail. */
+  originalSize?: PixelSize | undefined;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Element to animate from/to when opened without a `DialogTrigger` child. */
@@ -634,19 +448,13 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
   };
   const trigger = useRef<HTMLButtonElement>(null);
   const closer = useRef<Closer | null>(null);
-  const closing = useRef(false);
   const dialog = useRef<HTMLDivElement>(null);
   const originalSrc = imageOriginalUrl(src);
-  useEffect(() => {
-    if (!open) closing.current = false;
-  }, [open]);
-  // Every way out (button, Esc, backdrop, bar) asks here; the dialog closes when the exit has played.
+  // Button, Esc, background and bar all close the current opening.
   const requestClose = () => {
-    if (!open || closing.current) return;
-    closing.current = true;
-    const play = closer.current;
-    const finish = () => { closing.current = false; setOpen(false); };
-    if (play) play(finish); else finish();
+    if (!open) return;
+    if (closer.current) closer.current(() => setOpen(false));
+    else setOpen(false);
   };
   return (
     <Dialog open={open} onOpenChange={(next) => { if (next) setOpen(true); else requestClose(); }}>
@@ -666,6 +474,7 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
         // The viewer plays its own enter and exit, and its shell stays unstyled even when an underlay theme styles `.ui-dialog-content`.
         style={{ animation: 'none', backgroundColor: 'transparent', backdropFilter: 'none', WebkitBackdropFilter: 'none', boxShadow: 'none' }}
         onOpenAutoFocus={() => { fromField.current = isTextField(document.activeElement); }}
+        onClick={(event) => { if (event.target === event.currentTarget) requestClose(); }}
         onPointerDownCapture={() => { pointer.current = true; }}
         onKeyDownCapture={() => { pointer.current = false; }}
         onCloseAutoFocus={(event) => { if (pointer.current && !fromField.current) event.preventDefault(); pointer.current = false; }}
@@ -673,6 +482,7 @@ export function ImageViewer({ src, name, open: controlledOpen, onOpenChange, thu
         <ViewerBody
           key={originalSrc}
           src={originalSrc}
+          originalSize={originalSize}
           name={name}
           thumb={() => thumb?.() ?? (trigger.current?.matches('img') ? trigger.current : (trigger.current?.querySelector('img[data-image-thumb]') ?? trigger.current?.querySelector('img')))}
           closer={closer}
