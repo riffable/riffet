@@ -10,6 +10,7 @@ import type { ChildContributions, ChildDeviceFlow, HostToChild } from '../../../
 import { PLUGIN_QUERY_BUDGET, type ModelStatus, type NativeBackendUsage, type UsageWindow } from '@riffet/contracts';
 import { confined } from '../plugins/development.js';
 import { HostService } from './host-service.js';
+import { startPluginEgress, type PluginEgress } from './egress.js';
 import { PluginProcess } from './process.js';
 import { requireIsolation } from './sandbox.js';
 import { installedModelSourceProblem } from './compat.js';
@@ -54,7 +55,7 @@ export interface RemoteOptions {
   granted: readonly string[];
   settings(): Readonly<Record<string, string>>;
   secrets(): Readonly<Record<string, string>>;
-  /** The loopback ports the server answers on: a package with `network` may reach every other one, but not these. */
+  /** The configured and bound service ports, excluded from every outbound destination. */
   serverPorts?(): readonly number[];
   /** The process failed while this activation was the live one. */
   onFailure(generation: number, reason: string): void;
@@ -355,15 +356,34 @@ export function remotePlugin(options: RemoteOptions): Plugin {
         executables: options.granted.includes('process.exec') ? manifest.executables ?? [] : [], roots: [packageRoot, stateDir], stateDir,
         modelSources: (manifest.contributes?.modelSources ?? []).map(source => source.id),
       });
-      const child = new PluginProcess({
-        runtime: runtimeFile(), packageRoot, stateDir, network: options.granted.includes('network'),
-        ...(isolation.kind === 'os' ? { sandbox: { node: isolation.node, libraries: isolation.libraries, network: options.granted.includes('network'), withhold: options.serverPorts?.() ?? [] } } : {}),
+      const network = options.granted.includes('network');
+      const sandbox = isolation.kind === 'os' ? isolation : undefined;
+      let egress: PluginEgress | undefined;
+      let child: PluginProcess;
+      let failure: string | undefined;
+      const stop = async (graceMs?: number) => {
+        egress?.stopForwarding();
+        service.close();
+        // Seatbelt grants this process a port number. Hold the listener until the process has exited.
+        await child?.stop(graceMs);
+        await egress?.close();
+      };
+      const fail = (reason: string) => {
+        if (failure) return;
+        failure = reason;
+        void stop(0).catch(error => host.logger?.warn(String(error)));
+        options.onFailure(scope.generation, reason);
+      };
+      if (network) egress = await startPluginEgress(addresses, sandbox?.platform === 'linux' ? 'unix' : 'tcp', error => fail(`plugin egress failed: ${error.message}`));
+      scope.onDispose(stop);
+      scope.signal.throwIfAborted();
+      if (failure) throw new Error(failure);
+      child = new PluginProcess({
+        runtime: runtimeFile(), packageRoot, stateDir, network, sandbox, egress,
         serve: (method, params) => service.serve(method, params),
-        onFailure: reason => options.onFailure(scope.generation, reason),
+        onFailure: fail,
         onLog: message => host.logger?.info(message),
       });
-      // Registered first, so it runs last: after `dispose` has had its say, whatever is left of the process goes.
-      scope.onDispose(() => child.stop());
 
       let sent = '';
       const call: Call = async (method, params, timeoutMs, querySignal) => {
@@ -484,7 +504,7 @@ export function remotePlugin(options: RemoteOptions): Plugin {
           return { state: reported?.state === 'unavailable' ? 'unavailable' : 'attention', message: [isolation.warning, reported?.message].filter(Boolean).join(' · ') };
         };
         contributions.doctorChecks = async () => [
-          { id: 'isolation', label: 'Process isolation', status: 'warn', detail: isolation.warning, fix: 'Run Riffet on macOS to isolate installed packages.' },
+          { id: 'isolation', label: 'Process isolation', status: 'warn', detail: isolation.warning, fix: 'Use Seatbelt on macOS or enable bubblewrap and user namespaces on Linux.' },
           ...(await ownChecks?.().catch(() => undefined) ?? []),
         ];
       }

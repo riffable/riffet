@@ -27,10 +27,7 @@ struct ConversationView: View {
     @State private var userScrolled = false
     @State private var nearBottom = true
     @State private var atBottom = false
-    @State private var nearTop = false
-    /// First timeline row key when `nearTop` was last reported by a settled layout; changing the first
-    /// row via `loadOlder()` pauses further paging until UIKit has applied and restored the anchor.
-    @State private var nearTopFirstKey: String?
+    @State private var historyPrefetch = TranscriptHistoryPrefetch()
     @State private var followsTail = true
     @State private var unread = false
     @State private var approvalVisible = false
@@ -48,6 +45,7 @@ struct ConversationView: View {
     @State private var catalogError: String?
     @State private var catalogLoading = false
     @State private var sendingScroll = 0
+    @State private var submittedInteractionRevision = 0
     @State private var terminal = false
     @State private var requiredSettings: String?
     @State private var terminalResume = false
@@ -57,7 +55,7 @@ struct ConversationView: View {
     @State private var restartBinding: SessionNativeRuntime?
     @State private var didFocusApproval = false
     @State private var didFocusMessage = false
-    @State private var focusCursor: String?
+    @State private var focusPage: (cursor: String, presentedRevision: Int64, sourceRevision: Int64)?
     @State private var focusError: String?
     @State private var focusedRow: String?
     @State private var outline = false
@@ -147,8 +145,9 @@ struct ConversationView: View {
         return keys.count == 1 && entry.marksFindWords ? found.value : ConversationFindHighlight(needle: "", nth: 0, request: found.value.request)
     }
     private var supportsTerminal: Bool { catalog?.capabilities.supportsTerminal?.boolValue ?? ((session?.backendId ?? .cursor) == .cursor) }
+    private var waitingForInteraction: Bool { workbench.waitingSessionID == sessionID }
     private var liveInteraction: NativeInteraction? {
-        guard let interaction = workbench.interaction else { return nil }
+        guard waitingForInteraction, let interaction = workbench.interaction else { return nil }
         if interaction.actions.isEmpty, let action = workbench.status?.requiredAction,
            L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: "") != nil { return nil }
         return interaction
@@ -250,7 +249,7 @@ struct ConversationView: View {
             result.append(.init(id: "slowStartup", severity: 45, kind: .info, message: L10n.shared.startupNotice(text: notice),
                                 actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : String(localized: "重新同步", bundle: .riffet),
                                 action: canOpenTerminal ? { terminal = true } : { workbench.store.retry() }))
-        } else if liveInteraction == nil && workbench.status?.phase == .attention {
+        } else if liveInteraction == nil && waitingForInteraction && dockedInteraction == nil {
             result.append(.init(id: "attention", severity: 60, kind: .warning, title: String(localized: "Agent 正在等待操作", bundle: .riffet),
                                 message: supportsTerminal ? String(localized: "这个交互需要在原生终端里继续。", bundle: .riffet) : String(localized: "正在同步可处理的交互。若持续等待，可重试同步或到电脑查看。", bundle: .riffet),
                                 actionTitle: supportsTerminal ? String(localized: "打开终端", bundle: .riffet) : String(localized: "重新同步", bundle: .riffet),
@@ -300,7 +299,9 @@ struct ConversationView: View {
         let records = ledger.records(for: ledgerKey)
         if let live = liveInteraction {
             guard let record = records.first(where: { $0.id == live.id }) else { return live }
-            return record.waiting ? record.interaction : nil
+            let key = "\(workbench.baseURL.absoluteString):\(sessionID):\(live.id)"
+            if InteractionDrafts.shared.hasPendingSubmission(for: key) { return record.interaction }
+            return record.waiting || record.interaction.revision != live.revision ? live : nil
         }
         return records.first { $0.waiting && InteractionDrafts.shared.hasPendingSubmission(for: "\(workbench.baseURL.absoluteString):\(sessionID):\($0.id)") }?.interaction
     }
@@ -328,7 +329,10 @@ struct ConversationView: View {
         .onDisappear { presence.shown = false; feedback.pause(); if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil } }
         .onChange(of: feedbackSource, initial: true) { _, _ in updateFeedback() }
         .onChange(of: feedbackVisible) { _, _ in updateFeedback() }
-        .onChange(of: seenActivity, initial: true) { _, activity in if activity != nil { workbench.markSeen(sessionID) } }
+        .onChange(of: seenActivity, initial: true) { _, activity in
+            if activity != nil { workbench.markSeen(sessionID) }
+            if scenePhase != .active { workbench.setTranscriptScrolling(false, sessionID: sessionID, owner: probe) }
+        }
         .task(id: String(describing: workbench.connectionView)) {
             await ConnectionIndicator.settle(shown: $shownConnection, next: workbench.connectionView, spinnerSince: $spinnerSince)
         }
@@ -352,7 +356,7 @@ struct ConversationView: View {
 
     private func conversation(_ session: Session) -> some View {
         let draft = workbench.drafts.draft("session.\(sessionID)")
-        return Group {
+        let transcript = Group {
             if ready {
                 ConversationTranscriptList(
                     rows: transcriptRows(session, draft: draft), request: scrollRequest,
@@ -361,14 +365,18 @@ struct ConversationView: View {
                     bottomInset: composerHeight,
                     topInset: topInset,
                     topKey: rows.first?.key,
-                    onPosition: { near, at, approval, top, topKey in
-                        nearBottom = near; atBottom = at; approvalVisible = approval; nearTop = top
-                        nearTopFirstKey = topKey
+                    onPosition: { near, at, approval, topKey in
+                        nearBottom = near; atBottom = at; approvalVisible = approval
+                        if historyPrefetch.settledFirstKey != topKey { historyPrefetch.settledFirstKey = topKey }
                         if near { unread = false }
                     },
                     onBeginDragging: { userScrolled = true; followsTail = false },
                     onEndDragging: { followsTail = $0 },
                     onReady: { observeInteraction(); restore() },
+                    onScrollInteraction: { workbench.setTranscriptScrolling($0, sessionID: sessionID, owner: probe) },
+                    criticalRefreshRevision: rowRevision(workbench.presentation?.criticalRefreshRevision ?? 0, waitingForInteraction, interactionVersion,
+                                                         submittedInteractionRevision, workbench.sendState.interrupting),
+                    requestedRefreshRevision: workbench.presentation?.requestedRefreshRevision,
                     onFeedbackVisibility: { feedbackRowVisible = $0 },
                     probe: probe,
                     proseActions: prepareProseActions(session, draft: draft),
@@ -406,10 +414,15 @@ struct ConversationView: View {
         .onChange(of: ready) { _, loaded in if loaded { observeInteraction() } }
         .onChange(of: processVersion, initial: true) { _, _ in updateProcessExpansion() }
         .onChange(of: rows.first?.key) { _, _ in if focusSequence != nil && !didFocusMessage { focusMessage() } }
-        // Older history is read before the reader reaches it; the store ignores a request while one is
-        // in flight, so this fires again only when a page has landed and the reader is still near the top.
-        .onChange(of: wantsOlder) { _, wants in if wants { workbench.loadOlder() } }
+        .onChange(of: workbench.presentation?.requestedRefreshRevision) { _, _ in focusMessage() }
+        .onChange(of: olderPageKey) { _, key in
+            guard let key else { return }
+            historyPrefetch.didRequest(key)
+            workbench.loadOlder()
+        }
         .onChange(of: workbench.loadingHistory) { _, loading in if !loading && focusSequence != nil && !didFocusMessage { focusMessage() } }
+        .onChange(of: workbench.historyError) { _, error in if error != nil { focusMessage() } }
+        return transcript.riffetTypeBoundary()
         // What the reader just sent is what they want to watch.
         .onChange(of: sendingScroll) { _, _ in jumpToLatest() }
         .task(id: sessionID) {
@@ -730,13 +743,17 @@ struct ConversationView: View {
         draft.text = (current.isEmpty ? "" : draft.text + "\n\n") + quoted + "\n\n"
         composerFocus += 1
     }
-    /// `nearTop` is false for a long transcript read at its bottom; a short one keeps paging until it fills the screen.
-    private var wantsOlder: Bool { ready && nearTop && nearTopFirstKey == rows.first?.key && workbench.history?.hasMore == true && !workbench.loadingHistory && workbench.historyError == nil }
+    private var olderPageKey: String? {
+        historyPrefetch.next(firstKey: rows.first?.key, canLoad: ready && workbench.visibleSessionID == sessionID
+            && workbench.history?.hasMore == true
+            && !workbench.loadingHistory && workbench.historyError == nil
+            && (focusSequence == nil || didFocusMessage || focusError != nil))
+    }
     @ViewBuilder private func interactionRecord(_ record: ConversationInteractionLedger.Record, session: Session) -> some View {
         if record.waiting, liveInteraction?.id == record.id || InteractionDrafts.shared.hasPendingSubmission(for: "\(workbench.baseURL.absoluteString):\(sessionID):\(record.id)") {
             InteractionCardView(workbench: workbench, interaction: record.interaction, sessionID: sessionID,
                                 openTerminal: supportsTerminal ? { terminal = true } : nil,
-                                onSubmitted: { ledger.submitted($0, interaction: record.interaction, for: ledgerKey) })
+                                onSubmitted: { interactionSubmitted($0, interaction: record.interaction) })
                 .id("approval." + record.id)
         } else {
             InteractionCardView(workbench: workbench, interaction: record.interaction, sessionID: sessionID,
@@ -745,14 +762,18 @@ struct ConversationView: View {
         }
     }
     private func observeInteraction() {
-        guard ready else { return }
+        guard ready, workbench.store.interactionState.value.sessionId == sessionID else { return }
         ledger.observe(liveInteraction, for: ledgerKey, after: rows.last?.key, authoritative: workbench.connection is RiffetConnectionStateLive)
+    }
+    private func interactionSubmitted(_ result: NativeInteractionResult, interaction: NativeInteraction) {
+        ledger.submitted(result, interaction: interaction, for: ledgerKey)
+        submittedInteractionRevision += 1
     }
     private func composer(_ session: Session, draft: MessageDraft) -> some View {
         VStack(spacing: 0) {
             ConversationDock(workbench: workbench, session: session, draft: draft, interaction: dockedInteraction,
                              openTerminal: supportsTerminal ? { terminal = true } : nil,
-                             onSubmitted: { result, interaction in ledger.submitted(result, interaction: interaction, for: ledgerKey) },
+                             onSubmitted: interactionSubmitted,
                              supportsSteer: catalog?.capabilities.supportsSteer == true,
                              supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true,
                              supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,
@@ -787,6 +808,7 @@ struct ConversationView: View {
     /// Back to the newest content of the session: when paging moved the window away from the head, the
     /// store brings the latest rows back first; the list then follows the tail.
     private func jumpToLatest() {
+        workbench.setTranscriptScrolling(false, sessionID: sessionID, owner: probe)
         if hasNewer { workbench.store.jumpToLatest() }
         followsTail = true; unread = false
         scrollRequest = .init(target: nil, anchor: .bottom)
@@ -869,7 +891,7 @@ struct ConversationView: View {
                         Button("在终端恢复…", systemImage: "apple.terminal") { terminalResume = true }
                     }
                     // The notice's one action is 打开终端 then; syncing again stays reachable here.
-                    if supportsTerminal, workbench.interaction == nil, workbench.status?.phase == .attention {
+                    if supportsTerminal, liveInteraction == nil, waitingForInteraction {
                         Button(String(localized: "重新同步", bundle: .riffet), systemImage: "arrow.triangle.2.circlepath") { Task { await workbench.perform { _ = try await workbench.store.syncInteraction() } } }
                     }
                 }
@@ -924,20 +946,33 @@ struct ConversationView: View {
         restored = true
         guard !userScrolled else { return }
         if focusSequence != nil { followsTail = false; focusMessage() }
-        else if focusApproval, workbench.interaction != nil || workbench.status?.phase == .attention {
+        else if focusApproval, waitingForInteraction {
             followsTail = true; scrollRequest = .init(target: nil, anchor: .bottom); didFocusApproval = true
         } else { followsTail = true; scrollRequest = .init(target: nil, anchor: .bottom) }
     }
     private func focusMessage() {
-        guard let sequence = focusSequence, ready, !didFocusMessage, !workbench.loadingHistory,
-              let grouping = workbench.grouping else { return }
+        let store = workbench.store
+        guard let sequence = focusSequence, restored, !didFocusMessage, workbench.visibleSessionID == sessionID,
+              let presentation = workbench.presentation, presentation.sessionId == sessionID, presentation.loaded,
+              !store.loadingHistory.value.boolValue else { return }
+        let grouping = presentation.grouping
         guard let first = grouping.items.first else { focusError = String(localized: "没有可定位的会话内容。", bundle: .riffet); return }
         if first.event.base.sequence > sequence {
-            guard workbench.historyError == nil else { focusError = String(localized: "历史加载失败，请重试上方的历史加载。", bundle: .riffet); return }
-            guard workbench.history?.hasMore == true else { focusError = String(localized: "搜索命中已不在可读取的历史中。", bundle: .riffet); return }
-            let cursor = workbench.history?.cursor
-            guard cursor != focusCursor else { focusError = String(localized: "历史未继续向前加载，请刷新后重试。", bundle: .riffet); return }
-            focusCursor = cursor
+            guard store.historyError.value == nil else { focusError = String(localized: "历史加载失败，请重试上方的历史加载。", bundle: .riffet); return }
+            let opened = store.openedTimeline.value
+            guard opened.sessionId == sessionID else { return }
+            let sourceRevision = opened.transcriptRevision
+            // The store can finish paging before the presenter publishes the corresponding rows.
+            if let focusPage, focusPage.presentedRevision == presentation.requestedRefreshRevision,
+               focusPage.sourceRevision != sourceRevision { return }
+            let history = store.history.value
+            guard history?.hasMore == true else { focusError = String(localized: "搜索命中已不在可读取的历史中。", bundle: .riffet); return }
+            guard let cursor = history?.cursor, cursor != focusPage?.cursor else {
+                focusError = String(localized: "历史未继续向前加载，请刷新后重试。", bundle: .riffet)
+                return
+            }
+            focusPage = (cursor, presentation.requestedRefreshRevision, sourceRevision)
+            focusError = nil
             workbench.loadOlder()
             return
         }

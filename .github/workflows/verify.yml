@@ -100,6 +100,31 @@ jobs:
         run: pnpm check:perf
       - name: Web requests go through the server-aware request layer
         run: pnpm check:servers
+      - name: Prepare Linux plugin isolation
+        if: runner.os == 'Linux'
+        run: |
+          if [[ ! -x /usr/bin/bwrap ]]; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+          probe() { /usr/bin/bwrap --unshare-user --disable-userns --unshare-net --unshare-pid --ro-bind / / -- /usr/bin/true; }
+          # Ubuntu 24.04 ships the bwrap-specific policy as an optional profile.
+          # Ubuntu 26.04 ships it in /etc/apparmor.d. Both retain the global restriction.
+          if ! probe && [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns && ! -f /etc/apparmor.d/bwrap-userns-restrict ]]; then
+            profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+            if [[ ! -r "$profile" ]]; then
+              sudo apt-get update
+              sudo apt-get install -y apparmor-profiles
+            fi
+            if [[ -r "$profile" ]]; then
+              sudo apparmor_parser --add "$profile" || echo '::warning::Could not add the distribution bwrap AppArmor profile.'
+            fi
+          fi
+          if probe; then
+            echo 'RIFFET_REQUIRE_LINUX_SANDBOX=1' >> "$GITHUB_ENV"
+          else
+            echo '::warning::The Linux runner cannot create bubblewrap namespaces. The strict sandbox test is unavailable.'
+          fi
       - name: Tests
         run: pnpm test
       - name: Production build

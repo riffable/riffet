@@ -170,7 +170,7 @@ Mac：插件设置属于 M 类，原生插件页按单行显示文本字段，�
 | `tasks.run` | 提供项目任务提供方；它的计划是在项目里以用户身份运行的命令，所以每条新计划先经用户确认，环境变量受名单限制（[TASKS.md](TASKS.md)「已安装包的计划」） | 宿主按扩展点检查，并在每条新计划运行前向用户确认 |
 | `projects.read` | 在一次任务调用内，经宿主发的句柄读该项目的文件（`exists`、`readText`、`list`）；Web 的隔离视图还能经消息桥 `files.read` 按字节读项目里的任意文件，包括 `.env` 这类项目内的配置（`file` 位置的视图读它自己打开的文件不需要这项） | 宿主：句柄绑定那次调用，路径限定在项目内（不接受绝对路径、`..` 和 `~`），包看不到绝对路径 |
 | `sessions.read` | 自定义视图经消息桥读它所属项目里的会话：大纲和时间线行（含工具输入输出） | 宿主：桥的身份绑在端口上，每个请求检查 |
-| `network` | 独立进程的对外 IP 连接；`gateway.fetchModels` | macOS 由操作系统沙箱约束；其他平台只约束经宿主的 `gateway.fetchModels` |
+| `network` | 隔离进程的 HTTP(S) 代理与 `gateway.fetchModels` | macOS 与 Linux 沙箱只放行该插件的代理，宿主按主机、端口与解析地址检查 |
 | `process.exec` | 经 `host.runProcess` 运行 `executables` 里的命令，并把其中之一作为模型源的命令凭据 | 用户授权与宿主按名单检查；命令本身在沙箱外运行 |
 
 `process.exec` 的语义：`executables` 里的命令在沙箱之外、以运行 Riffet 的用户的身份运行，参数由包决定。这是同意的边界，不是隔离：声明 `python3`、`node` 之类的解释器，等于允许包执行任意代码，用户在授权前看到的就是这些名字。宿主在每次调用时检查：
@@ -301,20 +301,18 @@ Riffet 自带构建与打包工具，不依赖插件安装 CLI 或相邻源码 c
 
 ## 隔离的限制
 
-默认隔离安装的服务端代码在独立 Node 进程里运行，进程有两层约束；纯资源包不启动进程，本节不适用于显式可信安装。`install.test.ts` 和 `acceptance.test.ts` 逐项断言下面写的内容。
+默认隔离安装的服务端代码在独立 Node 进程里运行。macOS 使用 Seatbelt，Linux 需要可运行的 bubblewrap 和用户命名空间。第一次激活前会在沙箱里运行 Node 自检。纯资源包无需启动进程。
 
-| | macOS | 其他平台 |
-| --- | --- | --- |
-| 能否激活安装包 | 能：第一次激活前用同一份配置实际跑一次，失败则按不可用处理 | 不能，激活失败并写明原因。设环境变量 `RIFFET_UNSAFE_PLUGIN_PROCESS=1` 才允许，此时只剩 Node 权限模型，状态一直显示警告，`riffet doctor` 有一条 warn |
-| 文件 | 只能读运行时垫片、包目录和自己的状态目录，只能写自己的状态目录；其余路径（包括 `~/.ssh`、别的项目目录）读取、`stat` 都被拒绝，Node 权限模型再拒绝一次 | Node 权限模型：只读这三处、只写状态目录 |
-| 进程 | 只能执行 Node 本身，没有 `fork`，没有子进程；另外没有 Worker、原生扩展、WASI | 权限模型拒绝子进程、Worker、原生扩展、WASI、Inspector |
-| 信号 | 只能发给自己；发给服务进程或任何别的进程得 `EPERM` | 不受限：包可以向服务进程发信号，包括 `SIGKILL`；`SIGUSR1` 靠服务端的监听挡住 |
-| 网络 | 默认拒绝一切。持有 `network` 才放开对外 IP 连接（含回环）和名称解析；不能监听，不能连接别的 unix socket（tmux、ssh-agent、Docker），服务自己的端口也始终关闭 | 不受限，`network` 只约束经宿主的 `gateway.fetchModels` |
-| 环境 | 只有 `NODE_ENV`、`LANG`、`TZ`、`OPENSSL_CONF=/dev/null`，没有令牌和 `PATH` | 同左 |
+| 范围 | 隔离安装的服务端代码 |
+| --- | --- |
+| 文件、进程 | Node 只读运行时、包与自己的状态目录，只写状态目录。子进程、Worker、原生扩展、WASI 与 Inspector 均无授权。macOS 限制进程只能给自己发信号，Linux 使用独立 PID 命名空间。 |
+| 网络 | 持有 `network` 才有宿主 HTTP(S) 代理。可用 Node 内置 `fetch` 或遵循代理环境变量的客户端。代理与 `gateway.fetchModels` 只连接公网地址，拒绝 Riffet 服务端口。声明的模型源 hosts 和用户端点限制可达主机。 |
+| 资源 | V8 老生代堆上限 256 MiB。Linux 用户级 systemd scope 可用时另限 512 MiB 内存和一个 CPU 的时间。 |
+| 沙箱不可用 | 激活返回 `PLUGIN_ISOLATION_UNAVAILABLE`。管理员显式设置 `RIFFET_UNSAFE_PLUGIN_PROCESS=1` 可只用 Node 权限模型运行，插件状态和 doctor 持续显示警告。此模式允许原生网络连接绕开代理。 |
 
 `process.exec` 是例外：它声明的命令不在上表的约束内，以运行 Riffet 的用户的身份在沙箱外运行，参数由包决定；被约束的只是命令名（逐字相等、解析到包之外的文件）、环境变量名单、工作目录、超时、输出大小和并发数。声明解释器（`python3`、`node`、`sh`）的包等于获得任意代码执行，用户在授权时只看得到名字。
 
-两个平台都没有的限制：CPU 和磁盘用量（内存只限制 V8 堆为 256 MB）；包经授权合法读到的内容——`projects.read` 读到的项目文件、模型源收到的 `overrides`、它自己的密钥——持有 `network` 的包可以把它们送出去。`sessions.read` 在 Web 上同理：框架的 CSP 拦不住所有外送途径（见 PLUGIN_ARCHITECTURE.md「自定义视图」），所以持有它的包能读到什么就能送出什么。在支持的平台上这些是已知的、没有设上限的，不要把安装包当作可信代码。
+插件可把获授权读取的项目文件、模型源档案与密钥发送到允许的目标。状态目录的磁盘用量取决于宿主的配额。Web 自定义视图的网络与数据访问规则见 [插件架构](PLUGIN_ARCHITECTURE.md#自定义视图)。
 
 ## 实验性：Agent 协议
 

@@ -8,12 +8,14 @@ import riffet.contracts.NativeContext
 import riffet.contracts.NativeHistoryState
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeStatus
+import riffet.contracts.NativeStatusPhase
 import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.LinkedServerStatus
 import riffet.contracts.Project
 import riffet.contracts.Run
 import riffet.contracts.ServerInfo
 import riffet.contracts.Session
+import riffet.contracts.SessionState
 import riffet.contracts.WorkItemSummary
 import riffet.core.StoredSubagent
 
@@ -50,7 +52,30 @@ data class SessionListState(
     val linkedStatus: Map<String, LinkedServerStatus> = emptyMap(),
     /** Object id (`projectId` / `sessionId` / `terminalId`) → owning linked `serverId`; entry objects are absent. */
     val objectServers: Map<String, String> = emptyMap(),
+    /** A local list action has been applied, so its result can be displayed mid-scroll. */
+    val localListRevision: Long = 0L,
 )
+
+/** A task list snapshot with its scroll priorities and lookups prepared on the background dispatcher. */
+class SessionListPresentation internal constructor(
+    val list: SessionListState,
+    val criticalSessionRevision: Long = 0L,
+    val waitingSessionIds: Set<String> = emptySet(),
+    private val sessionsById: Map<String, Session> = emptyMap(),
+) {
+    fun sessionById(sessionId: String): Session? = sessionsById[sessionId]
+
+    fun mustPublish(next: SessionListPresentation): Boolean =
+        criticalSessionRevision != next.criticalSessionRevision ||
+            list.localListRevision != next.list.localListRevision ||
+            list.loading != next.list.loading ||
+            list.loaded != next.list.loaded ||
+            list.error != next.list.error ||
+            list.unreachable != next.list.unreachable ||
+            list.cachedAt != next.list.cachedAt ||
+            (list.projects.isEmpty() && next.list.projects.isNotEmpty()) ||
+            (list.sessions.isEmpty() && next.list.sessions.isNotEmpty())
+}
 
 /** The lifecycle of the one native stream this store holds open. */
 sealed interface RiffetConnectionState {
@@ -90,6 +115,18 @@ class QueuedDraft(
     val attachments: List<Attachment>,
     val context: List<riffet.shared.PromptContextReference> = emptyList(),
 )
+
+/** The open session's dialog and effective wait, from the same stream snapshot. */
+data class SessionInteractionState(
+    val sessionId: String?,
+    val interaction: NativeInteraction?,
+    val phase: NativeStatusPhase?,
+    val waiting: Boolean,
+)
+
+/** The summary fills in until the stream first reports a phase. */
+fun sessionIsWaiting(phase: NativeStatusPhase?, summaryState: SessionState?): Boolean =
+    phase?.let { it == NativeStatusPhase.ATTENTION } ?: (summaryState == SessionState.WAITING)
 
 /**
  * The open session's live state as one value, derived from the store's single state, so a host that

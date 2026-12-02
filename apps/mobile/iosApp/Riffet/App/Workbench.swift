@@ -21,11 +21,23 @@ final class Workbench {
     private(set) var removal: SessionRemoval?
     private(set) var notificationError: String?
     var visibleSessionID: String? {
-        didSet { if let id = visibleSessionID, id != oldValue { RiffetNotifications.shared.withdraw(sessionID: id) } }
+        didSet {
+            guard visibleSessionID != oldValue else { return }
+            transcriptScrollOwner = nil
+            transcriptRefresh.finish()
+            if let id = visibleSessionID { RiffetNotifications.shared.withdraw(sessionID: id) }
+        }
     }
     /// The waiting conversations the last notification sweep saw; nil asks for a sweep at the next list.
     @ObservationIgnored private var sweptWaiting: Set<String>?
-    private(set) var list: SessionListState
+    private var listPresentation: SessionListPresentation
+    var list: SessionListState { listPresentation.list }
+    /// The task list can hold its rendered snapshot during a gesture while commands use `list`.
+    private(set) var homeList: SessionListState
+    @ObservationIgnored private var homeListPresentation: SessionListPresentation
+    @ObservationIgnored private var forceNextHomeList = false
+    @ObservationIgnored private let homeListRefresh = ScrollRefreshGate()
+    @ObservationIgnored private var homeListScrollOwner: ObjectIdentifier?
     private(set) var selected: Session?
     private(set) var status: NativeStatus?
     /// The server's control snapshot. Nil until hello or a control frame; the composer then keeps its own rules.
@@ -35,6 +47,7 @@ final class Workbench {
     private(set) var uncertain: [Run] = []
     private(set) var working = false
     private(set) var interaction: NativeInteraction?
+    private(set) var waitingSessionID: String?
     private(set) var sendState = ComposerSendState(sending: false, interrupting: false, pendingRunIds: [], error: nil, notice: nil)
     private(set) var connection: RiffetConnectionState = RiffetConnectionStateIdle.shared
     /// What the open conversation shows about its connection (docs/MOBILE.md「连接状态」).
@@ -50,6 +63,28 @@ final class Workbench {
     private(set) var loadingSubagent: String?
     private(set) var subagentError: String?
     private(set) var presentation: TimelinePresentation?
+    @ObservationIgnored private let transcriptRefresh = ScrollRefreshGate()
+    @ObservationIgnored private var transcriptScrollOwner: ObjectIdentifier?
+
+    func setTranscriptScrolling(_ scrolling: Bool, sessionID: String, owner: ConversationTranscriptProbe) {
+        let ownerID = ObjectIdentifier(owner)
+        if scrolling {
+            guard visibleSessionID == sessionID else { return }
+            transcriptScrollOwner = ownerID
+            transcriptRefresh.setScrolling(true)
+        } else if transcriptScrollOwner == ownerID {
+            transcriptScrollOwner = nil
+            transcriptRefresh.finish()
+        }
+    }
+
+    private func publishTranscript(_ value: TimelinePresentation?) {
+        let immediate = presentation?.sessionId != value?.sessionId || presentation?.loaded != value?.loaded
+            || presentation?.criticalRefreshRevision != value?.criticalRefreshRevision
+        transcriptRefresh.submit(immediate: immediate, requestedRevision: value?.requestedRefreshRevision) { [weak self] in
+            self?.presentation = value
+        }
+    }
     var todos: [TodoEntry] { presentation?.todos ?? [] }
     var goal: SessionGoal? { presentation?.goal }
     /// Subagents still running while the main agent is idle; the stop button and the transcript hint.
@@ -106,14 +141,19 @@ final class Workbench {
         self.host = host
         self.api = host.api
         self.baseURL = baseURL
-        self.list = store.list.value
-        self.projectRoots = Dictionary(store.list.value.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
+        let initial = store.listPresentation.value
+        let initialList = initial.list
+        self.listPresentation = initial
+        self.homeListPresentation = initial
+        self.homeList = initialList
+        self.projectRoots = Dictionary(initialList.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
         self.drafts = DraftStore(server: baseURL.absoluteString)
         self.resources = ResourceClient(baseURL: baseURL, host: host)
-        subscriptions.observe(store.list) { [weak self] in
-            self?.list = $0
-            self?.projectRoots = Dictionary($0.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
-            self?.sweepNotifications()
+        subscriptions.observe(store.listPresentation) { [weak self] _ in
+            guard let self else { return }
+            let latest = store.listPresentation.value
+            acceptList(latest)
+            sweepNotifications(latest)
         }
         subscriptions.observe(store.openSession) { [weak self] in self?.applyForeground($0) }
         subscriptions.observe(store.removedSessions) { [weak self] ids in self?.sessionsRemoved(ids) }
@@ -122,6 +162,12 @@ final class Workbench {
         subscriptions.observe(store.uncertain) { [weak self] in self?.uncertain = $0 }
         subscriptions.observe(store.connectionView) { [weak self] in self?.connectionView = $0 }
         subscriptions.observe(store.listConnection) { [weak self] in self?.listConnection = $0 }
+        subscriptions.observe(store.interactionState) { [weak self] state in
+            guard let self else { return }
+            let waitingSessionID = state.waiting ? state.sessionId : nil
+            if self.waitingSessionID != waitingSessionID { self.waitingSessionID = waitingSessionID }
+            if self.interaction !== state.interaction { self.interaction = state.interaction }
+        }
         subscriptions.observe(store.context) { [weak self] in self?.context = $0 }
         subscriptions.observe(store.history) { [weak self] in self?.history = $0 }
         subscriptions.observe(store.loadingHistory) { [weak self] in self?.loadingHistory = $0.boolValue }
@@ -132,7 +178,7 @@ final class Workbench {
         subscriptions.observe(store.subagentError) { [weak self] in self?.subagentError = $0 }
         subscriptions.observe(store.unauthenticated) { value in if value.boolValue { signedOut() } }
         if let presenter = host.presenter {
-            subscriptions.observe(presenter.presentation) { [weak self] in self?.presentation = $0 }
+            subscriptions.observe(presenter.presentation) { [weak self] in self?.publishTranscript($0) }
         }
         subscriptions.observe(store.activity) { [weak self] activity in
             guard let self else { return }
@@ -165,32 +211,61 @@ final class Workbench {
         if (state.connection as? NSObject)?.isEqual(connection) != true { connection = state.connection }
     }
 
-    func close() { subscriptions.cancelAll(); drafts.flush(); store.flush() }
+    func close() {
+        subscriptions.cancelAll()
+        transcriptScrollOwner = nil
+        homeListScrollOwner = nil
+        transcriptRefresh.cancel()
+        homeListRefresh.cancel()
+        drafts.flush()
+        store.flush()
+    }
+
+    func setHomeListScrolling(_ scrolling: Bool, owner: ObjectIdentifier) {
+        if scrolling {
+            homeListScrollOwner = owner
+            homeListRefresh.setScrolling(true)
+        } else if homeListScrollOwner == owner {
+            homeListScrollOwner = nil
+            homeListRefresh.finish()
+        }
+    }
+
+    private func acceptList(_ next: SessionListPresentation, userInitiated: Bool = false) {
+        let force = userInitiated || (forceNextHomeList && next.list === store.list.value)
+        if force { forceNextHomeList = false }
+        guard force || listPresentation !== next else { return }
+        if list !== next.list {
+            projectRoots = Dictionary(next.list.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
+        }
+        listPresentation = next
+        homeListRefresh.submit(immediate: force || homeListPresentation.mustPublish(next: next)) { [weak self] in
+            guard let self else { return }
+            homeListPresentation = next
+            if homeList !== next.list { homeList = next.list }
+        }
+    }
+
+    private func showLatestHomeList() {
+        let latest = store.listPresentation.value
+        guard latest.list === store.list.value else { forceNextHomeList = true; return }
+        acceptList(latest, userInitiated: true)
+    }
     /// Back in the foreground: pushes that arrived meanwhile are checked against the next list read,
     /// not the one from before, which may predate them.
     func withdrawSettledNotifications() { sweptWaiting = nil }
-    private func sweepNotifications() {
-        guard list.loaded, list.cachedAt == nil else { return }
-        let waiting = Set(list.sessions.filter { $0.state == .waiting }.map(\.id))
+    private func sweepNotifications(_ snapshot: SessionListPresentation) {
+        guard snapshot.list.loaded, snapshot.list.cachedAt == nil else { return }
+        let waiting = snapshot.waitingSessionIds
         guard waiting != sweptWaiting else { return }
         sweptWaiting = waiting
-        RiffetNotifications.shared.withdrawSettled(waiting: waiting, known: Set(list.sessions.map(\.id)))
+        RiffetNotifications.shared.withdrawSettled(waiting: waiting) { snapshot.sessionById(sessionId: $0) != nil }
     }
     func project(_ id: String?) -> Project? { list.projects.first { $0.id == id } }
     /// A project's directory without observing the session list: transcript rows that show paths relative
     /// to it would otherwise all re-render on every list update.
     func projectRoot(_ id: String) -> String? { projectRoots[id] }
-    /// A session of the list by id. Pages ask for theirs several times per pass; scanning thousands of
-    /// sessions through the Kotlin list each time cost an open about 100 ms. Reads `list`, so callers
-    /// still update when it changes; the index is rebuilt once per list.
-    func listedSession(_ id: String) -> Session? {
-        let list = list
-        if sessionIndex.list !== list {
-            sessionIndex = (list, Dictionary(list.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
-        }
-        return sessionIndex.byID[id]
-    }
-    @ObservationIgnored private var sessionIndex: (list: SessionListState?, byID: [String: Session]) = (nil, [:])
+    func listedSession(_ id: String) -> Session? { listPresentation.sessionById(sessionId: id) }
     @ObservationIgnored private var projectRoots: [String: String] = [:]
     func refresh() { store.refresh() }
     func consumeNotificationError(_ displayed: String) {
@@ -204,6 +279,7 @@ final class Workbench {
         while list.loading && ContinuousClock.now < deadline && !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(80))
         }
+        if !Task.isCancelled { showLatestHomeList() }
     }
     func loadOlder() { store.loadOlder() }
     func open(_ session: Session) { store.select(session: session) }
@@ -244,11 +320,17 @@ final class Workbench {
     }
     /// The conversation is on screen in the foreground; call again when its activity moves.
     func markSeen(_ sessionID: String) { store.markSeen(id: sessionID) }
-    func markAllSeen() async { await perform { try await store.markAllSeen() } }
+    func markAllSeen() async {
+        await perform {
+            try await store.markAllSeen()
+            showLatestHomeList()
+        }
+    }
     func update(_ session: Session, title: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil) async {
         await perform {
             _ = try await store.updateSession(id: session.id, body: SessionUpdate(title: title, tags: tags,
                 archived: archived.map { KotlinBoolean(bool: $0) }, pinned: pinned.map { KotlinBoolean(bool: $0) }, toolGroups: nil, extensionsOff: nil))
+            showLatestHomeList()
         }
     }
     func requestDeletion(_ session: Session) async {
@@ -272,6 +354,7 @@ final class Workbench {
         defer { request.submitting = false }
         do {
             _ = try await store.deleteSession(id: request.session.id, sessionIds: request.preview.sessionIds)
+            showLatestHomeList()
             if deletion === request { deletion = nil }
         } catch {
             let code = ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.code
@@ -287,11 +370,13 @@ final class Workbench {
         let gone = Set(ids)
         if let deletion, gone.contains(deletion.session.id) { self.deletion = nil }
         for id in gone { drafts.discard("session.\(id)"); drafts.setReadingAnchor(nil, for: id) }
+        showLatestHomeList()
         removal = SessionRemoval(serial: (removal?.serial ?? 0) + 1, ids: gone)
     }
     func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil) async throws {
         if name == nil && tags == nil && archived == nil, let pinned {
             _ = try await store.setProjectPinned(id: project.id, pinned: pinned)
+            showLatestHomeList()
             return
         }
         guard let api = api else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }

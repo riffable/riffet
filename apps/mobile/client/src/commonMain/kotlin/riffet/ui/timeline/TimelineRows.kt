@@ -397,7 +397,7 @@ fun buildTimelineGrouping(
 private fun TimelineItem.isCommentary(): Boolean = this is TimelineItem.Assistant && phase == AssistantPhase.COMMENTARY
 
 /** User-facing decision tools (AskQuestion / AskUserQuestion / proposed plan reviews) stand outside the process block and bound earlier prose. */
-private fun TimelineItem.isInteractionTool(): Boolean =
+internal fun TimelineItem.isInteractionTool(): Boolean =
     this is TimelineItem.Tool && toolKind(event.base).let { it == "question" || it == "plan" }
 
 /** Completed image-generation artifact tools stand outside the process block once they have an image to show, without un-folding earlier commentary. */

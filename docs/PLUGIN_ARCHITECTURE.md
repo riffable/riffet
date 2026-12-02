@@ -333,9 +333,11 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 
 ### 执行位置
 
-内置包、开发包和本机显式可信安装包在服务进程里执行。默认隔离安装包在单独的 Node 进程里执行，信任由宿主记录，包无法自称受信。隔离进程有两层约束（`apps/server/src/plugins-host/process.ts`、`sandbox.ts`）：macOS 上的操作系统沙箱在外，Node 的权限模型在内。
+内置包、开发包和本机显式可信安装包在服务进程里执行。默认隔离安装的包在单独的 Node 进程里执行。宿主从版本记录读取授权，用操作系统限制进程，再开启 Node 权限模型。纯资源包无需启动进程。
 
-**操作系统沙箱（macOS）**：进程经 `/usr/bin/sandbox-exec` 在 Seatbelt 配置下启动，配置从 `(deny default)` 起，只放行下面这些；路径都以 `-D` 参数传入，配置文本里没有任何用户可控的内容。`sandbox-exec` 在应用配置后变成 Node 本身，所以 pid、IPC 通道和信号语义不变。
+**Linux** 使用 bubblewrap（`bwrap`）。插件有独立的 PID、IPC、UTS 和网络命名空间。沙箱只读挂载 Node 解释器、系统运行库、`child.mjs` 和插件包，只把该插件的状态目录挂成可写。宿主的家目录、其他插件的文件、宿主回环和外部网卡都不在其中。`--die-with-parent` 在宿主退出时回收进程，`--new-session` 隔开控制终端。
+
+**macOS** 使用 `/usr/bin/sandbox-exec`。Seatbelt 配置从 `(deny default)` 起，只允许执行 Node，读取运行时代码、插件包及自己的状态目录，写入自己的状态目录，并给自己发信号。宿主解析 Mach-O 加载命令，逐个放行解释器依赖的动态库。文件路径通过参数传入。授予 `network` 时，进程只能向自己的代理发起连接，域名由宿主解析。
 
 ```scheme
 (version 1)
@@ -347,38 +349,20 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 (allow file-write* (subpath (param "WRITE0")))                        ; 只写自己的状态目录
 (allow signal (target self))                                          ; 只能给自己发信号
 (allow sysctl-read (sysctl-name "hw.ncpu" "hw.memsize" "kern.osrelease" …))   ; 16 个静态信息，Node 启动和 os.* 要用
-; 仅当授予 network：
-(allow network-outbound (remote ip "*:*") (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
-(allow file-read-metadata (literal "/var") (literal "/private/var/run/mDNSResponder"))
-(deny network-outbound (remote ip "*:<服务端口>"))                     ; 服务自己的端口始终关闭，任何地址上（localhost 不匹配 ::ffff:127.0.0.1）
+; 仅获授 network 时；端口是宿主为本次激活分配的数字
+(allow network-outbound (remote tcp4 "localhost:<代理端口>"))
 ```
 
-没有 `mach-lookup`、共享内存、`network-bind`、其他 unix socket。解释器链接的动态库不在系统共享缓存里时（Homebrew 的 Node），宿主解析它的 Mach-O 加载命令（含 `@rpath`、符号链接链），逐个列入读取与映射权限，不放开整个安装前缀；官方构建没有这样的库。第一次激活前宿主用同一份配置实际跑一次 `node -e`，`sandbox-exec` 缺失、配置被拒绝、服务本身已在沙箱里等情况都在这里暴露，按「不可用」处理。
+**启动与资源**。宿主首次激活前用沙箱实际执行 `node -e`。Linux 上还会试跑 `systemd-run --user --scope`。成功时为每个插件设 `MemoryMax=512 MiB` 和 `CPUQuota=100%`（一个 CPU 的时间），用户服务、资源控制器或保持参数原样的 `--expand-environment=no` 选项不可用时，使用已通过自检的 bwrap。后续激活时，如果 scope 启动失败且还没有执行 bwrap，宿主用裸 bwrap 重试一次。bwrap、插件加载和激活的错误直接返回。各平台的 Node 进程均限制 V8 老生代堆为 256 MiB。磁盘用量依赖宿主的文件系统配额。没有可用 OS 沙箱时（如缺少 bwrap 或内核禁止用户命名空间），激活返回 `PLUGIN_ISOLATION_UNAVAILABLE`。管理员可显式设置 `RIFFET_UNSAFE_PLUGIN_PROCESS=1`，允许只靠 Node 权限模型运行。此时插件状态和 doctor 持续显示警告。Node 24 的权限模型允许直连网络和向其他进程发信号。服务在启动首个插件进程前监听 `SIGUSR1`，防止该信号打开 Inspector。宿主仍可能收到 `SIGKILL`。
 
-**没有操作系统沙箱时**（非 macOS，或上面的自检失败）：安装包拒绝激活，状态写明原因（`PLUGIN_ISOLATION_UNAVAILABLE`，提示 `RIFFET_UNSAFE_PLUGIN_PROCESS=1`）。操作员设置 `RIFFET_UNSAFE_PLUGIN_PROCESS=1`（必须是 `1`）才允许只靠 Node 的权限模型运行：状态为 `attention` 并一直显示警告，包自己的状态附在后面，`riffet doctor` 多一条 warn。内置和开发包不受影响。已安装的包仍可安装、列出、选择和卸载，只是不运行。
+**文件与进程权限**。所有启动路径都传 `--permission --no-experimental-sqlite`。只为运行时、包和状态目录传 `--allow-fs-read`，只为状态目录传 `--allow-fs-write`。子进程、Worker、原生扩展、WASI 和 Inspector 均无授权。支持 `--allow-net` 的 Node 只在该版本获授 `network` 时收到此参数。工作环境只传 `NODE_ENV`、`LANG`、`TZ`、`OPENSSL_CONF=/dev/null` 及插件自己的代理配置。
 
-**Node 权限模型**（始终开启，第二层）：
+**出网**。宿主为每个获授 `network` 的隔离进程开一个 HTTP 代理，支持普通 HTTP 请求和 HTTPS CONNECT。macOS 的 Seatbelt 仅放行代理所在的 IPv4 TCP 回环端口。Linux 始终启用 `--unshare-net`，宿主把插件专属 Unix socket 挂入沙箱，`child.mjs` 在自己的回环接口上将流量转发给它。两个平台均向插件提供 `HTTP_PROXY`、`HTTPS_PROXY` 和空的 `NO_PROXY`，宿主同时设置 `NODE_USE_ENV_PROXY=1`，Node 启动时即为内置 `fetch`、`http` 和 `https` 配置代理。忽略代理的客户端无法在 OS 沙箱里直连公网。
 
-```
-node --permission --no-experimental-sqlite
-     --allow-fs-read=<运行时 child.mjs> --allow-fs-read=<包目录> --allow-fs-read=<自己的状态目录>
-     --allow-fs-write=<自己的状态目录> --max-old-space-size=256
-```
-
-环境变量只有 `NODE_ENV`、`LANG`、`TZ` 和 `OPENSSL_CONF=/dev/null`（不读任何 OpenSSL 配置文件）。没有 `--allow-child-process`、`--allow-worker`、`--allow-addons`、`--allow-wasi`、`--allow-inspector`。
-
-**两层各限制什么**（Node 24.19、macOS 26；`plugins-host/install.test.ts` 与 `acceptance.test.ts` 逐项断言）：
-
-| | macOS（沙箱 + 权限模型） | 其他平台（只有权限模型，需 `RIFFET_UNSAFE_PLUGIN_PROCESS=1`） |
-| --- | --- | --- |
-| 文件 | 读取三处之外、写入状态目录之外的任何路径，连 `stat` 都 `EPERM`（`~/.ssh`、别的项目目录）；包目录只读 | 读取三处之外、写入状态目录之外 → `ERR_ACCESS_DENIED`；创建符号链接、硬链接被拒 |
-| 进程 | 只能执行 Node，不能 `fork`；Worker、原生扩展（`ERR_DLOPEN_DISABLED`）、WASI、Inspector 被权限模型拒绝；`node:sqlite` 已从进程移除 | 权限模型拒绝子进程、Worker、原生扩展、WASI、Inspector |
-| 信号 | 只能发给自己：`process.kill(ppid, 0)`、向服务进程发 `SIGTERM`/`SIGKILL`/`SIGUSR1` 都是 `EPERM` | **不受限**：包可以杀死服务进程。向服务发 `SIGUSR1` 会使 Node 打开 Inspector 端口，服务在启动第一个包进程时装一个监听挡住它（Node 24.19，测试覆盖），`--disable-sigusr1` 同样有效；`SIGKILL` 等无法阻止 |
-| 网络 | 默认全部拒绝（`fetch`、`net.connect`、监听、UDP）。持有 `network` 才允许对外 IP 连接和名称解析；连接其他 unix socket（tmux、ssh-agent、Docker）和服务自己的端口始终 `EPERM` | Node 24 **不受限**：`network` 只约束经宿主代理的 `gateway.fetchModels`；Node 25+ 由权限模型默认拒绝，授权 `network` 后传入 `--allow-net`，仍无服务端口隔离 |
-| 环境 | 服务进程的环境变量（令牌、PATH）不传入 | 同左 |
-| `process.exec` | 例外：声明的命令在沙箱外以用户的身份运行（`host.exec`，见下） | 同左 |
-
-**仍然没有约束的**（两个平台）：CPU 与磁盘占用（内存只限制 V8 堆为 256 MB）；包经授权合法读到的东西，持有 `network` 的包都能送出去——自己的包和状态目录、宿主通过协议交给它的内容（`projects.read` 读到的项目文件、模型源的 `overrides`、它自己的密钥）；回环上的其他服务：`network` 包含 `127.0.0.1`，除服务自己的端口外本机的其他服务（模型服务器、数据库）它都连得上，服务自己的端口只在启动时已知的 `--port`（及监听后的实际端口）上关闭，同一台机器上另一个 Riffet 实例或前端开发服务器的端口不在其内；Node 文档列出的权限模型绕过方式（`v8.setFlagsFromString`、使用已有的文件描述符等）在内层仍然存在，外层沙箱是为此而设。Seatbelt 的 `sandbox-exec` 已标为弃用，但仍随系统提供，Linux 上的等价物（用户命名空间、Landlock）尚未实现。
+- 代理按目标主机与端口匹配该插件所有模型源的 `hosts`、本包文本设置中的 HTTP(S) 地址，以及当前模型源调用的档案 `apiEndpoint`。没有声明和用户端点时允许公网目标。同一端点的最后一个档案调用结束时，宿主重新检查声明和当前文本设置。只有临时授权的 HTTP 请求、CONNECT 隧道和目录请求随即中断。
+- 回环、私网、链路本地、其他非公网地址及 Riffet 配置或正在监听的服务端口始终拒绝，包括用户填写的端点。宿主检查 DNS 返回的全部地址，按返回顺序尝试已校验的数字 IP，共用一个建连期限。HTTP Host 和 TLS 服务名取自原始 URL。宿主代发的模型目录请求执行同样的策略。所有插件合计最多同时执行 2 次系统解析、排队 32 次。取消或超时立即结束等待，正在执行的系统解析完成后才释放名额。
+- 每个代理最多接受 32 个连接，其中至多 8 个 CONNECT 隧道。请求头上限 16 KiB，收头和建连期限各 10 秒，空闲 30 秒断开。预算集中在 `packages/contracts/src/budgets.ts`。监听器发生致命错误时，宿主立即中断转发并终止本次激活的插件进程。停用和故障清理都在子进程退出后释放监听端口。Linux 代理 socket 存在服务用户独占的短路径目录中，正常关闭时移除。宿主启动时按 PID 清理已退出实例的 socket 和空目录。
+- 插件可以把已获授权的数据送往允许的地址。CONNECT 校验目标主机、端口和解析地址，TLS 会话由插件和目标建立。`process.exec` 另行授权的宿主命令在沙箱外运行。
 
 **权限由宿主按调用检查**，不信包自己说了什么。协议是逐行 JSON 的 RPC，走子进程的 stdin/stdout，不用 Node 的 IPC 通道（它的解析器把一行坏数据抛到服务的顶层）；一条消息至多 8 MB，坏行或超长都只让该插件失败（`packages/plugin-api/src/runtime/protocol.ts`，子进程一侧是 `child.mjs`，构建时复制为 `dist/plugin-runtime.mjs`）：子进程里的入口得到一个代理 `PluginHost`，调用回到服务端，每次按该版本被授予的能力检查：
 
@@ -396,7 +380,7 @@ node --permission --no-experimental-sqlite
 
 **本阶段支持的扩展点**：模型源、任务提供方、操作（含设备码登录）、命令（`Contributions.commands`）、头像风格（`Contributions.avatarStyles`）、状态、doctor 检查，以及静态声明（视图、外观、任务声明）。不支持的有：Agent 后端（声明了 `contributes.agentBackends` 的包在安装时被拒绝：「agent backends need a trusted package in this version」）、分享发布目标、运行时钩子。
 
-- 模型源的 `resolve()` 是同步的，跨进程做不到，所以代理保存「每组 overrides 最近一次的结果」：`ModelSourceProvider` 增加可选的异步 `prepare(overrides)`，激活后对默认值预取，目录读取（`sourceCatalog`）前核心先 `await prepare`，缓存超过 60 秒的 `resolve` 在后台刷新。没有预取过的 overrides 先返回 `reason`「尚未准备好」，并触发一次预取。子进程返回的结果逐字段校验：地址只能是 http(s)，凭据只能是静态密钥，或持有 `process.exec` 时指向声明的可执行文件的 `command` 凭据（它会在沙箱外执行：Claude Code 的 `apiKeyHelper`、Codex 的 `auth.command`）；其他 `command` 凭据使该源返回 `reason`。声明了 `contributes.modelSources[].hosts` 的源另受地址限制：`endpoints[*].baseUrl`、`claudeBaseUrl`、`codexBaseUrl` 和描述里的 `defaultEndpoint` 的主机必须匹配声明，或是用户输入的地址（该次调用的档案 `apiEndpoint`、本包 `text` 设置中的 http(s) 地址），否则 `resolve` 返回 `reason`，地址不交给驱动；`defaultEndpoint` 不符时激活失败。未声明 `hosts` 的源保持原行为。`host.gateway.fetchModels` 由服务进程发起，不在沙箱内，所以宿主在请求前按字面主机名检查（不做 DNS 解析）：目标是回环或未指定地址上的服务自己的端口时一律拒绝；链路本地地址（169.254.0.0/16、fe80::/10）除非是用户输入的地址也拒绝；包声明了 `hosts` 时目标须匹配声明或为用户输入的地址。该请求只在原 origin 内跟随重定向，重定向不改变主机。
+- 模型源的 `resolve()` 是同步的，跨进程做不到，所以代理保存「每组 overrides 最近一次的结果」：`ModelSourceProvider` 增加可选的异步 `prepare(overrides)`，激活后对默认值预取，目录读取（`sourceCatalog`）前核心先 `await prepare`，缓存超过 60 秒的 `resolve` 在后台刷新。没有预取过的 overrides 先返回 `reason`「尚未准备好」，并触发一次预取。子进程返回的结果逐字段校验：地址只能是 http(s)，凭据只能是静态密钥，或持有 `process.exec` 时指向声明的可执行文件的 `command` 凭据（它会在沙箱外执行：Claude Code 的 `apiKeyHelper`、Codex 的 `auth.command`）；其他 `command` 凭据使该源返回 `reason`。声明了 `contributes.modelSources[].hosts` 的源另受地址限制：`endpoints[*].baseUrl`、`claudeBaseUrl`、`codexBaseUrl` 和描述里的 `defaultEndpoint` 的主机必须匹配声明，或是用户输入的地址（该次调用的档案 `apiEndpoint`、本包 `text` 设置中的 http(s) 地址），否则 `resolve` 返回 `reason`，地址不交给驱动；`defaultEndpoint` 不符时激活失败。未声明 `hosts` 的源保持原行为。`host.gateway.fetchModels` 由宿主按上面的出网规则建连，只跟随同一 origin 内的重定向。
 - 模型源的可选 `usage(overrides)` 通过 `modelSource.usage` RPC 返回 `NativeBackendUsage`。激活描述只在提供该方法时声明能力，宿主校验并投影账号窗口、余额和模型状态，不透传包的其他字段。额度使用 profile 自己的地址和凭据，与 CLI 登录账号分开；旧包省略此方法仍可正常提供模型。
 - 命令：子进程在激活结果里列出命令 ID，宿主对每个生成代理，由命令路由（`POST /api/integrations/:id/commands/:name`，声明、范围、`when`、参数的检查都在路由里）调用；调用带 `projectId`、`sessionId`、已校验的 `args` 和 `timeoutMs`，子进程在期限前 5 秒中止 `signal`（60 秒的调用期限同其他调用，超过使该插件失败），插件关闭时也中止。返回的 `CommandResult` 逐字段校验（`done` 的消息至多 16 种语言、各 500 字；`open` 至少有 `view`、`sessionId`、`path` 之一，`path` 为项目内相对路径；`task` 要有 `taskId`），不合格是协议错误。持有 `tasks.run` 的已安装包有 `host.tasks.start`，命令可以启动自己提供方的任务。
 - 头像风格：子进程在激活结果里列出风格 ID，宿主对每个生成代理，调用 `avatar.generate` 取回 SVG（调用期限 10 秒，核心自己另有 5 秒的等待，超过使该插件失败）；返回值必须是字符串，之后同在进程内的风格一样由核心校验、栅格化。

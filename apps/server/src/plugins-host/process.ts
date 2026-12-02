@@ -2,21 +2,22 @@ import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { AppError } from '../errors.js';
 import type { HostToChild, RpcError } from '../../../../packages/plugin-api/src/runtime/protocol.js';
-import { SANDBOX_EXEC, sandboxArguments } from './sandbox.js';
+import { PLUGIN_EGRESS_BUDGET, PLUGIN_SANDBOX_BUDGET } from '@riffet/contracts';
+import { LINUX_EGRESS_SOCKET, SYSTEMD_SCOPE_STARTED, sandboxCommand, type Isolation, type SandboxCommand } from './sandbox.js';
+import type { PluginEgress } from './egress.js';
 
 // The process an installed package runs in. It is a separate Node process under the permission model
 // (`--permission`): it may read the runtime shim, the package directory and the plugin's own state
 // directory, write only the latter, and start no process, worker, addon or WASI instance. That model
-// does not restrict signals (or the network on Node 24), so on macOS the process also runs under a Seatbelt profile
-// (`sandbox.ts`) that does; elsewhere it is refused unless the operator accepts the gap
-// (docs/PLUGIN_ARCHITECTURE.md). A crash, a protocol error or a call that does not answer in time ends the
-// process and reports the plugin as failed; nothing here can take the server down.
+// does not restrict signals (or the network on Node 24). Seatbelt or bubblewrap confines the process
+// to its own resources and its egress proxy. Other hosts require an explicit operator opt-in.
 
 const MAX_INCOMING = 64;
 /** The longest message the child may send; a longer one is a protocol error rather than memory the server keeps growing. */
 const MAX_MESSAGE_CHARS = 8 * 1024 * 1024;
 const TAIL_BYTES = 2000;
-const DEFAULT_MEMORY_MB = 256;
+// No other process owns a listener in the new Linux network namespace.
+const LINUX_PROXY_PORT = 3128;
 
 export interface PluginProcessOptions {
   /** The real path of the shim (`child.mjs`). */
@@ -33,10 +34,12 @@ export interface PluginProcessOptions {
   /** Whether the package has the network capability. Node 25+ enforces it as well as the OS sandbox. */
   network?: boolean;
   /** Run under the operating system's sandbox (`requireIsolation`); without it only Node's permission model applies. */
-  sandbox?: { node: string; libraries: readonly string[]; network: boolean; withhold?: readonly number[] };
+  sandbox?: Extract<Isolation, { kind: 'os' }>;
+  egress?: PluginEgress;
 }
 
-interface Waiting { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; detach?: () => void }
+interface Waiting { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; detach?: () => void; request?: string }
+type PluginChild = ChildProcessByStdio<Writable, Readable, Readable>;
 
 /**
  * What the permission model is told: exactly these and nothing else. Exported so a test can show what an
@@ -48,7 +51,7 @@ export function permissionArguments(options: Pick<PluginProcessOptions, 'runtime
     '--permission', '--no-experimental-sqlite', '--enable-source-maps',
     `--allow-fs-read=${options.runtime}`, `--allow-fs-read=${options.packageRoot}`, `--allow-fs-read=${options.stateDir}`,
     `--allow-fs-write=${options.stateDir}`,
-    `--max-old-space-size=${options.maxMemoryMb ?? DEFAULT_MEMORY_MB}`,
+    `--max-old-space-size=${options.maxMemoryMb ?? PLUGIN_SANDBOX_BUDGET.heapMb}`,
     ...(options.network && process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : []),
   ];
 }
@@ -86,7 +89,7 @@ function guardServerFromSignal(): void {
 }
 
 export class PluginProcess {
-  private readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
+  private child: PluginChild;
   private readonly waiting = new Map<number, Waiting>();
   private nextId = 1;
   private incoming = 0;
@@ -94,6 +97,7 @@ export class PluginProcess {
   private partial = '';
   private logPartial = '';
   private logDiscarding = false;
+  private scopePending = false;
   private stopping = false;
   private ended = false;
   private failure?: string;
@@ -104,43 +108,70 @@ export class PluginProcess {
     // Messages are JSON lines: to the child on its stdin, from it on its stdout. Not Node's IPC channel, whose parser
     // throws a malformed line (which the child can write to the channel's descriptor) at the server's top level and
     // buffers a line without an end for as long as it grows.
-    this.child = spawn(options.sandbox ? SANDBOX_EXEC : process.execPath, [
-      // `sandbox-exec` applies the profile and then becomes the interpreter, so the pid, the pipes and signals are the same.
-      ...(options.sandbox ? sandboxArguments({
-        node: options.sandbox.node, libraries: options.sandbox.libraries, network: options.sandbox.network, withhold: options.sandbox.withhold,
-        read: [options.runtime, options.packageRoot, options.stateDir], write: [options.stateDir],
-      }) : []),
-      ...permissionArguments(options),
-      options.runtime,
-    ], {
-      cwd: options.stateDir,
-      // Nothing of the server's environment: no PATH, no tokens. OpenSSL reads no configuration file.
-      env: { NODE_ENV: process.env.NODE_ENV ?? 'production', OPENSSL_CONF: '/dev/null', ...(process.env.LANG ? { LANG: process.env.LANG } : {}), ...(process.env.TZ ? { TZ: process.env.TZ } : {}) },
+    const { sandbox, egress, runtime, packageRoot, stateDir } = options;
+    const proxy = egress ? `http://127.0.0.1:${egress.port ?? LINUX_PROXY_PORT}` : undefined;
+    const env = {
+      NODE_ENV: process.env.NODE_ENV ?? 'production', OPENSSL_CONF: '/dev/null',
+      ...(process.env.LANG ? { LANG: process.env.LANG } : {}), ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
+      ...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: '', NODE_USE_ENV_PROXY: '1' } : {}),
+    };
+    const command = sandbox ? sandboxCommand(sandbox, {
+      read: [runtime, packageRoot, stateDir], write: [stateDir], cwd: stateDir, egress,
+    }, env) : { file: process.execPath, args: [], env: {} };
+    const args = [
+      ...permissionArguments(options), runtime,
+      // In its private Linux namespace the shim listens on loopback and relays bytes to this socket.
+      ...(egress?.socketPath ? [LINUX_EGRESS_SOCKET, String(PLUGIN_EGRESS_BUDGET.connections)] : []),
+    ];
+    let resolveExit!: () => void;
+    this.exited = new Promise(resolve => { resolveExit = resolve; });
+    this.child = this.start(command, args, env, resolveExit);
+  }
+
+  private start(command: SandboxCommand, args: string[], env: NodeJS.ProcessEnv, resolveExit: () => void): PluginChild {
+    const child = spawn(command.file, [...command.args, ...args], {
+      cwd: this.options.stateDir,
+      env: { ...env, ...command.env },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
-    this.child.unref();
-    this.child.stdout.setEncoding('utf8');
-    this.child.stdout.on('data', (chunk: string) => this.read(chunk));
-    this.child.stderr.setEncoding('utf8');
-    this.child.stderr.on('data', (chunk: string) => {
+    this.scopePending = Boolean(command.fallback);
+    child.unref();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => this.read(chunk));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
       this.tail = (this.tail + chunk).slice(-TAIL_BYTES);
       this.readLog(chunk);
     });
-    for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) {
+    for (const stream of [child.stdin, child.stdout, child.stderr]) {
       // A pipe the child closed or broke must not raise an unhandled `error` in the server.
       stream.on('error', () => undefined);
       (stream as unknown as { unref?: () => void }).unref?.();
     }
-    this.exited = new Promise(resolve => {
-      this.child.once('exit', (code, signal) => {
-        this.ended = true;
-        resolve();
-        if (!this.stopping) this.fail(`the process ended unexpectedly (${signal ?? `exit code ${code}`})${this.lastLine()}`);
-        else this.rejectAll(new Error('the process was stopped'));
-      });
+    let spawnError: Error | undefined;
+    child.once('error', error => {
+      if (!child.pid) spawnError = error;
+      else this.fail(`the process could not run: ${error.message}`);
     });
-    this.child.once('error', error => this.fail(`the process could not run: ${error.message}`));
+    // 'close' drains stdout, so a scope-start marker cannot be waiting behind this event.
+    child.once('close', (code, signal) => {
+      if (command.fallback && this.scopePending && !this.stopping && !this.failure && (spawnError || (code !== null && code !== 0))) {
+        this.tail = this.partial = this.logPartial = '';
+        this.logDiscarding = false;
+        try {
+          this.child = this.start(command.fallback, args, env, resolveExit);
+          this.flushRequests();
+          return;
+        } catch (error) {
+          spawnError = error instanceof Error ? error : new Error(String(error));
+        }
+      }
+      this.ended = true;
+      resolveExit();
+      this.fail(spawnError ? `the process could not run: ${spawnError.message}` : `the process ended unexpectedly (${signal ?? `exit code ${code}`})${this.lastLine()}`);
+    });
+    return child;
   }
 
   get alive(): boolean { return !this.ended && !this.failure && !this.stopping; }
@@ -168,6 +199,7 @@ export class PluginProcess {
     if (querySignal?.aborted) return Promise.reject(querySignal.reason);
     return new Promise<HostToChild[M]['result']>((resolve, reject) => {
       const id = this.nextId++;
+      const request = JSON.stringify({ id, method, params });
       const timer = setTimeout(() => this.fail(`${method} did not answer within ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
       const entry: Waiting = { resolve: resolve as (value: unknown) => void, reject, timer };
       if (querySignal) {
@@ -177,26 +209,37 @@ export class PluginProcess {
         entry.detach = () => querySignal.removeEventListener('abort', cancel);
       }
       this.waiting.set(id, entry);
-      this.send({ id, method, params });
+      if (this.scopePending) entry.request = request;
+      else this.write(request);
     });
   }
 
   /** Asks the child to finish (its stdin closes), then ends it if it has not gone within `graceMs`. */
-  async stop(graceMs = 1000): Promise<void> {
-    if (!this.ended) {
+  stop(graceMs = 1000): Promise<void> {
+    if (this.ended) return this.exited;
+    if (!this.stopping) {
       this.stopping = true;
       this.rejectAll(new Error('the process was stopped'));
       this.child.stdin.end();
-      const timer = setTimeout(() => this.child.kill('SIGKILL'), graceMs);
-      timer.unref();
-      await this.exited;
-      clearTimeout(timer);
+      if (graceMs > 0) {
+        const timer = setTimeout(() => this.child.kill('SIGKILL'), graceMs).unref();
+        void this.exited.then(() => clearTimeout(timer));
+      }
+    }
+    if (graceMs <= 0) this.child.kill('SIGKILL');
+    return this.exited;
+  }
+
+  private flushRequests(): void {
+    for (const entry of this.waiting.values()) {
+      if (entry.request) this.write(entry.request);
+      entry.request = undefined;
     }
   }
 
-  private send(message: unknown): void {
+  private write(line: string): void {
     if (this.ended || !this.child.stdin.writable) return;
-    this.child.stdin.write(`${JSON.stringify(message)}\n`, error => { if (error) this.fail(`the process could not be reached: ${error.message}`); });
+    this.child.stdin.write(`${line}\n`, error => { if (error) this.fail(`the process could not be reached: ${error.message}`); });
   }
 
   /** Splits the child's stdout into messages; an over-long or malformed one fails the plugin. */
@@ -210,6 +253,11 @@ export class PluginProcess {
     for (const line of lines) {
       if (this.failure || this.stopping) return;
       if (line.length > MAX_MESSAGE_CHARS) return this.fail('protocol error: a message that is too long');
+      if (this.scopePending && line === SYSTEMD_SCOPE_STARTED) {
+        this.scopePending = false;
+        this.flushRequests();
+        continue;
+      }
       let message: unknown;
       try { message = JSON.parse(line); } catch { return this.fail('protocol error: a message that is not JSON'); }
       this.receive(message);
@@ -234,8 +282,8 @@ export class PluginProcess {
     if (this.incoming >= MAX_INCOMING) return this.fail('the plugin sent too many requests at once');
     this.incoming++;
     void this.options.serve(method, params).then(
-      value => this.send({ id, result: value ?? null }),
-      (reason: unknown) => this.send({ id, error: toRpcError(reason) }),
+      value => this.write(JSON.stringify({ id, result: value ?? null })),
+      (reason: unknown) => this.write(JSON.stringify({ id, error: toRpcError(reason) })),
     ).finally(() => { this.incoming--; });
   }
 

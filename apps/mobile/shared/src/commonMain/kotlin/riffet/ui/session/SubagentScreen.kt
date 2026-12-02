@@ -1,6 +1,7 @@
 package riffet.ui.session
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.app.PageTopBar
 import riffet.ui.app.RiffetPageScaffold
 import riffet.ui.app.PageBarAction
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -83,12 +85,25 @@ internal fun SubagentScreen(
     val colors = LocalRiffetColors.current
     val interaction by store.interaction.collectAsState()
     // The child's projection and grouping run off the main thread, as on iOS (`subagentPresentation`).
-    val page = remember(store, target.toolCallId) { subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown) }
-        .collectAsState(initial = null).value?.takeIf { it.toolCallId == target.toolCallId }
-    val transcript = page?.transcript
-    val loading by store.loadingSubagent.collectAsState()
-    val error by store.subagentError.collectAsState()
+    val stream = remember(store, target.toolCallId) {
+        subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown)
+    }
+    val feed = key(stream) { stream.collectAsState(initial = null) }
     val listState = rememberLazyListState()
+    val page by rememberScrollSnapshot(
+        listState = listState,
+        scopeKey = stream,
+        latest = { feed.value },
+        publishWhileScrolling = { shown, next ->
+            shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
+                shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
+                (shown?.items.isNullOrEmpty() && !next?.items.isNullOrEmpty())
+        },
+    )
+    val transcript = page?.transcript
+    val loadingLane by store.loadingSubagent.collectAsState()
+    val anotherLaneLoading = loadingLane != null && loadingLane != target.toolCallId
+    val error by store.subagentError.collectAsState()
     val folds = remember(target.toolCallId) { ProcessFolds() }
     // Keyed by the child: opening another subagent must not inherit this one's folds or scroll.
     val previous = remember(target.toolCallId) { PreviousTimeline() }
@@ -171,8 +186,8 @@ internal fun SubagentScreen(
                         onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },
                         listState = listState,
                         // The child pages its own lane the way the parent pages the main one.
-                        onReachTop = { store.loadOlderSubagent(target.toolCallId) },
-                        reachTopKey = listOf(loading == target.toolCallId, page?.hasBefore, items.firstOrNull()?.key, error),
+                        onReachTop = { if (page?.hasBefore == true && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
+                        reachTopKey = listOf(anotherLaneLoading, page?.hasBefore, items.firstOrNull()?.key, page?.requestedRefreshRevision),
                     )
                 }
                 HistoryPill(

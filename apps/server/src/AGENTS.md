@@ -27,6 +27,7 @@ verify:
 
 ## 排障
 
+- 隔离插件在 Linux 上报 `PLUGIN_ISOLATION_UNAVAILABLE` 时，检查 bwrap 能否以服务用户创建用户和网络命名空间并启动 Node。用户级 systemd scope 只增加资源限额，缺少它时仍可用 bwrap。
 - 后台补标题阻塞事件循环时，检查 `Store.titleBackfillPage` 是否按活动时间和会话 ID 使用 `sessions_title_backfill` 索引。已归档、手工命名的会话在 SQL 中排除。导入的会话等日志中能读到第一条用户消息再判断旧标题，本地新会话可只读首个 Run 的 prompt。
 
 - `agent_call`、`agent_wait` 的前台等待从请求入口计时，最多 300 秒，并给调用方的 MCP 单次请求预留 15 秒（未声明超时按 60 秒算）。仅调用方回合被明确停止时才联动停止前台等待的子调用；连接断开、收到 `notifications/cancelled`、调用方正常结束（`completed`/`failed`/非取消类 `interrupted`）或被新的 `agent_wait` 取代时均不误停子调用。

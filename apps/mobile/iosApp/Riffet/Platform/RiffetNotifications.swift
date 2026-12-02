@@ -95,12 +95,12 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Best effort: a push asking for an answer goes once its conversation no longer waits, wherever it was answered.
-    func withdrawSettled(waiting: Set<String>, known: Set<String>) {
+    func withdrawSettled(waiting: Set<String>, isKnown: @escaping (String) -> Bool) {
         Task {
             let stale = await center.deliveredNotifications().filter {
                 let content = $0.request.content
                 return Self.waitingCategories.contains(content.categoryIdentifier)
-                    && known.contains(content.threadIdentifier) && !waiting.contains(content.threadIdentifier)
+                    && !waiting.contains(content.threadIdentifier) && isKnown(content.threadIdentifier)
             }
             if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale.map(\.request.identifier)) }
         }

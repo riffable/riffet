@@ -215,7 +215,7 @@ struct ConversationDetails: View {
         Group {
             if let entry = item.subagent {
                 NavigationLink {
-                    ConversationSubagentPage(workbench: workbench, projectID: current.projectId, toolCallID: entry.toolCallId, title: entry.name, parentItems: nil)
+                    ConversationSubagentPage(workbench: workbench, sessionID: current.id, projectID: current.projectId, toolCallID: entry.toolCallId, title: entry.name, parentItems: nil)
                         .environment(\.conversationReturnToMain, { dismiss() })
                 } label: { label }
             } else { label }

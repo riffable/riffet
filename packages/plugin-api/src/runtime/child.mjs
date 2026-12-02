@@ -11,11 +11,33 @@
 // own writes to stdout (`console.log`) go to stderr, which the server keeps only as the last lines of a failure.
 
 import { pathToFileURL } from 'node:url';
+import { connect, createServer } from 'node:net';
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const DISPOSE_STEP_MS = 2_000;
 
 if (process.stdin.isTTY) throw new Error('this file is started by Riffet');
+
+// Only this namespace can reach the bridge. The host owns and checks every destination on
+// the other side of the mounted Unix socket. Both built-in fetch and http(s) use the proxy.
+const [, , socketPath, connections] = process.argv;
+if (socketPath) {
+  const bridge = createServer(client => {
+    const upstream = connect(socketPath);
+    client.on('error', () => client.destroy());
+    upstream.on('error', () => upstream.destroy());
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+    client.pipe(upstream).pipe(client);
+  });
+  bridge.maxConnections = Number(connections);
+  await new Promise((resolve, reject) => {
+    bridge.once('error', reject);
+    const proxy = new URL(process.env.HTTP_PROXY);
+    bridge.listen(Number(proxy.port), proxy.hostname, resolve);
+  });
+  bridge.unref();
+}
 
 const writeOut = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);

@@ -140,6 +140,9 @@ export const WEB_STORAGE_BUDGET = {
 /** Session-list polling, milliseconds: while the lists stream is live, while it is down, and in the background. */
 export const LIST_POLL_MS = { pushed: 30_000, fallback: 5_000, background: 30_000 } as const;
 
+/** Oldest a noncritical iOS list snapshot may wait during a continuous user scroll. */
+export const IOS_SCROLL_REFRESH_MAX_MS = 750;
+
 /**
  * Phone clients' server reachability (docs/MOBILE.md「连接状态」), milliseconds: how long after a start, a return to
  * the front, a new network or a first failure a client keeps trying before it says offline; the wait between
@@ -494,6 +497,28 @@ export const AGENT_PROCESS_BUDGET = {
   tempInstanceIdleMinutes: 240,
   /** An unreachable tmux server or session is at least this old before it is ended: creating one saves its record after. */
   orphanGraceMinutes: 10,
+} as const;
+
+/** Per installed plugin process, including its optional Linux user scope. */
+export const PLUGIN_SANDBOX_BUDGET = {
+  heapMb: 256,
+  probeTimeoutMs: 10_000,
+  linuxMemoryMaxBytes: 512 * 1024 * 1024,
+  linuxCpuQuotaPercent: 100,
+} as const;
+
+/** Per-plugin outbound proxy, including clients that have yet to send a complete request. */
+export const PLUGIN_EGRESS_BUDGET = {
+  connections: 32,
+  headerBytes: 16 * 1024,
+  tunnels: 8,
+  idleMs: 30_000,
+  headerMs: 10_000,
+  connectMs: 10_000,
+  connectAttemptMs: 1_000,
+  /** Shared by all plugins in the host. Leave room in the default libuv thread pool for other work. */
+  dnsLookups: 2,
+  dnsQueue: 32,
 } as const;
 
 /** Approvals plugins put in the inbox (`host.approvals`, docs/TASK-BOARD.md §7). */

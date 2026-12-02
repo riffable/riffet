@@ -2,6 +2,7 @@ package riffet.ui.timeline
 
 import riffet.ui.design.riffetMaterialSource
 import riffet.ui.design.RiffetMaterialSourceContent
+import riffet.ui.design.rememberListSettled
 import riffet.ui.app.LocalPageActive
 import riffet.ui.app.plus
 
@@ -420,7 +421,7 @@ internal fun Timeline(
     val fadeMillis = motionDuration(reduced, motion.SHORT)
     val colors = LocalRiffetColors.current
     val fadeIn = LocalNativeFeatures.current.isOn(NativeFeature.FADE_IN)
-    val settled = remember(state) { derivedStateOf { !state.isScrollInProgress } }
+    val settled = rememberListSettled(state)
     RiffetMaterialSourceContent {
     CompositionLocalProvider(LocalListSettled provides settled) {
     LazyColumn(

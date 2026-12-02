@@ -1,10 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
+import { get as httpsGet } from 'node:https';
 import { relative, isAbsolute } from 'node:path';
-import type { GatewayModelsRequest, PluginHost, ProjectContext } from '@riffet/plugin-api';
+import { Readable } from 'node:stream';
+import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
+import type { PluginHost, ProjectContext } from '@riffet/plugin-api';
 import { AppError } from '../errors.js';
+import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
 import { INSTALLED_ENV_VALUE_BYTES, installedEnvNameAllowed } from '../backends/shared/installed-env.js';
-import { AddressRefused, type SourceAddresses } from './addresses.js';
+import { AddressLookupBusy, AddressRefused, type SourceAddresses } from './addresses.js';
+import { connectEgress } from './dial.js';
 import type { ProjectCall } from '../../../../packages/plugin-api/src/runtime/protocol.js';
 
 const MAX_READ_BYTES = 1024 * 1024;
@@ -21,6 +27,10 @@ const EXEC_MAX_ENV = 32;
 const MAX_EXECS = 4;
 /** Catalog reads the server makes for one package at once: each buffers a response of up to 16 MB. */
 const MAX_FETCHES = 4;
+const MANAGED_HEADERS = new Set([
+  'accept-encoding', 'connection', 'content-length', 'expect', 'host', 'keep-alive',
+  'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const denied = (capability: string) => new AppError('PLUGIN_CAPABILITY_DENIED', `This package was not granted ${capability}`, 403);
@@ -39,6 +49,7 @@ function gatewayRequest(value: unknown): GatewayModelsRequest {
   let sent: Record<string, string> | undefined;
   if (headers !== undefined) {
     if (!isRecord(headers) || Object.keys(headers).length > MAX_HEADERS || Object.values(headers).some(item => typeof item !== 'string' || item.length > 4096)) throw new AppError('INVALID_INPUT', 'headers must map names to text');
+    if (Object.keys(headers).some(name => MANAGED_HEADERS.has(name.toLowerCase()))) throw new AppError('INVALID_INPUT', 'headers cannot override the gateway connection');
     sent = headers as Record<string, string>;
   }
   return {
@@ -53,6 +64,53 @@ function gatewayRequest(value: unknown): GatewayModelsRequest {
   } as GatewayModelsRequest;
 }
 
+/** The URL supplies the HTTP Host and TLS server name. Socket creation uses only addresses validated by the host. */
+async function fetchCatalog(addresses: SourceAddresses, url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+  if (url.username || url.password) throw new AddressRefused('a gateway URL cannot contain credentials');
+  const grant = addresses.temporaryGrant(url);
+  const requestSignal = grant ? AbortSignal.any([signal, grant]) : signal;
+  const connectSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(budget.connectMs)]);
+  const hosts = await addresses.resolveEgress(url, connectSignal);
+  const tls = url.protocol === 'https:';
+  const upstream = await connectEgress(url, hosts, connectSignal, { tls });
+  const get = tls ? httpsGet : httpGet;
+  return new Promise<Response>((resolve, reject) => {
+    requestSignal.throwIfAborted();
+    const request = get(url, {
+      headers: { ...headers, 'accept-encoding': 'identity' },
+      signal: requestSignal,
+      createConnection: () => upstream,
+    }, message => {
+      const status = message.statusCode ?? 502;
+      if (status < 200 || status > 599) {
+        message.destroy();
+        reject(new Error('Invalid model catalog response status'));
+        return;
+      }
+      try {
+        const responseHeaders = message.headers.location ? { location: message.headers.location } : undefined;
+        const empty = status === 204 || status === 205 || status === 304;
+        const stream = empty ? null : Readable.toWeb(message, {
+          type: 'bytes', strategy: { highWaterMark: message.readableHighWaterMark },
+        }) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>;
+        if (empty) message.destroy();
+        resolve(new Response(stream, { status, headers: responseHeaders }));
+      } catch (error) {
+        message.destroy();
+        reject(error);
+      }
+    });
+    request.once('error', reject);
+    request.once('upgrade', (_message, socket) => {
+      socket.destroy();
+      reject(new Error('The model catalog tried to upgrade the connection'));
+    });
+  }).catch(error => {
+    upstream.destroy();
+    throw error;
+  });
+}
+
 /**
  * What an installed package may ask of the server. Every request is checked against the capabilities
  * granted for the version that runs, and a project is reachable only through a handle the server
@@ -61,6 +119,7 @@ function gatewayRequest(value: unknown): GatewayModelsRequest {
  */
 export class HostService {
   private readonly handles = new Map<string, ProjectContext>();
+  private readonly closed = new AbortController();
   private fetching = 0;
 
   private executing = 0;
@@ -71,9 +130,11 @@ export class HostService {
    * and its state directory (real paths): a binary inside either is one the package shipped or wrote, and is refused.
    */
   constructor(
-    private readonly host: PluginHost, private readonly granted: ReadonlySet<string>, private readonly addresses?: SourceAddresses,
+    private readonly host: PluginHost, private readonly granted: ReadonlySet<string>, private readonly addresses: SourceAddresses,
     private readonly exec: { executables: readonly string[]; roots: readonly string[]; stateDir: string; modelSources: readonly string[] } = { executables: [], roots: [], stateDir: '', modelSources: [] },
   ) {}
+
+  close(): void { this.closed.abort(); }
 
   /** What the child's synchronous members answer from: which declared commands are installed now, and which of its model sources a saved profile names. */
   facts(): { executables: Record<string, boolean>; modelSourcesInUse: string[] } {
@@ -180,14 +241,16 @@ export class HostService {
       case 'host.gateway.fetchModels': {
         this.need('network');
         const request = gatewayRequest(params.request);
-        // The server makes this request, outside the sandbox: where it may go is checked here.
-        try { this.addresses?.checkFetch(new URL(request.baseUrl)); } catch (error) {
-          if (error instanceof AddressRefused) throw new AppError('PLUGIN_ADDRESS_REFUSED', error.message, 403);
-          throw error;
-        }
         if (this.fetching >= MAX_FETCHES) throw new AppError('PLUGIN_HOST_BUSY', 'Too many model catalog requests at once', 429);
         this.fetching++;
-        try { return await this.host.gateway.fetchModels(request); } finally { this.fetching--; }
+        try {
+          return await fetchGatewayModels({ ...request, signal: this.closed.signal },
+            (url, { headers, signal }) => fetchCatalog(this.addresses, url, headers, signal));
+        } catch (error) {
+          if (error instanceof AddressRefused) throw new AppError('PLUGIN_ADDRESS_REFUSED', error.message, 403);
+          if (error instanceof AddressLookupBusy) throw new AppError('PLUGIN_HOST_BUSY', error.message, 429);
+          throw error;
+        } finally { this.fetching--; }
       }
       case 'host.exec': return this.execute(params);
       case 'host.tasks.start': {

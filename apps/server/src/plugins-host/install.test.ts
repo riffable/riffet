@@ -1,4 +1,4 @@
-import { fork } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createSocketServer } from 'node:net';
@@ -13,12 +13,17 @@ import { registerPluginRoutes } from '../plugins/routes.js';
 import { PluginProcess, permissionArguments } from './process.js';
 import { runtimeFile } from './remote.js';
 import { SourceAddresses } from './addresses.js';
-import { SANDBOX_EXEC, requireIsolation, sandboxArguments, sandboxProfile, sandboxSupport } from './sandbox.js';
+import * as egress from './egress.js';
+import { LINUX_EGRESS_SOCKET, requireIsolation, sandboxCommand, sandboxProfile, sandboxSupport } from './sandbox.js';
 import { integrityOf, readArchive, type PackageFile } from './archive.js';
 import { archiveFiles, type ArchiveFormat } from '../../../../scripts/pack-plugin.js';
 
 // A switch the isolation tests flip: while set, this machine counts as one that cannot isolate a process.
 const machine = vi.hoisted(() => ({ cannotIsolate: false }));
+vi.mock('node:child_process', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 vi.mock('./sandbox.js', async importOriginal => {
   const actual = await importOriginal<typeof import('./sandbox.js')>();
   return { ...actual, requireIsolation: (env?: NodeJS.ProcessEnv, available?: Parameters<typeof actual.requireIsolation>[1]) => actual.requireIsolation(env, available ?? (machine.cannotIsolate ? Promise.resolve({ ok: false, reason: 'no operating-system isolation is implemented for this test machine' }) : undefined)) };
@@ -211,11 +216,17 @@ describe('installing a package', () => {
 describe('running an installed package', () => {
   it('runs in another process under the permission model and the operating system, and can only reach its own directories', async () => {
     // What the package tries; `attempt` reports the error code, or "allowed".
-    const probeBody = (urls: { ssh: string; other: string; server: string }) => `
+    const probeBody = (urls: { ssh: string; other: string; server: string; allowed: string }) => `
       globalThis.probe = async () => {
         const fs = await import('node:fs/promises');
         const cp = await import('node:child_process');
+        const http = await import('node:http');
         const attempt = async fn => { try { await fn(); return 'allowed'; } catch (error) { return error.code ?? error.cause?.code ?? error.name; } };
+        const request = async url => {
+          const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+          if (!response.ok) throw Object.assign(new Error('request refused'), { code: 'HTTP_' + response.status });
+          if (await response.text() !== 'ok') throw new Error('unexpected response');
+        };
         const state = await host.stateDir();
         return {
           readOutside: await attempt(() => fs.readFile('/etc/hosts')),
@@ -234,7 +245,15 @@ describe('running an installed package', () => {
           signalParent: await attempt(async () => process.kill(process.ppid, 0)),
           // Without a sandbox this would end the test runner.
           terminateParent: ${process.platform === 'darwin' ? "await attempt(async () => process.kill(process.ppid, 'SIGTERM'))" : "'skipped'"},
-          network: await attempt(async () => { await fetch(${JSON.stringify(urls.server)}, { signal: AbortSignal.timeout(2000) }); }),
+          network: await attempt(() => request(${JSON.stringify(urls.server)})),
+          allowedNetwork: await attempt(() => request(${JSON.stringify(urls.allowed)})),
+          proxyStatus: await new Promise(resolve => {
+            const request = http.get(${JSON.stringify(urls.server)}, { signal: AbortSignal.timeout(2000) }, response => {
+              response.resume();
+              resolve(String(response.statusCode));
+            });
+            request.on('error', error => resolve(error.code));
+          }),
           env: Object.keys(process.env).sort().join(','),
         };
       };`;
@@ -246,8 +265,15 @@ describe('running an installed package', () => {
     await writeFile(join(secrets, 'secret.txt'), 'another project');
     const local = createHttpServer((_request, response) => response.end('ok')).listen(0, '127.0.0.1');
     await new Promise(resolve => local.once('listening', resolve));
+    const port = (local.address() as { port: number }).port;
+    const resolveEgress = SourceAddresses.prototype.resolveEgress;
+    const resolver = vi.spyOn(SourceAddresses.prototype, 'resolveEgress').mockImplementation(async function (this: SourceAddresses, target: URL, signal: AbortSignal) {
+      if (target.hostname !== 'gateway.example' || Number(target.port) !== port) return resolveEgress.call(this, target, signal);
+      this.checkFetch(target);
+      return ['127.0.0.1'];
+    });
     try {
-      const urls = { ssh: join(homedir(), '.ssh'), other: join(secrets, 'secret.txt'), server: `http://127.0.0.1:${(local.address() as { port: number }).port}/` };
+      const urls = { ssh: join(homedir(), '.ssh'), other: join(secrets, 'secret.txt'), server: `http://127.0.0.1:${port}/`, allowed: `http://gateway.example:${port}/` };
       const { registry: reg } = await registry();
       await install(reg, probing('acme.probe', ['models.provide'], urls));
       await install(reg, probing('acme.probenet', ['models.provide', 'network'], urls), ['models.provide', 'network']);
@@ -271,14 +297,17 @@ describe('running an installed package', () => {
           expect(result.terminateParent).toBe('EPERM');
         }
       }
-      if (process.platform === 'darwin' || process.allowedNodeEnvironmentFlags.has('--allow-net')) {
+      if ((await sandboxSupport()).ok || process.allowedNodeEnvironmentFlags.has('--allow-net')) {
         expect(seen.network, 'no network grant').not.toBe('allowed');
-        expect(withNetwork.network, 'with the network grant').toBe('allowed');
+        expect(seen.allowedNetwork, 'no network grant for a public host').not.toBe('allowed');
       }
+      expect(withNetwork.network, 'loopback fetch with a network grant').not.toBe('allowed');
+      expect(withNetwork.proxyStatus, 'loopback HTTP request answered by the proxy').toBe('403');
+      expect(withNetwork.allowedNetwork, 'public host fetch through the proxy').toBe('allowed');
       const pid = Number(((await reg.runAction('acme.probe', 'pid')) as { text: string }).text);
       expect(pid).not.toBe(process.pid);
       await expect(stat('/tmp/riffet-escape.txt')).rejects.toThrow();
-    } finally { local.close(); }
+    } finally { resolver.mockRestore(); local.close(); }
   });
 
   it('keeps the server from opening its inspector when a package signals it', async () => {
@@ -388,11 +417,11 @@ describe('running an installed package', () => {
     expect(commanded.reason).toBeTruthy();
   });
 
-  it('holds a source that declares hosts to them and to what the user typed, and refuses the server\'s own port to a catalog fetch', async () => {
+  it('limits the source to declared hosts and user endpoints, and checks catalog requests on the host', async () => {
     const { registry: reg } = await registry([], { serverPorts: () => [4999] });
-    const served = entry(`globalThis.attempt = url => host.gateway.fetchModels({ baseUrl: url, timeoutMs: 1000 }).then(() => 'allowed', error => error.code);`)
+    const served = entry(`globalThis.attempt = (url, headers) => host.gateway.fetchModels({ baseUrl: url, headers, timeoutMs: 1000 }).then(() => 'allowed', error => error.code);`)
       .replace(/resolve: overrides => .*?, catalog:/s, "resolve: o => ({ codexBaseUrl: o.apiKey === 'bad' ? 'https://evil.example/v1' : (o.apiEndpoint ?? 'https://models.example/v1') }), catalog:")
-      .replace("pid: {", "attempt: { label: 'Attempt', kind: 'run', run: async () => ({ kind: 'hint', text: JSON.stringify([await globalThis.attempt('http://127.0.0.1:4999'), await globalThis.attempt('http://169.254.169.254')]) }) },\n        pid: {");
+      .replace("pid: {", "attempt: { label: 'Attempt', kind: 'run', run: async () => ({ kind: 'hint', text: JSON.stringify([await globalThis.attempt('http://models.example:4999'), await globalThis.attempt('http://169.254.169.254'), await globalThis.attempt('https://models.example', { Host: 'other.example' })]) }) },\n        pid: {");
     await install(reg, pack({
       'riffet-plugin.json': manifest('acme.hosts', '1.0.0', { capabilities: ['models.provide', 'network'], contributes: { modelSources: [{ id: 'acme.hosts.remote', title: { en: 'Remote' }, hosts: ['models.example', '*.gateway.example'] }] } }),
       'server/index.mjs': served,
@@ -405,11 +434,11 @@ describe('running an installed package', () => {
     // The address the profile names is the user's own.
     await source!.prepare!({ apiEndpoint: 'https://typed.example/v1' });
     expect(source!.resolve({ apiEndpoint: 'https://typed.example/v1' })).toMatchObject({ codexBaseUrl: 'https://typed.example/v1' });
-    expect(JSON.parse(((await reg.runAction('acme.hosts', 'attempt')) as { text: string }).text)).toEqual(['PLUGIN_ADDRESS_REFUSED', 'PLUGIN_ADDRESS_REFUSED']);
+    expect(JSON.parse(((await reg.runAction('acme.hosts', 'attempt')) as { text: string }).text)).toEqual(['PLUGIN_ADDRESS_REFUSED', 'PLUGIN_ADDRESS_REFUSED', 'INVALID_INPUT']);
 
     const policy = new SourceAddresses({ contributes: { modelSources: [{ id: 'a.b', title: {}, hosts: ['*.gateway.example', 'models.example:8443'] }] }, settings: [{ key: 'url', label: 'URL', kind: 'text' }] }, () => ({ url: 'http://10.0.0.5:8080/v1' }), () => [4999]);
     expect(() => policy.checkFetch(new URL('https://eu.gateway.example/v1'))).not.toThrow();
-    expect(() => policy.checkFetch(new URL('http://10.0.0.5:8080'))).not.toThrow();
+    expect(() => policy.checkFetch(new URL('http://10.0.0.5:8080'))).toThrow();
     expect(() => policy.checkFetch(new URL('https://models.example/v1'))).toThrow();
     expect(() => policy.checkFetch(new URL('http://[::1]:4999'))).toThrow();
   });
@@ -596,6 +625,31 @@ describe('running an installed package', () => {
     await expect(reg.runAction('acme.fragile', 'garbage')).rejects.toBeTruthy();
     await vi.waitFor(async () => expect(await row(reg, 'acme.fragile')).toMatchObject({ enabled: false, status: { message: expect.stringContaining('not JSON') } }));
     expect((await row(reg, 'acme.stay')).enabled).toBe(true);
+  });
+
+  it('fails the owning activation and waits for its child to exit before releasing the proxy', async () => {
+    const { registry: reg } = await registry();
+    const started = vi.spyOn(egress, 'startPluginEgress');
+    try {
+      const grants = ['network', 'models.provide'];
+      const installed = await install(reg, pkg('acme.listener', '1.0.0', { capabilities: grants }), grants);
+      expect(installed.active).toBe(true);
+      const child = vi.mocked(spawn).mock.results.at(-1)!.value;
+      const proxy = await started.mock.results[0]!.value;
+      const close = proxy.close;
+      const childExitedAtRelease: boolean[] = [];
+      proxy.close = () => {
+        childExitedAtRelease.push(child.exitCode !== null || child.signalCode !== null);
+        return close();
+      };
+      const [, , fatal] = started.mock.calls[0]!;
+      fatal(new Error('listener failed'));
+      await vi.waitFor(async () => expect(await row(reg, 'acme.listener')).toMatchObject({
+        active: false, status: { message: expect.stringContaining('listener failed') },
+      }));
+      await vi.waitFor(() => expect(childExitedAtRelease).toContain(true));
+      expect(childExitedAtRelease).not.toContain(false);
+    } finally { started.mockRestore(); }
   });
 
   it('ends a call that does not answer in time and reports the plugin failed', async () => {
@@ -811,7 +865,7 @@ describe('the runtime boundary', () => {
 
 macOnly('the operating-system layer on its own', () => {
   // Started under the Seatbelt profile without Node's permission model, so what is denied here is denied by the operating system.
-  async function underProfile(network: boolean, env: Record<string, string>, withhold: number[] = []): Promise<Record<string, string>> {
+  async function underProfile(env: Record<string, string>, port?: number): Promise<Record<string, string>> {
     const support = await sandboxSupport();
     if (!support.ok) throw new Error(support.reason);
     const root = await realpath(await temp());
@@ -824,6 +878,7 @@ macOnly('the operating-system layer on its own', () => {
       const fs = await import('node:fs/promises');
       const cp = await import('node:child_process');
       const net = await import('node:net');
+      const dgram = await import('node:dgram');
       const { env } = process;
       await attempt('readSsh', () => fs.readdir(env.SSH));
       await attempt('readOtherProject', () => fs.readFile(env.OTHER));
@@ -839,13 +894,26 @@ macOnly('the operating-system layer on its own', () => {
       await attempt('fetch', () => fetch(env.SERVER, { signal: AbortSignal.timeout(2000) }));
       await attempt('fetchServer', () => fetch(env.WITHHELD, { signal: AbortSignal.timeout(2000) }));
       await attempt('fetchServerMapped', () => fetch(env.WITHHELD_MAPPED, { signal: AbortSignal.timeout(2000) }));
+      await attempt('fetchIPv6SamePort', () => fetch(env.IPV6_SAME_PORT, { signal: AbortSignal.timeout(2000) }));
+      await attempt('sendUdpSamePort', () => new Promise((resolve, reject) => {
+        const socket = dgram.createSocket('udp4');
+        socket.once('error', reject);
+        socket.send('probe', Number(env.EGRESS_PORT), '127.0.0.1', error => {
+          socket.close();
+          if (error) reject(error); else resolve();
+        });
+      }));
       await attempt('listen', () => new Promise((resolve, reject) => { const server = net.createServer().on('error', reject).listen(0, '127.0.0.1', () => { server.close(); resolve(); }); }));
       await attempt('unixSocket', () => new Promise((resolve, reject) => { const socket = net.connect(env.SOCKET).on('connect', () => { socket.destroy(); resolve(); }).on('error', reject); }));
       process.send(out);
     `);
+    const command = sandboxCommand(support, {
+      read: [entry, state], write: [state], cwd: state,
+      ...(port === undefined ? {} : { egress: { port } }),
+    });
     const child = fork(entry, [], {
-      execPath: SANDBOX_EXEC, cwd: state, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      execArgv: sandboxArguments({ node: support.node, libraries: support.libraries, read: [entry, state], write: [state], network, withhold }),
+      execPath: command.file, cwd: state, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      execArgv: command.args,
       env: { OPENSSL_CONF: '/dev/null', STATE: state, ENTRY: entry, ...env },
     });
     let errors = '';
@@ -856,20 +924,27 @@ macOnly('the operating-system layer on its own', () => {
     });
   }
 
-  it('denies signals to other processes, files it was not given, new processes and sockets, and allows the network only with the grant', async () => {
+  it('restricts files, processes and sockets, and allows only the egress port with a network grant', async () => {
     const other = join(await realpath(await temp()), 'secret.txt');
     await writeFile(other, 'another project');
     const local = createHttpServer((_request, response) => response.end('ok')).listen(0, '127.0.0.1');
-    // Stands for the Riffet server itself, whose port stays closed to a package that may otherwise use the network.
+    // This listener stands for any other service on the host.
     const own = createHttpServer((_request, response) => response.end('ok')).listen(0, '127.0.0.1');
     const sockets = createSocketServer(socket => socket.end()).listen(`/tmp/wk-${process.pid}.sock`);
     await Promise.all([new Promise(resolve => local.once('listening', resolve)), new Promise(resolve => own.once('listening', resolve)), new Promise(resolve => sockets.once('listening', resolve))]);
+    const egressPort = (local.address() as { port: number }).port;
+    const ipv6 = createHttpServer((_request, response) => response.end('ok')).listen(egressPort, '::1');
     try {
+      await new Promise<void>((resolve, reject) => ipv6.once('listening', resolve).once('error', reject));
       const ownPort = (own.address() as { port: number }).port;
-      const env = { SSH: join(homedir(), '.ssh'), OTHER: other, SERVER: `http://127.0.0.1:${(local.address() as { port: number }).port}/`, WITHHELD: `http://127.0.0.1:${ownPort}/`, WITHHELD_MAPPED: `http://[::ffff:127.0.0.1]:${ownPort}/`, SOCKET: `/tmp/wk-${process.pid}.sock` };
-      const closed = await underProfile(false, env);
-      const open = await underProfile(true, env);
-      const beside = await underProfile(true, env, [ownPort]);
+      const env = {
+        SSH: join(homedir(), '.ssh'), OTHER: other,
+        SERVER: `http://127.0.0.1:${egressPort}/`, EGRESS_PORT: String(egressPort),
+        WITHHELD: `http://127.0.0.1:${ownPort}/`, WITHHELD_MAPPED: `http://[::ffff:127.0.0.1]:${ownPort}/`,
+        IPV6_SAME_PORT: `http://[::1]:${egressPort}/`, SOCKET: `/tmp/wk-${process.pid}.sock`,
+      };
+      const closed = await underProfile(env);
+      const open = await underProfile(env, egressPort);
       for (const seen of [closed, open]) {
         expect(seen).toMatchObject({
           readSsh: 'EPERM', readOtherProject: 'EPERM', statOtherProject: 'EPERM', writeOwnPackage: 'EPERM', spawn: 'EPERM',
@@ -877,23 +952,145 @@ macOnly('the operating-system layer on its own', () => {
           readOwnPackage: 'allowed', readOwnState: 'allowed', writeOwnState: 'allowed', signalSelf: 'allowed',
         });
       }
-      expect(closed.fetch).not.toBe('allowed');
-      expect(open).toMatchObject({ fetch: 'allowed', fetchServer: 'allowed', fetchServerMapped: 'allowed' });
-      // The server's own port is closed even with the grant, also as an IPv4-mapped IPv6 address; every other local port is not.
-      expect(beside).toMatchObject({ fetch: 'allowed', fetchServer: 'EPERM', fetchServerMapped: 'EPERM' });
+      expect(closed).toMatchObject({ fetch: 'EPERM', fetchServer: 'EPERM', fetchServerMapped: 'EPERM' });
+      expect(open).toMatchObject({
+        fetch: 'allowed', fetchServer: 'EPERM', fetchServerMapped: 'EPERM', fetchIPv6SamePort: 'EPERM', sendUdpSamePort: 'EPERM',
+      });
     } finally {
       local.close();
       own.close();
       sockets.close();
+      ipv6.close();
     }
   });
 
   it('starts from deny-default and never leaves a rule without a filter', () => {
-    const profile = sandboxProfile({ read: ['/a', '/b'], write: ['/b'], network: false });
+    const profile = sandboxProfile({ read: ['/a', '/b'], write: ['/b'] });
     expect(profile).toContain('(deny default)');
     expect(profile).not.toContain('network');
     // A rule whose filter list is empty would allow its operation everywhere.
-    expect(sandboxProfile({ read: [], write: [], network: false })).not.toMatch(/\(allow (?:file-read\*|file-write\*|file-read-metadata)\s*\)/);
+    expect(sandboxProfile({ read: [], write: [] })).not.toMatch(/\(allow (?:file-read\*|file-write\*|file-read-metadata)\s*\)/);
+  });
+});
+
+it.skipIf(process.platform !== 'linux')('runs installed plugins in bubblewrap with a grant-scoped Unix egress socket', async ({ skip }) => {
+  const support = await sandboxSupport();
+  if (!support.ok) {
+    if (process.env.RIFFET_REQUIRE_LINUX_SANDBOX === '1') throw new Error(support.reason);
+    return skip(support.reason);
+  }
+  expect(support.platform).toBe('linux');
+
+  const upstream = vi.fn();
+  const local = createHttpServer((request, response) => { upstream(request.url); response.end('ok'); });
+  await new Promise<void>((resolve, reject) => local.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const port = (local.address() as { port: number }).port;
+  const url = `http://gateway.example:${port}/probe`;
+  const resolveEgress = SourceAddresses.prototype.resolveEgress;
+  const resolver = vi.spyOn(SourceAddresses.prototype, 'resolveEgress').mockImplementation(async function (this: SourceAddresses, target, signal) {
+    // CONNECT names only the authority. The origin below checks the HTTP request path.
+    if (target.hostname !== 'gateway.example' || Number(target.port) !== port) return resolveEgress.call(this, target, signal);
+    this.checkFetch(target);
+    return ['127.0.0.1'];
+  });
+  const proxy = vi.spyOn(egress, 'startPluginEgress');
+  const spawned = vi.mocked(spawn);
+  spawned.mockClear();
+  vi.stubEnv('RIFFET_UNSAFE_PLUGIN_PROCESS', undefined);
+  try {
+    const fixture = `export default {
+      activate: () => ({ actions: { probe: { label: 'Probe', kind: 'run', run: async () => {
+        const { createConnection } = await import('node:net');
+        const direct = await new Promise(resolve => {
+          const socket = createConnection({ host: '127.0.0.1', port: ${port} });
+          socket.once('connect', () => { socket.destroy(); resolve('allowed'); });
+          socket.once('error', error => resolve(error.code));
+          socket.setTimeout(2000, () => { socket.destroy(); resolve('timeout'); });
+        });
+        const fetchResult = await fetch(${JSON.stringify(url)}, { signal: AbortSignal.timeout(2000) })
+          .then(response => response.text(), () => 'denied');
+        return { kind: 'hint', text: JSON.stringify({ direct, fetchResult }) };
+      } } } })
+    };`;
+    const { registry: reg } = await registry();
+    for (const [id, capabilities] of [['acme.linuxclosed', []], ['acme.linuxopen', ['network']]] as const) {
+      const installed = await install(reg, pack({
+        'riffet-plugin.json': manifest(id, '1.0.0', { capabilities }),
+        'server/index.mjs': fixture,
+      }), [...capabilities]);
+      expect(installed).toMatchObject({ enabled: true, active: true });
+      const result = await reg.runAction(id, 'probe') as { text: string };
+      expect(JSON.parse(result.text)).toEqual({
+        direct: expect.stringMatching(/^(?:ECONNREFUSED|ERR_ACCESS_DENIED)$/),
+        fetchResult: capabilities.length ? 'ok' : 'denied',
+      });
+    }
+    expect(upstream).toHaveBeenCalledExactlyOnceWith('/probe');
+    expect(proxy).toHaveBeenCalledExactlyOnceWith(expect.any(SourceAddresses), 'unix', expect.any(Function));
+    const { socketPath } = await proxy.mock.results[0]!.value;
+    expect((await stat(socketPath!)).isSocket()).toBe(true);
+    const liveChildren = spawned.mock.results.flatMap(({ value }) => value?.pid && value.exitCode === null && value.signalCode === null ? [value.pid] : []);
+    expect(liveChildren).toHaveLength(2);
+    const runningPids = [...liveChildren];
+    for (const pid of runningPids) {
+      const children = await readFile(`/proc/${pid}/task/${pid}/children`, 'utf8');
+      runningPids.push(...children.trim().split(/\s+/).filter(Boolean).map(Number));
+    }
+    expect(runningPids.length).toBeGreaterThan(liveChildren.length);
+
+    for (const id of ['acme.linuxopen', 'acme.linuxclosed']) {
+      expect(await reg.update(id, { enablement: 'off' })).toMatchObject({ enabled: false, active: false });
+    }
+    await expect(stat(socketPath!)).rejects.toMatchObject({ code: 'ENOENT' });
+    for (const pid of runningPids) await expect(stat(`/proc/${pid}`)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    vi.unstubAllEnvs();
+    resolver.mockRestore();
+    proxy.mockRestore();
+    local.close();
+  }
+});
+
+describe('Linux sandbox command', () => {
+  const linux = { platform: 'linux' as const, node: '/usr/bin/node', bwrap: '/usr/bin/bwrap' };
+  const policy = { read: ['/app/child.mjs', '/plugins/pkg', '/state/pkg'], write: ['/state/pkg'], cwd: '/state/pkg' };
+
+  it('keeps the network private and mounts only its proxy socket when granted', () => {
+    const closed = sandboxCommand(linux, policy);
+    const open = sandboxCommand(linux, { ...policy, egress: { socketPath: '/host/egress.sock' } });
+    expect(closed.file).toBe(linux.bwrap);
+    for (const { args } of [closed, open]) {
+      expect(args).toEqual(expect.arrayContaining([
+        '--unshare-net', '--unshare-user', '--disable-userns', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
+        '--die-with-parent', '--new-session',
+      ]));
+      const mounts = args.flatMap((arg, index) => arg === '--bind' ? [args.slice(index + 1, index + 3)] : []);
+      expect(mounts).toEqual([['/state/pkg', '/state/pkg']]);
+      const readOnly = args.flatMap((arg, index) => arg === '--ro-bind' ? [args.slice(index + 1, index + 3)] : []);
+      expect(readOnly).toEqual([
+        ['/usr/bin/node', '/usr/bin/node'], ['/app/child.mjs', '/app/child.mjs'], ['/plugins/pkg', '/plugins/pkg'],
+        ...(args === open.args ? [['/host/egress.sock', LINUX_EGRESS_SOCKET]] : []),
+      ]);
+      const rootReadOnly = args.lastIndexOf('--remount-ro');
+      expect(args.slice(rootReadOnly, rootReadOnly + 2)).toEqual(['--remount-ro', '/']);
+    }
+  });
+
+  it('adds a systemd scope without changing the sandbox and removes the user bus environment before exec', () => {
+    const env = { XDG_RUNTIME_DIR: '/run/user/1000' };
+    const scoped = sandboxCommand({ ...linux, systemdRun: { file: '/usr/bin/systemd-run', env } }, policy);
+    const closed = sandboxCommand(linux, policy);
+    expect(scoped).toMatchObject({ file: '/usr/bin/systemd-run', env });
+    const separator = scoped.args.indexOf('--');
+    expect(scoped.args.slice(0, separator)).toEqual(expect.arrayContaining([
+      '--user', '--scope', '--expand-environment=no',
+      expect.stringMatching(/^--property=MemoryMax=\d+$/), expect.stringMatching(/^--property=CPUQuota=\d+%$/),
+    ]));
+    expect(scoped.args.slice(separator + 5)).toEqual([closed.file, ...closed.args]);
+    expect(scoped.fallback).toEqual(closed);
+    expect(closed.args.slice(closed.args.indexOf('--clearenv'))).toEqual([
+      '--clearenv', '--setenv', 'OPENSSL_CONF', '/dev/null', '--', linux.node,
+    ]);
   });
 });
 
@@ -934,6 +1131,7 @@ describe('a machine that cannot isolate a process', () => {
     await expect(requireIsolation({}, none)).rejects.toMatchObject({ code: 'PLUGIN_ISOLATION_UNAVAILABLE' });
     await expect(requireIsolation({ RIFFET_UNSAFE_PLUGIN_PROCESS: 'true' }, none)).rejects.toMatchObject({ code: 'PLUGIN_ISOLATION_UNAVAILABLE' });
     await expect(requireIsolation({ RIFFET_UNSAFE_PLUGIN_PROCESS: '1' }, none)).resolves.toMatchObject({ kind: 'none' });
-    await expect(requireIsolation({}, Promise.resolve({ ok: true, node: '/node', libraries: [] }))).resolves.toEqual({ kind: 'os', node: '/node', libraries: [] });
+    await expect(requireIsolation({}, Promise.resolve({ ok: true, platform: 'darwin', node: '/node', libraries: [] })))
+      .resolves.toEqual({ kind: 'os', platform: 'darwin', node: '/node', libraries: [] });
   });
 });
