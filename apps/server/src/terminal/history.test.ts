@@ -190,6 +190,33 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     await vi.waitFor(() => expect(store.getTerminal(terminal.id).state).toBe('exited'), { timeout: 5_000 });
     expect(store.getSession(session.id).state).toBe('idle');
     expect(store.getSession(session.id).error).toBeUndefined();
+
+    // When control mode attaches after the ready prompt was already painted (initial attach race
+    // or server reattach), the live stream only observes later output; exit handling must still
+    // check the retained pane for readiness before reporting a startup failure.
+    const reattached = await cursor([
+      "printf '  → Plan, search, build anything\\n'",
+      'while [ ! -f after-reattach ]; do sleep 0.02; done',
+      "printf 'Error: an example quoted after reattach\\n'",
+      'sleep 0.1',
+      'exit 0',
+    ].join('\n'));
+    await vi.waitFor(async () => expect(await reattached.service.screen(reattached.terminal.id)).toContain('Plan, search, build anything'), { timeout: 5_000 });
+    await reattached.service.closeAll();
+    const reattachedDir = dirname(reattached.database);
+    const restored = new TerminalService(reattached.store, {
+      stateDir: join(reattachedDir, 'state'),
+      behaviour: { resolve: () => agentPanes, launchEnv: () => ({ managed: ['CURSOR_API_KEY'], secrets: ['CURSOR_API_KEY'] }) },
+    });
+    cleanups.push(async () => { await restored.closeAll(); });
+    const seen: TerminalServerMessage[] = [];
+    const unsubscribe = restored.subscribe(reattached.terminal.id, message => seen.push(message), { protocol: 3 });
+    cleanups.push(unsubscribe);
+    await vi.waitFor(() => expect(seen.some(message => message.type === 'snapshot')).toBe(true), { timeout: 5_000 });
+    writeFileSync(join(reattachedDir, 'after-reattach'), '');
+    await vi.waitFor(() => expect(reattached.store.getTerminal(reattached.terminal.id).state).toBe('exited'), { timeout: 5_000 });
+    expect(reattached.store.getSession(reattached.session.id).state).toBe('idle');
+    expect(reattached.store.getSession(reattached.session.id).error).toBeUndefined();
   });
 
   it('seeds a fresh grid and the pane\'s own paste mode before deltas without losing background cells or continued SGR', async () => {

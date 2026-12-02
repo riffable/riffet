@@ -4,6 +4,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Fixes
+
+- An already ready Agent CLI that exits after a server reconnect or fast startup is no longer falsely marked as a startup failure when later output contains an error line.
+
 ## 0.12.0 - 2026-11-30
 
 ### Workbench

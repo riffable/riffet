@@ -334,10 +334,9 @@ export class TerminalStream {
       }
     }
     const behaviour = source?.behaviour ?? this.deps.behaviourFor(info.kind, info.sessionId, isWarmupTerminal(info) ? warmupOf(info).backendId : undefined);
-    let startupError = source && !source.agentReady
-      ? behaviour?.startupError?.(redactSensitiveText(stripTerminalSequences(source.output.text()))) : undefined;
-    if (!startupError && behaviour?.startupError && !source?.agentReady) {
-      startupError = await this.paneStartupError(id, behaviour);
+    let startupError: string | undefined;
+    if (behaviour?.startupError && !source?.agentReady) {
+      startupError = await this.detectStartupError(id, behaviour, source);
       if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     }
     const updated = this.deps.store.updateTerminal(id, { state: 'exited', exitCode: exitCode ?? undefined, ownerId: undefined, epoch: info.epoch + 1 });
@@ -352,12 +351,16 @@ export class TerminalStream {
     await this.deps.killSession(id).catch(() => undefined);
   }
 
-  private async paneStartupError(id: string, behaviour: TerminalBehaviour): Promise<string | undefined> {
+  private async detectStartupError(id: string, behaviour: TerminalBehaviour, source?: TerminalRuntime): Promise<string | undefined> {
+    // The control stream only carries output emitted after tmux -C attached (or after a reattach),
+    // so check the retained pane for readiness before interpreting stream text as a startup failure.
     const captured = await this.deps.tmux(['capture-pane', '-p', '-J', '-S', `-${STARTUP_SCAN_LINES}`, '-t', terminalName(id)]).catch(() => undefined);
-    if (!captured?.trim()) return undefined;
-    const text = redactSensitiveText(stripTerminalSequences(captured));
-    if (behaviour.ready?.(text)) return undefined;
-    return behaviour.startupError?.(text);
+    const paneText = captured?.trim() ? redactSensitiveText(stripTerminalSequences(captured)) : undefined;
+    if (paneText && behaviour.ready?.(paneText)) return undefined;
+    const streamText = source?.output.length ? redactSensitiveText(stripTerminalSequences(source.output.text())) : undefined;
+    if (streamText && behaviour.ready?.(streamText)) return undefined;
+    return (streamText ? behaviour.startupError?.(streamText) : undefined)
+      ?? (paneText ? behaviour.startupError?.(paneText) : undefined);
   }
 
   scheduleSnapshot(id: string): void {

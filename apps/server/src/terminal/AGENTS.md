@@ -43,3 +43,4 @@ Riffet 私有 tmux 服务器上的终端：创建与回收 pane，经 control mo
 - 孤儿 tmux 服务器或残留终端：`orphans.ts#listRiffetTmuxServers`，回收日志 `reaped stray terminal sessions`、`ended unreachable tmux servers`（无 scope，按文本过滤 `riffet logs`）。
 - Codex 终端被报连接冲突：端点验证先看启动记录与 `service.ts#inspectPane` 的共享 `list-panes -a`，进程扫描只是回退；未验证只读为重连，只有证明用了别的 app-server 才是冲突。
 - 终端状态在 `terminals` 表（`apps/server/src/store.ts`），`epoch` 在退出与被预热认领时递增。
+- 已就绪的 CLI 正常退出却被标为启动失败：检查 `stream.ts#detectStartupError`。`tmux -C` 异步附着或重连后，`source.output` 只含附着之后的增量输出，`source.agentReady` 可能仍为 `false`；判定启动失败前必须先读保留 pane 检查 `behaviour.ready`，不能单凭增量流文本命中 `startupError` 就短路跳过。
