@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
-import { OUTPUT_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { FileChange, FileChangeStatus, OutputAccuracy, SessionOutputDiff, SessionOutputsSummary } from '../../../../packages/contracts/src/sync.js';
 import { textLineDelta, toolFileChanges } from '../../../../packages/timeline/src/lineDiff.js';
 import type { RowContent } from '../../../../packages/timeline/src/rows.js';
@@ -209,6 +209,11 @@ export interface OutputAggregateOptions {
 
 function buildBuckets(records: readonly StoredRowOutput[], root?: string): Map<string, PathBucket> {
   const byPath = new Map<string, PathBucket>();
+  addRecords(byPath, records, root);
+  return byPath;
+}
+
+function addRecords(byPath: Map<string, PathBucket>, records: readonly StoredRowOutput[], root?: string): void {
   for (const record of records) {
     const normalized = normalizeOutputPath(record.path, root);
     if (!normalized.path) continue;
@@ -257,7 +262,6 @@ function buildBuckets(records: readonly StoredRowOutput[], root?: string): Map<s
       bucket.estimatedLastStatus = record.status;
     }
   }
-  return byPath;
 }
 
 function isReadableCasHash(hash: string | null): boolean {
@@ -294,73 +298,60 @@ function segmentDelta(
 export function aggregateSessionOutputs(records: readonly StoredRowOutput[], options: OutputAggregateOptions = {}): SessionOutputsSummary {
   const byPath = buildBuckets(records, options.root);
   const resolved: FileChange[] = [];
-
   for (const bucket of byPath.values()) {
-    const activeSegments = bucket.segments.filter(seg => seg.preHash !== seg.postHash);
+    const change = resolveBucket(bucket, options);
+    if (change) resolved.push(change);
+  }
+  resolved.reverse();
+  return { items: resolved.slice(0, options.maxOutputs ?? OUTPUT_BUDGET.maxOutputs), total: resolved.length };
+}
 
-    if (bucket.segments.length && !bucket.hasEstimated) {
-      if (!activeSegments.length) continue;
-      const firstPre = activeSegments[0]!.preHash;
-      const lastPost = activeSegments.at(-1)!.postHash;
-      if (firstPre === lastPost) continue;
-      const status: FileChangeStatus = firstPre === null && lastPost !== null
-        ? 'created'
-        : firstPre !== null && lastPost === null
-          ? 'deleted'
-          : 'modified';
-      const binary = activeSegments.some(seg => seg.binary);
-      let added = 0;
-      let removed = 0;
-      if (!binary) {
-        for (const seg of activeSegments) {
-          const delta = segmentDelta(seg, options.readBlob, options.diffCache);
-          added += delta.added;
-          removed += delta.removed;
-        }
-      }
-      const hasSnapshotDiff = binary || (isReadableCasHash(firstPre) && isReadableCasHash(lastPost) && (firstPre !== null || lastPost !== null));
-      resolved.push({
-        path: bucket.path,
-        added,
-        removed,
-        created: status === 'created',
-        status,
-        ...(binary ? { binary: true } : {}),
-        ...(bucket.outsideProject ? { outsideProject: true } : {}),
-        accuracy: 'exact',
-        hasSnapshotDiff,
-        ...(bucket.updatedAt ? { updatedAt: bucket.updatedAt } : {}),
-      });
-      continue;
-    }
+/** Cold subagent summaries use the same rules, yielding across query batches and file buckets. */
+export async function aggregateColdOutputs(
+  batches: AsyncIterable<StoredRowOutput[]>,
+  options: OutputAggregateOptions,
+  nextSlice: () => Promise<boolean>,
+): Promise<FileChange[] | undefined> {
+  const byPath = new Map<string, PathBucket>();
+  for await (const batch of batches) addRecords(byPath, batch, options.root);
+  const limit = options.maxOutputs ?? OUTPUT_BUDGET.maxOutputs;
+  const resolved: FileChange[] = [];
+  let count = 0;
+  if (!await nextSlice()) return undefined;
+  for (const bucket of byPath.values()) {
+    if (++count % SERVER_BUDGET.coldTimelineScanRows === 0 && !await nextSlice()) return undefined;
+    const change = resolveBucket(bucket, options);
+    if (change) resolved.push(change);
+    if (resolved.length > 2 * limit) resolved.splice(0, limit);
+  }
+  return resolved.slice(-limit);
+}
 
-    // Estimated-only (legacy/imported/oversized) or mixed bucket.
-    const createdThenDeleted = !activeSegments.length && bucket.estimatedFirstStatus === 'created' && bucket.estimatedLastStatus === 'deleted';
-    if (createdThenDeleted) continue;
+function resolveBucket(bucket: PathBucket, options: OutputAggregateOptions): FileChange | undefined {
+  const activeSegments = bucket.segments.filter(seg => seg.preHash !== seg.postHash);
 
-    let added = bucket.estimatedAdded;
-    let removed = bucket.estimatedRemoved;
-    const binary = bucket.estimatedBinary || activeSegments.some(seg => seg.binary);
+  if (bucket.segments.length && !bucket.hasEstimated) {
+    if (!activeSegments.length) return undefined;
+    const firstPre = activeSegments[0]!.preHash;
+    const lastPost = activeSegments.at(-1)!.postHash;
+    if (firstPre === lastPost) return undefined;
+    const status: FileChangeStatus = firstPre === null && lastPost !== null
+      ? 'created'
+      : firstPre !== null && lastPost === null
+        ? 'deleted'
+        : 'modified';
+    const binary = activeSegments.some(seg => seg.binary);
+    let added = 0;
+    let removed = 0;
     if (!binary) {
       for (const seg of activeSegments) {
         const delta = segmentDelta(seg, options.readBlob, options.diffCache);
         added += delta.added;
         removed += delta.removed;
       }
-    } else {
-      added = 0;
-      removed = 0;
     }
-
-    const firstPre = activeSegments[0]?.preHash;
-    const lastPost = activeSegments.at(-1)?.postHash;
-    const status: FileChangeStatus = bucket.estimatedLastStatus === 'deleted' || (lastPost === null && !bucket.estimatedLastStatus)
-      ? 'deleted'
-      : bucket.estimatedFirstStatus === 'created' || firstPre === null
-        ? 'created'
-        : 'modified';
-    const hasSnapshotDiff = activeSegments.length > 0 && (binary || (isReadableCasHash(firstPre ?? null) && isReadableCasHash(lastPost ?? null)));
-    resolved.push({
+    const hasSnapshotDiff = binary || (isReadableCasHash(firstPre) && isReadableCasHash(lastPost) && (firstPre !== null || lastPost !== null));
+    return {
       path: bucket.path,
       added,
       removed,
@@ -368,15 +359,50 @@ export function aggregateSessionOutputs(records: readonly StoredRowOutput[], opt
       status,
       ...(binary ? { binary: true } : {}),
       ...(bucket.outsideProject ? { outsideProject: true } : {}),
-      accuracy: activeSegments.length > 0 && !bucket.hasEstimated ? 'exact' : 'estimated',
+      accuracy: 'exact',
       hasSnapshotDiff,
       ...(bucket.updatedAt ? { updatedAt: bucket.updatedAt } : {}),
-    });
+    };
   }
 
-  resolved.reverse();
-  const limit = options.maxOutputs ?? OUTPUT_BUDGET.maxOutputs;
-  return { items: resolved.slice(0, limit), total: resolved.length };
+  // Estimated-only (legacy/imported/oversized) or mixed bucket.
+  const createdThenDeleted = !activeSegments.length && bucket.estimatedFirstStatus === 'created' && bucket.estimatedLastStatus === 'deleted';
+  if (createdThenDeleted) return undefined;
+
+  let added = bucket.estimatedAdded;
+  let removed = bucket.estimatedRemoved;
+  const binary = bucket.estimatedBinary || activeSegments.some(seg => seg.binary);
+  if (!binary) {
+    for (const seg of activeSegments) {
+      const delta = segmentDelta(seg, options.readBlob, options.diffCache);
+      added += delta.added;
+      removed += delta.removed;
+    }
+  } else {
+    added = 0;
+    removed = 0;
+  }
+
+  const firstPre = activeSegments[0]?.preHash;
+  const lastPost = activeSegments.at(-1)?.postHash;
+  const status: FileChangeStatus = bucket.estimatedLastStatus === 'deleted' || (lastPost === null && !bucket.estimatedLastStatus)
+    ? 'deleted'
+    : bucket.estimatedFirstStatus === 'created' || firstPre === null
+      ? 'created'
+      : 'modified';
+  const hasSnapshotDiff = activeSegments.length > 0 && (binary || (isReadableCasHash(firstPre ?? null) && isReadableCasHash(lastPost ?? null)));
+  return {
+    path: bucket.path,
+    added,
+    removed,
+    created: status === 'created',
+    status,
+    ...(binary ? { binary: true } : {}),
+    ...(bucket.outsideProject ? { outsideProject: true } : {}),
+    accuracy: activeSegments.length > 0 && !bucket.hasEstimated ? 'exact' : 'estimated',
+    hasSnapshotDiff,
+    ...(bucket.updatedAt ? { updatedAt: bucket.updatedAt } : {}),
+  };
 }
 
 /**

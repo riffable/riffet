@@ -1,8 +1,10 @@
-import type { AuxiliaryModelRef, Run, Session } from '../../../../packages/contracts/src/index.js';
+import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
+import { SERVER_BUDGET, type AuxiliaryModelRef, type Run, type Session } from '../../../../packages/contracts/src/index.js';
 import { auxiliaryEndpoint, type GatewayProfiles } from '../auxiliary/models.js';
 import type { CompletionMetrics } from '../auxiliary/gateway.js';
 import type { AuxiliaryCallRecorder } from '../auxiliary/telemetry.js';
-import { generatedTitlePatch, isPlaceholderTitle, isPromptTitle, TITLE_FROM_AGENT, TITLE_FROM_GENERATED, TITLE_FROM_PROMPT, TITLE_FROM_PROVIDER, titleFromMessage } from '../session-title.js';
+import { eventLoopBusy } from '../loop-health.js';
+import { generatedTitlePatch, isPlaceholderTitle, isPromptTitle, TITLE_FROM_AGENT, TITLE_FROM_GENERATED, TITLE_FROM_PROMPT, TITLE_FROM_PROVIDER, TITLE_FROM_USER, titleFromMessage } from '../session-title.js';
 import type { Store } from '../store.js';
 import { requestTitle, type TitleRequest } from './request.js';
 
@@ -94,19 +96,31 @@ export class TitleService {
 
   /** One backfill pass; resolves to the conversations renamed. */
   async backfill(): Promise<number> {
-    if (this.closed || !this.options.titleModel()) return 0;
     const { store } = this.options;
+    const { signal } = this.abortController;
+    let after: { at: string; id: string } | undefined;
     let named = 0;
-    for (const session of store.listSessions()) {
-      if (this.closed || !this.options.titleModel()) break;
-      if (session.kind !== 'native' || session.archivedAt || this.attempted.has(session.id)) continue;
-      const runs = store.listRuns(session.id);
-      // A conversation still waiting on its first answer belongs to `onRun`, which will see it.
-      if (!runs.some(run => run.state === 'completed')) continue;
-      const firstPrompt = store.firstUserMessage(session.id);
-      if (typeof firstPrompt !== 'string' || !replaceable(session, firstPrompt) || this.options.replacedByRule?.(session)) continue;
-      this.attempted.add(session.id);
-      if (await this.name(session.id, firstPrompt).catch(() => { this.attempted.delete(session.id); return undefined; })) named++;
+    while (!signal.aborted && this.options.titleModel()) {
+      if (eventLoopBusy()) {
+        await delay(SERVER_BUDGET.backgroundBusyRetryMs, undefined, { signal }).catch(() => undefined);
+        continue;
+      }
+      const page = store.titleBackfillPage(after);
+      for (const candidate of page) {
+        if (signal.aborted) return named;
+        // A conversation still waiting on its first answer belongs to `onRun`, which will see it.
+        if (!candidate.completed || this.attempted.has(candidate.id)) continue;
+        const session = store.findSession(candidate.id);
+        if (!session || session.archivedAt || session.titleSource === TITLE_FROM_USER) continue;
+        const firstPrompt = store.firstUserMessage(session);
+        if (typeof firstPrompt !== 'string' || !replaceable(session, firstPrompt) || this.options.replacedByRule?.(session)) continue;
+        if (!this.options.titleModel()) return named;
+        this.attempted.add(session.id);
+        if (await this.name(session.id, firstPrompt).catch(() => { this.attempted.delete(session.id); return undefined; })) named++;
+      }
+      if (page.length < SERVER_BUDGET.titleBackfillBatchSize) break;
+      after = page.at(-1);
+      await yieldTurn();
     }
     return named;
   }
@@ -132,9 +146,8 @@ export class TitleService {
     try { session = store.getSession(run.sessionId); } catch { return; }
     // A discussion's seats are named by it.
     if (session.kind !== 'native' || session.archivedAt || session.origin?.kind === 'council') return;
-    const runs = store.listRuns(session.id);
-    if (run.state === 'completed' && !runs.some(item => item.state === 'completed')) return;
-    const firstPrompt = store.firstUserMessage(session.id) ?? (!session.resumePicker ? runs[0]?.prompt : undefined);
+    if (session.titleSource === TITLE_FROM_USER) return;
+    const firstPrompt = store.firstUserMessage(session) ?? (!session.resumePicker ? store.firstRunPrompt(session.id) : undefined);
     if (typeof firstPrompt !== 'string' || !firstPrompt.trim() || !replaceable(session, firstPrompt) || this.options.replacedByRule?.(session)) return;
     this.attempted.add(session.id);
     const delayMs = this.options.delayMs ?? DEFAULT_DELAY_MS;

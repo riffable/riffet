@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { NativeJob, NativeRunDetails, NativeWorkbenchEvent, Run, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET, type NativeJob, type NativeRunDetails, type NativeWorkbenchEvent, type Run, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { PENDING_ROW_POS, SYNC_BUDGET, type SyncLane, type TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import { buildTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
 import { projectEvents } from '../../../../packages/timeline/src/projectEvents.js';
@@ -14,6 +14,7 @@ import { Journal, laneKey } from '../journal/journal.js';
 import { WorkspaceService } from '../workspace/index.js';
 import { SessionMedia } from './media.js';
 import { TimelineService, type TimelineChange } from './service.js';
+import { TimelineTables } from './tables.js';
 
 const S = 'session-1';
 const stamp = (index: number) => new Date(Date.UTC(2026, 9, 1) + index * 1000).toISOString();
@@ -24,7 +25,7 @@ beforeEach(async () => { dir = await realpath(await mkdtemp(join(tmpdir(), 'riff
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 /** One database, journal, writer and timeline service; `reopen` is a restart. */
-function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebuildSettleMs?: number; jobs?: NativeJob[]; stepRows?: number; chat?: () => FoldChat; idleSince?: string; activity?: (id: string) => { at?: string; running: boolean } | undefined } = {}) {
+function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebuildSettleMs?: number; jobs?: NativeJob[]; stepRows?: number; chat?: () => FoldChat; idleSince?: string; activity?: (id: string) => { at?: string; running: boolean } | undefined; busy?: () => boolean } = {}) {
   const db = new DatabaseSync(path);
   const journal = new Journal(db);
   const writer = JournalLaneWriter.open(journal, S);
@@ -39,7 +40,7 @@ function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebu
     db, journal, listRuns: () => runs, onRunChanged: listener => { runListeners.add(listener); return () => runListeners.delete(listener); },
     nativeChat: chat, listJobs: () => options.jobs ?? [],
     onJobChanged: listener => { jobListeners.add(listener); return () => jobListeners.delete(listener); },
-    coldSweep: false, busy: () => false, activity: options.activity ?? (() => ({ at: options.idleSince ?? new Date().toISOString(), running: false })),
+    coldSweep: false, busy: options.busy ?? (() => false), activity: options.activity ?? (() => ({ at: options.idleSince ?? new Date().toISOString(), running: false })),
     debounceMs: options.debounceMs ?? 5, ...(options.rebuildSettleMs !== undefined ? { rebuildSettleMs: options.rebuildSettleMs } : {}), ...(options.stepRows ? { stepRows: options.stepRows } : {}),
   });
   const frames: TimelineChange[] = [];
@@ -629,15 +630,20 @@ describe('timeline service', () => {
     commit(env, user('u1', 't1', 'review'), tool('k1', 't1', 'task-1', 'in_progress'));
     const child = env.writer.child('task-1', 'agent-7');
     child.turnStarted('c1', stamp(++tick));
-    child.commit({ events: [answer('c-a1', 'c1', 'looking'), tool('c-t1', 'c1', 'sh-1', 'failed', { content: [{ type: 'diff', path: '/repo/a.ts', oldText: 'one', newText: 'two', observed: true }] })], cursor: '1' });
+    child.commit({ events: [answer('c-a1', 'c1', 'looking'), tool('c-t1', 'c1', 'sh-1', 'failed', { content: [{ type: 'diff', path: '/repo/a.ts', oldText: 'one', newText: 'two', observed: true }] }), tool('c-t2', 'c1', 'task-2', 'completed')], cursor: '1' });
+    const nested = child.child('task-2', 'agent-8');
+    nested.turnStarted('n1', stamp(++tick));
+    nested.commit({ events: [tool('n-t', 'n1', 'sh-2', 'completed', { content: [{ type: 'diff', path: '/repo/b.ts', oldText: 'one', newText: 'three', observed: true }] })], cursor: '1' });
+    nested.turnEnded('n1', 'completed', stamp(++tick));
     child.turnEnded('c1', 'completed', stamp(++tick));
     env.writer.commit({ events: [tool('k1', 't1', 'task-1', 'completed')], cursor: '2' });
     env.writer.turnEnded('t1', 'completed', stamp(++tick));
+    await env.ready('sub:task-2');
     await env.ready('sub:task-1');
     const before = await env.ready();
     const parent = () => withoutSeq(env.all()).find(row => row.kind === 'tool' && row.event.data.toolCallId === 'task-1');
     const summary = parent();
-    expect(summary).toMatchObject({ subagent: { rows: 2, changes: [{ path: '/repo/a.ts' }] } });
+    expect(summary).toMatchObject({ subagent: { rows: 3, changes: [{ path: '/repo/a.ts' }, { path: '/repo/b.ts' }] } });
     env.close();
 
     env = open(join(dir, 'state.db'), { idleSince: stamp(0) });
@@ -652,6 +658,56 @@ describe('timeline service', () => {
     expect(after.generation).not.toBe(before.generation);
     expect(parent()).toEqual(summary);
     env.close();
+  });
+
+  it('hides partial metadata and resumes releasing old truncated blobs after a cold sweep restart', async () => {
+    const dbPath = join(dir, 'old-truncated.db');
+    let env = open(dbPath, { idleSince: stamp(0) });
+    turn(env, 1);
+    await env.ready();
+    const tables = new TimelineTables(env.db);
+    const first = env.journal.putSessionBlob(S, Buffer.from('first legacy row'));
+    const last = env.journal.putSessionBlob(S, Buffer.from('last legacy row'));
+    tables.tx(() => {
+      for (let i = 0; i <= SERVER_BUDGET.coldTimelineDeleteRows; i++) {
+        const hash = i === 0 ? first : i === SERVER_BUDGET.coldTimelineDeleteRows ? last : undefined;
+        const payload = JSON.stringify(hash ? { truncated: { blobRef: hash } } : {});
+        const key = `legacy:${String(i).padStart(6, '0')}`;
+        tables.putRow(S, 'main', {
+          key, pos: i + 10, turn: key, seq: i + 10,
+          rev: 1, deleted: false, kind: 'tool', digest: 'fixture', bytes: Buffer.byteLength(payload),
+        }, payload);
+        tables.putTurn(S, 'main', { turn: key, turnId: key, startPos: i + 10, status: 'completed', rows: 1, at: stamp(0) }, null);
+        tables.putRowOutputs(S, 'main', key, i + 10, [{ path: 'notes.txt', created: false, added: 1, removed: 0, status: 'modified', accuracy: 'estimated' }]);
+      }
+    });
+    env.close();
+
+    const now = Date.now() + 8 * 86_400_000;
+    env = open(dbPath, { idleSince: stamp(0), busy: () => {
+      if ((env.db.prepare("SELECT epoch FROM timeline_heads WHERE lane='main'").get() as { epoch: number }).epoch > 0) env.service.close();
+      return false;
+    } });
+    try {
+      expect(await env.service.sweepCold(now)).toBe(0);
+      expect((env.db.prepare('SELECT COUNT(*) AS n FROM timeline_turns').get() as { n: number }).n).toBeGreaterThan(0);
+      expect(env.service.outline(S, 'main').turnCount).toBe(0);
+      expect(env.service.outputs(S).items).toEqual([]);
+    } finally {
+      env.close();
+    }
+
+    env = open(dbPath, { idleSince: stamp(0) });
+    try {
+      expect(await env.service.sweepCold(now)).toBe(1);
+      expect(env.db.prepare('SELECT COUNT(*) AS n FROM timeline_rows').get()).toEqual({ n: 0 });
+      expect(env.db.prepare('SELECT COUNT(*) AS n FROM timeline_turns').get()).toEqual({ n: 0 });
+      expect(env.db.prepare('SELECT COUNT(*) AS n FROM timeline_row_outputs').get()).toEqual({ n: 0 });
+      expect(env.journal.sessionBlob(S, first)).toBeUndefined();
+      expect(env.journal.sessionBlob(S, last)).toBeUndefined();
+    } finally {
+      env.close();
+    }
   });
 
   it('evicts the oldest idle sessions when folded timeline rows exceed the byte quota, even within the TTL window', async () => {

@@ -27,6 +27,8 @@ verify:
 
 ## 排障
 
+- 后台补标题阻塞事件循环时，检查 `Store.titleBackfillPage` 是否按活动时间和会话 ID 使用 `sessions_title_backfill` 索引。已归档、手工命名的会话在 SQL 中排除。导入的会话等日志中能读到第一条用户消息再判断旧标题，本地新会话可只读首个 Run 的 prompt。
+
 - `agent_call`、`agent_wait` 的前台等待从请求入口计时，最多 300 秒，并给调用方的 MCP 单次请求预留 15 秒（未声明超时按 60 秒算）。仅调用方回合被明确停止时才联动停止前台等待的子调用；连接断开、收到 `notifications/cancelled`、调用方正常结束（`completed`/`failed`/非取消类 `interrupted`）或被新的 `agent_wait` 取代时均不误停子调用。
 - Agent 调用报并发上限或结果迟迟未回投时，按 `agent_call_turns.run_id` 查 `runs`。并发名额只看该轮是否结束。若已 `interrupted` 但投递仍为 `uncertain`，名额已释放，`deliveredAt` 留空；迟到回执认领后等实际结局，或在 `queueReleasedAt` 写入后交还中断结果。
 - 协作席位的首次设定取当前格式的 `brief`，回看历史发言则按保存的 `runId` 读取 `Run.prompt` 并核对会话的讨论归属。结构化记录是另一个回合，用 `recordRunId` 定位；旧记录缺少关联时不按时间猜测。

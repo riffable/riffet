@@ -1,21 +1,17 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { SERVER_BUDGET, STORAGE_BUDGET, type Run } from '../../../../packages/contracts/src/index.js';
-import type { FileChange, SyncLane } from '../../../../packages/contracts/src/sync.js';
+import type { SyncLane } from '../../../../packages/contracts/src/sync.js';
 import type { Journal } from '../journal/journal.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { reclaimFreePages } from '../sqlite-storage.js';
 import { generationOf } from './fold.js';
-import type { TimelineTables } from './tables.js';
+import type { StoredSubagentSummary, TimelineTables } from './tables.js';
 
 const TERMINAL_RUNS = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const RUNNING_STATES = new Set(['starting', 'running', 'waiting', 'cancelling']);
-/** Rows a cold drop deletes per transaction; the event loop is yielded between chunks. */
-const COLD_CHUNK_ROWS = 2_000;
-/** Rows of the job check read per turn of the event loop. */
-const COLD_SCAN_ROWS = 500;
 const COLD_FIRST_MS = 5 * 60_000;
 const COLD_EVERY_MS = 6 * 60 * 60_000;
-const COLD_RETRY_MS = 30_000;
 
 const laneId = (sessionId: string, lane: SyncLane) => `${sessionId}\n${lane}`;
 
@@ -24,13 +20,14 @@ export interface ColdTimelineSweeperDeps {
   journal: Journal;
   tables: TimelineTables;
   listRuns: (sessionId: string) => Run[];
+  hasUnfinishedRuns?: (sessionId: string) => boolean;
   deleted?: (sessionId: string) => boolean;
   activity?: (sessionId: string) => { at?: string; running: boolean } | undefined;
   busy?: () => boolean;
   coldSweep?: false | { firstMs: number; everyMs: number };
   held: (sessionId: string) => boolean;
   clearExpandedFor: (sessionId: string) => void;
-  subagentFileChanges: (sessionId: string, lane: SyncLane) => FileChange[];
+  subagentSummary: (sessionId: string, lane: SyncLane, nextSlice: () => Promise<boolean>) => Promise<StoredSubagentSummary | undefined>;
   tableTx: <T>(fn: () => T) => T;
   releaseBlobs: (sessionId: string, hashes: string[]) => void;
   forgetMemory: (sessionId: string) => void;
@@ -78,17 +75,10 @@ export class ColdTimelineSweeper {
   sweepCold(now = Date.now(), maxBytes = STORAGE_BUDGET.timelineMaxBytes): Promise<number> {
     if (this.sweeping) return this.sweeping;
     const sweep = (async () => {
-      await Promise.resolve();
-      let dropped = 0, after = '';
+      let dropped = 0;
       try {
-        while (!this.closed) {
-          const [sessionId] = this.deps.tables.foldedSessions(after, 1);
-          if (!sessionId) break;
-          after = sessionId;
-          while (!this.closed && (this.deps.busy ?? eventLoopBusy)()) await this.pause(COLD_RETRY_MS);
-          if (this.closed) break;
+        for await (const sessionId of this.headSessions()) {
           if (await this.dropIfCold(sessionId, now)) dropped++;
-          await new Promise<void>(resolve => setImmediate(resolve));
         }
         // Phase 2: enforce total byte quota on remaining folded rows (oldest idle sessions evicted first).
         if (!this.closed && maxBytes > 0) {
@@ -105,6 +95,19 @@ export class ColdTimelineSweeper {
     return sweep;
   }
 
+  private async *headSessions(): AsyncGenerator<string> {
+    let after = '';
+    while (await this.nextSlice()) {
+      const batch = this.deps.tables.headSessions(after, SERVER_BUDGET.coldTimelineScanRows);
+      for (const sessionId of batch) {
+        if (this.closed) return;
+        yield sessionId;
+      }
+      if (batch.length < SERVER_BUDGET.coldTimelineScanRows) break;
+      after = batch.at(-1)!;
+    }
+  }
+
   /**
    * Evicts the least recently active eligible sessions until `timeline_rows` falls within 80% of `maxBytes`.
    * Measures sessions incrementally by PK prefix (yielding between batches and respecting `busy`) instead of
@@ -113,36 +116,25 @@ export class ColdTimelineSweeper {
   private async evictOverQuota(maxBytes: number): Promise<number> {
     const usages: Array<{ sessionId: string; bytes: number; at: number }> = [];
     let total = 0;
-    let after = '';
-    while (!this.closed) {
-      while (!this.closed && (this.deps.busy ?? eventLoopBusy)()) await this.pause(COLD_RETRY_MS);
+    for await (const sessionId of this.headSessions()) {
+      const bytes = await this.sessionBytes(sessionId);
       if (this.closed) return 0;
-      const batch = this.deps.tables.foldedSessions(after, 16);
-      if (!batch.length) break;
-      for (const sessionId of batch) {
-        after = sessionId;
-        const bytes = this.deps.tables.sessionBytes(sessionId);
-        if (bytes > 0) {
-          total += bytes;
-          usages.push({ sessionId, bytes, at: this.sessionLastActivityMs(sessionId) });
-        }
+      if (bytes > 0) {
+        total += bytes;
+        usages.push({ sessionId, bytes, at: this.sessionLastActivityMs(sessionId) });
       }
-      await new Promise<void>(resolve => setImmediate(resolve));
     }
     if (total <= maxBytes) return 0;
     const target = Math.floor(maxBytes * 0.8);
     usages.sort((a, b) => a.at - b.at);
     let dropped = 0;
     for (const candidate of usages) {
-      if (this.closed || total <= target) break;
-      while (!this.closed && (this.deps.busy ?? eventLoopBusy)()) await this.pause(COLD_RETRY_MS);
-      if (this.closed) break;
+      if (total <= target || !await this.nextSlice()) break;
       const completed = await this.dropIfCold(candidate.sessionId, 0, true);
-      const remaining = this.deps.tables.sessionBytes(candidate.sessionId);
+      const remaining = await this.sessionBytes(candidate.sessionId);
       const actuallyFreed = Math.max(0, candidate.bytes - remaining);
       total = Math.max(0, total - actuallyFreed);
       if (completed) dropped += 1;
-      await new Promise<void>(resolve => setImmediate(resolve));
     }
     return dropped;
   }
@@ -165,13 +157,35 @@ export class ColdTimelineSweeper {
     });
   }
 
+  private async nextSlice(): Promise<boolean> {
+    await yieldTurn();
+    while (!this.closed && (this.deps.busy ?? eventLoopBusy)()) await this.pause(SERVER_BUDGET.backgroundBusyRetryMs);
+    return !this.closed;
+  }
+
+  private async sessionBytes(sessionId: string): Promise<number> {
+    let after = { lane: '', key: '' };
+    let total = 0;
+    while (await this.nextSlice()) {
+      const batch = this.deps.tables.sessionByteRows(sessionId, after, SERVER_BUDGET.coldTimelineScanRows);
+      for (const row of batch) total += row.bytes;
+      if (batch.length < SERVER_BUDGET.coldTimelineScanRows) break;
+      after = batch.at(-1)!;
+    }
+    return total;
+  }
+
+  private hasUnfinishedRuns(sessionId: string): boolean {
+    return this.deps.hasUnfinishedRuns?.(sessionId) ?? this.deps.listRuns(sessionId).some(run => !TERMINAL_RUNS.has(run.state));
+  }
+
   private async dropIfCold(sessionId: string, now: number, ignoreAge = false): Promise<boolean> {
     if (this.deps.held(sessionId) || this.deps.deleted?.(sessionId)) return false;
     const heads = this.deps.tables.lanesOf(sessionId);
     if (!heads.length) return false;
     // A lane still being imported is served from its scratch window; leave the session alone.
     if (heads.some(head => head.scratch)) return false;
-    const activeHeads = heads.filter(head => head.headSeq > 0 || head.foldedThrough > 0 || (head.epoch > 0 && this.deps.tables.hasRows(sessionId, head.lane)));
+    const activeHeads = heads.filter(head => head.headSeq > 0 || head.foldedThrough > 0 || (head.epoch > 0 && this.deps.tables.hasLaneData(sessionId, head.lane)));
     if (!activeHeads.length) return false;
     const resumeOnly = activeHeads.every(head => head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0);
     if (!resumeOnly) {
@@ -186,64 +200,62 @@ export class ColdTimelineSweeper {
         );
         if (!at || now - at < SERVER_BUDGET.coldTimelineDays * 86_400_000) return false;
       }
-      if (this.deps.listRuns(sessionId).some(run => !TERMINAL_RUNS.has(run.state))) return false;
+      if (this.hasUnfinishedRuns(sessionId)) return false;
       if (await this.hasJob(sessionId)) return false;
-      if (this.closed || this.deps.held(sessionId)) return false;
+      if (this.closed || this.deps.held(sessionId) || this.deps.deleted?.(sessionId)) return false;
     }
     this.deps.clearExpandedFor(sessionId);
     // Drop subagent lanes first (caching their summaries onto `timeline_heads.summary`), then the main lane.
     const ordered = [...activeHeads.filter(h => h.lane !== 'main'), ...activeHeads.filter(h => h.lane === 'main')];
-    let interrupted = false;
     for (const head of ordered) {
-      if (this.closed || this.deps.held(sessionId)) { interrupted = true; break; }
+      if (this.closed || this.deps.held(sessionId) || this.deps.deleted?.(sessionId) || this.hasUnfinishedRuns(sessionId)) return false;
       const id = laneId(sessionId, head.lane);
       this.dropping.add(id);
-      const resume = head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0 && this.deps.tables.hasRows(sessionId, head.lane);
-      // Snapshot subagent summary before removing its rows so parent tool cards refold identically later.
-      let summary = head.summary;
-      if (head.lane !== 'main' && !resume && this.deps.tables.hasRows(sessionId, head.lane)) {
-        summary = { rows: this.deps.tables.countLive(sessionId, head.lane), changes: this.deps.subagentFileChanges(sessionId, head.lane) };
-      }
-      const released = this.deps.tables.truncatedBlobs(sessionId, head.lane);
-      let left = true;
-      this.deps.tableTx(() => {
-        this.deps.tables.clearTurns(sessionId, head.lane);
+      const nextChunk = async () => await this.nextSlice()
+        && this.dropping.has(id) && !this.deps.held(sessionId) && !this.hasUnfinishedRuns(sessionId);
+      try {
+        const resume = head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0;
         if (!resume) {
+          // Publish the summary and new epoch together before making any old data unreachable.
+          let summary = head.summary;
+          if (head.lane !== 'main' && this.deps.tables.hasRows(sessionId, head.lane)) {
+            summary = await this.deps.subagentSummary(sessionId, head.lane, nextChunk);
+            if (!summary || !await nextChunk()) return false;
+          }
           const epoch = head.epoch + 1;
           this.deps.tables.putHead({
             ...head, epoch, generation: generationOf(head.journalGeneration ?? undefined, epoch),
             headSeq: 0, foldedThrough: 0, journalSeq: 0, ...(summary ? { summary } : {}),
           });
         }
-        left = this.deleteChunk(sessionId, head.lane);
-      });
-      if (released.length) this.deps.releaseBlobs(sessionId, released);
-      this.deps.forgetMemory(sessionId);
-      while (left) {
-        await new Promise<void>(resolve => setImmediate(resolve));
-        if (this.closed || !this.dropping.has(id)) { interrupted = true; break; }
-        this.deps.tableTx(() => { left = this.deleteChunk(sessionId, head.lane); });
+        this.deps.forgetMemory(sessionId);
+        while (this.deps.tableTx(() => this.deps.tables.deleteLaneMetadataChunk(sessionId, head.lane, SERVER_BUDGET.coldTimelineDeleteRows))) {
+          if (!await nextChunk()) return false;
+        }
+        for (;;) {
+          const chunk = this.deps.tableTx(() => this.deps.tables.deleteRowsChunk(sessionId, head.lane, SERVER_BUDGET.coldTimelineDeleteRows));
+          if (chunk.hashes.length) this.deps.releaseBlobs(sessionId, chunk.hashes);
+          if (chunk.count < SERVER_BUDGET.coldTimelineDeleteRows) break;
+          if (!await nextChunk()) return false;
+        }
+      } finally {
+        this.dropping.delete(id);
       }
-      this.dropping.delete(id);
+      if (!await this.nextSlice()) return false;
     }
-    return !interrupted;
+    return true;
   }
 
   /** Whether a tool row of the main lane carries a background job, read a bounded step at a time. */
   private async hasJob(sessionId: string): Promise<boolean> {
     let after = 'tool:';
     for (;;) {
-      const step = this.deps.tables.jobRowsAfter(sessionId, after, COLD_SCAN_ROWS);
+      const step = this.deps.tables.jobRowsAfter(sessionId, after, SERVER_BUDGET.coldTimelineScanRows);
       if (step.found) return true;
       if (step.last === undefined || this.closed) return false;
       after = step.last;
-      await new Promise<void>(resolve => setImmediate(resolve));
+      if (!await this.nextSlice()) return false;
     }
-  }
-
-  /** Deletes a chunk of a lane's rows; whether rows may be left. */
-  private deleteChunk(sessionId: string, lane: SyncLane): boolean {
-    return this.deps.tables.deleteRowsChunk(sessionId, lane, COLD_CHUNK_ROWS) === COLD_CHUNK_ROWS;
   }
 
   /** The default `activity`: the store's session record, which shares this database. */

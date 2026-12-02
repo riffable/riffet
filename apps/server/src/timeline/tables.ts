@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { FileChange, SyncLane, TimelineRow, TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
 import type { StoredRowOutput } from './outputs.js';
 
@@ -48,6 +49,7 @@ export interface StoredTurn { turn: string; startPos: number; cut: number | null
 
 interface HeadRecord { updated_at: string; session_id: string; lane: string; generation: string; journal_generation: string | null; scratch: number; epoch: number; head_seq: number; fold_version: number; folded_through: number; journal_seq: number; summary: string | null }
 interface RowRecord { key: string; pos: number; turn: string; seq: number; rev: number; run_id: string | null; deleted: number; kind: string; digest: string; bytes: number; truncated_hash?: string | null }
+interface Place { pos: number; key: string }
 
 const rowStateOf = (row: RowRecord): RowState => ({
   key: row.key, pos: row.pos, turn: row.turn, seq: row.seq, rev: row.rev, ...(row.run_id !== null ? { runId: row.run_id } : {}),
@@ -211,23 +213,27 @@ export class TimelineTables {
     this.sql('DELETE FROM timeline_row_outputs WHERE session_id=? AND lane=?').run(sessionId, lane);
   }
 
-  /**
-   * Sessions after `after` with any lane (main or subagent) that holds folded rows, up to `limit`:
-   * the candidates of a cold sweep.
-   */
-  foldedSessions(after: string, limit: number): string[] {
-    return (this.sql(`SELECT DISTINCT h.session_id FROM timeline_heads h WHERE h.session_id>? AND (h.head_seq>0 OR h.folded_through>0
-      OR (h.epoch>0 AND EXISTS (SELECT 1 FROM timeline_rows r WHERE r.session_id=h.session_id AND r.lane=h.lane))) ORDER BY h.session_id LIMIT ?`).all(after, limit) as Array<{ session_id: string }>).map(row => row.session_id);
+  /** Indexed candidate page. Check for folded rows after paging so empty heads cannot extend a scan. */
+  headSessions(after: string, limit: number): string[] {
+    return (this.sql('SELECT DISTINCT session_id FROM timeline_heads WHERE session_id>? ORDER BY session_id LIMIT ?')
+      .all(after, limit) as Array<{ session_id: string }>).map(row => row.session_id);
   }
 
   hasRows(sessionId: string, lane: SyncLane): boolean {
     return Boolean(this.sql('SELECT 1 AS one FROM timeline_rows WHERE session_id=? AND lane=? LIMIT 1').get(sessionId, lane));
   }
 
-  /** Total folded payload bytes of one session across all its lanes (indexed prefix lookup on PK). */
-  sessionBytes(sessionId: string): number {
-    const row = this.sql('SELECT COALESCE(SUM(bytes),0) AS bytes FROM timeline_rows WHERE session_id=?').get(sessionId) as { bytes: number };
-    return Number(row.bytes);
+  hasLaneData(sessionId: string, lane: SyncLane): boolean {
+    const row = this.sql(`SELECT EXISTS (SELECT 1 FROM timeline_rows WHERE session_id=?1 AND lane=?2)
+      OR EXISTS (SELECT 1 FROM timeline_turns WHERE session_id=?1 AND lane=?2)
+      OR EXISTS (SELECT 1 FROM timeline_row_outputs WHERE session_id=?1 AND lane=?2) AS found`)
+      .get({ '1': sessionId, '2': lane }) as { found: number };
+    return row.found === 1;
+  }
+  /** Counts payload bytes a bounded PK range at a time without loading payloads. */
+  sessionByteRows(sessionId: string, after: { lane: string; key: string }, limit: number): Array<{ lane: string; key: string; bytes: number }> {
+    return this.sql('SELECT lane,key,bytes FROM timeline_rows WHERE session_id=? AND (lane,key)>(?,?) ORDER BY lane,key LIMIT ?')
+      .all(sessionId, after.lane, after.key, limit) as Array<{ lane: string; key: string; bytes: number }>;
   }
 
   /**
@@ -235,18 +241,30 @@ export class TimelineTables {
    * A job lives in memory only, so rows refolded without it lose its status. A payload that merely quotes `"job":{` also matches.
    */
   jobRowsAfter(sessionId: string, after: string, limit: number): { found: boolean; last?: string } {
-    const rows = this.sql(`SELECT key, instr(payload,'"job":{')>0 AS hit FROM timeline_rows WHERE session_id=? AND lane='main' AND key>? AND key<'tool;' AND deleted=0 ORDER BY key LIMIT ?`).all(sessionId, after, limit) as Array<{ key: string; hit: number }>;
+    const rows = this.sql(`SELECT key, CASE WHEN deleted=0 THEN instr(payload,'"job":{')>0 ELSE 0 END AS hit
+      FROM timeline_rows WHERE session_id=? AND lane='main' AND key>? AND key<'tool;' ORDER BY key LIMIT ?`)
+      .all(sessionId, after, limit) as Array<{ key: string; hit: number }>;
     return { found: rows.some(row => row.hit === 1), ...(rows.length === limit ? { last: rows.at(-1)!.key } : {}) };
   }
 
-  /** Deletes up to `limit` rows of the lane; the count deleted. */
-  deleteRowsChunk(sessionId: string, lane: SyncLane, limit: number): number {
-    return Number(this.sql('DELETE FROM timeline_rows WHERE rowid IN (SELECT rowid FROM timeline_rows WHERE session_id=? AND lane=? LIMIT ?)').run(sessionId, lane, limit).changes);
+  /** Removes one PK prefix with its legacy blob references, inside the caller's transaction. */
+  deleteRowsChunk(sessionId: string, lane: SyncLane, limit: number): { count: number; hashes: string[] } {
+    const rows = this.sql(`SELECT key, CASE WHEN deleted=0 THEN COALESCE(truncated_hash,
+        CASE WHEN instr(payload,'"truncated":')>0 THEN ${TRUNCATED_REF} END) END AS hash
+      FROM timeline_rows WHERE session_id=? AND lane=? ORDER BY key LIMIT ?`)
+      .all(sessionId, lane, limit) as Array<{ key: string; hash: unknown }>;
+    const last = rows.at(-1);
+    if (last) this.sql('DELETE FROM timeline_rows WHERE session_id=? AND lane=? AND key<=?').run(sessionId, lane, last.key);
+    return { count: rows.length, hashes: rows.flatMap(row => typeof row.hash === 'string' ? [row.hash] : []) };
   }
 
-  clearTurns(sessionId: string, lane: SyncLane): void {
-    this.sql('DELETE FROM timeline_turns WHERE session_id=? AND lane=?').run(sessionId, lane);
-    this.sql('DELETE FROM timeline_row_outputs WHERE session_id=? AND lane=?').run(sessionId, lane);
+  /** Clears metadata before the last stale row goes, so an intervening refold can discard the rest. */
+  deleteLaneMetadataChunk(sessionId: string, lane: SyncLane, limit: number): boolean {
+    const turned = this.sql('DELETE FROM timeline_turns WHERE rowid IN (SELECT rowid FROM timeline_turns WHERE session_id=? AND lane=? LIMIT ?)')
+      .run(sessionId, lane, limit).changes;
+    const outputs = this.sql('DELETE FROM timeline_row_outputs WHERE rowid IN (SELECT rowid FROM timeline_row_outputs WHERE session_id=? AND lane=? LIMIT ?)')
+      .run(sessionId, lane, limit).changes;
+    return Number(turned) === limit || Number(outputs) === limit;
   }
 
   dropSession(sessionId: string): void {
@@ -468,9 +486,40 @@ export class TimelineTables {
     return out;
   }
 
+  laneOutputPage(sessionId: string, lane: SyncLane, after: Place): { outputs: StoredRowOutput[]; next?: Place } {
+    const rows = this.sql(`SELECT pos,key,payload FROM timeline_row_outputs
+      WHERE session_id=? AND lane=? AND (pos,key)>(?,?) ORDER BY pos,key LIMIT ?`)
+      .all(sessionId, lane, after.pos, after.key, SERVER_BUDGET.coldTimelineScanRows) as Array<{ pos: number; key: string; payload: string }>;
+    const outputs: StoredRowOutput[] = [];
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.payload) as StoredRowOutput[];
+        if (Array.isArray(parsed)) for (const output of parsed) outputs.push(output);
+      } catch { /* ignore corrupt derived row */ }
+    }
+    const last = rows.length === SERVER_BUDGET.coldTimelineScanRows ? rows.at(-1) : undefined;
+    return { outputs, ...(last ? { next: { pos: last.pos, key: last.key } } : {}) };
+  }
+
+  coldLaneRowPage(sessionId: string, lane: SyncLane, after: Place): { live: number; children: SyncLane[]; next?: Place } {
+    const rows = this.sql(`SELECT pos,key,deleted,
+      CASE WHEN kind='tool' AND deleted=0 AND instr(payload,'"subagent":{')>0 THEN json_extract(payload,'$.subagent.lane') END AS child
+      FROM timeline_rows WHERE session_id=? AND lane=? AND (pos,key)>(?,?) ORDER BY pos,key LIMIT ?`)
+      .all(sessionId, lane, after.pos, after.key, SERVER_BUDGET.coldTimelineScanRows) as Array<{ pos: number; key: string; deleted: number; child: unknown }>;
+    const last = rows.length === SERVER_BUDGET.coldTimelineScanRows ? rows.at(-1) : undefined;
+    return {
+      live: rows.filter(row => row.deleted === 0).length,
+      children: rows.flatMap(row => typeof row.child === 'string' && row.child.startsWith('sub:') ? [row.child as SyncLane] : []),
+      ...(last ? { next: { pos: last.pos, key: last.key } } : {}),
+    };
+  }
+
   /** Pre-truncation file outputs across every lane of a session (main + all subagent depths). */
   sessionRowOutputs(sessionId: string): Array<{ lane: SyncLane; pos: number; key: string; outputs: StoredRowOutput[] }> {
-    const rows = this.sql('SELECT lane,pos,key,payload FROM timeline_row_outputs WHERE session_id=? ORDER BY pos, lane, key').all(sessionId) as Array<{ lane: string; pos: number; key: string; payload: string }>;
+    const rows = this.sql(`SELECT o.lane,o.pos,o.key,o.payload FROM timeline_row_outputs o
+      LEFT JOIN timeline_heads h ON h.session_id=o.session_id AND h.lane=o.lane
+      WHERE o.session_id=? AND (h.epoch IS NULL OR h.epoch=0 OR h.head_seq>0 OR h.journal_seq>0)
+      ORDER BY o.pos,o.lane,o.key`).all(sessionId) as Array<{ lane: string; pos: number; key: string; payload: string }>;
     const out: Array<{ lane: SyncLane; pos: number; key: string; outputs: StoredRowOutput[] }> = [];
     for (const row of rows) {
       try {

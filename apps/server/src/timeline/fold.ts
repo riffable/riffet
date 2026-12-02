@@ -325,7 +325,7 @@ export class LaneFold {
     this.generation = generationOf(this.journalGeneration, this.epoch);
     if (stored && stored.generation === this.generation) {
       // A lane dropped as cold whose rows were not all deleted yet (`TimelineService.sweepCold`): nothing is folded under this head, so what is left is stale.
-      if (stored.headSeq === 0 && stored.journalSeq === 0 && tables.hasRows(this.sessionId, this.lane)) {
+      if (stored.headSeq === 0 && stored.journalSeq === 0 && tables.hasLaneData(this.sessionId, this.lane)) {
         const cut = this.tableTx(() => {
           const refs = tables.truncatedBlobs(this.sessionId, this.lane);
           tables.clearLane(this.sessionId, this.lane);

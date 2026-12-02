@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Session, AuxiliaryModelRef } from '../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET, type Session, type AuxiliaryModelRef } from '../../../../packages/contracts/src/index.js';
 import type { NativeBackendProfileConfig } from '../backends/types.js';
 import { Store } from '../store.js';
 import { scratchKeyOf } from '../journal/journal.js';
@@ -286,6 +286,20 @@ describe('the startup backfill', () => {
     expect(requests.map(request => request.message)).toEqual(['看一下这个报错', '帮我优化统计页面']);
     expect(store.getSession(later.id)).toMatchObject({ title: '名字:看一下这个报错', titleSource: 'generated' });
     expect(store.getSession(earlier.id)).toMatchObject({ title: '名字:帮我优化统计页面', titleSource: 'generated' });
+  });
+
+  it('yields between candidate pages and continues past one without a completed run', async () => {
+    const { store, requests, past, build } = world();
+    past('更早完成的会话', { lastActivityAt: '2026-01-01T00:00:00.000Z' });
+    const projectId = store.listProjects()[0]!.id;
+    for (let i = 0; i < SERVER_BUDGET.titleBackfillBatchSize; i++) {
+      store.createSession({ projectId, kind: 'native', backendId: 'dsh', lastActivityAt: '2026-02-02T00:00:00.000Z' });
+    }
+    let requestsAtFirstYield: number | undefined;
+    setImmediate(() => { requestsAtFirstYield = requests.length; });
+    expect(await build().backfill()).toBe(1);
+    expect(requestsAtFirstYield).toBe(0);
+    expect(requests.map(request => request.message)).toEqual(['更早完成的会话']);
   });
 
   it('waits for the original journal before recovering an imported title, ignoring a tail index and a later local run', async () => {

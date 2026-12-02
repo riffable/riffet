@@ -9,7 +9,7 @@ import {
   type CapturedSessionReference, type NativeSessionInput, type NativeContext,
   type NativeInteractionResult, type NativeTurnTarget, type TerminalInfo,
   type WorkbenchEvent, type AppSettings, type TitleRule, type TitleRuleContext,
-  matchTitleRule, renderDisplayTitle,
+  SERVER_BUDGET, matchTitleRule, renderDisplayTitle,
 } from '../../../packages/contracts/src/index.js';
 import { AppError } from './errors.js';
 import { sessionReferenceInputs } from './context-references/input.js';
@@ -40,6 +40,9 @@ export { retainedReceipts, sessionDeleted } from './store/shared.js';
 
 /** v4: spaces removed, plus project lifecycle rules; v5: deleted conversations (see the constructor). */
 const SCHEMA_VERSION = 5;
+
+const TITLE_BACKFILL_AT = "COALESCE(json_extract(json,'$.lastActivityAt'),json_extract(json,'$.createdAt'))";
+const TITLE_BACKFILL_SCOPE = "json_extract(json,'$.kind')='native' AND json_extract(json,'$.archivedAt') IS NULL AND json_extract(json,'$.titleSource') IS NOT 'user'";
 
 function normalizeNativeInput(input: NativeRunInput): NativeRunInput {
   if (!input || typeof input.text !== 'string' || !Array.isArray(input.attachmentIds) || !Array.isArray(input.context)) {
@@ -153,7 +156,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), json TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_waiting_owner ON sessions(id) WHERE json_extract(json,'$.state')='waiting' AND json_extract(json,'$.archivedAt') IS NULL;
+      CREATE INDEX IF NOT EXISTS sessions_title_backfill ON sessions(${TITLE_BACKFILL_AT} DESC, id DESC) WHERE ${TITLE_BACKFILL_SCOPE};
       CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), command_id TEXT NOT NULL, json TEXT NOT NULL, UNIQUE(session_id,command_id));
+      CREATE INDEX IF NOT EXISTS run_session_state ON runs(session_id, json_extract(json,'$.state'));
       CREATE INDEX IF NOT EXISTS run_native_unfinished ON runs(session_id, json_extract(json,'$.native.delivery'))
         WHERE json_extract(json,'$.native.delivery') IN ('queued','preparing','dispatching','input_sent','observed','uncertain')
           AND json_extract(json,'$.state') NOT IN ('completed','failed','cancelled');
@@ -515,8 +520,9 @@ export class Store {
     group.add(listener);
     return () => { group!.delete(listener); if (!group!.size) this.deletionListeners.delete(id); };
   }
-  firstUserMessage(sessionId: string): string | undefined {
-    const session = this.getSession(sessionId);
+  firstUserMessage(sessionOrId: Session | string): string | undefined {
+    const session = typeof sessionOrId === 'string' ? this.getSession(sessionOrId) : sessionOrId;
+    const sessionId = session.id;
     const nativeId = session.nativeSessionId;
     const head = this.journal.peek(sessionId);
     let identity = head?.identity;
@@ -528,8 +534,29 @@ export class Store {
       const text = event && firstHumanMessage([event]);
       if (text) return text;
     }
-    if (!nativeId && !session.resumePicker) return this.listRuns(sessionId)[0]?.prompt;
-    return undefined;
+    return !nativeId && !session.resumePicker ? this.firstRunPrompt(sessionId) : undefined;
+  }
+  firstRunPrompt(sessionId: string): string | undefined {
+    const row = this.sql("SELECT json_extract(json,'$.prompt') AS prompt FROM runs WHERE rowid=(SELECT MIN(rowid) FROM runs WHERE session_id=?)")
+      .get(sessionId) as { prompt: string | null } | undefined;
+    return row?.prompt ?? undefined;
+  }
+  /** Walk one indexed page, newest first. Keep the cursor even when the whole page has no completed run. */
+  titleBackfillPage(after?: { at: string; id: string }): Array<{ at: string; id: string; completed: boolean }> {
+    const limit = SERVER_BUDGET.titleBackfillBatchSize;
+    const read = (cursor: string, values: string[], count: number) => this.sql(`WITH page AS (
+      SELECT id,${TITLE_BACKFILL_AT} AS at FROM sessions WHERE ${TITLE_BACKFILL_SCOPE} ${cursor} ORDER BY at DESC,id DESC LIMIT ?
+    )
+    SELECT id,at,EXISTS(SELECT 1 FROM runs WHERE session_id=page.id AND json_extract(json,'$.state')='completed') AS completed
+    FROM page ORDER BY at DESC,id DESC`)
+      .all(...values, count) as Array<{ at: string; id: string; completed: number }>;
+    // Split equal times and older times into two index ranges. A tuple comparison with an indexed
+    // expression can otherwise walk past all previously visited ids at a common timestamp.
+    const rows = after ? read(`AND ${TITLE_BACKFILL_AT}=? AND id<?`, [after.at, after.id], limit) : [];
+    if (rows.length < limit) {
+      rows.push(...read(after ? `AND ${TITLE_BACKFILL_AT}<?` : '', after ? [after.at] : [], limit - rows.length));
+    }
+    return rows.map(row => ({ ...row, completed: row.completed === 1 }));
   }
   waitingSessionIds(): string[] {
     return (this.sql("SELECT id FROM sessions WHERE json_extract(json,'$.state')='waiting' AND json_extract(json,'$.archivedAt') IS NULL").all() as { id: string }[]).map(row => row.id);
@@ -736,6 +763,9 @@ export class Store {
   findRunByNativeMessage(sessionId: string, nativeMessageId: string): IdentifiedRun | undefined { return runsApi.findRunByNativeMessage(this.port, sessionId, nativeMessageId); }
   saveRunMetrics(id: string, metrics: RunMetrics): void { runsApi.saveRunMetrics(this.port, id, metrics); }
   listRuns(sessionId: string): IdentifiedRun[] { return runsApi.listRuns(this.port, sessionId); }
+  hasUnfinishedRuns(sessionId: string): boolean {
+    return Boolean(this.sql("SELECT 1 FROM runs WHERE session_id=? AND json_extract(json,'$.state') IN ('queued','running') LIMIT 1").get(sessionId));
+  }
   updateRun(id: string, patch: Partial<Run>): IdentifiedRun { return runsApi.updateRun(this.port, id, patch); }
   transitionNativeRun(id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
     return runsApi.transitionNativeRun(this.port, id, expectedDelivery, nativePatch, runPatch);

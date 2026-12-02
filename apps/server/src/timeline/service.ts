@@ -10,7 +10,7 @@ import { ColdTimelineSweeper } from './cold-sweep.js';
 import { TruncatedRowExpander } from './expand.js';
 import { generationOf, LaneFold, rowFrames, type FoldChat, type FoldContext, type FoldInputs, type ResetReason, type RowEntry, type TimelineChange } from './fold.js';
 import { LaneFinder } from './find.js';
-import { aggregateSessionOutputs, OutputDiffCache, readSessionOutputDiff, summaryChangesToOutputs, type StoredRowOutput } from './outputs.js';
+import { aggregateColdOutputs, aggregateSessionOutputs, OutputDiffCache, readSessionOutputDiff, summaryChangesToOutputs, type StoredRowOutput } from './outputs.js';
 import { rowOf, TimelineTables, type StoredSubagentSummary } from './tables.js';
 
 export { FOLD_VERSION, type ResetReason, type TimelineChange } from './fold.js';
@@ -31,6 +31,8 @@ export interface TimelineDeps {
   journal: Journal;
   /** A session's runs, oldest first (`Store.listRuns`). */
   listRuns(sessionId: string): Run[];
+  /** Indexed existence check for cold eviction, which does not need to read run payloads. */
+  hasUnfinishedRuns?(sessionId: string): boolean;
   /** Committed run changes (`Store.onRunChanged`). */
   onRunChanged?(listener: (run: Run) => void): () => void;
   /** The current and previous native chats of the session's main lane. */
@@ -144,13 +146,14 @@ export class TimelineService {
       journal: deps.journal,
       tables: this.tables,
       listRuns: id => deps.listRuns(id),
+      ...(deps.hasUnfinishedRuns ? { hasUnfinishedRuns: deps.hasUnfinishedRuns } : {}),
       ...(deps.deleted ? { deleted: id => deps.deleted!(id) } : {}),
       ...(deps.activity ? { activity: id => deps.activity!(id) } : {}),
       ...(deps.busy ? { busy: () => deps.busy!() } : {}),
       ...(deps.coldSweep !== undefined ? { coldSweep: deps.coldSweep } : {}),
       held: id => this.held(id),
       clearExpandedFor: id => this.expander.clearFor(id),
-      subagentFileChanges: (sessionId, lane) => this.subagentFileChanges(sessionId, lane),
+      subagentSummary: (sessionId, lane, nextSlice) => this.coldSubagentSummary(sessionId, lane, nextSlice),
       tableTx: fn => this.tableTx(fn),
       releaseBlobs: (sessionId, hashes) => this.context.release(sessionId, hashes),
       forgetMemory: id => this.forget(id, false),
@@ -335,7 +338,10 @@ export class TimelineService {
 
   /** The lane's outline: its newest `limit` turns (all without one), oldest first. */
   outline(sessionId: string, lane: SyncLane, limit?: number): { generation: string; turnCount: number; turns: TurnOutlineV3[] } {
-    return { generation: this.head(sessionId, lane)?.generation ?? generationOf(undefined), ...this.tables.outline(sessionId, lane, limit) };
+    const head = this.tables.head(sessionId, lane);
+    const generation = head?.generation ?? generationOf(undefined);
+    if (head && head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0) return { generation, turnCount: 0, turns: [] };
+    return { generation, ...this.tables.outline(sessionId, lane, limit) };
   }
 
   /** The exact turn a run belongs to, including a run whose prompt joined an existing turn. */
@@ -692,7 +698,7 @@ export class TimelineService {
       this.summaries.set(id, known);
       return known;
     }
-    const summary = this.readSubagentProgress(sessionId, lane, this.tables.countLive(sessionId, lane));
+    const summary = this.readSubagentProgress(sessionId, lane);
     this.putSummaryCache(id, summary);
     this.staleSummaries.delete(id);
     return summary;
@@ -711,7 +717,7 @@ export class TimelineService {
   }
 
   /** The child's newest execution, rather than a terminal notification from an earlier round. */
-  private readSubagentProgress(sessionId: string, lane: SyncLane, rows: number): SubagentProgress {
+  private readSubagentProgress(sessionId: string, lane: SyncLane, rows?: number): SubagentProgress {
     const { journal } = this.deps;
     const key = journal.peek(laneKey(sessionId, lane)) ? servingKey(journal, sessionId, lane).key : undefined;
     const turnId = key ? journal.lastStartedTurn(key) : undefined;
@@ -720,19 +726,10 @@ export class TimelineService {
     const end = closed && key && turnId ? journal.entity(key, turnMetaId(turnId, 'ended')) : undefined;
     const ended = (end?.payload as { status?: unknown } | undefined)?.status;
     const status: SubagentProgress['status'] = ended === 'failed' ? 'failed' : ended === 'cancelled' || ended === 'interrupted' ? 'cancelled' : end ? 'completed' : start ? 'running' : undefined;
-    let liveRows = rows;
-    let changes: FileChange[];
-    if (liveRows === 0) {
-      const head = this.tables.head(sessionId, lane);
-      if (head && head.headSeq === 0 && head.epoch > 0 && head.summary) {
-        liveRows = head.summary.rows;
-        changes = head.summary.changes;
-      } else {
-        changes = [];
-      }
-    } else {
-      changes = this.subagentFileChanges(sessionId, lane);
-    }
+    const head = this.tables.head(sessionId, lane);
+    const cold = head && head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0;
+    const liveRows = cold ? head.summary?.rows ?? 0 : rows ?? this.tables.countLive(sessionId, lane);
+    const changes = cold ? head.summary?.changes ?? [] : liveRows > 0 ? this.subagentFileChanges(sessionId, lane) : [];
     return { rows: liveRows, running: status === 'running', ...(turnId ? { turnId } : {}), ...(status ? { status } : {}), ...(start ? { startedAt: start.at } : {}), ...(end ? { endedAt: end.at } : {}), ...(changes.length ? { changes } : {}) };
   }
 
@@ -748,11 +745,11 @@ export class TimelineService {
       if (visited.has(current)) return;
       visited.add(current);
       const head = this.tables.head(sessionId, current);
-      if (head && head.headSeq === 0 && head.epoch > 0 && head.summary?.changes.length) {
-        collected.push(...summaryChangesToOutputs(head.summary.changes));
+      if (head && head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0) {
+        if (head.summary) collected.push(...summaryChangesToOutputs(head.summary.changes));
         return;
       }
-      collected.push(...this.tables.laneRowOutputs(sessionId, current));
+      for (const output of this.tables.laneRowOutputs(sessionId, current)) collected.push(output);
       for (const child of this.tables.laneSubagentLanes(sessionId, current)) walk(child);
     };
     walk(lane);
@@ -764,6 +761,49 @@ export class TimelineService {
     });
     // `subagent.changes` preserves oldest-touched-first order (newest at the tail).
     return aggregated.items.reverse();
+  }
+
+  /** Streams the exact same inputs as the live summary without loading an entire lane on one tick. */
+  private async coldSubagentSummary(sessionId: string, lane: SyncLane, nextSlice: () => Promise<boolean>): Promise<StoredSubagentSummary | undefined> {
+    const { tables } = this;
+    const start = { pos: Number.MIN_SAFE_INTEGER, key: '' };
+    let count = 0;
+    let stopped = false;
+    async function* batches(): AsyncGenerator<StoredRowOutput[]> {
+      const seen = new Set<SyncLane>();
+      const pending = [lane];
+      while (pending.length) {
+        const current = pending.pop()!;
+        if (seen.has(current)) continue;
+        seen.add(current);
+        const head = tables.head(sessionId, current);
+        if (head && head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0) {
+          if (head.summary) yield summaryChangesToOutputs(head.summary.changes);
+          continue;
+        }
+        for (let after: typeof start | undefined = start; after;) {
+          if (!await nextSlice()) { stopped = true; return; }
+          const page = tables.laneOutputPage(sessionId, current, after);
+          yield page.outputs;
+          after = page.next;
+        }
+        const children: SyncLane[] = [];
+        for (let after: typeof start | undefined = start; after;) {
+          if (!await nextSlice()) { stopped = true; return; }
+          const page = tables.coldLaneRowPage(sessionId, current, after);
+          if (current === lane) count += page.live;
+          children.push(...page.children);
+          after = page.next;
+        }
+        for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]!);
+      }
+    }
+    const changes = await aggregateColdOutputs(batches(), {
+      readBlob: hash => this.deps.journal.sessionBlob(sessionId, hash)?.bytes(),
+      diffCache: this.outputDiffCache,
+      maxOutputs: MAX_SUBAGENT_CHANGES,
+    }, () => stopped ? Promise.resolve(false) : nextSlice());
+    return changes ? { rows: count, changes } : undefined;
   }
 
   private evict(): void {

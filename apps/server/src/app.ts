@@ -522,7 +522,7 @@ export async function createApp(options: AppOptions = {}) {
     maxSessionBytes: lite ? OUTPUT_BUDGET.liteSessionSnapshotTotalBytes : OUTPUT_BUDGET.sessionSnapshotTotalBytes,
   });
   // Sync v3 (docs/SYNC-V3.md): the journal folded into timeline rows in L2 `derived.db`, and each backend's transcript read into L1 `journal.db`.
-  const timeline=new TimelineService({db:store.derivedDb,journal:store.journal,listRuns:id=>store.listRuns(id),onRunChanged:listener=>store.onRunChanged(listener),
+  const timeline=new TimelineService({db:store.derivedDb,journal:store.journal,listRuns:id=>store.listRuns(id),hasUnfinishedRuns:id=>store.hasUnfinishedRuns(id),onRunChanged:listener=>store.onRunChanged(listener),
     hotLanes:profileBudget.timelineHotLanes,summaryEntries:profileBudget.timelineSummaryEntries,
     outputDiffCacheEntries:lite?OUTPUT_BUDGET.liteDiffCacheEntries:OUTPUT_BUDGET.diffCacheEntries,
     expandedRowCacheEntries:profileBudget.expandedRowCacheEntries,expandedRowCacheBytes:profileBudget.expandedRowCacheBytes,
