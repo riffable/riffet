@@ -40,6 +40,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 ## 外部行为
 
+- 回看历史拉起的 App Server 和正式回合共用 `CodexBackendAdapter` 的 runtime 表。只有确认原生线程归属才能写入持久绑定。空闲回收从 runtime 取实际进程地址、进程组和读者状态。
 - App Server 通过 `turn/completed` 明确报告 `codexErrorInfo: unauthorized` 时，会话显示登录或提供商配置入口。该回合按原生结局失败，后续回合开始时清掉旧提示。
 - 当前回合的 `item/completed` 带有正文和 `final_answer` 时，发布等待回合结束的进度提示。`error.willRetry` 明确为真时，发布重试提示。两种提示随同回合的新活动、待用户操作、结束或 App Server 断连撤下。回合结局仍取定稿记录。
 

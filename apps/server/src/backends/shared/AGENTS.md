@@ -37,6 +37,7 @@ verify:
 
 - 请求追踪以候选记录字节与整个读取的时限限制扫描，按条数和保留字节限制结果。跳过超长行或淘汰记录后，结果标记截断。
 - App Server 的启动器可能先于原生进程退出。只有确认整个进程组已退出，才向会话报告进程死亡。
+- 重新连接已验证的 Unix App Server 只借用 socket。`processGroup` 用于巡检，`processId` 仍表示 `dispose()` 会停止的进程。
 
 - Claude 和 DSH 的版本、帮助探测经 `cli-check.ts#runCliProbe` 执行。到期后先向进程组发 SIGTERM，500 ms 后仍未退出就发 SIGKILL；启动器退出也要回收仍占着输出管道的子进程。
 

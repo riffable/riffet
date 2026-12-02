@@ -375,6 +375,10 @@ export class NativeBackendService {
 
   hasListeners(sessionId: string): boolean { return this.watches.hasListeners(sessionId); }
 
+  appServerRuntime(session: Session) {
+    if (session.kind === 'native') return this.registry.get(this.backendId(session))?.appServerRuntime?.(session.id);
+  }
+
   attachIngest(ingest: TranscriptIngest, feed?: JournalFeed): void {
     this.ingest = ingest;
     this.host.transcript = {
@@ -592,9 +596,11 @@ export class NativeBackendService {
     try { session = this.options.store.getSession(sessionId); } catch { /* a deleted conversation binds nothing */ }
     const driver = this.sessionProfiles.get(sessionId)?.driver
       ?? (session?.kind === 'native' ? this.registry.get(this.backendId(session)) : undefined);
+    // A loaded driver releases the process it actually serves. The saved address is for cleanup
+    // after a service restart, when nobody has reconnected to that process yet.
+    const address = driver?.appServerRuntime?.(sessionId)?.process ? undefined : session?.nativeRuntime?.address;
     await driver?.dispose?.(this.host, sessionId);
     this.sessionProfiles.delete(sessionId);
-    const address = session?.nativeRuntime?.address;
     if (address) await stopWorkbenchAppServerAt(address, appServerCredentialDirs()).catch(() => undefined);
   }
 

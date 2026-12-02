@@ -6,7 +6,7 @@ import type { CodexAppServerClient, CodexAppServerFactory, CodexAppServerOptions
 import { listWorkbenchAppServers, stopWorkbenchAppServerAt } from '../shared/app-server-daemons.js';
 import { AppError } from '../../errors.js';
 import type { PluginRegistry } from '../../plugins/registry.js';
-import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
+import type { NativeAppServerRuntime, NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import type { CodexFlavor } from './flavors.js';
 import { NotificationGate, type CodexObservation } from './observation.js';
 import { conversationServerOptions, spawnConversationServer, type CodexWarm } from './launch.js';
@@ -70,6 +70,7 @@ export interface CodexConnectionContext {
  */
 export class CodexConnection {
   private client?: CodexAppServerClient;
+  private lastUsedAt = 0;
   private owner = false;
   private borrowed = false;
   private source: 'terminal' | 'binding' | 'spawn' = 'spawn';
@@ -99,6 +100,13 @@ export class CodexConnection {
   private get sessionId(): string { return this.ctx.session().id; }
 
   get transport(): CodexAppServerClient | undefined { return this.client; }
+  get appServerProcess(): NativeAppServerRuntime['process'] {
+    const client = this.client;
+    const pgid = client?.processGroup ?? client?.processId;
+    return client && pgid ? { address: client.remoteAddress, pgid, lastUsedAt: this.lastUsedAt } : undefined;
+  }
+
+  noteAppServerUse(): void { this.lastUsedAt = Date.now(); }
   /** The thread's owner was confirmed over this connection. */
   get attached(): boolean { return this.owner; }
   /** This runtime joined an app-server something else started. */
@@ -424,6 +432,7 @@ export class CodexConnection {
     // Riffet's observation hooks run only once confirmed; a conversation without a TUI is confirmed here.
     await ctx.observation?.trust(this.client, ctx.project.cwd).catch(() => undefined);
     await terminal.endpointState(true);
+    this.noteAppServerUse();
   }
 
   private runtimeContext(fingerprint: string): RuntimeContext {
@@ -542,9 +551,16 @@ export class CodexConnection {
     const transport = this.client;
     this.client = undefined;
     const preserveOwner = keepRunning && (this.borrowed || this.owner);
-    if (preserveOwner && transport?.detach) await transport.detach();
-    else await transport?.dispose();
-    await this.releaseAttachment(Boolean(preserveOwner));
+    try {
+      if (preserveOwner && transport?.detach) await transport.detach();
+      else if (transport) {
+        await transport.dispose();
+        // A verified borrowed Unix transport observes the owner but its dispose only closes the socket.
+        if (this.borrowed && !transport.processId && transport.processGroup) {
+          await stopWorkbenchAppServerAt(transport.remoteAddress, [credentialDirFor(this.ctx.flavor)]);
+        }
+      }
+    } finally { await this.releaseAttachment(Boolean(preserveOwner)); }
   }
 
   markClosed(): void {

@@ -85,7 +85,13 @@ export class CodexJournalFeeds {
         let feeds = this.feeds.get(sessionId);
         if (!feeds) this.feeds.set(sessionId, feeds = new Set());
         feeds.add(feed);
-        return () => { feeds.delete(feed); if (!feeds.size && this.feeds.get(sessionId) === feeds) this.feeds.delete(sessionId); };
+        return () => {
+          feeds.delete(feed);
+          if (!feeds.size && this.feeds.get(sessionId) === feeds) {
+            this.feeds.delete(sessionId);
+            this.ctx.runtime(sessionId)?.connection.noteAppServerUse();
+          }
+        };
       },
     });
   }
@@ -95,10 +101,12 @@ export class CodexJournalFeeds {
     const each = (fn: (feed: CodexLiveFeed) => void) => { for (const feed of this.feeds.get(sessionId) ?? []) fn(feed); };
     return {
       notification: (method, params) => each(feed => feed.notification(method, params)), activity: activity => each(feed => feed.activity(activity)),
-      active: () => (this.feeds.get(sessionId)?.size ?? 0) > 0,
+      active: () => this.active(sessionId),
       lost: () => each(feed => feed.lost?.()),
     };
   }
+
+  active(sessionId: string): boolean { return Boolean(this.feeds.get(sessionId)?.size); }
 }
 
 /** The workbench command a user item names by the tag the flavor echoes, read without a runtime. */

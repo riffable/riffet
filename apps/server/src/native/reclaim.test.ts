@@ -1,8 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SessionLock } from '../agent-host/session-lock.js';
+import { runtimeFingerprintFor } from '../backends/codex/config.js';
+import { codexFlavor } from '../backends/codex/flavors.js';
+import { CodexBackendAdapter } from '../backends/codex/index.js';
+import { NativeBackendRegistry } from '../backends/registry.js';
+import { NativeBackendService } from '../backends/service.js';
+import { CodexAppServer } from '../backends/shared/codex-app-server.js';
+import { TranscriptIngest } from '../sync/ingest.js';
 import type { NativeStatus, Session } from '../../../../packages/contracts/src/index.js';
 import { Store } from '../store.js';
 import { AgentReclaimer, type AgentReclaimDeps } from './reclaim.js';
@@ -45,6 +55,7 @@ function setup(settings: { idleReclaimMinutes?: number; maxAgentMemoryMb?: numbe
     nativeBackends: {
       catalog: { traits: (id: string) => ({ resumesByNativeId: id === 'claude' }) },
       hasListeners: () => false,
+      appServerRuntime: () => undefined,
       status: (id: string) => statuses.get(id) ?? { phase: 'offline' },
       dispose: async (id: string) => { disposed.push(id); },
     } as unknown as AgentReclaimDeps['nativeBackends'],
@@ -59,6 +70,93 @@ function setup(settings: { idleReclaimMinutes?: number; maxAgentMemoryMb?: numbe
 }
 
 describe('AgentReclaimer', () => {
+  it.skipIf(process.platform === 'win32')('reclaims a historical Codex reader after both of its subscriptions close', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'riffet-codex-reader-'));
+    const executable = join(directory, 'codex');
+    const ws = createRequire(import.meta.url).resolve('ws');
+    const threadId = randomUUID();
+    const turns = [{ id: 'saved-turn', status: 'completed', startedAt: 1, completedAt: 2,
+      items: [{ type: 'agentMessage', id: 'saved-answer', text: 'Saved answer', phase: 'final_answer' }] }];
+    const thread = { id: threadId, cwd: directory, status: { type: 'notLoaded' }, turns };
+    const fixture = `#!${process.execPath}
+const args = process.argv.slice(2);
+const listen = args[args.indexOf('--listen') + 1];
+if (!listen?.startsWith('unix://')) process.exit(0);
+const server = require('node:http').createServer();
+const ws = new (require(${JSON.stringify(ws)}).WebSocketServer)({ server });
+ws.on('connection', socket => socket.on('message', message => {
+  const { id, method } = JSON.parse(String(message));
+  if (id == null) return;
+  const result = method === 'initialize' ? { userAgent: 'codex-cli/0.172.0' }
+    : method === 'thread/read' ? { thread: ${JSON.stringify(thread)} }
+    : method === 'thread/turns/list' ? { data: ${JSON.stringify(turns)}, nextCursor: null }
+    : { data: [], nextCursor: null };
+  socket.send(JSON.stringify({ id, result }));
+}));
+server.listen(listen.slice('unix://'.length));
+`;
+    await writeFile(executable, fixture, { mode: 0o700 });
+    const store = new Store(':memory:');
+    const project = store.createProject(directory, 'Codex history');
+    const runtime = new SessionLock();
+    const profile = { id: 'local', backendId: 'codex' as const, name: 'Fixture', isDefault: true, config: { executable, configDir: directory } };
+    const clients: CodexAppServer[] = [];
+    const driver = new CodexBackendAdapter(async options => {
+      const client = await CodexAppServer.start({ ...options, listen: 'unix' });
+      clients.push(client);
+      return client;
+    });
+    vi.spyOn(driver, 'profiles').mockReturnValue([profile]);
+    const terminal = {
+      hasViewer: () => false,
+      paneActivity: async () => new Map(),
+      paneProcesses: async () => ({ panes: [] }),
+      reapStraySessions: async () => [],
+    } as unknown as AgentReclaimDeps['terminal'];
+    const nativeBackends = new NativeBackendService({
+      store, terminal, workspace: {} as never, runtime, registry: new NativeBackendRegistry().register(driver), watchIdleMs: 20,
+    });
+    const ingest = new TranscriptIngest({ journal: store.journal, source: id => nativeBackends.transcriptSource(id), lingerMs: 20 });
+    nativeBackends.attachIngest(ingest);
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: threadId });
+    const address = `unix://${join(directory, 'stopped', 's')}`;
+    store.updateSession(session.id, { nativeRuntime: { address, fingerprint: runtimeFingerprintFor(project, profile, codexFlavor), profileId: profile.id } });
+    const reclaimer = new AgentReclaimer({
+      store, terminal, nativeBackends, runtime, settings: () => ({ idleReclaimMinutes: 360, maxAgentMemoryMb: 0 }),
+      log: () => undefined, memory: async () => new Map(), pressure: async () => 'normal',
+    });
+    const watch = nativeBackends.watchControl(session.id, () => undefined);
+    const unfollow = ingest.follow(session.id);
+    const live = () => nativeBackends.appServerRuntime(store.getSession(session.id));
+    try {
+      await ingest.read(session.id);
+      await vi.waitFor(() => expect(live()).toMatchObject({ process: { pgid: expect.any(Number) }, subscribed: true, starting: false }));
+      expect(store.journal.head(session.id).lastSeq).toBeGreaterThan(0);
+      const processId = live()!.process!.pgid;
+      expect(store.getSession(session.id).nativeRuntime?.address).toBe(address);
+      const later = Date.now() + 7 * HOUR;
+      expect((await reclaimer.tick(later)).reclaimed).toEqual([]);
+      expect(reclaimer.report()?.agents).toContainEqual(expect.objectContaining({ sessionId: session.id, retainedBy: ['subscribed'] }));
+      watch.close();
+      unfollow();
+      await vi.waitFor(() => expect(live()?.subscribed).toBe(false));
+      expect(ingest.read(session.id)).toBeUndefined();
+      expect((await reclaimer.tick(later + 7 * HOUR)).reclaimed).toEqual([session.id]);
+      expect(live()).toBeUndefined();
+      expect(() => process.kill(processId, 0)).toThrow();
+      expect(store.getSession(session.id).nativeSessionId).toBe(threadId);
+    } finally {
+      watch.close();
+      unfollow();
+      ingest.close();
+      await reclaimer.stop();
+      await nativeBackends.closeAll();
+      await Promise.allSettled(clients.map(client => client.dispose()));
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('stops only idle CLIs nothing retains, once each, and only after comparing their pane', async () => {
     const { agent, viewers, statuses, drawn, screens, disposed, stopped, reclaimer } = setup({ idleReclaimMinutes: 360, maxAgentMemoryMb: 0 });
     const idle = agent({ idleFor: 7 * HOUR });
@@ -184,6 +282,7 @@ describe('AgentReclaimer', () => {
       nativeBackends: {
         catalog: { traits: () => ({ resumesByNativeId: true }) },
         hasListeners: () => false,
+        appServerRuntime: () => undefined,
         status: () => ({ phase: 'offline' }),
         dispose: async (id: string) => { disposed.push(id); },
       } as unknown as AgentReclaimDeps['nativeBackends'],

@@ -739,6 +739,13 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     return runtime?.status ?? { phase: 'offline' };
   }
 
+  appServerRuntime(sessionId: string) {
+    const runtime = this.runtimes.get(sessionId);
+    const starting = this.creating.has(sessionId) || this.restarting.has(sessionId);
+    const subscribed = this.listeners.active(sessionId) || this.journalFeeds.active(sessionId);
+    if (runtime || starting || subscribed) return { process: runtime?.connection.appServerProcess, starting, subscribed };
+  }
+
   subscribe(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, listener: (message: NativeControlMessage) => void): () => void {
     return this.listeners.subscribe(host, session, profile, listener);
   }

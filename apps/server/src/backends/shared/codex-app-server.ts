@@ -63,6 +63,8 @@ export interface CodexAppServerClient {
   readonly remoteAddress: string;
   /** Verified owner, when known; companions may observe its lifetime without changing its process group. */
   readonly processId?: number;
+  /** The process group verified at connect time, including a borrowed Unix listener. */
+  readonly processGroup?: number;
   /** Identity reported by this connected server, which may predate the CLI now on disk. */
   readonly serverUserAgent?: string;
   /** Bearer token a TUI needs for a loopback listener; absent for Unix sockets. */
@@ -111,6 +113,7 @@ export class CodexAppServer implements CodexAppServerClient {
   private exitError?: Error;
   private checkingProcessExit = false;
   get processId(): number | undefined { return this.process?.pid ?? this.ownerPid; }
+  get processGroup(): number | undefined { return this.processId ?? this.options.observedProcessGroup; }
   private constructor(
     private readonly options: CodexAppServerOptions,
     endpoint: {

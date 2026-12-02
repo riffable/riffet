@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Opening a historical Codex call now lets its app-server exit after the last viewer leaves and the idle period expires.
+
 - Terminal activity no longer refreshes the workbench on every CLI spinner frame. Terminal lists show live panes and keep exited panes available by ID.
 
 - Web reloads keep pinned, running and recent conversations within the browser storage budget and clear obsolete workbench cache keys. The Android assistant pauses loading indicators when their sheets are hidden.

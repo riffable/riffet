@@ -51,6 +51,7 @@ verify:
 
 ## 排障
 
+- 历史 Codex 会话空闲后还有进程时，查巡检的 `subscribed` 保留条件。控制 watch 释放和转写跟随结束后，以 runtime 报告的最近使用时间计算空闲期。持久 socket 地址可以仍指向上一次写入的进程。
 - 用户停止当前轮时，hook 可以先退回尚未领取的引导。停止结束后保留已经进入 `queued / steer_fallback` 的消息，继续作为下一轮发送。
 
 - Cursor 补充消息要按 `commandId` 查 Run。停在 `steer_waiting_boundary` 时，插件还在等目标回合的模型工具。领取后，`native.nativeInputBoundary` 记录 hook 事件、`tool_name`、`tool_use_id` 和主会话里的 `toolCallId`。用后者核对 Cursor chat store 的工具结果，再看 Run 的 `nativeMessageId`。CLI 日志中的成功 hook 也可能是 `AwaitShell` 的内部读文件。

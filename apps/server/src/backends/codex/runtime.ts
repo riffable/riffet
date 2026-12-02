@@ -551,7 +551,12 @@ export class CodexSessionRuntime implements CodexThreadReader {
    * it is asked only by a conversation that has no thread and no process of its own yet.
    */
   async start(options: { reconnectOnly?: boolean; warm?: () => Promise<CodexWarm | undefined> } = {}): Promise<void> {
-    await this.connection.start(options);
+    try { await this.connection.start(options); }
+    catch (error) {
+      // An unconfirmed spawn that failed setup never reaches the adapter's runtime registry.
+      await this.connection.releaseTransport(true).catch(() => undefined);
+      throw error;
+    }
     // Opening the app-server socket is not proof that this client owns the native thread. A
     // cold history reader remains offline until it explicitly resumes a confirmed loaded owner.
     this.facts = {

@@ -9,6 +9,7 @@ import { isWarmupTerminal } from '../terminal/service.js';
 import { isAgentTerminal } from '../terminal/kinds.js';
 import type { TmuxServerProcess } from '../terminal/orphans.js';
 import type { NativeBackendService } from '../backends/service.js';
+import type { NativeAppServerRuntime } from '../backends/types.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import { sweepWorkbenchAppServers, type WorkbenchAppServer } from '../backends/shared/app-server-daemons.js';
 import { appServerCredentialDirs } from '../backends/codex/config.js';
@@ -42,7 +43,8 @@ export interface AgentReclaimDeps {
 }
 
 interface LiveAgent {
-  session: Session; terminal?: TerminalInfo; appServer?: WorkbenchAppServer;
+  session: Session; terminal?: TerminalInfo;
+  appServer?: Pick<WorkbenchAppServer, 'address' | 'pgid'> & { lastUsedAt?: number };
   lastUsed: number; retainedBy: AgentRetention[]; rssBytes: number;
   /** True when the live tmux server confirmed this terminal's pane no longer exists. */
   paneMissing?: boolean;
@@ -142,8 +144,13 @@ export class AgentReclaimer {
     const all = this.deps.store.listSessions(), archived = (session: Session) => Boolean(session.archivedAt) || session.state === 'archived';
     const sessions = all.filter(session => !archived(session));
     const bindings = (list: Session[]) => new Set(list.flatMap(session => session.nativeRuntime?.address ? [session.nativeRuntime.address] : []));
+    const bound = bindings(sessions);
+    for (const session of sessions) {
+      const address = this.deps.nativeBackends.appServerRuntime(session)?.process?.address;
+      if (address) bound.add(address);
+    }
     const owner = appServerOwner();
-    const sweep = await sweepWorkbenchAppServers({ ...(owner ? { owner } : {}), bound: bindings(sessions), archived: bindings(all.filter(archived)) }, appServerCredentialDirs());
+    const sweep = await sweepWorkbenchAppServers({ ...(owner ? { owner } : {}), bound, archived: bindings(all.filter(archived)) }, appServerCredentialDirs());
     if (sweep.stopped.length || sweep.removedArtifacts) this.deps.log('swept unreachable app-servers', { stopped: sweep.stopped.map(server => server.pgid), removedArtifacts: sweep.removedArtifacts });
     await this.deps.terminal.claimServer?.();
     const strays = await this.deps.terminal.reapStraySessions(ORPHAN_GRACE_MS, now);
@@ -152,7 +159,10 @@ export class AgentReclaimer {
     if (orphans.length) this.deps.log('ended unreachable tmux servers', { servers: orphans.map(server => ({ pid: server.pid, socket: server.socket })) });
     // Archiving through the API stops the CLI; any other path (an attempt discarded, say) leaves it to this.
     const stale: string[] = [];
-    for (const session of all) if (archived(session) && this.liveTerminal(session) && await this.release(session.id)) stale.push(session.id);
+    for (const session of all) {
+      if (archived(session) && (this.liveTerminal(session) || this.deps.nativeBackends.appServerRuntime(session)?.process)
+        && await this.release(session.id)) stale.push(session.id);
+    }
     if (stale.length) this.deps.log('stopped CLIs of archived conversations', { sessions: stale });
 
     const daemons = new Map(sweep.live.flatMap(server => server.address ? [[server.address, server] as const] : []));
@@ -163,15 +173,18 @@ export class AgentReclaimer {
     const live: LiveAgent[] = [];
     for (const session of sessions) {
       const terminal = this.liveTerminal(session);
-      // A Codex conversation that was only viewed has an app-server and no TUI.
-      const appServer = session.nativeRuntime?.address ? daemons.get(session.nativeRuntime.address) : undefined;
+      const runtime = this.deps.nativeBackends.appServerRuntime(session);
+      // A historical reader may have an app-server without a TUI or a current saved binding.
+      // The process table and saved addresses recover listeners from before this service started.
+      const saved = session.nativeRuntime?.address;
+      const appServer: LiveAgent['appServer'] = runtime?.process ?? (saved ? daemons.get(saved) : undefined);
       if (!terminal && !appServer) continue;
       const record = this.record(session.id);
-      if (this.subscribed(session, terminal)) this.touch(record, now);
+      if (this.subscribed(session, terminal, runtime)) this.touch(record, now);
       const paneMissing = Boolean(terminal && panes.serverPid !== undefined && !panePids.has(terminal.id) && !drawn.has(terminal.id));
       const screen = terminal ? (paneMissing ? 'same' : await this.observe(record, terminal.id, drawn.get(terminal.id), now)) : 'same';
-      const lastUsed = Math.max(Date.parse(session.lastActivityAt ?? session.createdAt) || 0, record.lastUsedAt, terminal ? Date.parse(terminal.createdAt) || 0 : 0);
-      live.push({ session, ...(terminal ? { terminal } : {}), ...(appServer ? { appServer } : {}), lastUsed, retainedBy: this.retention(session, terminal, screen, now), rssBytes: 0, ...(paneMissing ? { paneMissing: true } : {}) });
+      const lastUsed = Math.max(Date.parse(session.lastActivityAt ?? session.createdAt) || 0, record.lastUsedAt, terminal ? Date.parse(terminal.createdAt) || 0 : 0, appServer?.lastUsedAt ?? 0);
+      live.push({ session, ...(terminal ? { terminal } : {}), ...(appServer ? { appServer } : {}), lastUsed, retainedBy: this.retention(session, terminal, screen, now, runtime), rssBytes: 0, ...(paneMissing ? { paneMissing: true } : {}) });
     }
     const liveIds = new Set(live.map(entry => entry.session.id));
     for (const id of [...this.usage.keys()]) if (!liveIds.has(id)) { this.usage.delete(id); this.dirty = true; }
@@ -231,7 +244,11 @@ export class AgentReclaimer {
       // skip the pane read so the stale `detached` record can transition to `exited`.
       const paneMissing = Boolean(entry.paneMissing && terminal && terminal.id === entry.terminal?.id);
       const screen = terminal && !paneMissing ? await this.observe(this.record(sessionId), terminal.id, Number.MAX_SAFE_INTEGER, now) : 'same';
-      if (screen !== 'same' || this.retention(session, terminal, screen, now).length) return false;
+      const runtime = this.deps.nativeBackends.appServerRuntime(session);
+      const process = runtime?.process;
+      if (process && (process.address !== entry.appServer?.address || process.pgid !== entry.appServer.pgid
+        || process.lastUsedAt > entry.lastUsed)) return false;
+      if (screen !== 'same' || this.retention(session, terminal, screen, now, runtime).length) return false;
       // The same order as closing a native terminal by hand: the provider runtime (and its app-server)
       // first, then the CLI itself.
       await this.stopAgent(session, terminal);
@@ -311,10 +328,10 @@ export class AgentReclaimer {
   }
 
   /** Everything that keeps this conversation's CLI running now; empty when it may be stopped. */
-  private retention(session: Session, terminal: TerminalInfo | undefined, screen: 'changed' | 'same' | 'unobserved', now: number): AgentRetention[] {
+  private retention(session: Session, terminal: TerminalInfo | undefined, screen: 'changed' | 'same' | 'unobserved', now: number, runtime: NativeAppServerRuntime | undefined): AgentRetention[] {
     const reasons = this.work(session);
-    if (this.subscribed(session, terminal)) reasons.push('subscribed');
-    if (terminal && now - (Date.parse(terminal.createdAt) || now) < MIN_LAUNCH_AGE_MS) reasons.push('launching');
+    if (this.subscribed(session, terminal, runtime)) reasons.push('subscribed');
+    if (runtime?.starting || terminal && now - (Date.parse(terminal.createdAt) || now) < MIN_LAUNCH_AGE_MS) reasons.push('launching');
     if (screen === 'unobserved') reasons.push('unobserved');
     if (!this.resumable(session)) reasons.push('not-resumable');
     return [...new Set(reasons)];
@@ -344,8 +361,8 @@ export class AgentReclaimer {
     return !(session.backendId === 'claude' && !session.lastActivityAt && !this.deps.store.listRecentNativeRuns(session.id, 1).length);
   }
 
-  private subscribed(session: Session, terminal: TerminalInfo | undefined): boolean {
-    return this.deps.nativeBackends.hasListeners(session.id) || Boolean(terminal && this.deps.terminal.hasViewer(terminal.id));
+  private subscribed(session: Session, terminal: TerminalInfo | undefined, runtime: NativeAppServerRuntime | undefined): boolean {
+    return Boolean(runtime?.subscribed) || this.deps.nativeBackends.hasListeners(session.id) || Boolean(terminal && this.deps.terminal.hasViewer(terminal.id));
   }
 
   /** The conversation's own CLI terminal while it runs; never a shell, a login or an unclaimed warm-up. */

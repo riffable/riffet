@@ -566,6 +566,13 @@ export interface NativeDriverCommandObservation {
   trust(host: NativeBackendHost, profile: NativeBackendProfileConfig): Promise<CommandObservation>;
 }
 
+export interface NativeAppServerRuntime {
+  process?: { address: string; pgid: number; lastUsedAt: number };
+  /** Replacing a transport, or holding its current connection for control or transcript reads. */
+  starting: boolean;
+  subscribed: boolean;
+}
+
 export interface NativeBackendDriver {
   readonly id: NativeBackendId;
   readonly label: string;
@@ -739,6 +746,8 @@ export interface NativeBackendDriver {
   /** Evidence of the owning Riffet run, independent of whether the protocol accepts steering. */
   ownedForegroundTurn?(session: Session): (NativeTurnTarget & { ownerRunId: string }) | undefined;
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus;
+  /** Runtime ownership from the adapter's registry, including read-only history connections. */
+  appServerRuntime?(sessionId: string): NativeAppServerRuntime | undefined;
   /** Starts an adapter-owned control pump (see `NativeControlMessage`); the core owns its lifetime. */
   subscribe(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, listener: (message: NativeControlMessage) => void): () => void;
   /**

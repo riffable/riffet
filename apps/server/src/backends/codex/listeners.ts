@@ -28,6 +28,8 @@ export class CodexListeners {
 
   constructor(private readonly ctx: ListenersContext) {}
 
+  active(sessionId: string): boolean { return Boolean(this.sessions.get(sessionId)?.listeners.size); }
+
   subscribe(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, listener: (message: NativeControlMessage) => void): () => void {
     const subscriptions = this.listenersFor(session.id);
     subscriptions.listeners.add(listener);
@@ -36,6 +38,7 @@ export class CodexListeners {
       subscriptions.unsubscriptions.get(listener)?.();
       subscriptions.unsubscriptions.delete(listener);
       if (subscriptions.listeners.size === 0) {
+        subscriptions.runtime?.connection.noteAppServerUse();
         this.sessions.delete(session.id);
         subscriptions.runtime = undefined;
       }
