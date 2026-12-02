@@ -37,7 +37,7 @@ if (added.size && !update) {
 }
 
 const SOURCES = [
-  'apps/server/src', 'apps/web/src', 'apps/macos/Riffet', 'apps/mobile/iosApp/Riffet',
+  'apps/server/src', 'apps/web/src', 'apps/macos/Riffet', 'apps/mobile/iosApp',
   'apps/mobile/client/src', 'apps/mobile/shared/src', 'apps/mobile/androidApp/src', 'apps/mobile/terminal/src',
   'packages/contracts/src', 'packages/timeline/src', 'packages/plugin-api/src', 'plugins',
 ];
@@ -78,8 +78,24 @@ const RATCHETS = {
     test: (line) => /\bsetInterval\(/.test(line),
     hint: 'setInterval keeps firing in a hidden tab — use useVisibleInterval, or say why with perf-rules: allow (web-performance.md §2.7)',
   },
-  standardDefaults: {
+  iosSizedProgress: {
     lang: /^apps\/mobile\/iosApp\/.*\.swift$/,
+    test: (line, previous) => /ProgressView\(\)\s*\.controlSize\(/.test(line.trim()) ||
+      (/ProgressView\(\)\s*$/.test(previous) && /^\s*\.controlSize\(/.test(line)),
+    hint: 'use a visibility-aware activity indicator (ios-performance.md §2.7)',
+  },
+  iosRepeatForever: {
+    lang: /^apps\/mobile\/iosApp\/.*\.swift$/,
+    test: (line) => /\.repeatForever\(/.test(line),
+    hint: 'gate animation on visibility and reduced motion (ios-performance.md §2.7)',
+  },
+  webLocalStorage: {
+    lang: /^apps\/web\/src\/.*\.tsx?$/,
+    test: (line) => /\blocalStorage\s*\??\.\s*setItem\s*\(/.test(line),
+    hint: 'use writeStored for preferences and budget rebuildable caches (performance.md §3.1)',
+  },
+  standardDefaults: {
+    lang: /^apps\/mobile\/iosApp\/Riffet\/.*\.swift$/,
     test: (line) => /\bUserDefaults\.standard\.(set|removeObject)\(/.test(line),
     hint: 'UserDefaults.standard write — each one re-evaluates every @AppStorage; state rewritten during use goes to AppStateDefaults (ios-performance.md §2.2)',
   },

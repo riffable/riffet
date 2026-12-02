@@ -192,6 +192,44 @@
     "apps/web/src/plugins/TasksView.tsx": 2,
     "apps/web/src/sync/lane.ts": 1
   },
+  "iosSizedProgress": {
+    "apps/mobile/iosApp/Riffet/Design/RiffetDesign.swift": 2,
+    "apps/mobile/iosApp/Riffet/Design/RiffetVoiceHold.swift": 2,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/ConnectionIndicator.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/ConversationActivity.swift": 2,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/ConversationComposer.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/ConversationPickers.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/ConversationTimeline.swift": 2,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/ConversationTool.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/ConversationView.swift": 2,
+    "apps/mobile/iosApp/Riffet/Features/Conversation/InteractionCard.swift": 2,
+    "apps/mobile/iosApp/Riffet/Features/Home/NewTaskView.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Home/SetupCard.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Inspector/TerminalPage.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Team/TeamSupport.swift": 1
+  },
+  "iosRepeatForever": {
+    "apps/mobile/iosApp/Riffet/Design/RiffetDesign.swift": 1
+  },
+  "webLocalStorage": {
+    "apps/web/src/app/extensions/ExtensionsPage.tsx": 1,
+    "apps/web/src/app/marks/ShareImage.tsx": 1,
+    "apps/web/src/app/panels/FilesPanel.tsx": 1,
+    "apps/web/src/app/panels/recentFiles.ts": 1,
+    "apps/web/src/app/session/composerDraft.ts": 1,
+    "apps/web/src/app/session/ImageViewer.tsx": 1,
+    "apps/web/src/app/session/nativeRunCommands.ts": 2,
+    "apps/web/src/app/session/ToolsPicker.tsx": 1,
+    "apps/web/src/app/state/catalogStore.ts": 1,
+    "apps/web/src/lib/catalog-cache.ts": 1,
+    "apps/web/src/lib/native-outbox-storage.ts": 2,
+    "apps/web/src/lib/theme-library.ts": 1,
+    "apps/web/src/lib/update.ts": 1,
+    "apps/web/src/lib/utils.ts": 1,
+    "apps/web/src/plugins/LogRecords.tsx": 2,
+    "apps/web/src/plugins/taskControls.tsx": 1,
+    "apps/web/src/plugins/TasksView.tsx": 1
+  },
   "standardDefaults": {
     "apps/mobile/iosApp/Riffet/App/AppModel.swift": 5,
     "apps/mobile/iosApp/Riffet/Features/Conversation/InteractionCard.swift": 2,

@@ -25,6 +25,7 @@
 | `TERMINAL_KEPT_ROWS` | 客户端终端保留的回滚行数；服务端种子仍带 `TERMINAL_SCROLLBACK_ROWS` |
 | `STREAM_QUEUE_FRAMES`、`STREAM_QUEUE_BYTES` | 流与应用代码之间的帧队列上限，按帧数和字节数 |
 | `WORKBENCH_APPEARANCE_BUDGET` | 工作台外观通道的连接、消息绑定、页面凭据和回执的上限及超时。连接关闭时清除绑定，回合结束后释放其目标 |
+| `WEB_STORAGE_BUDGET` | 同源 localStorage 软上限、单份列表副本上限与写入间隔 |
 | `LIST_POLL_MS` | 会话列表轮询间隔：推送在线、推送断开、后台 |
 | `STEADY_FOOTPRINT_BYTES` | 正常使用一天后的稳定占用；峰值不超过 1.5 倍 |
 | `SERVER_BUDGET` | 冷会话时间线保留天数、后台任务单次读取上限、解析后转录缓存上限、事件循环阻塞阈值、空闲收缩周期与后台 worker 空闲退出时间 |
@@ -49,6 +50,8 @@
 - 模块级、静态的字典不能无上限地按会话、按项目、按公式累积；要么用有上限的 LRU，要么在会话删除或页面关闭时清理。
 - 检查：`check:perf` 拦截没有上限的 `NSCache`，以及超过预算的上限。
 
+Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGET` 限制写入，给偏好和未发送草稿留空间。按 UTF-16 码元统计同源 localStorage 的键和值，每个码元记 2 字节。
+
 ### 3.2 流与缓冲有界
 
 - 流到应用之间的队列不超过 `STREAM_QUEUE_FRAMES` 帧、`STREAM_QUEUE_BYTES` 字节。超出时丢掉队列，从最后应用的 seq 重新请求增量或快照。不用 `Channel.UNLIMITED`、不设上限的数组队列。
@@ -61,6 +64,8 @@
 - 增量优先于全量：列表用 `?since=` 增量；车道用 seq 增量。
 - 一帧只更新它改动的行。不在每帧重建整份列表再整份交给界面层（Kotlin → Swift 桥接、React 的整窗口遍历）。
 - 服务端热路径（每个请求、每个定时器周期）不整表读取再 `JSON.parse`；需要全量时缓存解析结果，按修订号失效。
+
+终端标题里的转圈和运行提示只留在内存，发给正在看的终端。只有稳定的 shell 标题可以限频落库。工作台列表与 bootstrap 在查询时按活跃状态裁剪终端，退出记录通过 ID 按需读取。
 
 ### 3.4 长列表回收行
 
@@ -101,6 +106,8 @@
 - 启动后的后台任务错峰执行，并在事件循环繁忙时让出（`eventLoopBusy()`）。
 - 事件循环一次阻塞超过 `SERVER_BUDGET.loopBlockMs` 视为缺陷，`loop-health.ts` 记录并抓取 CPU profile。
 
+后台扫描按索引分页，每批之间让出事件循环。同步 SQL 本身也计入单次阻塞，拆分循环时要同时限制每次查询读入的行数和列。
+
 ### 3.9 运行时配置
 
 - Kotlin/Native：`kotlin.native.binary` 的 GC 与分配器选项在 `apps/mobile/client/build.gradle.kts` 里集中设置，改动前后用 §5 的场景测 Kotlin 堆（vmmap 的 "Memory Tag 246"）。
@@ -117,6 +124,7 @@
 
 **所有者**
 
+- 拉起或接管长期子进程时登记当前 runtime 的所有者，历史读取与正式回合遵循同一规则。巡检从所有权登记枚举进程，结合订阅与活跃回合决定保留。持久地址用于重连，进程更换地址后仍由原会话负责回收。
 - tmux 服务带两个标记：它服务的状态目录（`@riffet-state-dir`）和它的所有者进程（`@riffet-owner-pid`），见 `terminal/orphans.ts`。拉起时写在命令行里；接管了旧实例 tmux 服务的服务，每轮巡检把这两个选项重写成自己。CLI 与它的 MCP 子进程在 tmux 面板里，随面板或 tmux 服务一起结束。app-server 的所有者标识在它的 socket 目录名或 token 文件名里（`backends/shared/app-server-daemons.ts`）。
 - 巡检按可达性扫除。以下几种情况说明 tmux 服务还有主人，一律保留：有存活进程的 control client 连着它；所有者进程还活着；持有状态目录 `server.lock` 的服务还活着。其余的满足下列任一条件，连同其中的 CLI 一起结束：
   - socket 已不存在；
@@ -205,6 +213,10 @@
 
 - §3.3：每次发布整份重建 `TimelineItem` 列表并整份交给 Swift（`ui/state/SessionSync.kt` 的 `publish`）。未改的行复用原对象，但列表与桥接仍随窗口行数增长；先用 §5 的场景量出每次发布的耗时再改。
 - §3.9：`pagedAllocator=false`、`latin1Strings=true` 尚未在 Mac 上做对照测量。2026-11-16 Mac 上 Kotlin 堆常驻 210 MB，抽样只有约 14% 的字节非零。iOS 已开 `appStateTracking`。
+
+### iPhone
+
+- 现有 SwiftUI 小进度环和 `RunningArc` 的循环动画按文件锁定基线，随组件迁移降低计数。见 [iPhone 流畅度规范 §2.7](ios-performance.md#27-计时器和动画只在需要时运行)。
 
 ### Mac
 

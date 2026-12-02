@@ -91,6 +91,8 @@ export const TERMINAL_KEPT_ROWS = { mac: 10_000, web: 10_000, phone: 3_000 } as 
  * (docs/TERMINAL-SOTA.md).
  */
 export const TERMINAL_BUDGET = {
+  /** Minimum interval between persistent shell title updates. Native CLI titles only reach viewers. */
+  shellTitleWriteMs: 1_000,
   /** Detach the control client of an ordinary shell with no viewer or observer after this idle spell. */
   idleDetachMs: 60_000,
   /** Protocol 4 application-level WebSocket ping interval and pong timeout. */
@@ -126,6 +128,13 @@ export const WORKBENCH_APPEARANCE_BUDGET = {
   pingMs: 30_000,
   receiptBytes: 64 * KIB,
   themes: 200,
+} as const;
+
+/** UTF-16 bytes (keys and values). Rebuildable lists yield space to preferences and drafts. */
+export const WEB_STORAGE_BUDGET = {
+  originBytes: 4 * MIB,
+  listBytes: MIB,
+  listWriteMs: 1_000,
 } as const;
 
 /** Session-list polling, milliseconds: while the lists stream is live, while it is down, and in the background. */
@@ -220,6 +229,13 @@ export const ASSISTANT_QUERY_BUDGET = { pageItems: 50, settingConfirmationMs: 5 
 
 /** The server's own budgets. */
 export const SERVER_BUDGET = {
+  /** Candidates examined between event-loop yields during title backfill. */
+  titleBackfillBatchSize: 32,
+  /** Delay before another background batch while interactive work holds the event loop. */
+  backgroundBusyRetryMs: 250,
+  /** Timeline heads examined and derived rows deleted per maintenance step. */
+  coldTimelineScanRows: 32,
+  coldTimelineDeleteRows: 256,
   /** Only show a delivered answer waiting on its native turn end after this grace period. */
   turnEndHintDelayMs: 10_000,
   /** Timeline rows of a session idle this long, and not held open, are dropped; they refold from the journal on open. */

@@ -28,6 +28,12 @@ const staticLocals = new Set([
 
 const rules = [
   {
+    name: 'ungated Material progress indicator',
+    files: /\/apps\/mobile\/shared\/(?!.*\/ui\/design\/Progress\.kt$)/,
+    test: line => /\bandroidx\.compose\.material3?\.CircularProgressIndicator\b/.test(line),
+    hint: 'use riffet.ui.design.RiffetProgressIndicator so hidden surfaces stop animating',
+  },
+  {
     // `visualWorkActive` short-circuited its CompositionLocal reads; a pushed page then remounted
     // everything its caller composed after it, so images flashed their empty frame.
     name: 'short-circuited composable read',

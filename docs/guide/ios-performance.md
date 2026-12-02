@@ -80,6 +80,9 @@
 
 - 审批卡片的倒计时在只读、已过期时仍每秒触发一次（`InteractionCard.swift`）。
 
+新增加载指示器随视图可见性、App 前后台和减弱动效状态启停。
+`pnpm check:perf` 对 `ProgressView().controlSize` 和 `.repeatForever(` 按文件检查，历史计数只降不升。
+
 ### 2.8 失败要退避，流要能重连
 
 请求失败后按指数退避再试，不按固定间隔轮询。长连接的流结束后重新加载、重新订阅，同样退避。
@@ -214,6 +217,8 @@ SwiftUI 的 `Menu` 在行建好时就生成整个菜单，并按名字到资源�
 - 代码审查时按 §2 逐条看：新出现的「随内容增长的工作」在哪个线程上，`body` 读了哪些值，派生值按什么缓存，滚动位置在哪里改，计时器何时停，失败后多久再试。
 
 ## 6. 现状
+
+- `RiffetDesign.swift` 的 `RunningArc` 使用 `.repeatForever`，其他视图仍有 `ProgressView().controlSize`。逐文件计数见 `scripts/perf-rules-baseline.json`；替换时在 Xcode 验证前后台切换和减弱动效。
 
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
