@@ -963,6 +963,10 @@ msgstr "Command palette"
 msgid "团队"
 msgstr "Team"
 
+#: src/app/plugins/PluginPageView.tsx
+msgid "团队成员"
+msgstr "Team members"
+
 #: src/app/Sidebar.tsx
 msgid "固定侧边栏"
 msgstr "Pin sidebar"
@@ -1137,6 +1141,10 @@ msgstr "Session mode"
 #: src/app/ImportSessionDialog.tsx
 msgid "导入范围"
 msgstr "Import scope"
+
+#: src/app/plugins/PluginPageView.tsx
+msgid "展开"
+msgstr "Expand"
 
 #. placeholder {0}: row.lines.length
 #: src/plugins/TasksView.tsx
@@ -1392,6 +1400,11 @@ msgstr "Reset server scope"
 #: src/plugins/TasksView.tsx
 msgid "成功"
 msgstr "Success"
+
+#. placeholder {0}: member.memberId
+#: src/app/plugins/PluginPageView.tsx
+msgid "成员 · {0}"
+msgstr "Member · {0}"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "成员专属权限"
@@ -1732,6 +1745,7 @@ msgstr "Add this folder to favorites"
 msgid "收藏的目录"
 msgstr "Favorite folders"
 
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "收起"
 msgstr "Collapse"
@@ -3536,9 +3550,11 @@ msgid "默认"
 msgstr "Default"
 
 #: src/app/onboarding/Onboarding.tsx
+#: src/app/plugins/PluginPageView.tsx
 msgid "默认 Agent"
 msgstr "Default Agent"
 
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/ProjectHome.tsx
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx

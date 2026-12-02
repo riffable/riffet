@@ -1,8 +1,8 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
-import type { PluginAgentHost, PluginManifest } from '@riffet/plugin-api';
-import { SERVER_BUDGET, STORAGE_BUDGET, type NativeRunInput, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
+import type { PluginAgentHost, PluginAgentRunProgress, PluginAgentRunRequest, PluginAgentRunResult, PluginManifest } from '@riffet/plugin-api';
+import { SERVER_BUDGET, STORAGE_BUDGET, type NativeRunInput, type NativeStatus, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
 import type { SecurityAudit } from './access/audit.js';
 import { RoutePatterns, routeAccess, type Capability } from './access/capabilities.js';
 import { grantsFor } from './access/grants.js';
@@ -93,6 +93,139 @@ export function createNativeInputReader(workspace: WorkspaceService) {
   };
 }
 
+function isWaitingPluginRun(run: Run, status: NativeStatus | undefined, observedAtStatus: boolean): boolean {
+  if (run.state !== 'running' || status?.phase !== 'attention') return false;
+  const owner = run.native?.ownerRunId ?? run.id;
+  const turn = status.activeTurn;
+  if (turn?.ownerRunId) return turn.ownerRunId === owner;
+  if (turn) return turn.turnId === run.native?.nativeTurnId
+    && (!run.native.nativeSessionId || run.native.nativeSessionId === turn.nativeSessionId);
+  if (status.activeTurnId) return status.activeTurnId === owner || status.activeTurnId === run.native?.nativeTurnId;
+  // Older backends can signal attention without a turn id. Use a status seen after this run's receipt.
+  return observedAtStatus && run.native?.delivery === 'observed';
+}
+
+/** Wait for a submitted run and hold the live readers for as long as the plugin is observing it. */
+async function awaitPluginAgentRun(
+  { store, timeline, ingest, dispatch, nativeBackends }: {
+    store: Store; timeline: TimelineService; ingest: TranscriptIngest;
+    dispatch: NativeDispatcher; nativeBackends: NativeBackendService;
+  },
+  run: Run,
+  request: PluginAgentRunRequest,
+): Promise<PluginAgentRunResult> {
+  const { sessionId } = run;
+  const timeoutMs = Math.min(15 * 60_000, Math.max(5_000, Math.floor(request.timeoutMs ?? 5 * 60_000)));
+  const { onProgress, signal } = request;
+  type SettledRun = Run & { state: PluginAgentRunResult['status'] };
+  const terminal = (run: Run): run is SettledRun => run.state !== 'queued' && run.state !== 'running';
+  let previous: PluginAgentRunProgress | undefined;
+  const report = (progress: PluginAgentRunProgress) => {
+    if (!onProgress || signal?.aborted) return;
+    if (previous?.status === progress.status && previous.answer === progress.answer
+      && previous.activeTool === progress.activeTool && previous.stepCount === progress.stepCount) return;
+    previous = progress;
+    try { void Promise.resolve(onProgress({ ...progress })).catch(() => undefined); }
+    catch { /* A plugin observer cannot fail the run. */ }
+  };
+  const settled = await new Promise<SettledRun>((resolve, reject) => {
+    let current = run;
+    let nativeStatus: NativeStatus | undefined;
+    let observedAtStatus = false;
+    let closed = false;
+    let scheduled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let offRun: (() => void) | undefined;
+    let offTimeline: (() => void) | undefined;
+    let control: ReturnType<NativeBackendService['watchControl']> | undefined;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      offRun?.();
+      offTimeline?.();
+      signal?.removeEventListener('abort', onAbort);
+      try { control?.close(); } catch { /* The wait has already released its subscriptions. */ }
+    };
+    const finish = (current: SettledRun) => { cleanup(); resolve(current); };
+    const fail = (error: Error) => { cleanup(); reject(error); };
+    const onAbort = () => fail(new AppError('PLUGIN_AGENT_ABORTED', 'Agent run wait aborted', 499));
+    const waiting = () => isWaitingPluginRun(current, nativeStatus, observedAtStatus);
+    const publish = () => {
+      if (closed) return;
+      try {
+        report({ sessionId, runId: current.id, status: waiting() ? 'waiting' : current.state, ...timeline.turnProgress(sessionId, timeline.runTurn(current)) });
+      } catch { /* A progress read does not affect the run or the final answer. */ }
+    };
+    const schedule = () => {
+      if (!onProgress || scheduled || closed) return;
+      scheduled = true;
+      // Read once per fold and keep plugin callbacks off the store's write stack.
+      queueMicrotask(() => { scheduled = false; publish(); });
+    };
+    const updateStatus = (status: NativeStatus) => {
+      const wasWaiting = waiting();
+      nativeStatus = status;
+      observedAtStatus = current.state === 'running' && current.native?.delivery === 'observed';
+      if (wasWaiting !== waiting()) schedule();
+    };
+    try {
+      if (signal?.aborted) onAbort();
+      else {
+        signal?.addEventListener('abort', onAbort, { once: true });
+        timer = setTimeout(() => fail(new AppError('PLUGIN_AGENT_TIMEOUT', `Agent run did not settle within ${Math.round(timeoutMs / 1000)}s`, 504)), timeoutMs);
+        timer.unref?.();
+        offRun = store.onRunChanged(changed => {
+          if (changed.id !== run.id) return;
+          current = changed;
+          if (terminal(changed)) finish(changed);
+          else schedule();
+        });
+        current = store.getRun(run.id);
+        if (terminal(current)) finish(current);
+        else if (onProgress) {
+          offTimeline = timeline.subscribe(sessionId, 'main', change => {
+            const owner = current.native?.ownerRunId ?? current.id;
+            const belongs = (row: { turn: string; runId?: string }) => row.runId === owner || row.turn === `run:${owner}`
+              || (current.native?.nativeTurnId && row.turn === `native:${sessionId}:${current.native.nativeTurnId}`);
+            if (change.type === 'reset'
+              || (change.type === 'outline' && change.turns.some(belongs))
+              || (change.type === 'rows' && (change.deletes.length || change.upserts.some(belongs)))) schedule();
+          });
+          publish();
+        }
+      }
+      dispatch.kick();
+      if (onProgress && !closed) {
+        // The dispatcher already holds the transcript reader, including in a conversation without a client.
+        try {
+          const watch = nativeBackends.watchControl(sessionId, message => { if (message.type === 'status') updateStatus(message.status); });
+          if (closed) watch.close();
+          else { control = watch; updateStatus(watch.status()); }
+        } catch { /* Status may be unavailable while the provider starts. */ }
+      }
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+  await ingest.read(sessionId)?.catch(() => undefined);
+  await timeline.ready(sessionId, 'main').catch(() => undefined);
+  const turn = timeline.runTurn(settled) ?? timeline.outline(sessionId, 'main', 20).turns.find((item) => item.runId === settled.id);
+  const final = timeline.turnProgress(sessionId, turn);
+  const settledAnswer = settled.state === 'completed' && turn ? timeline.turnText(sessionId, turn.turn)?.answer : undefined;
+  const answer = (settledAnswer ?? final.answer).trim();
+  const result: PluginAgentRunResult = {
+    sessionId,
+    runId: settled.id,
+    status: settled.state,
+    answer,
+    ...(settled.error ? { error: settled.error } : {}),
+  };
+  report({ sessionId, runId: settled.id, status: result.status, answer, stepCount: final.stepCount });
+  return result;
+}
+
 export function createPluginAgentHostFactory(deps: {
   store: Store;
   settings: SettingsService;
@@ -105,7 +238,7 @@ export function createPluginAgentHostFactory(deps: {
   ingest: TranscriptIngest;
   timeline: TimelineService;
 }): (pluginId: PluginManifest['id']) => PluginAgentHost {
-  const { store, settings, nativeBackends, auth, team, memberMain, sessionCommands, dispatch, ingest, timeline } = deps;
+  const { store, settings, nativeBackends, auth, team, memberMain, sessionCommands } = deps;
   return (pluginId) => ({
     listBackends: async () => (await nativeBackends.catalog.listBackends()).map((entry) => ({
       id: entry.backendId,
@@ -136,9 +269,7 @@ export function createPluginAgentHostFactory(deps: {
       if (!prompt) throw new AppError('INVALID_INPUT', 'prompt is required');
       const target = request.target ?? {};
       const commandId = request.commandId?.trim() || randomUUID();
-      const timeoutMs = Math.min(15 * 60_000, Math.max(5_000, Math.floor(request.timeoutMs ?? 5 * 60_000)));
       const input = { text: prompt, attachmentIds: [], context: [] };
-      let sessionId: string;
       let run: Run;
       if (target.sessionId) {
         const session = store.getSession(target.sessionId);
@@ -152,8 +283,6 @@ export function createPluginAgentHostFactory(deps: {
           nativeBackends.assertAvailable(session);
           run = store.acceptNativeRun(session.id, commandId, input, { model: session.model, mode: session.mode, approval: session.approval });
         }
-        sessionId = session.id;
-        dispatch.kick();
       } else {
         const sessionInput = await resolveNativeSessionInput({ store, settings, nativeBackends, auth, team: () => team }, {
           ...(target.memberId ? { agentMemberId: target.memberId } : { agentMemberId: null }),
@@ -165,41 +294,10 @@ export function createPluginAgentHostFactory(deps: {
           ...(target.title ? { title: target.title } : {}),
         });
         const created = store.createNativeSubmission(randomUUID(), { ...sessionInput, origin: { kind: 'plugin', pluginId } }, commandId, input);
-        sessionId = created.session.id;
         run = created.run;
-        dispatch.kick();
       }
-      const terminal = (state: string): state is 'completed' | 'failed' | 'cancelled' | 'interrupted' =>
-        state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'interrupted';
-      const settled = await new Promise<Run>((resolve, reject) => {
-        const finish = (current: Run) => { cleanup(); resolve(current); };
-        const fail = (error: Error) => { cleanup(); reject(error); };
-        const onAbort = () => fail(new AppError('PLUGIN_AGENT_ABORTED', 'Agent run wait aborted', 499));
-        const timer = setTimeout(() => fail(new AppError('PLUGIN_AGENT_TIMEOUT', `Agent run did not settle within ${Math.round(timeoutMs / 1000)}s`, 504)), timeoutMs);
-        timer.unref?.();
-        const off = store.onRunChanged((changed) => { if (changed.id === run.id && terminal(changed.state)) finish(changed); });
-        const cleanup = () => { clearTimeout(timer); off(); request.signal?.removeEventListener('abort', onAbort); };
-        if (request.signal?.aborted) { onAbort(); return; }
-        request.signal?.addEventListener('abort', onAbort, { once: true });
-        const current = store.getRun(run.id);
-        if (terminal(current.state)) finish(current);
-      });
-      await ingest.read(sessionId)?.catch(() => undefined);
-      await timeline.ready(sessionId, 'main').catch(() => undefined);
-      const turn = timeline.outline(sessionId, 'main', 20).turns.find((item) => item.runId === settled.id);
-      let answer = turn ? (timeline.turnText(sessionId, turn.turn)?.answer?.trim() ?? '') : '';
-      if (!answer && turn) {
-        const page = timeline.page(sessionId, 'main', { from: turn.startPos, rows: 400 });
-        const last = page.rows.filter((row) => row.turn === turn.turn).findLast((row) => row.kind === 'assistant' && 'text' in row && typeof row.text === 'string' && Boolean(row.text.trim()));
-        answer = last && 'text' in last && typeof last.text === 'string' ? last.text.trim() : '';
-      }
-      return {
-        sessionId,
-        runId: settled.id,
-        status: settled.state as 'completed' | 'failed' | 'cancelled' | 'interrupted',
-        answer,
-        ...(settled.error ? { error: settled.error } : {}),
-      };
+
+      return awaitPluginAgentRun(deps, run, request);
     },
   });
 }

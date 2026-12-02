@@ -150,7 +150,7 @@ import { readNativeOutbox, removeNativeOutbox, writeNativeOutbox } from './nativ
  * cannot set headers (the browser's `EventSource`) carries the same value in its URL instead.
  */
 /** The plugin page's item kinds this client draws beyond the base six (`PluginPageView`). */
-const PAGE_KINDS = `${PLUGIN_PAGE_KINDS_PARAM}=meter`;
+const PAGE_KINDS = `${PLUGIN_PAGE_KINDS_PARAM}=meter,agent`;
 
 export const CLIENT_FEATURES = 'quick-chat,pi-agent,antigravity-agent,projectless-tasks,plugin-agents,session-references-v1';
 

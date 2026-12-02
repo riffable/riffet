@@ -34,7 +34,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 | `sidebar` | 辅助侧栏的页签：文件、变更、插件视图 | 宽 320–720，默认 380，可停靠、悬浮、全屏 | `uiStore.ts`、`WorkbenchPanels.tsx` |
 | `panel` | 底部面板 | 宽随主区，高由用户拖动 | 同上 |
 | `file` | 文件视图里一个文件的另一种看法，在「更多操作」里与「以十六进制查看」并列，按 `files.extensions` 匹配 | 填满文件视图的内容区，随面板停靠、悬浮、全屏 | `app/panels/FilesPanel.tsx` |
-| `settings` | 「插件」详情弹窗里插件自己的页签 | 弹窗 `size="content"` 768，高 `min(42rem, 100dvh − 32px)`，手机全屏 | `app/plugins/PluginsPage.tsx:369` |
+| `settings` | 「插件」详情弹窗里插件自己的页签 | 弹窗 `size="workspace"` 1080，高 `min(52rem, 100dvh − 32px)`，手机全屏 | `app/plugins/PluginsPage.tsx` |
 
 - 视图按容器宽度排版，不假定 380：悬浮或全屏时宽度会变，手机上侧栏与设置是全屏。
 - 视图的内边距、标题、关闭按钮由宿主绘制，视图内容从容器边缘开始。声明式页面的内边距由宿主给出。
@@ -161,6 +161,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 - **状态**：一行。前面是 `StatusDot`（`ready` 用 `success`，`attention` 用 `warning`，`unavailable` 用 `danger`），后面是 `status().message` 和可选的 `time`（写法同 §6.4），行尾最多放一个按钮：缺登录时是登录动作，缺命令行工具时是安装说明（`hint`）。按下后由 `PluginFlowDialog` 完成（§7）。没有任何状态可说时，不画这一组。
 - **插件的区块**按插件给的顺序排列，建议按「事实与检测 → 设置 → 数据与清除」的次序，危险操作放在最后一组。
 - 分组都用 `SettingsGroup`，组间距和卡片与设置页相同。页面不加标题和导语；内容宽度跟随容器（§2），不假定 768。
+- Web 将主设置页未引用的设备授权操作放在区块下方，等声明式页面加载后一起显示。自定义配置子页只显示自己的操作。
 
 ### 6.3 扩展点区块
 
@@ -193,14 +194,19 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 | 项 | 用途 | 绘制 | 保存 |
 |---|---|---|---|
-| `choice` | 单选；选项可带 `detail`（检测结果）和 `button` | 单选组 | 立即 |
+| `choice` | 单选；选项可带 `detail`（说明）、`icon`（如 Agent 图标）和 `button` | 无行内按钮时用 `SettingsRow` + `Select`（当前项 `detail` 作行说明）；含行内按钮时用单选组 | 立即 |
 | `toggle` | 开关 | `SettingsRow` + `Switch` | 立即 |
 | `text` | 文本；`secret` 时是密码框，值不回传，只回 `set` | `SettingsRow` + `Input` | 回车或失焦 |
 | `list` | 字符串列表 | 标签列表 + 输入框 | 整个列表一起 |
 | `row` | 只读的事实或对象，见下 | `SettingsRow` | 无 |
 | `meter` | 有上限的量或进度：额度、空间、下载 | 名称、数值，下方一条进度条 | 无 |
+| `agent` | Agent、提供商、模型与推理参数选择，以 JSON 存入 `key` | `SettingsRow` + `ModelPicker`（旧端退化为只读 `row`） | 立即 |
 | `link` | 进入子页（`page`）、插件的视图（`view`）或外部地址（`url`，只能是 https） | `SettingsLinkRow`，外部地址带外链图标和域名 | 无 |
 | `buttons` | 一排按钮 | `xs` `secondary` | 无 |
+
+`text` 可为普通文本声明 `multiline: true`。Web 在标签行右侧放「展开」和「收起」按钮，下方用全宽 `Textarea`，初始 3 行，展开后 10 行，可拖动调整高度。回车换行，改动后在失焦或按 `⌘+Enter` / `Ctrl+Enter` 时保存。多行文本保留换行和首尾空白，长度上限取自 `PLUGIN_PAGE_BUDGET.textChars`。`secret` 字段始终使用密码框，旧客户端按单行文本绘制。
+
+`agent` 声明 `includeMembers: true` 时，Web 在同一选择器中列出本服务器的团队成员，选中后将 `{"memberId":"…"}` 存入 `key`。Mac：M 类，原生插件设置以只读行显示当前值。
 
 `row` 可选的附加项：
 

@@ -1,7 +1,7 @@
 import type { Contributions, DoctorCheck, PluginManifest } from '@riffet/plugin-api';
 import { protocolBackends, sourceProtocols } from '@riffet/plugin-api/kit';
 import { AGENT_PROTOCOL_VERSION } from '@riffet/plugin-api/experimental/agent';
-import type { InstalledPluginInfo, ModelSourceDescriptor, PluginDescriptor, PluginEnablement, PluginStatus } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_PAGE_BUDGET, type InstalledPluginInfo, type ModelSourceDescriptor, type PluginDescriptor, type PluginEnablement, type PluginStatus } from '../../../../packages/contracts/src/index.js';
 import { PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
 import { compatibility, requestedCapabilities } from '../plugins-host/compat.js';
@@ -319,7 +319,7 @@ export async function doctorChecks(ctx: RegistryContext): Promise<DoctorCheck[]>
   return checks;
 }
 
-export function patchInput(ctx: RegistryContext, entry: Entry, input: unknown): { patch: PluginItemPatch; force: boolean } {
+export function patchInput(ctx: RegistryContext, entry: Entry, input: unknown, multilineKey?: string): { patch: PluginItemPatch; force: boolean } {
   const invalid = (message: string) => new AppError('INVALID_INTEGRATION_UPDATE', message);
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid('Expected an object');
   const { enablement, settings, force, configRevision, ...rest } = input as Record<string, unknown>;
@@ -337,6 +337,12 @@ export function patchInput(ctx: RegistryContext, entry: Entry, input: unknown): 
     for (const [key, value] of Object.entries(settings)) {
       const field = fields.get(key);
       if (!field) throw invalid(`Unknown setting ${key}`);
+      if (key === multilineKey && field.kind === 'text') {
+        const max = PLUGIN_PAGE_BUDGET.textChars;
+        if (value !== null && (typeof value !== 'string' || value.length > max || value.includes('\0'))) throw invalid(`${key} must be text up to ${max} characters without NUL`);
+        (patch.settings ??= {})[key] = value || null;
+        continue;
+      }
       if (value !== null && (typeof value !== 'string' || value.length > 64 * 1024 || /[\0\r\n]/.test(value.trim()))) throw invalid(`${key} must be a single line`);
       const target = field.kind === 'secret' ? (patch.secrets ??= {}) : (patch.settings ??= {});
       // An empty value clears, as `null` does.

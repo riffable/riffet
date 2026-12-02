@@ -57,7 +57,12 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
   const profiles = backend?.profiles ?? [];
   const activeProfileId = choice?.profileId ?? profiles.find((profile) => profile.isDefault)?.id ?? profiles[0]?.id;
   const { load } = agentModels;
-  useEffect(() => { if (backendId) load(backendId, activeProfileId); }, [load, backendId, activeProfileId]);
+  const firstWorker = agents && !backendId ? backends.find((entry) => (quickChat || entry.backendId !== 'chat') && entry.available !== false) : undefined;
+  const firstWorkerProfileId = firstWorker?.profiles.find((profile) => profile.isDefault)?.id ?? firstWorker?.profiles[0]?.id;
+  useEffect(() => {
+    if (backendId) load(backendId, activeProfileId);
+    else if (firstWorker) load(firstWorker.backendId, firstWorkerProfileId);
+  }, [load, backendId, activeProfileId, firstWorker, firstWorkerProfileId]);
 
   const sourceId = (id: NativeBackendId, profileId?: string) => agents ? sourceOf(id, profileId) : profileId ?? '';
   const choiceId = (id: NativeBackendId, profileId: string | undefined, model: string) => agents ? choiceOf(id, profileId, model) : compose(profileId, model);

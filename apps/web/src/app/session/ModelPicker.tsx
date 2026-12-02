@@ -223,6 +223,8 @@ export interface ModelProviderChoices {
   rememberedModelId?: string;
 }
 
+type PickerChoice = Choice & { icon?: ReactNode; alternate?: true };
+
 /** The agents of an agent column, in list order, each with its providers. */
 function agentGroups(providers: ModelProviderChoices[]) {
   const groups: Array<{ agent: NonNullable<ModelProviderChoices['agent']>; providers: ModelProviderChoices[] }> = [];
@@ -298,7 +300,7 @@ function PickerScrollSync({ listRef, agentsRef, providersRef, activeOptionId, re
   return null;
 }
 
-export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, loadUsage, refreshCatalog, usageScopeKey, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange }: {
+export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, loadUsage, refreshCatalog, usageScopeKey, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices }: {
   models: Choice[];
   placeholder?: string;
   value?: string;
@@ -362,6 +364,13 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   /** Opened by its host rather than its trigger (a mention written in the draft); `onOpenChange` hears every change. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** A named group above the models, where picking an option closes the menu. */
+  alternateChoices?: {
+    label: string;
+    options: Array<Choice & { icon?: ReactNode }>;
+    value?: string;
+    onChange: (id: string) => void;
+  };
 }) {
   const { t } = useLingui();
   const shownPlaceholder = placeholder ?? t`默认模型`;
@@ -411,6 +420,9 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   /** Whether the listed provider is the one in force; parameters and quota only describe that one. */
   const previewIsActive = picksAgent && !activeProvider ? false : !providerColumn || previewProvider?.id === activeProvider?.id;
   const selectableModels = providerColumn ? previewProvider?.models : picksAgent && !activeProvider ? undefined : models;
+  const alternateOptions = alternateChoices?.options;
+  const alternateLabel = alternateChoices?.label;
+  const alternateValue = alternateChoices?.value;
   /*
    * Beside the providers the list is as tall as the longest provider's needs (or the provider
    * column's), so moving between providers never resizes it; a short provider leaves room only
@@ -423,8 +435,9 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     const column = agentColumn ? Math.max(rowsOf(groups.length), ...groups.map((group) => providerTier ? rowsOf(group.providers.length) : 0)) : rowsOf(providers.length);
     // Another agent's list still on its way may be long; the height is held once the menu opens, so it is allowed for.
     const lists = providers.map((provider) => provider.models.length ? modelListHeight(provider.models, providerLabel) : agentColumn && !provider.issue ? MODEL_LIST_MAX : 72);
-    return Math.min(MODEL_LIST_MAX, Math.max(column, ...lists));
-  }, [providerColumn, providers, providerLabel, agentColumn, groups, providerTier]);
+    const alternateHeight = alternateOptions?.length ? modelListHeight(alternateOptions, alternateLabel) : 0;
+    return Math.min(MODEL_LIST_MAX, Math.max(column, Math.max(...lists) + alternateHeight));
+  }, [providerColumn, providers, providerLabel, agentColumn, groups, providerTier, alternateOptions, alternateLabel]);
   // Prefetch independently of the catalog. One scope owns its request, and opening during that
   // read reuses it; a switch aborts it before another scope can receive its answer.
   useEffect(() => {
@@ -482,44 +495,49 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     if (open) setPreviewProviderId(activeProviderId);
   }, [open, activeProviderId]);
   const current = models.find((model) => model.id === value);
-  const label = current?.label ?? (value || shownPlaceholder);
+  const currentAlternate = alternateOptions?.find((option) => option.id === alternateValue);
+  const label = currentAlternate?.label ?? current?.label ?? (value || shownPlaceholder);
   const catalogError = error?.trim();
   const presentedCatalogError = catalogError ? presentFailure(catalogError) : undefined;
   const failure = presentedCatalogError ? t`无法读取模型列表：${presentedCatalogError.title}` : undefined;
   const failureDetail = presentedCatalogError?.detail;
   // Stays the retry while that retry runs, so the focused trigger is not disabled out from under it.
   // The Agent menu always opens so even an empty list can be rechecked.
-  const retryOnly = !models.length && !failure && Boolean(onRetry) && !picksAgent && !agentColumn;
+  const retryOnly = !models.length && !failure && Boolean(onRetry) && !picksAgent && !agentColumn && !alternateOptions?.length;
   const retryHeld = retryOnly && (loading || refreshing);
   const waited = useLingering(loading, WAIT_GRACE_MS);
   const retryTitle = retryOnly && !loading ? failure ?? t`没有可用模型` : undefined;
   const tags = selectionTags(params);
   const paramTags = [tags.effort, tags.fast && 'Fast', tags.max && 'MAX', tags.context].filter((tag): tag is string => Boolean(tag));
   const summaryTip = paramTags.length ? [label, ...paramTags].join(' · ') : undefined;
-  const triggerTip = retryTitle ?? failure ?? summaryTip;
+  const alternateSummary = alternateValue ? [label, currentAlternate?.description].filter(Boolean).join(' · ') : undefined;
+  const triggerTip = retryTitle ?? failure ?? alternateSummary ?? summaryTip;
   const selectedEffort = params.find((param) => paramKind(param) === 'effort')?.value;
   const sorted = useMemo(() => [...params].sort((a, b) => kindOrder[paramKind(a)] - kindOrder[paramKind(b)]), [params]);
-  const filtered = useMemo(() => {
+  const filtered = useMemo((): PickerChoice[] => {
     const needle = query.trim().toLowerCase();
+    const alternatives = alternateOptions?.filter((option) => !needle || `${option.label} ${option.id} ${option.description ?? ''}`.toLowerCase().includes(needle))
+      .map((option): PickerChoice => ({ ...option, alternate: true, group: alternateLabel })) ?? [];
     // Beside several agents a search looks through every list the column holds, each run filed
     // under its agent and provider, so a model is found without knowing who offers it.
-    if (needle && agentColumn && providers) {
-      return providers.flatMap((provider) => provider.models
-        .filter((model) => `${model.label} ${model.id}`.toLowerCase().includes(needle))
-        .map((model) => ({ ...model, group: sourceTitle(provider, providers) })));
+    let matchingModels = selectableModels ?? [];
+    if (needle) {
+      const matches = (model: Choice) => `${model.label} ${model.id}`.toLowerCase().includes(needle);
+      matchingModels = agentColumn && providers
+        ? providers.flatMap((provider) => provider.models.filter(matches).map((model) => ({ ...model, group: sourceTitle(provider, providers) })))
+        : matchingModels.filter(matches);
     }
-    const source = selectableModels ?? [];
-    return needle ? source.filter((model) => `${model.label} ${model.id}`.toLowerCase().includes(needle)) : source;
-  }, [selectableModels, query, agentColumn, providers]);
+    return alternatives.length ? [...alternatives, ...matchingModels] : matchingModels;
+  }, [selectableModels, query, agentColumn, providers, alternateOptions, alternateLabel]);
   /** Runs of one provider, in list order, so each heading can name its group for a screen reader. */
   const sections = useMemo(() => {
-    const runs: Array<{ group?: string; start: number; models: Choice[] }> = [];
+    const runs: Array<{ group?: string; start: number; models: PickerChoice[] }> = [];
     // Beside the columns the list is one provider's, which the column already names; only a search across them is filed by group.
     const headed = !providerColumn || Boolean(query.trim());
     filtered.forEach((model, index) => {
-      const group = headed ? model.group ?? providerLabel : undefined;
+      const group = headed || model.alternate ? model.group ?? providerLabel : undefined;
       const last = runs.at(-1);
-      if (last && last.group === group) last.models.push(model);
+      if (last && last.group === group && last.models[0]?.alternate === model.alternate) last.models.push(model);
       else runs.push({ group, start: index, models: [model] });
     });
     return runs;
@@ -533,8 +551,8 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const optionId = (index: number) => `${listId}-option-${index}`;
   const activeTargetId = previewIsActive ? value : previewProvider?.rememberedModelId;
   const currentIndex = useMemo(
-    () => (query.trim() || !activeTargetId ? -1 : filtered.findIndex((model) => model.id === activeTargetId)),
-    [filtered, query, activeTargetId],
+    () => (query.trim() || (!activeTargetId && !alternateValue) ? -1 : filtered.findIndex((model) => model.id === (model.alternate ? alternateValue : activeTargetId))),
+    [filtered, query, activeTargetId, alternateValue],
   );
   // Only an opening, a provider switch or a new search moves highlight back to the default slot;
   // a catalog or usage re-render under the reader's arrow keys or pointer must leave it alone.
@@ -544,7 +562,12 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const highlight = manualHighlight ? highlightState.index : Math.max(0, currentIndex);
   const active = Math.min(highlight, Math.max(0, filtered.length - 1));
   const setHighlight = (index: number) => setHighlightState({ key: highlightKey, index });
-  const choose = (model: Choice) => {
+  const choose = (model: PickerChoice) => {
+    if (model.alternate) {
+      if (model.id !== alternateValue) alternateChoices?.onChange(model.id);
+      setOpen(false);
+      return;
+    }
     // Reopening the current model to adjust effort must not reset its other parameters.
     if (model.id !== value) onChange(model.id);
     if (inlineParams || !onParamChange) setOpen(false); else setQuery('');
@@ -602,6 +625,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     )
   ) : null;
   const settingsRows = previewIsActive && !inlineParams ? paramRows : [];
+  const searchLabel = alternateChoices ? t`搜索成员或模型` : 'Search models';
 
   const searchHeader = (
     <div className="flex h-11 shrink-0 items-center gap-2 edge-b px-3 md:h-9">
@@ -610,13 +634,13 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
         ref={searchRef}
         autoFocus={!isMobile && window.matchMedia('(hover: hover)').matches}
         className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-4"
-        aria-label="Search models"
+        aria-label={searchLabel}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded
         aria-controls={listId}
         aria-activedescendant={filtered.length ? optionId(active) : undefined}
-        placeholder="Search models"
+        placeholder={searchLabel}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
@@ -633,14 +657,16 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const modelList = (
     // Beside the providers the list starts at the height every provider fits in, then takes up
     // whatever the locked popover leaves it (see `lockedHeight`).
-    <div ref={listRef} id={listId} role="listbox" aria-label="Models" style={providerColumn ? { flexBasis: providerListHeight } : undefined} className={cn('relative min-h-0 overflow-y-auto overscroll-contain p-1', providerColumn ? 'shrink grow' : 'max-h-64')}>
+    <div ref={listRef} id={listId} role="listbox" aria-label={alternateChoices ? t`成员与模型` : 'Models'} style={providerColumn ? { flexBasis: providerListHeight } : undefined} className={cn('relative min-h-0 overflow-y-auto overscroll-contain p-1', providerColumn ? 'shrink grow' : 'max-h-64')}>
       {/* Sections come from the *rendered* rows, so a search that filters a group down to
           nothing never leaves its heading behind. */}
       {sections.map((section) => (
-        <div key={`${section.start}:${section.group ?? ''}`} role={section.group ? 'group' : undefined} aria-label={section.group}>
+        <div key={`${section.start}:${section.group ?? ''}`} role={section.group ? 'group' : undefined} aria-label={section.group}
+          className={cn(!section.models[0]?.alternate && filtered[section.start - 1]?.alternate && 'mt-1 edge-t pt-1')}>
           {section.group && <Tip label={section.group}><div aria-hidden className={cn('truncate px-2 pb-1 text-xs font-medium text-fg-3', section.start ? 'pt-2.5' : 'pt-1')}>{section.group}</div></Tip>}
           {section.models.map((model, offset) => {
             const index = section.start + offset;
+            const selected = model.id === (model.alternate ? alternateValue : value);
             return (
               <button
                 key={model.id}
@@ -648,16 +674,18 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
                 type="button"
                 role="option"
                 tabIndex={-1}
-                aria-selected={model.id === value}
+                aria-selected={selected}
                 onPointerMove={() => setHighlight(index)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(model)}
                 disabled={disabled}
-                className={cn('flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm transition-colors disabled:opacity-50 md:h-8 md:min-h-0', index === active && 'bg-hover', model.id === value ? 'text-fg' : 'text-fg-2')}
+                className={cn('flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm transition-colors disabled:opacity-50 md:h-8 md:min-h-0', index === active && 'bg-hover', selected ? 'text-fg' : 'text-fg-2')}
               >
+                {model.icon}
                 <span className="min-w-0 flex-1 truncate">{model.label}</span>
-                {previewIsActive && <ModelStatusTags status={modelUsageStatus(usage, model, activeProviderId, selectedEffort, model.id === value)} />}
-                {model.id === value && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
+                {model.alternate && model.description && <span className="max-w-28 truncate text-2xs text-fg-3">{model.description}</span>}
+                {!model.alternate && previewIsActive && <ModelStatusTags status={modelUsageStatus(usage, model, activeProviderId, selectedEffort, selected)} />}
+                {selected && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
               </button>
             );
           })}
@@ -669,7 +697,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
       )}
       {!filtered.length && (
         <div className="px-2 py-6 text-center text-sm text-fg-3">
-          {query.trim() ? 'No matching models'
+          {query.trim() ? alternateChoices ? t`没有匹配的成员或模型` : 'No matching models'
             : providerColumn && previewProvider?.loading ? 'Loading…'
               : providerColumn && previewProvider?.issue ? <span className="break-words">{previewProvider.issue}</span>
                 : 'No models available'}
@@ -795,18 +823,21 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
       <Tip label={triggerTip} side="top" disabled={inlineParams || open || !triggerTip}>
         <PopoverTrigger
           data-model-picker
-          aria-label={retryOnly ? t`重新加载模型列表` : t({ message: '选择模型', context: 'session-model-picker-label' })}
-          aria-description={retryTitle ?? failure ?? (paramTags.length ? paramTags.join(' · ') : undefined)}
+          aria-label={retryOnly ? t`重新加载模型列表` : alternateChoices ? t`选择成员或模型` : t({ message: '选择模型', context: 'session-model-picker-label' })}
+          aria-description={retryTitle ?? failure ?? alternateSummary ?? (paramTags.length ? paramTags.join(' · ') : undefined)}
           aria-busy={loading || undefined}
-          disabled={disabled || (!models.length && !retryOnly && !failure && !picksAgent && !agentColumn)}
+          disabled={disabled || (!models.length && !retryOnly && !failure && !picksAgent && !agentColumn && !providers?.length && !alternateOptions?.length)}
           // With nothing to list the trigger opens no popup.
           {...(retryOnly ? { 'aria-haspopup': undefined, 'aria-expanded': undefined, 'aria-controls': undefined, 'aria-disabled': retryHeld || undefined } : {})}
           // Radix skips its toggle for a prevented click, so an empty list is read again instead of opened.
           onClick={retryOnly ? (event) => { event.preventDefault(); if (!retryHeld) onRetry?.(); } : undefined}
           className={cn('group/model inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg', inlineParams && mobilePickerTriggerClass, !models.length && failure && 'text-danger hover:text-danger', retryHeld && 'opacity-60 hover:bg-transparent', className)}
         >
-          {leading}
-          <span className={cn('max-w-32 truncate sm:max-w-44', inlineParams && 'min-w-0 flex-1 max-w-none text-left sm:max-w-none', labelClassName)}>{label}</span>
+          {currentAlternate?.icon ?? leading}
+          <span className={cn('max-w-32 truncate sm:max-w-44', inlineParams && 'min-w-0 flex-1 max-w-none text-left sm:max-w-none', labelClassName)}>
+            {label}
+            {currentAlternate?.description && <span className="ml-1.5 text-xs text-fg-3">· {currentAlternate.description}</span>}
+          </span>
           {failure && <StatusDot tone="warning" />}
           {loading ? waited && <Spinner className="size-3 shrink-0 text-fg-4" /> : retryOnly ? <IconRotateCw aria-hidden className="size-3 shrink-0" /> : null}
         </PopoverTrigger>

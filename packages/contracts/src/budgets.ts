@@ -650,6 +650,8 @@ export const MESSAGE_SEARCH_BUDGET = {
 
 /** Plugin detail page sections and subpages (docs/design/system/plugins.md §6.3, §6.5). */
 export const PLUGIN_PAGE_BUDGET = {
+  /** UTF-16 code units returned for a text field and accepted when saving a multiline field. */
+  textChars: 4_096,
   /** Extension-point rows shown inline before linking to a full-list subpage. */
   summaryRows: 5,
   /** Row count above which a subpage adds a local filter input. */

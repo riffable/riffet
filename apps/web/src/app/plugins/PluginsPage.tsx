@@ -103,6 +103,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const [addingSource, setAddingSource] = useState(false);
   const [versions, setVersions] = useState(false);
   const [flow, setFlow] = useState<{ pluginId: string; action: PluginDescriptor['actions'][number] }>();
+  const [pageRevision, setPageRevision] = useState(0);
   const [draft, setDraft] = useState<Record<string, string | null>>({});
   const [baseline, setBaseline] = useState<PluginDescriptor>();
   const [diagnostics, setDiagnostics] = useState<PluginDiagnostic[]>([]);
@@ -164,7 +165,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const selectedHasStatus = Boolean(selected && hasPluginStatus(selected));
   // Host-drawn blocks for the plugin's extension points (docs/design/system/plugins.md §6.3).
   const selectedHasHostBlock = Boolean(selected && hasHostBlock(selected));
-  const hasPrimaryPage = Boolean(selected && (selected.declared?.page || selected.settings.length || selectedHasModelSources || selectedHasStatus || selectedHasHostBlock));
+  const hasPrimaryPage = Boolean(selected && (selected.declared?.page || selected.settings.length || selectedHasModelSources || selectedHasStatus || selectedHasHostBlock || deviceFlows(selected)));
   // The plugin's own page (and host-drawn sections) comes first; without one, its settings as a form.
   const configurationOptions = [...(selected?.declared?.page ? [{ value: '', label: pageTitle(selected) }] : hasPrimaryPage ? [{ value: '', label: t({ message: '通用', context: 'plugin-configuration' }) }] : []), ...settingsViews.map(view => ({ value: view.id, label: localizedText(view.title, [i18n.locale]) ?? view.id }))];
   const configurationId = configurationOptions.some(option => option.value === selectedViewId) ? selectedViewId : configurationOptions[0]?.value;
@@ -331,7 +332,10 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const showDisabledStatus = Boolean(selected && !selected.enabled && !missing && (selectedHasModelSources || selectedHasHostBlock));
   const showStatusGroup = Boolean(selected && (selectedHasStatus || showDisabledStatus));
   const statusAction = selected && selectedHasStatus && !showDisabledStatus && selected.status?.state !== 'ready' ? deviceFlowActions[0] : undefined;
-  const remainingFlowActions = configurationId === '' && statusAction ? deviceFlowActions.filter((action) => action.id !== statusAction.id) : deviceFlowActions;
+  const remainingFlowActions = selected && !modelSourceSubpage && deviceFlowActions
+    .filter(action => action.id !== statusAction?.id)
+    .map(action => <Button key={action.id} className="self-start" size="sm" variant="secondary" disabled={missing || working || !selected.enabled || Boolean(selected.stopping) || !selected.actions.some(value => value.id === action.id)} onClick={() => setFlow({ pluginId: selected.id, action })}>{action.label}</Button>);
+  const showPluginPage = selected?.declared?.page && selected.enabled && !missing;
   const fallbackConnection = hasFallbackConnectionSettings(selected);
   const settingsHasDraft = Object.keys(draft).length > 0;
   const configuration = selected && <div className="flex min-w-0 flex-col gap-6">
@@ -388,9 +392,9 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
           <PluginChannelsBlock plugin={selected} disabled={working || missing} onOpenChannels={() => onOpenSettings('channels')} onAddBot={() => onOpenSettings('channels')} />
         )}
 
-        {!modelSourceSubpage && selected.declared?.page && (!selected.enabled || missing
-          ? <div className="flex flex-col items-start gap-3 text-sm text-fg-3"><p><Trans>启用插件后可用</Trans></p>{!missing && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable || selected.rejected || Boolean(selected.stopping)} onClick={() => void update({ enablement: 'on' })}><Trans>启用插件</Trans></Button>}</div>
-          : <PluginPageView key={selected.id} pluginId={selected.id} disabled={working || !reachable} onChanged={() => { void reloadPlugins().catch(() => undefined); }} />)}
+        {!modelSourceSubpage && selected.declared?.page && (showPluginPage
+          ? <PluginPageView key={selected.id} pluginId={selected.id} refreshKey={pageRevision} disabled={working || !reachable} onChanged={() => { void reloadPlugins().catch(() => undefined); }} footer={remainingFlowActions} />
+          : <div className="flex flex-col items-start gap-3 text-sm text-fg-3"><p><Trans>启用插件后可用</Trans></p>{!missing && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable || selected.rejected || Boolean(selected.stopping)} onClick={() => void update({ enablement: 'on' })}><Trans>启用插件</Trans></Button>}</div>)}
 
         {!modelSourceSubpage && !selected.declared?.page && selected.settings.length > 0 && (
           <form onSubmit={e => { e.preventDefault(); void save(); }}>
@@ -432,6 +436,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
             </SettingsGroup>
           </form>
         )}
+        {!showPluginPage && remainingFlowActions}
       </>
     )}
 
@@ -439,7 +444,6 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       ? <div className="flex flex-col items-start gap-3 text-sm text-fg-3"><p><Trans>启用插件后可打开专用配置</Trans></p><Button size="sm" variant="secondary" disabled={working || dirty || missing || !reachable || selected.rejected || Boolean(selected.stopping)} onClick={() => void update({ enablement: 'on' })}><Trans>启用插件</Trans></Button></div>
       : page ? <fieldset className="min-w-0" disabled={busy || configurationUnavailable}><PluginView key={customRevision} entry={page} projectId={projectId} sessionId={sessionId} settingsPage={pageService} /></fieldset>
       : <EmptyState title={t({ message: '此配置在当前客户端不可用' })} />)}
-    {!modelSourceSubpage && remainingFlowActions.map(action => <Button key={action.id} className="self-start" size="sm" variant="secondary" disabled={missing || working || !selected.enabled || Boolean(selected.stopping) || !selected.actions.some(value => value.id === action.id)} onClick={() => setFlow({ pluginId: selected.id, action })}>{action.label}</Button>)}
     {configurationOptions.length === 0 && !deviceFlowActions.length && <EmptyState title={t({ message: '没有可配置项' })} />}
   </div>;
   const managementContent = selected && <div className="flex min-w-0 flex-col gap-5">
@@ -566,13 +570,13 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       </>}
       <p className="text-xs text-fg-3"><Trans>安装和启停影响连接这台服务器的所有客户端</Trans></p>
       <Dialog open={Boolean(selected)} routeManaged onOpenChange={open => { if (!open) closeDetail(); }}>
-        <DialogContent mobileFullscreen size="content" className="h-[min(42rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
+        <DialogContent mobileFullscreen size="workspace" className="h-[min(52rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
       <DialogHeader><div className="flex min-w-0 items-center gap-3">{selected && <PluginMark plugin={selected} name={label(selected)} />}<div className="min-w-0"><DialogTitle>{selected && label(selected)}</DialogTitle>{selected && <p className="mt-1 text-xs text-fg-3">{[selected.version && 'v' + selected.version, source(selected), status(selected)].filter(Boolean).join(' · ')}</p>}</div></div></DialogHeader>
       <UnderlineTabs className="mx-5 h-10 shrink-0 overflow-x-auto border-b border-line" value={shownTab} onChange={value => { if (value !== shownTab) void nav.navigate(() => { nav.set({ pluginDetailTab: value }); nav.setPluginSubpage(undefined); }, { history: 'replace', state: listState }); }} ariaLabel={t({ message: '插件' })} options={detailTabs.map(tab => ({ ...tab, panelId: 'plugin-detail-panel', disabled: working }))} />
       <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-label={detailTabs.find(tab => tab.value === shownTab)?.label}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
         </DialogContent>
         <PluginVersionsDialog plugin={versions ? selected : undefined} onClose={() => setVersions(false)} onChanged={() => { void changed(); }} />
-        <PluginFlowDialog pluginId={flow?.pluginId} action={flow?.action} open={Boolean(flow)} onOpenChange={open => { if (!open) { setFlow(undefined); void changed(); } }} onDone={() => { invalidateModelUsage(); }} />
+        <PluginFlowDialog pluginId={flow?.pluginId} action={flow?.action} open={Boolean(flow)} onOpenChange={open => { if (!open) { setFlow(undefined); void changed(); setPageRevision(value => value + 1); } }} onDone={() => { invalidateModelUsage(); setPageRevision(value => value + 1); }} />
       </Dialog>
       <input ref={fileInput} className="sr-only" type="file" accept=".tgz,.tar.gz,.tar,.zip,application/gzip,application/x-tar,application/zip" tabIndex={-1} aria-hidden onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void install({ file }); }} />
       <AddPluginSourceDialog open={addingSource} knownIds={(sources ?? []).map(value => value.id)} onOpenChange={setAddingSource} onAdded={(next, added) => { applyMarket(next); if (added) chooseScope(sourceScope(added.id)); }} />

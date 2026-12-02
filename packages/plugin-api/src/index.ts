@@ -485,6 +485,18 @@ export interface PluginAgentTarget {
   title?: string;
 }
 
+export interface PluginAgentRunProgress {
+  sessionId: string;
+  runId: string;
+  status: 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+  /** Current accumulated assistant Markdown answer for this turn. */
+  answer: string;
+  /** Currently active tool name or activity summary, if any. */
+  activeTool?: string;
+  /** Count of completed/running tool or thinking steps so far. */
+  stepCount?: number;
+}
+
 export interface PluginAgentRunRequest {
   target: PluginAgentTarget;
   /** Full prompt text (may combine custom instructions, external context, and user input). */
@@ -494,6 +506,8 @@ export interface PluginAgentRunRequest {
   /** Max wait before aborting the wait (default 5 min, max 15 min). */
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Observe changes to this turn while waiting for the result. */
+  onProgress?: (progress: PluginAgentRunProgress) => void;
 }
 
 export interface PluginAgentRunResult {
@@ -729,6 +743,8 @@ export type ActionOutcome = Exclude<ActionStep, { kind: 'show-code' }>;
 export interface DeviceFlow {
   kind: 'device-flow';
   verificationUri: string;
+  /** Optional payload encoded into the QR code instead of `verificationUri` (e.g. app-scanned login tokens). */
+  qrText?: string;
   userCode?: string;
   intervalMs: number;
   /** Epoch milliseconds. */

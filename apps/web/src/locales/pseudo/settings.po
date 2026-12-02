@@ -365,6 +365,10 @@ msgstr ""
 msgid "Agent"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "Agent 与模型"
+msgstr ""
+
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "Agent 与模型提供商"
@@ -999,6 +1003,7 @@ msgstr ""
 msgid "两种读法：A 是「做出来的东西」，E 是「判断它好不好」。下一轮请各自回应对方的框架。"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/settingsSections.ts
 #: src/app/settings/TitleRulesSection.tsx
 msgid "个人助理"
@@ -3224,6 +3229,10 @@ msgstr ""
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "团队只有两名前端"
+msgstr ""
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "团队成员"
 msgstr ""
 
 #: src/app/settings/SettingsSidebar.tsx
@@ -6916,6 +6925,12 @@ msgstr ""
 msgid "检测时间"
 msgstr ""
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "概括本次改动。\n"
+"列出验证结果。\n"
+"标明待确认的问题。"
+msgstr ""
+
 #: src/app/design/android/OverlayChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -8228,6 +8243,10 @@ msgstr ""
 
 #: src/app/design/overview/SystemChapter.tsx
 msgid "系统控件"
+msgstr ""
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "系统提示词"
 msgstr ""
 
 #: src/app/design/android/PlatformChapter.tsx
@@ -10691,6 +10710,7 @@ msgid "默认 14 像素、次级文字色；在按钮里用 text-current。"
 msgstr ""
 
 #: src/app/design/components/InputsChapter.tsx
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx

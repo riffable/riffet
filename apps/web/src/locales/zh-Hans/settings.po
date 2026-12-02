@@ -365,6 +365,10 @@ msgstr "7% 墨色浅底，无描边"
 msgid "Agent"
 msgstr "Agent"
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "Agent 与模型"
+msgstr "Agent 与模型"
+
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "Agent 与模型提供商"
@@ -999,6 +1003,7 @@ msgstr "两种字体、{0} 档字号、两种字重。行高取 2px 的整数倍
 msgid "两种读法：A 是「做出来的东西」，E 是「判断它好不好」。下一轮请各自回应对方的框架。"
 msgstr "两种读法：A 是「做出来的东西」，E 是「判断它好不好」。下一轮请各自回应对方的框架。"
 
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/settingsSections.ts
 #: src/app/settings/TitleRulesSection.tsx
 msgid "个人助理"
@@ -3225,6 +3230,10 @@ msgstr "回答页脚下方；运行中图标换为转圈"
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "团队只有两名前端"
 msgstr "团队只有两名前端"
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "团队成员"
+msgstr "团队成员"
 
 #: src/app/settings/SettingsSidebar.tsx
 msgid "固定侧边栏"
@@ -6916,6 +6925,14 @@ msgstr "检测失败"
 msgid "检测时间"
 msgstr "检测时间"
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "概括本次改动。\n"
+"列出验证结果。\n"
+"标明待确认的问题。"
+msgstr "概括本次改动。\n"
+"列出验证结果。\n"
+"标明待确认的问题。"
+
 #: src/app/design/android/OverlayChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -8229,6 +8246,10 @@ msgstr "系统开启后，位移和缩放换成淡入淡出，过渡缩短为 10
 #: src/app/design/overview/SystemChapter.tsx
 msgid "系统控件"
 msgstr "系统控件"
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "系统提示词"
+msgstr "系统提示词"
 
 #: src/app/design/android/PlatformChapter.tsx
 msgid "系统界面"
@@ -10691,6 +10712,7 @@ msgid "默认 14 像素、次级文字色；在按钮里用 text-current。"
 msgstr "默认 14 像素、次级文字色；在按钮里用 text-current。"
 
 #: src/app/design/components/InputsChapter.tsx
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx

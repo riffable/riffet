@@ -1554,6 +1554,10 @@ msgstr ""
 msgid "成员"
 msgstr ""
 
+#: src/app/session/ModelPicker.tsx
+msgid "成员与模型"
+msgstr ""
+
 #: src/app/session/ToolsPicker.tsx
 msgid "手机"
 msgstr ""
@@ -1662,6 +1666,10 @@ msgstr ""
 
 #: src/app/session/ComposerMenus.tsx
 msgid "搜索中…"
+msgstr ""
+
+#: src/app/session/ModelPicker.tsx
+msgid "搜索成员或模型"
 msgstr ""
 
 #: src/app/model-chat/ModelChatInspector.tsx
@@ -2260,6 +2268,10 @@ msgstr ""
 
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话或文件"
+msgstr ""
+
+#: src/app/session/ModelPicker.tsx
+msgid "没有匹配的成员或模型"
 msgstr ""
 
 #: src/app/session/ComposerMenus.tsx
@@ -2946,6 +2958,10 @@ msgstr ""
 
 #: src/app/session/DirectoryMenu.tsx
 msgid "选择其他目录…"
+msgstr ""
+
+#: src/app/session/ModelPicker.tsx
+msgid "选择成员或模型"
 msgstr ""
 
 #: src/app/model-chat/ModelChatSession.tsx

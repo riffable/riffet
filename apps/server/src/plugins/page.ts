@@ -4,7 +4,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PLUGIN_PAGE_EXTRA_KINDS, type PluginPage, type PluginPageButton, type PluginPageExtraKind, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_PAGE_BUDGET, PLUGIN_PAGE_EXTRA_KINDS, type PluginPage, type PluginPageButton, type PluginPageExtraKind, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '../../../../packages/contracts/src/index.js';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const malformed = (what: string) => new Error(`the plugin's page has a malformed ${what}`);
@@ -28,11 +28,40 @@ function button(raw: unknown): PluginPageButton {
   });
 }
 
+function agentValue(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') throw malformed('agent');
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > 1024) throw malformed('agent');
+  if (trimmed.startsWith('{')) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(trimmed); } catch { throw malformed('agent'); }
+    if (!isRecord(parsed)) throw malformed('agent');
+    if (typeof parsed.memberId === 'string' && parsed.memberId.length > 128) throw malformed('agent');
+    const memberId = optionalText(parsed.memberId, 128, 'agent');
+    const backendId = optionalText(parsed.backendId, 64, 'agent');
+    if (!memberId && !backendId) throw malformed('agent');
+    const profileId = optionalText(parsed.profileId, 128, 'agent');
+    const model = optionalText(parsed.model, 256, 'agent');
+    return JSON.stringify(defined({ memberId, backendId, profileId, model }));
+  }
+  return text(trimmed, 64, 'agent');
+}
+
+function optionIcon(raw: unknown): PluginPageOption['icon'] {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw) || raw.kind !== 'agent') throw malformed('option icon');
+  return { kind: 'agent', id: text(raw.id, 64, 'option icon') };
+}
+
 function option(raw: unknown): PluginPageOption {
   if (!isRecord(raw)) throw malformed('option');
   return defined({
     value: typeof raw.value === 'string' ? raw.value.slice(0, 512) : (() => { throw malformed('option'); })(),
-    label: text(raw.label, 120, 'option'), detail: optionalText(raw.detail, 200, 'option'), disabled: raw.disabled === true || undefined,
+    label: text(raw.label, 120, 'option'), detail: optionalText(raw.detail, 200, 'option'),
+    icon: optionIcon(raw.icon),
+    disabled: raw.disabled === true || undefined,
     button: raw.button === undefined ? undefined : button(raw.button),
   });
 }
@@ -48,14 +77,15 @@ function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, se
   };
   const label = () => text(raw.label, 120, 'item');
   switch (raw.kind) {
-    case 'choice': return { kind: 'choice', key: keyed(), label: label(), value: typeof raw.value === 'string' ? raw.value : '', options: list(raw.options, 16, 'choice').map(option) };
+    case 'choice': return { kind: 'choice', key: keyed(), label: label(), value: typeof raw.value === 'string' ? raw.value : '', options: list(raw.options, 100, 'choice').map(option) };
     case 'toggle': return defined({ kind: 'toggle' as const, key: keyed(), label: label(), on: raw.on === true, detail: optionalText(raw.detail, 200, 'toggle') });
     case 'text': {
       const key = keyed();
       const secret = settings.get(key) === 'secret';
       return defined({
         kind: 'text' as const, key, label: label(), placeholder: optionalText(raw.placeholder, 200, 'text'),
-        ...(secret ? { secret: true, set: secretSet(key) } : { value: typeof raw.value === 'string' ? raw.value.slice(0, 4096) : undefined }),
+        multiline: !secret && raw.multiline === true ? true : undefined,
+        ...(secret ? { secret: true, set: secretSet(key) } : { value: typeof raw.value === 'string' ? raw.value.slice(0, PLUGIN_PAGE_BUDGET.textChars) : undefined }),
       });
     }
     case 'list': return defined({ kind: 'list' as const, key: keyed(), label: label(), values: list(raw.values, 200, 'list').map(value => text(value, 512, 'list')), placeholder: optionalText(raw.placeholder, 200, 'list') });
@@ -72,6 +102,13 @@ function item(raw: unknown, settings: ReadonlyMap<string, 'text' | 'secret'>, se
         buttons: raw.buttons === undefined ? undefined : list(raw.buttons, 4, 'meter').map(button),
       });
     }
+    case 'agent': return defined({
+      kind: 'agent' as const, key: keyed(), label: label(),
+      value: agentValue(raw.value),
+      detail: optionalText(raw.detail, 200, 'agent'),
+      projectId: optionalText(raw.projectId, 128, 'agent'),
+      includeMembers: raw.includeMembers === true || undefined,
+    });
     case 'buttons': return { kind: 'buttons', buttons: list(raw.buttons, 8, 'buttons').map(button) };
     default: throw malformed(`item kind ${String(raw.kind)}`);
   }
@@ -91,12 +128,28 @@ export function checkedPage(raw: unknown, settings: ReadonlyMap<string, 'text' |
   return defined({ sections, refreshMs });
 }
 
+function describeAgentValue(raw: string | undefined, zh: boolean): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return zh ? '默认 Agent' : 'Default Agent';
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { memberId?: unknown; backendId?: unknown; model?: unknown };
+      const member = typeof parsed.memberId === 'string' ? parsed.memberId.trim() : '';
+      if (member) return `${zh ? '成员' : 'Member'} · ${member}`;
+      const backend = typeof parsed.backendId === 'string' ? parsed.backendId.trim() : '';
+      const model = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+      if (backend || model) return [backend, model].filter(Boolean).join(' · ');
+    } catch { /* fall through */ }
+  }
+  return trimmed;
+}
+
 /**
  * The page as a client that draws only `kinds` beyond the six every client has reads it (docs/design/system/plugins.md §6.4):
- * a `meter` it cannot draw becomes a row with its figure as the value.
+ * an extra kind it cannot draw becomes a row with its summary as the value.
  */
 export function pageForClient(page: PluginPage, kinds: ReadonlySet<PluginPageExtraKind>, locale: string | undefined): PluginPage {
-  if (kinds.has('meter')) return page;
+  if (kinds.has('meter') && kinds.has('agent')) return page;
   const zh = (locale ?? '').toLowerCase().startsWith('zh');
   const figure = (percent: number, sense: 'quota' | 'progress') => {
     const shown = Math.round(sense === 'quota' ? 100 - percent : percent);
@@ -106,10 +159,21 @@ export function pageForClient(page: PluginPage, kinds: ReadonlySet<PluginPageExt
     ...page,
     sections: page.sections.map(section => ({
       ...section,
-      items: section.items.map((entry): PluginPageItem => entry.kind !== 'meter' ? entry : defined({
-        kind: 'row' as const, id: entry.id, label: entry.label, value: entry.value ? `${entry.value} · ${figure(entry.percent, entry.sense)}` : figure(entry.percent, entry.sense),
-        detail: entry.detail, buttons: entry.buttons,
-      })),
+      items: section.items.map((entry): PluginPageItem => {
+        if (entry.kind === 'meter' && !kinds.has('meter')) {
+          return defined({
+            kind: 'row' as const, id: entry.id, label: entry.label, value: entry.value ? `${entry.value} · ${figure(entry.percent, entry.sense)}` : figure(entry.percent, entry.sense),
+            detail: entry.detail, buttons: entry.buttons,
+          });
+        }
+        if (entry.kind === 'agent' && !kinds.has('agent')) {
+          return defined({
+            kind: 'row' as const, id: `agent:${entry.key}`, label: entry.label, value: describeAgentValue(entry.value, zh),
+            detail: entry.detail,
+          });
+        }
+        return entry;
+      }),
     })),
   };
 }

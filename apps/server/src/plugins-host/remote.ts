@@ -423,9 +423,9 @@ export function remotePlugin(options: RemoteOptions): Plugin {
             const outcome: unknown = await call('action.run', { id: item.id }, TIMEOUTS.action);
             if (!isRecord(outcome) || outcome.kind !== 'device-flow') return outcomeFromChild(outcome);
             const started = outcome as unknown as ChildDeviceFlow;
-            if (!text(started.verificationUri, 2048) || !optional(started.userCode, value => text(value, 200)) || !Number.isFinite(started.intervalMs) || !Number.isFinite(started.expiresAt) || !text(started.flow, 64)) throw malformed('a sign-in');
+            if (!text(started.verificationUri, 2048) || !optional(started.qrText, value => typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= 2048) || !optional(started.userCode, value => text(value, 200)) || !Number.isFinite(started.intervalMs) || !Number.isFinite(started.expiresAt) || !text(started.flow, 64)) throw malformed('a sign-in');
             return {
-              kind: 'device-flow', verificationUri: started.verificationUri, ...(started.userCode ? { userCode: started.userCode } : {}), intervalMs: started.intervalMs, expiresAt: started.expiresAt,
+              kind: 'device-flow', verificationUri: started.verificationUri, ...(started.qrText ? { qrText: started.qrText } : {}), ...(started.userCode ? { userCode: started.userCode } : {}), intervalMs: started.intervalMs, expiresAt: started.expiresAt,
               poll: async () => outcomeFromChild(await call('flow.poll', { flow: started.flow }, TIMEOUTS.poll)),
             };
           },

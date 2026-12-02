@@ -290,6 +290,30 @@ export class TimelineTables {
       .map(row => rowOf(row.payload, row.seq, row.rev));
   }
 
+  /** The progress fields of one turn without loading its thought text or completed tools. */
+  turnProgress(sessionId: string, turn: TurnOutlineV3): {
+    answer: string; stepCount: number; tool?: TimelineRow;
+  } {
+    const scope = "session_id=? AND lane='main' AND pos BETWEEN ? AND ? AND turn=? AND deleted=0";
+    const args = [sessionId, turn.startPos, turn.endPos ?? Number.MAX_SAFE_INTEGER, turn.turn] as const;
+    const answer = this.sql(`SELECT json_extract(payload,'$.text') AS text FROM timeline_rows
+      WHERE ${scope} AND kind='assistant' AND json_extract(payload,'$.phase') IS NOT 'commentary'
+        AND trim(json_extract(payload,'$.text'), char(9,10,13,32)) <> ''
+      ORDER BY (json_extract(payload,'$.phase') IS 'final_answer') DESC, pos DESC, key DESC LIMIT 1`)
+      .get(...args) as { text: string } | undefined;
+    const { stepCount } = this.sql(`SELECT COUNT(*) AS stepCount FROM timeline_rows
+      WHERE ${scope} AND kind IN ('tool','thought')`).get(...args) as { stepCount: number };
+    const active = this.sql(`SELECT seq,rev,payload FROM timeline_rows WHERE ${scope} AND (
+      (kind='tool' AND CASE
+        WHEN json_type(payload,'$.job')='object' THEN json_extract(payload,'$.job.status')='running'
+        WHEN json_type(payload,'$.activity')='object' THEN json_extract(payload,'$.activity.status') IN ('running','stopping')
+        ELSE coalesce(nullif(json_extract(payload,'$.event.data.status'),''),json_extract(payload,'$.event.data.state')) IN ('pending','in_progress','running','queued')
+      END)
+      OR (kind='activity' AND json_extract(payload,'$.activity.status') IN ('running','stopping')))
+      ORDER BY pos DESC, key DESC LIMIT 1`).get(...args) as { seq: number; rev: number; payload: string } | undefined;
+    return { answer: answer?.text ?? '', stepCount, ...(active ? { tool: rowOf(active.payload, active.seq, active.rev) } : {}) };
+  }
+
   /** Payloads of the session's live tool rows in every lane that name a location or an image. */
   toolPayloadsNaming(sessionId: string): string[] {
     return (this.sql(`SELECT payload FROM timeline_rows WHERE session_id=? AND key>='tool:' AND key<'tool;' AND deleted=0 AND (instr(payload,'"locations":[{')>0 OR instr(payload,'"image"')>0)`).all(sessionId) as Array<{ payload: string }>).map(row => row.payload);

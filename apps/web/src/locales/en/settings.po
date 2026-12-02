@@ -365,6 +365,10 @@ msgstr "7% ink tint, no stroke"
 msgid "Agent"
 msgstr "Agent"
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "Agent 与模型"
+msgstr "Agents and models"
+
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "Agent 与模型提供商"
@@ -999,6 +1003,7 @@ msgstr "Two typefaces, {0} font sizes, two weights. Line height is a multiple of
 msgid "两种读法：A 是「做出来的东西」，E 是「判断它好不好」。下一轮请各自回应对方的框架。"
 msgstr "Two readings: A is \"what gets built\", E is \"judging whether it is good\". Next round, answer each other's framing."
 
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/settingsSections.ts
 #: src/app/settings/TitleRulesSection.tsx
 msgid "个人助理"
@@ -3225,6 +3230,10 @@ msgstr "Under the answer footer; a spinner replaces the icon while it runs"
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "团队只有两名前端"
 msgstr "The team has only two front-end engineers"
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "团队成员"
+msgstr "Team members"
 
 #: src/app/settings/SettingsSidebar.tsx
 msgid "固定侧边栏"
@@ -6916,6 +6925,14 @@ msgstr "Check failed"
 msgid "检测时间"
 msgstr "Checked at"
 
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "概括本次改动。\n"
+"列出验证结果。\n"
+"标明待确认的问题。"
+msgstr "Summarize the changes.\n"
+"List the verification results.\n"
+"Flag any open questions."
+
 #: src/app/design/android/OverlayChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -8229,6 +8246,10 @@ msgstr "When the system setting is on, movement and scaling become fades and tra
 #: src/app/design/overview/SystemChapter.tsx
 msgid "系统控件"
 msgstr "System controls"
+
+#: src/app/design/engineering/PluginsChapter.tsx
+msgid "系统提示词"
+msgstr "System prompt"
 
 #: src/app/design/android/PlatformChapter.tsx
 msgid "系统界面"
@@ -10691,6 +10712,7 @@ msgid "默认 14 像素、次级文字色；在按钮里用 text-current。"
 msgstr "14 px by default, secondary text color; use text-current inside buttons."
 
 #: src/app/design/components/InputsChapter.tsx
+#: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx

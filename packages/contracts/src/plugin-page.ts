@@ -24,6 +24,8 @@ export interface PluginPageOption {
   label: string;
   /** What the plugin found, e.g. 已安装 or 未找到. */
   detail?: string;
+  /** Optional host-drawn icon for a known subject (e.g. an Agent backend). */
+  icon?: { kind: 'agent'; id: string };
   disabled?: boolean;
   /** Shown with the option, e.g. downloading what it needs. */
   button?: PluginPageButton;
@@ -35,7 +37,11 @@ export type PluginPageItem =
   /** Saved as `true` or `false`. */
   | { kind: 'toggle'; key: string; label: string; on: boolean; detail?: string }
   /** Saved when the user is done typing. A secret's value never leaves the server; `set` says whether one is saved. */
-  | { kind: 'text'; key: string; label: string; value?: string; placeholder?: string; secret?: boolean; set?: boolean }
+  | {
+    kind: 'text'; key: string; label: string; value?: string; placeholder?: string; secret?: boolean; set?: boolean;
+    /** Shows multiple lines for non-secret fields. Older clients ignore this and show a single line. */
+    multiline?: boolean;
+  }
   /** Saved as a JSON array of strings (`listSetting` in the plugin API reads it). */
   | { kind: 'list'; key: string; label: string; values: string[]; placeholder?: string }
   /** Read only: something the plugin knows, with what can be done to it. */
@@ -46,6 +52,13 @@ export type PluginPageItem =
    * Drawn only by clients that list `meter` in `PLUGIN_PAGE_KINDS_PARAM`; the others get a `row`.
    */
   | { kind: 'meter'; id: string; label: string; percent: number; sense: 'quota' | 'progress'; value?: string; detail?: string; buttons?: PluginPageButton[] }
+  /**
+   * Host-drawn Agent → provider → model (+ effort/context) picker. `value` is saved as JSON
+   * `{ backendId, profileId?, model? }` in `key`. With `includeMembers`, `value` also supports
+   * `{ memberId, backendId?, profileId?, model? }`. Clients that do not list `agent` in
+   * `PLUGIN_PAGE_KINDS_PARAM` receive a `row`.
+   */
+  | { kind: 'agent'; key: string; label: string; value?: string; detail?: string; projectId?: string; includeMembers?: boolean }
   | { kind: 'buttons'; buttons: PluginPageButton[] };
 
 /**
@@ -53,7 +66,7 @@ export type PluginPageItem =
  * query parameter of the page's GET and POST, comma separated. The server turns the kinds a client did not list into rows.
  */
 export const PLUGIN_PAGE_KINDS_PARAM = 'kinds';
-export const PLUGIN_PAGE_EXTRA_KINDS = ['meter'] as const;
+export const PLUGIN_PAGE_EXTRA_KINDS = ['meter', 'agent'] as const;
 export type PluginPageExtraKind = typeof PLUGIN_PAGE_EXTRA_KINDS[number];
 
 export interface PluginPageSection {

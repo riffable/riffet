@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { THEME_ROLES, VIEW_LOCATIONS, type ViewLocation } from '@contracts';
 import { PLUGIN_BASE_STYLE } from '@riffet/plugin-web';
@@ -7,7 +7,10 @@ import { Badge, EmptyState, Field, Input, Segmented, Select, Spinner, StatusDot,
 import { Notice } from '@/components/ui/notice';
 import { cn } from '@/lib/utils';
 import { capabilityLabel } from '../../plugins/PluginGrantDialog';
+import { TextItem } from '../../plugins/PluginPageView';
+import { ModelPicker } from '../../session/ModelPicker';
 import { SettingsGroup, SettingsRow } from '../../settings/SettingsLayout';
+import { MemberAvatar } from '../../team/MemberAvatar';
 import { Chapter, Frame, Matrix, Plate, Token, Value } from '../specimen';
 import { Tip } from '@/components/ui/tooltip';
 
@@ -155,9 +158,22 @@ function Kit() {
   );
 }
 
+const PLUGIN_PAGE_MODELS = [{ id: 'opus', label: 'Claude Opus' }];
+
 function Page() {
   const { t } = useLingui();
   const options = [{ value: 'chrome', label: 'Chrome', detail: t`已安装` }, { value: 'chromium', label: 'Chromium', detail: t`未找到` }];
+  const [target, setTarget] = useState<{ member?: string; model?: string }>({ member: 'assistant' });
+  const [prompt, setPrompt] = useState<string | null>();
+  const alternateChoices = useMemo(() => {
+    const name = t`个人助理`;
+    return {
+      label: t`团队成员`,
+      value: target.member,
+      options: [{ id: 'assistant', label: name, description: 'Claude Code', icon: <MemberAvatar name={name} size={16} /> }],
+      onChange: (member: string) => setTarget({ member }),
+    };
+  }, [t, target.member]);
   return (
     <Frame className="flex justify-center p-8 max-md:p-4">
       <div className="flex w-full max-w-xl flex-col gap-6">
@@ -179,6 +195,22 @@ function Page() {
           <SettingsRow title={t`缓存`}>
             <div className="flex items-center gap-3"><span className="text-sm tabular-nums text-fg-2">128 MB</span><Button type="button" size="xs" variant="secondary">{t`清除`}</Button></div>
           </SettingsRow>
+        </SettingsGroup>
+        <SettingsGroup>
+          <SettingsRow title={t`Agent 与模型`}>
+            <div className="flex items-center gap-2">
+              <ModelPicker side="bottom" align="end" models={PLUGIN_PAGE_MODELS} value={target.model} alternateChoices={alternateChoices}
+                placeholder={t`默认 Agent`} onChange={(model) => setTarget({ model })} />
+              {(target.member || target.model) && <Button type="button" size="xs" variant="secondary" onClick={() => setTarget({})}>{t`清除`}</Button>}
+            </div>
+          </SettingsRow>
+          <TextItem item={{
+            kind: 'text',
+            key: 'prompt',
+            label: t`系统提示词`,
+            multiline: true,
+            value: prompt === undefined ? t`概括本次改动。\n列出验证结果。\n标明待确认的问题。` : prompt ?? undefined,
+          }} locked={false} set={(_key, value) => setPrompt(value)} />
         </SettingsGroup>
       </div>
     </Frame>

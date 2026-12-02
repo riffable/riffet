@@ -1,5 +1,5 @@
 import type { PluginPageProvider } from '@riffet/plugin-api';
-import type { PluginPage, PluginPageExtraKind, PluginPageResponse, PluginReadmeResponse } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_PAGE_BUDGET, type PluginPage, type PluginPageExtraKind, type PluginPageResponse, type PluginReadmeResponse } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { bounded, describeError, type Entry } from './entry.js';
 import { builtinPackageRoot } from './package-root.js';
@@ -12,7 +12,7 @@ export interface PagesPort {
   events(entry: Entry): readonly string[];
   ensureEntry(entry: Entry, trigger: string): Promise<void>;
   guarded<T>(entry: Entry, run: () => Promise<T>, failureCode?: string): Promise<T>;
-  update(id: string, input: unknown): Promise<unknown>;
+  update(id: string, input: unknown, multilineKey?: string): Promise<unknown>;
   redact(id: string, text: string): string;
   item(id: string): { secrets: Record<string, string> };
 }
@@ -43,7 +43,17 @@ export class Pages {
       const { key, value } = set as { key: string; value: unknown };
       let saved: string | null;
       try { saved = settingValue(value); } catch (error) { throw new AppError('INVALID_INPUT', describeError(error)); }
-      await this.port.update(id, { settings: { [key]: saved } });
+      let multilineKey: string | undefined;
+      // Short text that already fits the single-line rules saves the same way for either field.
+      if (saved !== null && (saved.length > PLUGIN_PAGE_BUDGET.textChars || saved !== saved.trim() || /[\r\n]/.test(saved))
+        && entry.plugin.manifest.settings?.some(field => field.key === key && field.kind === 'text')) {
+        const page = await this.readPage(entry, provider, context.locale);
+        if (this.port.require(id) !== entry || entry.active?.contributions?.page !== provider) {
+          throw new AppError('PLUGIN_CONFIG_CONFLICT', 'Plugin configuration changed; reload it before saving', 409);
+        }
+        if (page.sections.some(section => section.items.some(item => item.kind === 'text' && item.key === key && item.multiline))) multilineKey = key;
+      }
+      await this.port.update(id, { settings: { [key]: saved } }, multilineKey);
     } else {
       if (!run || typeof run !== 'object') throw new AppError('INVALID_INPUT', 'run needs an action');
       const { action, item } = run as { action?: unknown; item?: unknown };

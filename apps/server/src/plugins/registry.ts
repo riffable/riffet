@@ -236,7 +236,7 @@ export class PluginRegistry {
     });
     this.pages = new Pages({
       loading: () => this.loading, require: id => this.require(id), events: entry => this.events(entry), ensureEntry: (entry, trigger) => lifecycle.ensureEntry(this.ctx, entry, trigger),
-      guarded: (entry, run, failureCode) => this.guarded(entry, run, failureCode), update: (id, input) => this.update(id, input),
+      guarded: (entry, run, failureCode) => this.guarded(entry, run, failureCode), update: (id, input, multilineKey) => this.update(id, input, multilineKey),
       redact: (id, text) => this.journal.redact(id, text), item: id => this.store.item(id),
     });
     this.loading = packagesApi.loadPackages(this.ctx, options.developmentPackages ?? developmentDirectories(), options.developmentPackages === undefined);
@@ -720,9 +720,9 @@ export class PluginRegistry {
   diagnostics(id: string): Promise<DoctorCheck[]> { return descriptorsApi.diagnostics(this.ctx, id); }
   doctorChecks(): Promise<DoctorCheck[]> { return descriptorsApi.doctorChecks(this.ctx); }
 
-  async update(id: string, input: unknown): Promise<PluginDescriptor> {
+  async update(id: string, input: unknown, multilineKey?: string): Promise<PluginDescriptor> {
     const entry = this.require(id);
-    const { patch, force } = descriptorsApi.patchInput(this.ctx, entry, input);
+    const { patch, force } = descriptorsApi.patchInput(this.ctx, entry, input, multilineKey);
     if (patch.enablement || patch.settings || patch.secrets) this.store.update(id, patch);
     await this.loading;
     // An activation still starting was begun on the old choice.

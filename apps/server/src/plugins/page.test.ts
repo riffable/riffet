@@ -3,7 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLUGIN_API_VERSION, listSetting, type Plugin } from '@riffet/plugin-api';
+import { PLUGIN_PAGE_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { createApp } from '../app.js';
+import { checkedPage } from './page.js';
 
 // A plugin's page (docs/PLUGIN_ARCHITECTURE.md「插件页」) is the plugin's own answer, but a secret never leaves the server and a
 // change goes through the plugin's declared settings.
@@ -13,14 +15,21 @@ describe('plugin page', () => {
     const probe: Plugin = {
       manifest: {
         id: 'acme.probe', vendor: 'acme', name: 'probe', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true,
-        settings: [{ key: 'sites', label: 'Sites', kind: 'text' }, { key: 'token', label: 'Token', kind: 'secret' }],
+        settings: [
+          { key: 'sites', label: 'Sites', kind: 'text' }, { key: 'token', label: 'Token', kind: 'secret' },
+          { key: 'agent', label: 'Agent', kind: 'text' },
+          { key: 'prompt', label: 'Prompt', kind: 'text' }, { key: 'title', label: 'Title', kind: 'text' },
+        ],
         contributes: { page: {} },
       },
       activate: host => ({ page: {
         read: () => ({ sections: [{ id: 'main', items: [
           { kind: 'list', key: 'sites', label: 'Sites', values: listSetting(host.settings().sites) },
           // A plugin that echoes a secret does not leak it.
-          { kind: 'text', key: 'token', label: 'Token', value: 'leaked' },
+          { kind: 'text', key: 'token', label: 'Token', value: 'leaked', multiline: true },
+          { kind: 'agent', key: 'agent', label: 'Agent', value: host.settings().agent, includeMembers: true },
+          { kind: 'text', key: 'prompt', label: 'Prompt', value: host.settings().prompt, multiline: true },
+          { kind: 'text', key: 'title', label: 'Title', value: host.settings().title },
         ] }] }),
         run: async (_context, action, item) => { pressed.push(`${action}:${item}`); return { message: 'cleared' }; },
       } }),
@@ -32,7 +41,7 @@ describe('plugin page', () => {
       await booted.plugins.refresh();
       const status = await booted.app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
       const headers = { host: '127.0.0.1:4317', cookie: String(status.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': (status.json() as { csrfToken: string }).csrfToken };
-      const page = (method: 'GET' | 'POST', payload?: object) => booted.app.inject({ method, url: '/api/integrations/acme.probe/page', headers, ...(payload ? { payload } : {}) });
+      const page = (method: 'GET' | 'POST', payload?: object, query = '') => booted.app.inject({ method, url: `/api/integrations/acme.probe/page${query}`, headers, ...(payload ? { payload } : {}) });
 
       await page('POST', { set: { key: 'token', value: 'secret-value' } });
       const saved = await page('POST', { set: { key: 'sites', value: ['a.com', ' b.com', 'a.com'] } });
@@ -41,7 +50,31 @@ describe('plugin page', () => {
       expect(saved.json().page.sections[0].items).toEqual([
         { kind: 'list', key: 'sites', label: 'Sites', values: ['a.com', 'b.com'] },
         { kind: 'text', key: 'token', label: 'Token', secret: true, set: true },
+        { kind: 'row', id: 'agent:agent', label: 'Agent', value: 'Default Agent' },
+        { kind: 'text', key: 'prompt', label: 'Prompt', multiline: true },
+        { kind: 'text', key: 'title', label: 'Title' },
       ]);
+
+      const member = JSON.stringify({ memberId: 'reviewer' });
+      const selected = await page('POST', { set: { key: 'agent', value: member } }, '?kinds=agent');
+      expect(selected.json().page.sections[0].items[2]).toEqual({ kind: 'agent', key: 'agent', label: 'Agent', value: member, includeMembers: true });
+      const fallback = await page('GET', undefined, '?kinds=meter&locale=zh-Hans');
+      expect(fallback.json().page.sections[0].items[2]).toEqual({ kind: 'row', id: 'agent:agent', label: 'Agent', value: '成员 · reviewer' });
+      const englishFallback = await page('GET');
+      expect(englishFallback.json().page.sections[0].items[2].value).toBe('Member · reviewer');
+
+      const prompt = '  First line\n\n    Second line\n ';
+      const savedPrompt = await page('POST', { set: { key: 'prompt', value: prompt } });
+      expect(savedPrompt.statusCode).toBe(200);
+      expect(savedPrompt.json().page.sections[0].items[3].value).toBe(prompt);
+      expect((await page('POST', { set: { key: 'prompt', value: 'x'.repeat(PLUGIN_PAGE_BUDGET.textChars + 1) } })).statusCode).toBe(400);
+      expect((await page('POST', { set: { key: 'prompt', value: 'a\0b' } })).statusCode).toBe(400);
+      expect((await page('POST', { set: { key: 'title', value: prompt } })).statusCode).toBe(400);
+      expect((await page('POST', { set: { key: 'token', value: prompt } })).statusCode).toBe(400);
+      const patched = await booted.app.inject({ method: 'PATCH', url: '/api/integrations/acme.probe', headers, payload: { settings: { prompt: 'new\nvalue' } } });
+      expect(patched.statusCode).toBe(400);
+      expect((await page('GET')).json().page.sections[0].items[3].value).toBe(prompt);
+
       expect((await page('POST', { set: { key: 'undeclared', value: 'x' } })).statusCode).toBe(400);
       expect((await page('POST', { run: { action: 'clear', item: 'p1' } })).json().message).toBe('cleared');
       expect(pressed).toEqual(['clear:p1']);
@@ -51,5 +84,29 @@ describe('plugin page', () => {
       expect((await page('POST', { run: { action: 'clear' } })).statusCode).toBe(409);
       expect(pressed).toHaveLength(1);
     } finally { await booted.app.close(); await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('keeps multiline only for non-secret text settings', () => {
+    const settings = new Map<string, 'text' | 'secret'>([['prompt', 'text'], ['token', 'secret']]);
+    const page = checkedPage({ sections: [{ id: 'main', items: [
+      { kind: 'text', key: 'prompt', label: 'Prompt', value: 'First line\nSecond line', multiline: true },
+      { kind: 'text', key: 'token', label: 'Token', multiline: true },
+    ] }] }, settings, () => true);
+    expect(page.sections[0]?.items).toStrictEqual([
+      { kind: 'text', key: 'prompt', label: 'Prompt', value: 'First line\nSecond line', multiline: true },
+      { kind: 'text', key: 'token', label: 'Token', secret: true, set: true },
+    ]);
+  });
+
+  it('validates either a backend or a member in an Agent value', () => {
+    const read = (value: object) => checkedPage({ sections: [{ id: 'main', items: [
+      { kind: 'agent', key: 'agent', label: 'Agent', value: JSON.stringify(value), includeMembers: false },
+    ] }] }, new Map([['agent', 'text']]), () => false).sections[0]?.items[0];
+    const backend = { backendId: 'codex', profileId: 'work', model: 'example' };
+    expect(read(backend)).toEqual({ kind: 'agent', key: 'agent', label: 'Agent', value: JSON.stringify(backend) });
+    const withMember = { memberId: 'reviewer', ...backend };
+    expect(read(withMember)).toMatchObject({ value: JSON.stringify(withMember) });
+    expect(() => read({ model: 'example' })).toThrow('malformed agent');
+    expect(() => read({ memberId: 'a'.repeat(129) })).toThrow('malformed agent');
   });
 });

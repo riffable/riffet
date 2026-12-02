@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { OUTPUT_BUDGET, SERVER_BUDGET, STORAGE_BUDGET, type NativeActivity, type NativeJob, type Run } from '../../../../packages/contracts/src/index.js';
 import { SYNC_BUDGET, type FileChange, type LaneFind, type SessionOutputDiff, type SessionOutputsSummary, type SyncLane, type TimelineChanges, type TimelinePage, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
+import { toolTitleOf } from '../../../../packages/timeline/src/toolTitle.js';
 import { isLiveActivity } from '../journal/activity.js';
 import { laneKey, type Journal, type JournalAppend, type SessionBlobResult } from '../journal/journal.js';
 import { hasTurnEnded, servingKey, turnMetaId } from '../journal/ingest.js';
@@ -335,6 +336,24 @@ export class TimelineService {
   /** The lane's outline: its newest `limit` turns (all without one), oldest first. */
   outline(sessionId: string, lane: SyncLane, limit?: number): { generation: string; turnCount: number; turns: TurnOutlineV3[] } {
     return { generation: this.head(sessionId, lane)?.generation ?? generationOf(undefined), ...this.tables.outline(sessionId, lane, limit) };
+  }
+
+  /** The exact turn a run belongs to, including a run whose prompt joined an existing turn. */
+  runTurn(run: Run): TurnOutlineV3 | undefined {
+    const runId = run.native?.ownerRunId ?? run.id;
+    const exact = this.tables.turn(run.sessionId, 'main', `run:${runId}`);
+    if (exact || !run.native?.nativeTurnId) return exact;
+    const native = this.tables.turn(run.sessionId, 'main', `native:${run.sessionId}:${run.native.nativeTurnId}`);
+    return native?.runId === runId ? native : undefined;
+  }
+
+  /** Read only this turn's answer, step count and newest live activity from the folded main lane. */
+  turnProgress(sessionId: string, turn: TurnOutlineV3 | undefined): { answer: string; stepCount: number; activeTool?: string } {
+    if (!turn) return { answer: '', stepCount: 0 };
+    const { answer, stepCount, tool } = this.tables.turnProgress(sessionId, turn);
+    const activeTool = tool?.kind === 'tool' ? toolTitleOf(tool.event.data, 'Tool').title
+      : tool?.kind === 'activity' ? tool.activity.title : undefined;
+    return { answer, stepCount, ...(activeTool ? { activeTool } : {}) };
   }
 
   /**

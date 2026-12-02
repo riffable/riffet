@@ -1554,6 +1554,10 @@ msgstr "悬浮"
 msgid "成员"
 msgstr "成员"
 
+#: src/app/session/ModelPicker.tsx
+msgid "成员与模型"
+msgstr "成员与模型"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "手机"
 msgstr "手机"
@@ -1663,6 +1667,10 @@ msgstr "搜索"
 #: src/app/session/ComposerMenus.tsx
 msgid "搜索中…"
 msgstr "搜索中…"
+
+#: src/app/session/ModelPicker.tsx
+msgid "搜索成员或模型"
+msgstr "搜索成员或模型"
 
 #: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/model-chat/ModelChatSession.tsx
@@ -2261,6 +2269,10 @@ msgstr "没有匹配的会话"
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话或文件"
 msgstr "没有匹配的会话或文件"
+
+#: src/app/session/ModelPicker.tsx
+msgid "没有匹配的成员或模型"
+msgstr "没有匹配的成员或模型"
 
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的文件"
@@ -2947,6 +2959,10 @@ msgstr "选择 Agent"
 #: src/app/session/DirectoryMenu.tsx
 msgid "选择其他目录…"
 msgstr "选择其他目录…"
+
+#: src/app/session/ModelPicker.tsx
+msgid "选择成员或模型"
+msgstr "选择成员或模型"
 
 #: src/app/model-chat/ModelChatSession.tsx
 #: src/app/session/MarkLayer.tsx

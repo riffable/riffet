@@ -1554,6 +1554,10 @@ msgstr "Float"
 msgid "成员"
 msgstr "Member"
 
+#: src/app/session/ModelPicker.tsx
+msgid "成员与模型"
+msgstr "Members and models"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "手机"
 msgstr "Phones"
@@ -1663,6 +1667,10 @@ msgstr "Search"
 #: src/app/session/ComposerMenus.tsx
 msgid "搜索中…"
 msgstr "Searching…"
+
+#: src/app/session/ModelPicker.tsx
+msgid "搜索成员或模型"
+msgstr "Search members or models"
 
 #: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/model-chat/ModelChatSession.tsx
@@ -2261,6 +2269,10 @@ msgstr "No matching sessions"
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话或文件"
 msgstr "No matching sessions or files"
+
+#: src/app/session/ModelPicker.tsx
+msgid "没有匹配的成员或模型"
+msgstr "No matching members or models"
 
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的文件"
@@ -2947,6 +2959,10 @@ msgstr "Choose agent"
 #: src/app/session/DirectoryMenu.tsx
 msgid "选择其他目录…"
 msgstr "Choose another folder…"
+
+#: src/app/session/ModelPicker.tsx
+msgid "选择成员或模型"
+msgstr "Choose a member or model"
 
 #: src/app/model-chat/ModelChatSession.tsx
 #: src/app/session/MarkLayer.tsx

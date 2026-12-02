@@ -963,6 +963,10 @@ msgstr ""
 msgid "团队"
 msgstr ""
 
+#: src/app/plugins/PluginPageView.tsx
+msgid "团队成员"
+msgstr ""
+
 #: src/app/Sidebar.tsx
 msgid "固定侧边栏"
 msgstr ""
@@ -1136,6 +1140,10 @@ msgstr ""
 
 #: src/app/ImportSessionDialog.tsx
 msgid "导入范围"
+msgstr ""
+
+#: src/app/plugins/PluginPageView.tsx
+msgid "展开"
 msgstr ""
 
 #. placeholder {0}: row.lines.length
@@ -1391,6 +1399,11 @@ msgstr ""
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/plugins/TasksView.tsx
 msgid "成功"
+msgstr ""
+
+#. placeholder {0}: member.memberId
+#: src/app/plugins/PluginPageView.tsx
+msgid "成员 · {0}"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
@@ -1732,6 +1745,7 @@ msgstr ""
 msgid "收藏的目录"
 msgstr ""
 
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "收起"
 msgstr ""
@@ -3536,9 +3550,11 @@ msgid "默认"
 msgstr ""
 
 #: src/app/onboarding/Onboarding.tsx
+#: src/app/plugins/PluginPageView.tsx
 msgid "默认 Agent"
 msgstr ""
 
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/ProjectHome.tsx
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx

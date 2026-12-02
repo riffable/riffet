@@ -228,11 +228,14 @@ const handlers = {
   },
 
   async 'action.run'({ id }) {
+    const now = Date.now();
+    for (const [key, entry] of flows) if (entry.expiresAt <= now) flows.delete(key);
+    while (flows.size >= 32) flows.delete(flows.keys().next().value);
     const outcome = await actionOf(id).run();
     if (outcome?.kind !== 'device-flow') return outcome;
     const flow = `${nextId++}`;
     flows.set(flow, outcome);
-    return { kind: 'device-flow', verificationUri: outcome.verificationUri, ...(outcome.userCode ? { userCode: outcome.userCode } : {}), intervalMs: outcome.intervalMs, expiresAt: outcome.expiresAt, flow };
+    return { kind: 'device-flow', verificationUri: outcome.verificationUri, ...(outcome.qrText !== undefined ? { qrText: outcome.qrText } : {}), ...(outcome.userCode ? { userCode: outcome.userCode } : {}), intervalMs: outcome.intervalMs, expiresAt: outcome.expiresAt, flow };
   },
   async 'flow.poll'({ flow }) {
     const started = flows.get(flow);

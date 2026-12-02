@@ -1,21 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { PluginPage, PluginPageButton, PluginPageChange, PluginPageItem } from '@contracts';
-import { IconX } from '@/components/icons';
+import { parseSelection, PLUGIN_PAGE_BUDGET, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption } from '@contracts';
+import { AgentLogo } from '@/components/AgentLogo';
+import { IconChevronDown, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Input, Spinner, Switch } from '@/components/ui/controls';
+import { fieldClass, Input, Select, Spinner, Switch, Textarea } from '@/components/ui/controls';
 import { Progress } from '@/components/ui/progress';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { api } from '@/lib/api';
+import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { errorMessage, cn } from '@/lib/utils';
+import { type AgentModelValue, useAgentModelChoice } from '../session/agentModelChoice';
+import { classifyEnterGesture, isComposingKey } from '../session/composerKeyboard';
+import { ModelPicker } from '../session/ModelPicker';
 import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
+import { useCatalog, useLists } from '../state/stores';
+import { MemberAvatar } from '../team/MemberAvatar';
 
 /**
  * A plugin's own page (docs/PLUGIN_ARCHITECTURE.md「插件页」): what the plugin builds, drawn with the settings' controls.
  * Each change is saved at once and answered with the page read again; one change at a time.
  */
-export function PluginPageView({ pluginId, disabled, onChanged }: { pluginId: string; disabled?: boolean; onChanged?: () => void }) {
+export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, footer }: { pluginId: string; refreshKey?: number; disabled?: boolean; onChanged?: () => void; footer?: ReactNode }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const [page, setPage] = useState<PluginPage>();
@@ -24,37 +31,74 @@ export function PluginPageView({ pluginId, disabled, onChanged }: { pluginId: st
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
   const busyRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const pendingRefreshRef = useRef(false);
+  const lastRefreshKeyRef = useRef(refreshKey);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  const silentRead = useCallback((signal?: AbortSignal) => {
+    const seq = ++requestSeqRef.current;
+    void api.pluginPage(pluginId, locale, signal)
+      .then(answer => {
+        if (alive.current && !signal?.aborted && !busyRef.current && seq === requestSeqRef.current) setPage(answer.page);
+      })
+      .catch(() => undefined);
+  }, [pluginId, locale]);
 
   useEffect(() => {
     const controller = new AbortController();
+    const seq = ++requestSeqRef.current;
+    lastRefreshKeyRef.current = refreshKey;
+    pendingRefreshRef.current = false;
     setPage(undefined); setError(''); setMessage('');
     api.pluginPage(pluginId, locale, controller.signal)
-      .then(answer => setPage(answer.page))
-      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e, t({ message: '无法读取' }))); });
+      .then(answer => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setPage(answer.page); })
+      .catch(e => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '无法读取' }))); });
     return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pluginId, locale]);
+
+  // Silent in-place refresh when an external flow (e.g. device-code sign-in) finishes.
+  useEffect(() => {
+    if (refreshKey === lastRefreshKeyRef.current) return;
+    lastRefreshKeyRef.current = refreshKey;
+    if (busyRef.current) { pendingRefreshRef.current = true; return; }
+    const controller = new AbortController();
+    silentRead(controller.signal);
+    return () => controller.abort();
+  }, [refreshKey, silentRead]);
 
   // State that changes on its own (a download): read again while the page asks for it.
   useEffect(() => {
     if (!page?.refreshMs) return;
     const timer = window.setTimeout(() => {
       if (busyRef.current) return;
-      void api.pluginPage(pluginId, locale).then(answer => { if (alive.current && !busyRef.current) setPage(answer.page); }).catch(() => undefined);
+      silentRead();
     }, page.refreshMs);
     return () => window.clearTimeout(timer);
-  }, [page, pluginId, locale]);
+  }, [page, silentRead]);
 
   const change = async (body: Omit<PluginPageChange, 'locale'>) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(''); setMessage('');
+    // Invalidate any in-flight background GET so stale reads never overwrite this write.
+    const seq = ++requestSeqRef.current;
     try {
       const answer = await api.changePluginPage(pluginId, { ...body, locale });
-      if (!alive.current) return;
+      if (!alive.current || seq !== requestSeqRef.current) return;
       setPage(answer.page); setMessage(answer.message ?? '');
       onChanged?.();
-    } catch (e) { if (alive.current) setError(errorMessage(e, t({ message: '操作失败' }))); }
-    finally { busyRef.current = false; if (alive.current) setBusy(false); }
+    } catch (e) { if (alive.current && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '操作失败' }))); }
+    finally {
+      busyRef.current = false;
+      if (alive.current) {
+        setBusy(false);
+        if (pendingRefreshRef.current) {
+          pendingRefreshRef.current = false;
+          silentRead();
+        }
+      }
+    }
   };
   const set = (key: string, value: string | boolean | string[] | null) => change({ set: { key, value } });
   const press = async (button: PluginPageButton) => {
@@ -69,6 +113,7 @@ export function PluginPageView({ pluginId, disabled, onChanged }: { pluginId: st
     {page.sections.map(section => <SettingsGroup key={section.id} title={section.title} note={section.footer}>
       {section.items.map((item, index) => <PageItem key={itemKey(item, index)} item={item} heading={section.title} locked={locked} set={set} press={press} />)}
     </SettingsGroup>)}
+    {footer}
   </div>;
 }
 
@@ -78,34 +123,64 @@ function PageButton({ button, locked, press }: { button: PluginPageButton; locke
   return <Button type="button" size="xs" variant="secondary" disabled={locked || button.disabled} onClick={() => press(button)}>{button.label}</Button>;
 }
 
+function optionIcon(option: PluginPageOption) {
+  if (option.icon?.kind === 'agent') {
+    const backend = option.icon.id as NativeBackendId;
+    return <AgentLogo backend={backend} size={14} style={agentMarkStyle(backend)} />;
+  }
+  return undefined;
+}
+
 /** `heading` is the section's title: a choice named the same does not say it again. */
 function PageItem({ item, heading, locked, set, press }: { item: PluginPageItem; heading?: string; locked: boolean; set: (key: string, value: string | boolean | string[] | null) => void; press: (button: PluginPageButton) => void }) {
   switch (item.kind) {
-    case 'choice': return <div className="flex flex-col py-2">
-      {item.label !== heading && <span className="py-1.5 text-sm font-medium text-fg">{item.label}</span>}
-      <RadioGroup<string>
-        ariaLabel={item.label}
-        value={item.value}
-        // Not disabled while a change is saving: arrows select in a radio group, and disabling the
-        // group would drop focus after the first step. Changes are ignored until it settles.
-        busy={locked}
-        onValueChange={value => { if (!locked && value !== item.value) set(item.key, value); }}
-        options={item.options.map(option => ({
-          value: option.value,
-          label: option.label,
-          disabled: option.disabled,
-          trailing: (option.detail || option.button) && <>
-            {option.detail && <span className="shrink-0 text-xs text-fg-3">{option.detail}</span>}
-            {option.button && <PageButton button={option.button} locked={locked} press={press} />}
-          </>,
-        }))}
-      />
-    </div>;
+    case 'choice': {
+      if (item.options.some(option => option.button)) {
+        return <div className="flex flex-col py-2">
+          {item.label !== heading && <span className="py-1.5 text-sm font-medium text-fg">{item.label}</span>}
+          <RadioGroup<string>
+            ariaLabel={item.label}
+            value={item.value}
+            // Not disabled while a change is saving: arrows select in a radio group, and disabling the
+            // group would drop focus after the first step. Changes are ignored until it settles.
+            busy={locked}
+            onValueChange={value => { if (!locked && value !== item.value) set(item.key, value); }}
+            options={item.options.map(option => ({
+              value: option.value,
+              label: option.label,
+              disabled: option.disabled,
+              trailing: (option.detail || option.button) && <>
+                {option.detail && <span className="shrink-0 text-xs text-fg-3">{option.detail}</span>}
+                {option.button && <PageButton button={option.button} locked={locked} press={press} />}
+              </>,
+            }))}
+          />
+        </div>;
+      }
+      const selected = item.options.find(option => option.value === item.value);
+      return <SettingsRow title={item.label} description={selected?.detail}>
+        <Select<string>
+          label={item.label}
+          className="w-72 max-md:w-full"
+          value={item.value}
+          disabled={locked}
+          options={item.options.map(option => ({
+            value: option.value,
+            label: option.label,
+            detail: option.detail,
+            icon: optionIcon(option),
+            disabled: option.disabled,
+          }))}
+          onChange={value => { if (!locked && value !== item.value) set(item.key, value); }}
+        />
+      </SettingsRow>;
+    }
+    case 'agent': return <AgentItem item={item} locked={locked} set={set} />;
     case 'toggle': return <SettingsRow title={item.label} description={item.detail}><Switch checked={item.on} disabled={locked} aria-label={item.label} onCheckedChange={on => set(item.key, on)} /></SettingsRow>;
     case 'text': return <TextItem item={item} locked={locked} set={set} />;
     case 'list': return <ListItem item={item} locked={locked} set={set} />;
     case 'row': return <SettingsRow title={item.label} description={item.detail}>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {item.value && <span className="text-sm tabular-nums text-fg-2">{item.value}</span>}
         {item.buttons?.map((button, index) => <PageButton key={index} button={button} locked={locked} press={press} />)}
       </div>
@@ -114,6 +189,95 @@ function PageItem({ item, heading, locked, set, press }: { item: PluginPageItem;
     case 'buttons': return <div className="flex flex-wrap gap-2 py-3">{item.buttons.map((button, index) => <PageButton key={index} button={button} locked={locked} press={press} />)}</div>;
     default: return null;
   }
+}
+
+type MemberValue = Partial<AgentModelValue> & { memberId: string };
+
+function parseAgentValue(raw: string | undefined, includeMembers?: boolean): AgentModelValue | MemberValue | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { memberId?: unknown; backendId?: unknown; profileId?: unknown; model?: unknown };
+      const backendId = typeof parsed.backendId === 'string' ? parsed.backendId.trim() as NativeBackendId : undefined;
+      const modelOptions = {
+        ...(typeof parsed.profileId === 'string' && parsed.profileId.trim() ? { profileId: parsed.profileId.trim() } : {}),
+        ...(typeof parsed.model === 'string' && parsed.model.trim() ? { model: parsed.model.trim() } : {}),
+      };
+      if (includeMembers && typeof parsed.memberId === 'string' && parsed.memberId.trim()) {
+        return { ...modelOptions, ...(backendId ? { backendId } : {}), memberId: parsed.memberId.trim() };
+      }
+      if (backendId) return { ...modelOptions, backendId };
+    } catch { /* fall through */ }
+    return undefined;
+  }
+  return { backendId: trimmed as NativeBackendId };
+}
+
+/** Reuses the composer's Agent → provider → model (+ effort/context) menu inside a plugin settings row. */
+function AgentItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind: 'agent' }>; locked: boolean; set: (key: string, value: string | null) => void }) {
+  const { t } = useLingui();
+  const backends = useCatalog((state) => state.backends);
+  const members = useLists((state) => item.includeMembers ? state.teamMembers : undefined);
+  const backendLabel = useBackendLabel();
+  const selection = useMemo(() => parseAgentValue(item.value, item.includeMembers), [item.value, item.includeMembers]);
+  const member = selection && 'memberId' in selection ? selection : undefined;
+  const choice = selection && !('memberId' in selection) ? selection : undefined;
+  const memberOptions = useMemo(() => members?.filter((entry) => !entry.archivedAt).map((entry) => {
+    const selected = entry.id === member?.memberId ? member : undefined;
+    const backend = selected?.backendId ?? entry.target?.backendId;
+    const memberModel = backend === entry.target?.backendId ? entry.target?.model : undefined;
+    const { model } = parseSelection(selected?.model ?? memberModel);
+    return {
+      id: entry.id,
+      label: entry.name,
+      icon: <MemberAvatar member={entry} size={16} />,
+      description: [backend && backendLabel(backend), model].filter(Boolean).join(' · ') || undefined,
+    };
+  }) ?? [], [members, member, backendLabel]);
+  const alternateChoices = useMemo(() => item.includeMembers ? {
+    label: t`团队成员`,
+    value: member?.memberId,
+    options: memberOptions,
+    onChange: (id: string) => { if (!locked) set(item.key, JSON.stringify({ memberId: id })); },
+  } : undefined, [item.includeMembers, item.key, member?.memberId, memberOptions, set, locked, t]);
+  const { picker, pick, params, withParam } = useAgentModelChoice({
+    projectId: item.projectId ?? '',
+    backends,
+    choice,
+    agents: true,
+    allowDefault: true,
+  });
+  const save = (next: AgentModelValue | undefined) => {
+    if (!next || locked) return;
+    set(item.key, JSON.stringify({
+      backendId: next.backendId,
+      ...(next.profileId ? { profileId: next.profileId } : {}),
+      ...(next.model ? { model: next.model } : {}),
+    }));
+  };
+  return <SettingsRow title={item.label} description={item.detail}>
+    <div className="flex w-72 max-w-full items-center gap-2 max-md:w-full">
+      <span className="relative flex min-w-0 flex-1">
+        <ModelPicker
+          side="bottom"
+          align="end"
+          disabled={locked}
+          {...picker}
+          alternateChoices={alternateChoices}
+          leading={member ? <MemberAvatar size={16} /> : picker.leading}
+          placeholder={member ? t`成员 · ${member.memberId}` : choice ? t`默认模型` : t`默认 Agent`}
+          className={cn(fieldClass, 'h-8 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:pr-8 max-md:text-base')}
+          labelClassName="min-w-0 flex-1 max-w-none truncate text-left sm:max-w-none"
+          params={params}
+          onParamChange={(id, value) => save(withParam(id, value))}
+          onChange={(id) => save(pick(id))}
+        />
+        <IconChevronDown aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-3" />
+      </span>
+      {selection && <Button type="button" size="xs" variant="secondary" disabled={locked} onClick={() => set(item.key, null)}><Trans>清除</Trans></Button>}
+    </div>
+  </SettingsRow>;
 }
 
 /** A row with a bar under it (docs/design/system/plugins.md §6.4): a download under way, or how much of a quota is left. */
@@ -137,20 +301,39 @@ function MeterItem({ item, locked, press }: { item: Extract<PluginPageItem, { ki
   </div>;
 }
 
-/** Saved on Enter or when focus leaves, if it changed. */
-function TextItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind: 'text' }>; locked: boolean; set: (key: string, value: string | null) => void }) {
+export function TextItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind: 'text' }>; locked: boolean; set: (key: string, value: string | null) => void }) {
   const { t } = useLingui();
+  const fieldId = useId();
+  const multiline = item.multiline && !item.secret;
+  const [expanded, setExpanded] = useState(false);
   const saved = item.value ?? '';
   const [draft, setDraft] = useState(item.secret ? '' : saved);
   useEffect(() => { if (!item.secret) setDraft(saved); }, [saved, item.secret]);
   const commit = () => {
-    const value = draft.trim();
-    if (item.secret ? !value : value === saved.trim()) return;
+    const value = multiline ? draft : draft.trim();
+    if (item.secret ? !value : value === (multiline ? saved : saved.trim())) return;
     set(item.key, value || null);
     if (item.secret) setDraft('');
   };
+  if (multiline) return <div className="flex min-w-0 flex-col gap-2 py-3.5 max-md:py-3">
+    <div className="flex items-center justify-between gap-3">
+      <label htmlFor={fieldId} className="min-w-0 break-words text-sm font-medium text-fg">{item.label}</label>
+      <Button size="xs" variant="quiet" className="no-hover:min-h-11" aria-expanded={expanded} aria-controls={fieldId} onClick={() => setExpanded(open => !open)}>
+        {expanded ? <Trans>收起</Trans> : <Trans>展开</Trans>}
+      </Button>
+    </div>
+    <Textarea key={expanded ? 'expanded' : 'compact'} id={fieldId} rows={expanded ? 10 : 3} maxLength={PLUGIN_PAGE_BUDGET.textChars} aria-label={item.label}
+      placeholder={item.placeholder} disabled={locked} value={draft} onChange={e => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={e => {
+        if (e.key !== 'Enter' || isComposingKey(e.nativeEvent)) return;
+        if (classifyEnterGesture({ ...e, composing: false }) === 'modifiedEnter') {
+          e.preventDefault();
+          commit();
+        }
+      }} />
+  </div>;
   return <SettingsRow title={item.label}>
-    <div className="flex w-80 max-w-full items-center gap-2 max-md:w-full">
+    <div className="flex w-72 max-w-full items-center gap-2 max-md:w-full">
       <Input type={item.secret ? 'password' : 'text'} autoComplete="off" spellCheck={false} disabled={locked} value={draft} aria-label={item.label}
         placeholder={item.secret && item.set ? t({ message: '已设置' }) : item.placeholder}
         onChange={e => setDraft(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />
@@ -168,15 +351,16 @@ function ListItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind:
     if (!values.length) { setDraft(''); return; }
     set(item.key, [...item.values, ...values]); setDraft('');
   };
-  return <div className="flex flex-col gap-2 py-3.5">
-    <span className="text-sm font-medium text-fg">{item.label}</span>
-    {item.values.length > 0 && <ul className="flex flex-wrap gap-1.5">
-      {item.values.map(value => <li key={value} className="flex h-7 items-center gap-1 rounded-md bg-hover pl-2.5 pr-1 text-sm text-fg">
-        <span className="max-w-60 truncate">{value}</span>
-        <Button type="button" size="icon-xs" variant="quiet" disabled={locked} aria-label={t({ message: `移除 ${value}` })} onClick={() => set(item.key, item.values.filter(other => other !== value))}><IconX /></Button>
-      </li>)}
-    </ul>}
-    <Input className="w-80 max-w-full max-md:w-full" autoComplete="off" spellCheck={false} disabled={locked} value={draft} placeholder={item.placeholder} aria-label={item.label}
-      onChange={e => setDraft(e.target.value)} onBlur={add} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
-  </div>;
+  return <SettingsRow title={item.label}>
+    <div className="flex w-72 max-w-full flex-col gap-2 max-md:w-full">
+      <Input autoComplete="off" spellCheck={false} disabled={locked} value={draft} placeholder={item.placeholder} aria-label={item.label}
+        onChange={e => setDraft(e.target.value)} onBlur={add} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
+      {item.values.length > 0 && <ul className="flex flex-wrap gap-1.5">
+        {item.values.map(value => <li key={value} className="flex h-7 max-w-full items-center gap-1 rounded-md bg-hover pl-2.5 pr-1 text-xs text-fg">
+          <span className="truncate">{value}</span>
+          <Button type="button" size="icon-xs" variant="quiet" disabled={locked} aria-label={t({ message: `移除 ${value}` })} onClick={() => set(item.key, item.values.filter(other => other !== value))}><IconX /></Button>
+        </li>)}
+      </ul>}
+    </div>
+  </SettingsRow>;
 }

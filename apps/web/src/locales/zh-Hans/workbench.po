@@ -963,6 +963,10 @@ msgstr "命令面板"
 msgid "团队"
 msgstr "团队"
 
+#: src/app/plugins/PluginPageView.tsx
+msgid "团队成员"
+msgstr "团队成员"
+
 #: src/app/Sidebar.tsx
 msgid "固定侧边栏"
 msgstr "固定侧边栏"
@@ -1137,6 +1141,10 @@ msgstr "对话模式"
 #: src/app/ImportSessionDialog.tsx
 msgid "导入范围"
 msgstr "导入范围"
+
+#: src/app/plugins/PluginPageView.tsx
+msgid "展开"
+msgstr "展开"
 
 #. placeholder {0}: row.lines.length
 #: src/plugins/TasksView.tsx
@@ -1392,6 +1400,11 @@ msgstr "恢复默认服务器范围"
 #: src/plugins/TasksView.tsx
 msgid "成功"
 msgstr "成功"
+
+#. placeholder {0}: member.memberId
+#: src/app/plugins/PluginPageView.tsx
+msgid "成员 · {0}"
+msgstr "成员 · {0}"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "成员专属权限"
@@ -1732,6 +1745,7 @@ msgstr "收藏此目录"
 msgid "收藏的目录"
 msgstr "收藏的目录"
 
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "收起"
 msgstr "收起"
@@ -3536,9 +3550,11 @@ msgid "默认"
 msgstr "默认"
 
 #: src/app/onboarding/Onboarding.tsx
+#: src/app/plugins/PluginPageView.tsx
 msgid "默认 Agent"
 msgstr "默认 Agent"
 
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/ProjectHome.tsx
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx

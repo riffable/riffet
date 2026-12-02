@@ -14,8 +14,8 @@ import { CLIENT_FEATURES_HEADER, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SESS
 import { nextCronTime, parseCron } from './orchestration/cron.js';
 import { resolveNativeSessionInput } from './native/session-input.js';
 import { WorkspaceService } from './workspace/index.js';
-import type { Plugin } from '@riffet/plugin-api';
-import type { NativeWorkbenchEvent } from '../../../packages/contracts/src/index.js';
+import type { Plugin, PluginAgentHost, PluginAgentRunProgress } from '@riffet/plugin-api';
+import type { NativeStatus, NativeWorkbenchEvent } from '../../../packages/contracts/src/index.js';
 import { Store } from './store.js';
 import { NativeEventLog } from './journal/native-log.js';
 import { JournalSessionDeleted, laneKey } from './journal/journal.js';
@@ -39,7 +39,7 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
   if (previousCodexHome === undefined) process.env.CODEX_HOME = join(stateDir, 'codex-home');
   if (savedSettings) await writeFile(join(stateDir, 'settings.json'), JSON.stringify(savedSettings), { mode: 0o600 });
   if (webHtml !== undefined) await writeFile(join(projectDir, 'index.html'), webHtml);
-  const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
+  const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
   cleanups.push(async () => {
     if (previousClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previousClaudeDir;
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
@@ -56,8 +56,115 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
     method, url, headers: { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf },
     ...(payload === undefined ? {} : { payload: payload as object }),
   });
-  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
+  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
 }
+
+describe('plugin agent run progress', () => {
+  async function setup(previousTurnNamed = true) {
+    let agents!: PluginAgentHost;
+    const plugin: Plugin = {
+      manifest: { id: 'test.progress', vendor: 'test', name: 'Progress Test', apiVersion: 1, defaultEnabled: true },
+      activate(host) { agents = host.agents!; return {}; },
+    };
+    const { store, timeline, ingest, dispatch, nativeBackends, projectDir } = await boot(undefined, undefined, [plugin]);
+    const project = store.createProject(projectDir, 'Progress');
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: 'native' });
+    vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
+    vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
+    let status: NativeStatus = { phase: 'attention',
+      ...(previousTurnNamed ? { activeTurn: { ownerRunId: 'previous-run', nativeSessionId: 'native', turnId: 'previous-turn' } } : {}),
+    };
+    let emitStatus: ((status: NativeStatus) => void) | undefined;
+    const closeControl = vi.fn(() => { emitStatus = undefined; });
+    vi.spyOn(nativeBackends, 'watchControl').mockImplementation((_sessionId, listener) => {
+      emitStatus = next => { status = next; listener({ type: 'status', status: next }); };
+      return { status: () => status, context: () => undefined, close: closeControl };
+    });
+    const offTimeline = vi.fn();
+    const subscribe = timeline.subscribe.bind(timeline);
+    vi.spyOn(timeline, 'subscribe').mockImplementation((...args) => {
+      const off = subscribe(...args);
+      return () => { off(); offTimeline(); };
+    });
+    const offRun = vi.fn();
+    const onRunChanged = store.onRunChanged.bind(store);
+    vi.spyOn(store, 'onRunChanged').mockImplementation(listener => {
+      const off = onRunChanged(listener);
+      return () => { off(); offRun(); };
+    });
+    return { agents, session, store, timeline, writer: ingest.writer(session.id), updateStatus: (next: NativeStatus) => emitStatus?.(next), offTimeline, offRun, closeControl };
+  }
+
+  it.each(['completed', 'interrupted'] as const)('reports incremental progress and synchronizes the %s answer before resolving', async (outcome) => {
+    const { agents, session, store, timeline, writer, updateStatus, offTimeline, offRun, closeControl } = await setup(outcome === 'completed');
+    const progress: PluginAgentRunProgress[] = [];
+    const result = agents.run({
+      target: { sessionId: session.id }, prompt: 'work', commandId: 'progress',
+      onProgress(change) {
+        progress.push(change);
+        if (change.status === 'queued') throw new Error('plugin observer failed');
+        if (change.status === 'waiting') return Promise.reject(new Error('async observer failed'));
+      },
+    });
+    expect(progress).toMatchObject([{ status: 'queued', answer: '' }]);
+    const run = store.findRunByCommand(session.id, 'progress')!;
+    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed', nativeTurnId: 'turn', nativeMessageId: 'user' }, { state: 'running' });
+    const event = (nativeId: string, type: string, data: Record<string, unknown>): NativeWorkbenchEvent =>
+      ({ nativeId, type, data, nativeTurnId: 'turn', runId: run.id, sessionId: session.id, sequence: 0, createdAt: new Date().toISOString() });
+    const chunk = (text: string) => ({ content: { type: 'text', text } });
+    writer.turnStarted('turn', new Date().toISOString(), run.id);
+    writer.commit({ cursor: 'one', events: [
+      event('user', 'user_message_chunk', chunk('work')),
+      event('thought', 'agent_thought_chunk', chunk('thinking')),
+      event('tool', 'tool_call', { toolCallId: 'read', title: 'Read file', status: 'in_progress' }),
+      event('answer', 'agent_message_chunk', chunk('Partial')),
+    ] });
+    await timeline.ready(session.id, 'main');
+    expect(progress.at(-1)).toMatchObject({ sessionId: session.id, runId: run.id, status: 'running', activeTool: 'Read file', stepCount: 2, answer: 'Partial' });
+    const count = progress.length;
+    writer.commit({ cursor: 'two', events: [event('thought', 'agent_thought_chunk', chunk('more thinking'))] });
+    await timeline.ready(session.id, 'main');
+    expect(progress).toHaveLength(count);
+    updateStatus({ phase: 'attention', activeTurn: { ownerRunId: run.id, nativeSessionId: 'native', turnId: 'turn' } });
+    await Promise.resolve();
+    expect(progress.at(-1)).toMatchObject({ status: 'waiting', answer: 'Partial' });
+    writer.commit({ cursor: 'three', events: [
+      event('answer', 'agent_message_chunk', chunk('Partial answer')),
+      event('later', 'agent_message_chunk', { ...chunk('Narration'), phase: 'commentary' }),
+    ] });
+    writer.turnEnded('turn', outcome, new Date().toISOString());
+    store.transitionNativeRun(run.id, ['observed'], {}, { state: outcome });
+    await expect(result).resolves.toMatchObject({ status: outcome, answer: 'Partial answer' });
+    expect(progress.at(-1)).toEqual({ sessionId: session.id, runId: run.id, status: outcome, answer: 'Partial answer', stepCount: 2 });
+    expect(offTimeline).toHaveBeenCalledTimes(1);
+    expect(offRun).toHaveBeenCalledTimes(1);
+    expect(closeControl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['abort', 'timeout'] as const)('releases all observers on %s while leaving the run queued', async (exit) => {
+    const { agents, session, store, timeline, offTimeline, offRun, closeControl } = await setup();
+    const abort = new AbortController();
+    const onProgress = vi.fn();
+    if (exit === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const result = agents.run({ target: { sessionId: session.id }, prompt: 'work', commandId: 'stop-waiting', onProgress, signal: abort.signal, timeoutMs: 5_000 });
+      const check = expect(result).rejects.toMatchObject({ code: exit === 'abort' ? 'PLUGIN_AGENT_ABORTED' : 'PLUGIN_AGENT_TIMEOUT' });
+      if (exit === 'abort') abort.abort();
+      else vi.advanceTimersByTime(5_000);
+      await check;
+      const run = store.findRunByCommand(session.id, 'stop-waiting')!;
+      expect(run.state).toBe('queued');
+      expect(offTimeline).toHaveBeenCalledTimes(1);
+      expect(offRun).toHaveBeenCalledTimes(1);
+      expect(closeControl).toHaveBeenCalledTimes(1);
+      store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed' }, { state: 'running' });
+      await timeline.ready(session.id, 'main');
+      expect(onProgress).toHaveBeenCalledTimes(1);
+    } finally {
+      if (exit === 'timeout') vi.useRealTimers();
+    }
+  });
+});
 
 describe('app route surface after ACP removal', () => {
   it('captures a small reference through a large mixed native row and falls back to projected journal content', async () => {
@@ -1612,7 +1719,7 @@ describe('app route surface after ACP removal', () => {
     expect((await call('PATCH', '/api/settings', { defaultMode: 'plan' })).statusCode).toBe(503);
   });
 
-  it('applies approval defaults to new sessions, permits overrides and restores CLI defaults when cleared', async () => {
+  it('applies approval defaults to new sessions, permits overrides and restores the backend default when cleared', async () => {
     const codex = { profileId: 'local', model: 'codex-model', mode: 'agent' };
     const cursor = { profileId: 'default', approval: 'allowlist' };
     const { projectDir, stateDir, call } = await boot({ defaultBackendId: 'codex', nativeBackendDefaults: { codex, cursor } });
@@ -1639,9 +1746,9 @@ describe('app route surface after ACP removal', () => {
     const cleared = await call('PATCH', '/api/settings', { nativeBackendDefaults: { codex, cursor } });
     expect(cleared.statusCode).toBe(200);
     expect(cleared.json().nativeBackendDefaults).toEqual({ codex: { ...codex, ...remembered }, cursor });
-    const cliDefault = await call('POST', '/api/sessions', input);
-    expect(cliDefault.statusCode).toBe(200);
-    expect(cliDefault.json()).not.toHaveProperty('approval');
+    const backendDefault = await call('POST', '/api/sessions', input);
+    expect(backendDefault.statusCode).toBe(200);
+    expect(backendDefault.json().approval).toBe('on-request');
   });
 
   it('syncs profile model changes only with the effective backend default', async () => {

@@ -48,6 +48,16 @@ export class Flows {
     let uri: URL | undefined;
     try { uri = new URL(outcome.verificationUri); } catch { /* rejected below */ }
     if (!uri || (uri.protocol !== 'https:' && uri.protocol !== 'http:')) throw new AppError('INTEGRATION_ACTION_FAILED', 'The plugin returned an invalid verification address', 502);
+    if (outcome.qrText !== undefined && (typeof outcome.qrText !== 'string' || !outcome.qrText.length || Buffer.byteLength(outcome.qrText, 'utf8') > 2048)) {
+      throw new AppError('INTEGRATION_ACTION_FAILED', 'The plugin returned an invalid QR payload', 502);
+    }
+    const qrPayload = outcome.qrText !== undefined ? outcome.qrText : outcome.verificationUri;
+    let qrSvg: string;
+    try {
+      qrSvg = await QRCode.toString(qrPayload, { type: 'svg' });
+    } catch {
+      throw new AppError('INTEGRATION_ACTION_FAILED', 'The plugin returned a QR payload that could not be encoded', 502);
+    }
     const now = Date.now();
     for (const [key, flow] of this.flows) if (flow.flow.expiresAt <= now) this.flows.delete(key);
     while (this.flows.size >= MAX_FLOWS) this.flows.delete(this.flows.keys().next().value!);
@@ -55,7 +65,7 @@ export class Flows {
     this.flows.set(flowId, { pluginId: id, flow: outcome, polling: false, activation });
     return {
       kind: 'show-code', flowId, verificationUri: outcome.verificationUri, ...(outcome.userCode ? { userCode: outcome.userCode } : {}),
-      qrSvg: await QRCode.toString(outcome.verificationUri, { type: 'svg' }), intervalMs: outcome.intervalMs, expiresAt: outcome.expiresAt,
+      qrSvg, intervalMs: outcome.intervalMs, expiresAt: outcome.expiresAt,
     };
   }
 

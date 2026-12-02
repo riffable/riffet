@@ -139,7 +139,17 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 
 插件属于 B 类。Web 的顶层 `main` 页只列入口服务器启用的插件，视图使用包内的贡献 ID。查询在提供插件与数据的服务器执行；当前 Web 的插件目录取自入口，因而对端对象上的视图不能使用入口插件查询。链接策略允许查询请求（`serve`），引导页 `/plugin-view` 由入口提供（`deny`）。宿主按插件分发刷新事件，断线重连后通知视图重读。查询结果由视图消费，宿主不做持久缓存。旧宿主可以通过视图的 `requires` 和 `host.info.methods` 判定能力。
 
+声明式插件设置属于 B 类。Web 通过现有请求层读写当前服务器的插件页，插件页路由拒绝经链接访问（`deny`）。`text` 条目缺少 `multiline` 时按单行显示，旧客户端也按单行显示。
+
 Mac：W 类工作路径。当前 SDK 的顶层页面和 `plugin.query` 由 Web 承载；Mac 侧栏插件可用的方法见[自定义视图](PLUGIN_ARCHITECTURE.md#自定义视图)。
+
+Mac：插件设置属于 M 类，原生插件页按单行显示文本字段，可在对应服务器的 Web 页面上展开编辑多行文本。
+
+## 运行 Agent（`host.agents`）
+
+进程内插件可调用 `host.agents.run({ target, prompt, onProgress })`。每次回调给出本轮的 `sessionId`、`runId`、`status` 和截至当前的回答正文 `answer`。插件显示流式回答时用新的 `answer` 替换旧值。可选的 `activeTool` 和 `stepCount` 分别表示当前活动和已出现的工具或思考步骤数。`onProgress` 可以省略，`run()` 的 Promise 仍返回本轮结果。
+
+`signal` 中止或 `timeoutMs` 到期会结束插件的等待和进度订阅。已提交的回合继续由 Riffet 运行。
 
 ## 代码导航（`host.code`）
 

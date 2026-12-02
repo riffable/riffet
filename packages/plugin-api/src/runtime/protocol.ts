@@ -50,7 +50,7 @@ export interface ChildContributions {
   unsupported: string[];
 }
 
-export type ChildDeviceFlow = { kind: 'device-flow'; verificationUri: string; userCode?: string; intervalMs: number; expiresAt: number; flow: string };
+export type ChildDeviceFlow = { kind: 'device-flow'; verificationUri: string; qrText?: string; userCode?: string; intervalMs: number; expiresAt: number; flow: string };
 
 /** What the child's synchronous members answer from, sent with `load` and again with `state` whenever it changes; absent from a server written before them. */
 export interface ChildFacts {
