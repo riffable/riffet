@@ -31,7 +31,7 @@ import { useRemembered } from './rememberedState';
 import { revealOnOwnHover, useRestReveal } from './sessionLayout';
 import { MentionedAgents, SessionReferences } from './SessionReferences';
 import { tokensPerSecond, formatTokensPerSecond } from './speed';
-import { Disclosure } from './TimelineBlocks';
+import { Disclosure, TurnTokens } from './TimelineBlocks';
 import { ToolVerbLabel } from './TimelineTools';
 import { useTranscriptResources } from './transcriptResources';
 
@@ -368,6 +368,7 @@ export function MessageFooter({ text, showActions, time, modelLabel, footerPinne
     {stopped && <span role="status" className="shrink-0 px-1 text-2xs text-fg-3">{t`已停止`}</span>}
     {time && <time dateTime={time} className="shrink-0 px-1 text-2xs tabular-nums text-fg-3">{formatDateTime(time)}</time>}
     {modelLabel && <span className="shrink-0 px-1 text-2xs text-fg-3">{modelLabel}</span>}
+    {time && metrics && metrics.outputTokens > 0 && <TurnTokens metrics={metrics} className="shrink-0 px-1 text-2xs" />}
     {time && metrics && rate !== undefined && (
       <span className={cn('shrink-0 px-1 text-2xs tabular-nums', metrics.tokens === 'provider' ? 'text-fg-3' : 'text-fg-4')}>
         {metrics.tokens === 'provider' ? '' : '~'}{formatTokensPerSecond(rate)} tok/s

@@ -4,7 +4,7 @@ import {
   IconChevronRight, IconCircle, IconCircleAlert, IconCircleCheck, IconCircleDashed,
   IconDownload, IconListTodo, IconRefreshCw, IconFolder, IconX,
 } from '@/components/icons';
-import type { ActiveTurnState, OutputRate } from '@contracts';
+import type { ActiveTurnState, OutputRate, RunMetrics } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { ShimmerText, StatusDot } from '@/components/ui/controls';
@@ -494,10 +494,12 @@ function ElapsedSince({ startedAt }: { startedAt: number }) {
 /**
  * `startedAt` (epoch ms) is when the run in progress began; without it no elapsed time is shown.
  * `outputRate` is the server's rolling wall-clock output window for this session.
+ * `metrics` is the running turn's output so far; its token count stands beside the rate.
  */
-export function WorkingIndicator({ startedAt, outputRate, connected = true, label, progress, agentLabel }: {
+export function WorkingIndicator({ startedAt, outputRate, metrics, connected = true, label, progress, agentLabel }: {
   startedAt?: number;
   outputRate?: OutputRate;
+  metrics?: RunMetrics;
   connected?: boolean;
   label?: string;
   progress?: ActiveTurnState['progress'];
@@ -527,6 +529,7 @@ export function WorkingIndicator({ startedAt, outputRate, connected = true, labe
       {dot}
       <ShimmerText className="font-medium">{shownLabel}</ShimmerText>
       {elapsed}
+      {connected && metrics && metrics.outputTokens > 0 && <TurnTokens metrics={metrics} className="text-xs" />}
       {rate !== undefined && outputRate && (
         // An estimate is dimmed and marked `~`, so it never reads as a measurement even in a screenshot.
         <Tip label={outputRateDescription(outputRate)}>
@@ -536,6 +539,16 @@ export function WorkingIndicator({ startedAt, outputRate, connected = true, labe
         </Tip>
       )}
     </div>
+  );
+}
+
+/** A turn's output tokens so far, marked like the rate beside it when estimated. */
+export function TurnTokens({ metrics, className }: { metrics: RunMetrics; className?: string }) {
+  const estimated = metrics.tokens !== 'provider';
+  return (
+    <span aria-live="off" className={cn('tabular-nums', estimated ? 'text-fg-4' : 'text-fg-3', className)}>
+      ↓ {estimated ? '~' : ''}{compactTokens(metrics.outputTokens)} tokens
+    </span>
   );
 }
 

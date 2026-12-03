@@ -218,6 +218,17 @@ export interface ActiveTurnState {
   startedAt: number | undefined;
 }
 
+/** The running turn's key and the index of its latest row, or no key while it has no rows yet. */
+export function activeTurnEnd(timeline: readonly TimelineItem[], analysis: TimelineTurnAnalysis): { key: string | undefined; end: number } {
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
+    const item = timeline[index]!;
+    if (item.kind === 'activity' || isUnreceivedSteer(item)) continue;
+    const key = analysis.turnKeys[index]!;
+    if (analysis.activeTurns.has(key)) return { key, end: index };
+  }
+  return { key: undefined, end: -1 };
+}
+
 /**
  * Resolves the running turn's presence and start time from the same `analyzeTimelineTurns` result
  * that decides `TurnProcess` and `heldFooter`:
@@ -233,18 +244,7 @@ export function activeTurnState(
   analysis: TimelineTurnAnalysis,
   activeSince?: string,
 ): ActiveTurnState {
-  let activeTurnKey: string | undefined;
-  let activeEnd = -1;
-  for (let index = timeline.length - 1; index >= 0; index -= 1) {
-    const item = timeline[index]!;
-    if (item.kind === 'activity' || isUnreceivedSteer(item)) continue;
-    const key = analysis.turnKeys[index]!;
-    if (analysis.activeTurns.has(key)) {
-      activeTurnKey = key;
-      activeEnd = index;
-      break;
-    }
-  }
+  const { key: activeTurnKey, end: activeEnd } = activeTurnEnd(timeline, analysis);
   if (activeTurnKey !== undefined) {
     let start: TimelineItem | undefined;
     for (let index = activeEnd; index >= 0; index -= 1) {

@@ -307,7 +307,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const { drawer, setDrawer, openDrawer, closeDrawer } = useTerminalDrawer({ unknownAttention, supportsTerminal, interrupting, recognizedId: recognizedInteraction ? interaction?.id : undefined });
 
   const timeline = native.timeline;
-  const { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince, workingInTimeline } = useSessionTranscript(native, { working, busy, compacting, root, goal: session.goal, activeSince: session.activeSince });
+  const { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince, workingInTimeline, workingMetrics } = useSessionTranscript(native, { working, busy, compacting, root, goal: session.goal, activeSince: session.activeSince });
   const progressVisible = native.loaded && showWorking && !stoppingTurn && !compacting && !sendingTurn && !needsYou && !interaction && !native.status.requiredAction
     && !serverOffline && !connectionNotice && activeTurn?.phase === 'running';
   const turnProgress = progressVisible ? activeTurn.progress : undefined;
@@ -764,6 +764,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             ? <WorkingIndicator
                 startedAt={stoppingTurn || sendingTurn ? undefined : workingSince}
                 outputRate={stoppingTurn || sendingTurn || !workingInTimeline ? undefined : native.status.outputRate}
+                metrics={stoppingTurn || sendingTurn || !workingInTimeline ? undefined : workingMetrics}
                 connected={native.connected}
                 label={stoppingTurn ? t`停止中` : compacting ? t`正在压缩上下文` : resumingTurn ? t`恢复中` : sendingTurn ? t`正在发送` : undefined}
                 progress={turnProgress}

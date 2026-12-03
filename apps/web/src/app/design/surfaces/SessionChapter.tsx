@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { OutputRate, Run } from '@contracts';
+import type { OutputRate, Run, RunMetrics } from '@contracts';
 import { IconFilePenLine, IconFileText, IconGitBranch, IconSearch, IconSquareTerminal } from '@/components/icons';
 import { Kbd, Spinner } from '@/components/ui/controls';
 import { Button } from '@/components/ui/button';
@@ -369,6 +369,7 @@ function Approvals() {
 }
 
 const LIVE_OUTPUT_RATE: OutputRate = { state: 'live', windowSeconds: 180, outputTokens: 80, tokensPerSecond: 11, tokens: 'estimated' };
+const LIVE_TURN_METRICS: RunMetrics = { outputTokens: 23_600, durationMs: 120_000, tokens: 'provider', window: 'stream', steps: 12 };
 
 function States() {
   const { t } = useLingui();
@@ -376,7 +377,7 @@ function States() {
   return (
     <div className="grid gap-6 md:grid-cols-2">
       <Specimen name={t`处理中`} prop="WorkingIndicator">
-        <div className="w-full"><WorkingIndicator startedAt={started} outputRate={LIVE_OUTPUT_RATE} /></div>
+        <div className="w-full"><WorkingIndicator startedAt={started} outputRate={LIVE_OUTPUT_RATE} metrics={LIVE_TURN_METRICS} /></div>
       </Specimen>
       <Specimen name={t`等待本轮结束`} prop="awaiting_turn_end">
         <div className="w-full"><WorkingIndicator startedAt={started} outputRate={LIVE_OUTPUT_RATE} agentLabel="Codex" progress={{ kind: 'awaiting_turn_end', since: ISO }} /></div>

@@ -176,6 +176,12 @@ function sameRow(left: TranscriptRow | undefined, right: TranscriptRow): left is
   return true;
 }
 
+/** A turn typed in the CLI has no Run: its metrics are filed under the opening message's native id. */
+export function openingNativeMetrics(item: TimelineItem, metricsByRun: ReadonlyMap<string, RunMetrics>): RunMetrics | undefined {
+  if (item.kind !== 'user' && item.kind !== 'task_notification') return undefined;
+  return [item.event, ...item.event.sourceEvents].flatMap(nativeEventIds).map(id => metricsByRun.get(`native:${id}`)).find(Boolean);
+}
+
 /**
  * Plans the transcript's rows and groups them into turns, handing back the previous call's row and
  * turn objects wherever nothing changed. A streamed frame therefore changes only the open turn's
@@ -214,11 +220,8 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
       indexes.push(index);
       failureIndexesByTurn.set(turn, indexes);
     }
-    if (metricsByRun?.size && (item.kind === 'user' || item.kind === 'task_notification')) {
-      const source = [item.event, ...item.event.sourceEvents];
-      const metrics = source.flatMap(nativeEventIds).map(id => metricsByRun?.get(`native:${id}`)).find(Boolean);
-      if (metrics) nativeMetricsByTurn.set(turnKeys[index]!, metrics);
-    }
+    const metrics = metricsByRun?.size ? openingNativeMetrics(item, metricsByRun) : undefined;
+    if (metrics) nativeMetricsByTurn.set(turnKeys[index]!, metrics);
     if (item.kind === 'user' && item.run?.native && item.run.native.intent !== 'steer') sentRunByTurn.set(turnKeys[index]!, item.run.id);
     if (item.kind === 'user' && item.run && item.run.native?.intent !== 'steer' && !openingRunStateByTurn.has(turnKeys[index]!)) openingRunStateByTurn.set(turnKeys[index]!, item.run.state);
     if (item.kind === 'user' && item.run?.native?.intent === 'steer' && !isUnreceivedSteer(item)) lastSteerIndexByTurn.set(turnKeys[index]!, index);

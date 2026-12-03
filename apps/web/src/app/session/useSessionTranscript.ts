@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react';
-import type { Run, SessionGoal } from '@contracts';
+import type { Run, RunMetrics, SessionGoal } from '@contracts';
 import type { TimelineItem } from './model';
 import { todoPlanForDock } from './ComposerDock';
 import { inQueue, messagePlace, sendPhase } from './delivery';
@@ -9,10 +9,12 @@ import type { SubagentBrief } from './SessionWorkActions';
 import { toolView } from './toolView';
 import { isRecord, str } from '@/lib/utils';
 import { withoutLinkedActivities } from '../../../../../packages/timeline/src/model';
-import { activeTurnState, analyzeTimelineTurns, type ActiveTurnState } from './timelineTurns';
+import { activeTurnEnd, activeTurnState, analyzeTimelineTurns, runIdFromTurnKey, type ActiveTurnState } from './timelineTurns';
+import { openingNativeMetrics } from './transcriptRows';
 import type { useSessionSync } from './useSessionSync';
 
 const noKeys: ReadonlySet<string> = new Set();
+const noItems: readonly TimelineItem[] = [];
 const sameGoal = (a: SessionGoal | undefined, b: SessionGoal | undefined) => a === b || Boolean(a && b && a.objective === b.objective && a.status === b.status && a.reason === b.reason && a.tokensUsed === b.tokensUsed && a.tokenBudget === b.tokenBudget);
 const sameBriefs = (a: ReadonlyMap<string, SubagentBrief>, b: ReadonlyMap<string, SubagentBrief>) => sameMap(a, b, (x, y) => x.title === y.title && x.detail === y.detail);
 
@@ -171,10 +173,26 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
    * borrow the settled turn's start time or attribute the session's previous rolling speed to it.
    */
   const activeTurnId = native.status.activeTurnId;
-  const activeTurn = useMemo<ActiveTurnState>(() => {
-    if (!showWorking || sendingTurn) return { inTimeline: false, startedAt: undefined };
+  const active = useMemo<{ state: ActiveTurnState; key?: string; openings: readonly TimelineItem[] }>(() => {
+    if (!showWorking || sendingTurn) return { state: { inTimeline: false, startedAt: undefined }, openings: noItems };
     const items = withoutLinkedActivities(visibleTimeline);
-    return activeTurnState(items, analyzeTimelineTurns(items, working, activeTurnId), activeSince);
+    const analysis = analyzeTimelineTurns(items, working, activeTurnId);
+    const { key } = activeTurnEnd(items, analysis);
+    const openings = key ? items.filter((item, index) => analysis.turnKeys[index] === key && (item.kind === 'user' || item.kind === 'task_notification')) : noItems;
+    return { state: activeTurnState(items, analysis, activeSince), ...(key ? { key } : {}), openings };
   }, [showWorking, sendingTurn, visibleTimeline, timelineVersion, working, activeTurnId, activeSince]);
-  return { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince: activeTurn.startedAt, workingInTimeline: activeTurn.inTimeline };
+  // The running turn's output so far, found the way `transcriptTurns` finds a settled turn's.
+  const { metricsByRun } = native;
+  const workingMetrics = useMemo<RunMetrics | undefined>(() => {
+    if (!active.key || !metricsByRun.size) return undefined;
+    const runId = runIdFromTurnKey(active.key);
+    const byRun = runId ? metricsByRun.get(runId) : undefined;
+    if (byRun) return byRun;
+    for (let index = active.openings.length - 1; index >= 0; index -= 1) {
+      const metrics = openingNativeMetrics(active.openings[index]!, metricsByRun);
+      if (metrics) return metrics;
+    }
+    return undefined;
+  }, [active, metricsByRun]);
+  return { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince: active.state.startedAt, workingInTimeline: active.state.inTimeline, workingMetrics };
 }
