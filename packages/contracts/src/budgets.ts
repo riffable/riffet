@@ -302,6 +302,12 @@ export const SERVER_BUDGET = {
   unhandledRejectionsKept: 20,
   /** How long a past server crash is surfaced by `riffet status` and `riffet doctor` (ms). */
   recentCrashWindowMs: 24 * 60 * 60_000,
+  /** Days of Agent CLI compatibility signals kept in `diagnostics/compat-signals.json` and shown by `riffet doctor`. */
+  compatSignalDays: 14,
+  /** Rows (day × backend × CLI version × kind) kept for those signals. */
+  compatSignalRows: 256,
+  /** Delay (ms) before recorded signals are written to disk; one write covers every signal in the window. */
+  compatSignalFlushMs: 30_000,
   /** Sliding window (ms) used to detect server crash loops and trigger automatic plugin protection. */
   crashLoopWindowMs: 2 * 60_000,
   /** Crashes attributed to the same plugin inside `crashLoopWindowMs` before that plugin is auto-disabled. */

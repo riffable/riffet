@@ -193,7 +193,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | P0 | 版本声明与清单一致 | 已落地 |
 | P1 | 发现与定时验证 | `upstream --json` 已落地，其余待做 |
 | P2 | 统一的版本档位与 L2 降级 | Claude、Antigravity 已落地；Cursor 推迟到 P4 |
-| P3 | 运行时兼容信号 | 待做 |
+| P3 | 运行时兼容信号 | 已落地（`riffet doctor`） |
 | P4 | Cursor 离线假后端 | 待做 |
 
 ### 5.1 P0：版本声明与清单一致
@@ -233,15 +233,15 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 
 | 信号 | 来源 |
 |---|---|
-| `untested-version` | 探测到高于 `testedThrough` 的版本，每个版本一次 |
-| `screen-drift` | 读屏草稿与转录不一致（替代现有的 `console.warn`） |
-| `screen-unrecognized` | 读屏连续无法识别状态超过预算 |
-| `conservative-hold` | §5.3 的降级拦下一次操作 |
-| `delivery-uncertain` | 投递进入 `uncertain` |
+| `untested-version` | 可用性探测读到高于 `testedThrough` 的版本（`backends/catalog.ts`），每个版本每个进程一次 |
+| `screen-drift` | Claude 读屏草稿与转录不一致 |
+| `conservative-hold` | §5.3 的降级把一次操作交给终端 |
+| `delivery-uncertain` | 投递进入 `uncertain`（`store/runs.ts#transitionNativeRun`），每条消息只在进入时记一次 |
 
-- 每条信号只记 `(backendId, cliVersion, kind)` 与时间，不含正文。内置驱动经 `backends/shared` 的采集器上报，插件经 `AgentReport` 上报。
-- 内存计数，每日汇总写入 `derived.db`；保留天数与条数上限放在 `packages/contracts/src/budgets.ts`。数据丢失不影响任何功能。
-- 显示在 `/api/doctor` 与 `riffet doctor` 的 Agents 一节，不新增路由与界面。不上传遥测。
+- 每条信号只记 `(日期, backendId, cliVersion, kind)` 的次数与最后时间，不含正文。实现在 `apps/server/src/compat-signals.ts`：内存计数，延迟写入数据目录下 diagnostics 目录的 compat-signals.json（与崩溃诊断同处），保留天数、条数和写入间隔放在 `SERVER_BUDGET`。数据丢失不影响任何功能。
+- 插件后端不经新接口上报：`untested-version` 与 `delivery-uncertain` 在宿主的探测和投递状态里已经记到；插件自己的读屏漂移暂不计。
+- `riffet doctor` 的 Agents 一节为有信号的后端各加一行警告（未验证版本本身已显示在该 CLI 的行里，不重复）。`riffet doctor` 是独立进程，所以信号落盘而不是只留在服务内存；不改 `/api/doctor`，不新增路由与界面，不上传遥测。
+- 读屏「连续无法识别状态」暂不计：各后端还没有统一的判定点，先由 `screen-drift` 与 `conservative-hold` 覆盖。
 - 多服务器：B 类，每台服务器只显示自己的信号。Mac：M，入口打开 Web。
 
 ### 5.5 P4：Cursor 离线假后端

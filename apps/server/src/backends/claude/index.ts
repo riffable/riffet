@@ -40,6 +40,7 @@ import { string, executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, CLAUDE_P
 import { normalizeClaudeModel, selectedModel, validateModelSelection, gatewayCatalogs, claudeGatewayModels, claudeModels } from './models.js';
 import { QUICK_EXIT_MS, QUICK_EXIT_LIMIT, ClaudeSessionRuntime } from './runtime.js';
 import { rewriteKey } from './sends.js';
+import { recordCompatSignal } from '../../compat-signals.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
 export { CLAUDE_CLI_VERSIONS } from './launch.js';
 export { CLAUDE_CONFIG_SETTLE_MS } from './binding.js';
@@ -631,6 +632,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         screen: new ClaudeScreenFeed({ terminalId: () => current().terminalId, tail, observe: (id, callback) => host.terminal.observe(id, callback) }),
         drift: drift => {
           console.warn('[claude] live draft differs from its transcript text', drift);
+          recordCompatSignal('claude', 'screen-drift');
           // On a version whose screens were never captured, a drift means the layout moved: stop drafting.
           void runtime()?.untestedVersion().then(version => { if (version) source.stopLive(); }).catch(() => undefined);
         },

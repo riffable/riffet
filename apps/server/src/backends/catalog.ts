@@ -14,6 +14,7 @@ import { modelFamily, parseNativeModelSelection } from './shared/model-selection
 import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { FreshCache } from './shared/fresh-cache.js';
 import { cliVersionReport } from './shared/cli-version.js';
+import { noteCliVersion } from '../compat-signals.js';
 import { backendIdOf } from '../session-identity.js';
 import { publicScopeOf } from '../session-audience.js';
 import { withDriverGateway, type NativeBackendAvailability, type NativeBackendDriver, type NativeBackendHost, type NativeBackendProfileConfig, type NativeBackendTraits, type NativePrewarmRequest, type NativePrewarmResult } from './types.js';
@@ -62,7 +63,10 @@ interface AvailabilityEntry {
 
 /** Rated from the version the availability probe already read; nothing is spawned for it. */
 function cliVersionOf(driver: NativeBackendDriver, availability: NativeBackendAvailability): Pick<NativeBackendCatalogEntry, 'cliVersion'> {
-  return driver.cliVersions ? { cliVersion: cliVersionReport(driver.cliVersions, availability.version) } : {};
+  if (!driver.cliVersions) return {};
+  const cliVersion = cliVersionReport(driver.cliVersions, availability.version);
+  noteCliVersion(driver.id, cliVersion.version, cliVersion.status === 'untested');
+  return { cliVersion };
 }
 
 export function safeBackendReason(reason: string, profile: NativeBackendProfileConfig): string {

@@ -11,6 +11,7 @@ import { type ClaudeSessionState, type Transition } from './session-state.js';
 import { string, backendId, asRecord, pause } from './launch.js';
 import { ComposerDriver, FOOTER_KEY_MS, checkSendInterrupt, type PendingSend } from './composer.js';
 import { READY_GATE_MS } from './ready-gate.js';
+import { recordCompatSignal } from '../../compat-signals.js';
 
 export const RECEIPT_TIMEOUT_MS = 90_000;
 
@@ -57,6 +58,12 @@ export function rewriteKey(prompt: string): string {
  * A turn the CLI opened for itself — a finished subagent or background task reporting back — is not
  * something a person typed, so it can never be the message that was just sent.
  */
+/** An untested version leaves a multi-step screen action to the terminal; counted for `riffet doctor`. */
+function conservativeHold(version: string, message: string): AppError {
+  recordCompatSignal('claude', 'conservative-hold', version);
+  return new AppError('CLI_BUSY', message, 409);
+}
+
 function isSyntheticPrompt(prompt: string | undefined, payload: Record<string, unknown>): boolean {
   const origin = string(asRecord(payload.origin)?.kind);
   if (origin !== undefined && origin !== 'human') return true;
@@ -329,12 +336,12 @@ export class ClaudeSends {
         // A reader who opened a background agent's view leaves the composer talking to that agent; the
         // message is the main agent's, so the composer is taken back first.
         if (screen !== undefined && (claudeViewsSubagent(screen) || claudeFooterFocused(screen))) {
-          if (untested) throw new AppError('CLI_BUSY', `Claude Code ${untested} is showing a background agent; switch its terminal back to the main agent`, 409);
+          if (untested) throw conservativeHold(untested, `Claude Code ${untested} is showing a background agent; switch its terminal back to the main agent`);
           screen = await this.deps.composer.focusMainComposer(control, screen);
         }
         // A focus on the footer's tasks entry is drawn only as styling; with it, the paste is dropped and Enter opens the entry.
         if (screen !== undefined && claudeTasksEntryShown(screen) && claudeTasksEntryFocused(await control.screen({ styled: true }) ?? '')) {
-          if (untested) throw new AppError('CLI_BUSY', `Claude Code ${untested} has its background tasks entry focused; give its input box the keyboard`, 409);
+          if (untested) throw conservativeHold(untested, `Claude Code ${untested} has its background tasks entry focused; give its input box the keyboard`);
           await control.keys(['Up']);
           await pause(FOOTER_KEY_MS);
           if (claudeTasksEntryFocused(await control.screen({ styled: true }) ?? '')) throw new AppError('CLI_BUSY', 'Claude Code kept the keyboard on its background tasks entry', 409);

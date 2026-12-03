@@ -4,6 +4,7 @@ import type {
   NativeRunDetails, NativeRunInput, NativeTurnTarget, Run, RunMetrics, Session,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { recordCompatSignal } from '../compat-signals.js';
 import { NATIVE_MODEL_LIMIT, restartObservation, type IdentifiedRun } from '../session-identity.js';
 import { hitFromSession } from './derived-search.js';
 import {
@@ -234,9 +235,11 @@ export function isRetiredUnconfirmed(session: Session, native: NativeRunDetails)
 }
 
 export function transitionNativeRun(port: StorePort, id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
-  return port.transaction(() => {
+  let wasUncertain = false;
+  const run = port.transaction(() => {
     const current = getRun(port, id);
     if (!current.native || !expectedDelivery.includes(current.native.delivery)) return undefined;
+    wasUncertain = current.native.delivery === 'uncertain';
     const native = { ...current.native, ...nativePatch };
     // A send crossing the handoff can first become uncertain after the binding has already moved.
     if (native.delivery === 'uncertain' && isRetiredUnconfirmed(port.getSession(current.sessionId), native)) native.queueReleasedAt = now();
@@ -256,6 +259,11 @@ export function transitionNativeRun(port: StorePort, id: string, expectedDeliver
     port.runChanged(run);
     return run;
   });
+  // Counted once, on entry: a later patch that keeps the run uncertain is the same unconfirmed delivery.
+  if (run?.native?.delivery === 'uncertain' && !wasUncertain) {
+    recordCompatSignal(run.native.backendId ?? port.getSession(run.sessionId).backendId, 'delivery-uncertain');
+  }
+  return run;
 }
 
 export function listUnfinishedNativeRuns(port: StorePort, sessionId?: string): IdentifiedRun[] {

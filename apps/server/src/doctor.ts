@@ -21,6 +21,7 @@ import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
 import { officeConverter } from './previews/office-convert.js';
 import { formatCrashSummary, readCrashGuard, readRecentCrashes } from './crash-diagnostics.js';
+import { readCompatSignals, type CompatSignalKind } from './compat-signals.js';
 
 export type { DoctorCheck, DoctorStatus };
 
@@ -214,7 +215,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   return [
     { title: 'Runtime' as const, checks: [nodeCheck(), tmux] },
     { title: 'Agents' as const, checks: strip([
-      ...agents, ...core,
+      ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: 'Install and sign in to at least one of the CLIs above.' }],
     ]) },
     { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), crashHistoryCheck(input.stateDir), officeCheck()] },
@@ -233,6 +234,35 @@ async function pluginChecks(stateDir: string, settings: SettingsService): Promis
     return { agents: checks.filter(isAgent), others: checks.filter(check => !isAgent(check)) };
   } finally { await plugins.close(); }
 }
+const SIGNAL_NOUNS: Partial<Record<CompatSignalKind, [string, string]>> = {
+  'screen-drift': ['screen read that disagreed with the transcript', 'screen reads that disagreed with the transcript'],
+  'conservative-hold': ['action left to the terminal', 'actions left to the terminal'],
+  'delivery-uncertain': ['message whose delivery could not be confirmed', 'messages whose delivery could not be confirmed'],
+};
+
+/** Signs, counted by the server (`compat-signals.ts`), that a CLI version behaves differently from the one Riffet was verified on. */
+function compatSignalChecks(stateDir: string): DoctorCheck[] {
+  const byBackend = new Map<string, { counts: Map<CompatSignalKind, number>; versions: Set<string> }>();
+  for (const row of readCompatSignals(stateDir)) {
+    if (!SIGNAL_NOUNS[row.kind]) continue;
+    const entry = byBackend.get(row.backendId) ?? { counts: new Map(), versions: new Set() };
+    entry.counts.set(row.kind, (entry.counts.get(row.kind) ?? 0) + row.count);
+    if (row.cliVersion) entry.versions.add(row.cliVersion);
+    byBackend.set(row.backendId, entry);
+  }
+  return [...byBackend].map(([backendId, { counts, versions }]) => {
+    const parts = [...counts].map(([kind, count]) => `${count} ${SIGNAL_NOUNS[kind]![count === 1 ? 0 : 1]}`);
+    const on = versions.size ? ` on ${[...versions].join(', ')}` : '';
+    return {
+      id: `compat:${backendId}`,
+      label: `${BACKENDS[backendId]?.label ?? backendId} compatibility`,
+      status: 'warn' as const,
+      detail: `${parts.join('; ')} in the last ${SERVER_BUDGET.compatSignalDays} days${on}`,
+      fix: 'Update Riffet, or install the CLI version it was verified on (shown in the row above).',
+    };
+  });
+}
+
 /** Recent uncaught server crashes (`diagnostics/crash-*.json`) so silent exits show up in `riffet doctor`. */
 function crashHistoryCheck(stateDir: string): DoctorCheck {
   const crashes = readRecentCrashes(stateDir);

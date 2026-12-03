@@ -1,5 +1,6 @@
 import type { NativeActivity, NativeStatus, NativeStopRequest, NativeTurnTarget, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
+import { recordCompatSignal } from '../../compat-signals.js';
 import { isLiveActivity, type ActivityLedger } from '../../journal/activity.js';
 import { stoppable } from './activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
@@ -318,6 +319,7 @@ export class ClaudeStops {
     const stopped = await this.deps.waitUntil(() => this.deps.terminalExited() || !this.deps.state().background.some(task => !untested || isAgent(task)), STOP_CONFIRM_MS);
     if (!stopped) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not confirm that the background tasks stopped', 409);
     if (untested && !this.deps.terminalExited() && this.deps.state().background.length) {
+      recordCompatSignal('claude', 'conservative-hold', untested);
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', `Claude Code ${untested} background shells and monitors have to be stopped in its terminal`, 409);
     }
   }
