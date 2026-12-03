@@ -385,6 +385,7 @@ msgid "会话内查找"
 msgstr "会话内查找"
 
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "会话操作"
 msgstr "会话操作"
 
@@ -727,6 +728,7 @@ msgstr "删除"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "删除…"
 msgstr "删除…"
 
@@ -1408,6 +1410,7 @@ msgstr "异常"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "归档会话"
 msgstr "归档会话"
 
@@ -1445,6 +1448,7 @@ msgstr "快捷键未生效"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-restore-session"
 msgid "恢复会话"
 msgstr "恢复会话"
@@ -3548,6 +3552,7 @@ msgstr "配置…"
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 #: src/plugins/host.ts
 msgid "重命名"
 msgstr "重命名"

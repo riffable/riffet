@@ -385,6 +385,7 @@ msgid "会话内查找"
 msgstr "Find in session"
 
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "会话操作"
 msgstr "Session actions"
 
@@ -727,6 +728,7 @@ msgstr "Delete"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "删除…"
 msgstr "Delete…"
 
@@ -1408,6 +1410,7 @@ msgstr "Error"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgid "归档会话"
 msgstr "Archive session"
 
@@ -1445,6 +1448,7 @@ msgstr "Shortcut not active"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-restore-session"
 msgid "恢复会话"
 msgstr "Restore session"
@@ -3548,6 +3552,7 @@ msgstr "Configure…"
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/team/MemberSidebarSessions.tsx
 #: src/plugins/host.ts
 msgid "重命名"
 msgstr "Rename"

@@ -214,7 +214,7 @@ function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void
  */
 const quietRowTool = 'grid size-6 shrink-0 place-items-center rounded-sm text-fg-4 transition-colors hover:text-fg-2 data-[state=open]:text-fg-2';
 
-function RowMenu({ children, label, quiet = false }: { children: ReactNode; label: string; quiet?: boolean }) {
+export function RowMenu({ children, label, quiet = false }: { children: ReactNode; label: string; quiet?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -1113,6 +1113,7 @@ export function Sidebar(props: Props) {
                               mobile={mobile}
                               time={relativeTime(sessionActivityAt(item))}
                               onSelect={props.onSelectSession}
+                              onAction={props.onSessionAction}
                               onHover={hover.onHover}
                             />
                           ))}

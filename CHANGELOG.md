@@ -27,6 +27,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Fixed expanded team member conversations in the web sidebar missing the hover action menu (rename, archive, and delete).
 - Fixed Antigravity team members stopping at agy's first-run setup screens after agy updated past 1.5.18.
 - Fixed Antigravity approving a tool on its own when the model asked for it right after a message was sent: Riffet pressed Enter again while the approval prompt was already showing.
 - Fixed running spinners inside tool and subagent rows wobbling off-center.
