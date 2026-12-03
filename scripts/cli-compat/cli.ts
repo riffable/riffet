@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import {
   getBackendCompatSpec,
   listBackendCompatSpecs,
@@ -19,6 +19,8 @@ import {
   mergeBackendRun,
   readDeclaredCliVersions,
   saveManifest,
+  writeDeclaredTestedThrough,
+  type BuiltinCliBackendId,
   type ScenarioId,
   type ScenarioVerdict,
 } from './manifest.js';
@@ -344,6 +346,11 @@ async function cmdRun(args: string[]): Promise<number> {
       if (updated !== current) {
         saveManifest(updated);
         console.log(`Updated compat-manifest.json for "${spec.id}".`);
+        const testedThrough = updated.backends[spec.id]?.testedThrough;
+        if (testedThrough && (BUILTIN_CLI_BACKENDS as readonly string[]).includes(spec.id)) {
+          const changed = writeDeclaredTestedThrough(spec.id as BuiltinCliBackendId, testedThrough);
+          if (changed) console.log(`Updated cliVersions.testedThrough for "${spec.id}" to ${testedThrough} in ${relative(process.cwd(), changed)}.`);
+        }
       }
     }
   }

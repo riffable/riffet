@@ -310,15 +310,22 @@ function findClassProperty(sourceFile: ts.SourceFile, className: string, propNam
   return undefined;
 }
 
-function resolveStringExpression(
+interface ResolvedStringLiteral {
+  readonly literal: ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;
+  readonly sourceFile: ts.SourceFile;
+  readonly fullPath: string;
+}
+
+/** The string literal an expression resolves to, following identifiers and relative named imports. */
+function resolveStringLiteral(
   expr: ts.Expression,
   sourceFile: ts.SourceFile,
   fullPath: string,
   visited = new Set<string>(),
-): string | undefined {
+): ResolvedStringLiteral | undefined {
   const unwrapped = unwrapExpression(expr);
   if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
-    return unwrapped.text;
+    return { literal: unwrapped, sourceFile, fullPath };
   }
   if (!ts.isIdentifier(unwrapped)) return undefined;
   const name = unwrapped.text;
@@ -327,7 +334,7 @@ function resolveStringExpression(
   visited.add(visitKey);
 
   const localInit = findVariableInitializer(sourceFile, name);
-  if (localInit) return resolveStringExpression(localInit, sourceFile, fullPath, visited);
+  if (localInit) return resolveStringLiteral(localInit, sourceFile, fullPath, visited);
 
   for (const stmt of sourceFile.statements) {
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
@@ -341,13 +348,17 @@ function resolveStringExpression(
       const targetSource = parseSource(targetPath);
       const targetInit = findVariableInitializer(targetSource, exportedName);
       if (!targetInit) return undefined;
-      return resolveStringExpression(targetInit, targetSource, targetPath, visited);
+      return resolveStringLiteral(targetInit, targetSource, targetPath, visited);
     }
   }
   return undefined;
 }
 
-function extractCliVersionRange(repoRoot: string, backendId: BuiltinCliBackendId, spec: DeclaredSourceSpec): CliVersionRange {
+function resolveStringExpression(expr: ts.Expression, sourceFile: ts.SourceFile, fullPath: string): string | undefined {
+  return resolveStringLiteral(expr, sourceFile, fullPath)?.literal.text;
+}
+
+function locateCliVersionRange(repoRoot: string, backendId: BuiltinCliBackendId, spec: DeclaredSourceSpec): { range: ts.ObjectLiteralExpression; sourceFile: ts.SourceFile; fullPath: string } {
   const fullPath = resolve(repoRoot, spec.file);
   if (!existsSync(fullPath)) {
     throw new Error(`Cannot read declared cliVersions for "${backendId}": ${spec.file} does not exist`);
@@ -368,7 +379,11 @@ function extractCliVersionRange(repoRoot: string, backendId: BuiltinCliBackendId
   if (!targetExpr || !ts.isObjectLiteralExpression(targetExpr)) {
     throw new Error(`Could not locate cliVersions object literal for "${backendId}" in ${spec.file}`);
   }
+  return { range: targetExpr, sourceFile, fullPath };
+}
 
+function extractCliVersionRange(repoRoot: string, backendId: BuiltinCliBackendId, spec: DeclaredSourceSpec): CliVersionRange {
+  const { range: targetExpr, sourceFile, fullPath } = locateCliVersionRange(repoRoot, backendId, spec);
   const minExpr = findObjectProperty(targetExpr, 'minimum');
   const testedExpr = findObjectProperty(targetExpr, 'testedThrough');
   const minimum = minExpr ? resolveStringExpression(minExpr, sourceFile, fullPath) : undefined;
@@ -397,6 +412,25 @@ export function readDeclaredCliVersions(repoRoot = REPO_ROOT): Record<BuiltinCli
     result[backendId] = extractCliVersionRange(repoRoot, backendId, BUILTIN_CLI_VERSION_SOURCES[backendId]);
   }
   return result;
+}
+
+/**
+ * Rewrites the string literal that a built-in backend's declared `cliVersions.testedThrough` resolves to,
+ * so `--write-manifest` advances the manifest and the source declaration together. Returns the file it
+ * changed, or `undefined` when the declaration already reads `version`.
+ */
+export function writeDeclaredTestedThrough(backendId: BuiltinCliBackendId, version: string, repoRoot = REPO_ROOT): string | undefined {
+  const spec = BUILTIN_CLI_VERSION_SOURCES[backendId];
+  const { range, sourceFile, fullPath } = locateCliVersionRange(repoRoot, backendId, spec);
+  const testedExpr = findObjectProperty(range, 'testedThrough');
+  const resolved = testedExpr && resolveStringLiteral(testedExpr, sourceFile, fullPath);
+  if (!resolved) throw new Error(`Could not statically resolve cliVersions.testedThrough for "${backendId}" in ${spec.file}`);
+  if (resolved.literal.text === version) return undefined;
+  const text = resolved.sourceFile.getFullText();
+  const start = resolved.literal.getStart(resolved.sourceFile);
+  const quote = text[start];
+  writeFileSync(resolved.fullPath, `${text.slice(0, start)}${quote}${version}${quote}${text.slice(resolved.literal.getEnd())}`, 'utf8');
+  return resolved.fullPath;
 }
 
 /**

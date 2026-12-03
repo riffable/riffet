@@ -120,9 +120,9 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 | 档位 | 后端 | 接入策略 |
 |---|---|---|
-| **A 档（全量假 LLM）** | Claude Code、Codex、TRAE CLI（macOS）、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；大版本发版前另补 1～2 轮真实网关抽检 |
+| **A 档（全量假 LLM）** | Claude Code、Codex、TRAE CLI（macOS）、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；不做真实网关抽检（§6 2026-12-03） |
 | **B 档（混合模式）** | 当前无内置后端 | 本地验证探测与握手，真实回合需账号抽检 |
-| **C 档（存储 + 预加载 + 最小抽检）** | Cursor Agent | 不逆向私有协议；离线校验启动参数、预加载与 SQLite 读写，升级时配合 `--live` 跑最小真实账号抽检 |
+| **C 档（存储 + 预加载 + 最小抽检）** | Cursor Agent（迁往 A 档，见 §5.5） | 离线校验启动参数、预加载与 SQLite 读写，升级时配合 `--live` 跑最小真实账号抽检 |
 
 仓外插件无需在主仓注册任何代码：运行 `pnpm cli:compat run <plugin.agentId> --plugin-dir <插件目录>` 即可复用同一套 `MockLlmHub` 与 TCK 场景集。
 
@@ -183,7 +183,78 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
   pnpm cli:compat run droid --scenario probe-basic,basic-turn
 ```
 
-## 5. 决定记录
+## 5. 兼容闭环
+
+上游发布新版后，按「发现 → 隔离验证 → 结果入库 → 运行时降级与信号」闭环处理。确定性的部分由 CI 执行，需要判断的修复由人或团队成员（[TEAM.md](../TEAM.md)）在 CI 报告失败后处理，不做定时空转。
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P0 | 版本声明与清单一致 | 已落地 |
+| P1 | 发现与定时验证 | 待做 |
+| P2 | 统一的版本档位与 L2 降级 | 待做 |
+| P3 | 运行时兼容信号 | 待做 |
+| P4 | Cursor 离线假后端 | 待做 |
+
+### 5.1 P0：版本声明与清单一致
+
+- CI 的 `verify.yml` 运行 `pnpm cli:compat check-manifest`；`pnpm verify` 在后端目录、Cursor 与 Antigravity 插件或 `scripts/cli-compat/` 变动时也会运行它。
+- `--write-manifest` 前移 `testedThrough` 时，同时改写源码里的版本声明（定位方式与 `readDeclaredCliVersions` 相同，跟随标识符与相对导入找到字符串字面量）。清单与源码由同一条命令更新，不手改。
+- 源码不直接读取清单：插件不能导入核心目录的文件，仓外插件也要自己声明版本范围。
+
+### 5.2 P1：发现与定时验证
+
+- `pnpm cli:compat upstream --json` 输出 `UpstreamCheckResult[]`。退出码：`0` 全部在已验证范围内，`10` 有后端上游领先，`1` 查询出错。没有公开发布渠道的后端（Droid、Cursor）以本机已安装的版本作为上游版本。
+- <!-- doc-paths:off -->`.github/workflows/cli-compat.yml`<!-- doc-paths:on --> 每天运行，也可手动指定后端与版本：
+  - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端。
+  - `verify`（矩阵）：把候选版本装进临时目录，运行 `cli:compat run <backend> --bin <候选> --out report.json --export-drift <目录>`，上传报告。这个 job 只有 `contents: read` 权限，不读取任何 secret，因为它执行第三方二进制。TRAE CLI 在 macOS runner 上运行，其余在 Linux 上运行。
+  - `report`：只有 `issues: write` 与 `pull-requests: write` 权限。失败或出现漂移时，按「后端 + 版本」打开或更新一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定与脱敏后的漂移摘要。全部通过且无漂移时，开一个 PR，内容是 `--write-manifest` 产生的清单与版本声明改动，由人审核合入。
+- 前置：TCK 目前只在 macOS 上跑过。先在 Linux runner 上跑通 A 档后端并量出单个后端耗时，再定运行频率。
+- 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
+- `pnpm cli:compat weekly` 覆盖 CI 做不到的部分：本机已安装版本、Cursor 录制刷新（§5.5）、本机兼容信号（§5.4）。报告写在本地数据目录，不进仓库。
+
+### 5.3 P2：统一的版本档位与 L2 降级
+
+- 宿主按探测到的版本与后端声明的范围算出 `cliMode`（`full` / `conservative`），通过 `AgentContext` 交给插件，内置驱动读同一个值；Claude 的 `runtime.ts#untestedVersion` 迁到这里。
+- 每个后端的 L2 动作在 `conservative` 下的去向：
+
+| 后端 | L2 动作 | `conservative` 下 |
+|---|---|---|
+| Claude Code | 切回主输入框、停后台 shell、按屏幕收敛状态、读屏流式草稿 | 前三项保持现有降级；读屏草稿在本进程第一次报告漂移后关闭，只用转录 |
+| Cursor | 输入框写坏后清空重写（`input-delivery.ts`）、读屏答复对话框（`turnControls`） | 不清空重写，交给回执阶段；对话框报告 `attention`，由用户在终端操作 |
+| Antigravity | 读屏判断输入框为空、启动向导识别 | 输入框为空是发送前置条件（[DELIVERY.md](../DELIVERY.md) S2），保留；向导只报告 `attention` |
+| Codex、TRAE CLI、Pi、DSH、Droid | 无，走协议 | 只显示未验证；引导仍按协议握手与 `minimum` 门控 |
+
+- 新增的读屏推断或多步按键必须读 `cliMode` 并写明降级去向（`apps/server/src/backends/AGENTS.md`）。
+
+### 5.4 P3：运行时兼容信号
+
+| 信号 | 来源 |
+|---|---|
+| `untested-version` | 探测到高于 `testedThrough` 的版本，每个版本一次 |
+| `screen-drift` | 读屏草稿与转录不一致（替代现有的 `console.warn`） |
+| `screen-unrecognized` | 读屏连续无法识别状态超过预算 |
+| `conservative-hold` | §5.3 的降级拦下一次操作 |
+| `delivery-uncertain` | 投递进入 `uncertain` |
+
+- 每条信号只记 `(backendId, cliVersion, kind)` 与时间，不含正文。内置驱动经 `backends/shared` 的采集器上报，插件经 `AgentReport` 上报。
+- 内存计数，每日汇总写入 `derived.db`；保留天数与条数上限放在 `packages/contracts/src/budgets.ts`。数据丢失不影响任何功能。
+- 显示在 `/api/doctor` 与 `riffet doctor` 的 Agents 一节，不新增路由与界面。不上传遥测。
+- 多服务器：B 类，每台服务器只显示自己的信号。Mac：M，入口打开 Web。
+
+### 5.5 P4：Cursor 离线假后端
+
+Cursor 的后端协议是 Connect + protobuf（`/agent.v1.AgentService/Run`；开启 `network.useHttp1ForAgent` 后为 `RunSSE` 加 `/aiserver.v1.BidiService/BidiAppend`），CLI 的 `--endpoint` 与 `--agent-endpoint` 可以指向本地服务，`backend/api-cache.ts`、`native/model-tap.ts` 已是这种前置服务。在 `mock-llm/protocols/` 增加 Cursor 协议模块，共用剧本、栅栏与 TCK；未知 RPC 或字段返回 Connect `unimplemented`，作用同 417。
+
+| 步骤 | 内容 | 完成条件 |
+|---|---|---|
+| C1 前置验证 | 真实 cursor-agent 指向本地端点并使用假 key，不登录启动，抓取启动阶段的 RPC 清单 | 确认能否离线启动，以及需要应答的 RPC |
+| C2 文本场景 | 启动、对话、多行、思考、打断、重启接管、排队 | 这些场景以 mock 模式通过，Cursor 升到 B 档 |
+| C3 工具场景 | 经本地录制代理录一轮含工具、审批、提问、子代理的真实流，解出字段并写入剧本 | 适用场景全部以 mock 模式通过，Cursor 升到 A 档 |
+
+- 仓库公开：夹具只存字段结构与合成值，不存真实响应；账号信息类 RPC（如 GetMe）一律合成。
+- 录制需要真实账号，由账号持有人发起。之后的版本升级只在出现未知字段时补录。
+
+## 6. 决定记录
 
 | 日期 | 决定 | 原因 |
 |---|---|---|
@@ -192,3 +263,6 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | 2026-11-28 | 每版必跑 TCK、仅发生词汇表/行为漂移时落盘新录制 | 避免每个上游小版本复制整套 fixture 导致仓库膨胀与评审失焦 |
 | 2026-11-28 | 未验证新版默认 L1 放行、L2 保守降级（`cliCapabilityMode`） | 不阻断用户升级 CLI，同时阻止多步按键或脆弱屏幕解析在未知版本上误操作 |
 | 2026-11-28 | Cursor 与 TRAE 封闭路径不硬逆向伪造，采用 B/C 档混合验证 | 维护私有协议逆向 mock 的脆弱度高于适配本身，保留最小真实抽检更可靠 |
+| 2026-12-03 | 推翻上一条中关于 Cursor 的部分：为 Cursor 做离线假 Connect 后端（§5.5） | CLI 端点可配置，仓库里已有本地前置服务与 Run 流的编解码；只靠真实账号抽检时 Cursor 只有 5 个场景有证据，风险高于维护假后端的成本 |
+| 2026-12-03 | A 档后端不做真实网关抽检，以 MockLlmHub 结果为准 | 真实网关需要凭据与额度，且结果不可复现；协议形态的变化已由 417 严格错配与词汇表漂移检测覆盖 |
+| 2026-12-03 | 新版的发现与验证由 CI 定时执行，失败开 issue、通过开 PR；修复由人或团队成员在 issue 出现后处理 | 确定性的部分不需要模型；成员只在有失败时被唤醒，避免定时空转 |

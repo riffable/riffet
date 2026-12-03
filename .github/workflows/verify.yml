@@ -78,6 +78,8 @@ jobs:
         run: pnpm check:layers
       - name: Module declarations, anchors and file sizes
         run: pnpm check:modules
+      - name: Agent CLI tested versions match the compatibility manifest
+        run: pnpm cli:compat check-manifest
       - name: No private data in source
         run: pnpm check:privacy
       - name: Markdown paths point at files that exist
