@@ -62,7 +62,8 @@ interface RequestWaiter {
   reject: (err: Error) => void;
 }
 
-const TITLE_SYSTEM_RE = /\b(?:concise|short|brief)\s+title\b|\btitle\s+for\s+this\s+(?:conversation|chat|session)\b|\bgenerate\s+(?:a\s+)?(?:short\s+|concise\s+)?title\b|\bisNewTopic\b|会话标题|生成.*标题/i;
+// Claude Code 2.1.335 names the session with "You are naming a coding session".
+const TITLE_SYSTEM_RE = /\bnaming\s+a\s+coding\s+session\b|\b(?:concise|short|brief)\s+title\b|\btitle\s+for\s+this\s+(?:conversation|chat|session)\b|\bgenerate\s+(?:a\s+)?(?:short\s+|concise\s+)?title\b|\bisNewTopic\b|会话标题|生成.*标题/i;
 const TITLE_JSON_RE = /\bjson\b|\bisNewTopic\b|\{\s*"title"/i;
 const PROBE_SYSTEM_RE = /\b(?:connectivity|health\s*check|quota\s*check|warmup|preflight)\b/i;
 const SUGGESTION_SYSTEM_RE = /\b(?:prompt\s+suggestion|follow-up\s+suggestions|next\s+user\s+prompt|suggest\s+next)\b/i;
