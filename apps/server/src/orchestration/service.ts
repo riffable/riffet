@@ -19,6 +19,7 @@ import type {
   Run,
   Session,
   SessionOrigin,
+  SessionTitleSource,
   WorkbenchEvent,
 } from '../../../../packages/contracts/src/index.js';
 import { auxiliaryEndpoint, resolveAuxiliaryModel } from '../auxiliary/models.js';
@@ -178,11 +179,11 @@ export class OrchestrationService {
    * Opens a conversation with its first message, resolving the backend as the composer would.
    * [attach] runs in the creation's transaction, before anything else sees the new conversation.
    */
-  private launch(input: NativeSessionInput, text: string | NativeRunInput, origin: SessionOrigin, ids: Ids = {}, attach?: (session: Session) => void): { session: Session; run: Run } {
+  private launch(input: NativeSessionInput, text: string | NativeRunInput, origin: SessionOrigin, ids: Ids = {}, attach?: (session: Session) => void, titleSource?: SessionTitleSource): { session: Session; run: Run } {
     if (this.closed) throw new AppError('SERVICE_CLOSED', 'The workbench is shutting down', 503);
     const { store } = this.deps;
     const result = store.transaction(() => {
-      const created = store.createNativeSubmission(ids.sessionId ?? randomUUID(), { ...input, origin }, ids.commandId ?? randomUUID(), typeof text === 'string' ? textInput(text) : text);
+      const created = store.createNativeSubmission(ids.sessionId ?? randomUUID(), { ...input, origin }, ids.commandId ?? randomUUID(), typeof text === 'string' ? textInput(text) : text, undefined, titleSource ? { titleSource } : undefined);
       if (!attach) return created;
       attach(created.session);
       return { ...created, session: store.getSession(created.session.id) };
@@ -276,12 +277,12 @@ export class OrchestrationService {
    * A conversation the server opens on someone's behalf, like the 助理's background runs (docs/ASSISTANT.md §7):
    * resolved as the composer would, with [origin] recorded. The same [ids] return the conversation the first try made.
    */
-  async start(body: NativeSessionRequest, text: string, origin: SessionOrigin, ids: Required<Ids>): Promise<Session> {
+  async start(body: NativeSessionRequest, text: string, origin: SessionOrigin, ids: Required<Ids>, options?: { titleSource?: SessionTitleSource }): Promise<Session> {
     const { session } = await this.withOperation(`launch:${ids.sessionId}`, async () => {
       const again = this.relaunched(ids, origin, body.projectId);
       if (again) return again;
       const input = await resolveNativeSessionInput(this.deps, body);
-      return this.launch(input, text, origin, ids);
+      return this.launch(input, text, origin, ids, undefined, options?.titleSource);
     });
     return session;
   }

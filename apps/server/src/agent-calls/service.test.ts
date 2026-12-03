@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import type { AgentMember, AgentMention, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, Run, Session, TimelineRow } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { registerAgentCallRoutes } from '../routes/agent-calls.js';
+import { SESSION_TITLE_LIMIT } from '../session-title.js';
 import { Store } from '../store.js';
 import { AgentCallService, type AgentCallDeps } from './service.js';
 
@@ -57,12 +58,12 @@ function harness(members: AgentMember[] = [], options: {
       page: sessionId => ({ generation: 'g', rows: progress.get(sessionId) ?? [], hasBefore: false, hasAfter: false }),
     },
     orchestration: {
-      async start(body, first, origin, ids) {
+      async start(body, first, origin, ids, startOptions) {
         const { session, run } = store.createNativeSubmission(ids.sessionId, {
           projectId: body.projectId!, title: body.title, backendId: body.backendId as 'codex', origin,
           ...(body.agentMemberId ? { agentMemberId: body.agentMemberId } : {}),
           ...(body.backendProfileId ? { backendProfileId: body.backendProfileId } : {}), ...(body.model ? { model: body.model } : {}), ...(body.approval ? { approval: body.approval } : {}),
-        }, ids.commandId, text(first));
+        }, ids.commandId, text(first), undefined, startOptions);
         await options.beforeOpenReturns?.(run);
         return session;
       },
@@ -744,5 +745,16 @@ describe('AgentCallService', () => {
       code: 'CALL_BUSY',
       message: expect.stringContaining('unconfirmed message'),
     });
+  });
+
+  it('names new call sessions from the raw prompt with prompt titleSource so title generation can upgrade them', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const prompt = '请接手继续推进抖音 Android 侧「【AI兴趣卡】增加收藏、转发功能」需求的调研、方案对齐与研发实现，确认现有代码状态';
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt, wait: 0 });
+    const session = h.store.getSession(call);
+    expect(session.title).toBe(`${prompt.slice(0, SESSION_TITLE_LIMIT)}…`);
+    expect(session.titleSource).toBe('prompt');
+    expect(h.store.firstUserMessage(session)).toBe(prompt);
   });
 });

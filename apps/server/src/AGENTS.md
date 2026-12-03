@@ -50,3 +50,4 @@ verify:
 - 数据库疑似损坏：服务启动一分钟后在 worker 里对 `workbench.db`、`journal.db` 各跑一次只读 `quick_check`（`storage/integrity.ts`），失败只写一条 `[riffet] <库>.db failed its integrity check` 错误日志，不删不改；`riffet doctor` 的 Storage 一节另做跨库一致性（缺失的大块数据、孤儿块、没有会话的日志、derived 超前于日志）。恢复用 `riffet restore --backup <dir> --state-dir <空目录>`。
 - 跨会话搜索两个字符的词（如「部署」）漏掉很久以前的消息：不足 3 个字符或含通配符的查询用不上 trigram 索引，按 `message_index_at` 索引从新到旧读，最多读 `MESSAGE_SEARCH_BUDGET.scanRows` 条（`store.ts#searchIndexedMessages`），索引超过这个行数时更早的消息搜不到，接口不告诉调用方结果被截断；按会话搜索不受限。
 - 越层导入：`node scripts/check-layers.mjs --list` 按模块对列出每个越层导入及所在文件。
+- 被调用会话（`origin.kind === 'call'`）不生成标题或标题里混入 `[Riffet 调用]` 导语：`agent-calls/service.ts` 传入占位 `title` 时须经 `orchestration.start` 显式标为 `titleSource: 'prompt'`（避免 `clientTitleSource` 误标成 `'user'`），且 `Store.firstUserMessage` 对 `call` 会话优先读取 `agent_call_turns.prompt`；旧库由 `store/maintenance.ts#repairAgentCallTitles` 启动时恢复。

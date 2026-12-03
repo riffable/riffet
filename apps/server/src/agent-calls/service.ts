@@ -4,15 +4,16 @@ import {
   AGENT_CALL_BUDGET,
   type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember, type AssistantSettings,
   type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendUsage,
-  type NativeRunInput, type Project, type Run, type Session,
+  type NativeRunInput, type Project, type Run, type Session, type SessionTitleSource,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { NativeSessionRequest } from '../native/session-input.js';
+import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
 import type { Store } from '../store.js';
 import type { TimelineService } from '../timeline/service.js';
 import { booleanArg, stringArg, waitArg } from './arguments.js';
 import { AgentDirectory, agentValue, bounded, memberValue, modelSelection, parseMemberValue } from './directory.js';
-import { CallResults, ENDED, deliveryText, firstLine, isCancelledRun, resultReady, runOf, type TurnResult } from './results.js';
+import { CallResults, ENDED, deliveryText, isCancelledRun, resultReady, runOf, type TurnResult } from './results.js';
 import { AgentCallStore, type CallTurnRow } from './store.js';
 
 /*
@@ -27,7 +28,7 @@ export interface AgentCallDeps {
   store: Store;
   timeline: Pick<TimelineService, 'ready' | 'outline' | 'page' | 'turnText'>;
   orchestration: {
-    start(body: NativeSessionRequest, text: string, origin: { kind: 'call'; sessionId: string; runId?: string }, ids: { sessionId: string; commandId: string }): Promise<{ id: string }>;
+    start(body: NativeSessionRequest, text: string, origin: { kind: 'call'; sessionId: string; runId?: string }, ids: { sessionId: string; commandId: string }, options?: { titleSource?: SessionTitleSource }): Promise<{ id: string }>;
     message(sessionId: string, text: string, commandId: string): Run;
   };
   /** Team members registry (docs/TEAM.md): resolves `@member` and `member/<id>` targets. */
@@ -279,14 +280,14 @@ export class AgentCallService {
     } else if (worktree) {
       project = await this.deps.worktree(project.id);
     }
-    const title = firstLine(prompt, 80) || entry.label;
+    const title = titleFromMessage(prompt) || entry.label;
     const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
     const text = this.brief(caller, mode, project, prompt, undefined, worktree);
     const session = await this.deps.orchestration.start({
       projectId: project.id, title, backendId: entry.backendId, backendProfileId: profileId,
       agentMemberId: null,
       ...(model ? { model } : {}), ...(approval ? { approval } : {}),
-    }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId });
+    }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
     const run = this.deps.store.listRuns(session.id)[0];
     if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
     const turn = { runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt };
@@ -336,14 +337,14 @@ export class AgentCallService {
         ? (capabilities?.consultPermission ?? supportedMemberApproval)
         : supportedMemberApproval;
     }
-    const title = firstLine(prompt, 80) || member.name;
+    const title = titleFromMessage(prompt) || member.name;
     const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
     const text = this.brief(caller, mode, project, prompt, member, worktree);
     const session = await this.deps.orchestration.start({
       projectId: project.id, title, backendId: entry.backendId, backendProfileId: profile.id,
       agentMemberId: member.id,
       ...(model ? { model } : {}), ...(approval ? { approval } : {}),
-    }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId });
+    }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
     const run = this.deps.store.listRuns(session.id)[0];
     if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
     const turn = { runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt };
@@ -406,9 +407,9 @@ export class AgentCallService {
     const model = profile.id === target.profileId || !target.profileId ? target.model : undefined;
     const sessionId = randomUUID(), commandId = randomUUID();
     const session = await this.deps.orchestration.start({
-      projectId: caller.projectId, title: firstLine(prompt, 80) || entry.label, backendId: entry.backendId, backendProfileId: profile.id,
+      projectId: caller.projectId, title: titleFromMessage(prompt) || entry.label, backendId: entry.backendId, backendProfileId: profile.id,
       ...(model ? { model } : {}), approval,
-    }, text, { kind: 'call', sessionId: caller.id }, { sessionId, commandId });
+    }, text, { kind: 'call', sessionId: caller.id }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
     const run = this.deps.store.listRuns(session.id)[0];
     if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
     this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, prompt, mode: 'consult', createdAt: run.createdAt, byServer: true });

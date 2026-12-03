@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SERVER_BUDGET, type Session, type AuxiliaryModelRef } from '../../../../packages/contracts/src/index.js';
 import type { NativeBackendProfileConfig } from '../backends/types.js';
@@ -384,5 +387,55 @@ describe('the startup backfill', () => {
     closing.close();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(closedRequests).toHaveLength(0);
+  });
+
+  it('names agent_call sessions from the raw call prompt rather than the brief wrapper and repairs legacy 80-char user titles', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-call-titles-'));
+    try {
+      const dbPath = join(dir, 'workbench.db');
+      const longPrompt = '请接手继续推进抖音 Android 侧「【AI兴趣卡】增加收藏、转发功能」需求的调研、方案对齐与研发实现。以下是截至 2026-12-01 21:15 已整理的完整上下文';
+      const legacyTitle = `${longPrompt.slice(0, 79)}…`;
+      const store1 = new Store(dbPath);
+      const project = store1.createProject('/tmp/call-titles', 'call-titles');
+      const caller = store1.createSession({ projectId: project.id, kind: 'native', backendId: 'dsh' });
+      const { session: legacyCall, run: legacyRun } = store1.createNativeSubmission('call-legacy', {
+        projectId: project.id, backendId: 'dsh', title: legacyTitle, origin: { kind: 'call', sessionId: caller.id },
+      }, 'cmd-legacy', { text: `[Riffet 调用] 另一个 Agent 通过 Riffet 把下面的请求交给你。\n\n${longPrompt}`, attachmentIds: [], context: [] });
+      store1.db.prepare('INSERT INTO agent_call_turns(run_id,call_id,caller_session_id,prompt,mode,background,created_at) VALUES(?,?,?,?,?,0,?)')
+        .run(legacyRun.id, legacyCall.id, caller.id, longPrompt, 'work', legacyRun.createdAt);
+      complete(store1, legacyRun.id);
+
+      const { session: renamedCall, run: renamedRun } = store1.createNativeSubmission('call-renamed', {
+        projectId: project.id, backendId: 'dsh', title: '手工起的名字', origin: { kind: 'call', sessionId: caller.id },
+      }, 'cmd-renamed', { text: `[Riffet 调用] 另一个 Agent 通过 Riffet 把下面的请求交给你。\n\n${longPrompt}`, attachmentIds: [], context: [] });
+      store1.db.prepare('INSERT INTO agent_call_turns(run_id,call_id,caller_session_id,prompt,mode,background,created_at) VALUES(?,?,?,?,?,0,?)')
+        .run(renamedRun.id, renamedCall.id, caller.id, longPrompt, 'work', renamedRun.createdAt);
+      complete(store1, renamedRun.id);
+      store1.deleteSetting('agent-call-title-source-repair-v1');
+      store1.close();
+
+      const store2 = new Store(dbPath);
+      stores.push(store2);
+      expect(store2.getSession(legacyCall.id)).toMatchObject({ title: `${longPrompt.slice(0, 48)}…`, titleSource: 'prompt' });
+      expect(store2.getSession(renamedCall.id)).toMatchObject({ title: '手工起的名字', titleSource: 'user' });
+
+      const requests: TitleRequest[] = [];
+      const service = new TitleService({
+        store: store2,
+        titleModel: () => REF,
+        gatewayProfiles: backendId => backendId === 'dsh' ? [PROFILE] : [],
+        delayMs: 0,
+        request: async request => { requests.push(request); return 'AI 兴趣卡收藏转发调研'; },
+      });
+      services.push(service);
+
+      expect(await service.backfill()).toBe(1);
+      expect(requests.map(request => request.message)).toEqual([longPrompt]);
+      expect(store2.getSession(legacyCall.id)).toMatchObject({ title: 'AI 兴趣卡收藏转发调研', titleSource: 'generated' });
+      expect(store2.getSession(renamedCall.id)).toMatchObject({ title: '手工起的名字', titleSource: 'user' });
+    } finally {
+      for (const item of stores.splice(0)) item.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

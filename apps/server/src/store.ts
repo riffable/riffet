@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
-  type Project, type Session, type Run, type RunMetrics, type NativeBackendId,
+  type Project, type Session, type SessionTitleSource, type Run, type RunMetrics, type NativeBackendId,
   type NativeDeliveryState, type NativeRunConfig, type NativeRunDetails, type NativeRunInput,
   type CapturedSessionReference, type NativeSessionInput, type NativeContext,
   type NativeInteractionResult, type NativeTurnTarget, type TerminalInfo,
@@ -14,7 +14,7 @@ import {
 import { AppError } from './errors.js';
 import { sessionReferenceInputs } from './context-references/input.js';
 import { agentMentionInputs } from './native/agent-mentions.js';
-import { acceptedTitlePatch, firstHumanMessage } from './session-title.js';
+import { acceptedTitlePatch, firstHumanMessage, isPlaceholderTitle } from './session-title.js';
 import type { IndexedMessage } from './search/messages.js';
 import { Journal } from './journal/journal.js';
 import { migrateStorageLayout, needsStorageLayoutMigration } from './journal/storage-migration.js';
@@ -226,7 +226,7 @@ export class Store {
       transitionNativeRun: (id, expectedDelivery, nativePatch, runPatch) => this.transitionNativeRun(id, expectedDelivery, nativePatch, runPatch),
       requeueSteer: id => this.requeueSteer(id),
       isSteerTargetTurnEnded: run => this.isSteerTargetTurnEnded(run),
-      createNativeSubmission: (clientSessionId, sessionInput, commandId, input, contextSnapshots) => this.createNativeSubmission(clientSessionId, sessionInput, commandId, input, contextSnapshots),
+      createNativeSubmission: (clientSessionId, sessionInput, commandId, input, contextSnapshots, options) => this.createNativeSubmission(clientSessionId, sessionInput, commandId, input, contextSnapshots, options),
       normalizeNativeInput,
       acceptNativeRun: (sessionId, commandId, input, config, expectedConfigRevision, steer, contextSnapshots) => this.acceptNativeRun(sessionId, commandId, input, config, expectedConfigRevision, steer, contextSnapshots),
       updateSessionActivity: (id, activityAt) => this.updateSessionActivity(id, activityAt),
@@ -523,6 +523,10 @@ export class Store {
   firstUserMessage(sessionOrId: Session | string): string | undefined {
     const session = typeof sessionOrId === 'string' ? this.getSession(sessionOrId) : sessionOrId;
     const sessionId = session.id;
+    if (session.origin?.kind === 'call') {
+      const callPrompt = this.firstCallPrompt(sessionId);
+      if (callPrompt) return callPrompt;
+    }
     const nativeId = session.nativeSessionId;
     const head = this.journal.peek(sessionId);
     let identity = head?.identity;
@@ -535,6 +539,11 @@ export class Store {
       if (text) return text;
     }
     return !nativeId && !session.resumePicker ? this.firstRunPrompt(sessionId) : undefined;
+  }
+  private firstCallPrompt(sessionId: string): string | undefined {
+    const row = this.sql('SELECT prompt FROM agent_call_turns WHERE call_id=? ORDER BY created_at, rowid LIMIT 1')
+      .get(sessionId) as { prompt: string } | undefined;
+    return row?.prompt || undefined;
   }
   firstRunPrompt(sessionId: string): string | undefined {
     const row = this.sql("SELECT json_extract(json,'$.prompt') AS prompt FROM runs WHERE rowid=(SELECT MIN(rowid) FROM runs WHERE session_id=?)")
@@ -651,7 +660,7 @@ export class Store {
       return { session, created: true };
     });
   }
-  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[]): { session: IdentifiedSession; run: IdentifiedRun } {
+  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource }): { session: IdentifiedSession; run: IdentifiedRun } {
     if (typeof clientSessionId !== 'string' || !clientSessionId || clientSessionId.length > 200) throw new AppError('INVALID_SESSION_ID', 'clientSessionId must be a non-empty string up to 200 characters');
     const normalized = normalizedNativeSessionInput(sessionInput);
     const normalizedInput = normalizeNativeInput(input);
@@ -673,9 +682,12 @@ export class Store {
       } else {
         this.getProject(normalized.projectId);
         const stamp = now();
+        const titleSource = options?.titleSource
+          ? (normalized.title && normalized.title.trim() && !isPlaceholderTitle(normalized.title) ? { titleSource: options.titleSource } : {})
+          : clientTitleSource(normalized.title);
         session = {
           ...normalized,
-          ...clientTitleSource(normalized.title),
+          ...titleSource,
           id: clientSessionId, kind: 'native', state: 'idle', configRevision: 0, creationFingerprint,
           lastActivityAt: stamp, seenActivityAt: stamp, createdAt: stamp, updatedAt: stamp,
         };

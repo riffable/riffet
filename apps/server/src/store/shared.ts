@@ -3,7 +3,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import {
   STORAGE_BUDGET, type AppSettings, type CapturedSessionReference, type FolderFavorite, type NativeBackendId,
   type NativeRunConfig, type NativeRunDetails, type NativeRunInput, type NativeSessionInput, type Project,
-  type Run, type Session, type TerminalInfo, type WorkbenchEvent,
+  type Run, type Session, type SessionTitleSource, type TerminalInfo, type WorkbenchEvent,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { isNativeBackendId } from '../backends/registry.js';
@@ -200,7 +200,7 @@ export interface StorePort {
   transitionNativeRun(id: string, expectedDelivery: NativeRunDetails['delivery'][], nativePatch: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
   requeueSteer(id: string): IdentifiedRun | undefined;
   isSteerTargetTurnEnded(run: Run): boolean;
-  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[]): { session: IdentifiedSession; run: IdentifiedRun };
+  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource }): { session: IdentifiedSession; run: IdentifiedRun };
   normalizeNativeInput(input: NativeRunInput): NativeRunInput;
   acceptNativeRun(sessionId: string, commandId: string, input: NativeRunInput, config: NativeRunConfig, expectedConfigRevision?: number, steer?: { target: { nativeSessionId: string; turnId: string }; ownerRunId?: string; sourceRunId?: string }, contextSnapshots?: CapturedSessionReference[]): IdentifiedRun;
   updateSessionActivity(id: string, activityAt?: string): IdentifiedSession | undefined;

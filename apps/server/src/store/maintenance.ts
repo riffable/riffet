@@ -1,6 +1,7 @@
 import { SETTING_DEFAULTS, STORAGE_BUDGET, type Session } from '../../../../packages/contracts/src/index.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { restartObservation } from '../session-identity.js';
+import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
 import { optimizeDatabase, reclaimFreePages } from '../sqlite-storage.js';
 import { maintainDerivedSearch } from './derived-search.js';
 import { isRetiredUnconfirmed } from './runs.js';
@@ -88,7 +89,37 @@ export function runStartupMigrations(port: StorePort, schemaVersion: number): vo
       });
     } catch (error) { console.error('[riffet] store migration session-seen-backfill-v1 failed; retrying on next start:', error); }
   }
+  if (!port.getSetting('agent-call-title-source-repair-v1', false)) {
+    try { repairAgentCallTitles(port); } catch (error) { console.error('[riffet] store migration agent-call-title-source-repair-v1 failed; retrying on next start:', error); }
+  }
   try { pruneAllSnapshots(port); } catch (error) { console.error('[riffet] startup snapshot pruning failed; retrying on next start:', error); }
+}
+
+function repairAgentCallTitles(port: StorePort): void {
+  const rows = port.sql(`
+    SELECT s.id, s.json,
+      (SELECT t.prompt FROM agent_call_turns t WHERE t.call_id=s.id ORDER BY t.created_at, t.rowid LIMIT 1) AS prompt
+    FROM sessions s
+    WHERE json_extract(s.json,'$.origin.kind')='call'
+      AND json_extract(s.json,'$.titleSource')='user'
+  `).all() as Array<{ id: string; json: string; prompt: string | null }>;
+  port.transaction(() => {
+    for (const row of rows) {
+      if (!row.prompt) continue;
+      const line = row.prompt.split('\n').map(item => item.trim()).find(Boolean) ?? '';
+      const legacyTitle = line.length > 80 ? `${line.slice(0, 79)}…` : line;
+      if (!legacyTitle) continue;
+      const session = JSON.parse(row.json) as Session;
+      if (session.title !== legacyTitle) continue;
+      const next: Session = {
+        ...session,
+        title: titleFromMessage(row.prompt) ?? session.title,
+        titleSource: TITLE_FROM_PROMPT,
+      };
+      port.replace('sessions', row.id, next);
+    }
+    port.setSetting('agent-call-title-source-repair-v1', true);
+  });
 }
 
 export function pruneAllSnapshots(port: StorePort): number {
