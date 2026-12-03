@@ -1360,3 +1360,11 @@
 - **否决**：在隔离视图里复刻宿主组件（第二套视觉语言，长期跟不上宿主的变化）；把飞书替身改成内置的应用内模块（个人插件不进核心仓库）；把每个群的字段登记成 manifest 设置（设置是插件级的，不能按对象存）。
 - **范围**：Web。Mac 与手机收到退化后的 `row`，不画子页；飞书替身的视图只声明 `clients: ["web"]`。
 - **规则**：[插件界面](system/plugins.md) §1、§6.4、§6.5。代码见 `packages/contracts/src/plugin-page.ts`、`packages/plugin-api/src/index.ts`、`apps/server/src/plugins/pages.ts`、`apps/server/src/plugins/page.ts`、`apps/web/src/app/plugins/PluginPageView.tsx`、`apps/web/src/plugins/PluginPageMainView.tsx`。
+
+## 2026-12-03 · 插件详情管配置，全屏页管日常使用，两处不重复
+
+- **决定**：补充 2026-11-13「插件详情：介绍、插件自己的页、管理」与 2026-12-02「插件的全屏页用插件页画」。所有插件都有详情弹窗，回答能不能用、怎么配；全屏页是插件可选的能力，只给需要经常回来处理的插件（待处理的队列、要逐个设置的一列对象、需要宽度的内容），放日常使用的东西。全屏视图用 `renderer: { kind: 'page', root }` 声明自己从插件页的哪个路径开始；详情仍从顶层读。两处各放各的：详情的插件页顶部由宿主加一行「打开<视图名>」，插件页里指向 `root` 的 `link` 由宿主改为打开全屏页；全屏页的页头已有「管理插件」图标回到详情。详情里仍要有一行汇总（比如待处理的数量），让画不了全屏页的客户端也能回答「有没有要处理的事」。
+- **原因**：飞书替身按 12-02 的做法，详情的页签和侧栏「更多」里的全屏页画的是同一份插件页，内容完全一样，外壳和状态行却不同。读者不知道该去哪边改，在 1080 宽的弹窗里还要进两层子页。按用途分开后，每样东西只有一个去处；只有设置和状态的插件（模型提供商、主题、头像风格、分享）不需要全屏页。
+- **否决**：所有插件都改成全屏的对象页、弹窗只留安装前的介绍（大多数插件只有几项设置，全屏页太空；Mac 和手机的插件页要跟着重做）；有全屏页时去掉详情里的插件页（连接、默认设置这类配置又回到全屏页上，和日常使用混在一起）；由插件在两处各写一份页面（两份描述会漂移）。
+- **范围**：Web。Mac 与手机读顶层，不画全屏页；`root` 指向的内容在它们那里只剩详情里的汇总行。
+- **规则**：[插件界面](system/plugins.md) §1、§2、§6.2、§6.5。代码见 `packages/contracts/src/plugins.ts`（`DeclarativeViewRenderer`）、`packages/plugin-api/src/manifest.ts`、`apps/web/src/app/plugins/PluginPageView.tsx`、`apps/web/src/app/plugins/PluginsPage.tsx`、`apps/web/src/plugins/PluginPageMainView.tsx`。

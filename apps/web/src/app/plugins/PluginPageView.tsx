@@ -27,13 +27,17 @@ const MAX_SUBPAGE_DEPTH = 2;
  * A plugin's own page (docs/PLUGIN_ARCHITECTURE.md「插件页」): what the plugin builds, drawn with the settings' controls.
  * Each change is saved at once and answered with the page read again; one change at a time. A `link` opens a subpage
  * here, with the way back at the top; `header` and `footer` belong to the page itself and are not shown on a subpage.
+ * `root` is the path this page starts at (the full-screen page's, plugins.md §6.5); a link to one of `elsewhere.pages`
+ * is opened by `elsewhere.open` instead, such as the full-screen page's root from the details. When the top of the page
+ * links to none of them, `elsewhere.entry` is shown under `header` so the way there is never missing.
  */
-export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, header, footer }: { pluginId: string; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
+export function PluginPageView({ pluginId, root, elsewhere, refreshKey = 0, disabled, onChanged, header, footer }: { pluginId: string; root?: string; elsewhere?: PageElsewhere; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const { lists, handlers } = useStores();
   const [trail, setTrail] = useState<string[]>([]);
-  const path = trail.at(-1);
+  const path = trail.at(-1) ?? root;
+  const atRoot = trail.length === 0;
   const [page, setPage] = useState<PluginPage>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -116,30 +120,36 @@ export function PluginPageView({ pluginId, refreshKey = 0, disabled, onChanged, 
   };
   const locked = disabled || busy;
   const reveal = async (key: string) => (await api.revealSecret({ kind: 'plugin', pluginId, key })).value;
-  const open = (next: string) => { if (trail.length < MAX_SUBPAGE_DEPTH) setTrail([...trail, next]); };
+  const open = (next: string) => {
+    if (elsewhere?.pages.includes(next)) elsewhere.open(next);
+    else if (trail.length < MAX_SUBPAGE_DEPTH) setTrail([...trail, next]);
+  };
   const openSession = (id: string) => {
     const target = lists.get().sessions.find(session => session.id === id);
     if (target) handlers.selectSession(target);
   };
-  const navigation = { open, openSession, canOpen: trail.length < MAX_SUBPAGE_DEPTH };
+  const navigation: PageNavigation = { open, openSession, canOpen: trail.length < MAX_SUBPAGE_DEPTH, ...(elsewhere ? { elsewhere: elsewhere.pages } : {}) };
 
-  const back = path !== undefined && <div className="-mb-2 flex min-w-0 items-center gap-2">
+  const back = !atRoot && <div className="-mb-2 flex min-w-0 items-center gap-2">
     <Button type="button" size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={() => setTrail(trail.slice(0, -1))}><IconArrowLeft /></Button>
     {page?.title && <h3 className="min-w-0 truncate text-sm font-medium text-fg">{page.title}</h3>}
   </div>;
   if (!page) return <div className="flex min-w-0 flex-col gap-6">
-    {path === undefined ? header : back}
+    {atRoot ? header : back}
     {error ? <p role="alert" className="text-sm text-danger">{error}</p> : <div className="flex justify-center p-6"><Spinner /></div>}
   </div>;
   return <div className="flex min-w-0 flex-col gap-6">
-    {path === undefined ? header : back}
+    {atRoot ? header : back}
+    {atRoot && elsewhere?.entry && !page.sections.some(section => section.items.some(item => item.kind === 'link' && item.page !== undefined && elsewhere.pages.includes(item.page))) && elsewhere.entry}
     {(error || message) && <p role={error ? 'alert' : 'status'} className={cn('text-sm', error ? 'text-danger' : 'text-fg-3')}>{error || message}</p>}
     {page.sections.map(section => <PageSection key={`${path ?? ''}:${section.id}`} section={section} locked={locked} set={set} press={press} reveal={reveal} navigation={navigation} />)}
-    {path === undefined && footer}
+    {atRoot && footer}
   </div>;
 }
 
-export interface PageNavigation { open(path: string): void; openSession(id: string): void; canOpen: boolean }
+/** Pages a container draws in another place, and how it opens them. */
+export interface PageElsewhere { pages: readonly string[]; open(page: string): void; entry?: ReactNode }
+export interface PageNavigation { open(path: string): void; openSession(id: string): void; canOpen: boolean; elsewhere?: readonly string[] }
 
 /** A section; one with more rows than `filterThreshold` gets a filter over its rows' text (plugins.md §6.5). */
 function PageSection({ section, locked, set, press, reveal, navigation }: { section: PluginPageSection; locked: boolean; set: (key: string, value: string | boolean | string[] | null) => void; press: (button: PluginPageButton) => void; reveal: (key: string) => Promise<string>; navigation: PageNavigation }) {
@@ -239,7 +249,7 @@ export function PageItem({ item, heading, locked, set, press, reveal, navigation
       const meta = item.badges?.map(badge => <Badge key={badge}>{badge}</Badge>);
       if (item.url) return <SettingsExternalLinkRow title={item.label} value={item.value} href={item.url} />;
       const target = item.page;
-      if (!target || !navigation.canOpen) return <SettingsRow title={item.label} description={item.detail}>{item.value && <span className="text-sm text-fg-3">{item.value}</span>}</SettingsRow>;
+      if (!target || !navigation.canOpen && !navigation.elsewhere?.includes(target)) return <SettingsRow title={item.label} description={item.detail}>{item.value && <span className="text-sm text-fg-3">{item.value}</span>}</SettingsRow>;
       return <SettingsLinkRow title={item.label} value={item.value} description={item.detail} meta={meta} onClick={() => navigation.open(target)} />;
     }
     case 'meter': return <MeterItem item={item} locked={locked} press={press} />;

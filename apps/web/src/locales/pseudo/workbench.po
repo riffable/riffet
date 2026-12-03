@@ -1444,6 +1444,11 @@ msgstr ""
 msgid "打开"
 msgstr ""
 
+#. placeholder {0}: localizedText(view.title, [i18n.locale])
+#: src/app/plugins/PluginsPage.tsx
+msgid "打开{0}"
+msgstr ""
+
 #: src/app/workbenchPalette.tsx
 msgid "打开个人助理"
 msgstr ""

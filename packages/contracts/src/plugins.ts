@@ -96,8 +96,11 @@ export type DeclarativeViewRenderer =
   | { kind: 'list'; provider?: never; items: DeclarativeListItem[] }
   | { kind: 'form'; provider?: never; command: string; fields?: TaskParamField[]; submit?: LocalizedText }
   | { kind: 'detail'; provider?: never; fields: Array<{ label: LocalizedText; value: LocalizedText }>; actions?: DeclarativeViewAction[] }
-  /** The plugin's page (`contributes.page`) as a page of the workbench, with its subpages. */
-  | { kind: 'page'; provider?: never };
+  /**
+   * The plugin's page (`contributes.page`) as a page of the workbench, with its subpages. `root` is the path the view
+   * opens at: the plugin's daily work, kept apart from its details, which read the page at no path (plugins.md §6.5).
+   */
+  | { kind: 'page'; provider?: never; root?: string };
 
 /** What context a command needs; the server checks it again when the command runs. Absent means `project`. */
 export const COMMAND_SCOPES = ['global', 'project', 'session'] as const;

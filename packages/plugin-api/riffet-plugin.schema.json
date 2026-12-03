@@ -757,6 +757,12 @@
                       "kind": {
                         "type": "string",
                         "const": "page"
+                      },
+                      "root": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
                       }
                     },
                     "required": [

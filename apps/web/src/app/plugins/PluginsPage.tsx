@@ -42,7 +42,7 @@ import { PluginChannelsBlock, hasChannelsBlock } from './PluginChannelsBlock';
 import { PluginSharesBlock, hasSharesBlock } from './PluginSharesBlock';
 import { PluginTasksBlock, hasTasksBlock } from './PluginTasksBlock';
 import { PluginModelSourceProviders, hasFallbackConnectionSettings, pluginModelSources } from './PluginModelSourceProviders';
-import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
+import { SettingsGroup, SettingsLinkRow, SettingsRow } from '../settings/SettingsLayout';
 import { Markdown } from '../session/Markdown';
 
 /** `update`: a newer release of an installed package, installed in place without leaving the list. */
@@ -337,6 +337,17 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     .filter(action => action.id !== statusAction?.id)
     .map(action => <Button key={action.id} className="self-start" size="sm" variant="secondary" disabled={missing || working || !selected.enabled || Boolean(selected.stopping) || !selected.actions.some(value => value.id === action.id)} onClick={() => setFlow({ pluginId: selected.id, action })}>{action.label}</Button>);
   const showPluginPage = selected?.declared?.page && selected.enabled && !missing;
+  // A full-screen page keeps the plugin's daily work; the details open it rather than draw it again (plugins.md §6.5).
+  const workViews = showPluginPage ? selected.declared?.views?.filter(view => view.renderer?.kind === 'page' && view.clients.includes('web') && availableViewIds.includes(view.id)) ?? [] : [];
+  const workRoots = workViews.flatMap(view => view.renderer?.kind === 'page' && view.renderer.root ? [view.renderer.root] : []);
+  const workEntry = workViews.length > 0 && <SettingsGroup>
+    {workViews.map(view => <SettingsLinkRow key={view.id} title={t`打开${localizedText(view.title, [i18n.locale])}`} onClick={() => onOpenFeature(view)} />)}
+  </SettingsGroup>;
+  const pageElsewhere = workViews.length ? {
+    pages: workRoots,
+    open: (page: string) => { const view = workViews.find(item => item.renderer?.kind === 'page' && item.renderer.root === page); if (view) onOpenFeature(view); },
+    entry: workEntry,
+  } : undefined;
   const fallbackConnection = hasFallbackConnectionSettings(selected);
   const settingsHasDraft = Object.keys(draft).length > 0;
   const configuration = selected && <div className="flex min-w-0 flex-col gap-6">
@@ -394,7 +405,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         )}
 
         {!modelSourceSubpage && selected.declared?.page && (showPluginPage
-          ? <PluginPageView key={selected.id} pluginId={selected.id} refreshKey={pageRevision} disabled={working || !reachable} onChanged={() => { void reloadPlugins().catch(() => undefined); }} footer={remainingFlowActions} />
+          ? <PluginPageView key={selected.id} pluginId={selected.id} {...(pageElsewhere ? { elsewhere: pageElsewhere } : {})} refreshKey={pageRevision} disabled={working || !reachable} onChanged={() => { void reloadPlugins().catch(() => undefined); }} footer={remainingFlowActions} />
           : <div className="flex flex-col items-start gap-3 text-sm text-fg-3"><p><Trans>启用插件后可用</Trans></p>{!missing && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable || selected.rejected || Boolean(selected.stopping)} onClick={() => void update({ enablement: 'on' })}><Trans>启用插件</Trans></Button>}</div>)}
 
         {!modelSourceSubpage && !selected.declared?.page && selected.settings.length > 0 && (

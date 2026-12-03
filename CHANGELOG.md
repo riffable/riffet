@@ -20,6 +20,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Image previews on the web keep the thumbnail visible while the original loads. Closing during the opening animation returns the image smoothly to its thumbnail.
 
 - A plugin's full-screen page can now be drawn as its plugin page: it opens subpages, filters long lists and links to related conversations, with the same dropdowns and Agent picker as Settings.
+- For a plugin with a full-screen page, its details keep the connection and settings while day-to-day work lives on the full-screen page; the entry in the details opens that page, so the two no longer show the same content.
 
 - Saved API keys and secrets on the web (providers, voice input, plugins, channel bots) show their last four characters, and can be shown or copied on demand. Reading one is refused over an unencrypted remote connection and through a server link, and each read is listed in the security record.
 

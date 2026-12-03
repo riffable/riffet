@@ -2,7 +2,7 @@ import { z } from 'zod/v4';
 import { PLUGIN_API_MIN_VERSION, PLUGIN_API_VERSION, type PluginManifest } from './index.js';
 import {
   COMMAND_ICONS, COMMAND_MENUS, COMMAND_SCOPES, MODEL_USE_FALLBACKS, PLUGIN_CLIENTS, PLUGIN_ID, VIEW_INSTANCES, VIEW_LOCATIONS, isContributionOf,
-  isAgentOfPlugin, isBuiltinBackendId, PLUGIN_CAPABILITIES,
+  isAgentOfPlugin, isBuiltinBackendId, PLUGIN_CAPABILITIES, PLUGIN_PAGE_BUDGET,
   APPEARANCE_BACKGROUND_AREAS, APPEARANCE_BACKGROUND_FITS, APPEARANCE_BACKGROUND_PLACEMENTS, APPEARANCE_BACKGROUND_POSITIONS, APPEARANCE_FONT_ROLES, APPEARANCE_FONT_STYLES,
   type CommandDeclaration, type PluginDeclarations, type TaskProviderDeclaration, type ViewDeclaration,
 } from '@riffet/contracts';
@@ -463,7 +463,7 @@ export const rendererSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list'), items: z.array(z.object({ id: z.string().min(1).max(64), title: titleSchema, description: localizedSchema(400).optional(), command: z.string().min(1).optional(), args: z.record(z.string(), primitiveSchema).optional() })).max(200) }),
   z.object({ kind: z.literal('form'), command: z.string().min(1), fields: paramsSchema.optional(), submit: titleSchema.optional() }),
   z.object({ kind: z.literal('detail'), fields: z.array(z.object({ label: titleSchema, value: localizedSchema(4000) })).max(100), actions: z.array(actionSchema).max(16).optional() }),
-  z.object({ kind: z.literal('page') }),
+  z.object({ kind: z.literal('page'), root: z.string().min(1).max(PLUGIN_PAGE_BUDGET.pathChars).regex(/^[^\u0000-\u001f\u007f]+$/u).optional() }),
 ]);
 /** The extensions a file view declares: lowercase, no dot, as `extname` gives them without it. */
 const MAX_VIEW_EXTENSIONS = 32;
