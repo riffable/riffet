@@ -155,15 +155,15 @@
     },
     "pi": {
       "tier": "A",
-      "testedThrough": "1.7.0",
+      "testedThrough": "1.8.0",
       "minimum": "1.4.0",
-      "testedAt": "2026-12-01",
+      "testedAt": "2026-12-03",
       "os": "darwin",
       "mode": "mock-llm",
       "notes": "Baseline matching declared PI_CLI_VERSIONS (1.4.0..1.7.0); full scenario matrix awaits unified TCK run.",
       "scenarios": {
-        "probe-basic": { "status": "pass", "note": "version=1.7.0" },
-        "probe-timeout-recovery": { "status": "pass", "note": "elapsed=10019ms" },
+        "probe-basic": { "status": "pass", "note": "version=1.8.0" },
+        "probe-timeout-recovery": { "status": "pass", "note": "elapsed=10051ms" },
         "prewarm-hit-miss": { "status": "not-applicable", "note": "supportsPrewarm is false" },
         "basic-turn": { "status": "pass" },
         "multi-turn": { "status": "pass" },
@@ -202,7 +202,8 @@
         "skills-discovery": { "status": "pass", "note": "ext=true slash=true" },
         "mcp-tools-audit": { "status": "pass", "note": "tools=5" },
         "side-chat": { "status": "pass" }
-      }
+      },
+      "vocabulary": ["item:image","item:text","item:thinking","item:toolCall","row:context_edit","row:custom","row:message","row:model_change","row:session","row:thinking_level_change"]
     },
     "dsh": {
       "tier": "A",

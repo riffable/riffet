@@ -64,7 +64,7 @@ export const PI_TRAITS: NativeBackendTraits = {
 };
 
 /** The Pi release range supported by this adapter. */
-export const PI_CLI_VERSIONS: CliVersionRange = { minimum: PI_MINIMUM_VERSION, testedThrough: '1.7.0' };
+export const PI_CLI_VERSIONS: CliVersionRange = { minimum: PI_MINIMUM_VERSION, testedThrough: '1.8.0' };
 
 const PI_USAGE_TOTALS = {
   input: true, output: true, cacheRead: true, cacheWrite: true, totalTokens: true,
