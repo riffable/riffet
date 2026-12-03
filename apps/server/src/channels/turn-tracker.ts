@@ -3,6 +3,7 @@ import type { ChannelCardOptions } from '../../../../packages/contracts/src/chan
 import { mergeCard } from './bindings.js';
 import { followSession } from './follow.js';
 import { isTerminalRun, projectTurn } from './projector.js';
+import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelModelPicker } from './model-picker.js';
 import {
   errorMessage, MIB, MODEL_NAMES_FINAL_WAIT_MS, PERSIST_EVERY_MS, PUSH_DELAY_MS,
@@ -101,7 +102,10 @@ export class ChannelTurnTracker {
     const modelName = this.models.modelName(session);
     const models = this.models.modelEntry(session)?.models;
     const contextPercent = this.state.follows.get(session.id)?.contextPercent;
-    return projectTurn({ session, run, rows, source: tracker.source, root: this.state.projectOf(session.projectId)?.cwd, waiting: this.state.follows.get(session.id)?.waiting, stopRef: tracker.stopRef, card: this.cardOf(tracker.address.account), ...(modelName ? { modelName } : {}), ...(models?.length ? { models } : {}), ...(contextPercent !== undefined ? { contextPercent } : {}), ...(finalAnswer ? { finalAnswer } : {}) });
+    const redactions: OutboundRedaction['hits'] = {};
+    const view = projectTurn({ redactions, session, run, rows, source: tracker.source, root: this.state.projectOf(session.projectId)?.cwd, waiting: this.state.follows.get(session.id)?.waiting, stopRef: tracker.stopRef, card: this.cardOf(tracker.address.account), ...(modelName ? { modelName } : {}), ...(models?.length ? { models } : {}), ...(contextPercent !== undefined ? { contextPercent } : {}), ...(finalAnswer ? { finalAnswer } : {}) });
+    if (final) logOutboundRedaction('im', session.id, redactions);
+    return view;
   }
 
   private ensureSurface(tracker: Tracker, view: TurnView): Promise<TurnSurface | undefined> {

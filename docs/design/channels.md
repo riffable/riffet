@@ -201,6 +201,8 @@ interface TurnView {
 - `nativeBackends.watchControl(id, …)`：状态、排队与 `status.interaction`。必须持有它，provider 的监听才保持开启。
 - `store.onRunChanged`：回合开始与结束。
 
+`projector` 画出的每段文字（思考、旁白、工具标题与输出、回答、错误）都经外发脱敏（[SECURITY.md](../SECURITY.md)「现有防护」），插件拿到的 `TurnView` 已经替换过凭据。
+
 另外常驻一个 `store.onRunChanged` 监听：已绑定会话出现新回合时开始跟随。这个回合的 `commandId` 不是通道发出的，就是其他端发起的，卡片带上 `source: 'other-client'` 与提问原文，发在该会话的话题里。
 
 `SyncService.attach`（`sync/service.ts:91`）也组合了这几份订阅，但逻辑围绕 SSE 帧（hello、快照、去重重发），共用部分只有几行订阅调用，所以通道在 `channels/follow.ts` 里自己组合，不重构 sync。

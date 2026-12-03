@@ -41,6 +41,7 @@
 - 设置文件、访问令牌、Cookie 密钥以 0600 写入；集成密钥只返回“是否已设置”。
 - 可视化预览使用不透明源沙箱与严格 CSP，不注入 Riffet API。
 - 分享产物在服务端生成，发布端只拿到产物与状态，不拿到本机文件路径。
+- 外发脱敏：分享页的消息正文，以及 IM 卡片里的思考、旁白、工具标题与输出、回答和错误，离开服务器前经 `settings/outbound-redaction.ts` 的同一个函数替换凭据，替换处写成 `[REDACTED:<类型>]`。只认有固定前缀的格式（GitHub、OpenAI/Anthropic、AWS、Slack、Google 的密钥、JWT、PEM 私钥块、Bearer、URL 里的账号密码和 token 参数）和名字带 secret、token、password、api_key 等的赋值，不做熵值猜测，所以每一处都能说明理由，也会漏掉没有特征的凭据。每次外发有命中时，服务端日志记一行 `[outbound-redaction] channel=… session=… count=… kinds=…`，不记原值；IM 只在回合结束时记一次。
 
 ## 已知缺口
 

@@ -3,7 +3,7 @@ import type { TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import { contentDiffStats } from '../../../../packages/timeline/src/lineDiff.js';
 import { stripRoot, toolDataKind, toolTitleOf } from '../../../../packages/timeline/src/toolTitle.js';
 import { isRecord, str } from '../../../../packages/timeline/src/values.js';
-import { redactSensitiveText } from '../settings/config-documents.js';
+import { mergeRedactionHits, redactOutbound, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
 import type { ModelPickerView, TurnFooter, TurnStep, TurnView } from './types.js';
 
@@ -37,6 +37,8 @@ export interface ProjectInput {
   modelName?: string;
   /** The cached catalog, so a native variant id in the session's model shows its effort. */
   models?: ModelInfo[];
+  /** Filled with the credential redactions of this view (`settings/outbound-redaction.ts`) when given. */
+  redactions?: OutboundRedaction['hits'];
   /** Latest `used / size` of the context meter, in percent. */
   contextPercent?: number;
   now?: number;
@@ -170,6 +172,8 @@ function toolDiffStats(sessionId: string, row: Extract<TimelineRow, { kind: 'too
 export function projectTurn(input: ProjectInput): TurnView {
   const { session, run, rows, root } = input;
   const terminal = isTerminalRun(run);
+  // Everything a card shows leaves the server. Hits go to the caller's tally, so the finished turn is logged once.
+  const redacted = (text: string) => { const result = redactOutbound(text); if (input.redactions) mergeRedactionHits(input.redactions, result.hits); return result.text; };
   const steps: TurnStep[] = [];
   const answers: Array<Extract<TimelineRow, { kind: 'assistant' }>> = [];
   const failures: string[] = [];
@@ -179,11 +183,11 @@ export function projectTurn(input: ProjectInput): TurnView {
   for (const row of rows) {
     switch (row.kind) {
       case 'thought':
-        if (row.text.trim()) steps.push({ id: row.key, kind: 'thought', text: row.text, state: 'done' });
+        if (row.text.trim()) steps.push({ id: row.key, kind: 'thought', text: redacted(row.text), state: 'done' });
         break;
       case 'assistant':
         if (!row.text.trim()) break;
-        if (row.phase === 'commentary') steps.push({ id: row.key, kind: 'narration', text: row.text, state: 'done' });
+        if (row.phase === 'commentary') steps.push({ id: row.key, kind: 'narration', text: redacted(row.text), state: 'done' });
         else answers.push(row);
         break;
       case 'tool': {
@@ -192,9 +196,9 @@ export function projectTurn(input: ProjectInput): TurnView {
         const { title } = toolTitleOf(row.event.data, '工具调用', root);
         const output = toolOutput(row);
         const kind = toolDataKind(row.event.data);
-        const label = redactSensitiveText(kind === 'agent' ? `子任务 · ${title}` : title);
+        const label = redacted(kind === 'agent' ? `子任务 · ${title}` : title);
         // Clipped before redaction so a huge output is not scanned whole on every push.
-        steps.push({ id: row.key, kind: 'tool', title: label, text: '', state: toolState(row), ...(output ? { output: redactSensitiveText(clip(stripRoot(output, root), OUTPUT_LIMIT)) } : {}) });
+        steps.push({ id: row.key, kind: 'tool', title: label, text: '', state: toolState(row), ...(output ? { output: redacted(clip(stripRoot(output, root), OUTPUT_LIMIT)) } : {}) });
         break;
       }
       case 'plan':
@@ -215,8 +219,8 @@ export function projectTurn(input: ProjectInput): TurnView {
   const plain = answers.findLast(row => row.phase === undefined);
   const streamed = (answers.findLast(row => row.phase === 'final_answer') ?? (terminal || plain === rows.at(-1) ? plain : undefined))?.text ?? '';
   // Only a finished turn has a settled answer; an interrupted one keeps what was streamed, never the thoughts.
-  const answer = run.state === 'completed' && input.finalAnswer?.trim() ? input.finalAnswer : streamed;
-  const error = run.state === 'completed' ? undefined : redactSensitiveText(run.error ?? failures.at(-1) ?? '').trim() || undefined;
+  const answer = redacted(run.state === 'completed' && input.finalAnswer?.trim() ? input.finalAnswer : streamed);
+  const error = run.state === 'completed' ? undefined : redacted(run.error ?? failures.at(-1) ?? '').trim() || undefined;
   const status: TurnView['status'] = run.state === 'queued' ? 'queued' : run.state === 'running' ? (input.waiting ? 'waiting' : 'running') : run.state;
   const end = terminal ? Date.parse(run.updatedAt) : (input.now ?? Date.now());
   const elapsedMs = Math.max(0, end - Date.parse(run.createdAt));

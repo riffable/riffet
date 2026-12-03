@@ -7,6 +7,7 @@ import type { IdentifiedSession } from '../session-identity.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativeShareReadOptions, NativeShareTranscript } from '../backends/types.js';
 import { shareModelInfo } from '../backends/shared/share-model.js';
+import { logOutboundRedaction, mergeRedactionHits, redactOutbound, redactionCount, type OutboundRedaction } from '../settings/outbound-redaction.js';
 
 type CaptureDependencies = { store: Store; nativeBackends: NativeBackendService };
 
@@ -204,15 +205,27 @@ export async function captureShareSnapshot(deps: CaptureDependencies, sessionId:
     events = events.filter(event => selected.has(grouped.assignments.get(event) ?? ''));
   }
   const modelInfo = modelFacts(session, transcript, events, runs);
+  // The page leaves this server: message text loses credentials here, and the page says how many (docs/SHARES.md).
+  const hits: OutboundRedaction['hits'] = {};
+  const shared = events.map(event => {
+    const run = event.type === 'user_message_chunk' ? [event.nativeId, ...(event.nativeAliases ?? [])].map(id => byReceipt.get(id)).find(Boolean) ?? (typeof event.data.commandId === 'string' ? byCommand.get(event.data.commandId) : undefined) : undefined;
+    const reading = readingEvent(event, run);
+    const content = reading.data.content as { type?: unknown; text?: unknown } | undefined;
+    if (content?.type === 'text' && typeof content.text === 'string') {
+      const result = redactOutbound(content.text);
+      content.text = result.text;
+      mergeRedactionHits(hits, result.hits);
+    }
+    return reading;
+  });
+  const redacted = redactionCount(hits);
+  logOutboundRedaction('share', sessionId, hits);
   return {
     format: 'riffet-share-v1', title: session.displayTitle ?? session.title, capturedAt, backendId: session.backendId, ...(scope ? { scope } : {}),
     ...(session.nativeSessionId ? { nativeChatId: session.nativeSessionId } : {}),
     ...(Object.keys(modelInfo).length ? { modelInfo } : {}),
-    events: events.map(event => {
-      const run = event.type === 'user_message_chunk' ? [event.nativeId, ...(event.nativeAliases ?? [])].map(id => byReceipt.get(id)).find(Boolean) ?? (typeof event.data.commandId === 'string' ? byCommand.get(event.data.commandId) : undefined) : undefined;
-      return readingEvent(event, run);
-    }),
+    events: shared,
     runs: [], subagents: [], jobs: [],
-    warnings: [...new Set((transcript.warnings ?? []).filter(warning => !/子 Agent|后台任务/.test(warning)))], resources: {}, blobs: {}, diagramPages: {},
+    warnings: [...new Set([...(transcript.warnings ?? []).filter(warning => !/子 Agent|后台任务/.test(warning)), ...(redacted ? [`已脱敏 ${redacted} 处凭据`] : [])])], resources: {}, blobs: {}, diagramPages: {},
   };
 }
