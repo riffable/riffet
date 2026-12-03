@@ -9,7 +9,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Segmented, Switch, Spinner, StatusDot } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { contextChoices, isOn, optionLabel, paramHint, paramKind, paramTitle, toggledValue, type ModelParam, type ParamKind } from '@/lib/models';
+import { contextChoices, isOn, optionLabel, paramHint, paramKind, paramTitle, selectionTags, toggledValue, type ModelParam, type ParamKind } from '@/lib/models';
+export { selectionTags };
 import { cn } from '@/lib/utils';
 import { useStore } from '@/lib/store';
 import { accountFigures, loadHint, loadTone, statusQuotaTags } from '@/lib/usage';
@@ -166,22 +167,6 @@ function ModelStatusTags({ status }: { status?: ModelStatus }) {
       )}
     </>
   );
-}
-
-export function selectionTags(params: ModelParam[]) {
-  const effort = params.find((param) => paramKind(param) === 'effort');
-  const thinking = params.find((param) => paramKind(param) === 'toggle' && param.id === 'thinking');
-  const fast = params.find((param) => paramKind(param) === 'fast');
-  const max = params.find((param) => paramKind(param) === 'max');
-  const context = params.find(param => param.id === 'context' && paramKind(param) === 'select');
-  return {
-    // An empty value means "the family's own default", which the model's name already says; only a
-    // named effort is worth repeating next to it.
-    effort: thinking && !isOn(thinking) ? 'No thinking' : effort?.value && effort.value !== 'default' ? optionLabel(effort, effort.value) : undefined,
-    fast: Boolean(fast && isOn(fast)),
-    max: Boolean(max && isOn(max)),
-    context: context && context.value !== 'default' ? optionLabel(context, context.value) : undefined,
-  };
 }
 
 /**

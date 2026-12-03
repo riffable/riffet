@@ -1,17 +1,16 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { isDoneUnseen, needsYou, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { IconChevronDown, IconGitBranch, IconFolder, IconLink, IconMessageSquareText, IconPencilLine, IconPin, IconPinOff, IconPlus, IconServer, IconX } from '@/components/icons';
+import { IconChevronDown, IconLink, IconMessageSquareText, IconPencilLine, IconPin, IconPinOff, IconPlus, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { agentMarkStyle, sessionBackend } from '@/lib/backends';
 import { cn } from '@/lib/utils';
-import { useGitStatus } from '../state/gitStatusStore';
 import { useLists, useStores } from '../state/stores';
+import { SessionHoverCard } from '../SessionHoverCard';
 import { useShortcutHint } from '../shortcuts';
 import { tabZones, type TabEntry } from './tabsStore';
 import { useTabs } from './useTabs';
@@ -248,45 +247,6 @@ function Zone({ name, variant, onReorder, onOverflow, onDragBegin, className, ch
   );
 }
 
-function TabCard({ session, anchor }: { session: Session; anchor: DOMRect }) {
-  const { t } = useLingui();
-  const projects = useLists((state) => state.projects);
-  const project = projects.find((item) => item.id === session.projectId);
-  const origin = project?.worktree && projects.find((item) => item.id === project.worktree?.originProjectId);
-  const git = useGitStatus(session.projectId)?.status;
-  const branch = project?.worktree?.branch ?? git?.branch;
-  const running = session.state === 'running' || session.state === 'starting';
-  const status = running ? t`运行中`
-    : session.state === 'waiting' ? t`等待处理`
-      : session.state === 'failed' ? t`运行失败`
-        : '';
-  const server = useServerBadge(session.id);
-  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 280));
-  return createPortal(
-    <div
-      role="tooltip"
-      style={{ left, top: anchor.bottom + 6 }}
-      className="ui-floating-content pointer-events-none fixed z-(--z-tooltip) flex w-68 flex-col gap-1.5 rounded-xl bg-popover px-3.5 py-3 text-xs text-fg-2 shadow-peek animate-in fade-in-0 duration-[var(--duration-fast)]"
-    >
-      <span className="line-clamp-2 text-sm font-semibold text-fg">{session.title}</span>
-      {server && (
-        <span className={cn('flex min-w-0 items-center gap-1.5', server.offline && 'text-warning')}>
-          <IconServer className="size-3.5 shrink-0 text-fg-3" />
-          <span className="truncate">{server.label}</span>
-          {server.alias !== server.name && <span className="shrink-0 font-mono text-2xs text-fg-4">{server.alias}</span>}
-        </span>
-      )}
-      {project && !project.system && (
-        <span className="flex min-w-0 items-center gap-1.5"><IconFolder className="size-3.5 shrink-0 text-fg-3" /><span className="truncate">{(origin || project).name}</span>{project.worktree && <span className="shrink-0 text-fg-4">worktree</span>}</span>
-      )}
-      {branch && <span className="flex min-w-0 items-center gap-1.5"><IconGitBranch className="size-3.5 shrink-0 text-fg-3" /><span className="truncate font-mono text-2xs">{branch}</span></span>}
-      {status && <span className={cn('flex items-center gap-1.5', session.state === 'failed' && 'text-danger', session.state === 'waiting' && 'text-warning')}>{status}</span>}
-      {running && <span className="mt-0.5 border-t border-line pt-2 text-fg-3"><Trans>关闭标签后仍在后台运行</Trans></span>}
-    </div>,
-    document.body,
-  );
-}
-
 interface TabBarProps {
   variant: TabBarVariant;
   /** The selected conversation, or empty when the project home or a page is showing. */
@@ -517,7 +477,7 @@ export const TabBar = memo(function TabBar({ variant, activeId, sidebarCollapsed
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {card && byId.get(card.id) && !menuOpen && <TabCard session={byId.get(card.id)!} anchor={card.rect} />}
+      {card && byId.get(card.id) && !menuOpen && <SessionHoverCard session={byId.get(card.id)!} anchor={{ row: card.rect }} placement="bottom" variant="tab" />}
     </div>
   );
 });

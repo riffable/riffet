@@ -323,6 +323,8 @@ msgid "任务"
 msgstr "任务"
 
 #. placeholder {0}: item.number
+#. placeholder {0}: workItem.number
+#: src/app/SessionHoverCard.tsx
 #: src/app/SessionInfo.tsx
 msgid "任务 #{0}"
 msgstr "任务 #{0}"
@@ -560,7 +562,7 @@ msgstr "关闭右侧标签"
 msgid "关闭标签"
 msgstr "关闭标签"
 
-#: src/app/tabs/TabBar.tsx
+#: src/app/SessionHoverCard.tsx
 #: src/app/workspace/PaneTabItems.tsx
 msgid "关闭标签后仍在后台运行"
 msgstr "关闭标签后仍在后台运行"
@@ -1025,6 +1027,11 @@ msgstr "在电脑上运行编程 Agent，在任何设备上查看和接手"
 msgid "在终端中"
 msgstr "在终端中"
 
+#: src/app/SessionHoverCard.tsx
+msgctxt "session-hover-card"
+msgid "在终端中运行"
+msgstr "在终端中运行"
+
 #: src/app/ResumeInTerminalDialog.tsx
 msgid "在终端恢复"
 msgstr "在终端恢复"
@@ -1247,6 +1254,7 @@ msgstr "已就绪"
 msgid "已带入新建任务草稿"
 msgstr "已带入新建任务草稿"
 
+#: src/app/SessionHoverCard.tsx
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
 msgid "已归档"
@@ -1842,6 +1850,7 @@ msgid "文件过大，仅显示前一部分"
 msgstr "文件过大，仅显示前一部分"
 
 #: src/app/hostShortcuts.ts
+#: src/app/SessionHoverCard.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -2307,6 +2316,10 @@ msgstr "更早"
 #: src/app/plugins/PluginsPage.tsx
 msgid "有更新"
 msgstr "有更新"
+
+#: src/app/SessionHoverCard.tsx
+msgid "有未读回复"
+msgstr "有未读回复"
 
 #: src/app/AddProjectDialog.tsx
 #: src/app/DirectoryPicker.tsx
@@ -2831,6 +2844,7 @@ msgstr "立即处理"
 msgid "等待任务结束"
 msgstr "等待任务结束"
 
+#: src/app/SessionHoverCard.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -3224,6 +3238,7 @@ msgstr "运行"
 
 #: src/app/Header.tsx
 #: src/app/plugins/PluginTasksBlock.tsx
+#: src/app/SessionHoverCard.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -3231,16 +3246,27 @@ msgstr "运行"
 msgid "运行中"
 msgstr "运行中"
 
+#. placeholder {0}: relativeTime(session.activeSince)
+#: src/app/SessionHoverCard.tsx
+msgid "运行中 · 已持续 {0}"
+msgstr "运行中 · 已持续 {0}"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "运行中的任务会继续，插件功能立即撤下"
 msgstr "运行中的任务会继续，插件功能立即撤下"
 
+#: src/app/SessionHoverCard.tsx
 #: src/app/Sidebar.tsx
 #: src/app/state/listsStore.ts
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
 msgid "运行失败"
 msgstr "运行失败"
+
+#. placeholder {0}: session.error
+#: src/app/SessionHoverCard.tsx
+msgid "运行失败 · {0}"
+msgstr "运行失败 · {0}"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "运行设置"

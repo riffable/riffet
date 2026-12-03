@@ -16,6 +16,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - The Mac sidebar gains a Team group: a member row expands to its conversations and can start a new conversation with that member, in the order arranged on the web.
 - The Team tab on iPhone and Android lists members in the order arranged in the web sidebar.
 - On the web, buttons, list rows, menu rows and fields use a tighter corner radius that matches the Mac; badges, key caps and small buttons get radii scaled to their height so they no longer look puffy.
+- Hovering a conversation in the web sidebar now shows a structured card (full title, status, Agent and model parameters, project and branch, linked task, activity time, and tags), shared with the tab bar.
 
 ### Fixes
 

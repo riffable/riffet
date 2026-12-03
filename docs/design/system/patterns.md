@@ -195,7 +195,8 @@
 - 列表开启任意非默认筛选（服务器范围、仅进行中、只看未读、显示已归档、标签）时，顶部呈现可清除胶囊，空状态对应当前筛选条件。
 - 项目分组模式下支持项目置顶，排序依次为置顶项目（内部同样按活跃优先）→ 含待确认 → 含运行中 → 按最近会话活动降序 → 空项目（活跃会话内待确认优先于运行中，同档按 `activeSince` 稳定排序；系统虚拟项目无活跃时排在普通项目之后，有活跃时同等上浮）。点击项目行直接折叠/展开，行尾 `+` 新建会话；折叠态空闲时在行尾聚合展示状态（待确认 > 运行中 > 未读），悬停时让位给操作按钮。
 - 时间视图下会话行平时只有标题和时间；悬停、键盘聚焦或菜单打开时，行尾时间切为 `⋯`，弱化的项目名同时浮在标题末尾、标题在其下渐隐，标题不重排；Mac 同样在悬停时浮出项目名（没有 `⋯`，时间保留）；手机在行内常显项目名；Web 侧栏支持 `↑ / ↓`、`← / →`、`Enter`、`/` 键盘导航。
-- Web 实现在 `apps/web/src/app/Sidebar.tsx`、`SidebarDestinationRows.tsx`、`sidebarDestinations.ts`、`settings/SidebarSection.tsx`。
+- 桌面端会话行（含成员下展开的会话）悬停 `450ms` 后在侧栏外侧显示 `SessionHoverCard`（复用标签栏同款 `bg-popover` 浮层卡片，行间滑过 `80ms` 快速切换，点击/滚动/打开菜单立即收起），展示完整标题、运行状态与错误摘要、Agent 与模型参数、项目/worktree/分支、关联任务、目标、精确活动时间与标签。
+- Web 实现在 `apps/web/src/app/Sidebar.tsx`、`SessionHoverCard.tsx`、`SidebarDestinationRows.tsx`、`sidebarDestinations.ts`、`settings/SidebarSection.tsx`。
 - Mac：M 类服务器偏好，沿用原生「自定义侧栏」配置入口。
 
 ##### 多服务器

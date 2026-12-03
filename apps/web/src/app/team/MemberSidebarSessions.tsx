@@ -20,13 +20,14 @@ export function orderMemberSessions(member: AgentMember, sessions: readonly Sess
 }
 
 /** One conversation under an expanded member row; its title sits on the sidebar's title axis. */
-export const MemberSessionRow = memo(function MemberSessionRow({ session, main, selected, mobile, time, onSelect }: {
+export const MemberSessionRow = memo(function MemberSessionRow({ session, main, selected, mobile, time, onSelect, onHover }: {
   session: Session;
   main: boolean;
   selected: boolean;
   mobile: boolean;
   time: string;
   onSelect: (session: Session) => void;
+  onHover?: (node: HTMLElement | undefined, session: Session) => void;
 }) {
   const { t } = useLingui();
   const title = main ? t`主对话` : (session.displayTitle ?? session.title) || t`未命名会话`;
@@ -36,7 +37,10 @@ export const MemberSessionRow = memo(function MemberSessionRow({ session, main, 
       selected={selected}
       aria-current={selected ? 'page' : undefined}
       onClick={() => onSelect(session)}
-      leading={<SessionIndicator session={session} mobile={mobile} selected={selected} />}
+      onPointerEnter={!mobile && onHover ? (event) => onHover(event.currentTarget, session) : undefined}
+      onPointerLeave={!mobile && onHover ? () => onHover(undefined, session) : undefined}
+      onPointerDown={!mobile && onHover ? () => onHover(undefined, session) : undefined}
+      leading={<SessionIndicator session={session} mobile={mobile} selected={selected} suppressTip={!mobile} />}
       // A step quieter than the member rows, so the list reads as theirs without indenting off the title axis.
       className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : 'px-2', !selected && 'text-fg-3')}
       trailing={<span className={cn('shrink-0 text-2xs tabular-nums', waiting ? 'text-warning' : mobile ? 'text-fg-3 opacity-70' : 'text-fg-4')}>{waiting ? t({ message: '待确认', context: 'workbench-session-pending' }) : time}</span>}

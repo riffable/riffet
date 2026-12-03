@@ -1,4 +1,4 @@
-import { MAX_VALUE, paramKind, type ModelParam } from '@contracts';
+import { isOn, MAX_VALUE, paramKind, type ModelParam } from '@contracts';
 
 export {
   MAX_VALUE, catalogEntry, catalogParams, catalogSelection, contextChoices, isOn, maxOption, nativeFastUnavailable,
@@ -40,4 +40,20 @@ export function paramHint(param: ModelParam): string {
     case 'toggle': return param.id === 'thinking' ? 'Reason before responding' : param.description ?? '';
     default: return '';
   }
+}
+
+export function selectionTags(params: ModelParam[]) {
+  const effort = params.find((param) => paramKind(param) === 'effort');
+  const thinking = params.find((param) => paramKind(param) === 'toggle' && param.id === 'thinking');
+  const fast = params.find((param) => paramKind(param) === 'fast');
+  const max = params.find((param) => paramKind(param) === 'max');
+  const context = params.find((param) => param.id === 'context' && paramKind(param) === 'select');
+  return {
+    // An empty value means "the family's own default", which the model's name already says; only a
+    // named effort is worth repeating next to it.
+    effort: thinking && !isOn(thinking) ? 'No thinking' : effort?.value && effort.value !== 'default' ? optionLabel(effort, effort.value) : undefined,
+    fast: Boolean(fast && isOn(fast)),
+    max: Boolean(max && isOn(max)),
+    context: context && context.value !== 'default' ? optionLabel(context, context.value) : undefined,
+  };
 }

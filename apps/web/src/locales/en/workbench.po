@@ -323,6 +323,8 @@ msgid "任务"
 msgstr "Task"
 
 #. placeholder {0}: item.number
+#. placeholder {0}: workItem.number
+#: src/app/SessionHoverCard.tsx
 #: src/app/SessionInfo.tsx
 msgid "任务 #{0}"
 msgstr "Task #{0}"
@@ -560,7 +562,7 @@ msgstr "Close tabs to the right"
 msgid "关闭标签"
 msgstr "Close tab"
 
-#: src/app/tabs/TabBar.tsx
+#: src/app/SessionHoverCard.tsx
 #: src/app/workspace/PaneTabItems.tsx
 msgid "关闭标签后仍在后台运行"
 msgstr "Keeps running in the background after the tab closes"
@@ -1025,6 +1027,11 @@ msgstr "Run coding Agents on your computer, check in and take over from any devi
 msgid "在终端中"
 msgstr "In terminal"
 
+#: src/app/SessionHoverCard.tsx
+msgctxt "session-hover-card"
+msgid "在终端中运行"
+msgstr "Running in terminal"
+
 #: src/app/ResumeInTerminalDialog.tsx
 msgid "在终端恢复"
 msgstr "Resume in terminal"
@@ -1247,6 +1254,7 @@ msgstr "Ready"
 msgid "已带入新建任务草稿"
 msgstr "Added to new task draft"
 
+#: src/app/SessionHoverCard.tsx
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
 msgid "已归档"
@@ -1842,6 +1850,7 @@ msgid "文件过大，仅显示前一部分"
 msgstr "File too large; showing only the first part"
 
 #: src/app/hostShortcuts.ts
+#: src/app/SessionHoverCard.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -2307,6 +2316,10 @@ msgstr "Earlier"
 #: src/app/plugins/PluginsPage.tsx
 msgid "有更新"
 msgstr "Updates"
+
+#: src/app/SessionHoverCard.tsx
+msgid "有未读回复"
+msgstr "Unread reply"
 
 #: src/app/AddProjectDialog.tsx
 #: src/app/DirectoryPicker.tsx
@@ -2831,6 +2844,7 @@ msgstr "Proceed now"
 msgid "等待任务结束"
 msgstr "Waiting for tasks to finish"
 
+#: src/app/SessionHoverCard.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -3224,6 +3238,7 @@ msgstr "Run"
 
 #: src/app/Header.tsx
 #: src/app/plugins/PluginTasksBlock.tsx
+#: src/app/SessionHoverCard.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -3231,16 +3246,27 @@ msgstr "Run"
 msgid "运行中"
 msgstr "Running"
 
+#. placeholder {0}: relativeTime(session.activeSince)
+#: src/app/SessionHoverCard.tsx
+msgid "运行中 · 已持续 {0}"
+msgstr "Running · {0}"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "运行中的任务会继续，插件功能立即撤下"
 msgstr "Running tasks continue; plugin features are withdrawn immediately"
 
+#: src/app/SessionHoverCard.tsx
 #: src/app/Sidebar.tsx
 #: src/app/state/listsStore.ts
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
 msgid "运行失败"
 msgstr "Run failed"
+
+#. placeholder {0}: session.error
+#: src/app/SessionHoverCard.tsx
+msgid "运行失败 · {0}"
+msgstr "Run failed · {0}"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "运行设置"

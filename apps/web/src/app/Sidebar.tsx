@@ -23,8 +23,8 @@ import { toast } from '@/lib/toast';
 import { cn, isJustNow, readStored, relativeTime, writeStored } from '@/lib/utils';
 import { createSidebarMatcher, isAssistantProject, matchesSidebarProject, matchesSidebarSession, sortSidebarProjectGroups, summarizeProjectGroup, type ProjectGroupSummary } from '@/lib/project-family';
 import { isActiveSession, sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
+import { SessionHoverCard, useHoverCard } from './SessionHoverCard';
 import { inSidebarServerScope, type useSidebarSessions } from './useSidebarSessions';
-import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { useLocale } from '@/lib/i18n';
 import { useShortcutHint } from './shortcuts';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
@@ -162,18 +162,18 @@ function offlineLabel(savedAt: number): string {
  * vertically aligned with the sidebar's navigation labels: terminal hold, running (task ring turns
  * in place of a separate spinner), waiting, unread, or the task's status ring.
  */
-export function SessionIndicator({ session, mobile, selected, taskStatus }: { session: Session; mobile: boolean; selected: boolean; taskStatus?: WorkItemStatus }) {
+export function SessionIndicator({ session, mobile, selected, taskStatus, suppressTip = false }: { session: Session; mobile: boolean; selected: boolean; taskStatus?: WorkItemStatus; suppressTip?: boolean }) {
   const { t } = useLingui();
   const running = session.state === 'running' || session.state === 'starting';
   // Finished while nobody looked; the open conversation is being read. A failure once read is shown
   // in the conversation itself, so the row drops its mark like any other read one.
   const unread = !selected && isDoneUnseen(session);
-  if (session.terminalHold) return <Tip label={t`在终端中`}><span role="img" aria-label={t`在终端中`} className="inline-flex text-fg-3"><IconSquareTerminal className="size-3.5" /></span></Tip>;
+  if (session.terminalHold) return <Tip label={t`在终端中`} disabled={suppressTip}><span role="img" aria-label={t`在终端中`} className="inline-flex text-fg-3"><IconSquareTerminal className="size-3.5" /></span></Tip>;
   if (running) {
     if (taskStatus) return <StatusIcon status={taskStatus} running />;
     return mobile
       ? <><Spinner className="size-3.5 text-fg-3" /><span className="sr-only">{t`运行中`}</span></>
-      : <Tip label={t`运行中`}><span role="img" aria-label={t`运行中`} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span></Tip>;
+      : <Tip label={t`运行中`} disabled={suppressTip}><span role="img" aria-label={t`运行中`} className="inline-flex"><Spinner className="size-3 text-fg-3" /></span></Tip>;
   }
   if (session.state === 'waiting') {
     return mobile
@@ -247,7 +247,7 @@ function TaskStatusSub({ workItemId }: { workItemId: string }) {
  * One conversation row. It takes plain values and the sidebar's stable callbacks, so a list update
  * re-renders only the rows whose conversation (or label) actually changed.
  */
-export const SessionRow = memo(function SessionRow({ session, selected, mobile, projectName, time, marked, hideTags, onSelect, onAction }: {
+export const SessionRow = memo(function SessionRow({ session, selected, mobile, projectName, time, marked, hideTags, onSelect, onAction, onHover }: {
   session: Session;
   selected: boolean;
   mobile: boolean;
@@ -261,6 +261,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   hideTags?: boolean;
   onSelect: (session: Session, keep?: boolean) => void;
   onAction: (session: Session, action: SessionAction) => void;
+  onHover?: (node: HTMLElement | undefined, session: Session) => void;
 }) {
   const { t } = useLingui();
   const { tabs, workspace } = useStores();
@@ -268,17 +269,16 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   const kept = useTabs((state) => state.tabs.some((tab) => tab.sessionId === session.id && !tab.preview));
   const deletable = useLists((state) => state.sessionDelete);
   const deleting = useDeletionLoading(session.id);
-  const backend = sessionBackend(session);
-  const label = useBackendLabel()(backend);
   const taskStatus = useWorkItems((state) => session.workItemId ? state.summaries?.find((entry) => entry.id === session.workItemId)?.status : undefined);
   // Remote conversations carry a quiet link icon with 1 peer, or its short alias when 2+ peers exist.
   const server = useServerBadge(session.id);
   const serverOffline = useServerAvailability({ objectId: session.id }).offline;
   const place = projectName;
   return (
-    <Tip side="right" label={`${label}${server ? ` · ${server.label}` : ''} · ${session.title}`}>
     <ListRow
-      onPointerEnter={place && !mobile ? measurePlace : undefined}
+      onPointerEnter={!mobile ? (event) => { if (place) measurePlace(event); onHover?.(event.currentTarget, session); } : undefined}
+      onPointerLeave={!mobile && onHover ? () => onHover(undefined, session) : undefined}
+      onPointerDown={!mobile && onHover ? () => onHover(undefined, session) : undefined}
       onFocus={place && !mobile ? measurePlace : undefined}
       onClick={(event) => {
         if (!mobile && event.altKey && !session.archivedAt) {
@@ -289,15 +289,15 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       }}
       selected={selected}
       aria-current={selected ? 'page' : undefined}
-      leading={<SessionIndicator session={session} mobile={mobile} selected={selected} taskStatus={taskStatus} />}
+      leading={<SessionIndicator session={session} mobile={mobile} selected={selected} taskStatus={taskStatus} suppressTip={!mobile} />}
       // The others recede a step so the selected row reads first. On desktop `px-2` matches the
       // primary nav and project rows so titles align on the same vertical axis.
       className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : 'px-2', session.archivedAt && 'opacity-60')}
       // Decoration, not controls: in `actions` a click on them would stay theirs and never open the row.
       trailing={<>
-      {marked && <Tip label={t`已收藏`}><span role="img" aria-label={t`已收藏`} className="inline-flex shrink-0 text-accent"><IconBookmarkFilled className="size-3.5" /></span></Tip>}
+      {marked && <Tip label={t`已收藏`} disabled={mobile || Boolean(onHover)}><span role="img" aria-label={t`已收藏`} className="inline-flex shrink-0 text-accent"><IconBookmarkFilled className="size-3.5" /></span></Tip>}
       {server && (
-        <Tip label={server.label}>
+        <Tip label={server.label} disabled={mobile || Boolean(onHover)}>
           {server.multiPeer ? (
             <span aria-label={server.label} className={cn('max-w-16 shrink-0 truncate rounded bg-subtle px-1 py-px font-mono text-2xs', server.offline ? 'text-warning' : 'text-fg-4')}>
               {server.alias}
@@ -356,7 +356,6 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
         </span>
       ) : session.title}
     </ListRow>
-    </Tip>
   );
 });
 
@@ -483,6 +482,7 @@ export function Sidebar(props: Props) {
   const { projects, sessions, selectedProjectId, selectedSessionId } = props;
   // The phone drawer keeps its own established look; the desktop restyle stops at the breakpoint.
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
+  const hover = useHoverCard<Session>({ disabled: mobile });
   const { rows, tags, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter,
     showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly } = props.sessionList;
   const hasLinkedServers = peerServers.length > 0;
@@ -677,6 +677,7 @@ export function Sidebar(props: Props) {
       time={relativeTime(sessionActivityAt(session))}
       onSelect={props.onSelectSession}
       onAction={props.onSessionAction}
+      onHover={hover.onHover}
     />
   );
 
@@ -980,7 +981,7 @@ export function Sidebar(props: Props) {
       <Collapse open={Boolean(bootErrorBanner)}>{heldBootErrorBanner}</Collapse>
       {insecureBanner}
 
-      <div ref={scrollRef} onKeyDown={handleScrollKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div ref={scrollRef} onScroll={hover.hideNow} onKeyDown={handleScrollKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {orderedTeam.length > 0 && props.onSelectMember && (
           <div data-sidebar-team className="mb-1">
             <div data-touch-row className={cn('group/team flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-1 h-7')}>
@@ -1112,6 +1113,7 @@ export function Sidebar(props: Props) {
                               mobile={mobile}
                               time={relativeTime(sessionActivityAt(item))}
                               onSelect={props.onSelectSession}
+                              onHover={hover.onHover}
                             />
                           ))}
                           {shown.length < memberSessions.length && (
@@ -1314,6 +1316,7 @@ export function Sidebar(props: Props) {
           {!mobile && <SidebarSettingsButton backend={props.backend} onOpen={() => props.onOpenSettings()} />}
         </div>
       </div>
+      {!mobile && hover.card && <SessionHoverCard session={hover.card.data} anchor={hover.card.anchor} placement="right" />}
     </nav>
   );
 }
