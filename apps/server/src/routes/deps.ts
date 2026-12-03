@@ -29,6 +29,7 @@ import type { WorkspaceService } from '../workspace/index.js';
 import type { TaskWorkspaceService } from '../task-workspaces/index.js';
 import type { RiffetMcpService } from '../riffet-mcp/service.js';
 import type { NoticeLog } from '../riffet-mcp/notices.js';
+import type { SessionQuestions } from '../work-items/questions.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { DeviceChannel } from '../riffet-mcp/devices.js';
 import type { DeviceAdb } from '../riffet-mcp/adb.js';
@@ -96,6 +97,8 @@ export interface RouteDeps {
   adb: DeviceAdb;
   /** Agent notices, announced on the lists stream. */
   notices: NoticeLog;
+  /** Questions conversations ask the owner (`ask_user`), the inbox's 要你回答 next to task questions. */
+  questions: SessionQuestions;
   /** Open SSE responses; the server's `preClose` hook ends them. */
   streams: Set<ServerResponse>;
   monitor: ServiceMonitor;

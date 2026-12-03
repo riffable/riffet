@@ -39,6 +39,8 @@ export interface AssistantRun {
   /** Time spent waiting for the owner to finish starting the Agent does not consume its run budget. */
   setupWaitAt?: number;
   setupWaitMs?: number;
+  /** When the owner's answer to its question reopened it; its time limit counts from here. */
+  reopenedAt?: string;
 }
 
 export interface AssistantRunMemberTarget {
@@ -72,6 +74,11 @@ export interface AssistantRunsDeps {
   push(sessionId: string, body: string, key: string): Promise<boolean>;
   /** Asked as a queued run's turn comes: false when its switch went off or what it was for has moved on, and it ends unstarted. */
   wanted?(run: AssistantRun): boolean;
+  /**
+   * The run's conversation asked the owner with `ask_user` and waits for the answer (docs/TASK-BOARD.md §7): it is not
+   * archived when the run ends, and an `ask` report adds no notice or push of its own, the question being both.
+   */
+  waitsOnOwner?(sessionId: string): boolean;
 }
 
 const ACTIVE: ReadonlySet<Session['state']> = new Set(['starting', 'running', 'cancelling']);
@@ -151,6 +158,17 @@ export class AssistantRuns {
   }
   get(id: string): AssistantRun | undefined { return this.parse(this.db.prepare('SELECT json FROM assistant_runs WHERE id=?').get(id)); }
   private byKey(key: string): AssistantRun | undefined { return this.parse(this.db.prepare('SELECT json FROM assistant_runs WHERE key=?').get(key)); }
+  /**
+   * The owner answered the question the run's conversation asked: the run goes on in that conversation, reporting
+   * again, and ends (and is archived) as any run does when it stops. Its slot counts against nothing new.
+   */
+  reopen(sessionId: string): void {
+    const run = this.bySession(sessionId);
+    if (!run || run.state === 'running' || run.state === 'queued') return;
+    const { outcome: _outcome, text: _text, pushed: _pushed, error: _error, endedAt: _endedAt, ...rest } = run;
+    this.write({ ...rest, state: 'running', reopenedAt: new Date().toISOString() });
+  }
+
   bySession(sessionId: string): AssistantRun | undefined { return this.parse(this.db.prepare('SELECT json FROM assistant_runs WHERE session_id=?').get(sessionId)); }
   private inState(state: RunState): AssistantRun[] { return this.db.prepare('SELECT json FROM assistant_runs WHERE state=? ORDER BY created_at').all(state).map(row => this.parse(row)!); }
   /** The latest runs, newest first. */
@@ -317,15 +335,18 @@ export class AssistantRuns {
     const clean = text?.trim().slice(0, 2000);
     const owner = this.ownerOf(run);
     const targetMain = this.resolveMainSession(owner, mainSessionId);
-    const reported: AssistantRun = { ...run, outcome, ...(clean ? { text: clean } : {}), ...(outcome === 'ask' ? { pushed: false } : {}) };
+    // Asked with `ask_user`: the question in the inbox is the notice and the push.
+    const asked = outcome === 'ask' && Boolean(this.deps.waitsOnOwner?.(sessionId));
+    const reported: AssistantRun = { ...run, outcome, ...(clean ? { text: clean } : {}), ...(outcome === 'ask' && !asked ? { pushed: false } : {}) };
     this.deps.store.transaction(() => {
       this.write(reported);
       if (outcome === 'silent' || !clean) return;
       if (outcome === 'ask' && run.job === 'supervise' && run.subject) { this.deps.markStuck(run.subject, clean); return; }
+      if (outcome === 'ask' && asked) return;
       this.addPending(run.id, clean, owner);
       if ((outcome === 'ask' || outcome === 'tell') && targetMain) this.deps.notice(targetMain, clean);
     });
-    if (outcome === 'ask') void this.deliverPush(reported, targetMain);
+    if (outcome === 'ask' && !asked) void this.deliverPush(reported, targetMain);
     return reported;
   }
 
@@ -373,7 +394,7 @@ export class AssistantRuns {
       // error, failed.
       const failed = !run.outcome && (!session || session.state === 'failed' || session.state === 'waiting');
       this.write({ ...run, state: failed ? 'failed' : 'done', ...(run.outcome ? {} : { outcome: 'silent' as const }), ...(failed ? { error: session?.error ?? (session?.state === 'waiting' ? 'Stopped on a prompt nobody answers' : 'Its conversation is gone') } : {}), endedAt: new Date().toISOString() });
-      if (session && !session.archivedAt) { try { await this.deps.archive(sessionId); } catch { /* the next sweep */ } }
+      if (session && !session.archivedAt && !this.deps.waitsOnOwner?.(sessionId)) { try { await this.deps.archive(sessionId); } catch { /* the next sweep */ } }
     } finally { this.finishing.delete(run.id); }
     await this.prune();
     void this.pump();
@@ -429,7 +450,7 @@ export class AssistantRuns {
       const current = this.trackSetupWait(run, session);
       if (current.setupWaitAt !== undefined) continue;
       if (this.settled(session)) await this.finish(run.sessionId);
-      else if (Date.now() - Date.parse(session.createdAt) - (current.setupWaitMs ?? 0) > RUN_LIMIT_MS) {
+      else if (Date.now() - Date.parse(current.reopenedAt ?? session.createdAt) - (current.setupWaitMs ?? 0) > RUN_LIMIT_MS) {
         this.fail(run.id, 'Took too long');
         try { await this.deps.archive(run.sessionId); } catch { /* the next sweep */ }
       }

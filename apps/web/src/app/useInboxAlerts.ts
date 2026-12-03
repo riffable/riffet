@@ -42,6 +42,7 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
   const { approvals: approvalsStore } = useStores();
   const approvalsList = useApprovals((state) => state.approvals);
   const inboxNotices = useApprovals((state) => state.notices);
+  const inboxQuestions = useApprovals((state) => state.questions);
   const approvalsLoaded = useApprovals((state) => state.loaded);
   const [inboxAlerts, setInboxAlerts] = useState<InboxAlertItem[]>([]);
   const seenInboxRef = useRef<Set<string> | undefined>(undefined);
@@ -96,6 +97,7 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
     const keys = new Set([
       ...approvalsList.map((item) => `approval:${item.pluginId}:${item.id}`),
       ...inboxNotices.filter((item) => !item.readAt).map((item) => `notice:${item.id}`),
+      ...inboxQuestions.map((item) => `question:${item.id}`),
     ]);
     // Drop any floating alerts that have since been read, resolved, or deleted.
     setInboxAlerts((current) => {
@@ -139,6 +141,13 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
         pushNativeNotification(key, headline, () => ctx.openNoticeFromAlert(notice));
       }
     }
+    // A question waits in the inbox until answered, so it gets the browser notification and the count, no floating alert.
+    for (const question of inboxQuestions) {
+      const key = `question:${question.id}`;
+      if (previous.has(key) || (ctx.inboxOpen && document.visibilityState === 'visible')) continue;
+      const headline = [question.senderName, question.text].filter(Boolean).join(' · ').slice(0, 120);
+      pushNativeNotification(key, headline, () => ctx.openPage('inbox'));
+    }
     if (incoming.length > 0) {
       // Latest arrival sits on top of the stack; older unread items peek behind it.
       setInboxAlerts((current) => {
@@ -146,7 +155,7 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
         return [...incoming.reverse(), ...current.filter((item) => !incomingKeys.has(item.key))];
       });
     }
-  }, [approvalsLoaded, approvalsList, inboxNotices]);
+  }, [approvalsLoaded, approvalsList, inboxNotices, inboxQuestions]);
 
   // Dismiss matching floating alerts as soon as the reader enters Inbox or the target conversation.
   useEffect(() => {
@@ -158,7 +167,7 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
     });
   }, [inboxOpen, isViewingNotice]);
   const unreadNoticeCount = useMemo(() => inboxNotices.filter((item) => !item.readAt).length, [inboxNotices]);
-  const inboxUnreadCount = approvalsList.length + unreadNoticeCount;
+  const inboxUnreadCount = inboxQuestions.length + approvalsList.length + unreadNoticeCount;
 
   return { inboxAlerts, inboxUnreadCount, openNoticeFromAlert, markNoticeReadFromAlert, dismissInboxAlert, onUserMenuOpenChange };
 }

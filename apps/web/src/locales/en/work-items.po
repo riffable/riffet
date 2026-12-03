@@ -115,6 +115,11 @@ msgstr "Task details"
 msgid "会话"
 msgstr "Sessions"
 
+#: src/app/work-items/InboxPage.tsx
+msgctxt "inbox-question-sender"
+msgid "会话"
+msgstr "Conversation"
+
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "会话会保留，只是不再属于它。删除后无法恢复。"
 msgstr "Its conversations stay but no longer belong to it. This can’t be undone."
@@ -163,7 +168,7 @@ msgstr "Dismiss notification"
 msgid "再开一个会话"
 msgstr "New conversation"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "写下回答…"
 msgstr "Write an answer…"
 
@@ -233,7 +238,7 @@ msgstr "Post comment"
 msgid "发送"
 msgstr "Send"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "发送回答"
 msgstr "Send answer"
 
@@ -243,7 +248,7 @@ msgstr "Send answer"
 msgid "取消"
 msgstr "Cancel"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "回答"
 msgstr "Answer"
 
@@ -410,7 +415,7 @@ msgctxt "work-item-assignee"
 msgid "我"
 msgstr "Me"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "或者写下回答…"
 msgstr "Or write an answer…"
 
@@ -529,7 +534,7 @@ msgstr "Inconclusive"
 msgid "无法发表评论"
 msgstr "Couldn’t post the comment"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "无法发送回答"
 msgstr "Couldn't send the answer"
 
@@ -789,6 +794,10 @@ msgstr "Abilities"
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "自动追踪"
 msgstr "Tracked"
+
+#: src/app/work-items/InboxPage.tsx
+msgid "要你回答"
+msgstr "Needs your answer"
 
 #: src/app/work-items/NewWorkItemDialog.tsx
 msgid "要做什么"

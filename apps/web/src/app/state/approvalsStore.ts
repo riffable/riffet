@@ -1,4 +1,4 @@
-import type { PluginApproval, RiffetNotice } from '@contracts';
+import type { PluginApproval, RiffetNotice, SessionQuestion } from '@contracts';
 import { api } from '@/lib/api';
 import { HttpError } from '@/lib/errors';
 import { createStore } from '@/lib/store';
@@ -12,6 +12,8 @@ export interface ApprovalsState {
   approvals: PluginApproval[];
   /** Explicit messages sent to the owner's Inbox (team members' `notify_user`, wake-ups, plugin notices). */
   notices: RiffetNotice[];
+  /** Questions conversations outside a task wait on (`ask_user`); task questions stay on their task. */
+  questions: SessionQuestion[];
   /** True once the initial read has completed, so clients only alert on items arriving afterwards. */
   loaded: boolean;
 }
@@ -23,15 +25,16 @@ const keyOf = (approval: Pick<PluginApproval, 'pluginId' | 'id'>) => `${approval
  * Deliberately excludes work-item board status transitions so the Inbox stays high-signal.
  */
 export function createApprovalsStore(lists: Pick<ListsStore, 'onPluginApprovals' | 'onInbox'>) {
-  const store = createStore<ApprovalsState>({ approvals: [], notices: [], loaded: false });
+  const store = createStore<ApprovalsState>({ approvals: [], notices: [], questions: [], loaded: false });
   let timer: number | undefined;
   let ticket = 0;
 
   const read = async () => {
     const begun = ++ticket;
-    const [approvalsResult, noticesResult] = await Promise.allSettled([
+    const [approvalsResult, noticesResult, questionsResult] = await Promise.allSettled([
       api.pluginApprovals(),
       api.inboxNotices(),
+      api.inboxQuestions(),
     ]);
     if (begun !== ticket) return;
     const current = store.get();
@@ -45,7 +48,12 @@ export function createApprovalsStore(lists: Pick<ListsStore, 'onPluginApprovals'
       : noticesResult.reason instanceof HttpError && noticesResult.reason.status === 404
         ? []
         : current.notices;
-    store.set({ approvals, notices, loaded: true });
+    const questions = questionsResult.status === 'fulfilled'
+      ? questionsResult.value.questions
+      : questionsResult.reason instanceof HttpError && questionsResult.reason.status === 404
+        ? []
+        : current.questions;
+    store.set({ approvals, notices, questions, loaded: true });
   };
   const later = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void read(), PUSH_DEBOUNCE_MS); };
 
@@ -62,6 +70,12 @@ export function createApprovalsStore(lists: Pick<ListsStore, 'onPluginApprovals'
       ticket += 1;
       store.set((current) => ({ approvals: current.approvals.filter((entry) => keyOf(entry) !== keyOf(approval)) }));
       return result;
+    },
+    /** One answer per question, so its id is the command id and a retry sends nothing twice. Failure is the caller's to show. */
+    async answerQuestion(question: SessionQuestion, text: string) {
+      await api.answerInboxQuestion(question.id, { text, commandId: question.id });
+      ticket += 1;
+      store.set((current) => ({ questions: current.questions.filter((entry) => entry.id !== question.id) }));
     },
     async markNoticeRead(id: string) {
       const now = new Date().toISOString();

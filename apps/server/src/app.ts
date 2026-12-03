@@ -80,6 +80,7 @@ import { registerMarkRoutes } from './routes/marks.js';
 import { registerWorkItemRoutes } from './routes/work-items.js';
 import { registerTeamRoutes } from './routes/team.js';
 import { registerPluginApprovalRoutes } from './routes/plugin-approvals.js';
+import { taskPart } from './prompts/index.js';
 import { PluginApprovals } from './plugins/approvals.js';
 import { AssistantBoard, Supervision, Verification, WorkItemService, assistantInstructionsFile, assistantProject, isSystemCommand, type AssistantWork } from './work-items/index.js';
 import { ensureAssistantHome, globalUserProfilePath, type AssistantHome } from './assistant/home.js';
@@ -92,6 +93,7 @@ import { createAssistantWorkbenchQueries, workbenchReads } from './assistant/wor
 import { assistantEventsRead } from './assistant/plugin-events.js';
 import { syncPluginPacks } from './assistant/plugin-packs.js';
 import { Consolidation } from './assistant/consolidation.js';
+import { briefLanguage } from './orchestration/brief.js';
 import { nextCronTime, parseCron } from './orchestration/cron.js';
 import { assistantSearch } from './search/assistant-search.js';
 import { registerShareRoutes } from './routes/shares.js';
@@ -126,6 +128,7 @@ import { registerCommandRoutes } from './plugins/commands.js';
 import { registerQueryRoutes } from './plugins/queries.js';
 import { AppearanceService } from './appearance/index.js';
 import { attentionRead } from './work-items/assistant-tools.js';
+import { SessionQuestions } from './work-items/questions.js';
 import { CapabilityCatalog } from './riffet-mcp/capability-catalog.js';
 import { WorkbenchAppearance } from './riffet-mcp/workbench-appearance.js';
 import { registerWorkbenchAppearanceRoutes } from './routes/workbench-appearance.js';
@@ -263,6 +266,18 @@ export async function createApp(options: AppOptions = {}) {
   // Each conversation's Riffet MCP server (docs/DEVICES.md §2): built before the backends, whose launches carry it.
   const riffetMcpCredentials=new RiffetMcpCredentials(store,stateDir);
   const notices=new NoticeLog(store);
+  // docs/TASK-BOARD.md §7: what a conversation outside a task asks the owner (`ask_user`). The answer reopens a background
+  // run's archived conversation before it goes in; a run's question is its push.
+  const questions=new SessionQuestions({db:store.db,
+    format:(question,answer)=>taskPart(briefLanguage([question.text,answer]),'answer',{question:question.text,answer}),
+    send:async(sessionId,text,commandId)=>{
+      if(store.getSession(sessionId).archivedAt)await patchSession(deps,sessionId,{archived:false});
+      // Reopened right before the message goes in (synchronously), so a sweep in between cannot end the run again.
+      assistantRuns?.reopen(sessionId);
+      orchestration.message(sessionId,text,commandId);
+    },
+    opened:question=>{void push.notice(question.sessionId,question.text,`question-${question.id}`).catch(()=>undefined);}});
+  store.onRunChanged(run=>{if(run.state==='queued')questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
@@ -291,7 +306,7 @@ export async function createApp(options: AppOptions = {}) {
   let sessionMessagesRef:SessionMessageService|undefined;
   let teamRef:AgentTeamService|undefined;
   let pluginAgentsRef:((pluginId:import('@riffet/plugin-api').PluginManifest['id'])=>import('@riffet/plugin-api').PluginAgentHost)|undefined;
-  const riffetMcp=new RiffetMcpService({agentCalls:()=>agentCallsRef,sessionMessages:()=>sessionMessagesRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true});
+  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,sessionMessages:()=>sessionMessagesRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its tmux server goes with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()}});
   // Warm CLIs a previous process reserved have no page left to renew them.
@@ -605,7 +620,7 @@ export async function createApp(options: AppOptions = {}) {
       ? (member.capabilities.workbenchAdmin && member.sessionMode==='continuous' && (member.mainSessionId===session.id || (project.system==='assistant' && project.mainSessionId===session.id)))
       : (project.system==='assistant' && project.mainSessionId===session.id);
     if(allowed) workbenchAppearance.bind(request,run);
-  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},workItems,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,tasks,dispatch,orchestration,titles,riffetMcp,devices,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
+  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,tasks,dispatch,orchestration,titles,riffetMcp,devices,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
   registerAuthRoutes(app,deps);
   registerBackendRoutes(app,deps);
   // `serverId` stays across restarts (pushes name it as `server`); `instanceId` is this process.
@@ -646,7 +661,7 @@ export async function createApp(options: AppOptions = {}) {
   registerAgentCallRoutes(app,{store,agentCalls});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
-  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices,agentCalls,riffetMcp,planFiles,
+  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids)questions.forget(id);}},agentCalls,riffetMcp,planFiles,
     onCleanupError:(sessionId,error)=>app.log.warn({err:error,sessionId},'deleted conversation file cleanup failed; retrying on next start')});
   deletionRef=deletion;
   // Seat conversations outlive a restart with their discussion; one no seat holds (its discussion is gone, or it was
@@ -779,6 +794,7 @@ export async function createApp(options: AppOptions = {}) {
       return {memberId:member.id,project,choice,mainSessionId:memberMain(member.id),dailyRuns:memberDailyLimit(member.id)};
     },
     mainSessionOf:memberMain,
+    waitsOnOwner:sessionId=>questions.isOpen(sessionId),
     dailyLimit:memberDailyLimit,
     start:(body,text,origin,ids)=>orchestration.start(body,text,origin,ids),
     archive:async sessionId=>{await patchSession(deps,sessionId,{archived:true});},

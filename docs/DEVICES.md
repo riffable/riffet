@@ -30,7 +30,7 @@ Riffet MCP **只在每次启动 CLI 时注入**，不写入各后端的全局配
 
 ### 工具组：按对话选择
 
-Riffet 自己的基础工具在支持按次注入的后端里**始终带上**（快速对话除外）：`read_context`（会话引用）、`schedule_wakeup` / `cancel_wakeup` / `list_wakeups`、`schedule_task`、`notify_user`、`list_devices`（只列本对话可用的设备）。它们很小，不让用户选。
+Riffet 自己的基础工具在支持按次注入的后端里**始终带上**（快速对话除外）：`read_context`（会话引用）、`schedule_wakeup` / `cancel_wakeup` / `list_wakeups`、`schedule_task`、`notify_user`、`ask_user`（收件箱的提问，[TASK-BOARD.md](TASK-BOARD.md) §7）、`list_devices`（只列本对话可用的设备）。它们很小，不让用户选。
 
 插件也可以提供工具组（`<pluginId>/<name>`，如浏览器 `riffet.browser/browser`，见 [BROWSER.md](BROWSER.md) §2）：同样在「技能与工具」里按对话勾选，排在设备之前；插件关闭时已选的组保留在快照里但不注入，调用得 `TOOL_NOT_AVAILABLE`。
 
@@ -92,6 +92,7 @@ Riffet 自己的基础工具在支持按次注入的后端里**始终带上**（
 | `schedule_wakeup({at \| inMinutes, note})` | `at` 须带时区；`inMinutes` 0.5–43200；最远 30 天，每会话最多 20 个待触发 |
 | `cancel_wakeup({id})`、`list_wakeups()` | 只作用于本会话的唤醒 |
 | `notify_user({title?, body})` | `body` 最多 2000 字 |
+| `ask_user({question, options?})` | `question` 最多 4000 字，`options` 至多 6 个；问完结束这一轮，回答作为下一条消息发来 |
 | `list_devices()` | 本会话快照里仍配对的设备的 `DeviceInfo`（§3）；没选设备时为空 |
 
 不做 `ask_user`：普通提问用各 CLI 自带的提问工具，已走 Riffet 的等待确认、通知与通知内回答；定时执行前的授权由 `device_authorize` 在手机上确认（§3「协议（R3，T1）」）。

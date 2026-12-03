@@ -115,6 +115,11 @@ msgstr ""
 msgid "会话"
 msgstr ""
 
+#: src/app/work-items/InboxPage.tsx
+msgctxt "inbox-question-sender"
+msgid "会话"
+msgstr ""
+
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "会话会保留，只是不再属于它。删除后无法恢复。"
 msgstr ""
@@ -163,7 +168,7 @@ msgstr ""
 msgid "再开一个会话"
 msgstr ""
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "写下回答…"
 msgstr ""
 
@@ -233,7 +238,7 @@ msgstr ""
 msgid "发送"
 msgstr ""
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "发送回答"
 msgstr ""
 
@@ -243,7 +248,7 @@ msgstr ""
 msgid "取消"
 msgstr ""
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "回答"
 msgstr ""
 
@@ -410,7 +415,7 @@ msgctxt "work-item-assignee"
 msgid "我"
 msgstr ""
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "或者写下回答…"
 msgstr ""
 
@@ -529,7 +534,7 @@ msgstr ""
 msgid "无法发表评论"
 msgstr ""
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "无法发送回答"
 msgstr ""
 
@@ -788,6 +793,10 @@ msgstr ""
 
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "自动追踪"
+msgstr ""
+
+#: src/app/work-items/InboxPage.tsx
+msgid "要你回答"
 msgstr ""
 
 #: src/app/work-items/NewWorkItemDialog.tsx

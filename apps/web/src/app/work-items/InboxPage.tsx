@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState, Segmented, Spinner, StatusDot } from '@/components/ui/controls';
 import { SearchField } from '@/components/ui/search-field';
 import { Tip } from '@/components/ui/tooltip';
-import { IconCheck, IconInbox, IconMessageSquareText, IconShieldCheck, IconTrash2 } from '@/components/icons';
+import { IconCheck, IconInbox, IconMessageCircleQuestion, IconMessageSquareText, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { relativeTime } from '@/lib/i18n/format';
 import { cn } from '@/lib/utils';
 import { PageScaffold, usePageVisit } from '../PageScaffold';
@@ -13,6 +13,7 @@ import { Markdown } from '../session/Markdown';
 import { useApprovals, useStores } from '../state/stores';
 import { SectionHeading } from './parts';
 import { ApprovalRow } from './ApprovalRow';
+import { QuestionCard } from './QuestionCard';
 
 type FilterMode = 'unread' | 'all';
 
@@ -38,6 +39,7 @@ export function InboxPage({
   const { approvals: inboxStore, nav } = useStores();
   const allApprovals = useApprovals((state) => state.approvals);
   const allNotices = useApprovals((state) => state.notices);
+  const allQuestions = useApprovals((state) => state.questions);
   const loaded = useApprovals((state) => state.loaded);
   const visit = usePageVisit('inbox');
   const { filter = 'unread', query = '' } = visit.state.inbox ?? {};
@@ -56,11 +58,15 @@ export function InboxPage({
 
   const needle = query.trim().toLowerCase();
   const unreadNoticeCount = useMemo(() => allNotices.filter((item) => !item.readAt).length, [allNotices]);
-  const unreadTotal = allApprovals.length + unreadNoticeCount;
+  const unreadTotal = allQuestions.length + allApprovals.length + unreadNoticeCount;
 
   const approvals = useMemo(
     () => allApprovals.filter((approval) => !needle || `${approval.title}\n${approval.body}\n${approval.pluginName}`.toLowerCase().includes(needle)),
     [allApprovals, needle],
+  );
+  const questions = useMemo(
+    () => allQuestions.filter((question) => !needle || `${question.text}\n${question.options?.join('\n') ?? ''}\n${question.senderName ?? ''}`.toLowerCase().includes(needle)),
+    [allQuestions, needle],
   );
   const notices = useMemo(
     () => allNotices.filter((notice) => {
@@ -71,8 +77,8 @@ export function InboxPage({
     [allNotices, filter, needle],
   );
 
-  const shownCount = approvals.length + notices.length;
-  const hasAny = allApprovals.length > 0 || allNotices.length > 0;
+  const shownCount = questions.length + approvals.length + notices.length;
+  const hasAny = allQuestions.length > 0 || allApprovals.length > 0 || allNotices.length > 0;
 
   return (
     <PageScaffold
@@ -118,6 +124,16 @@ export function InboxPage({
             title={needle ? t`没有匹配的条目` : filter === 'unread' && hasAny ? t`没有未处理的条目` : t`收件箱为空`}
             description={needle ? undefined : filter === 'unread' && hasAny ? t`切换到「全部」可查看历史消息` : t`插件待确认操作，以及团队成员主动发给你的重要消息会出现在这里`}
           />
+        )}
+
+        {questions.length > 0 && (
+          <section className="flex flex-col gap-2">
+            <SectionHeading icon={<IconMessageCircleQuestion />} count={questions.length}><Trans>要你回答</Trans></SectionHeading>
+            {questions.map((question) => (
+              <QuestionCard key={question.id} question={question} label={question.senderName || t({ message: '会话', context: 'inbox-question-sender' })} onOpenSession={onOpenSession}
+                onAnswer={(text) => inboxStore.answerQuestion(question, text)} />
+            ))}
+          </section>
         )}
 
         {approvals.length > 0 && (

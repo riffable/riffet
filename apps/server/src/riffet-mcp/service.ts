@@ -69,7 +69,9 @@ function serverGroupIds(session: Session): string[] {
   return (session.toolGroups ?? []).filter(group => group.startsWith(SERVER_GROUP_PREFIX)).map(group => group.slice(SERVER_GROUP_PREFIX.length));
 }
 
-export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
+/** Questions outside a task (`ask_user`, `work-items/questions.ts`); handed in by the root. */
+export interface SessionQuestionTools { ask(sessionId: string, text: unknown, options: unknown, senderName?: string): { id: string } }
+export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; questions?: () => SessionQuestionTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   activeWorkbenchRun?(sessionId: string): string | undefined;
@@ -678,6 +680,15 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         if (!body) throw new AppError('INVALID_ARGUMENT', 'body is required');
         const notice = this.deps.notices.add({ sessionId: session.id, ...(title ? { title } : {}), body, source: 'agent' });
         return textResult({ delivered: { id: notice.id, createdAt: notice.createdAt } });
+      }
+      case 'ask_user': {
+        // A task's conversation asks on its task, so the question shows there and the answer follows the task's rules.
+        if (session.workItemId && this.deps.workItems?.()) return this.callTask(session, 'task_ask', args);
+        const questions = this.deps.questions?.();
+        if (!questions) return errorResult('TOOL_NOT_AVAILABLE', 'ask_user is not available yet; try again shortly');
+        const member = this.memberOf(session);
+        const asked = questions.ask(session.id, args.question, args.options, member?.name ?? session.displayTitle ?? session.title);
+        return textResult({ asked: { id: asked.id }, next: 'End your turn now. The answer will arrive as your next message.' });
       }
       case 'list_devices': {
         const usable = new Set(this.devicesOf(session));

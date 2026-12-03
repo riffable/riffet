@@ -67,6 +67,14 @@ export const TOOLS: readonly ToolDefinition[] = [
     }, ['body']),
   },
   {
+    name: 'ask_user',
+    description: 'Ask the user something only they can decide (a choice between approaches, a go-ahead, information you cannot find). Offer options when there are clear choices; the user may still answer in their own words. It reaches their inbox and phone; after asking, end your turn: the answer arrives as your next message. Do not use it for tool permission, which reaches the user on its own, or for news that needs no answer (notify_user).',
+    inputSchema: object({
+      question: { type: 'string', description: 'The question, at most 4000 characters.' },
+      options: { type: 'array', items: { type: 'string' }, description: 'Up to 6 short choices.' },
+    }, ['question']),
+  },
+  {
     name: 'list_devices',
     description: 'List the devices this conversation may use: whether each is online now, the capabilities it reports, and whether it allows being controlled. Empty when the user gave this conversation no device.',
     inputSchema: object(),

@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
-import type { InboxNoticeList, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice } from '../../../../packages/contracts/src/index.js';
+import type { InboxNoticeList, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, SessionQuestion, SessionQuestionList } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { RouteDeps } from './deps.js';
 
 /**
  * Riffet Inbox endpoints: plugin write approvals (`GET /api/plugin-approvals`) and explicit user-facing
  * notices (`GET /api/inbox/notices`, e.g. from team members calling `notify_user`). Global scope:
- * the link policy denies both to peers, and clients read only their entry server's inbox.
+ * the link policy denies both to peers, and clients read only their entry server's inbox. Also the questions
+ * conversations outside a task ask the owner (`GET /api/inbox/questions`, docs/TASK-BOARD.md §7).
  */
 export function registerPluginApprovalRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { pluginApprovals, notices, store } = deps;
@@ -27,6 +28,14 @@ export function registerPluginApprovalRoutes(app: FastifyInstance, deps: RouteDe
   /** The plugin does the write; its refusal is the answer and the approval stays. */
   app.post<{ Params: { pluginId: string; id: string }; Body: Partial<PluginApprovalDecision> }>('/api/plugin-approvals/:pluginId/:id/decide',
     async (request): Promise<PluginApprovalResult> => pluginApprovals.decide(request.params.pluginId, request.params.id, request.body?.actionId));
+
+  // A question of an archived conversation waits hidden: answering it would reopen what the owner put away.
+  const visible = (question: SessionQuestion): boolean => {
+    try { return !store.getSession(question.sessionId).archivedAt; } catch { return false; }
+  };
+  app.get('/api/inbox/questions', async (): Promise<SessionQuestionList> => ({ questions: deps.questions.list().filter(visible) }));
+  app.post<{ Params: { id: string }; Body: { text?: unknown; commandId?: unknown } }>('/api/inbox/questions/:id/answer',
+    async (request): Promise<{ question: SessionQuestion }> => ({ question: await deps.questions.answer(request.params.id, request.body?.text, request.body?.commandId) }));
 
   app.get('/api/inbox/notices', async (): Promise<InboxNoticeList> => ({ notices: notices.listAll().map(enrichNotice) }));
   app.post<{ Params: { id: string } }>('/api/inbox/notices/:id/read', async (request) => {

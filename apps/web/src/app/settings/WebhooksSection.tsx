@@ -172,7 +172,7 @@ function EndpointDialog({ endpoint, onOpenChange, onSaved }: { endpoint?: Webhoo
         </Field>
         <Field label={t`校验`}>
           <RadioGroup ariaLabel={t`校验`} value={verification} onValueChange={setVerification} options={[
-            { value: 'hmac-sha256', label: t`HMAC-SHA256 签名`, description: 'GitHub、Gitea' },
+            { value: 'hmac-sha256', label: t`HMAC-SHA256 签名`, description: 'GitHub, Gitea' },
             { value: 'token', label: t`Bearer 令牌` },
           ]} />
         </Field>

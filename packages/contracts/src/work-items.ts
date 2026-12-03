@@ -99,6 +99,24 @@ export interface WorkItemQuestion {
 }
 
 /**
+ * A question any conversation asked the owner with `ask_user` (docs/TASK-BOARD.md §7), outside a task: the inbox's
+ * 要你回答 lists it, and the answer goes to that conversation as its next message. A task's conversation asks with
+ * `task_ask` and its question lives on the task (`WorkItemQuestion`).
+ */
+export interface SessionQuestion {
+  id: string;
+  sessionId: string;
+  text: string;
+  /** Choices the agent offered; the owner may still answer in their own words. */
+  options?: string[];
+  at: string;
+  /** Who asked: the team member, else the conversation's title. */
+  senderName?: string;
+}
+/** `GET /api/inbox/questions`. */
+export interface SessionQuestionList { questions: SessionQuestion[] }
+
+/**
  * A command a conversation ran, read by the server from the conversation's own tool events, never
  * from what the agent says about it. `exitCode` when the CLI reports one; otherwise `result` is the
  * CLI's own success or failure, or `unknown`.
@@ -256,5 +274,5 @@ export interface SessionWorkItemRequest { workItemId: string | 'new' | null }
 
 export const WORK_ITEM_LIMITS = {
   title: 200, description: 20_000, labels: 10, label: 32, comment: 20_000,
-  criteria: 10, criterion: 500, blockedBy: 10, summary: 20_000, note: 2_000, watchNote: 500, question: 4_000, options: 6, option: 200,
+  criteria: 10, criterion: 500, blockedBy: 10, summary: 20_000, note: 2_000, watchNote: 500, question: 4_000, options: 6, option: 200, openQuestions: 50,
 } as const;

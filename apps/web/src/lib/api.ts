@@ -5,7 +5,7 @@ import type {
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
   AgentMember, AgentMemberCreate, AgentMemberList, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
-  AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList,
+  AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList, SessionQuestion, SessionQuestionList,
   NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
   WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
   CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, LinkAuditEntry, LinkInfo, LinkInviteRequest,
@@ -723,6 +723,9 @@ export const api = {
   decidePluginApproval: (pluginId: string, id: string, body: PluginApprovalDecision) => request<PluginApprovalResult>(`/api/plugin-approvals/${encodeURIComponent(pluginId)}/${encodeURIComponent(id)}/decide`, json('POST', body)),
   /** Explicit messages sent to the owner's Inbox (e.g. from team members via `notify_user`). */
   inboxNotices: (signal?: AbortSignal) => request<InboxNoticeList>('/api/inbox/notices', { signal }),
+  /** Questions conversations outside a task ask the owner (`ask_user`); the answer goes into the asking conversation. */
+  inboxQuestions: (signal?: AbortSignal) => request<SessionQuestionList>('/api/inbox/questions', { signal }),
+  answerInboxQuestion: (id: string, body: { text: string; commandId: string }) => request<{ question: SessionQuestion }>(`/api/inbox/questions/${encodeURIComponent(id)}/answer`, json('POST', body)),
   markInboxNoticeRead: (id: string) => request<{ notice: RiffetNotice }>(`/api/inbox/notices/${encodeURIComponent(id)}/read`, { method: 'POST' }),
   markAllInboxNoticesRead: () => request<{ count: number }>('/api/inbox/notices/read-all', { method: 'POST' }),
   deleteInboxNotice: (id: string) => request<{ ok: true }>(`/api/inbox/notices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
