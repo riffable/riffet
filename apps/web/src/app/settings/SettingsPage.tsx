@@ -390,7 +390,7 @@ export function SettingsPage({
   };
 
   const backFromMobileDetail = () => nav.back(() => {
-    if (detail) nav.setSettingsDetail(detail.kind === 'channel' && detail.card ? { kind: 'channel', accountId: detail.accountId } : undefined);
+    if (detail) nav.setSettingsDetail(detail.kind === 'channel' && (detail.card || detail.chat) ? { kind: 'channel', accountId: detail.accountId } : undefined);
     else nav.setSettingsSection(parent?.id ?? section, { mobileDetail: Boolean(parent), bumpVisit: true });
   });
 

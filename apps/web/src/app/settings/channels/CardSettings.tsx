@@ -11,7 +11,7 @@ import { botName } from './shared';
 
 const ALL_ON: ChannelCardOptions = { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } };
 const ALL_CAPS: Required<ChannelCardCapabilities> = { process: true, header: true, stopButton: true, footer: true };
-const cardOf = (account: ChannelAccountInfo): ChannelCardOptions => ({ ...ALL_ON, ...account.card, footer: { ...ALL_ON.footer, ...account.card?.footer } });
+const cardOf = (account: ChannelAccountInfo): ChannelCardOptions => ({ ...ALL_ON, ...account.rules.card, footer: { ...ALL_ON.footer, ...account.rules.card?.footer } });
 
 /** One bot's reply card: a live preview of what the platform shows, and what goes on it. */
 export function CardSettings({ account, capabilities, busy, run, onBack }: {
@@ -27,11 +27,11 @@ export function CardSettings({ account, capabilities, busy, run, onBack }: {
   const [phase, setPhase] = useState<'running' | 'done'>('running');
   useEffect(() => setCard(cardOf(account)), [account]);
 
-  const save = (patch: NonNullable<Parameters<typeof api.updateChannelAccount>[1]['card']>) => {
+  const save = (patch: Partial<Omit<ChannelCardOptions, 'footer'>> & { footer?: Partial<ChannelCardOptions['footer']> }) => {
     const previous = card;
     setCard({ ...card, ...patch, footer: { ...card.footer, ...patch.footer } });
     return run(async () => {
-      try { await api.updateChannelAccount(account.id, { card: patch }); }
+      try { await api.updateChannelAccount(account.id, { rules: { card: patch } }); }
       catch (reason) { setCard(previous); throw reason; }
     }, t`无法保存`);
   };

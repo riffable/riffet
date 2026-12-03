@@ -1268,6 +1268,13 @@
                   },
                   "chatId": {
                     "type": "string"
+                  },
+                  "audience": {
+                    "type": "string",
+                    "enum": [
+                      "public"
+                    ],
+                    "open": true
                   }
                 },
                 "required": [
@@ -1746,6 +1753,13 @@
                         },
                         "chatId": {
                           "type": "string"
+                        },
+                        "audience": {
+                          "type": "string",
+                          "enum": [
+                            "public"
+                          ],
+                          "open": true
                         }
                       },
                       "required": [
@@ -3416,6 +3430,13 @@
                           },
                           "chatId": {
                             "type": "string"
+                          },
+                          "audience": {
+                            "type": "string",
+                            "enum": [
+                              "public"
+                            ],
+                            "open": true
                           }
                         },
                         "required": [
@@ -12052,6 +12073,13 @@
                           },
                           "chatId": {
                             "type": "string"
+                          },
+                          "audience": {
+                            "type": "string",
+                            "enum": [
+                              "public"
+                            ],
+                            "open": true
                           }
                         },
                         "required": [

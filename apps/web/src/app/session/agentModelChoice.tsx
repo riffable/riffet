@@ -1,16 +1,19 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { catalogEntry, catalogParams, catalogSelection, parseSelection, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
+import { catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, parseSelection, type AgentMemberTarget, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconMessageSquareText } from '@/components/icons';
 import { agentMarkStyle, backendSelection, useBackendLabel } from '@/lib/backends';
 import { cleanLabel } from '@/lib/utils';
 import { useAgentModels } from './agentModels';
-import type { ModelProviderChoices } from './ModelPicker';
+import { sourceTitle, type ModelProviderChoices } from './ModelPicker';
 import { modelUsageAliases, type Choice } from './model';
 
 /** An agent, its provider and a model: what a model menu picks. `model` carries the composer's parameters (`model[effort=high]`). */
-export interface AgentModelValue { backendId: NativeBackendId; profileId?: string; model?: string }
+export interface AgentModelValue { backendId: NativeBackendId; profileId?: string; model?: string; /** The member it runs, when the menu lists members (`members`). */ memberId?: string }
+
+/** A team member listed beside the agents: its own column of the Agents that can run a member. */
+export interface AgentModelMember { id: string; label: string; icon: ReactNode; target?: AgentMemberTarget }
 
 /** An agent's mark in the menu; quick chat has none of its own and is drawn as the tab bar draws it. */
 const agentIcon = (backendId: NativeBackendId, className?: string) => backendId === 'chat'
@@ -26,12 +29,22 @@ function split(id: string): { profileId?: string; model: string } {
 }
 /** With several agents in one menu every id names its agent too; SOH keeps them apart from the single-agent ids. */
 const AGENT = '\u0001';
-const sourceOf = (backendId: NativeBackendId, profileId?: string) => `${AGENT}${backendId}${AGENT}${profileId ?? ''}`;
-const choiceOf = (backendId: NativeBackendId, profileId: string | undefined, model: string) => `${sourceOf(backendId, profileId)}${AGENT}${model}`;
-function splitAgent(id: string): { backendId: NativeBackendId; profileId?: string; model: string } | undefined {
+/** A member's ids lead with STX and the member's id, then the agent's own id. */
+const MEMBER = '\u0002';
+const ownerOf = (memberId: string | undefined) => memberId ? `${MEMBER}${memberId}` : '';
+const sourceOf = (backendId: NativeBackendId, profileId?: string, memberId?: string) => `${ownerOf(memberId)}${AGENT}${backendId}${AGENT}${profileId ?? ''}`;
+const choiceOf = (backendId: NativeBackendId, profileId: string | undefined, model: string, memberId?: string) => `${sourceOf(backendId, profileId, memberId)}${AGENT}${model}`;
+function splitAgent(id: string): { backendId: NativeBackendId; profileId?: string; model: string; memberId?: string } | undefined {
+  let memberId: string | undefined;
+  if (id.startsWith(MEMBER)) {
+    const at = id.indexOf(AGENT);
+    if (at < 0) return undefined;
+    memberId = id.slice(1, at);
+    id = id.slice(at);
+  }
   if (!id.startsWith(AGENT)) return undefined;
   const [backendId = '', profileId = '', ...model] = id.slice(1).split(AGENT);
-  return { backendId: backendId as NativeBackendId, ...(profileId ? { profileId } : {}), model: model.join(AGENT) };
+  return { backendId: backendId as NativeBackendId, ...(profileId ? { profileId } : {}), model: model.join(AGENT), ...(memberId ? { memberId } : {}) };
 }
 
 /**
@@ -39,8 +52,9 @@ function splitAgent(id: string): { backendId: NativeBackendId; profileId?: strin
  * `ModelPicker` props (spread them) and `pick`, which turns a picked id back into agent, provider and
  * model. With `agents` the menu also picks the agent (a new conversation's menu, Agent → provider →
  * model); without, it lists the providers of the choice's own agent. `quickChat` lists quick chat among the agents.
+ * `members` (with `agents`) lists team members after the agents, each opening on the Agents that can run a member.
  */
-export function useAgentModelChoice({ projectId, backends, choice, agents = false, quickChat = false, allowDefault = false }: {
+export function useAgentModelChoice({ projectId, backends, choice, agents = false, quickChat = false, allowDefault = false, members, memberId }: {
   projectId: string;
   backends: readonly NativeBackendCatalogEntry[];
   choice: AgentModelValue | undefined;
@@ -48,6 +62,9 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
   quickChat?: boolean;
   /** Prepend a "默认模型" option to every provider list so callers can clear an explicit model back to the backend's default. */
   allowDefault?: boolean;
+  members?: readonly AgentModelMember[];
+  /** The member `choice` runs under; `choice` may then be absent, the member on its own defaults. */
+  memberId?: string;
 }) {
   const { t } = useLingui();
   const label = useBackendLabel();
@@ -64,38 +81,47 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
     else if (firstWorker) load(firstWorker.backendId, firstWorkerProfileId);
   }, [load, backendId, activeProfileId, firstWorker, firstWorkerProfileId]);
 
-  const sourceId = (id: NativeBackendId, profileId?: string) => agents ? sourceOf(id, profileId) : profileId ?? '';
-  const choiceId = (id: NativeBackendId, profileId: string | undefined, model: string) => agents ? choiceOf(id, profileId, model) : compose(profileId, model);
-  const defaultOption = (id: NativeBackendId, profileId?: string): Choice => ({ id: choiceId(id, profileId, ''), label: t`默认模型` });
-  const rawListed = (id: NativeBackendId, profileId?: string): Choice[] => (agentModels.read(id, profileId) ?? []).map((item) => ({ id: choiceId(id, profileId, item.value), label: cleanLabel(item.name), aliases: modelUsageAliases(item) }));
+  const sourceId = (id: NativeBackendId, profileId?: string, member?: string) => agents ? sourceOf(id, profileId, member) : profileId ?? '';
+  const choiceId = (id: NativeBackendId, profileId: string | undefined, model: string, member?: string) => agents ? choiceOf(id, profileId, model, member) : compose(profileId, model);
+  const defaultOption = (id: NativeBackendId, profileId?: string, member?: string): Choice => ({ id: choiceId(id, profileId, '', member), label: t`默认模型` });
+  const rawListed = (id: NativeBackendId, profileId?: string, member?: string): Choice[] => (agentModels.read(id, profileId) ?? []).map((item) => ({ id: choiceId(id, profileId, item.value, member), label: cleanLabel(item.name), aliases: modelUsageAliases(item) }));
   const listed = (id: NativeBackendId, profileId?: string): Choice[] => {
     const items = rawListed(id, profileId);
     return allowDefault && items.length ? [defaultOption(id, profileId), ...items] : items;
   };
-  const providersOf = (entry: NativeBackendCatalogEntry): ModelProviderChoices[] => {
-    const agent = { id: entry.backendId, label: label(entry.backendId), icon: agentIcon(entry.backendId) };
+  /** An agent's providers in the menu; under a member the same providers, each filed under the Agent it runs the member on (`via`). */
+  const providersOf = (entry: NativeBackendCatalogEntry, member?: AgentModelMember): ModelProviderChoices[] => {
+    const agentLabel = label(entry.backendId);
+    const agent = member ? { id: ownerOf(member.id), label: member.label, icon: member.icon, section: 'members' } : { id: entry.backendId, label: agentLabel, icon: agentIcon(entry.backendId) };
     const saved = entry.profiles.find((profile) => profile.isDefault)?.id;
+    // A member opens on its own Agent and provider.
+    const runsOwn = member?.target?.backendId === entry.backendId;
+    const own = runsOwn ? member!.target!.profileId ?? saved : undefined;
     return (entry.profiles.length ? entry.profiles : [undefined]).map((profile): ModelProviderChoices => {
-      const items = rawListed(entry.backendId, profile?.id);
+      const items = rawListed(entry.backendId, profile?.id, member?.id);
       const loading = !items.length && agentModels.loading(entry.backendId, profile?.id);
       const issue = items.length ? undefined : agentModels.issue(entry.backendId, profile?.id);
       // An agent that lists nothing still starts on its own default model.
       const fallback = (agents || allowDefault) && !loading && !items.length && (agentModels.read(entry.backendId, profile?.id) !== undefined || Boolean(issue));
       const models = items.length
-        ? (allowDefault ? [defaultOption(entry.backendId, profile?.id), ...items] : items)
-        : fallback ? [defaultOption(entry.backendId, profile?.id)] : [];
+        ? (allowDefault ? [defaultOption(entry.backendId, profile?.id, member?.id), ...items] : items)
+        : fallback ? [defaultOption(entry.backendId, profile?.id, member?.id)] : [];
       return {
-        id: sourceId(entry.backendId, profile?.id),
-        label: profile?.name ?? agent.label,
+        id: sourceId(entry.backendId, profile?.id, member?.id),
+        label: profile?.name ?? agentLabel,
+        ...(member ? { via: { id: entry.backendId, label: agentLabel, icon: agentIcon(entry.backendId) } } : {}),
         models,
         loading,
         ...(issue ? { issue } : {}),
-        ...(agents ? { agent, preferred: profile?.id === saved } : {}),
+        ...(agents ? { agent, preferred: member ? runsOwn && profile?.id === own : profile?.id === saved } : {}),
       };
     });
   };
   const workers = backends.filter((entry) => (quickChat || entry.backendId !== 'chat') && entry.available !== false);
-  const providers: ModelProviderChoices[] | undefined = agents ? workers.flatMap(providersOf) : backend && profiles.length ? providersOf(backend) : undefined;
+  const standing = members?.length ? workers.filter(isStandingMemberBackend) : [];
+  const providers: ModelProviderChoices[] | undefined = agents
+    ? [...workers.flatMap((entry) => providersOf(entry)), ...(members ?? []).flatMap((member) => standing.flatMap((entry) => providersOf(entry, member)))]
+    : backend && profiles.length ? providersOf(backend) : undefined;
   const catalogEntryValue = backendId ? agentModels.entry(backendId, activeProfileId) : undefined;
   const catalog = catalogEntryValue?.models ?? [];
   // Normalize native variant ids back to family model + params so effort/fast/context controls stay in sync.
@@ -103,11 +129,9 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
   const savedModel = backendId && saved.model ? catalogEntry(catalog, saved.model)?.value ?? saved.model : saved.model;
   const withProfile = profiles.length ? activeProfileId : undefined;
   const hasModels = catalog.length > 0;
-  const value = backendId && (savedModel || (allowDefault && hasModels)) ? choiceId(backendId, withProfile, savedModel) : undefined;
+  const value = backendId && (savedModel || (allowDefault && hasModels)) ? choiceId(backendId, withProfile, savedModel, memberId) : undefined;
   /** A model found beside others is filed under its agent, and its provider where the agent has several. */
-  const groupOf = (provider: ModelProviderChoices, all: ModelProviderChoices[]) => !provider.agent ? provider.label
-    : all.filter((other) => other.agent?.id === provider.agent!.id).length > 1 ? `${provider.agent.label} · ${provider.label}` : provider.agent.label;
-  const everything: Choice[] = providers ? providers.flatMap((provider) => provider.models.map((model) => ({ ...model, group: groupOf(provider, providers) }))) : backendId ? listed(backendId) : [];
+  const everything: Choice[] = providers ? providers.flatMap((provider) => provider.models.map((model) => ({ ...model, group: sourceTitle(provider, providers) }))) : backendId ? listed(backendId) : [];
   // Until its provider's list arrives, the trigger still names the model rather than the raw choice id.
   const models = value && savedModel && !everything.some((item) => item.id === value) ? [...everything, { id: value, label: cleanLabel(savedModel) }] : everything;
 
@@ -116,14 +140,14 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
     if (!picked) return undefined;
     const sameModel = picked.backendId === backendId;
     const model = picked.model ? catalogSelection(agentModels.read(picked.backendId, picked.profileId) ?? [], picked.model, sameModel ? saved.params : {}) : '';
-    return { backendId: picked.backendId, ...(picked.profileId ? { profileId: picked.profileId } : {}), ...(model ? { model } : {}) };
+    return { backendId: picked.backendId, ...(picked.profileId ? { profileId: picked.profileId } : {}), ...(model ? { model } : {}), ...('memberId' in picked && picked.memberId ? { memberId: picked.memberId } : {}) };
   };
 
   /** The saved model's parameters (effort, Fast…), for a form that keeps them; see `withParam`. */
   const params = savedModel ? catalogParams(catalog, savedModel, saved.params) : [];
   /** The choice with one parameter changed, as the composer's model menu changes it. */
   const withParam = (id: string, next: string): AgentModelValue | undefined => !backendId || !savedModel ? undefined
-    : { backendId, ...(choice?.profileId ? { profileId: choice.profileId } : {}), model: catalogSelection(catalog, savedModel, { ...saved.params, [id]: next }, id) };
+    : { backendId, ...(choice?.profileId ? { profileId: choice.profileId } : {}), model: catalogSelection(catalog, savedModel, { ...saved.params, [id]: next }, id), ...(memberId ? { memberId } : {}) };
 
   return {
     pick,
@@ -136,7 +160,7 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
       models,
       value,
       providers,
-      activeProviderId: backendId ? sourceId(backendId, withProfile) : undefined,
+      activeProviderId: backendId ? sourceId(backendId, withProfile, memberId) : undefined,
       onPreviewProvider: (id: string) => {
         if (!agents) { if (backendId) agentModels.load(backendId, id); return; }
         const other = splitAgent(`${id}${AGENT}`);
@@ -148,7 +172,7 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
         // As the menu opens, the other agents nothing is known about yet are read too.
         if (agents) for (const provider of providers ?? []) {
           const other = splitAgent(`${provider.id}${AGENT}`);
-          if (other && !provider.models.length && !(other.backendId === backendId && other.profileId === activeProfileId)) agentModels.load(other.backendId, other.profileId);
+          if (other && !other.memberId && !provider.models.length && !(other.backendId === backendId && other.profileId === activeProfileId)) agentModels.load(other.backendId, other.profileId);
         }
       },
       ...(agents && backendId ? { leading: <>{agentIcon(backendId, 'shrink-0')}<span className="sr-only">{label(backendId)}</span></> } : {}),

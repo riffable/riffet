@@ -1,4 +1,5 @@
 import type { Session, TerminalAppearance } from '../../../../../packages/contracts/src/index.js';
+import { publicScopeOf } from '../../session-audience.js';
 import type { NativeBackendHost } from '../types.js';
 
 /**
@@ -16,6 +17,9 @@ export interface SessionLaunchInput {
   extensionsOff: Session['extensionsOff'];
   /** Team member id when launched as a standing/isolated member (docs/TEAM.md). */
   agentMemberId: string | undefined;
+  /** A member's conversation in a shared chat launches without the owner's profile and the member's memory; never shares a process with a private one. */
+  /** `account:chatId` of the shared chat (`publicScopeOf`), '' for a private conversation. */
+  publicAudience: string;
 }
 
 export function sessionLaunchInput(host: NativeBackendHost, session: Session): SessionLaunchInput {
@@ -26,6 +30,7 @@ export function sessionLaunchInput(host: NativeBackendHost, session: Session): S
     tools: host.riffetMcp?.signature?.(session.id) ?? '',
     extensionsOff: session.extensionsOff,
     agentMemberId: session.agentMemberId,
+    publicAudience: publicScopeOf(session),
   };
 }
 

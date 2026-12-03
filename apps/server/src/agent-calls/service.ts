@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isPublicSession } from '../session-audience.js';
 import {
   AGENT_CALL_BUDGET,
   type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember, type AssistantSettings,
@@ -295,6 +296,8 @@ export class AgentCallService {
   }
 
   private async openMember(caller: Session, memberId: string, mode: AgentCallMode, worktree: boolean, prompt: string, callerRunId: string | undefined): Promise<CallTurnRow & { notes?: string[] }> {
+    // A member answers with what it remembers of the owner; from a shared chat that would reach other people.
+    if (isPublicSession(caller)) throw new AppError('MEMBER_CALL_FORBIDDEN', 'Team members cannot be called from a shared chat', 403);
     const member = this.directory.authorizedMember(caller, memberId);
     this.requireCallSlot(caller.id);
     const resolved = this.directory.resolveMemberTarget(member, await this.deps.agents());

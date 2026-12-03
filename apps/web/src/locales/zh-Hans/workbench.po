@@ -985,10 +985,6 @@ msgstr "命令面板"
 msgid "团队"
 msgstr "团队"
 
-#: src/app/plugins/PluginPageView.tsx
-msgid "团队成员"
-msgstr "团队成员"
-
 #: src/app/Sidebar.tsx
 msgid "固定侧边栏"
 msgstr "固定侧边栏"
@@ -1481,11 +1477,6 @@ msgstr "恢复默认服务器范围"
 #: src/plugins/TasksView.tsx
 msgid "成功"
 msgstr "成功"
-
-#. placeholder {0}: member.memberId
-#: src/app/plugins/PluginPageView.tsx
-msgid "成员 · {0}"
-msgstr "成员 · {0}"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "成员专属权限"
@@ -2497,6 +2488,10 @@ msgstr "本机"
 #: src/app/Sidebar.tsx
 msgid "本机与本机发起"
 msgstr "本机与本机发起"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "机器人"
+msgstr "机器人"
 
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgctxt "plugin-channels-section"

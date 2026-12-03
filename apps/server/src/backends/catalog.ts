@@ -15,6 +15,7 @@ import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { FreshCache } from './shared/fresh-cache.js';
 import { cliVersionReport } from './shared/cli-version.js';
 import { backendIdOf } from '../session-identity.js';
+import { publicScopeOf } from '../session-audience.js';
 import { withDriverGateway, type NativeBackendAvailability, type NativeBackendDriver, type NativeBackendHost, type NativeBackendProfileConfig, type NativeBackendTraits, type NativePrewarmRequest, type NativePrewarmResult } from './types.js';
 
 const MODEL_LIST_FRESH_MS = 5 * 60_000;
@@ -713,7 +714,7 @@ export class BackendCatalog {
   }
 
   private discoverSlashItems(driver: NativeBackendDriver, project: Project | undefined, profile: NativeBackendProfileConfig, session: Session | undefined, refresh: boolean): Promise<NativeSlashItem[]> {
-    const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config, project?.cwd ?? null, session?.id ?? null, session?.agentMemberId ?? null])).digest('hex');
+    const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config, project?.cwd ?? null, session?.id ?? null, session?.agentMemberId ?? null, publicScopeOf(session)])).digest('hex');
     return this.slashListings.get(key, () => driver.slashItems!(this.host, project, profile, session), { refresh });
   }
 

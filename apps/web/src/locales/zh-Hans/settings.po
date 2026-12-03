@@ -247,6 +247,10 @@ msgstr "{title}，最近 30 分钟。方向键逐个查看 10 秒区间。"
 msgid "{weekday} 重置"
 msgstr "{weekday} 重置"
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "@ 了别人时不回"
+msgstr "@ 了别人时不回"
+
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "**Web 优先能用最少的人覆盖最多的用户。** 一套代码同时服务桌面与手机浏览器，迭代不用等商店审核。"
 msgstr "**Web 优先能用最少的人覆盖最多的用户。** 一套代码同时服务桌面与手机浏览器，迭代不用等商店审核。"
@@ -1421,6 +1425,7 @@ msgstr "会变化的数字用等宽数字"
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/StorageSection.tsx
 msgid "会话"
 msgstr "会话"
@@ -1975,6 +1980,10 @@ msgstr "全部 {0} 个"
 msgid "全部后端"
 msgstr "全部后端"
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "全部回复"
+msgstr "全部回复"
+
 #: src/app/settings/ShortcutSettings.tsx
 msgid "全部恢复默认"
 msgstr "全部恢复默认"
@@ -2364,10 +2373,6 @@ msgstr "切换后立即生效"
 #: src/app/settings/channels/BotDetail.tsx
 msgid "切换模型、推理强度、上下文窗口和速度"
 msgstr "切换模型、推理强度、上下文窗口和速度"
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "切换这个聊天的项目"
-msgstr "切换这个聊天的项目"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "列内边距"
@@ -2966,6 +2971,10 @@ msgstr "只有标签"
 msgid "只有标题"
 msgstr "只有标题"
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "只有绑定的人"
+msgstr "只有绑定的人"
+
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "只用 CLI 标题"
 msgstr "只用 CLI 标题"
@@ -2991,10 +3000,6 @@ msgstr "只读的值"
 #: src/app/settings/PreferencesSections.tsx
 msgid "只退出这个浏览器。"
 msgstr "只退出这个浏览器。"
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "可以使用的人"
-msgstr "可以使用的人"
 
 #: src/app/design/catalog.tsx
 msgid "可复用的部件，各有变体、尺寸与状态。每种组件每端一个实现。"
@@ -3337,6 +3342,7 @@ msgid "团队只有两名前端"
 msgstr "团队只有两名前端"
 
 #: src/app/design/engineering/PluginsChapter.tsx
+#: src/app/settings/AgentModelField.tsx
 msgid "团队成员"
 msgstr "团队成员"
 
@@ -4442,6 +4448,10 @@ msgstr "已打开"
 msgid "已拒绝"
 msgstr "已拒绝"
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "已授权的人"
+msgstr "已授权的人"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "已改为回到打开弹窗的按钮，并补上 Esc 的处理。"
 msgstr "已改为回到打开弹窗的按钮，并补上 Esc 的处理。"
@@ -4722,6 +4732,10 @@ msgstr "开始记录"
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "开或关"
 msgstr "开或关"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "开话题要 @"
+msgstr "开话题要 @"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "开通权限"
@@ -5040,6 +5054,11 @@ msgstr "悬浮面板、全屏预览"
 msgid "成功"
 msgstr "成功"
 
+#: src/app/settings/AgentModelField.tsx
+#: src/app/settings/channels/RulesFields.tsx
+msgid "成员"
+msgstr "成员"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "我的主题"
 msgstr "我的主题"
@@ -5060,6 +5079,14 @@ msgstr "截断"
 msgid "所属对象"
 msgstr "所属对象"
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "所有人"
+msgstr "所有人"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "所有人可用"
+msgstr "所有人可用"
+
 #: src/app/settings/TitleRulesSection.tsx
 msgid "所有会话"
 msgstr "所有会话"
@@ -5067,6 +5094,10 @@ msgstr "所有会话"
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "所有可交互的组件从同一套状态里取；组件只列自己有的。"
 msgstr "所有可交互的组件从同一套状态里取；组件只列自己有的。"
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "所有聊天"
+msgstr "所有聊天"
 
 #: src/app/settings/SidebarSection.tsx
 msgid "所有设备生效"
@@ -5170,6 +5201,18 @@ msgstr "扩展与工程"
 msgid "扫码"
 msgstr "扫码"
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "批准（所有聊天）"
+msgstr "批准（所有聊天）"
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "批准（这个聊天）"
+msgstr "批准（这个聊天）"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "承接"
+msgstr "承接"
+
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "承认了时间上做不到"
 msgstr "承认了时间上做不到"
@@ -5254,6 +5297,7 @@ msgstr "抽屉"
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/channels/BotDetail.tsx
 msgid "拒绝"
 msgstr "拒绝"
 
@@ -5789,6 +5833,10 @@ msgstr "数据库 · {0}"
 msgid "整个应用一个队列"
 msgstr "整个应用一个队列"
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "整个聊天一个会话"
+msgstr "整个聊天一个会话"
+
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "整体"
 msgstr "整体"
@@ -5815,10 +5863,6 @@ msgstr "整理变更记录"
 #: src/app/design/mac/TypeChapter.tsx
 msgid "整理超时常量"
 msgstr "整理超时常量"
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "整群一个会话"
-msgstr "整群一个会话"
 
 #: src/app/settings/PreferencesSections.tsx
 msgctxt "settings-presentation"
@@ -6041,6 +6085,7 @@ msgstr "无法互联"
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/channels/CardSettings.tsx
+#: src/app/settings/channels/ChatRules.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法保存"
@@ -6164,6 +6209,10 @@ msgstr "无法加载模型提供商"
 msgid "无法取消释放空间"
 msgstr "无法取消释放空间"
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法处理申请"
+msgstr "无法处理申请"
+
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "无法复制链接"
 msgstr "无法复制链接"
@@ -6227,6 +6276,10 @@ msgstr "无法生成配对码"
 #: src/app/settings/LinksSection.tsx
 msgid "无法生成链接串"
 msgstr "无法生成链接串"
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法移除"
+msgstr "无法移除"
 
 #: src/app/settings/ProfileSection.tsx
 msgid "无法移除头像"
@@ -7334,6 +7387,10 @@ msgstr "每个操作都能用键盘完成，每个控件都有名称，文字和
 msgid "每个生成命令都有 --check 模式，生成结果过期时以非零状态退出。"
 msgstr "每个生成命令都有 --check 模式，生成结果过期时以非零状态退出。"
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "每个话题一个会话"
+msgstr "每个话题一个会话"
+
 #: src/app/design/components/DisplayChapter.tsx
 msgid "每个键一枚。"
 msgstr "每个键一枚。"
@@ -7361,6 +7418,10 @@ msgstr "每晚，以及主对话压缩前"
 #: src/app/settings/ProviderUsage.tsx
 msgid "每月"
 msgstr "每月"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "每条都要 @"
+msgstr "每条都要 @"
 
 #: src/app/design/android/TypeChapter.tsx
 msgid "每格用该风格的字号排出；取值在各风格间相同的行颜色变淡。"
@@ -7694,6 +7755,7 @@ msgstr "清空"
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/SupportSections.tsx
 msgid "清除"
 msgstr "清除"
@@ -7928,6 +7990,14 @@ msgstr "用这里生成的绑定码绑定账号，只在私聊"
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "由 Codex 写入 ~/.codex/config.toml"
 msgstr "由 Codex 写入 ~/.codex/config.toml"
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "申请"
+msgstr "申请"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "申请后可用"
+msgstr "申请后可用"
 
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -8220,6 +8290,10 @@ msgstr "离线的地位"
 #: src/app/settings/channels/shared.tsx
 msgid "私聊机器人发送 <0>{command}</0>"
 msgstr "私聊机器人发送 <0>{command}</0>"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "私聊谁能用"
+msgstr "私聊谁能用"
 
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "移动端快捷按键栏"
@@ -8653,6 +8727,10 @@ msgstr "经 SSH 互联"
 msgid "绑定你的 {platform} 账号"
 msgstr "绑定你的 {platform} 账号"
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "绑定的人"
+msgstr "绑定的人"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "结束进程"
 msgstr "结束进程"
@@ -8814,9 +8892,13 @@ msgstr "置顶"
 msgid "置顶或有收藏的对话不会归档"
 msgstr "置顶或有收藏的对话不会归档"
 
-#: src/app/settings/channels/BotDetail.tsx
-msgid "群里共用一个会话，或按话题分会话"
-msgstr "群里共用一个会话，或按话题分会话"
+#: src/app/settings/channels/RulesFields.tsx
+msgid "群聊谁能用"
+msgstr "群聊谁能用"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "群里何时回复"
+msgstr "群里何时回复"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "翻译"
@@ -9604,6 +9686,10 @@ msgstr "跟进任务"
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "跟随新会话"
 msgstr "跟随新会话"
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "跟随机器人（{inheritedLabel}）"
+msgstr "跟随机器人（{inheritedLabel}）"
 
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "跟随模型对话"
@@ -10803,7 +10889,7 @@ msgstr "顶栏打开全局搜索浮层；列表头按需展开 SearchField 原�
 #: src/app/design/patterns/PagesChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
-#: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/StorageSection.tsx
 #: src/app/settings/ThemeEditor.tsx
 #: src/app/settings/TitleRulesSection.tsx
@@ -11015,6 +11101,7 @@ msgstr "墨色实心，每个区域最多一个"
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 #: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ProviderModelList.tsx
@@ -11030,6 +11117,7 @@ msgstr "默认 14 像素、次级文字色；在按钮里用 text-current。"
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "默认 Agent"
 msgstr "默认 Agent"
@@ -11079,10 +11167,6 @@ msgstr "默认模型"
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "默认菜单"
 msgstr "默认菜单"
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "默认项目"
-msgstr "默认项目"
 
 #: src/app/design/android/notes.ts
 msgid "默认风格。墨色代替强调色，分层靠明度不靠线，行用常规字重，标题和未读才加重。"

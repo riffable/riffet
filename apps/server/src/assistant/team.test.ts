@@ -9,6 +9,8 @@ import { OwnerService } from '../owner/index.js';
 import { classifyLinkRoute, linkPolicy } from '../links/policy.js';
 import { assistantProject } from '../work-items/index.js';
 import { AgentTeamService } from './team.js';
+import { AssistantStanding } from './standing.js';
+import { claudeWarmKey } from '../backends/claude/warm.js';
 import { WorkspaceService } from '../workspace/index.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -57,6 +59,34 @@ async function mcpToolsOf(server: Awaited<ReturnType<typeof boot>>, sessionId: s
 }
 
 describe('team members (docs/TEAM.md)', () => {
+  it('launches a member in a shared chat without the owner profile and memory, and never shares its warm process', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-public-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const server = await boot(stateDir);
+    const created = await server.call('POST', '/api/team/members', { name: '群聊成员', scope: { kind: 'personal' }, instructions: '# 群聊成员\n\n只回答问题。\n', capabilities: { workbenchAdmin: true } });
+    expect(created.statusCode, created.body).toBe(201);
+    const member = created.json() as AgentMember;
+    const project = server.store.getProject(member.projectId);
+    const standing = new AssistantStanding({ store: server.store, home: () => { throw new Error('unused'); }, team: () => server.team });
+    const origin = { kind: 'channel' as const, channel: { kind: 'feishu', account: 'a', chatId: 'c', audience: 'public' as const } };
+
+    const privateLaunch = standing.launch(project, { agentMemberId: member.id })!;
+    const publicLaunch = standing.launch(project, { agentMemberId: member.id, origin })!;
+    expect(privateLaunch.instructionFiles.some(file => file.endsWith('USER.md'))).toBe(true);
+    expect(publicLaunch.instructionFiles).toEqual([join(server.team.memberDir(member.id), 'AGENTS.md')]);
+    expect(publicLaunch.memoryDir.startsWith(join(stateDir, 'team-public', member.id, 'chats'))).toBe(true);
+    expect(standing.launch(project, { agentMemberId: member.id, origin: { kind: 'channel', channel: { ...origin.channel, chatId: 'other' } } })!.memoryDir).not.toBe(publicLaunch.memoryDir);
+    expect(publicLaunch.memoryDir).not.toBe(privateLaunch.memoryDir);
+    expect(publicLaunch.hiddenPaths).toEqual(expect.arrayContaining([privateLaunch.memoryDir, join(stateDir, 'team', 'USER.md')]));
+    expect(privateLaunch.hiddenPaths).toBeUndefined();
+    const prompt = await readFile(publicLaunch.systemPromptFile, 'utf8');
+    for (const secret of [server.team.memberDir(member.id), 'USER.md', 'memory/', 'files/', 'capability_find']) expect(prompt).not.toContain(secret);
+    expect(await readFile(privateLaunch.systemPromptFile, 'utf8')).toContain('capability_find');
+
+    const profile = { id: 'p', name: 'p', config: {} } as never;
+    expect(claudeWarmKey(project, profile, { agentMemberId: member.id, publicAudience: 'a:c' })).not.toBe(claudeWarmKey(project, profile, { agentMemberId: member.id }));
+  });
+
   it('reveals a member output in Finder only for direct local requests and only for listed files', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-reveal-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));

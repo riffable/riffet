@@ -1,8 +1,12 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { AgentMember, Project, Session } from '../../../../packages/contracts/src/index.js';
 import type { NativeStandingHost, StandingLaunch } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import { commitAssistantHome, type AssistantHome } from './home.js';
+import { isPublicSession, publicScopeOf } from '../session-audience.js';
 import type { AgentTeamService } from './team.js';
 
 /*
@@ -30,6 +34,13 @@ export interface AssistantStandingDeps {
 /** What a background run may do without asking: it never stops on a prompt, so the rest is refused (§7.1). */
 const RUN_ALLOWED = ['Read', 'Glob', 'Grep', 'Edit(/**)', 'Write(/**)', 'WebFetch', 'WebSearch'];
 
+/** What the CLI notes in one shared chat stays with that chat: another group or person never loads it. */
+function publicMemoryDir(base: string, scope: string): string {
+  const dir = join(dirname(base), 'chats', createHash('sha256').update(scope).digest('hex').slice(0, 16), 'memory');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
 export class AssistantStanding implements NativeStandingHost {
   private readonly commitTimers = new Map<string, NodeJS.Timeout>();
 
@@ -49,10 +60,12 @@ export class AssistantStanding implements NativeStandingHost {
     const team = this.deps.team?.();
     const member = team?.resolveFor(project, session);
     if (member && team) {
-      const home = team.memberHome(member);
+      const scope = publicScopeOf(session);
+      const home = team.memberHome(member, scope ? 'public' : undefined);
       return {
-        systemPromptFile: home.systemPromptFile, memoryDir: home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles, compactAtTokens: COMPACT_AT_TOKENS,
+        systemPromptFile: home.systemPromptFile, memoryDir: scope ? publicMemoryDir(home.memoryDir, scope) : home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles, compactAtTokens: COMPACT_AT_TOKENS,
         instructionFiles: home.instructionFiles, skillsDir: home.skillsDir,
+        ...(home.hiddenPaths?.length ? { hiddenPaths: home.hiddenPaths } : {}),
         ...(session?.origin?.kind === 'assistant' ? { allow: RUN_ALLOWED } : {}),
       };
     }
@@ -135,6 +148,7 @@ export function assertNoOtherConversation(store: Store, project: Project, sessio
  */
 export function claimMainConversation(store: Store, project: Project, sessionId: string): Session | undefined {
   if (project.system !== 'assistant') return undefined;
+  try { if (isPublicSession(store.getSession(sessionId))) return undefined; } catch { /* unknown id: claimed as before */ }
   const current = project.mainSessionId;
   if (current && current !== sessionId) {
     try { if (!store.getSession(current).archivedAt) return undefined; } catch { /* deleted: the place is free */ }

@@ -6,7 +6,7 @@ import type { ImChannelProvider } from '@riffet/plugin-api';
 import type { ChannelKind, LocalizedText } from '../../../../packages/contracts/src/index.js';
 
 export type {
-  ActionReply, ChannelAccount, ChannelAccountIdentity, ChannelAddress, ChannelCardCapabilities, ChannelConnection, ChannelConnectionStatus, ChannelContext, ChannelFieldSpec, ChannelKind, ChannelProviderHints, ChannelProviderMeta, CommandPanelView,
+  AccessRequestView, ActionReply, ChannelAccount, ChannelAccountIdentity, ChannelAddress, ChannelCardCapabilities, ChannelConnection, ChannelConnectionStatus, ChannelContext, ChannelFieldSpec, ChannelKind, ChannelProviderHints, ChannelProviderMeta, CommandPanelView,
   ImChannelProvider, InboundAction, InboundAttachment, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView,
   ProviderHealth, ProviderRegistration, ReplyAnchor, SentRef, SurfaceState, TurnFooter, TurnStep, TurnSurface, TurnView,
 } from '@riffet/plugin-api';

@@ -1,3 +1,4 @@
+import { isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
@@ -71,7 +72,7 @@ function serverGroupIds(session: Session): string[] {
 
 /** Questions outside a task (`ask_user`, `work-items/questions.ts`); handed in by the root. */
 export interface SessionQuestionTools { ask(sessionId: string, text: unknown, options: unknown, senderName?: string): { id: string } }
-export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; questions?: () => SessionQuestionTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
+export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   activeWorkbenchRun?(sessionId: string): string | undefined;
@@ -307,9 +308,10 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     } catch { return undefined; }
   }
 
-  private memberAllowsTool(member: AgentMember | undefined, toolName: string): boolean {
+  /** A member's conversation in a shared chat has no workbench admin and no task board, whatever the member is granted (docs/design/channels.md). */
+  private memberAllowsTool(member: AgentMember | undefined, toolName: string, session: Session): boolean {
     if (!member) return true;
-    const caps = member.capabilities;
+    const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, taskBoard: false } : member.capabilities;
     if (toolName === 'run_report' || toolName === 'history_search') return true;
     if (toolName.startsWith('delegation_')) return caps.delegations;
     if (toolName === 'server_status') return caps.workbenchAdmin;
@@ -338,6 +340,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
 
   private canManageMember(session: Session): boolean {
     if (!this.deps.team?.()) return false;
+    // A shared chat's prompts may come from people other than the owner; they do not change the team.
+    if (isPublicSession(session)) return false;
     const origin = session.origin?.kind;
     // Allowlist interactive local sessions; deny sub-calls, background jobs, automations, councils, and linked-server sessions.
     return origin === undefined || origin === 'fork' || origin === 'handoff' || origin === 'attempt' || origin === 'discussion' || origin === 'channel';
@@ -358,10 +362,10 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     });
     const assistantTools = assistant
       ? Array.from(this.deps.assistant?.()?.tools.values() ?? [])
-        .filter(entry => allowsAssistantTool(role, entry.audience) && this.memberAllowsTool(member, entry.definition.name))
+        .filter(entry => allowsAssistantTool(role, entry.audience) && this.memberAllowsTool(member, entry.definition.name, session))
         .map(entry => entry.definition)
       : [];
-    const main = role === 'main' && (!member || member.capabilities.workbenchAdmin);
+    const main = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);
     // Expose agent_* tools to every non-call conversation: user-explicit @mentions are always authorized
     // at call time, while autonomous team calls are enforced by AgentCallService against `memberCalls`.
     const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call');
@@ -437,7 +441,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const args = (raw.arguments && typeof raw.arguments === 'object' && !Array.isArray(raw.arguments) ? raw.arguments : {}) as Record<string, unknown>;
     const role = this.assistantRole(session);
     const member = role ? this.memberOf(session) : undefined;
-    const mainAdmin = role === 'main' && (!member || member.capabilities.workbenchAdmin);
+    const mainAdmin = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);
     if (discoveryTools.some(tool => tool.name === raw.name)) {
       const catalog = this.catalog;
       if (!catalog || !mainAdmin) return errorResult('TOOL_NOT_AVAILABLE', 'This conversation has no workbench catalog.');
@@ -504,7 +508,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     if (raw.name === 'schedule_task' && this.inAssistant(session)) return errorResult('TOOL_NOT_AVAILABLE', 'schedule_task is not available to the assistant; use schedule_wakeup');
     if (raw.name === 'agent_member' && !this.canManageMember(session)) return errorResult('TOOL_NOT_AVAILABLE', 'agent_member is only available in interactive conversations');
     const boardTool = typeof raw.name === 'string' ? this.deps.assistant?.()?.tools.get(raw.name) : undefined;
-    const boardOffers = Boolean(boardTool && allowsAssistantTool(role, boardTool.audience) && this.memberAllowsTool(member, boardTool.definition.name));
+    const boardOffers = Boolean(boardTool && allowsAssistantTool(role, boardTool.audience) && this.memberAllowsTool(member, boardTool.definition.name, session));
     if (raw.name === SESSION_SEND_TOOL.name || (raw.name === SESSION_LIST_TOOL.name && !boardOffers)) {
       const messages = this.deps.sessionMessages?.();
       if (!messages || !messages.allowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
@@ -521,7 +525,9 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       const taskScope = restricted ? this.deps.boundWorkItem?.(session.id) : undefined;
       if (restricted && !taskScope) return errorResult('TOOL_NOT_AVAILABLE', 'This run has no bound task.');
       const ownSessionId = session.origin?.kind === 'assistant' ? member?.mainSessionId : session.id;
+      const publicChat = isPublicSession(session);
       const historyScope = !member ? { kind: 'global' as const }
+        : publicChat ? { kind: 'member' as const, memberId: member.id, ownSessionId: session.id, publicOnly: true as const }
         : !member.capabilities.taskBoard ? { kind: 'member' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'project' ? { kind: 'projects' as const, projectIds: member.scope.projectIds ?? [], memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'personal' ? { kind: 'work-and-self' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
@@ -533,7 +539,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
           ...(member ? {
             memberId: member.id,
             historyScope,
-            taskBoardAllowed: member.capabilities.taskBoard,
+            taskBoardAllowed: member.capabilities.taskBoard && !publicChat,
             ...(member.scope.kind === 'project' ? { allowedProjectIds: member.scope.projectIds ?? [] } : {}),
           } : {}),
         }));

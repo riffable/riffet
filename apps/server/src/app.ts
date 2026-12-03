@@ -576,7 +576,7 @@ export async function createApp(options: AppOptions = {}) {
     }catch{return undefined;}
   },subscribeControlRefresh});
   // Needs the timeline, so it is built here rather than beside orchestration. Unfinished turn cards are taken over once connected.
-  const channels=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
+  const channels=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,taskWorkspaces,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
   if(!lite)void channels.start().catch(error=>console.warn('[riffet] channels failed to start',error));
   const externalSessions=new ExternalSessions({store,settings,nativeBackends,auth});
   const terminalHolds=new TerminalHolds({store,nativeBackends,runtime:sessionLock,log:(message,fields)=>console.info(`[riffet] ${message}`,fields)});

@@ -12,6 +12,7 @@ import { SettingsGroup } from './SettingsLayout';
 import { AddBotDialog, type AddBotMode } from './channels/AddBotDialog';
 import { BotDetail } from './channels/BotDetail';
 import { CardSettings } from './channels/CardSettings';
+import { ChatRules } from './channels/ChatRules';
 import { BotAvatar, botName, pendingCount, providerName, providerOf } from './channels/shared';
 
 /** 机器人: the IM bots connected to this server; a row opens that bot's page in place. */
@@ -65,17 +66,18 @@ export function ChannelsSection() {
     : <div className="flex justify-center p-5"><Spinner /></div>;
 
   const detail = channel ? state.accounts.find((account) => account.id === channel.accountId) : undefined;
+  const detailChat = channel?.chat ? state.chats.find((chat) => chat.key === channel.chat && chat.account === detail?.id) : undefined;
   const detailProvider = providerOf(state, detail?.kind);
   const canAdd = state.providers.length > 0;
   const onlyProvider = state.providers.length === 1 ? providerName(state.providers[0], i18n.locale, state.providers[0]!.id) : undefined;
   const multiPlatform = state.providers.length > 1 || new Set(state.accounts.map((account) => account.kind)).size > 1;
-  const openChannel = (accountId: string, card?: boolean) => {
-    void nav.navigate(() => nav.setSettingsDetail({ kind: 'channel', accountId, card }), {
+  const openChannel = (accountId: string, sub?: { card?: boolean; chat?: string }) => {
+    void nav.navigate(() => nav.setSettingsDetail({ kind: 'channel', accountId, ...sub }), {
       history: 'push', keepUnderlying: true, state: { settingsQuery: nav.getVisit().state.settingsQuery },
     });
   };
   const back = () => nav.back(() => {
-    const parent = channel?.card ? { kind: 'channel' as const, accountId: channel.accountId } : undefined;
+    const parent = channel?.card || channel?.chat ? { kind: 'channel' as const, accountId: channel.accountId } : undefined;
     nav.setSettingsDetail(parent);
   });
 
@@ -97,7 +99,9 @@ export function ChannelsSection() {
     {detail
       ? channel?.card
         ? <CardSettings account={detail} capabilities={detailProvider?.card} busy={busy} run={run} onBack={back} />
-        : <BotDetail account={detail} state={state} busy={busy} run={run} onBack={back} onOpenCard={() => openChannel(detail.id, true)} onDialog={openDialog} />
+        : detailChat
+        ? <ChatRules account={detail} chat={detailChat} busy={busy} run={run} onBack={back} />
+        : <BotDetail account={detail} state={state} busy={busy} run={run} onBack={back} onOpenCard={() => openChannel(detail.id, { card: true })} onOpenChat={(key) => openChannel(detail.id, { chat: key })} onDialog={openDialog} />
       : channel
         ? <EmptyState icon={<IconBot />} title={t`机器人不可用`}><Button size="sm" variant="secondary" onClick={back}><Trans>返回</Trans></Button></EmptyState>
         : state.accounts.length === 0

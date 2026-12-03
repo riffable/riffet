@@ -152,7 +152,10 @@ export class ClaudeHookOverlay {
       ...(riffetMcp || standing ? { permissions: {
         ...(riffetMcp || standing?.allow?.length ? { allow: [...(riffetMcp ? [`mcp__${riffetMcp.name}`] : []), ...(standing?.allow ?? [])] } : {}),
         // A deny rule holds in every permission mode. It stops the CLI's file tools, not a shell command.
-        ...(standing?.protectedFiles.length ? { deny: standing.protectedFiles.map(file => `Edit(/${file})`) } : {}),
+        ...(standing?.protectedFiles.length || standing?.hiddenPaths?.length ? { deny: [
+          ...(standing?.protectedFiles ?? []).map(file => `Edit(/${file})`),
+          ...(standing?.hiddenPaths ?? []).flatMap(path => [`Read(/${path})`, `Read(/${path}/**)`, `Edit(/${path})`, `Edit(/${path}/**)`]),
+        ] } : {}),
       } } : {}),
       // A flag-scoped helper takes precedence over saved Console and OAuth credentials. Native
       // client construction awaits it, keeping both auth paths on the selected profile. The

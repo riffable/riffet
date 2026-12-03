@@ -233,8 +233,12 @@ export interface ExternalSessionDirectory {
  */
 export interface SessionOrigin {
   kind: 'fork' | 'handoff' | 'attempt' | 'automation' | 'template' | 'schedule' | 'discussion' | 'channel' | 'assistant' | 'council' | 'call' | 'link' | 'plugin';
-  /** An IM chat the conversation was opened from (docs/design/channels.md). */
-  channel?: { kind: string; account: string; chatId: string };
+  /**
+   * An IM chat the conversation was opened from (docs/design/channels.md). `audience: 'public'`: opened in a group
+   * or another person's private chat, so a team member launches without the owner's profile and its memory, and the
+   * conversation cannot change the team or call a member (「承接与规则」).
+   */
+  channel?: { kind: string; account: string; chatId: string; audience?: 'public' };
   /** The plugin that opened this conversation via `host.agents` (docs/PLUGIN_ARCHITECTURE.md). */
   pluginId?: string;
   sessionId?: string; runId?: string; groupId?: string; automationId?: string;

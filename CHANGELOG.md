@@ -23,6 +23,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On the web, buttons, list rows, menu rows and fields use a tighter corner radius that matches the Mac; badges, key caps and small buttons get radii scaled to their height so they no longer look puffy.
 - Hovering a conversation in the web sidebar now shows a structured card (full title, status, Agent and model parameters, project and branch, linked task, activity time, and tags), shared with the tab bar.
 
+- A Feishu bot can hand its messages to an Agent or a team member. A bot sets the default project, handler, when to reply in groups (@ on every message, @ to start a topic, silent when others are @-mentioned, reply to everything), session granularity and who can use it (separately for private chats and groups: bound people only, after approval, everyone), and each chat can override any of them. Requests reach you in the bot's private chat and on the web, and the original message is sent once approved. A team member answering in a group or someone else's private chat does not read your profile or its memory. `/project` and `/flat` are gone in favour of the bot settings on the web, and `/model` now changes only the current conversation.
+
 ### Fixes
 
 - Fixed running spinners inside tool and subagent rows wobbling off-center.

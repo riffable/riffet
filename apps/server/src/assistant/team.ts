@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isPublicSession } from '../session-audience.js';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -269,10 +270,10 @@ export class AgentTeamService {
   }
 
   /** Returns the initialized `AssistantHome` launch configuration for a member. */
-  memberHome(member: AgentMember): AssistantHome {
+  memberHome(member: AgentMember, audience?: 'public'): AssistantHome {
     const dir = this.memberDir(member.id);
     const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, this.deps.defaultProject().cwd);
-    const cacheKey = `${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}:${member.capabilities.taskBoard}:${member.capabilities.delegations}`;
+    const cacheKey = `${audience ?? 'private'}:${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}:${member.capabilities.taskBoard}:${member.capabilities.delegations}`;
     const cached = this.homes.get(cacheKey);
     if (cached && existsSync(cached.memoryDir) && existsSync(cached.systemPromptFile) && existsSync(cached.pluginDir)) return cached;
     const home = ensureMemberHome(this.deps.stateDir, dir, {
@@ -283,6 +284,7 @@ export class AgentTeamService {
       workbenchAdmin: member.capabilities.workbenchAdmin,
       taskBoard: member.capabilities.taskBoard,
       delegations: member.capabilities.delegations,
+      ...(audience ? { audience } : {}),
     });
     this.homes.set(cacheKey, home);
     return home;
@@ -616,6 +618,8 @@ export class AgentTeamService {
     if (index < 0) return undefined;
     const member = members[index]!;
     if (member.sessionMode !== 'continuous') return undefined;
+    // A conversation in a shared chat is never the member's own standing conversation.
+    try { if (isPublicSession(this.deps.store.getSession(sessionId))) return undefined; } catch { /* unknown id: claimed as before */ }
     if (member.mainSessionId && member.mainSessionId !== sessionId) {
       try {
         if (!this.deps.store.getSession(member.mainSessionId).archivedAt) return undefined;

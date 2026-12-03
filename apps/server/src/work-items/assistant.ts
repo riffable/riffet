@@ -1,3 +1,4 @@
+import { isPublicSession } from '../session-audience.js';
 import { boardTools } from './assistant-tools.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -137,7 +138,7 @@ export type HistoryScope =
   | { kind: 'global' }
   | { kind: 'projects'; projectIds: string[]; memberId: string; ownSessionId?: string }
   | { kind: 'work-and-self'; memberId: string; ownSessionId?: string }
-  | { kind: 'member'; memberId: string; ownSessionId?: string };
+  | { kind: 'member'; memberId: string; ownSessionId?: string; publicOnly?: true };
 
 /** The conversation calling a tool. */
 export interface ToolContext {
@@ -405,6 +406,8 @@ export class AssistantBoard {
 
   private historySessionAllowed(session: Pick<Session, 'id' | 'projectId' | 'agentMemberId' | 'origin'>, project: Pick<Project, 'id' | 'system' | 'agentMemberId'> | undefined, scope: HistoryScope): boolean {
     if (scope.kind === 'global') return true;
+    // A conversation in a shared chat is read by itself only: nothing of the owner's other conversations reaches it, and its content reaches no other.
+    if (isPublicSession(session) || ('publicOnly' in scope && scope.publicOnly)) return session.id === scope.ownSessionId;
     if (this.sessionBelongsToMember(session, project, scope.memberId)) return true;
     if (scope.kind === 'member') return false;
     if (!project || project.system) return false;

@@ -1,12 +1,34 @@
-import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo } from '@riffet/contracts';
+import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 export declare const AGENT_PROTOCOL_VERSION = 1;
+/** An independent text-only turn. The owner supplies its history, cancellation and output budgets.
+ * Use the given profile and no project, tools, extensions or parent CLI session. An empty model
+ * selects the profile's native default; otherwise retain the native model and its parameters. */
+export interface AgentDiscussionRequest {
+    /** Identifies the source for a profile with a session-bound provider connection. Never resume its thread. */
+    sourceSessionId?: string;
+    /** Provider connection captured with the main turn. Null denotes a direct profile, undefined an older snapshot. */
+    sourceAttachment?: {
+        hook: string;
+        id: string;
+    } | null;
+    model: string;
+    system: string;
+    messages: {
+        role: 'user' | 'assistant';
+        content: string;
+    }[];
+    signal: AbortSignal;
+    idleTimeoutMs: number;
+    maxOutputTokens: number;
+    onDelta(text: string): void;
+}
 /** Closed to the core's `NATIVE_BACKEND_IDS` until the identity is opened to namespaced ids. */
 export type AgentBackendId = NativeBackendId;
 /** A session as the plugin may read it. No store object: a value read at the time of the call. */
-export type AgentSessionView = Pick<Session, 'id' | 'projectId' | 'title' | 'state' | 'backendProfileId' | 'nativeSessionId' | 'terminalId' | 'model' | 'mode' | 'approval' | 'configRevision' | 'configPending' | 'archivedAt' | 'error' | 'terminalAppearance' | 'resumePicker' | 'titleSource' | 'lastActivityAt' | 'toolGroups' | 'extensionsOff' | 'terminalHold'>;
-export type AgentProjectView = Pick<Project, 'id' | 'name' | 'cwd' | 'archivedAt'>;
+export type AgentSessionView = Pick<Session, 'id' | 'projectId' | 'title' | 'state' | 'backendProfileId' | 'nativeSessionId' | 'previousNativeSessionIds' | 'terminalId' | 'model' | 'mode' | 'approval' | 'configRevision' | 'configPending' | 'archivedAt' | 'error' | 'terminalAppearance' | 'resumePicker' | 'titleSource' | 'lastActivityAt' | 'toolGroups' | 'extensionsOff' | 'terminalHold' | 'origin' | 'agentMemberId'>;
+export type AgentProjectView = Pick<Project, 'id' | 'name' | 'cwd' | 'archivedAt' | 'system' | 'mainSessionId' | 'agentMemberId'>;
 /** A profile of this Agent. `config` is the plugin's own JSON; the core strips it from what clients are shown. */
 export interface AgentProfile {
     id: string;
@@ -37,6 +59,8 @@ export type AgentModel = ModelInfo;
 export interface AgentAvailability {
     available: boolean;
     reason?: string;
+    /** The executable for this profile could not be found on the host. */
+    cliMissing?: boolean;
     /** Runnable, but the Agent's account is signed out: clients show one generic sign-in hint. */
     needsLogin?: boolean;
     /** The CLI's version output, when the probe read it. */
@@ -44,9 +68,11 @@ export interface AgentAvailability {
 }
 /**
  * How a backend's turns and sessions behave, read by the dispatcher in place of checking which backend
- * it is. Static; an absent field means no.
+ * it is. Static; flags default to false unless documented otherwise.
  */
 export interface AgentTraits {
+    /** Configured timeout in seconds for one Riffet MCP tool request. */
+    mcpToolTimeoutSeconds?: number;
     /**
      * The Agent takes input into its own inbox even while it starts, so a queued message waits for it to be
      * idle then as well. Every backend's queued messages wait while it runs.
@@ -56,22 +82,24 @@ export interface AgentTraits {
     settlesSlashOnSubmit?: boolean;
     /** The Agent's echo of a prompt carries no command id, so a receipt is matched by text. */
     untaggedEcho?: boolean;
-    /** A hook reports each turn's end against the active turn. */
+    /** @deprecated Ignored: every run completes on its turn's end event, never on an idle status. */
     reportsTurnOutcome?: boolean;
     /** The Agent's CLI keeps running while Riffet's service restarts (tmux, or a detached process), so its turns do not hold a restart back. */
     survivesRestart?: boolean;
-    /** An idle status never completes a run bound to a native turn; the Agent's own turn-end event does. */
+    /** @deprecated Ignored: every run completes on its turn's end event, never on an idle status. */
     completesOnTurnEvent?: boolean;
     /** Going offline does not prove the Agent stopped, so an unconfirmed run is fenced rather than left as it was. */
     offlineMayBeRunning?: boolean;
     /** A stop leaves a message held in the Agent's input box or queue. */
     stopKeepsPendingInput?: boolean;
+    /** An unconfirmed stop can be sent again to the same target without affecting a later turn. */
+    repeatableStop?: boolean;
     /** Subagents run on their own and do not keep the conversation busy. */
     detachedSubagents?: boolean;
     /** The plugin keeps session state, statistics and screen dialogs itself; only then may it write `state` and `error` of its sessions. */
     ownsSessionObservation?: boolean;
-    /** `close` shuts the plugin's sessions down itself (detaching a reusable daemon), so the core does not stop each one first. */
-    closesSessionsItself?: boolean;
+    /** Set to false when the plugin handles prompts through its protocol, including during startup. Otherwise the host can watch terminal dialogs. */
+    screenDialogs?: false;
     /** `listModels` answers from a catalog the plugin caches itself. */
     cachesModels?: boolean;
     /** What messages call this CLI (`<name> CLI`, for one that exits at launch, say); "CLI" when unset. */
@@ -80,6 +108,10 @@ export interface AgentTraits {
     resumesByNativeId?: boolean;
     /** Each launch can carry the Riffet MCP server (`host.riffetMcp`). */
     riffetTools?: boolean;
+    /** A session's `configPending` makes the driver relaunch its idle CLI and clear the flag, so a change that only a new launch applies can be recorded that way. Absent: the change waits for the next launch. */
+    relaunchesForPendingConfig?: boolean;
+    /** A standing conversation's new topic (`AgentStandingHost.newTopic`) is carried out: the model's context starts over. */
+    startsNewTopic?: boolean;
     /** The gateway protocols a profile of this Agent can be pointed at. A model source that serves one is offered to its profiles, whatever this Agent's id. */
     consumesProtocols?: readonly GatewayProtocol[];
 }
@@ -142,6 +174,8 @@ export interface AgentDispatchBinding {
 export type AgentDelivery = {
     state: 'submitted';
 } | {
+    state: 'settled';
+} | {
     state: 'accepted';
     nativeMessageId?: string;
     nativeTurnId?: string;
@@ -187,6 +221,16 @@ export type AgentTurnEdge = {
     at: string;
     status: AgentTurnStatus;
     error?: string;
+}
+/**
+ * The CLI went on with `from`'s request as `turnId` (a re-sent request, a chained execution): one run, one turn chain.
+ * A core that predates it reads this edge as an end; write it only when the lane writer has `turnContinued`.
+ */
+ | {
+    edge: 'continued';
+    turnId: string;
+    from: string;
+    at: string;
 };
 /** One step of reading a conversation into the session journal. */
 export interface AgentTranscriptBatch {
@@ -238,6 +282,8 @@ export interface AgentLaneBatch {
     cursor: string | null;
     /** Rewrite existing entities after an adapter upgrade, keeping their identity, timing and turn ownership. */
     reproject?: true;
+    /** The events belong to turns already over: the lane's current turn stays where it is. */
+    ended?: true;
 }
 /**
  * The live state of a session's system activities (compaction, background tasks) and the rules every
@@ -287,8 +333,22 @@ export interface AgentLaneWriter {
         at: string;
         error?: string;
     } | undefined;
+    /** A retracted terminal outcome followed by a later turn, with no evidence that the earlier turn resumed. */
+    priorTurnEnd?(turnId: string, laterTurnId: string): {
+        status: AgentTurnStatus;
+        at: string;
+        error?: string;
+    } | undefined;
+    /** Runs a sequence of lane writes atomically so readers never observe an intermediate state. */
+    transaction?(task: () => void): void;
     /** Retracts an end when the transcript resumes or corrects the turn; `cursor` checkpoints the reread. */
     turnReopened(turnId: string, at: string, cursor?: string): void;
+    /**
+     * The CLI went on with `from`'s request under `turnId`, by its own or its protocol's word (a re-sent request,
+     * a chained execution), never by matching text: the run `from` belongs to follows it, and `from`'s late end no
+     * longer settles that run (docs/TURN-LIFECYCLE.md T7). Absent on cores that predate it.
+     */
+    turnContinued?(turnId: string, from: string, at: string): void;
     readonly activities: AgentActivityLedger;
     /** The writer of lane `sub:<toolCallId>`; naming it again with more known writes a new version of its record. */
     child(toolCallId: string, agentId: string, info?: AgentSubagentInfo): AgentLaneWriter;
@@ -320,6 +380,13 @@ export interface AgentTranscriptSource {
     watch?(w: AgentLaneWriter, wake: () => void): () => void;
     /** Reads everything already on disk into the log that serves; called before a turn is ended from outside the transcript. */
     drain(w: AgentLaneWriter): Promise<void>;
+    /** Ends a turn from outside the transcript so the source can settle its cursor and drafts atomically. */
+    settleTurnEnd?(w: AgentLaneWriter, end: {
+        turnId: string;
+        status: AgentTurnStatus;
+        at: string;
+        error?: string;
+    }): Promise<boolean>;
 }
 export interface AgentHistoryOptions {
     selection?: ShareSelection;
@@ -429,6 +496,10 @@ export interface AgentBackend {
      * irreversible write: if it throws, the run was cancelled and nothing may be written.
      */
     send(host: AgentHost, request: AgentSendRequest): Promise<AgentDelivery | void>;
+    /** Answers a side chat through this profile's own provider, without workspace or tool access. */
+    streamDiscussion?(host: AgentHost, profile: AgentProfile, request: AgentDiscussionRequest): Promise<void>;
+    /** Different keys identify separately credentialed providers inside the same native profile. */
+    discussionModelScope?(profile: AgentProfile, model: string): string;
     /**
      * Appends to exactly this active turn; never starts a turn or falls back to a queued send. A steer the
      * Agent takes at its next boundary (a hook) resolves `{ deferred: true }`: its fence then stays open for
@@ -464,8 +535,8 @@ export interface AgentBackend {
     readHistory?(host: AgentHost, context: AgentContext, options?: AgentHistoryOptions): Promise<AgentHistory>;
     /** A catalog that cannot be read throws `MODEL_CATALOG_UNAVAILABLE` (503), whose message reaches the client; `details.reason` is set when the Agent can say why. */
     listModels?(host: AgentHost, query: AgentModelQuery): Promise<AgentModel[]>;
-    slashItems?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<NativeSlashItem[]>;
-    /** Stop and send in one step of the Agent's own (`send` with `now`). */
+    slashItems?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile, session?: AgentSessionView): Promise<NativeSlashItem[]>;
+    /** Stop and send in one step (`send` with `now`), with a native input receipt for the replacement in its own turn. */
     readonly sendsNow?: boolean;
     /** Pure mapping of a stored model string to the Agent's canonical one. Synchronous because pickers call it in loops. */
     normalizeModel?(model: string, profile: AgentProfile): string;
@@ -487,11 +558,13 @@ export interface AgentBackend {
         defaultModel: string;
         disableAutoUpdate: boolean;
     }>;
-    /** The core stops watching this session (disabled plugin, idle release). Release observation only; never end the native process. */
+    /** Where this profile keeps its conversations: two profiles with the same key share stored threads. */
+    continuationKey?(profile: AgentProfile): string;
+    /** The core stops watching this session (disabled plugin, idle release, server shutdown). Release observation only; never end the native process. */
     detach?(host: AgentHost, sessionId: string): void | Promise<void>;
     /** The session is closed for good (archived, deleted, closed by the user): end its native process. */
     stop?(host: AgentHost, sessionId: string): void | Promise<void>;
-    /** The server is shutting down. Provider-wide resources only; a native process that outlives Riffet stays. */
+    /** The server is shutting down, after `detach` of each session; `stop` is never called for shutdown. Provider-wide resources only; a native process that outlives Riffet stays. */
     close?(host: AgentHost): void | Promise<void>;
     /**
      * Called once per activation, as soon as the core has registered this backend (the server started with the plugin on, or the
@@ -518,6 +591,8 @@ export interface AgentBackend {
     status?(host: AgentHost, context: AgentContext): AgentStatus;
     /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
     canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
+    /** A different native turn started after this input was written and completed, and this input can no longer run. Read-only. */
+    canReleaseAfterLaterTurn?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
     /** Runs an action from the `runtimeControl` its status carries; see `RuntimeAttachment.act`. */
     runtimeAction?(host: AgentHost, context: AgentContext, request: NativeRuntimeActionRequest): Promise<void>;
     /** Stops a system activity that declares `stop` (a background task); resolves with the state at that moment (usually `stopping`). */
@@ -556,6 +631,51 @@ export interface AgentBackend {
     runtimeStats?(host: AgentHost): Record<string, unknown> | Promise<Record<string, unknown>>;
     /** The project files the Agent reads its rules, skills, commands, MCP and hook settings from, listed and edited by the workbench (`/api/projects/:id/configs`). */
     readonly projectConfigs?: AgentProjectConfigs;
+    /** Conversations and CLI processes started outside the workbench (docs/TERMINAL-SESSIONS.md). */
+    readonly external?: AgentExternal;
+}
+export interface AgentExternalScan {
+    includeNonInteractive: boolean;
+    limit: number;
+    signal: AbortSignal;
+}
+export interface AgentExternalHolder {
+    pid: number;
+    status?: 'idle' | 'busy';
+    /** The process runs in one of Riffet's own terminals. */
+    ours?: boolean;
+}
+/** One stored provider conversation, as an Agent plugin found it on disk. */
+export interface AgentExternalSession {
+    nativeSessionId: string;
+    cwd: string;
+    title: string;
+    preview?: string;
+    gitBranch?: string;
+    /** Epoch milliseconds. */
+    updatedAt: number;
+    source: ExternalSessionSource;
+    live?: AgentExternalHolder;
+}
+/** Discovery, external-holder checks, and terminal hand-off for conversations outside Riffet (docs/TERMINAL-SESSIONS.md). */
+export interface AgentExternal {
+    /** Reads the provider's own stored conversations for this profile, newest first. Must never launch a session, model request or hook. */
+    list?(host: AgentHost, profile: AgentProfile, options: AgentExternalScan): Promise<AgentExternalSession[]>;
+    /** A live CLI process holding this provider conversation, whoever started it; `undefined` when none is known. */
+    holder?(host: AgentHost, profile: AgentProfile, nativeSessionId: string): Promise<AgentExternalHolder | undefined>;
+    /** How a terminal continues this conversation as its only writer (`riffet resume`). */
+    terminalLaunch?(host: AgentHost, context: AgentContext): Promise<{
+        spec: AgentLaunchSpec;
+        keepsRuntime?: boolean;
+    }>;
+    /** Pure command for a reader to continue this conversation in their own terminal; never carries secrets. */
+    resumeCommand?(session: AgentSessionView, profile: AgentProfile): {
+        argv: string[];
+        env: Record<string, string>;
+        credentialsOmitted?: boolean;
+    };
+    /** While a terminal holds the conversation, wakes its transcript reader when the CLI writes. Returns how to stop. */
+    follow?(host: AgentHost, context: AgentContext): () => void;
 }
 /**
  * Config files of a project. An `id` is the Agent's own opaque token for a file (stable for a path), so
@@ -652,6 +772,8 @@ export interface AgentTerminalHandle {
     id: string;
     epoch: number;
     state: 'running' | 'exited' | 'detached';
+    /** Current interactive browser controller id, when a client is actively driving the terminal. */
+    ownerId?: string;
 }
 /** A terminal as the plugin may read it: the wire record, without the host's private reservation bookkeeping. */
 export type AgentTerminalView = TerminalInfo;
@@ -782,6 +904,8 @@ export interface AgentView {
     /** Every session of this Agent. */
     sessions(): AgentSessionView[];
     project(projectId: string): AgentProjectView | undefined;
+    /** Non-system projects known to the workbench; read-only snapshot. */
+    projects?(): AgentProjectView[];
     terminal(terminalId: string): AgentTerminalView | undefined;
     /** The terminals of this Agent's sessions; reservations are not among them. */
     terminals(): AgentTerminalView[];
@@ -799,6 +923,8 @@ export interface AgentRunRef {
     nativeSessionId?: string;
     nativeTurnId?: string;
     nativeMessageId?: string;
+    /** ISO instant when this unresolved input stopped blocking later messages. */
+    queueReleasedAt?: string;
     /** The run's own failure text. */
     error?: string;
     /** Where the delivery stands in the core's finer vocabulary (`steer_rejected`, `acknowledged`, ...). */
@@ -811,6 +937,8 @@ export interface AgentRunRef {
     ownerRunId?: string;
     config?: NativeRunConfig;
     resolvedConfig?: NativeRunConfig;
+    /** When the dispatch write fence committed (epoch ms). */
+    dispatchAt?: number;
     /** When the core finished handing the input over (epoch ms), on whichever path it took. */
     inputSentAt?: number;
     /** Opaque native boundary saved with the input fence; needed to reconcile an interrupted handover without resending. */
@@ -866,7 +994,39 @@ export interface AgentInteractionReceipt {
  * `nativeSessionId` is what `setNativeSessionId` writes (and is refused the same way when another live
  * conversation owns the chat); in a patch it lands in the same write as the other fields.
  */
-export type AgentSessionPatch = Partial<Pick<Session, 'model' | 'mode' | 'approval' | 'configPending' | 'terminalId' | 'title' | 'titleSource' | 'nativeSessionId' | 'state' | 'error'>>;
+export type AgentSessionPatch = Partial<Pick<Session, 'model' | 'mode' | 'approval' | 'configPending' | 'terminalId' | 'title' | 'titleSource' | 'nativeSessionId' | 'previousNativeSessionIds' | 'state' | 'error'>>;
+/** How a standing conversation (docs/ASSISTANT.md §4) is launched and isolated from the owner's own configuration. */
+export interface AgentStandingLaunch {
+    systemPromptFile: string;
+    memoryDir: string;
+    mcpConfigFiles: string[];
+    pluginDirs: string[];
+    protectedFiles: string[];
+    compactAtTokens: number;
+    allow?: string[];
+    instructionFiles: string[];
+    skillsDir: string;
+}
+export type AgentStandingMoment = 'prompt' | 'start' | 'compact';
+export interface AgentStandingHost {
+    launch(project: AgentProjectView, session?: Pick<AgentSessionView, 'origin' | 'agentMemberId'>): AgentStandingLaunch | undefined;
+    /** @deprecated Per-turn `<riffet-context>` injection was removed; kept optional for older external plugins. */
+    context?(sessionId: string, moment: AgentStandingMoment, runId?: string): string | undefined;
+    compacting?(sessionId: string): void;
+    newTopic?(sessionId: string, text: string): boolean;
+}
+/** How a CLI connects to the Riffet MCP server (`AgentHost.riffetMcp`): stdio shim, plus optional direct Streamable HTTP endpoint. */
+export interface AgentRiffetMcpHttp {
+    url: string;
+    headers: Record<string, string>;
+}
+export interface AgentRiffetMcpServer {
+    name: string;
+    command: string;
+    args: string[];
+    credentialFile: string;
+    http?: AgentRiffetMcpHttp;
+}
 /**
  * What the core offers a plugin. A call is asynchronous and made on behalf of the session it names; a
  * session that is not this Agent's is refused. The exceptions are `view`, the reads of code that cannot
@@ -965,11 +1125,17 @@ export interface AgentHost {
          */
         begin(sessionId: string, key: string, cwd: string, command?: string): Promise<void>;
         /** Compares the working tree with the snapshot of `key` and releases it; `undefined` when the command was not observed. Always call it once after `begin`. */
-        end(sessionId: string, key: string): Promise<readonly Record<string, unknown>[] | undefined>;
+        end(sessionId: string, key: string, options?: {
+            failed?: boolean;
+        }): Promise<readonly Record<string, unknown>[] | undefined>;
         /** Releases the snapshot of a command that never ran. */
         discard(sessionId: string, key: string): void;
         /** An edit tool is changing or changed `path` (absolute): commands running meanwhile, in any conversation, leave the file to it. Call it as the edit starts and as it ends. */
         noteEdit(sessionId: string, path: string): void;
+        /** Marks an edit tool as in progress for `path` (absolute) until `endEdit` is called, preventing concurrent shell windows from claiming the write. */
+        beginEdit?(sessionId: string, path: string, key?: string): void;
+        /** Marks an in-progress edit tool for `path` (absolute) as finished and records its completion timestamp. */
+        endEdit?(sessionId: string, path: string, key?: string): void;
         /** Keeps `diffs` as what the call `callId` of the session changed; the transcript mapping reads them back with `changes`. */
         record(sessionId: string, callId: string, diffs: readonly Record<string, unknown>[]): void;
         /** What `record` kept; synchronous, so a transcript read can replay it. */
@@ -983,12 +1149,26 @@ export interface AgentHost {
         get(sessionId: string, requestId: string): Promise<AgentInteractionReceipt | undefined>;
         save(sessionId: string, requestId: string, receipt: AgentInteractionReceipt): Promise<AgentInteractionReceipt>;
     };
-    /** The Riffet MCP server a launch carries (`traits.riffetTools`); undefined for an archived session or a quick chat. */
-    riffetMcp(sessionId: string): Promise<{
-        name: string;
-        command: string;
-        args: string[];
+    /**
+     * The Riffet MCP server a launch carries (`traits.riffetTools`); undefined for an archived session or a quick chat.
+     * `args` name `credentialFile`; a CLI that cannot take arguments per process passes the file in `RIFFET_MCP_CREDENTIAL_FILE`.
+     */
+    riffetMcp(sessionId: string): Promise<AgentRiffetMcpServer | undefined>;
+    /**
+     * The server for a CLI started ahead of its session in `projectId` (a warm one). It lists the tools a new session there
+     * has by default and runs none until `adopt` gives it to the session that takes the CLI; `revoke` it when none does.
+     * A session takes the CLI only when its `riffetMcpSignature` equals `signature`.
+     */
+    riffetMcpProvisional?(projectId: string): Promise<{
+        server: AgentRiffetMcpServer;
+        signature: string;
+        adopt(sessionId: string): void;
+        revoke(): void;
     } | undefined>;
+    /** What decides a session's Riffet tool list, to match it to a warm CLI's; undefined when it gets no server. */
+    riffetMcpSignature?(sessionId: string): Promise<string | undefined>;
     /** Installs a per-call runtime binding check. Once required, calls stay refused across restarts until a validator is registered again. Disposing removes the validator, not the requirement. */
     bindRiffetMcp(sessionId: string, validate: (metadata: Record<string, unknown>) => Promise<void>): () => void;
+    /** What a standing conversation launches with and is told between turns (docs/ASSISTANT.md §4); absent in a bare test host. */
+    standing?: AgentStandingHost;
 }

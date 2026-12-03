@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
+import { isPublicSession } from '../session-audience.js';
 
 /*
  * Memory consolidation (docs/ASSISTANT.md §7.4, docs/TEAM.md): each night, and before a continuous member's
@@ -116,6 +117,8 @@ export class Consolidation {
 
   private consolidate(target: ConsolidationTarget, key: string, note: string): void {
     if (!target.enabled) return;
+    // What was said in a shared chat is never put into the member's memory (docs/design/channels.md).
+    try { if (isPublicSession(this.deps.store.getSession(target.mainSessionId))) return; } catch { /* gone: nothing is read below either */ }
     const cursorKey = this.cursorKey(target.memberId);
     const since = this.deps.store.getSetting<string | undefined>(cursorKey, undefined);
     const messages = this.deps.store.indexedMessages(target.mainSessionId).filter(message => message.kind !== 'tool' && (!since || message.at > since));

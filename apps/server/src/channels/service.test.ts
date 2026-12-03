@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { createPairingCode } from '../pairing.js';
-import type { ChannelConnection, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
+import type { AccessRequestView, ChannelConnection, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -43,9 +43,10 @@ function fakeProvider() {
 async function boot() {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-channels-'));
   const projectDir = await mkdtemp(join(tmpdir(), 'riffet-channels-project-'));
+  const taskRoot = await mkdtemp(join(tmpdir(), 'riffet-channels-tasks-'));
   const fake = fakeProvider();
-  const { app, channels, store, dispatch, nativeBackends } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent', channelProviders: [fake.provider] });
-  cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true }); await rm(projectDir, { recursive: true, force: true }); });
+  const { app, channels, store, dispatch, nativeBackends } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent', channelProviders: [fake.provider], taskWorkspaceDefaultRoot: taskRoot });
+  cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true }); await rm(projectDir, { recursive: true, force: true }); await rm(taskRoot, { recursive: true, force: true }); });
   vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
   vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
   vi.spyOn(nativeBackends.catalog, 'availableBackendIds').mockResolvedValue(['claude']);
@@ -56,17 +57,18 @@ async function boot() {
   const project = store.createProject(projectDir, 'demo');
   const account = await channels.createAccount({ kind: 'feishu', appId: 'cli_x', appSecret: 'secret', domain: 'feishu', enabled: true });
   await channels.connected(account.id);
+  const useProject = () => channels.updateAccount(account.id, { rules: { projectId: project.id } });
   const inbound = (message: InboundMessage) => fake.context().inbound({ ...message, account: account.id, address: { ...message.address, account: account.id } });
   const bind = async (sender = 'ou_owner') => {
     inbound(fake.message('m-bind', `/bind ${channels.bindCode(account.id).code}`, sender));
     await vi.waitFor(() => expect(channels.state().identities).toHaveLength(1));
   };
-  return { ...fake, app, channels, store, nativeBackends, project, account, inbound, bind, stateDir };
+  return { ...fake, app, channels, store, nativeBackends, project, account, inbound, bind, useProject, stateDir };
 }
 
 describe('channel core', () => {
-  it('ignores an unbound sender, accepts one bound with a code, and never sends a held message twice', async () => {
-    const { channels, store, project, account, inbound, bind, message, sent, pickers, context } = await boot();
+  it('ignores an unbound sender and a bot, accepts one bound with a code, and holds a message until a project is set, once', async () => {
+    const { channels, store, project, account, inbound, bind, message, sent, useProject } = await boot();
     inbound(message('m1', 'hello', 'ou_stranger'));
     // A device pairing code is no bind code.
     inbound(message('m2', `/bind ${createPairingCode().code}`, 'ou_stranger'));
@@ -75,43 +77,84 @@ describe('channel core', () => {
 
     await bind();
     expect(channels.state().identities[0]).toMatchObject({ userId: 'ou_owner', account: account.id });
+    // Another bot's message never starts anything, whoever it claims to be.
+    await useProject();
+    inbound({ ...message('m-bot', 'hello'), sender: { id: 'ou_owner', bot: true } });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(store.listSessions()).toHaveLength(0);
+    await channels.updateAccount(account.id, { rules: { projectId: null } });
+    sent.length = 0;
 
-    // No project yet: the message is held behind the picker, and the same platform message id is not processed again.
+    // No project yet: the message is held, and the same platform message id is not processed again.
     inbound(message('m3', 'hello'));
     inbound(message('m3', 'hello'));
-    await vi.waitFor(() => expect(pickers).toHaveLength(1));
+    await vi.waitFor(() => expect(sent).toEqual([expect.stringContaining('项目')]));
     expect(store.listSessions()).toHaveLength(0);
 
-    const reply = await context().action({ account: account.id, eventId: 'e1', operator: { id: 'ou_owner' }, ref: pickers[0]!.ref, action: 'pick', selectedIds: [project.id] });
-    expect(reply.redraw).toMatchObject({ kind: 'project-picker', closed: true });
+    await channels.updateAccount(account.id, { rules: { projectId: project.id } });
     await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1), { timeout: 5_000 });
     const [session] = store.listSessions();
     expect(session!.origin).toMatchObject({ kind: 'channel', channel: { account: account.id, chatId: 'oc_1' } });
+    expect(session!.origin?.channel?.audience).toBeUndefined();
     expect(store.listRuns(session!.id).map(run => run.commandId)).toEqual(['m3']);
+    // Saving again does not send it a second time.
+    await channels.updateAccount(account.id, { rules: { trigger: 'mention' } });
 
     // The conversation continues in its thread; a replay of the same message adds nothing.
     inbound({ ...message('m4', 'more'), address: { account: account.id, chatId: 'oc_1', chatType: 'p2p', threadKey: 'm3' } });
     await vi.waitFor(() => expect(store.listRuns(session!.id)).toHaveLength(2));
     expect(store.listSessions()).toHaveLength(1);
+    expect(store.listRuns(session!.id).map(run => run.commandId)).toEqual(['m3', 'm4']);
   });
 
-  it('refuses an action from an operator who is not bound', async () => {
-    const { store, project, account, inbound, bind, message, pickers, context } = await boot();
+  it('lets a stranger ask under request access, sends the held message once on approval, and keeps approvals from a guest', async () => {
+    const { channels, store, account, inbound, bind, message, panels, cards, context, nativeBackends, useProject } = await boot();
     await bind();
-    inbound(message('m1', 'hello'));
-    await vi.waitFor(() => expect(pickers).toHaveLength(1));
-    const reply = await context().action({ account: account.id, eventId: 'e1', operator: { id: 'ou_stranger' }, ref: pickers[0]!.ref, action: 'pick', selectedIds: [project.id] });
-    expect(reply.toast?.tone).toBe('error');
-    expect(reply.redraw).toBeUndefined();
-    expect(store.listSessions()).toHaveLength(0);
+    await useProject();
+    await channels.updateAccount(account.id, { rules: { access: 'request' } });
+    // The owner is known by a private chat, which is where the card goes.
+    inbound(message('m1', 'hi'));
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const guestMessage = (id: string) => ({ ...message(id, 'can I?', 'ou_guest'), address: { account: account.id, chatId: 'oc_2', chatType: 'p2p' as const, threadKey: id } });
+    inbound(guestMessage('g1'));
+    await vi.waitFor(() => expect(panels.filter(view => view.kind === 'access-request')).toHaveLength(1));
+    inbound(guestMessage('g2'));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(channels.state().requests).toEqual([expect.objectContaining({ userId: 'ou_guest', preview: 'can I?' })]);
+    expect(store.listSessions()).toHaveLength(1);
+    const card = panels.find(view => view.kind === 'access-request') as AccessRequestView;
+
+    const press = (operator: string, eventId: string) => context().action({ account: account.id, eventId, operator: { id: operator }, ref: card.ref, action: 'approve-chat' });
+    expect((await press('ou_guest', 'e1')).toast?.tone).toBe('error');
+    expect(store.listSessions()).toHaveLength(1);
+    expect((await press('ou_owner', 'e2')).redraw).toMatchObject({ kind: 'access-request', closed: { outcome: 'approved' } });
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(2), { timeout: 5_000 });
+    expect((await press('ou_owner', 'e3')).toast?.tone).toBe('info');
+    const guestSession = store.listSessions().find(session => store.listRuns(session.id).some(run => run.commandId === 'g1'))!;
+    expect(store.listRuns(guestSession.id).map(run => run.commandId)).toEqual(['g1']);
+    expect(channels.state()).toMatchObject({ requests: [], grants: [expect.objectContaining({ userId: 'ou_guest', scope: 'chat' })] });
+
+    // A guest may answer a question, but not approve a permission.
+    let current = { id: 'q1', revision: 'r1', kind: 'permission', multiple: false, options: [], actions: [] } as never;
+    vi.spyOn(nativeBackends, 'status').mockImplementation(() => ({ interaction: current }) as never);
+    const service = channels as unknown as { follows: Map<string, unknown>; syncInteraction(follow: unknown, next: unknown): void };
+    await vi.waitFor(() => expect(service.follows.get(guestSession.id)).toBeDefined());
+    service.syncInteraction(service.follows.get(guestSession.id), current);
+    await vi.waitFor(() => expect(cards).toHaveLength(1));
+    const answer = (operator: string, eventId: string, ref: string) => context().action({ account: account.id, eventId, operator: { id: operator }, ref, action: 'submit' });
+    expect((await answer('ou_guest', 'e4', cards[0]!.ref)).toast?.text).toBe('只有绑定的人能审批');
+    current = { ...(current as object), id: 'q2', revision: 'r2', kind: 'question' } as never;
+    service.syncInteraction(service.follows.get(guestSession.id), current);
+    await vi.waitFor(() => expect(cards.length).toBeGreaterThan(1));
+    expect((await answer('ou_guest', 'e5', cards.at(-1)!.ref)).toast?.text).not.toBe('只有绑定的人能审批');
+    expect((await answer('ou_guest', 'e6', card.ref)).toast?.tone).toBe('error');
   });
 
   it('applies a /model press to the session with the shared selection, and refuses an unbound operator', async () => {
-    const { store, project, account, inbound, bind, message, pickers, panels, context, nativeBackends } = await boot();
+    const { store, account, inbound, bind, message, panels, context, nativeBackends, useProject } = await boot();
     await bind();
+    await useProject();
     inbound(message('m1', 'hello'));
-    await vi.waitFor(() => expect(pickers).toHaveLength(1));
-    await context().action({ account: account.id, eventId: 'e1', operator: { id: 'ou_owner' }, ref: pickers[0]!.ref, action: 'pick', selectedIds: [project.id] });
     await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1), { timeout: 5_000 });
     const effort = { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select' as const, currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] };
     const models = [{ value: 'opus', name: 'Opus', configOptions: [effort] }, { value: 'haiku', name: 'Haiku', configOptions: [] }];
@@ -134,33 +177,54 @@ describe('channel core', () => {
     await vi.waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ id: sessionId }), { model: 'opus[effort=high]' }));
   });
 
-  it("continues the 个人助理's one main conversation from any thread of a private chat, and never offers it to a group", async () => {
-    const { store, account, inbound, bind, message, pickers, context, sent } = await boot();
+  it("continues the personal member's one main conversation in a private chat, and opens a public, projectless one for it in a group", async () => {
+    const { channels, store, account, inbound, bind, message, sent } = await boot();
     await bind();
+    await channels.updateAccount(account.id, { rules: { handler: { kind: 'member', memberId: 'default' } } });
     inbound(message('m1', 'hello'));
-    await vi.waitFor(() => expect(pickers).toHaveLength(1));
-    const assistant = store.listProjects().find(project => project.system === 'assistant')!;
-    expect(pickers[0]!.projects[0]).toMatchObject({ id: assistant.id });
-    await context().action({ account: account.id, eventId: 'e1', operator: { id: 'ou_owner' }, ref: pickers[0]!.ref, action: 'pick', selectedIds: [assistant.id] });
     // Its agent is chosen from the catalog, which a first read probes.
-    await vi.waitFor(() => expect({ main: store.getProject(assistant.id).mainSessionId, sent }).toMatchObject({ main: expect.any(String) }), { timeout: 15_000 });
-    const main = store.getProject(assistant.id).mainSessionId!;
-    // Another topic of the same chat is the same conversation, not a second one in its directory.
+    await vi.waitFor(() => expect(store.listSessions().filter(session => session.agentMemberId === 'default')).toHaveLength(1), { timeout: 15_000 });
+    const main = store.listSessions()[0]!;
+    expect(main.origin?.channel?.audience).toBeUndefined();
+    // Another topic of the same chat is the same conversation, not a second one.
     inbound({ ...message('m2', 'again'), address: { account: account.id, chatId: 'oc_1', chatType: 'p2p', threadKey: 't2' } });
-    await vi.waitFor(() => expect(store.listRuns(main).map(run => run.commandId)).toEqual(['m1', 'm2']));
-    expect(store.listSessions().filter(session => session.projectId === assistant.id)).toHaveLength(1);
+    await vi.waitFor(() => expect(store.listRuns(main.id).map(run => run.commandId)).toEqual(['m1', 'm2']));
+    expect(store.listSessions()).toHaveLength(1);
 
+    // In a group the member sees no private context: a conversation of its own, in a fresh task workspace.
     inbound({ ...message('g1', 'hi', 'ou_owner', 'group'), address: { account: account.id, chatId: 'oc_group', chatType: 'group', threadKey: 'g1' } });
-    await vi.waitFor(() => expect(pickers).toHaveLength(2));
-    expect(pickers[1]!.projects.some(project => project.id === assistant.id)).toBe(false);
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(2), { timeout: 15_000 });
+    const pub = store.listSessions().find(session => session.id !== main.id)!;
+    expect(pub.origin).toMatchObject({ kind: 'channel', channel: { audience: 'public', chatId: 'oc_group' } });
+    expect(pub.agentMemberId).toBe('default');
+    expect(store.getProject(pub.projectId).system).toBe('task-workspace');
+    expect(sent).toEqual(['已绑定']);
+  });
+
+  it('reads the project, flat and model a chat stored before rules as its overrides', async () => {
+    const { channels, store, project, account } = await boot();
+    const assistant = store.listProjects().find(item => item.system === 'assistant')!;
+    const at = new Date().toISOString();
+    const chat = (chatId: string, extra: object) => [`${account.id}:${chatId}`, { key: `${account.id}:${chatId}`, account: account.id, chatId, chatType: 'p2p', updatedAt: at, ...extra }];
+    store.setSetting('channels:chats', Object.fromEntries([
+      chat('a', { projectId: project.id, flat: true }),
+      chat('b', { projectId: assistant.id }),
+      chat('c', {}),
+    ]));
+    store.setSetting('channels:chat-models', { [`${account.id}:c`]: { backendId: 'claude', model: 'opus' } });
+    const chats = Object.fromEntries(channels.state().chats.map(item => [item.chatId, item]));
+    expect(chats.a).toMatchObject({ projectId: project.id, flat: true, rules: { projectId: project.id, sessions: 'chat' } });
+    expect(chats.b!.rules).toEqual({ handler: { kind: 'member', memberId: expect.any(String) } });
+    expect(chats.c!.rules).toEqual({ handler: { kind: 'agent', backendId: 'claude', model: 'opus' } });
+    // Old clients still save through projectId and flat.
+    expect(channels.patchChat(`${account.id}:c`, { projectId: project.id, flat: true }).rules).toMatchObject({ projectId: project.id, sessions: 'chat' });
   });
 
   it('keeps one session for two quick messages, and turns away a press from a superseded question card', async () => {
-    const { channels, store, project, account, inbound, bind, message, pickers, cards, context } = await boot();
+    const { channels, store, account, inbound, bind, message, cards, context, useProject } = await boot();
     await bind();
+    await useProject();
     inbound(message('m1', 'hello'));
-    await vi.waitFor(() => expect(pickers).toHaveLength(1));
-    await context().action({ account: account.id, eventId: 'e1', operator: { id: 'ou_owner' }, ref: pickers[0]!.ref, action: 'pick', selectedIds: [project.id] });
     await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
 
     const topic = (id: string) => ({ ...message(id, id), address: { account: account.id, chatId: 'oc_1', chatType: 'p2p' as const, threadKey: 't2' } });
@@ -336,23 +400,25 @@ describe('channel core', () => {
     await expect(channels.updateAccount(account.id, { defaultProjectId: assistant.id })).rejects.toThrow();
     const updated = await channels.updateAccount(account.id, { defaultProjectId: project.id });
     expect(updated.defaultProjectId).toBe(project.id);
+    expect(updated.rules.projectId).toBe(project.id);
     expect(connectSpy).toHaveBeenCalledTimes(1);
 
-    // Inbound message now routes straight to the account's default project and tracks the channel-originated run.
+    // The message held above goes now, then a new one routes straight to the account's project.
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1), { timeout: 5_000 });
     ctx.inbound({
       account: account.id, messageId: 'm1', sender: { id: 'ou_self' }, text: 'summarize thread', attachments: [], mentionsBot: true, inThread: false,
       address: { account: account.id, chatId: 'oc_team', chatType: 'group', chatName: 'Core Team', threadKey: 'm1' },
       anchor: { messageId: 'm1', inThread: true },
     });
-    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1), { timeout: 5_000 });
-    const [session] = store.listSessions();
-    expect(session!.projectId).toBe(project.id);
-    await vi.waitFor(() => expect(openedTurns).toHaveLength(1));
-    expect(openedTurns[0]!.source).toBe('channel');
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(2), { timeout: 5_000 });
+    const session = store.listSessions().find(item => store.listRuns(item.id).some(run => run.commandId === 'm1'))!;
+    expect(session.projectId).toBe(project.id);
+    await vi.waitFor(() => expect(openedTurns).toHaveLength(2));
+    expect(openedTurns[1]!.source).toBe('channel');
 
     // A follow-up turn started from another client is never mirrored back to this IM channel.
-    store.acceptNativeRun(session!.id, 'web-cmd-1', { text: 'private follow-up from web', attachmentIds: [], context: [] }, { model: session!.model, mode: session!.mode, approval: session!.approval });
+    store.acceptNativeRun(session.id, 'web-cmd-1', { text: 'private follow-up from web', attachmentIds: [], context: [] }, { model: session.model, mode: session.mode, approval: session.approval });
     await new Promise(resolve => setTimeout(resolve, 150));
-    expect(openedTurns).toHaveLength(1);
+    expect(openedTurns).toHaveLength(2);
   });
 });

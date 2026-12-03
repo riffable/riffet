@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { ChannelAccountInfo, ChannelChat, ChannelHealth, ChannelProviderInfo, ChannelsState } from '@contracts';
+import type { ChannelAccessRequest, ChannelAccountInfo, ChannelChat, ChannelGrant, ChannelHealth, ChannelProviderInfo, ChannelsState } from '@contracts';
 import { Button } from '@/components/ui/button';
-import { IconArrowLeft, IconCopy, IconEllipsis, IconExternalLink, IconKey, IconMessagesSquare, IconRefreshCw, IconRotateCcw, IconTrash2, IconUser } from '@/components/icons';
+import { IconArrowLeft, IconChevronRight, IconCopy, IconEllipsis, IconExternalLink, IconKey, IconMessagesSquare, IconRefreshCw, IconRotateCcw, IconTrash2, IconUser } from '@/components/icons';
 import { Select, Switch } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -11,37 +11,27 @@ import { confirmDialog } from '@/lib/dialogs';
 import { copyWithToast } from '@/lib/files';
 import { formatDate } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
-import { regularProjects } from '@/lib/project-family';
-import { serverOfObject } from '@/lib/server-routing';
-import { useLists } from '../../state/stores';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from '../SettingsLayout';
 import type { AddBotMode } from './AddBotDialog';
+import { RulesFields, useChatSummary } from './RulesFields';
 import { BindCodeView, BotAvatar, botName, CheckItem, providerName, providerOf, useChannelHealth } from './shared';
 import { Tip } from '@/components/ui/tooltip';
 
 const external = (href: string | undefined) => href ? { href, target: '_blank', rel: 'noreferrer' } : undefined;
 
 /** One bot: what is left to set up, who may use it, and the chats it serves. */
-export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDialog }: {
+export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onOpenChat, onDialog }: {
   account: ChannelAccountInfo;
   state: ChannelsState;
   busy: boolean;
   run: (action: () => Promise<unknown>, fallback: string) => Promise<void>;
   onBack: () => void;
   onOpenCard: () => void;
+  onOpenChat: (key: string) => void;
   onDialog: (mode: AddBotMode) => void;
 }) {
   const { t, i18n } = useLingui();
-  const projects = useLists((current) => current.projects);
-  const defaultProjectOptions = useMemo(
-    () => [
-      { value: '', label: '—' },
-      ...regularProjects(projects)
-        .filter((project) => !project.archivedAt && !serverOfObject(project.id))
-        .map((project) => ({ value: project.id, label: project.name })),
-    ],
-    [projects],
-  );
+  const summarize = useChatSummary();
   const { health, loading, refresh } = useChannelHealth(account);
   const [bindOpen, setBindOpen] = useState(false);
   const provider = providerOf(state, account.kind);
@@ -49,6 +39,8 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
   const regionLabel = account.badge || platform;
   const identities = state.identities.filter((item) => item.account === account.id);
   const chats = state.chats.filter((item) => item.account === account.id);
+  const requests = state.requests.filter((item) => item.account === account.id);
+  const grants = state.grants.filter((item) => item.account === account.id);
   const open = external(account.links.open);
   const consoleLink = external(account.links.console);
   const hasCardSettings = Boolean(provider?.card && Object.values(provider.card).some(Boolean));
@@ -120,20 +112,22 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
       <SettingsRow title={t`启用`}>
         <Switch aria-label={t`启用`} checked={account.enabled} disabled={busy} onCheckedChange={(enabled) => void run(() => api.updateChannelAccount(account.id, { enabled }), t`无法保存`)} />
       </SettingsRow>
-      <SettingsRow title={t`默认项目`}>
-        <Select
-          label={t`默认项目`}
-          className="w-44 max-md:w-full"
-          value={account.defaultProjectId ?? ''}
-          disabled={busy}
-          onChange={(projectId) => void run(() => api.updateChannelAccount(account.id, { defaultProjectId: projectId || null }), t`无法保存`)}
-          options={defaultProjectOptions}
-        />
-      </SettingsRow>
+    </SettingsGroup>
+
+    <SettingsGroup title={t`默认`}>
+      <RulesFields
+        rules={account.rules}
+        busy={busy}
+        onPatch={(rules) => void run(() => api.updateChannelAccount(account.id, { rules }), t`无法保存`)}
+      />
       {hasCardSettings && <SettingsLinkRow title={t`卡片`} onClick={onOpenCard} />}
     </SettingsGroup>
 
-    <SettingsGroup title={t`可以使用的人`} action={<Button size="xs" variant="ghost" disabled={busy} onClick={() => setBindOpen(true)}><Trans>添加</Trans></Button>}>
+    {requests.length > 0 && <SettingsGroup title={t`申请`}>
+      {requests.map((request) => <RequestRow key={request.id} request={request} busy={busy} onDecide={(decision, scope) => void run(() => api.decideChannelRequest(request.id, { decision, ...(scope ? { scope } : {}) }), t`无法处理申请`)} />)}
+    </SettingsGroup>}
+
+    <SettingsGroup title={t`绑定的人`} action={<Button size="xs" variant="ghost" disabled={busy} onClick={() => setBindOpen(true)}><Trans>添加</Trans></Button>}>
       {identities.length === 0 && <div className="py-3.5 text-sm text-fg-3"><Trans>还没有人</Trans></div>}
       {identities.map((identity) => {
         const name = identity.name || identity.userId;
@@ -148,27 +142,28 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
       })}
     </SettingsGroup>
 
+    {grants.length > 0 && <SettingsGroup title={t`已授权的人`}>
+      {grants.map((grant) => <GrantRow key={grant.id} grant={grant} chatName={grant.chatKey ? chatNameOf(state.chats, grant.chatKey) : undefined} busy={busy} onRemove={() => void run(() => api.deleteChannelGrant(grant.id), t`无法移除`)} />)}
+    </SettingsGroup>}
+
     {chats.length > 0 && <SettingsGroup title={t`聊天`}>
       {chats.map((chat) => {
         const Icon = chat.chatType === 'group' ? IconMessagesSquare : IconUser;
         const name = chat.name || chat.chatId;
-        return <div key={chat.key} className="flex items-center gap-3 py-3 max-md:flex-wrap">
-          <Icon className="size-4 shrink-0 text-fg-3" />
-          <Tip label={name}><span className="min-w-0 flex-1 truncate text-sm font-medium text-fg max-md:basis-2/3">{name}</span></Tip>
-          <div className="flex items-center gap-3 max-md:w-full">
-            {chat.chatType === 'group' && <label className="flex items-center gap-2 text-xs text-fg-3">
-              <Trans>整群一个会话</Trans>
-              <Switch aria-label={t`整群一个会话`} checked={chat.flat} disabled={busy} onCheckedChange={(flat) => void run(() => api.updateChannelChat(chat.key, { flat }), t`无法保存`)} />
-            </label>}
-            <Select label={t`项目`} className="w-40 max-md:flex-1" value={chat.projectId ?? ''} disabled={busy} onChange={(projectId) => void run(() => api.updateChannelChat(chat.key, { projectId: projectId || null }), t`无法保存`)}
-              options={[{ value: '', label: '—' }, ...projects.map((project) => ({ value: project.id, label: project.name }))]} />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" aria-label={t`更多`} disabled={busy}><IconEllipsis /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem variant="danger" onSelect={() => void removeChat(chat)}><IconTrash2 /><Trans>移除</Trans></DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+        const summary = summarize(chat);
+        return <div key={chat.key} className="-mx-4 flex items-center pr-2 hover:bg-hover max-md:-mx-3 max-md:pr-1">
+          <button type="button" onClick={() => onOpenChat(chat.key)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:px-3">
+            <Icon className="size-4 shrink-0 text-fg-3" />
+            <span className="min-w-0 flex-1 truncate text-sm text-fg">{name}</span>
+            {summary && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-fg-3">{summary}</span>}
+            <IconChevronRight className="size-4 shrink-0 text-fg-4" />
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" aria-label={t`更多`} disabled={busy}><IconEllipsis /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem variant="danger" onSelect={() => void removeChat(chat)}><IconTrash2 /><Trans>移除</Trans></DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>;
       })}
     </SettingsGroup>}
@@ -177,10 +172,8 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
       {[
         ['/new', t`开始新会话`],
         ['/stop', t`停止进行中的回合`],
-        ['/project', t`切换这个聊天的项目`],
         ['/model', t`切换模型、推理强度、上下文窗口和速度`],
         ['/status', t`查看项目、会话和模型`],
-        ['/flat on|off', t`群里共用一个会话，或按话题分会话`],
         [t`/bind <码>`, t`用这里生成的绑定码绑定账号，只在私聊`],
         ['/help', t`在聊天里列出这些命令`],
       ].map(([usage, description]) => <div key={usage} className="flex items-baseline gap-4 py-2.5 max-md:flex-col max-md:gap-0.5">
@@ -191,10 +184,46 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onDia
 
     <Dialog open={bindOpen} onOpenChange={setBindOpen}>
       <DialogContent aria-describedby={undefined}>
-        <DialogHeader><DialogTitle><Trans>可以使用的人</Trans></DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle><Trans>绑定的人</Trans></DialogTitle></DialogHeader>
         <DialogBody className="pb-5">{bindOpen && <BindCodeView accountId={account.id} platformName={platform} openUrl={account.links.open} />}</DialogBody>
       </DialogContent>
     </Dialog>
+  </div>;
+}
+
+const chatNameOf = (chats: ChannelChat[], key: string) => {
+  const chat = chats.find((item) => item.key === key);
+  return chat ? chat.name || chat.chatId : undefined;
+};
+
+/** Someone who asked to use the bot: who, where, what they sent, and the three answers. */
+function RequestRow({ request, busy, onDecide }: { request: ChannelAccessRequest; busy: boolean; onDecide: (decision: 'approve' | 'deny', scope?: 'chat' | 'account') => void }) {
+  const name = request.name || request.userId;
+  return <div className="flex items-center gap-3 py-3.5 max-md:flex-col max-md:items-stretch max-md:py-3">
+    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className="truncate text-sm font-medium text-fg">{name}</span>
+        {request.chatName && <span className="truncate text-xs text-fg-3">{request.chatName}</span>}
+      </span>
+      <Tip label={request.preview}><span className="truncate text-xs text-fg-3">{request.preview}</span></Tip>
+    </div>
+    <div className="flex shrink-0 items-center gap-2 max-md:flex-wrap">
+      <Button size="sm" variant="secondary" disabled={busy} onClick={() => onDecide('approve', 'chat')}><Trans>批准（这个聊天）</Trans></Button>
+      <Button size="sm" variant="secondary" disabled={busy} onClick={() => onDecide('approve', 'account')}><Trans>批准（所有聊天）</Trans></Button>
+      <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => onDecide('deny')}><Trans>拒绝</Trans></Button>
+    </div>
+  </div>;
+}
+
+function GrantRow({ grant, chatName, busy, onRemove }: { grant: ChannelGrant; chatName?: string; busy: boolean; onRemove: () => void }) {
+  const name = grant.name || grant.userId;
+  return <div className="flex items-center gap-3 py-3.5 max-md:py-3">
+    <IconUser className="size-4 shrink-0 text-fg-3" />
+    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <Tip label={name}><span className="truncate text-sm font-medium text-fg">{name}</span></Tip>
+      <span className="truncate text-xs text-fg-3">{grant.scope === 'account' ? <Trans>所有聊天</Trans> : chatName ?? grant.chatKey}</span>
+    </div>
+    <Button size="sm" variant="danger-ghost" className="max-md:min-h-11" disabled={busy} onClick={onRemove}><Trans>移除</Trans></Button>
   </div>;
 }
 

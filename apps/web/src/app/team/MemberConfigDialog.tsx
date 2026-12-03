@@ -12,23 +12,25 @@ import {
   type AgentMemberScope,
   type AgentMemberScopeKind,
   type AgentMemberSessionMode,
+  type ChannelsState,
   type ToolGroupId,
 } from '@contracts';
-import { IconChevronDown, IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
+import { IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { fieldClass, Input, Segmented, Select, Spinner, Switch, Textarea, UnderlineTabs } from '@/components/ui/controls';
+import { Input, Segmented, Select, Spinner, Switch, Textarea, UnderlineTabs } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { ListRow } from '@/components/ui/list-row';
 import { api, type ProjectRecord } from '@/lib/api';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { regularProjects } from '@/lib/project-family';
 import { toast } from '@/lib/toast';
-import { cn, errorMessage } from '@/lib/utils';
-import { useAgentModelChoice, type AgentModelValue } from '../session/agentModelChoice';
-import { ModelPicker } from '../session/ModelPicker';
+import { errorMessage } from '@/lib/utils';
+import type { AgentModelValue } from '../session/agentModelChoice';
 import { phoneGroup, serverGroup, useControllablePhones, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
+import { AgentModelField } from '../settings/AgentModelField';
 import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
-import { useCatalog, useLists } from '../state/stores';
+import { useCatalog, useLists, useStores } from '../state/stores';
+import { botName } from '../settings/channels/shared';
 import { ExportMemberDialog } from './ExportMemberDialog';
 import { avatarDraftFromMember, avatarInputFromDraft, MemberAvatar, MemberAvatarControls, type MemberAvatarDraft } from './MemberAvatar';
 
@@ -83,6 +85,26 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const [userProfileBaseline, setUserProfileBaseline] = useState('');
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { nav } = useStores();
+  const [channels, setChannels] = useState<ChannelsState>();
+  useEffect(() => {
+    if (!open || !member) return;
+    const controller = new AbortController();
+    setChannels(undefined);
+    api.channels(controller.signal).then(setChannels, () => undefined);
+    return () => controller.abort();
+  }, [open, member?.id]);
+  /** Bots, and chats that override their bot, whose handler is this member. */
+  const botLinks = useMemo(() => {
+    if (!channels || !member) return [];
+    const nameOf = (id: string) => { const account = channels.accounts.find((item) => item.id === id); return account ? botName(account) : id; };
+    return [
+      ...channels.accounts.filter((account) => account.rules.handler.kind === 'member' && account.rules.handler.memberId === member.id)
+        .map((account) => ({ key: account.id, accountId: account.id, label: botName(account), chat: undefined as string | undefined })),
+      ...channels.chats.filter((chat) => chat.rules.handler?.kind === 'member' && chat.rules.handler.memberId === member.id)
+        .map((chat) => ({ key: chat.key, accountId: chat.account, label: `${nameOf(chat.account)} · ${chat.name || chat.chatId}`, chat: chat.key as string | undefined })),
+    ];
+  }, [channels, member]);
 
   useEffect(() => {
     if (!open || !member) return;
@@ -129,12 +151,6 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   }, [open, member, target, isolatedBackends]);
 
   const effectiveProjectId = scopeKind === 'project' && projectId ? projectId : (member?.projectId ?? '');
-  const { picker, pick, params, withParam } = useAgentModelChoice({
-    projectId: effectiveProjectId,
-    backends: isolatedBackends,
-    choice: target,
-    agents: true,
-  });
 
   const parsedRuns = Number(dailyRuns);
   const isDefault = member?.id === DEFAULT_AGENT_MEMBER_ID;
@@ -364,27 +380,14 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
 
                   <SettingsGroup title={t`运行设置`}>
                     <SettingsRow title={t`Agent 与模型`}>
-                      <span className="relative flex w-64 min-w-0 max-md:w-full">
-                        <ModelPicker
-                          side="bottom"
-                          align="end"
-                          placeholder={t`默认模型`}
-                          disabled={!isolatedBackends.length}
-                          {...picker}
-                          className={cn(fieldClass, 'h-9 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:pr-8 max-md:text-base')}
-                          labelClassName="min-w-0 flex-1 max-w-none truncate text-left sm:max-w-none"
-                          params={params}
-                          onParamChange={(id, value) => {
-                            const updated = withParam(id, value);
-                            if (updated) setTarget(updated);
-                          }}
-                          onChange={(id) => {
-                            const picked = pick(id);
-                            if (picked) setTarget(picked);
-                          }}
-                        />
-                        <IconChevronDown aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-3" />
-                      </span>
+                      <AgentModelField
+                        projectId={effectiveProjectId}
+                        backends={isolatedBackends}
+                        choice={target}
+                        placeholder={t`默认模型`}
+                        disabled={!isolatedBackends.length}
+                        onChange={setTarget}
+                      />
                     </SettingsRow>
 
                     {!isDefault && (
@@ -433,6 +436,31 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                       />
                     </SettingsRow>
                   </SettingsGroup>
+
+                  {botLinks.length > 0 && (
+                    <SettingsGroup>
+                      <SettingsRow title={t`机器人`}>
+                        <span className="flex flex-wrap justify-end gap-1 max-md:justify-start">
+                          {botLinks.map((link) => (
+                            <Button
+                              key={link.key}
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => discard.close(() => {
+                                onClose();
+                                void nav.navigate(() => {
+                                  nav.openSettings('channels');
+                                  nav.setSettingsDetail({ kind: 'channel', accountId: link.accountId, ...(link.chat ? { chat: link.chat } : {}) });
+                                }, { keepUnderlying: true, history: 'push' });
+                              })}
+                            >
+                              {link.label}
+                            </Button>
+                          ))}
+                        </span>
+                      </SettingsRow>
+                    </SettingsGroup>
+                  )}
 
                   <SettingsGroup>
                     <SettingsRow title={t`导出成员`}>

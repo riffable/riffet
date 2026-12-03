@@ -1,9 +1,12 @@
-import type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageSection, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams } from '@riffet/contracts';
+import type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
-import type { GatewayProtocol } from '@riffet/contracts';
-export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageSection, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
+import type { ImChannelProvider } from './im-channel.js';
+import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult } from '@riffet/contracts';
+export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
+export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
 export type { CommandMessage, CommandSelection, PluginCommandResult };
+export type * from './im-channel.js';
 /**
  * The plugin API version this host provides. A manifest's `apiVersion` is accepted when it lies in
  * [`PLUGIN_API_MIN_VERSION`, `PLUGIN_API_VERSION`]. Raising the minimum is the only breaking step and is done
@@ -93,6 +96,8 @@ export interface Contributions {
     agentBackends?: AgentBackend[];
     /** Keyed by command id; each is declared in the manifest's `contributes.commands`. Run by `POST /api/integrations/:id/commands/:name` after the server has checked the caller, the scope, `when` and the arguments. */
     commands?: Record<string, CommandHandler>;
+    /** Keyed by query id; each is declared in the manifest's `contributes.queries`. Run by `POST /api/integrations/:id/queries/:name` for this plugin's views. */
+    queries?: Record<string, PluginQueryHandler>;
     /**
      * Services other plugins can use, by name (`/^[a-z0-9][a-z0-9.-]{0,63}$/`), each with a semver `version` and its methods. A
      * consumer must list this plugin in its `requires` and asks `host.services.get`. In-process packages only, including explicitly trusted installs: an
@@ -109,6 +114,10 @@ export interface Contributions {
     page?: PluginPageProvider;
     /** Transcribes dictation (docs/VOICE.md §3), declared by the manifest's `contributes.speechRecognizer`. In-process packages only. */
     speechRecognizer?: SpeechRecognizer;
+    /** Decides the approvals this plugin asked for with `host.approvals.request`. In-process packages only (built-in, development, explicitly trusted installs). */
+    approvals?: PluginApprovalHandler;
+    /** Keyed by declaration id; each is declared in the manifest's `contributes.imChannels`. The channel layer connects its accounts while the plugin is on. In-process packages only. */
+    imChannels?: Record<string, ImChannelProvider>;
 }
 /** Whether dictation can start now; `reason` is shown to the user as is, in their language when the plugin can tell. */
 export type SpeechRecognizerStatus = {
@@ -142,9 +151,37 @@ export interface SpeechRecognizer {
     /** Throw `host.error(...)` when it cannot open; its message reaches the user. */
     open(options: SpeechSessionOptions): SpeechSession | Promise<SpeechSession>;
 }
+export interface PluginApprovalContext {
+    /** Aborts when the plugin is turned off while the decision runs. */
+    readonly signal: AbortSignal;
+}
+export interface PluginApprovalHandler {
+    /**
+     * The owner chose `actionId` on the approval `id`. Do the write, then return; `message` is shown to the owner. Throw
+     * `host.error(...)` to refuse: its message is shown, the approval stays open and the owner may choose again. Returning
+     * removes the approval. A restart in between keeps it open, so a decision must be safe to run again.
+     */
+    decide(id: string, actionId: string, context: PluginApprovalContext): Promise<PluginApprovalResult | void>;
+}
+export interface PluginQueryContext {
+    readonly projectId?: string;
+    readonly sessionId?: string;
+    /** Plain JSON parameters sent by the view; validated by the query handler. */
+    readonly params: Readonly<Record<string, unknown>>;
+    /** The client's language as a BCP-47 tag, when sent. */
+    readonly locale?: string;
+    /** Aborts when the client disconnects, the call times out, or the plugin is turned off. */
+    readonly signal: AbortSignal;
+}
+export interface PluginQueryHandler {
+    /** Returns plain JSON-serializable data (at most 1 MB serialized). */
+    run(context: PluginQueryContext): Promise<unknown> | unknown;
+}
 export interface PluginPageContext {
     /** The client's language, a BCP-47 tag such as `zh-Hans` or `en`. */
     readonly locale: string;
+    /** The subpage shown, as a `link` item named it; absent on the page itself. */
+    readonly path?: string;
 }
 /**
  * Builds the page each time a client shows it and after each change. A keyed item names one of the manifest's `settings`;
@@ -155,6 +192,14 @@ export interface PluginPageProvider {
     read(context: PluginPageContext): PluginPage | Promise<PluginPage>;
     /** A button. Work that outlasts a request runs on after this returns; the page shows it, with `refreshMs` while it runs. */
     run?(context: PluginPageContext, action: string, item?: string): Promise<{
+        message?: string;
+    } | void>;
+    /**
+     * A change to a keyed item whose key is not one of the manifest's settings: a value the plugin keeps itself, such as
+     * one object's on a subpage (`context.path` says which). `value` is stored the way a setting would be: text, `true` or
+     * `false`, a list as a JSON array (`listSetting` reads it), or `null` to clear. Without it such keys are refused.
+     */
+    set?(context: PluginPageContext, key: string, value: string | null): Promise<{
         message?: string;
     } | void>;
 }
@@ -337,6 +382,10 @@ export interface PluginHost {
      */
     sessions?: {
         get(sessionId: string): PluginSessionView | undefined;
+        /** The personal assistant's active main conversation id, if one exists. Absent on a host that predates it. */
+        assistantMainSessionId?(): string | undefined;
+        /** Active main conversation id of a continuous standing team member, if one exists. Absent on a host that predates it. */
+        memberMainSessionId?(memberId: string): string | undefined;
         wake(sessionId: string, note: string): void;
         notify(sessionId: string, notice: {
             title?: string;
@@ -357,18 +406,163 @@ export interface PluginHost {
         }>;
     };
     /**
+     * Read-only code navigation over a project's Kotlin / Java / Android sources (docs/CODE-STUDIO.md), for a plugin that
+     * declares `agentTools`; absent otherwise and on a host that predates it. Every path is project-relative and checked
+     * against the project: nothing outside it is read. Lines and columns are 1-based. A `building` or `failed` index answers
+     * with its state and no items, and a reference search that could not cover every file says `complete: false`: neither
+     * means the symbol does not exist.
+     */
+    code?: PluginCodeNavigation;
+    /** Notifies mounted views of this plugin that cached query data changed (`plugin.data` bridge push). Absent on a host that predates it. */
+    views?: {
+        invalidate(topic?: string): void;
+    };
+    /**
+     * Tells the personal assistant something happened (docs/ASSISTANT.md §7.3). `topic` is one of this plugin's
+     * `contributes.assistantEvents` ids (`<pluginId>/<name>`); anything else throws. Every open delegation subscribed to
+     * the topic starts a background run with `payload` (JSON, at most `ASSISTANT_BUDGET.pluginEventBytes` serialized; a
+     * larger one throws) in its brief. `options.key` (at most 128 characters) names the event: a delegation skips an event whose
+     * key is the one it last ran for, so emitting the same event twice in a row starts one run; keys further back are not
+     * remembered, so give each occurrence its own key (a date, an id). Without it the key is a hash of topic and payload.
+     * Events are not kept: one emitted while the server is starting or down, with the plugin off, or with no delegation
+     * subscribed, is gone (an off plugin's emit throws). In-process packages
+     * (built-in, development, explicitly trusted installs) only; absent on a host that predates it.
+     */
+    assistant?: {
+        emit(topic: string, payload?: unknown, options?: {
+            key?: string;
+        }): void;
+    };
+    /**
+     * Asks the owner to approve a pending write in the 收件箱 (docs/TASK-BOARD.md §7; the web lists it, a phone gets a push);
+     * the choice reaches `contributes.approvals.decide`. `id` is scoped to this plugin and idempotent: requesting an open id
+     * changes nothing, so a plugin may request again after a restart. Open approvals are kept across restarts, and drop out
+     * when `expiresAt` passes, when `withdraw`n, and when the plugin is turned off or uninstalled. At most
+     * `PLUGIN_APPROVAL_BUDGET.openPerPlugin` are open per plugin; a further request, or one over the field limits, throws.
+     * Scope `global`: only the entry server's owner sees them. In-process packages only; absent on a host that predates it.
+     */
+    approvals?: {
+        request(request: PluginApprovalRequest): void;
+        withdraw(id: string): void;
+    };
+    /**
      * One completion on a model the user chose in Riffet, so the plugin keeps no key of its own: a system prompt and one
      * user message in, the text back. With `use`, one of the plugin's own `modelUses`, it runs on the model chosen for that
-     * use on the 辅助模型 settings page, or on its declared `fallback`; without, on the model chosen for 快速对话. When
-     * there is none it rejects with 409 `PLUGIN_MODEL_NOT_CHOSEN` (`details.use` names the use), and a client offers to
-     * choose one. The text the plugin sends goes to that model's provider. In-process packages only; absent for isolated
-     * installed packages and on a host that predates it.
+     * use on the 辅助模型 settings page, or on its declared `fallback` (`default` auxiliary model or `chat`); without, on
+     * the model chosen for 快速对话. When there is none it rejects with 409 `PLUGIN_MODEL_NOT_CHOSEN` (`details.use` names
+     * the use), and a client offers to choose one. The text the plugin sends goes to that model's provider. In-process
+     * packages only; absent for isolated installed packages and on a host that predates it.
      */
     models?: {
         complete(request: ModelCompletionRequest): Promise<string>;
+        stream?(request: ModelStreamRequest): Promise<string>;
     };
+    /**
+     * Lists available Agents, Team Members (`AgentMember`) and open projects, and runs a full agent turn returning its
+     * final Markdown answer and `sessionId` (docs/PLUGIN_ARCHITECTURE.md). The conversation is real and inspectable in
+     * Riffet. In-process packages only (built-in, development, explicitly trusted installs); absent for isolated installs
+     * and on a host that predates it.
+     */
+    agents?: PluginAgentHost;
     /** An error whose message reaches the client unchanged when `statusCode` is below 500. */
     error(code: string, message: string, statusCode?: number): Error;
+}
+export interface PluginAgentBackendSummary {
+    id: NativeBackendId;
+    label: string;
+    available: boolean;
+    defaultModel?: string;
+}
+export interface PluginAgentMemberSummary {
+    id: string;
+    name: string;
+    description?: string;
+    scope: 'global' | 'personal' | 'project';
+    projectIds?: string[];
+    /** Active main conversation id for continuous standing members, when one exists. */
+    mainSessionId?: string;
+    backendId?: NativeBackendId;
+    model?: string;
+}
+export interface PluginAgentProjectSummary {
+    id: string;
+    name: string;
+    cwd: string;
+}
+export interface PluginAgentTarget {
+    /** Run as a Riffet Team Member (uses its AGENTS.md, memory, skills, MCP, and default agent/model). */
+    memberId?: string;
+    /** Or run with a specific Agent backend (e.g. `claude`, `codex`, `cursor`) and optional profile/model. */
+    backendId?: NativeBackendId;
+    profileId?: string;
+    model?: string;
+    /** Required when running without `memberId`; optional override for project-scoped members. */
+    projectId?: string;
+    /** Optional permission mode override (e.g. `read-only`, `dontAsk`). */
+    approval?: string;
+    /** Continue an existing non-archived session instead of creating a new one. */
+    sessionId?: string;
+    /** Optional title when opening a fresh session. */
+    title?: string;
+}
+export interface PluginAgentRunProgress {
+    sessionId: string;
+    runId: string;
+    status: 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+    /** Current accumulated assistant Markdown answer for this turn. */
+    answer: string;
+    /** Currently active tool name or activity summary, if any. */
+    activeTool?: string;
+    /** Count of completed/running tool or thinking steps so far. */
+    stepCount?: number;
+}
+export interface PluginAgentRunRequest {
+    target: PluginAgentTarget;
+    /** Full prompt text (may combine custom instructions, external context, and user input). */
+    prompt: string;
+    /** Optional idempotency key for this turn; defaults to a generated UUID. */
+    commandId?: string;
+    /** Max wait before aborting the wait (default 5 min, max 15 min). */
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    /** Observe changes to this turn while waiting for the result. */
+    onProgress?: (progress: PluginAgentRunProgress) => void;
+}
+export interface PluginAgentRunResult {
+    sessionId: string;
+    runId: string;
+    status: 'completed' | 'failed' | 'cancelled' | 'interrupted';
+    /** Clean final assistant Markdown answer from the turn's timeline. */
+    answer: string;
+    error?: string;
+}
+export interface PluginAgentHost {
+    listBackends(): Promise<PluginAgentBackendSummary[]>;
+    listMembers(): PluginAgentMemberSummary[];
+    listProjects(): PluginAgentProjectSummary[];
+    run(request: PluginAgentRunRequest): Promise<PluginAgentRunResult>;
+}
+/** `host.code`. `projectId` is a project of this server; an agent tool passes its context's. */
+export interface PluginCodeNavigation {
+    status(projectId: string): Promise<CodeIndexStatus>;
+    /** Declarations matching `q`, best first; `types` limits them to classes, interfaces, objects, enums and annotations. */
+    search(projectId: string, q: string, options?: {
+        types?: boolean;
+        limit?: number;
+    }): Promise<CodeSymbolResults>;
+    /** Where `word` at `line` of `path` is declared. Without `column` the word's first occurrence on that line is used. */
+    definition(projectId: string, query: {
+        path: string;
+        line: number;
+        column?: number;
+        word: string;
+    }, signal?: AbortSignal): Promise<CodeDefinitions>;
+    references(projectId: string, query: {
+        path: string;
+        word: string;
+        scope: 'module' | 'project';
+    }, signal?: AbortSignal): Promise<CodeReferences>;
+    outline(projectId: string, path: string): Promise<CodeOutline>;
 }
 /** What `host.models.complete` sends. Thinking is off where the protocol allows; a reply cut off at `maxOutputTokens` rejects. */
 export interface ModelCompletionRequest {
@@ -381,6 +575,10 @@ export interface ModelCompletionRequest {
     /** Default 60 seconds, at most 120. */
     timeoutMs?: number;
     signal?: AbortSignal;
+}
+/** What `host.models.stream` sends: the same completion, with `onDelta` called as answer text arrives. */
+export interface ModelStreamRequest extends ModelCompletionRequest {
+    onDelta(text: string): void;
 }
 /** What a command runs with. `projectId` and `sessionId` have been checked by the server against the command's scope and the caller. */
 export interface CommandContext {
@@ -396,6 +594,8 @@ export interface CommandContext {
     readonly selection?: CommandSelection;
     /** The caller's language as a BCP-47 tag, such as `zh-Hans`, when the client sent one. */
     readonly locale?: string;
+    /** Streams incremental Markdown (`text` result) to callers that accept SSE; the final returned `{ kind: 'text', text, title }` remains authoritative. */
+    readonly onTextDelta?: (delta: string, title?: LocalizedText) => void;
     /** Aborts when the plugin is turned off, or the command takes too long. */
     readonly signal: AbortSignal;
 }
@@ -575,6 +775,8 @@ export type ActionOutcome = Exclude<ActionStep, {
 export interface DeviceFlow {
     kind: 'device-flow';
     verificationUri: string;
+    /** Optional payload encoded into the QR code instead of `verificationUri` (e.g. app-scanned login tokens). */
+    qrText?: string;
     userCode?: string;
     intervalMs: number;
     /** Epoch milliseconds. */

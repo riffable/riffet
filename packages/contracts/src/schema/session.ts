@@ -28,7 +28,7 @@ export const SessionOriginSchema = z.object({
   pluginId: z.string().optional(),
   templateId: z.string().optional(),
   scheduleId: z.string().optional(),
-  channel: z.object({ kind: z.string(), account: z.string(), chatId: z.string() }).optional(),
+  channel: z.object({ kind: z.string(), account: z.string(), chatId: z.string(), audience: z.enum(['public']).meta({ open: true }).optional() }).optional(),
   job: z.enum(['supervise', 'consolidate', 'delegation']).meta({ open: true }).optional(),
   assistantRunId: z.string().optional(),
   discussion: z.object({

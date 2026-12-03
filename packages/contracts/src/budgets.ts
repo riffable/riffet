@@ -623,6 +623,14 @@ export const SESSION_MESSAGE_BUDGET = {
   autonomous: 12,
 } as const;
 
+/** IM bot access requests of people who are not bound yet (docs/design/channels.md「承接与规则」); kept in memory only. */
+export const CHANNEL_ACCESS_BUDGET = {
+  /** How long a request waits, and how long the same person is not asked again. */
+  requestTtlMs: 24 * 60 * 60_000,
+  /** Requests waiting at once and people remembered as asked; the oldest goes first. */
+  requests: 100,
+} as const;
+
 /** Multi-model discussions: stored list cap, input text caps, and per-speech turn limits. */
 /** One conversation's Agent calling another (docs/AGENT-CALLS.md). */
 export const AGENT_CALL_BUDGET = {

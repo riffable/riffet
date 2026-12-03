@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { parseSelection, PLUGIN_PAGE_BUDGET, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '@contracts';
+import { parseSelection, PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { IconArrowLeft, IconChevronDown, IconChevronRight, IconX } from '@/components/icons';
+import { IconArrowLeft, IconChevronRight, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Badge, fieldClass, Input, Select, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
+import { Badge, Input, Select, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
 import { SearchField } from '@/components/ui/search-field';
 import { SecretInput } from '@/components/ui/secret-input';
 import { Progress } from '@/components/ui/progress';
@@ -13,12 +13,11 @@ import { api } from '@/lib/api';
 import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { errorMessage, cn } from '@/lib/utils';
-import { type AgentModelValue, useAgentModelChoice } from '../session/agentModelChoice';
+import type { AgentModelValue } from '../session/agentModelChoice';
 import { classifyEnterGesture, isComposingKey } from '../session/composerKeyboard';
-import { ModelPicker } from '../session/ModelPicker';
+import { AgentModelField } from '../settings/AgentModelField';
 import { SettingsExternalLinkRow, SettingsGroup, SettingsLinkRow, SettingsRow } from '../settings/SettingsLayout';
 import { useCatalog, useLists, useStores } from '../state/stores';
-import { MemberAvatar } from '../team/MemberAvatar';
 
 /** Subpages a page may open within one another (docs/design/system/plugins.md §6.5). */
 const MAX_SUBPAGE_DEPTH = 2;
@@ -290,33 +289,16 @@ function AgentItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind
   const selection = useMemo(() => parseAgentValue(item.value, item.includeMembers), [item.value, item.includeMembers]);
   const member = selection && 'memberId' in selection ? selection : undefined;
   const choice = selection && !('memberId' in selection) ? selection : undefined;
-  const memberOptions = useMemo(() => members?.filter((entry) => !entry.archivedAt).map((entry) => {
+  // A saved member may carry an Agent and model of its own; its line shows those rather than the member's.
+  const describe = useCallback((entry: AgentMember) => {
     const selected = entry.id === member?.memberId ? member : undefined;
     const backend = selected?.backendId ?? entry.target?.backendId;
     const memberModel = backend === entry.target?.backendId ? entry.target?.model : undefined;
     const { model } = parseSelection(selected?.model ?? memberModel);
-    return {
-      id: entry.id,
-      label: entry.name,
-      icon: <MemberAvatar member={entry} size={16} />,
-      description: [backend && backendLabel(backend), model].filter(Boolean).join(' · ') || undefined,
-    };
-  }) ?? [], [members, member, backendLabel]);
-  const alternateChoices = useMemo(() => item.includeMembers ? {
-    label: t`团队成员`,
-    value: member?.memberId,
-    options: memberOptions,
-    onChange: (id: string) => { if (!locked) set(item.key, JSON.stringify({ memberId: id })); },
-  } : undefined, [item.includeMembers, item.key, member?.memberId, memberOptions, set, locked, t]);
-  const { picker, pick, params, withParam } = useAgentModelChoice({
-    projectId: item.projectId ?? '',
-    backends,
-    choice,
-    agents: true,
-    allowDefault: true,
-  });
-  const save = (next: AgentModelValue | undefined) => {
-    if (!next || locked) return;
+    return [backend && backendLabel(backend), model].filter(Boolean).join(' · ') || undefined;
+  }, [member, backendLabel]);
+  const save = (next: AgentModelValue) => {
+    if (locked) return;
     set(item.key, JSON.stringify({
       backendId: next.backendId,
       ...(next.profileId ? { profileId: next.profileId } : {}),
@@ -325,23 +307,17 @@ function AgentItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind
   };
   return <SettingsRow title={item.label} description={item.detail}>
     <div className="flex w-72 max-w-full items-center gap-2 max-md:w-full">
-      <span className="relative flex min-w-0 flex-1">
-        <ModelPicker
-          side="bottom"
-          align="end"
-          disabled={locked}
-          {...picker}
-          alternateChoices={alternateChoices}
-          leading={member ? <MemberAvatar size={16} /> : picker.leading}
-          placeholder={member ? t`成员 · ${member.memberId}` : choice ? t`默认模型` : item.placeholder ?? t`默认 Agent`}
-          className={cn(fieldClass, 'h-8 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:pr-8 max-md:text-base')}
-          labelClassName="min-w-0 flex-1 max-w-none truncate text-left sm:max-w-none"
-          params={params}
-          onParamChange={(id, value) => save(withParam(id, value))}
-          onChange={(id) => save(pick(id))}
-        />
-        <IconChevronDown aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-3" />
-      </span>
+      <AgentModelField
+        fill
+        projectId={item.projectId ?? ''}
+        backends={backends}
+        choice={choice}
+        allowDefault
+        disabled={locked}
+        placeholder={choice ? t`默认模型` : item.placeholder ?? t`默认 Agent`}
+        {...(members ? { members: { list: members, ...(member ? { value: member.memberId } : {}), describe, onChange: (id: string) => { if (!locked) set(item.key, JSON.stringify({ memberId: id })); } } } : {})}
+        onChange={save}
+      />
       {selection && <Button type="button" size="xs" variant="secondary" disabled={locked} onClick={() => set(item.key, null)}><Trans>清除</Trans></Button>}
     </div>
   </SettingsRow>;

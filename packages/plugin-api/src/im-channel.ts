@@ -68,11 +68,14 @@ export interface InboundMessage {
   /** The platform message id: the dedupe key and the run's commandId. */
   messageId: string;
   address: ChannelAddress;
-  sender: { id: string; name?: string };
+  /** `bot`: sent by a bot or app, which the core never answers. */
+  sender: { id: string; name?: string; bot?: boolean };
   /** Plain text with the bot's own mention removed. */
   text: string;
   attachments: InboundAttachment[];
   mentionsBot: boolean;
+  /** Mentions someone other than this bot (a person, another bot, or everyone); `ambient` groups leave it alone. */
+  mentionsOthers?: boolean;
   /** Already inside a thread/topic (a reply there continues it). */
   inThread: boolean;
   /** Where a reply to this message goes. */
@@ -206,7 +209,22 @@ export interface CommandPanelView {
   note?: string;
 }
 
-export type PanelView = ModelPickerView | CommandPanelView;
+/**
+ * Someone not allowed yet asked to use the bot (`access: 'request'`); sent to a bound identity's private chat.
+ * Presses come back as `action: 'approve-chat' | 'approve-account' | 'deny'`.
+ */
+export interface AccessRequestView {
+  kind: 'access-request';
+  ref: string;
+  requester: { id: string; name?: string };
+  chat: { name?: string; chatType: 'p2p' | 'group' };
+  /** The start of the message that asked. */
+  preview: string;
+  /** Set once decided, here or in Riffet. */
+  closed?: { outcome: 'approved' | 'denied' | 'expired'; label: string };
+}
+
+export type PanelView = ModelPickerView | CommandPanelView | AccessRequestView;
 
 export interface ChannelContext {
   inbound(message: InboundMessage): void;

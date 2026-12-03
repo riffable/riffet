@@ -34,9 +34,18 @@ describe('feishu message events', () => {
     expect(normalizeMessageEvent(event({ chat_type: 'p2p', chat_id: 'oc_looks_like_a_group' }), deps)!.address.chatType).toBe('p2p');
   });
 
-  it('ignores bots and the bot itself', () => {
-    expect(normalizeMessageEvent(event({}, { sender_id: { open_id: 'ou_x' }, sender_type: 'app' }), deps)).toBeUndefined();
+  it('marks other bots and ignores the bot itself', () => {
+    expect(normalizeMessageEvent(event({}, { sender_id: { open_id: 'ou_x' }, sender_type: 'app' }), deps)!.sender.bot).toBe(true);
+    expect(normalizeMessageEvent(event({}), deps)!.sender.bot).toBeUndefined();
     expect(normalizeMessageEvent(event({}, { sender_id: { open_id: 'ou_bot' }, sender_type: 'user' }), deps)).toBeUndefined();
+  });
+
+  it('flags mentions of someone other than the bot, @all included', () => {
+    expect(normalizeMessageEvent(event({}), deps)!.mentionsOthers).toBe(false);
+    const other = event({ content: JSON.stringify({ text: '@_user_1 @_user_2 hi' }), mentions: [{ key: '@_user_1', id: { open_id: 'ou_bot' } }, { key: '@_user_2', id: { open_id: 'ou_x' } }] });
+    expect(normalizeMessageEvent(other, deps)!.mentionsOthers).toBe(true);
+    const all = event({ content: JSON.stringify({ text: '@_all hi' }), mentions: [{ key: '@_all', id: { open_id: 'all' }, name: '所有人' }] });
+    expect(normalizeMessageEvent(all, deps)!).toMatchObject({ mentionsOthers: true, mentionsBot: false });
   });
 
   it('turns images and files into downloadable attachments', async () => {

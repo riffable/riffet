@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { ModelStatus, NativeBackendUsage } from '@contracts';
 import { invalidateModelUsage, readLiveUsage, usageRevision, writeLiveUsage } from '@/lib/catalog-cache';
@@ -202,31 +202,45 @@ export interface ModelProviderChoices {
    * The agent this provider runs under, when the column lists several agents (a new session).
    * Consecutive providers of one agent sit under its name; an agent with one provider is one row.
    */
-  agent?: { id: string; label: string; icon: ReactNode };
+  agent?: ProviderHeading & { /** Agents of another section (team members) follow the agents below a rule. */ section?: string };
+  /**
+   * Under a team member (`agent` is the member): the Agent this provider runs the member on. The
+   * member's Agents then take a column of their own, and their providers the next.
+   */
+  via?: ProviderHeading;
   /** The provider an agent's column opens on when it is not the one in force (its saved default). */
   preferred?: boolean;
   /** The model choice id last remembered on this provider (`profileId\0model` or `\u0001…`). */
   rememberedModelId?: string;
 }
 
+export interface ProviderHeading { id: string; label: string; icon: ReactNode }
+
 type PickerChoice = Choice & { icon?: ReactNode; alternate?: true };
 
-/** The agents of an agent column, in list order, each with its providers. */
-function agentGroups(providers: ModelProviderChoices[]) {
-  const groups: Array<{ agent: NonNullable<ModelProviderChoices['agent']>; providers: ModelProviderChoices[] }> = [];
+/** Providers by the heading `of` files them under, in list order. */
+function groupBy<H extends ProviderHeading>(providers: ModelProviderChoices[], of: (provider: ModelProviderChoices) => H | undefined) {
+  const groups: Array<{ agent: H; providers: ModelProviderChoices[] }> = [];
   for (const provider of providers) {
-    if (!provider.agent) continue;
-    const group = groups.find((entry) => entry.agent.id === provider.agent!.id);
-    if (group) group.providers.push(provider); else groups.push({ agent: provider.agent, providers: [provider] });
+    const heading = of(provider);
+    if (!heading) continue;
+    const group = groups.find((entry) => entry.agent.id === heading.id);
+    if (group) group.providers.push(provider); else groups.push({ agent: heading, providers: [provider] });
   }
   return groups;
 }
+/** The agents of an agent column, in list order, each with its providers. */
+const agentGroups = (providers: ModelProviderChoices[]) => groupBy(providers, (provider) => provider.agent);
+/** A member's providers by the Agent each runs it on; none for an agent's own. */
+const runnerGroups = (providers: ModelProviderChoices[]) => groupBy(providers, (provider) => provider.via);
 
-/** What a model found by a search across the column is filed under. */
-function sourceTitle(provider: ModelProviderChoices, providers: ModelProviderChoices[]) {
+/** What a model found by a search across the column is filed under: agent (or member and its Agent), then the provider where there are several. */
+export function sourceTitle(provider: ModelProviderChoices, providers: ModelProviderChoices[]) {
   const agent = provider.agent;
   if (!agent) return provider.label;
-  return providers.filter((other) => other.agent?.id === agent.id).length > 1 ? `${agent.label} · ${provider.label}` : agent.label;
+  const via = provider.via;
+  const siblings = providers.filter((other) => other.agent?.id === agent.id && other.via?.id === via?.id).length;
+  return [agent.label, via?.label, siblings > 1 ? provider.label : undefined].filter(Boolean).join(' · ');
 }
 
 function revealInList(container: HTMLElement | null, item: HTMLElement | null, align: 'center' | 'nearest') {
@@ -253,9 +267,10 @@ function revealInList(container: HTMLElement | null, item: HTMLElement | null, a
  * Runs inside the portalled popover content: Radix's Portal mounts its DOM after `open` renders,
  * so reading or scrolling the listboxes from `ModelPicker` itself runs before they exist.
  */
-function PickerScrollSync({ listRef, agentsRef, providersRef, activeOptionId, revealKey, columnKey, layoutKey, hasCurrent, manual }: {
+function PickerScrollSync({ listRef, agentsRef, runnersRef, providersRef, activeOptionId, revealKey, columnKey, layoutKey, hasCurrent, manual }: {
   listRef: RefObject<HTMLDivElement | null>;
   agentsRef: RefObject<HTMLDivElement | null>;
+  runnersRef: RefObject<HTMLDivElement | null>;
   providersRef: RefObject<HTMLDivElement | null>;
   activeOptionId: string | undefined;
   revealKey: string;
@@ -277,16 +292,17 @@ function PickerScrollSync({ listRef, agentsRef, providersRef, activeOptionId, re
     lastHadCurrent.current = hasCurrent;
     if (lastColumn.current !== columnKey || layoutChanged) {
       lastColumn.current = columnKey;
-      revealInList(agentsRef.current, agentsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]') ?? null, 'nearest');
+      revealInList(agentsRef.current, agentsRef.current?.querySelector<HTMLElement>('[data-preview="true"]') ?? agentsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]') ?? null, 'nearest');
+      revealInList(runnersRef.current, runnersRef.current?.querySelector<HTMLElement>('[data-preview="true"]') ?? null, 'nearest');
       revealInList(providersRef.current, providersRef.current?.querySelector<HTMLElement>('[aria-selected="true"], [data-preview="true"]') ?? null, 'nearest');
     }
     const item = activeOptionId ? document.getElementById(activeOptionId) : null;
     revealInList(listRef.current, item, revealChanged || loadedCurrent ? 'center' : 'nearest');
-  }, [listRef, agentsRef, providersRef, activeOptionId, revealKey, columnKey, layoutKey, hasCurrent, manual]);
+  }, [listRef, agentsRef, runnersRef, providersRef, activeOptionId, revealKey, columnKey, layoutKey, hasCurrent, manual]);
   return null;
 }
 
-export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, loadUsage, refreshCatalog, usageScopeKey, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices }: {
+export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, loadUsage, refreshCatalog, usageScopeKey, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel }: {
   models: Choice[];
   placeholder?: string;
   value?: string;
@@ -352,6 +368,8 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   /** Opened by its host rather than its trigger (a mention written in the draft); `onOpenChange` hears every change. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** What the trigger names instead of the model, when it runs under a member. */
+  selectionLabel?: string;
   /** A named group above the models, where picking an option closes the menu. */
   alternateChoices?: {
     label: string;
@@ -375,6 +393,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const agentsRef = useRef<HTMLDivElement>(null);
+  const runnersRef = useRef<HTMLDivElement>(null);
   const providersRef = useRef<HTMLDivElement>(null);
   const connectionRevision = useStore(usageRevision, (state) => state.value);
   const usageScope = `${connectionRevision}|${usageScopeKey ?? ''}|${activeProviderId ?? ''}`;
@@ -400,11 +419,18 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const providerColumn = !isMobile && (providerCount > 1 || (picksAgent && providerCount > 0));
   const agentColumn = providerColumn && Boolean(providers?.some((provider) => provider.agent));
   const groups = useMemo(() => agentColumn && providers ? agentGroups(providers) : [], [agentColumn, providers]);
-  /** Agents in one column, the previewed agent's providers in a second, its models in the third. */
-  const providerTier = groups.some((group) => group.providers.length > 1);
+  /** A member's Agents, by member; empty for an agent. */
+  const runners = useMemo(() => new Map(groups.map((group) => [group.agent.id, runnerGroups(group.providers)])), [groups]);
+  /**
+   * Agents in one column, the previewed agent's providers in a second, its models in the third. A
+   * member's Agents take the second column, and their providers a third where any has several.
+   */
+  const providerTier = groups.some((group) => runners.get(group.agent.id)!.length > 0 || group.providers.length > 1);
+  const runnerTier = [...runners.values()].some((list) => list.some((runner) => runner.providers.length > 1));
   const [previewProviderId, setPreviewProviderId] = useState(activeProviderId);
   const previewProvider = providers?.find((provider) => provider.id === previewProviderId) ?? providers?.[0];
-  const activeProvider = currentProvider ?? (picksAgent ? undefined : providers?.[0]);
+  // Among several agents nothing is ticked until one is chosen.
+  const activeProvider = currentProvider ?? (picksAgent || agentColumn ? undefined : providers?.[0]);
   /** Whether the listed provider is the one in force; parameters and quota only describe that one. */
   const previewIsActive = picksAgent && !activeProvider ? false : !providerColumn || previewProvider?.id === activeProvider?.id;
   const selectableModels = providerColumn ? previewProvider?.models : picksAgent && !activeProvider ? undefined : models;
@@ -420,12 +446,17 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     if (!providerColumn || !providers) return 0;
     // Each column scrolls on its own; the list is as tall as the tallest of them needs.
     const rowsOf = (count: number) => 8 + count * 34 - 2;
-    const column = agentColumn ? Math.max(rowsOf(groups.length), ...groups.map((group) => providerTier ? rowsOf(group.providers.length) : 0)) : rowsOf(providers.length);
+    const rules = groups.filter((group, index) => index > 0 && group.agent.section !== groups[index - 1]!.agent.section).length * 9;
+    const column = agentColumn ? Math.max(rowsOf(groups.length) + rules, ...groups.map((group) => {
+      const own = runners.get(group.agent.id)!;
+      if (!own.length) return providerTier ? rowsOf(group.providers.length) : 0;
+      return Math.max(rowsOf(own.length), ...own.map((runner) => runnerTier ? rowsOf(runner.providers.length) : 0));
+    })) : rowsOf(providers.length);
     // Another agent's list still on its way may be long; the height is held once the menu opens, so it is allowed for.
     const lists = providers.map((provider) => provider.models.length ? modelListHeight(provider.models, providerLabel) : agentColumn && !provider.issue ? MODEL_LIST_MAX : 72);
     const alternateHeight = alternateOptions?.length ? modelListHeight(alternateOptions, alternateLabel) : 0;
     return Math.min(MODEL_LIST_MAX, Math.max(column, Math.max(...lists) + alternateHeight));
-  }, [providerColumn, providers, providerLabel, agentColumn, groups, providerTier, alternateOptions, alternateLabel]);
+  }, [providerColumn, providers, providerLabel, agentColumn, groups, runners, providerTier, runnerTier, alternateOptions, alternateLabel]);
   // Prefetch independently of the catalog. One scope owns its request, and opening during that
   // read reuses it; a switch aborts it before another scope can receive its answer.
   useEffect(() => {
@@ -484,7 +515,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   }, [open, activeProviderId]);
   const current = models.find((model) => model.id === value);
   const currentAlternate = alternateOptions?.find((option) => option.id === alternateValue);
-  const label = currentAlternate?.label ?? current?.label ?? (value || shownPlaceholder);
+  const label = currentAlternate?.label ?? selectionLabel ?? current?.label ?? (value || shownPlaceholder);
   const catalogError = error?.trim();
   const presentedCatalogError = catalogError ? presentFailure(catalogError) : undefined;
   const failure = presentedCatalogError ? t`无法读取模型列表：${presentedCatalogError.title}` : undefined;
@@ -716,28 +747,44 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   };
   const previewGroup = groups.find((group) => group.agent.id === previewProvider?.agent?.id);
   const activeAgentId = activeProvider?.agent?.id;
-  /** An agent opens on the provider in force, else its saved default, else its first. */
-  const selectAgent = (group: (typeof groups)[number]) => {
-    if (group.agent.id === activeAgentId) {
-      preview(group.providers.find((provider) => provider.id === activeProvider?.id) ?? group.providers.find((provider) => provider.preferred) ?? group.providers[0]!);
-      return;
-    }
-    const target = group.providers.find((provider) => provider.preferred && !unusable(provider))
-      ?? group.providers.find((provider) => !unusable(provider))
-      ?? group.providers.find((provider) => provider.preferred)
-      ?? group.providers[0]!;
+  const previewRunners = previewGroup ? runners.get(previewGroup.agent.id)! : [];
+  const previewRunner = previewRunners.find((runner) => runner.agent.id === previewProvider?.via?.id);
+  /** An agent (or a member's Agent) opens on the provider in force, else its saved default, else its first. */
+  const openOn = (list: ModelProviderChoices[]) => {
+    const inForce = list.find((provider) => provider.id === activeProvider?.id);
+    if (inForce) { preview(inForce); return; }
+    const target = list.find((provider) => provider.preferred && !unusable(provider))
+      ?? list.find((provider) => !unusable(provider))
+      ?? list.find((provider) => provider.preferred)
+      ?? list[0]!;
     selectProvider(target);
   };
+  const providerRow = (provider: ModelProviderChoices) => (
+    <button
+      key={provider.id}
+      type="button"
+      role="option"
+      aria-selected={provider.id === activeProvider?.id}
+      data-preview={provider.id === previewProvider?.id || undefined}
+      onClick={() => selectProvider(provider)}
+      className={rowClass(provider.id === previewProvider?.id, unusable(provider))}
+    >
+      <span className="min-w-0 flex-1 truncate">{provider.label}</span>
+      {provider.loading && <Spinner />}
+      {provider.id === activeProvider?.id && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
+    </button>
+  );
   const providerList = !providerColumn ? null : agentColumn ? (
     <>
       <div ref={agentsRef} role="listbox" aria-label="Agents" className={cn(columnClass, 'w-44')}>
-        {groups.map((group) => (
+        {groups.map((group, index) => (<Fragment key={group.agent.id}>
+          {index > 0 && group.agent.section !== groups[index - 1]!.agent.section && <div aria-hidden className="-mx-1 my-1 h-px shrink-0 bg-line" />}
           <button
-            key={group.agent.id}
             type="button"
             role="option"
             aria-selected={group.agent.id === activeAgentId}
-            onClick={() => selectAgent(group)}
+            data-preview={group.agent.id === previewGroup?.agent.id || undefined}
+            onClick={() => openOn(group.providers)}
             className={rowClass(group.agent.id === previewGroup?.agent.id, group.providers.every(unusable))}
           >
             {group.agent.icon}
@@ -745,25 +792,39 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
             {!providerTier && group.providers.some((provider) => provider.loading) && <Spinner />}
             {group.agent.id === activeAgentId && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
           </button>
-        ))}
+        </Fragment>))}
       </div>
-      {providerTier && (
+      {providerTier && previewRunners.length > 0 && (
+        <div ref={runnersRef} role="listbox" aria-label="Agents" className={cn(columnClass, 'w-40')}>
+          {previewRunners.map((runner) => {
+            const inForce = runner.providers.some((provider) => provider.id === activeProvider?.id);
+            return (
+              <button
+                key={runner.agent.id}
+                type="button"
+                role="option"
+                aria-selected={inForce}
+                data-preview={runner.agent.id === previewRunner?.agent.id || undefined}
+                onClick={() => openOn(runner.providers)}
+                className={rowClass(runner.agent.id === previewRunner?.agent.id, runner.providers.every(unusable))}
+              >
+                {runner.agent.icon}
+                <span className="min-w-0 flex-1 truncate">{runner.agent.label}</span>
+                {!runnerTier && runner.providers.some((provider) => provider.loading) && <Spinner />}
+                {inForce && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {runnerTier && previewRunner && (
         <div ref={providersRef} role="listbox" aria-label="Providers" className={cn(columnClass, 'w-40')}>
-          {previewGroup?.providers.map((provider) => (
-            <button
-              key={provider.id}
-              type="button"
-              role="option"
-              aria-selected={provider.id === activeProvider?.id}
-              data-preview={provider.id === previewProvider?.id || undefined}
-              onClick={() => selectProvider(provider)}
-              className={rowClass(provider.id === previewProvider?.id, unusable(provider))}
-            >
-              <span className="min-w-0 flex-1 truncate">{provider.label}</span>
-              {provider.loading && <Spinner />}
-              {provider.id === activeProvider?.id && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
-            </button>
-          ))}
+          {previewRunner.providers.map(providerRow)}
+        </div>
+      )}
+      {providerTier && !previewRunners.length && (
+        <div ref={providersRef} role="listbox" aria-label="Providers" className={cn(columnClass, 'w-40')}>
+          {previewGroup?.providers.map(providerRow)}
         </div>
       )}
     </>
@@ -849,7 +910,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
           contentRef.current?.focus({ preventScroll: true });
         }}
         style={lockedHeight ? (side === 'bottom' ? { minHeight: `min(${lockedHeight}px, 64dvh, var(--radix-popover-content-available-height, 64dvh))` } : { height: `min(${lockedHeight}px, var(--radix-popover-content-available-height, ${lockedHeight}px))` }) : undefined}
-        className={cn('flex max-h-[min(64dvh,420px,var(--radix-popover-content-available-height,420px))] flex-col', agentColumn ? providerTier ? 'w-[min(660px,calc(100vw-24px))]' : 'w-[min(500px,calc(100vw-24px))]' : providerColumn ? 'w-[min(440px,calc(100vw-24px))]' : loadUsage ? 'w-[min(360px,calc(100vw-24px))]' : 'w-[min(300px,calc(100vw-24px))]')}
+        className={cn('flex max-h-[min(64dvh,420px,var(--radix-popover-content-available-height,420px))] flex-col', agentColumn ? runnerTier && previewRunners.length ? 'w-[min(820px,calc(100vw-24px))]' : providerTier ? 'w-[min(660px,calc(100vw-24px))]' : 'w-[min(500px,calc(100vw-24px))]' : providerColumn ? 'w-[min(440px,calc(100vw-24px))]' : loadUsage ? 'w-[min(360px,calc(100vw-24px))]' : 'w-[min(300px,calc(100vw-24px))]')}
       >
         {sourceLabel && (
           <div className="flex shrink-0 items-center gap-1.5 edge-b bg-subtle/40 px-3 py-1.5 text-2xs text-fg-3">
@@ -890,10 +951,11 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
         <PickerScrollSync
           listRef={listRef}
           agentsRef={agentsRef}
+          runnersRef={runnersRef}
           providersRef={providersRef}
           activeOptionId={filtered.length ? optionId(active) : undefined}
           revealKey={`${openCycle}|${previewProvider?.id ?? ''}|${query.trim() ? 'q' : ''}`}
-          columnKey={`${openCycle}|${previewGroup?.agent.id ?? ''}`}
+          columnKey={`${openCycle}|${previewGroup?.agent.id ?? ''}|${previewRunner?.agent.id ?? ''}`}
           layoutKey={`${footerCount}|${previewIsActive ? 1 : 0}`}
           hasCurrent={currentIndex >= 0}
           manual={manualHighlight}

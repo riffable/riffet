@@ -82,6 +82,50 @@ export interface ChannelCardOptions {
   footer: { model: boolean; changes: boolean; context: boolean; elapsed: boolean };
 }
 
+/** When a group message is for the bot (docs/design/channels.md「承接与规则」). Private chats always are. */
+export type ChannelTrigger = 'mention' | 'topic' | 'ambient' | 'all';
+/** `topic`: one conversation per thread; `chat`: one for the whole chat (formerly `flat`). */
+export type ChannelSessions = 'topic' | 'chat';
+/** `owners`: bound identities only; `request`: others ask a bound identity first; `open`: anyone the platform delivers. */
+export type ChannelAccess = 'owners' | 'request' | 'open';
+
+/** The Agent, provider, model and permission a handler runs on; fields left out follow the defaults. */
+export interface ChannelAgentChoice { backendId?: string; profileId?: string; model?: string; permissionMode?: string }
+
+/**
+ * Who takes a message: an Agent (its defaults are the project's and global ones) or a team member (its defaults are
+ * the member's own `target`), each on the Agent and model chosen here when any.
+ */
+export type ChannelHandler =
+  | ({ kind: 'agent' } & ChannelAgentChoice)
+  | ({ kind: 'member'; memberId: string } & ChannelAgentChoice);
+
+/**
+ * How a bot handles a chat. The bot holds a complete set (`ChannelAccountInfo.rules`); a chat overrides some
+ * (`ChannelChat.rules`), the rest follows the bot. A conversation keeps what was resolved when it was created.
+ */
+export interface ChannelRules {
+  /** Where the conversation runs; not needed when the handler is a personal or global member. */
+  projectId?: string;
+  handler: ChannelHandler;
+  /** Groups only. */
+  trigger: ChannelTrigger;
+  sessions: ChannelSessions;
+  /** Private chats. `open` follows who the platform lets reach the bot (Feishu's app availability). */
+  access: ChannelAccess;
+  /** Groups. The platform does not limit who can @ a bot in a group, so `open` is everyone in the group. */
+  groupAccess: ChannelAccess;
+  card: ChannelCardOptions;
+}
+
+/**
+ * A change to rules. On a bot, `null` puts the default back; on a chat, `null` follows the bot again.
+ * `card` merges field by field like `ChannelAccountInput.card`.
+ */
+export type ChannelRulesPatch = {
+  [K in Exclude<keyof ChannelRules, 'card'>]?: ChannelRules[K] | null;
+} & { card?: (Partial<Omit<ChannelCardOptions, 'footer'>> & { footer?: Partial<ChannelCardOptions['footer']> }) | null };
+
 export interface ChannelAccountInfo {
   id: string;
   kind: ChannelKind;
@@ -104,8 +148,11 @@ export interface ChannelAccountInfo {
   status: ChannelConnectionStatus;
   /** `open`: a chat with the bot in the platform's client; `console`: the app in the developer console. */
   links: { open?: string; console?: string };
+  /** The bot's rules, every field resolved. */
+  rules: ChannelRules;
+  /** @deprecated Same as `rules.card`; kept for older clients. */
   card: ChannelCardOptions;
-  /** Fallback project for chats under this account that have not picked a project of their own. */
+  /** @deprecated Same as `rules.projectId`; kept for older clients. */
   defaultProjectId?: string;
 }
 
@@ -154,17 +201,48 @@ export interface ChannelIdentity {
   boundAt: string;
 }
 
-/** A chat the bot has been used in: its project and whether it shares one conversation. */
+/** A chat the bot has been used in, and the rules it overrides. */
 export interface ChannelChat {
   key: string;
   account: string;
   chatId: string;
   chatType: 'p2p' | 'group';
   name?: string;
+  /** Private chats: the platform user on the other side. */
+  peerId?: string;
+  /** Only what this chat overrides; the rest follows the bot. */
+  rules: Partial<ChannelRules>;
+  /** @deprecated Same as `rules.projectId`; kept for older clients. */
   projectId?: string;
-  /** One conversation for the whole chat instead of one per thread. */
+  /** @deprecated `rules.sessions === 'chat'`; kept for older clients. */
   flat: boolean;
   updatedAt: string;
+}
+
+/** Someone other than the bound identities allowed to use a bot (`access: 'request'`), until removed. */
+export interface ChannelGrant {
+  id: string;
+  account: string;
+  userId: string;
+  name?: string;
+  /** `chat`: the chat it was asked in (`chatKey`); `account`: every chat of this bot. */
+  scope: 'chat' | 'account';
+  chatKey?: string;
+  grantedAt: string;
+}
+
+/** Someone who asked to use a bot and is waiting for a bound identity; kept in memory for a day. */
+export interface ChannelAccessRequest {
+  id: string;
+  account: string;
+  userId: string;
+  name?: string;
+  chatKey: string;
+  chatName?: string;
+  chatType: 'p2p' | 'group';
+  /** The start of the message that asked; it is sent once approved. */
+  preview: string;
+  at: string;
 }
 
 /** An IM platform a plugin that is on provides; drives generic onboarding and settings UI. */
@@ -184,6 +262,8 @@ export interface ChannelsState {
   accounts: ChannelAccountInfo[];
   identities: ChannelIdentity[];
   chats: ChannelChat[];
+  grants: ChannelGrant[];
+  requests: ChannelAccessRequest[];
 }
 
 /** `POST /api/channels/accounts` (create) and `PATCH /api/channels/accounts/:id` (all optional). */
@@ -201,9 +281,23 @@ export interface ChannelAccountInput {
   enabled?: boolean;
   /** PATCH only; a partial value is merged (and `footer` field by field). Changing it never reconnects. */
   card?: Partial<Omit<ChannelCardOptions, 'footer'>> & { footer?: Partial<ChannelCardOptions['footer']> };
-  /** Fallback project for chats without a per-chat binding; `null` or `""` clears it without reconnecting. */
+  /** PATCH only. Never reconnects. */
+  rules?: ChannelRulesPatch;
+  /** @deprecated Use `rules.projectId`. `null` or `""` clears it without reconnecting. */
   defaultProjectId?: string | null;
 }
+
+/** `PATCH /api/channels/chats/:key`. */
+export interface ChannelChatInput {
+  rules?: ChannelRulesPatch;
+  /** @deprecated Use `rules.projectId`. */
+  projectId?: string | null;
+  /** @deprecated Use `rules.sessions`. */
+  flat?: boolean;
+}
+
+/** `POST /api/channels/requests/:id`. Approving sends the message that asked. */
+export interface ChannelAccessDecision { decision: 'approve' | 'deny'; scope?: 'chat' | 'account' }
 
 /** `POST /api/channels/accounts/:id/bind-code`: the user sends `/bind <code>` to the bot in a private chat. */
 export interface ChannelBindCode { code: string; expiresAt: string }
@@ -216,8 +310,10 @@ export interface ChannelBindCode { code: string; expiresAt: string }
  *   DELETE /api/channels/accounts/:id             → { ok: true }
  *   POST   /api/channels/accounts/:id/bind-code   → ChannelBindCode
  *   DELETE /api/channels/identities/:id           → { ok: true }
- *   PATCH  /api/channels/chats/:key               { projectId?: string | null; flat?: boolean } → ChannelChat
+ *   PATCH  /api/channels/chats/:key               ChannelChatInput → ChannelChat
  *   DELETE /api/channels/chats/:key               → { ok: true }   (forgets the chat and its conversation bindings)
+ *   DELETE /api/channels/grants/:id               → { ok: true }
+ *   POST   /api/channels/requests/:id             ChannelAccessDecision → { ok: true }
  *   GET    /api/channels/accounts/:id/health      → ChannelHealth
  *   POST   /api/channels/registrations            ChannelRegistrationInput → ChannelRegistration
  *   GET    /api/channels/registrations/:id        → ChannelRegistrationState   (the page polls every 2s)

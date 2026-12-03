@@ -48,7 +48,9 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
   const chatId = text(message.chat_id);
   const messageType = text(message.message_type);
   if (!senderId || !messageId || !chatId || !messageType || typeof message.content !== 'string') return undefined;
-  if ((sender.sender_type !== undefined && sender.sender_type !== 'user') || senderId === deps.botOpenId) return undefined;
+  // Another bot's message is passed on marked, so the core decides; the bot's own echo never is.
+  if (senderId === deps.botOpenId) return undefined;
+  const fromBot = sender.sender_type !== undefined && sender.sender_type !== 'user';
 
   // The chat's own `chat_type` decides: an id's prefix says nothing reliable about it.
   const chatType: ChannelAddress['chatType'] = message.chat_type === 'p2p' ? 'p2p' : 'group';
@@ -64,6 +66,8 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
   }));
   const mentionOf = (key: string): Mention | undefined => mentions.find(mention => mention.key === key || (mention.openId && mention.openId === key));
   let mentionsBot = mentions.some(mention => mention.openId === deps.botOpenId);
+  // Any mention that is not this bot counts, `@_all` (key in the text, openId missing or `all`) included.
+  let mentionsOthers = mentions.some(mention => mention.openId !== deps.botOpenId);
 
   let content: Loose;
   try { content = record(JSON.parse(message.content)); } catch { return undefined; }
@@ -83,6 +87,7 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
   let body = '';
   if (messageType === 'text') {
     body = text(content.text) ?? '';
+    if (body.includes('@_all')) mentionsOthers = true;
     for (const mention of mentions) {
       if (!mention.key) continue;
       body = body.split(mention.key).join(mention.openId === deps.botOpenId ? '' : `@${mention.name ?? ''}`);
@@ -98,6 +103,7 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
         case 'at': {
           const mention = mentionOf(text(element.user_id) ?? '');
           if (mention?.openId === deps.botOpenId || text(element.user_id) === deps.botOpenId) { mentionsBot = true; return ''; }
+          mentionsOthers = true;
           return `@${text(element.user_name) ?? mention?.name ?? ''}`;
         }
         case 'img': { const key = text(element.image_key); if (key) attach('image', key); return ''; }
@@ -122,10 +128,11 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
     account: deps.account,
     messageId,
     address: { account: deps.account, chatId, chatType, threadKey, ...(aliases.length ? { aliases } : {}) },
-    sender: { id: senderId },
+    sender: { id: senderId, ...(fromBot ? { bot: true } : {}) },
     text: body.replace(/[ \t]+\n/g, '\n').trim(),
     attachments,
     mentionsBot,
+    mentionsOthers,
     inThread,
     anchor: { messageId, inThread },
   };

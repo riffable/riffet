@@ -6,7 +6,7 @@
  * `standard_icon` tokens are limited to ones confirmed in Feishu's official list: an unknown token
  * in a header or button fails the whole card (200621), and no icon is better than a guess.
  */
-import type { CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnView } from '@riffet/plugin-api';
+import type { AccessRequestView, CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnView } from '@riffet/plugin-api';
 import { renderMarkdown, type CardElement, type TableMode } from './markdown.js';
 import { HERO, SUB, STRONG, buttonRow, callbackValue, card as kitCard, commandGroup, md, note, oneLine, plain, safe, select, selectBlock, simpleCard, surface, type Card, type CallbackValue } from './kit.js';
 
@@ -352,7 +352,24 @@ export function commandPanelCard(view: CommandPanelView): Card {
   return kitCard({ title: 'Riffet 命令', subtitle: '输入命令，或直接发消息开始对话', elements });
 }
 
-export const panelCard = (view: PanelView): Card => view.kind === 'model-picker' ? modelPickerCard(view) : commandPanelCard(view);
+export function accessRequestCard(view: AccessRequestView): Card {
+  const who = safe(view.requester.name ?? view.requester.id, 60);
+  const where = view.chat.chatType === 'p2p' ? '私聊' : safe(view.chat.name ?? '群聊', 60);
+  const hero: CardElement[] = [md(`**${who}**`), note(where)];
+  if (view.preview) hero.push(note(`> ${safe(view.preview, 200)}`));
+  if (view.closed) hero.push(md(`**${safe(view.closed.label, 100)}**`));
+  else {
+    hero.push(buttonRow([
+      { text: '批准（这个聊天）', value: callbackValue(view.ref, 'approve-chat'), type: 'primary' },
+      { text: '批准（所有聊天）', value: callbackValue(view.ref, 'approve-account') },
+      { text: '拒绝', value: callbackValue(view.ref, 'deny') },
+    ]));
+  }
+  return kitCard({ title: '使用申请', elements: [surface(HERO, hero)] });
+}
+
+export const panelCard = (view: PanelView): Card =>
+  view.kind === 'model-picker' ? modelPickerCard(view) : view.kind === 'access-request' ? accessRequestCard(view) : commandPanelCard(view);
 
 export const redrawCard = (view: InteractionView | ProjectPickerView | PanelView): Card =>
   view.kind === 'interaction' ? interactionCard(view) : view.kind === 'project-picker' ? projectPickerCard(view) : panelCard(view);

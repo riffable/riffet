@@ -2,10 +2,8 @@ import {
   catalogEntry, catalogSelection, parseSelection, resolveCatalogSelection,
   type NativeBackendCatalogEntry, type Project, type Session,
 } from '../../../../packages/contracts/src/index.js';
-import type { ChannelChat } from '../../../../packages/contracts/src/channels.js';
 import { AppError } from '../errors.js';
 import { configureNative } from '../native/configure.js';
-import { defaultBackendForClient } from '../native/client-features.js';
 import { REPLY } from './commands.js';
 import { buildModelView } from './projector.js';
 import {
@@ -70,53 +68,33 @@ export class ChannelModelPicker {
     return value;
   }
 
-  private backendChoices(stale: boolean): Promise<Array<{ id: string; name: string }>> {
-    const hit = this.state.backendList.value;
-    if (hit && (stale || Date.now() - this.state.backendList.at <= CATALOG_TTL_MS)) return hit;
-    const offered = new Set<string>(this.state.deps.nativeBackends.offeredBackendIds());
-    const value = this.state.deps.nativeBackends.catalog.listBackends().then(entries => entries.filter(entry => offered.has(entry.backendId) && entry.backendId !== 'chat' && entry.available).map(entry => ({ id: entry.backendId as string, name: entry.label })));
-    this.state.backendList.value = value; this.state.backendList.at = Date.now();
-    value.catch(() => { if (this.state.backendList.value === value) this.state.backendList.value = undefined; });
-    return value;
-  }
-
-  private async modelTarget(entry: ModelRef): Promise<{ backendId: string; profileId?: string; project?: Project; session?: Session; selection: string } | undefined> {
-    if (entry.scope === 'session') {
-      let session: Session;
-      try { session = this.state.deps.store.getSession(entry.sessionId!); } catch { return undefined; }
-      if (!session.backendId) return undefined;
-      return { backendId: session.backendId, ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}), project: this.state.projectOf(session.projectId), session, selection: entry.pending ?? session.model ?? '' };
-    }
-    const chat = this.state.bindings.chat(entry.chat);
-    if (!chat) return undefined;
-    const defaults = this.state.bindings.chatModel(chat.key);
-    const backendId = defaults.backendId ?? await defaultBackendForClient(undefined, this.state.deps.settings.getSettings().defaultBackendId, this.state.deps.nativeBackends);
-    const projectId = chat.projectId ?? this.state.bindings.accounts().find(item => item.id === chat.account)?.defaultProjectId;
-    return { backendId, project: projectId ? this.state.projectOf(projectId) : undefined, selection: defaults.model ?? '' };
+  private modelTarget(entry: ModelRef): { backendId: string; profileId?: string; project?: Project; session: Session; selection: string } | undefined {
+    let session: Session;
+    try { session = this.state.deps.store.getSession(entry.sessionId); } catch { return undefined; }
+    if (!session.backendId) return undefined;
+    return { backendId: session.backendId, ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}), project: this.state.projectOf(session.projectId), session, selection: entry.pending ?? session.model ?? '' };
   }
 
   private async modelView(entry: ModelRef, ref: string, options: { selection?: string; error?: string; stale?: boolean } = {}): Promise<ModelPickerView> {
-    const target = await this.modelTarget(entry);
+    const target = this.modelTarget(entry);
     if (!target) throw new AppError('SESSION_NOT_FOUND', 'The conversation no longer exists', 404);
-    const stale = options.stale ?? false;
-    const catalog = await this.catalogOf(target.backendId, target.profileId, target.project, target.session, stale)
-      .catch(error => { if (entry.scope === 'chat') return undefined; throw error; });
-    if (!catalog?.models.length && entry.scope !== 'chat') throw new AppError('NATIVE_MODEL_UNSUPPORTED', catalog?.reason ?? 'This agent has no model list', 409);
-    const backends = entry.scope === 'chat' ? await this.backendChoices(stale).catch(() => undefined) : undefined;
-    const running = target.session ? this.state.deps.nativeBackends.status(target.session.id).phase === 'busy' : false;
+    const catalog = await this.catalogOf(target.backendId, target.profileId, target.project, target.session, options.stale ?? false);
+    if (!catalog.models.length) throw new AppError('NATIVE_MODEL_UNSUPPORTED', catalog.reason ?? 'This agent has no model list', 409);
+    const running = this.state.deps.nativeBackends.status(target.session.id).phase === 'busy';
     return buildModelView({
-      ref, scope: entry.scope, backend: { id: target.backendId, name: catalog?.label ?? backends?.find(item => item.id === target.backendId)?.name ?? target.backendId },
-      ...(backends?.length ? { backends } : {}),
-      models: catalog?.models ?? [], selection: options.selection ?? target.selection, ...(catalog?.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
-      ...(entry.scope === 'session' && running ? { note: REPLY.modelNextTurn } : {}),
+      ref, scope: 'session', backend: { id: target.backendId, name: catalog.label ?? target.backendId },
+      models: catalog.models, selection: options.selection ?? target.selection, ...(catalog.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
+      ...(running ? { note: REPLY.modelNextTurn } : {}),
       ...(options.error ? { error: options.error } : {}),
     });
   }
 
-  async askModel(m: InboundMessage, chat: ChannelChat, sessionId: string | undefined, connection: ChannelConnection): Promise<void> {
+  /** `/model` changes the conversation it is sent in; a chat's model for new conversations is set in Riffet's bot settings. */
+  async askModel(m: InboundMessage, sessionId: string | undefined, connection: ChannelConnection): Promise<void> {
     let bound: string | undefined;
     if (sessionId) { try { bound = this.state.deps.store.getSession(sessionId).id; } catch { bound = undefined; } }
-    const entry: ModelRef = { kind: 'model', account: m.account, address: m.address, anchor: m.anchor, at: Date.now(), scope: bound ? 'session' : 'chat', chat: chat.key, ...(bound ? { sessionId: bound } : {}) };
+    if (!bound) { await this.state.reply(connection, m.address, m.anchor, REPLY.modelNoSession); return; }
+    const entry: ModelRef = { kind: 'model', account: m.account, address: m.address, anchor: m.anchor, at: Date.now(), scope: 'session', sessionId: bound };
     const ref = this.state.addRef(entry);
     try {
       const view = await this.modelView(entry, ref);
@@ -152,15 +130,10 @@ export class ChannelModelPicker {
 
   private async settleModelPress(a: InboundAction, ref: string, entry: ModelRef): Promise<ActionReply> {
     const value = a.selectedIds?.[0];
-    const target = await this.modelTarget(entry);
+    const target = this.modelTarget(entry);
     if (!target) return { toast: { tone: 'info', text: REPLY.cardExpired } };
     if (!value) return {};
     try {
-      if (a.action === 'backend') {
-        if (entry.scope !== 'chat' || !(await this.backendChoices(true)).some(item => item.id === value)) return { toast: { tone: 'error', text: '这个 Agent 不可用' } };
-        this.state.bindings.setChatModel(entry.chat, { backendId: value });
-        return { toast: { tone: 'success', text: '已切换' }, redraw: await this.modelView(entry, ref, { stale: true }) };
-      }
       const catalog = await this.catalogOf(target.backendId, target.profileId, target.project, target.session, true);
       const models = catalog.models;
       const selection = target.selection || catalog.defaultModel || '';
@@ -177,11 +150,7 @@ export class ChannelModelPicker {
       if (!next) return {};
       const view = await this.modelView(entry, ref, { selection: next, stale: true });
       const toast = { tone: 'success' as const, text: REPLY.modelSwitched(view.summary) };
-      if (entry.scope === 'chat') {
-        this.state.bindings.setChatModel(entry.chat, { backendId: target.backendId, model: next });
-        return { toast, redraw: view };
-      }
-      this.applyModel(entry, ref, target.session!.id, next, a.account);
+      this.applyModel(entry, ref, target.session.id, next, a.account);
       return { toast, redraw: view };
     } catch (error) {
       return { toast: { tone: 'error', text: error instanceof AppError && error.statusCode < 500 ? error.message : REPLY.modelUnavailable } };

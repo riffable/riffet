@@ -1,5 +1,6 @@
-import type { AgentMember, ModelInfo, NativeBackendCatalogEntry, NativeInteraction, Project, Session } from '../../../../packages/contracts/src/index.js';
+import type { ModelInfo, NativeBackendCatalogEntry, NativeInteraction, Project, Session } from '../../../../packages/contracts/src/index.js';
 import type { ChannelConnectionStatus, ChannelHealth, ChannelKind, ChannelRegistrationState } from '../../../../packages/contracts/src/channels.js';
+import type { AgentTeamService } from '../assistant/team.js';
 import type { SessionLock } from '../agent-host/session-lock.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativeDispatcher } from '../native/dispatch.js';
@@ -8,6 +9,7 @@ import type { SessionCommands } from '../orchestration/session-commands.js';
 import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
 import type { TranscriptIngest } from '../sync/ingest.js';
+import type { TaskWorkspaceService } from '../task-workspaces/index.js';
 import type { TimelineService } from '../timeline/service.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { ChannelBindings } from './bindings.js';
@@ -29,7 +31,9 @@ export interface ChannelDeps {
   workspace: WorkspaceService;
   owner: OwnerService;
   auth?: { device(id: string): unknown };
-  team?: () => { get(id: string): AgentMember; resolveFor(project: Project): AgentMember | undefined } | undefined;
+  team?: () => AgentTeamService | undefined;
+  /** Where a team member's conversation in a group runs, so the Agent's directory is not the member's own. */
+  taskWorkspaces: TaskWorkspaceService;
   stateDir: string;
   /** The platforms of the plugins that are on, read each time: a plugin can be turned on or off at any time. */
   providers: () => ChannelProvider[];
@@ -42,7 +46,6 @@ export const MIB = KIB * KIB;
 export const DEDUPE_WINDOW_MS = 60_000;
 export const HOLD_MS = 10 * 60_000;
 export const REF_TTL_MS = 24 * 60 * 60_000;
-export const PICKER_LIMIT = 50;
 export const MAX_ATTACHMENTS = 20;
 // perf-rules: allow channel inbound attachment limit moved from service.ts
 export const MAX_ATTACHMENT_BYTES = 24 * MIB;
@@ -75,14 +78,14 @@ export interface Runtime {
 
 export interface ModelRef {
   kind: 'model'; account: string; address: ChannelAddress; anchor?: ReplyAnchor; at: number;
-  scope: 'session' | 'chat'; chat: string; sessionId?: string; sent?: SentRef;
+  scope: 'session'; sessionId: string; sent?: SentRef;
   pending?: string;
   chain?: Promise<void>;
 }
 
 export type RefEntry =
   | { kind: 'stop'; account: string; sessionId: string; runId: string }
-  | { kind: 'picker'; account: string; chat: string; at: number }
+  | { kind: 'access'; account: string; requestId: string; at: number }
   | { kind: 'panel'; account: string; address: ChannelAddress; anchor?: ReplyAnchor; at: number }
   | ModelRef
   | { kind: 'interaction'; account: string; sessionId: string; interactionId: string; revision: string };

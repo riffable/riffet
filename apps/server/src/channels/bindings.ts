@@ -1,4 +1,5 @@
-import type { ChannelCardOptions, ChannelChat, ChannelKind } from '../../../../packages/contracts/src/channels.js';
+import type { ChannelCardOptions, ChannelChat, ChannelGrant, ChannelHandler, ChannelKind, ChannelRules } from '../../../../packages/contracts/src/channels.js';
+import { DEFAULT_AGENT_MEMBER_ID, type Project } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { ChannelAddress, SurfaceState } from './types.js';
 
@@ -22,6 +23,48 @@ function pickBooleans(value: object | undefined): Record<string, boolean> {
   return Object.fromEntries(Object.entries(value ?? {}).filter(([key, item]) => key !== 'footer' && typeof item === 'boolean')) as Record<string, boolean>;
 }
 
+/** What a bot or chat sets itself (docs/design/channels.md「承接与规则」); the rest follows the layer below. `card` holds only changed fields. */
+export type StoredRules = Partial<Omit<ChannelRules, 'card'>> & { card?: CardPatch };
+
+const definedOnly = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
+
+/** Card patches layered; the footer merges field by field. Undefined when nothing is set. */
+export function mergeCardPatch(...layers: Array<CardPatch | undefined>): CardPatch | undefined {
+  let out: CardPatch | undefined;
+  for (const layer of layers) {
+    if (!layer) continue;
+    const { footer, ...rest } = layer;
+    const merged: CardPatch = { ...out, ...rest };
+    const nextFooter = { ...out?.footer, ...footer };
+    if (Object.keys(nextFooter).length) merged.footer = nextFooter; else delete merged.footer;
+    out = merged;
+  }
+  return out && Object.keys(out).length ? out : undefined;
+}
+
+/** Defaults of a bot that has set nothing. */
+const baseRules = (): Omit<ChannelRules, 'card'> => ({ handler: { kind: 'agent' }, trigger: 'topic', sessions: 'topic', access: 'owners', groupAccess: 'owners' });
+
+/** What a bot sets: its stored rules, over the legacy `defaultProjectId` and `card` of records written before `rules`. */
+export function accountStoredRules(account: Pick<StoredAccount, 'rules' | 'card' | 'defaultProjectId'>): StoredRules {
+  const stored = account.rules ?? {};
+  const card = mergeCardPatch(account.card, stored.card);
+  return { ...(account.defaultProjectId ? { projectId: account.defaultProjectId } : {}), ...definedOnly(stored), ...(card ? { card } : {}) };
+}
+
+/** The bot's complete rules: defaults, then what it set. */
+export function accountRules(account: Pick<StoredAccount, 'rules' | 'card' | 'defaultProjectId'>): ChannelRules {
+  const { card, ...rest } = accountStoredRules(account);
+  return { ...baseRules(), ...definedOnly(rest), card: mergeCard(card) };
+}
+
+/** The rules of a chat of this bot: the chat's overrides over the bot's; the card field by field. */
+export function effectiveRules(account: Pick<StoredAccount, 'rules' | 'card' | 'defaultProjectId'>, chat?: Pick<ChannelChat, 'rules'>): ChannelRules {
+  const base = accountRules(account);
+  const { card, ...rest } = (chat?.rules ?? {}) as StoredRules;
+  return { ...base, ...definedOnly(rest), card: mergeCard(accountStoredRules(account).card, card) };
+}
+
 export interface StoredAccount {
   id: string;
   kind: ChannelKind;
@@ -35,10 +78,20 @@ export interface StoredAccount {
   enabled: boolean;
   /** How it was added; records from before this field are manual. */
   source?: 'scan' | 'manual';
-  /** Only what was changed from the defaults; read through `mergeCard`. */
+  /** What the bot sets of its rules; read through `accountRules`. */
+  rules?: StoredRules;
+  /** @deprecated Records from before `rules`; read as `rules.card`. */
   card?: CardPatch;
-  /** Fallback project for chats under this account that have not bound a project of their own. */
+  /** @deprecated Records from before `rules`; read as `rules.projectId`. */
   defaultProjectId?: string;
+}
+
+/** A chat as stored; `projectId` and `flat` are from before `rules` and are read as rules. */
+interface StoredChat {
+  key: string; account: string; chatId: string; chatType: 'p2p' | 'group';
+  name?: string; peerId?: string; updatedAt: string;
+  rules?: StoredRules;
+  projectId?: string; flat?: boolean;
 }
 
 /** Normalizes a stored account from either the legacy Feishu shape or the generic `config` shape. */
@@ -105,9 +158,12 @@ export class ChannelBindings {
     const identities = this.read<StoredIdentity>('identities');
     for (const [key, value] of Object.entries(identities)) if (value.account === id) delete identities[key];
     this.write('identities', identities);
-    const chats = this.read<ChannelChat>('chats');
+    const chats = this.read<StoredChat>('chats');
     for (const [key, value] of Object.entries(chats)) if (value.account === id) delete chats[key];
     this.write('chats', chats);
+    const grants = this.read<ChannelGrant>('grants');
+    for (const [key, value] of Object.entries(grants)) if (value.account === id) delete grants[key];
+    this.write('grants', grants);
     const models = this.read<ChatModelDefaults>('chat-models');
     for (const key of Object.keys(models)) if (key.startsWith(`${id}:`)) delete models[key];
     this.write('chat-models', models);
@@ -143,37 +199,84 @@ export class ChannelBindings {
 
   // ---- chats -------------------------------------------------------------------------------------
 
-  chats(): ChannelChat[] { return Object.values(this.read<ChannelChat>('chats')); }
-  chat(key: string): ChannelChat | undefined { return this.read<ChannelChat>('chats')[key]; }
-  /** Creates the chat on first sight and returns it; `patch` fields replace stored ones. */
-  touchChat(account: string, chatId: string, chatType: 'p2p' | 'group', patch: Partial<Pick<ChannelChat, 'projectId' | 'flat' | 'name'>> = {}): ChannelChat {
-    const key = chatKey(account, chatId);
-    const all = this.read<ChannelChat>('chats');
-    const chat: ChannelChat = { ...(all[key] ?? { key, account, chatId, chatType, flat: false }), ...patch, updatedAt: new Date().toISOString() };
-    all[key] = chat;
-    this.write('chats', all);
-    return chat;
+  chats(): ChannelChat[] {
+    const models = this.read<ChatModelDefaults>('chat-models');
+    return Object.values(this.read<StoredChat>('chats')).map(raw => this.chatOf(raw, models));
   }
-  clearChatProject(key: string): ChannelChat | undefined {
-    const all = this.read<ChannelChat>('chats');
-    const chat = all[key];
-    if (!chat) return undefined;
-    delete chat.projectId;
-    chat.updatedAt = new Date().toISOString();
+  chat(key: string): ChannelChat | undefined {
+    const raw = this.read<StoredChat>('chats')[key];
+    return raw ? this.chatOf(raw, this.read<ChatModelDefaults>('chat-models')) : undefined;
+  }
+  /** Reads the rules a chat overrides, converting the shapes older versions stored (no migration step). */
+  private chatOf(raw: StoredChat, models: Record<string, ChatModelDefaults>): ChannelChat {
+    const rules: StoredRules = { ...(raw.rules ?? {}) };
+    if (rules.projectId === undefined && raw.projectId) {
+      let project: Project | undefined;
+      try { project = this.store.getProject(raw.projectId); } catch { project = undefined; }
+      if (project?.system === 'assistant') { rules.handler ??= { kind: 'member', memberId: project.agentMemberId ?? DEFAULT_AGENT_MEMBER_ID }; }
+      else rules.projectId = raw.projectId;
+    }
+    if (raw.flat && rules.sessions === undefined) rules.sessions = 'chat';
+    const model = models[raw.key];
+    if (!rules.handler && (model?.backendId || model?.model)) rules.handler = { kind: 'agent', ...(model.backendId ? { backendId: model.backendId } : {}), ...(model.model ? { model: model.model } : {}) };
+    return {
+      key: raw.key, account: raw.account, chatId: raw.chatId, chatType: raw.chatType,
+      ...(raw.name ? { name: raw.name } : {}), ...(raw.peerId ? { peerId: raw.peerId } : {}),
+      rules: definedOnly(rules) as Partial<ChannelRules>,
+      ...(rules.projectId ? { projectId: rules.projectId } : {}),
+      flat: rules.sessions === 'chat',
+      updatedAt: raw.updatedAt,
+    };
+  }
+  /** Creates the chat on first sight and returns it; `patch` fields replace stored ones. */
+  touchChat(account: string, chatId: string, chatType: 'p2p' | 'group', patch: { name?: string; peerId?: string } = {}): ChannelChat {
+    const key = chatKey(account, chatId);
+    const all = this.read<StoredChat>('chats');
+    const current = this.chat(key);
+    const next: StoredChat = {
+      key, account, chatId, chatType: current?.chatType ?? chatType,
+      ...(current?.name ? { name: current.name } : {}), ...(current?.peerId ? { peerId: current.peerId } : {}),
+      ...definedOnly(patch), rules: current?.rules as StoredRules | undefined ?? {}, updatedAt: new Date().toISOString(),
+    };
+    all[key] = next;
     this.write('chats', all);
-    return chat;
+    return this.chat(key)!;
+  }
+  /** Replaces what the chat overrides. The old `/model` default is dropped with it: it is read as a handler override. */
+  setChatRules(key: string, rules: StoredRules): ChannelChat | undefined {
+    const current = this.chat(key);
+    if (!current) return undefined;
+    const all = this.read<StoredChat>('chats');
+    all[key] = { key, account: current.account, chatId: current.chatId, chatType: current.chatType, ...(current.name ? { name: current.name } : {}), ...(current.peerId ? { peerId: current.peerId } : {}), rules: definedOnly(rules), updatedAt: new Date().toISOString() };
+    this.write('chats', all);
+    this.setChatModel(key, {});
+    return this.chat(key);
   }
   chatModel(key: string): ChatModelDefaults { return this.read<ChatModelDefaults>('chat-models')[key] ?? {}; }
   setChatModel(key: string, value: ChatModelDefaults): void {
     const all = this.read<ChatModelDefaults>('chat-models');
-    if (value.backendId || value.model) all[key] = value; else delete all[key];
+    if (value.backendId || value.model) all[key] = value; else if (all[key]) delete all[key]; else return;
     this.write('chat-models', all);
+  }
+
+  // ---- grants --------------------------------------------------------------------------------------
+
+  grants(): ChannelGrant[] { return Object.values(this.read<ChannelGrant>('grants')); }
+  addGrant(grant: ChannelGrant): void { const all = this.read<ChannelGrant>('grants'); all[grant.id] = grant; this.write('grants', all); }
+  removeGrant(id: string): boolean {
+    const all = this.read<ChannelGrant>('grants');
+    if (!all[id]) return false;
+    delete all[id]; this.write('grants', all);
+    return true;
   }
   /** Forgets the chat and every conversation binding under it. */
   removeChat(key: string): boolean {
-    const all = this.read<ChannelChat>('chats');
+    const all = this.read<StoredChat>('chats');
     if (!all[key]) return false;
     delete all[key]; this.write('chats', all);
+    const grants = this.read<ChannelGrant>('grants');
+    for (const [id, value] of Object.entries(grants)) if (value.chatKey === key) delete grants[id];
+    this.write('grants', grants);
     const models = this.read<ChatModelDefaults>('chat-models');
     delete models[key]; this.write('chat-models', models);
     const conversations = this.read<StoredConversation>('conversations');

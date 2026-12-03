@@ -247,6 +247,10 @@ msgstr ""
 msgid "{weekday} 重置"
 msgstr ""
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "@ 了别人时不回"
+msgstr ""
+
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "**Web 优先能用最少的人覆盖最多的用户。** 一套代码同时服务桌面与手机浏览器，迭代不用等商店审核。"
 msgstr ""
@@ -1421,6 +1425,7 @@ msgstr ""
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/StorageSection.tsx
 msgid "会话"
 msgstr ""
@@ -1975,6 +1980,10 @@ msgstr ""
 msgid "全部后端"
 msgstr ""
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "全部回复"
+msgstr ""
+
 #: src/app/settings/ShortcutSettings.tsx
 msgid "全部恢复默认"
 msgstr ""
@@ -2363,10 +2372,6 @@ msgstr ""
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "切换模型、推理强度、上下文窗口和速度"
-msgstr ""
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "切换这个聊天的项目"
 msgstr ""
 
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -2966,6 +2971,10 @@ msgstr ""
 msgid "只有标题"
 msgstr ""
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "只有绑定的人"
+msgstr ""
+
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "只用 CLI 标题"
 msgstr ""
@@ -2990,10 +2999,6 @@ msgstr ""
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "只退出这个浏览器。"
-msgstr ""
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "可以使用的人"
 msgstr ""
 
 #: src/app/design/catalog.tsx
@@ -3337,6 +3342,7 @@ msgid "团队只有两名前端"
 msgstr ""
 
 #: src/app/design/engineering/PluginsChapter.tsx
+#: src/app/settings/AgentModelField.tsx
 msgid "团队成员"
 msgstr ""
 
@@ -4442,6 +4448,10 @@ msgstr ""
 msgid "已拒绝"
 msgstr ""
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "已授权的人"
+msgstr ""
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "已改为回到打开弹窗的按钮，并补上 Esc 的处理。"
 msgstr ""
@@ -4721,6 +4731,10 @@ msgstr ""
 
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "开或关"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "开话题要 @"
 msgstr ""
 
 #: src/app/settings/channels/BotDetail.tsx
@@ -5040,6 +5054,11 @@ msgstr ""
 msgid "成功"
 msgstr ""
 
+#: src/app/settings/AgentModelField.tsx
+#: src/app/settings/channels/RulesFields.tsx
+msgid "成员"
+msgstr ""
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "我的主题"
 msgstr ""
@@ -5060,12 +5079,24 @@ msgstr ""
 msgid "所属对象"
 msgstr ""
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "所有人"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "所有人可用"
+msgstr ""
+
 #: src/app/settings/TitleRulesSection.tsx
 msgid "所有会话"
 msgstr ""
 
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "所有可交互的组件从同一套状态里取；组件只列自己有的。"
+msgstr ""
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "所有聊天"
 msgstr ""
 
 #: src/app/settings/SidebarSection.tsx
@@ -5170,6 +5201,18 @@ msgstr ""
 msgid "扫码"
 msgstr ""
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "批准（所有聊天）"
+msgstr ""
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "批准（这个聊天）"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "承接"
+msgstr ""
+
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "承认了时间上做不到"
 msgstr ""
@@ -5254,6 +5297,7 @@ msgstr ""
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/channels/BotDetail.tsx
 msgid "拒绝"
 msgstr ""
 
@@ -5789,6 +5833,10 @@ msgstr ""
 msgid "整个应用一个队列"
 msgstr ""
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "整个聊天一个会话"
+msgstr ""
+
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "整体"
 msgstr ""
@@ -5814,10 +5862,6 @@ msgstr ""
 #: src/app/design/mac/StyleMiniature.tsx
 #: src/app/design/mac/TypeChapter.tsx
 msgid "整理超时常量"
-msgstr ""
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "整群一个会话"
 msgstr ""
 
 #: src/app/settings/PreferencesSections.tsx
@@ -6041,6 +6085,7 @@ msgstr ""
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/channels/CardSettings.tsx
+#: src/app/settings/channels/ChatRules.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法保存"
@@ -6164,6 +6209,10 @@ msgstr ""
 msgid "无法取消释放空间"
 msgstr ""
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法处理申请"
+msgstr ""
+
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "无法复制链接"
 msgstr ""
@@ -6226,6 +6275,10 @@ msgstr ""
 
 #: src/app/settings/LinksSection.tsx
 msgid "无法生成链接串"
+msgstr ""
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法移除"
 msgstr ""
 
 #: src/app/settings/ProfileSection.tsx
@@ -7332,6 +7385,10 @@ msgstr ""
 msgid "每个生成命令都有 --check 模式，生成结果过期时以非零状态退出。"
 msgstr ""
 
+#: src/app/settings/channels/RulesFields.tsx
+msgid "每个话题一个会话"
+msgstr ""
+
 #: src/app/design/components/DisplayChapter.tsx
 msgid "每个键一枚。"
 msgstr ""
@@ -7358,6 +7415,10 @@ msgstr ""
 
 #: src/app/settings/ProviderUsage.tsx
 msgid "每月"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "每条都要 @"
 msgstr ""
 
 #: src/app/design/android/TypeChapter.tsx
@@ -7692,6 +7753,7 @@ msgstr ""
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/SupportSections.tsx
 msgid "清除"
 msgstr ""
@@ -7925,6 +7987,14 @@ msgstr ""
 
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "由 Codex 写入 ~/.codex/config.toml"
+msgstr ""
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "申请"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "申请后可用"
 msgstr ""
 
 #: src/app/settings/AuxiliaryInspectDialog.tsx
@@ -8217,6 +8287,10 @@ msgstr ""
 
 #: src/app/settings/channels/shared.tsx
 msgid "私聊机器人发送 <0>{command}</0>"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "私聊谁能用"
 msgstr ""
 
 #: src/app/settings/TerminalSettingsSection.tsx
@@ -8651,6 +8725,10 @@ msgstr ""
 msgid "绑定你的 {platform} 账号"
 msgstr ""
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "绑定的人"
+msgstr ""
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "结束进程"
 msgstr ""
@@ -8812,8 +8890,12 @@ msgstr ""
 msgid "置顶或有收藏的对话不会归档"
 msgstr ""
 
-#: src/app/settings/channels/BotDetail.tsx
-msgid "群里共用一个会话，或按话题分会话"
+#: src/app/settings/channels/RulesFields.tsx
+msgid "群聊谁能用"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "群里何时回复"
 msgstr ""
 
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -9601,6 +9683,10 @@ msgstr ""
 
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "跟随新会话"
+msgstr ""
+
+#: src/app/settings/channels/RulesFields.tsx
+msgid "跟随机器人（{inheritedLabel}）"
 msgstr ""
 
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -10801,7 +10887,7 @@ msgstr ""
 #: src/app/design/patterns/PagesChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
-#: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/StorageSection.tsx
 #: src/app/settings/ThemeEditor.tsx
 #: src/app/settings/TitleRulesSection.tsx
@@ -11013,6 +11099,7 @@ msgstr ""
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 #: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ProviderModelList.tsx
@@ -11028,6 +11115,7 @@ msgstr ""
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
+#: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "默认 Agent"
 msgstr ""
@@ -11076,10 +11164,6 @@ msgstr ""
 
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "默认菜单"
-msgstr ""
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "默认项目"
 msgstr ""
 
 #: src/app/design/android/notes.ts

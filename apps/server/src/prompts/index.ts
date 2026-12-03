@@ -28,6 +28,8 @@ export const handoffSummaryPrompt = () => render('handoff-summary');
 export const quickChatSystemPrompt = () => render('quick-chat-system');
 export const assistantInstructions = () => render('assistant');
 export const assistantSystemPrompt = () => render('assistant-system');
+/** The shared layer for a conversation in a shared chat: no memory, member directory or files. */
+export const assistantPublicSystemPrompt = () => render('assistant-system-public');
 export const historyCompactionPrompt = () => render('history-compaction');
 /** The user message that asks the handoff model for its note; the system prompt is `handoff-summary`. */
 export const handoffRequest = () => render('handoff-request');
@@ -121,7 +123,7 @@ export function briefPart(language: BriefLanguage, part: BriefPart, vars?: Recor
   return section(`brief.${language}`, part, vars);
 }
 
-export type MemberEnvironmentPart = 'head' | 'workdirOwn' | 'workdirProject' | 'userReadOnly' | 'userWritable' | 'continuous' | 'fresh';
+export type MemberEnvironmentPart = 'head' | 'headPublic' | 'workdirOwn' | 'workdirProject' | 'workdirProjectPublic' | 'userReadOnly' | 'userWritable' | 'continuous' | 'fresh';
 /** One part of what a member's system prompt says about its own setting, after the shared `assistant-system` (docs/TEAM.md §3.3). */
 export function memberEnvironmentPart(part: MemberEnvironmentPart, vars?: Record<string, string | number>): string {
   return section('member-environment', part, vars);

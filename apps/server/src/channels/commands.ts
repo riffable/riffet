@@ -4,9 +4,11 @@
  */
 
 export type ChannelCommand =
-  | { name: 'new' | 'stop' | 'project' | 'model' | 'status' | 'help' }
-  | { name: 'flat'; value?: 'on' | 'off' }
+  | { name: 'new' | 'stop' | 'model' | 'status' | 'help' }
   | { name: 'bind'; code: string };
+
+/** What a person who is not bound but admitted may run; the other commands go to the conversation as text. */
+export const GUEST_COMMANDS: ReadonlySet<ChannelCommand['name']> = new Set(['new', 'stop', 'status']);
 
 export function parseCommand(text: string): ChannelCommand | undefined {
   // A bare slash opens the command panel like /help.
@@ -16,8 +18,7 @@ export function parseCommand(text: string): ChannelCommand | undefined {
   const name = match[1]!.toLowerCase();
   const rest = (match[2] ?? '').trim();
   switch (name) {
-    case 'new': case 'stop': case 'project': case 'model': case 'status': case 'help': return { name };
-    case 'flat': return { name, ...(rest === 'on' || rest === 'off' ? { value: rest } : {}) };
+    case 'new': case 'stop': case 'model': case 'status': case 'help': return { name };
     case 'bind': return { name, code: rest };
     default: return undefined;
   }
@@ -29,10 +30,8 @@ export type CommandSection = '会话' | '设置' | '其他';
 export const COMMANDS: ReadonlyArray<{ section: CommandSection; usage: string; description: string }> = [
   { section: '会话', usage: '/new', description: '开始新会话；个人助理里是开始新话题' },
   { section: '会话', usage: '/stop', description: '停止进行中的回合' },
-  { section: '会话', usage: '/status', description: '查看项目、会话和模型' },
-  { section: '设置', usage: '/project', description: '切换这个聊天的项目' },
-  { section: '设置', usage: '/model', description: '切换模型、推理强度、上下文窗口和速度' },
-  { section: '设置', usage: '/flat on|off', description: '群里共用一个会话，或按话题分会话' },
+  { section: '会话', usage: '/status', description: '查看承接方、项目、会话和模型' },
+  { section: '设置', usage: '/model', description: '切换当前会话的模型、推理强度、上下文窗口和速度' },
   { section: '其他', usage: '/bind <码>', description: '用 Riffet 里生成的绑定码绑定账号（仅私聊）' },
   { section: '其他', usage: '/help', description: '查看这些命令' },
 ];
@@ -46,11 +45,11 @@ const QUICK_BUTTONS = [
   { action: 'new', label: '新会话' },
 ] as const;
 
-/** The panel's content; `/flat` only makes sense in a group. */
-export function panelContent(chatType: 'p2p' | 'group'): { sections: Array<{ title: string; commands: Array<{ usage: string; description: string }> }>; quick: Array<{ action: string; label: string }>; note: string } {
+/** The panel's content. */
+export function panelContent(): { sections: Array<{ title: string; commands: Array<{ usage: string; description: string }> }>; quick: Array<{ action: string; label: string }>; note: string } {
   const sections = (['会话', '设置', '其他'] as const).map(title => ({
     title,
-    commands: COMMANDS.filter(command => command.section === title && (chatType === 'group' || !command.usage.startsWith('/flat'))).map(({ usage, description }) => ({ usage, description })),
+    commands: COMMANDS.filter(command => command.section === title).map(({ usage, description }) => ({ usage, description })),
   }));
   return { sections, quick: QUICK_BUTTONS.map(button => ({ ...button })), note: PASS_THROUGH_NOTE };
 }
@@ -73,12 +72,11 @@ export const REPLY = {
   noSession: '还没有会话',
   stopped: '已请求停止',
   nothingRunning: '没有进行中的回合',
-  flatOn: '这个群共用一个会话',
-  flatOff: '这个群按话题分会话',
-  flatGroupOnly: '只有群聊可以设置',
-  noProjects: '还没有可用的项目，请先在 Riffet 里添加',
   projectRequiredInRiffet: '这个聊天还没有绑定项目，请先在 Riffet 的机器人设置里选择默认项目或为该聊天绑定项目',
-  projectChanged: (name: string) => `项目已切换为 ${name}`,
+  handlerUnavailable: '承接这个聊天的成员不可用，请在 Riffet 的机器人设置里更换',
+  requestSent: '已发出使用申请',
+  approvalOwnerOnly: '只有绑定的人能审批',
+  modelNoSession: '新会话的模型在 Riffet 的机器人设置里设置',
   modelSwitched: (summary: string) => `已切换为 ${summary}`,
   modelNextTurn: '下一个回合生效',
   modelUnavailable: '读不到模型列表',

@@ -109,8 +109,8 @@ export interface CodexWarm {
 }
 
 /** What a warm thread is taken by: the same launch, model, permission and tools as the conversation's. */
-export function warmKey(project: Project, profile: NativeBackendProfileConfig, flavor: CodexFlavor, model: string | undefined, approval: string | undefined, tools: string | undefined, mcpOff: readonly string[] = [], agentMemberId = ''): string {
-  return JSON.stringify([project.id, runtimeFingerprintFor(project, profile, flavor), model ?? str(profile.config.defaultModel) ?? '', permissionOf(approval, flavor.id).id, tools ?? '', [...mcpOff].sort(), agentMemberId]);
+export function warmKey(project: Project, profile: NativeBackendProfileConfig, flavor: CodexFlavor, model: string | undefined, approval: string | undefined, tools: string | undefined, mcpOff: readonly string[] = [], agentMemberId = '', publicAudience = ''): string {
+  return JSON.stringify([project.id, runtimeFingerprintFor(project, profile, flavor), model ?? str(profile.config.defaultModel) ?? '', permissionOf(approval, flavor.id).id, tools ?? '', [...mcpOff].sort(), agentMemberId, publicAudience]);
 }
 
 /** The key of the conversation `session` would start: its own model, permission, tools and switched-off servers. */
@@ -123,8 +123,9 @@ export function sessionWarmKey(host: NativeBackendHost, session: Session, projec
     tools: input.tools,
     extensionsOff: extensionsOffNames(input.extensionsOff, 'mcp'),
     agentMemberId: input.agentMemberId,
+    publicAudience: input.publicAudience,
   } satisfies LaunchKeyParts;
-  return warmKey(project, profile, flavor, parts.model, parts.approval, parts.tools, parts.extensionsOff, parts.agentMemberId ?? '');
+  return warmKey(project, profile, flavor, parts.model, parts.approval, parts.tools, parts.extensionsOff, parts.agentMemberId ?? '', parts.publicAudience);
 }
 
 /**

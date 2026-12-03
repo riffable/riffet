@@ -14,6 +14,8 @@ export interface BridgeViewContext {
     serviceId: string;
     projectId?: string;
     sessionId?: string;
+    /** The project file a view located at `file` shows, relative to the project root. */
+    path?: string;
     instanceId: string;
     visible: boolean;
     /** The app's language as a BCP-47 tag. */
@@ -69,6 +71,13 @@ export interface BridgeHostInfo {
 export interface BridgePage<T> {
     items: T[];
     next?: number;
+}
+/** Bytes of a project file, base64: `size` is the whole file's, `offset` where these start; fewer than asked for at its end, none past it (`size` is then at most `offset`). */
+export interface BridgeFileBytes {
+    path: string;
+    size: number;
+    offset: number;
+    data: string;
 }
 export interface BridgeProject {
     id: string;
@@ -169,10 +178,46 @@ export interface BridgeMethods {
         };
         result: null;
     };
+    /**
+     * Up to `length` (at most `BRIDGE_LIMITS.fileBytes`, the default) bytes of a file of the view's own project from `offset`. `path`
+     * defaults to the context's; the view's own file needs nothing, any other file `projects.read`. Read as the user reads it, under the
+     * same limits on what is outside the project or holds credentials.
+     */
+    'files.read': {
+        params: {
+            path?: string;
+            offset?: number;
+            length?: number;
+        };
+        result: BridgeFileBytes;
+    };
     /** Previews a file of the view's own project; `path` is relative to the project root. */
     'navigation.openPath': {
         params: {
             path: string;
+        };
+        result: null;
+    };
+    /** Opens another declared view (`main` or `sidebar`) of this package, after a user action in the view. */
+    'navigation.openView': {
+        params: {
+            viewId: string;
+        };
+        result: null;
+    };
+    /** Opens the personal assistant page, after a user action in the view. */
+    'navigation.openAssistant': {
+        params: undefined;
+        result: null;
+    };
+    /**
+     * Opens an `http:` or `https:` address (at most `BRIDGE_LIMITS.url` characters, no credentials in it) in the user's browser: a
+     * new tab on the web, the default browser on the Mac. After a user action in the view, and only for a view whose `requires` lists
+     * `bridge.navigation.openExternal`; `forbidden` otherwise.
+     */
+    'navigation.openExternal': {
+        params: {
+            url: string;
         };
         result: null;
     };
@@ -196,6 +241,14 @@ export interface BridgeMethods {
         };
         result: BridgeCommandResult;
     };
+    /** Calls a read-only structured query declared by this package (`contributes.queries`). */
+    'plugin.query': {
+        params: {
+            id: string;
+            params?: Record<string, unknown>;
+        };
+        result: unknown;
+    };
 }
 export type BridgeMethod = keyof BridgeMethods;
 /** Pushed without a request. A push is the new value, never a delta. */
@@ -206,6 +259,10 @@ export interface BridgeEvents {
     data: {
         kind: 'sessions';
         projectId: string;
+    };
+    /** This plugin's server invalidated cached query data (`host.views.invalidate`). */
+    'plugin.data': {
+        topic?: string;
     };
 }
 export type BridgeEvent = keyof BridgeEvents;
@@ -245,6 +302,10 @@ export declare const BRIDGE_LIMITS: {
     readonly perSecond: 30;
     /** Characters of a notification or a path. */
     readonly text: 500;
+    /** Characters of an address `navigation.openExternal` opens. */
+    readonly url: 2000;
+    /** Bytes of one `files.read`, before base64. */
+    readonly fileBytes: number;
     readonly rows: 200;
     /** How long the client waits for a reply. */
     readonly timeoutMs: 30000;

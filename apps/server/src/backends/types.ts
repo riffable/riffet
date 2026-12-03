@@ -231,6 +231,8 @@ export interface StandingLaunch {
   instructionFiles: string[];
   /** ...and the folder of the skills the owner added, one `<name>/SKILL.md` each. */
   skillsDir: string;
+  /** Paths the CLI's file tools must not read or write: a member's private files when it answers in a shared chat. */
+  hiddenPaths?: string[];
 }
 
 export interface NativeStandingHost {

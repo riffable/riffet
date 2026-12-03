@@ -985,10 +985,6 @@ msgstr ""
 msgid "团队"
 msgstr ""
 
-#: src/app/plugins/PluginPageView.tsx
-msgid "团队成员"
-msgstr ""
-
 #: src/app/Sidebar.tsx
 msgid "固定侧边栏"
 msgstr ""
@@ -1480,11 +1476,6 @@ msgstr ""
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/plugins/TasksView.tsx
 msgid "成功"
-msgstr ""
-
-#. placeholder {0}: member.memberId
-#: src/app/plugins/PluginPageView.tsx
-msgid "成员 · {0}"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
@@ -2496,6 +2487,10 @@ msgstr ""
 
 #: src/app/Sidebar.tsx
 msgid "本机与本机发起"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "机器人"
 msgstr ""
 
 #: src/app/plugins/PluginChannelsBlock.tsx

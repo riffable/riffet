@@ -1,6 +1,6 @@
 import type { NativeInteraction, NativeStatus, Run } from '../../../../packages/contracts/src/index.js';
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
-import { mergeCard } from './bindings.js';
+import { accountRules, chatKey, effectiveRules } from './bindings.js';
 import { followSession } from './follow.js';
 import { isTerminalRun, projectTurn } from './projector.js';
 import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
@@ -17,8 +17,10 @@ export class ChannelTurnTracker {
     private readonly models: ChannelModelPicker,
   ) {}
 
-  private cardOf(accountId: string): ChannelCardOptions {
-    return mergeCard(this.state.bindings.accounts().find(item => item.id === accountId)?.card);
+  /** The card options of the chat's bot, with what the chat overrides. */
+  private cardOf(address: { account: string; chatId: string }): ChannelCardOptions {
+    const account = this.state.bindings.accounts().find(item => item.id === address.account);
+    return account ? effectiveRules(account, this.state.bindings.chat(chatKey(address.account, address.chatId))).card : accountRules({}).card;
   }
 
   runChanged(run: Run): void {
@@ -103,7 +105,7 @@ export class ChannelTurnTracker {
     const models = this.models.modelEntry(session)?.models;
     const contextPercent = this.state.follows.get(session.id)?.contextPercent;
     const redactions: OutboundRedaction['hits'] = {};
-    const view = projectTurn({ redactions, session, run, rows, source: tracker.source, root: this.state.projectOf(session.projectId)?.cwd, waiting: this.state.follows.get(session.id)?.waiting, stopRef: tracker.stopRef, card: this.cardOf(tracker.address.account), ...(modelName ? { modelName } : {}), ...(models?.length ? { models } : {}), ...(contextPercent !== undefined ? { contextPercent } : {}), ...(finalAnswer ? { finalAnswer } : {}) });
+    const view = projectTurn({ redactions, session, run, rows, source: tracker.source, root: this.state.projectOf(session.projectId)?.cwd, waiting: this.state.follows.get(session.id)?.waiting, stopRef: tracker.stopRef, card: this.cardOf(tracker.address), ...(modelName ? { modelName } : {}), ...(models?.length ? { models } : {}), ...(contextPercent !== undefined ? { contextPercent } : {}), ...(finalAnswer ? { finalAnswer } : {}) });
     if (final) logOutboundRedaction('im', session.id, redactions);
     return view;
   }
@@ -176,7 +178,7 @@ export class ChannelTurnTracker {
   }
 
   private lostView(tracker: Pick<Tracker, 'sessionId' | 'runId' | 'source' | 'address'>): TurnView {
-    return { sessionId: tracker.sessionId, runId: tracker.runId, title: '会话', status: 'interrupted', source: tracker.source, steps: [], answer: '', error: '会话已不存在', card: this.cardOf(tracker.address.account), footer: {} };
+    return { sessionId: tracker.sessionId, runId: tracker.runId, title: '会话', status: 'interrupted', source: tracker.source, steps: [], answer: '', error: '会话已不存在', card: this.cardOf(tracker.address), footer: {} };
   }
 
   private release(tracker: Tracker): void {
@@ -238,7 +240,7 @@ export class ChannelTurnTracker {
       let run: Run | undefined;
       try { run = this.state.deps.store.getRun(record.runId); } catch { run = undefined; }
       if (!run) {
-        await surface.finish({ sessionId: record.sessionId, runId: record.runId, title: '会话', status: 'interrupted', source: record.source, steps: [], answer: '', error: '会话已不存在', card: this.cardOf(record.address.account), footer: {} }).catch(() => undefined);
+        await surface.finish({ sessionId: record.sessionId, runId: record.runId, title: '会话', status: 'interrupted', source: record.source, steps: [], answer: '', error: '会话已不存在', card: this.cardOf(record.address), footer: {} }).catch(() => undefined);
         this.state.bindings.removeSurface(record.runId);
         continue;
       }

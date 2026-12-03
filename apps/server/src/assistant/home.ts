@@ -3,7 +3,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AssistantFile, AssistantMemory } from '../../../../packages/contracts/src/index.js';
-import { assistantSystemPrompt, memberEnvironmentPart, riffetSkills, workbenchAdminPrompt } from '../prompts/index.js';
+import { assistantPublicSystemPrompt, assistantSystemPrompt, memberEnvironmentPart, riffetSkills, workbenchAdminPrompt } from '../prompts/index.js';
 import { SERVER_VERSION } from '../version.js';
 
 /*
@@ -52,6 +52,8 @@ export interface AssistantHome {
   instructionFiles: string[];
   /** The skills the owner added. */
   skillsDir: string;
+  /** What a conversation in a shared chat must not read even by absolute path: the profile, the memory, the files. */
+  hiddenPaths?: string[];
 }
 
 export interface MemberHomeOptions {
@@ -69,6 +71,11 @@ export interface MemberHomeOptions {
   taskBoard?: boolean;
   /** Whether the member has delegation tools (`capabilities.delegations`). Defaults to true for legacy callers. */
   delegations?: boolean;
+  /**
+   * 'public': a conversation in a shared chat. It gets the member's `AGENTS.md` only: not the owner's profile, not the member's memory
+   * (its own empty memory directory under `<stateDir>/team-public/`), no workbench admin and no task board (docs/design/channels.md).
+   */
+  audience?: 'public';
 }
 
 /** Path to the cross-member read-only owner profile (docs/TEAM.md §3.1). */
@@ -127,8 +134,18 @@ function memberSystemPrompt(options: MemberHomeOptions, memberDir: string, userF
   return `${parts.join('\n\n')}\n`;
 }
 
+/** The prompt of a conversation in a shared chat: nothing names the member directory, the owner's profile or the memory. */
+function publicMemberSystemPrompt(options: MemberHomeOptions): string {
+  const environment = [
+    memberEnvironmentPart('headPublic'),
+    ...(options.projectScoped ? [memberEnvironmentPart('workdirProjectPublic')] : []),
+  ].join('\n');
+  return `${[assistantPublicSystemPrompt(), environment].join('\n\n')}\n`;
+}
+
 /** The files a conversation of a team member starts with; each is written only when missing. */
 export function ensureMemberHome(stateDir: string, cwd: string, options: MemberHomeOptions = {}): AssistantHome {
+  if (options.audience === 'public') return ensurePublicMemberHome(stateDir, cwd, options);
   const memoryDir = join(cwd, MEMORY_DIR);
   mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
   seed(join(cwd, USER_FILE), USER_SEED);
@@ -155,6 +172,31 @@ export function ensureMemberHome(stateDir: string, cwd: string, options: MemberH
   return {
     systemPromptFile, memoryDir, pluginDir, packDirs: () => packs(cwd, memoryDir), mcpConfigFiles: () => existsSync(mcp) ? [mcp] : [], protectedFiles,
     instructionFiles: [join(cwd, 'AGENTS.md'), userFile, join(memoryDir, MEMORY_INDEX)], skillsDir: join(cwd, SKILLS_DIR),
+  };
+}
+
+/**
+ * The launch files of a member's conversation in a shared chat. The member's MCP servers, skills and packs are
+ * the same; what is left out is everything the owner or the member wrote for itself: `USER.md` and the memory.
+ */
+function ensurePublicMemberHome(stateDir: string, cwd: string, options: MemberHomeOptions): AssistantHome {
+  const id = /^[\w-]+$/.test(options.memberId ?? '') ? options.memberId! : 'assistant';
+  const memoryDir = join(stateDir, 'team-public', id, MEMORY_DIR);
+  mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
+  const runtimeDir = join(stateDir, 'assistant-runtime');
+  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+  const delegations = options.delegations ?? true;
+  const pluginDir = join(runtimeDir, 'riffet-skills', `t0d${Number(delegations)}`);
+  writeSkillPlugin(pluginDir, { taskBoard: false, delegations });
+  const mcp = join(cwd, '.mcp.json');
+  const systemPromptFile = join(runtimeDir, `system-prompt-${id}-public.md`);
+  const text = publicMemberSystemPrompt(options);
+  if (read(systemPromptFile) !== text) writeFileSync(systemPromptFile, text, { mode: 0o600 });
+  return {
+    systemPromptFile, memoryDir, pluginDir, packDirs: () => packs(cwd, memoryDir), mcpConfigFiles: () => existsSync(mcp) ? [mcp] : [],
+    protectedFiles: PROTECTED.map(file => join(cwd, file)),
+    instructionFiles: [join(cwd, 'AGENTS.md')], skillsDir: join(cwd, SKILLS_DIR),
+    hiddenPaths: [join(cwd, MEMORY_DIR), join(cwd, 'files'), join(cwd, USER_FILE), globalUserProfilePath(stateDir)],
   };
 }
 

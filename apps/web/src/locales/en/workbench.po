@@ -985,10 +985,6 @@ msgstr "Command palette"
 msgid "团队"
 msgstr "Team"
 
-#: src/app/plugins/PluginPageView.tsx
-msgid "团队成员"
-msgstr "Team members"
-
 #: src/app/Sidebar.tsx
 msgid "固定侧边栏"
 msgstr "Pin sidebar"
@@ -1481,11 +1477,6 @@ msgstr "Reset server scope"
 #: src/plugins/TasksView.tsx
 msgid "成功"
 msgstr "Success"
-
-#. placeholder {0}: member.memberId
-#: src/app/plugins/PluginPageView.tsx
-msgid "成员 · {0}"
-msgstr "Member · {0}"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "成员专属权限"
@@ -2497,6 +2488,10 @@ msgstr "This machine"
 #: src/app/Sidebar.tsx
 msgid "本机与本机发起"
 msgstr "This machine & remote from here"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "机器人"
+msgstr "Bots"
 
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgctxt "plugin-channels-section"

@@ -3,13 +3,14 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import QRCode from 'qrcode';
 import type {
-  ChannelAccountInfo, ChannelAccountInput, ChannelConnectionStatus, ChannelHealth,
+  ChannelAccountInfo, ChannelAccountInput, ChannelConnectionStatus, ChannelHealth, ChannelRulesPatch,
   ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState,
 } from '../../../../packages/contracts/src/channels.js';
 import { secretHint } from '../../../../packages/contracts/src/secrets.js';
 import { AppError, requireString } from '../errors.js';
 import { atomicWritePrivateFile, readPrivateSettingsFile } from '../settings/private-file.js';
-import { accountConfig, channelKind, mergeCard, type CardPatch, type StoredAccount } from './bindings.js';
+import { accountConfig, accountRules, accountStoredRules, channelKind, type StoredAccount, type StoredRules } from './bindings.js';
+import { applyRulesPatch, ChannelRuleChecks } from './rules.js';
 import {
   errorMessage, HEALTH_TTL_MS, REGISTRATION_KEEP_MS, REGISTRATION_READY_MS,
   type ChannelSharedState, type Registration, type Runtime,
@@ -19,25 +20,7 @@ import type {
   InboundAction, InboundMessage, ProviderRegistration,
 } from './types.js';
 
-const CARD_FIELDS = ['header', 'process', 'stopButton'] as const;
-const FOOTER_FIELDS = ['model', 'changes', 'context', 'elapsed'] as const;
 const MAX_FIELD_LEN = 500;
-
-function validCard(value: unknown): CardPatch {
-  const record = (item: unknown, fields: readonly string[], where: string): Record<string, boolean> => {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new AppError('INVALID_CHANNEL_CARD', `card${where} must be an object`);
-    const out: Record<string, boolean> = {};
-    for (const [key, flag] of Object.entries(item)) {
-      if (key === 'footer' && !where) continue;
-      if (!fields.includes(key) || typeof flag !== 'boolean') throw new AppError('INVALID_CHANNEL_CARD', `card${where}.${key} must be a boolean`);
-      out[key] = flag;
-    }
-    return out;
-  };
-  const top = record(value, CARD_FIELDS, '');
-  const footer = (value as { footer?: unknown }).footer;
-  return { ...top, ...(footer === undefined ? {} : { footer: record(footer, FOOTER_FIELDS, '.footer') }) };
-}
 
 function stringMap(value: unknown, label: string): Record<string, string> {
   if (value === undefined) return {};
@@ -78,8 +61,12 @@ export class ChannelAccounts {
       onAction: (a: InboundAction) => Promise<ActionReply>;
       onResume: (account: string, connection: ChannelConnection) => Promise<void>;
       onTrackPending: (runId: string) => void;
+      /** The bot's rules were saved; a message held for lack of a project may go now. */
+      onRulesChanged: (account: string) => void;
     },
-  ) {}
+  ) { this.checks = new ChannelRuleChecks(state); }
+
+  private readonly checks: ChannelRuleChecks;
 
   newAccountId(kind: string): string {
     return `${kind.slice(kind.lastIndexOf('/') + 1)}-${randomBytes(4).toString('hex')}`;
@@ -179,14 +166,23 @@ export class ChannelAccounts {
     return Object.values(secrets).some(Boolean) ? [] : ['secret'];
   }
 
-  private resolveDefaultProject(value: string | null | undefined, previous?: string): string | undefined {
-    if (value === undefined) return previous;
-    if (value === null) return undefined;
-    const trimmed = requireString(value, 'defaultProjectId', MAX_FIELD_LEN).trim();
-    if (!trimmed) return undefined;
-    const project = this.state.projectOf(trimmed);
-    if (!project || project.archivedAt || project.system) throw new AppError('INVALID_PROJECT', 'Choose an open project');
-    return project.id;
+  /** The rules a create or update asks for: `rules`, over the older `card` and `defaultProjectId` inputs. */
+  private rulesPatchOf(input: Partial<ChannelAccountInput>): ChannelRulesPatch | undefined {
+    const patch: ChannelRulesPatch = { ...(input.rules ?? {}) };
+    if (input.defaultProjectId !== undefined && patch.projectId === undefined) patch.projectId = input.defaultProjectId === null ? null : requireString(input.defaultProjectId, 'defaultProjectId', MAX_FIELD_LEN).trim() || null;
+    if (input.card !== undefined && patch.card === undefined) patch.card = input.card;
+    return Object.keys(patch).length ? patch : undefined;
+  }
+
+  /** Reads and checks a rules change for `account`; nothing is stored. */
+  private nextRules(account: StoredAccount, patch: ChannelRulesPatch | undefined): StoredRules {
+    const { next, touched } = applyRulesPatch(accountStoredRules(account), patch);
+    this.checks.validate(next, touched);
+    if (touched.has('trigger')) {
+      const candidate = this.checks.accountWith(account, next);
+      this.checks.assertTriggerFree(candidate, { account: candidate });
+    }
+    return next;
   }
 
   private toChannelAccount(stored: StoredAccount, secrets: Record<string, string>): ChannelAccount {
@@ -214,6 +210,7 @@ export class ChannelAccounts {
     };
     const badge = provider?.badge?.({ config });
     const identity = connection?.identity ?? provider?.identity?.({ config }, connection);
+    const rules = accountRules(account);
     return {
       id: account.id,
       kind: account.kind,
@@ -229,8 +226,9 @@ export class ChannelAccounts {
       ...this.secretHints(account.id),
       status,
       links,
-      card: mergeCard(account.card),
-      ...(account.defaultProjectId ? { defaultProjectId: account.defaultProjectId } : {}),
+      rules,
+      card: rules.card,
+      ...(rules.projectId ? { defaultProjectId: rules.projectId } : {}),
     };
   }
 
@@ -239,17 +237,17 @@ export class ChannelAccounts {
     const provider = kind ? this.state.provider(kind) : undefined;
     if (!kind || !provider) throw new AppError('INVALID_CHANNEL_KIND', 'Unsupported channel kind');
     const { config, secrets } = this.resolveFields(provider, incomingConfig(input), incomingSecrets(input));
-    const defaultProjectId = this.resolveDefaultProject(input.defaultProjectId);
     const externalId = primaryExternalId(provider, config);
     const account: StoredAccount = {
       id: this.newAccountId(kind),
       kind,
       config,
       ...(externalId ? { externalId } : {}),
-      ...(defaultProjectId ? { defaultProjectId } : {}),
       enabled: input.enabled !== false,
       source: 'manual',
     };
+    const rules = this.nextRules(account, this.rulesPatchOf(input));
+    if (Object.keys(rules).length) account.rules = rules;
     this.writeSecrets(account.id, secrets);
     this.state.bindings.setAccount(account);
     if (account.enabled) void this.connect(account.id);
@@ -262,15 +260,18 @@ export class ChannelAccounts {
     const provider = this.state.provider(current.kind);
     const hasConfigOrSecret = patch.config !== undefined || patch.secrets !== undefined
       || patch.appId !== undefined || patch.domain !== undefined || patch.appSecret !== undefined;
-    const nextDefaultProjectId = this.resolveDefaultProject(patch.defaultProjectId, current.defaultProjectId);
-    if ((patch.card !== undefined || patch.defaultProjectId !== undefined) && !hasConfigOrSecret && patch.enabled === undefined) {
-      const next: StoredAccount = {
-        ...current,
-        ...(patch.card !== undefined ? { card: mergeCard(current.card, validCard(patch.card)) } : {}),
-      };
-      if (nextDefaultProjectId) next.defaultProjectId = nextDefaultProjectId; else delete next.defaultProjectId;
+    const rulesPatch = this.rulesPatchOf(patch);
+    const nextRules = this.nextRules(current, rulesPatch);
+    const withRules = (account: StoredAccount): StoredAccount => {
+      if (!rulesPatch) return account;
+      const { card: _card, defaultProjectId: _project, rules: _rules, ...rest } = account;
+      return Object.keys(nextRules).length ? { ...rest, rules: nextRules } : rest;
+    };
+    if (rulesPatch && !hasConfigOrSecret && patch.enabled === undefined) {
+      const next = withRules(current);
       this.state.bindings.setAccount(next);
       this.state.changed();
+      this.handlers.onRulesChanged(id);
       return this.info(next);
     }
     const previousConfig = accountConfig(current);
@@ -279,14 +280,12 @@ export class ChannelAccounts {
       ? this.resolveFields(provider, incomingConfig(patch), incomingSecrets(patch), { config: previousConfig, secrets: previousSecrets })
       : { config: previousConfig, secrets: previousSecrets };
     const externalId = current.externalId ?? primaryExternalId(provider, resolved.config);
-    const next: StoredAccount = {
+    const next: StoredAccount = withRules({
       ...current,
       config: resolved.config,
       ...(externalId ? { externalId } : {}),
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
-      ...(patch.card !== undefined ? { card: mergeCard(current.card, validCard(patch.card)) } : {}),
-    };
-    if (nextDefaultProjectId) next.defaultProjectId = nextDefaultProjectId; else delete next.defaultProjectId;
+    });
     delete next.appId;
     delete next.domain;
     if (hasConfigOrSecret) this.writeSecrets(id, resolved.secrets);
@@ -295,6 +294,7 @@ export class ChannelAccounts {
     await this.disconnect(id);
     if (next.enabled) void this.connect(id);
     this.state.changed();
+    if (rulesPatch) this.handlers.onRulesChanged(id);
     return this.info(next);
   }
 
