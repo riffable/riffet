@@ -1,0 +1,41 @@
+---
+module: web
+verify:
+  - pnpm typecheck
+  - pnpm check:layers
+  - pnpm check:design
+  - pnpm check:servers
+co-change:
+  - when: lib/api/native-outbox.ts#nativeSteerInput
+    with:
+      - app/session/nativeRunCommands.ts
+    reason: outbox 字段一致性校验与会话发送/恢复路径强耦合，修改一侧须核对另一侧
+---
+
+## 职责
+
+Web 工作台根模块：承载壳层装配、多服务器请求层、全局状态与未被子模块覆盖的页面，并守住 Web 端依赖与角色边界。
+
+## 入口
+
+- `app/Workbench.tsx#Workbench`：顶层壳层与页面装配（严禁继续堆砌独立状态机；新自治提醒/悬浮状态效仿 `app/useInboxAlerts.ts`、`app/useModelChatHome.tsx` 独立建 hook，命令面板项加到 `app/workbenchPalette.tsx`）。
+- `app/workbenchSession.tsx#renderWorkbenchSession`：单页与双窗格共用的会话装配唯一入口（改会话输入设置或公共回调只改此处）。
+- `lib/api.ts`：对外请求层与多服务器路由（底层协议逻辑归 `lib/api/transport.ts`、`lib/api/reachability.ts`、`lib/api/native-outbox.ts`、`lib/api/context-references.ts`）。
+- `app/Sidebar.tsx`、`app/ProjectHome.tsx`：导航侧栏与新建会话首页。
+- `app/settings/PreferencesSections.tsx`：设置入口（主题/外观在 `app/settings/AppearanceSections.tsx`，终端设置在 `app/settings/TerminalSettingsSection.tsx`）。
+
+## 不变量
+
+- 底层目录（`components/ui/`、`sync/`、`lib/`）严禁反向导入 `app/`；`app/workspace/workspaceStore.ts` 严禁回引壳层与面板组件（`pnpm check:layers` 拦截）。
+- 业务请求一律走 `lib/api.ts` 多服务器请求层，禁止在组件里手拼 `/api/`（`pnpm check:servers` 拦截）。
+- `app/Workbench.tsx` 外层 `useWorkspaceCanvas` 与内层 `workspaceMultiPane` 语义独立，不得合并为单一布尔值；`SessionFrame` 组件身份与挂载生命周期保持稳定。
+- 涉及双模式呈现、第二写入者、跨服务器目标或新异步生命周期时，按 `docs/guide/aif.md` §5.1.1 完成三句落点核对再编码。
+
+## 外部行为
+
+- 通过 `sync/` 的 SSE 协议 v3 消费服务端折叠时间线，经 `lib/api.ts` 与本机及互联服务器通信。
+
+## 排障
+
+- 跨窗格打开文件或引用写回落错会话：核对 `app/workbenchSession.tsx#renderWorkbenchSession` 传入的 `target`（`session`/`project`/`references`/`onOpenPath`）。
+- 依赖越界或 `/api/` 路径报错：分别运行 `pnpm check:layers`、`pnpm check:servers`。

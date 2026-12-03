@@ -1,0 +1,27 @@
+---
+module: macos.workbench.state
+verify:
+  - pnpm check:design
+  - pnpm check:perf
+---
+
+## 职责
+
+macOS 原生客户端的工作台核心状态桥接、会话操作命令与服务连接协调（底层同步逻辑复用 KMP `:client`）。
+
+## 入口
+
+- `Workbench.swift#Workbench`：工作台状态快照与应用层命令入口（新增独立生命周期或管理能力应拆分协调器，不把所有写操作堆进单一类）。
+
+## 不变量
+
+- 遵循 `docs/guide/mac-scope.md`：M 类管理分析页面不做原生复刻，直接打开 Web 对应页；业务逻辑默认留在服务端或 KMP `:client`。
+- 状态更新保持原子快照语义，禁止异步回调把已离开会话的迟到结果写回当前打开的会话。
+
+## 外部行为
+
+- 经 SKIE 消费 `apps/mobile/client` 提供的同步流、缓存与模型，并通过本机服务或 LaunchAgent 托管后端。
+
+## 排障
+
+- 会话状态串台或切会话闪回：核对 `Workbench.swift#Workbench` 的快照应用与当前会话 ID 守卫。

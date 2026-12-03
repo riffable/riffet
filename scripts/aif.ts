@@ -15,12 +15,14 @@
  * directory minus deeper modules. The scope is the paths given, else the working tree's changes (which
  * may include other sessions' edits in a shared checkout: pass paths to narrow it).
  *
- * File sizes (docs/guide/aif.md §5.1): a non-test source file in a module that is not in
- * scripts/aif-baseline.json may not pass LINE_LIMIT, and a file listed there may not grow past its
- * baseline entry (if an addition pushes it over, split first or grant a temporary `exempt` cap).
+ * File sizes (docs/guide/aif.md §5.1 & §10): a non-test hand-written source file in a module that
+ * is not in scripts/aif-baseline.json may not pass LINE_LIMIT (error); a file already recorded in
+ * `lines` emits a warning when growing past its baseline rather than failing CI (split by hotspot,
+ * not ad-hoc baseline bumps); a file under `exempt` fails if it passes its declared `limit`.
  * `--update` lowers entries and drops the ones back under the limit; `--update --add <path>` also
- * records <path> at its current size. A file kept large on purpose is listed under `exempt` with a
- * hard limit and the reason, which `sizes` prints for review.
+ * records <path> at its current size. Generated source files (`.generated.` or top-of-file
+ * `Generated ... Do not edit` banner) are excluded from the hand-written line ratchet and covered
+ * by their `gen:*:check` scripts instead.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -40,8 +42,24 @@ const MISSED = ['context', 'co-change', 'external', 'invariant', 'cross-platform
 const MISSED_REQUIRED_FROM = '2026-11-21';
 const SOURCE = /\.(ts|tsx|mts|mjs|swift|kt)$/;
 const TEST = /(\.test\.|\.spec\.|\/test\/|Test\.kt$|Tests?\.swift$|\/fixtures\/)/;
+const GENERATED_NAME = /\.generated\./;
+const GENERATED_HEADER = /\b(?:generated\s+by|do\s+not\s+edit(?:\s+by\s+hand)?|auto-generated)\b/i;
+
+/** Returns true for generated source files covered by `gen:*:check` rather than the hand-written size ratchet. */
+export function isGeneratedSource(file: string, content: string): boolean {
+  if (GENERATED_NAME.test(file)) return true;
+  const head = content.split('\n', 6).join('\n');
+  return GENERATED_HEADER.test(head);
+}
+
 /** Trees where every source file must belong to a module (docs/guide/aif.md §5.1); more join as they are declared. */
-const COVERED = ['apps/server/src/'];
+const COVERED = [
+  'apps/server/src/',
+  'apps/web/src/',
+  'packages/contracts/src/',
+  'packages/plugin-api/src/',
+  'packages/timeline/src/',
+];
 
 /**
  * Global checks by changed path; what AGENTS.md's "改了什么跑什么" table said, in executable form. The
@@ -50,7 +68,7 @@ const COVERED = ['apps/server/src/'];
  */
 const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
   { when: /\.(ts|tsx|mts)$/, run: 'pnpm typecheck' },
-  { when: /^apps\/server\/src\//, run: 'pnpm check:layers' },
+  { when: /^(?:apps\/(?:server|web)\/src\/|packages\/|scripts\/check-layers\.mjs)/, run: 'pnpm check:layers' },
   { when: /^apps\/(web|macos|mobile)\//, run: 'pnpm check:design' },
   { when: /^apps\/web\/src\//, run: 'pnpm check:servers' },
   { when: /^apps\/(web|macos|mobile|server)\//, run: 'pnpm check:perf' },
@@ -309,12 +327,24 @@ function context(paths: string[]) {
   for (const [module] of touched) guides.delete(module.doc);
   if (guides.size) out.push(`目录规则与上级模块（开工前读）：${[...guides].join('、')}`, '');
   const full = [...touched].map(([module, own]) => [`# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`, module.body.trim(), recordingSummary(module), module.verify.length ? `验证：${module.verify.join('；')}` : null].filter(Boolean).join('\n\n'));
-  const brief = [...touched].map(([module, own]) => [
-    `# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`,
-    ...module.body.split('\n').filter((line) => /^##\s/.test(line) || /^\s*-\s/.test(line)).map((line) => line.replace(/^(\s*-\s[^：:。]{0,60}).*$/, '$1…')),
-    recordingSummary(module),
-    module.verify.length ? `验证：${module.verify.join('；')}` : null,
-  ].filter(Boolean).join('\n'));
+  const brief = [...touched].map(([module, own]) => {
+    // Under token pressure, keep 入口 (extension landing spots) and 不变量 (state ownership) in full before compressing other sections.
+    let section = '';
+    const kept: string[] = [];
+    for (const line of module.body.split('\n')) {
+      const heading = /^##\s+(.+?)\s*$/.exec(line);
+      if (heading) { section = heading[1]!; kept.push(line); continue; }
+      if (!/^\s*-\s/.test(line)) continue;
+      if (section === '入口' || section === '不变量') kept.push(line);
+      else kept.push(line.replace(/^(\s*-\s[^：:。]{0,60}).*$/, '$1…'));
+    }
+    return [
+      `# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`,
+      ...kept,
+      recordingSummary(module),
+      module.verify.length ? `验证：${module.verify.join('；')}` : null,
+    ].filter(Boolean).join('\n');
+  });
   const tail: string[] = [];
   for (const { module, rule, missing } of hits) tail.push(`同改：改了 \`${rule.when}\`（${module.id}），还没动 ${missing.map((path) => `\`${path}\``).join('、')}。${rule.reason}`);
   const unowned = files.filter((file) => SOURCE.test(file) && !moduleOf(modules, file));
@@ -346,6 +376,20 @@ function verify(args: string[]) {
   if (related.length) add(`npx vitest related --run --passWithNoTests ${related.map(shellQuote).join(' ')}`);
   const hits = coChangeHits(modules, files);
   for (const { module, rule, missing } of hits) console.log(`warning: 同改：改了 ${rule.when}（${module.id}），还没动 ${missing.join('、')}。${rule.reason}`);
+  const baseline = readBaseline();
+  for (const file of files) {
+    if (!SOURCE.test(file) || TEST.test(file) || !existsSync(join(root, file))) continue;
+    const text = readFileSync(join(root, file), 'utf8');
+    if (isGeneratedSource(file, text)) continue;
+    const recorded = baseline.lines[file];
+    if (recorded === undefined) continue;
+    const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+    if (lines > recorded) {
+      const diff = diffLineStats(file);
+      const delta = diff ? `（本次 +${diff.added} / -${diff.removed}，净增 ${diff.added - diff.removed >= 0 ? '+' : ''}${diff.added - diff.removed}）` : '';
+      console.log(`warning: 基线大文件增长：${file} 当前 ${lines} 行（基线 ${recorded} 行）${delta}；请按 AIF 2.0 核对是否应落到已有扩展点或拆出独立所有者（docs/guide/aif.md）。`);
+    }
+  }
   if (dryRun) return console.log(commands.join('\n'));
   const failed: string[] = [];
   for (const command of commands) {
@@ -355,6 +399,48 @@ function verify(args: string[]) {
   }
   console.log(failed.length ? `\n${failed.length} 项失败：\n${failed.map((command) => `  ${command}`).join('\n')}` : `\n${commands.length} 项通过。`);
   process.exit(failed.length ? 1 : 0);
+}
+
+function diffLineStats(file: string): { added: number; removed: number } | null {
+  try {
+    const out = git('diff', '--numstat', 'HEAD', '--', file).trim();
+    if (!out) return null;
+    const [added, removed] = out.split('\t');
+    const a = Number(added), r = Number(removed);
+    return Number.isFinite(a) && Number.isFinite(r) ? { added: a, removed: r } : null;
+  } catch { return null; }
+}
+
+/**
+ * Evaluates file line counts against the AIF 2.0 ratchet (docs/guide/aif.md §5.1 & §10):
+ * - New/unlisted files passing `limit` fail (`errors`).
+ * - Exempt files passing their declared `exempt.limit` fail (`errors`).
+ * - Existing baseline files growing past `baseline.lines[file]` warn (`warnings`), not fail.
+ */
+export function evaluateFileSizes(
+  sizes: ReadonlyMap<string, number>,
+  baseline: Baseline,
+  options: { limit?: number; update?: boolean; added?: ReadonlySet<string> } = {},
+): { errors: string[]; warnings: string[] } {
+  const limit = options.limit ?? LINE_LIMIT;
+  const update = options.update ?? false;
+  const added = options.added ?? new Set<string>();
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  for (const [file, lines] of sizes) {
+    const exempt = baseline.exempt[file];
+    const recorded = baseline.lines[file];
+    if (exempt) {
+      if (lines > exempt.limit) errors.push(`${file}: ${lines} lines, its exemption allows ${exempt.limit}`);
+    } else if (recorded !== undefined) {
+      if (lines > recorded && !(update && added.has(file))) {
+        warnings.push(`${file}: ${lines} lines, ${lines - recorded} past its baseline of ${recorded} (split by hotspot or land new behavior in a dedicated owner)`);
+      }
+    } else if (lines > limit && !(update && added.has(file))) {
+      errors.push(`${file}: ${lines} lines, the limit for a file not in scripts/aif-baseline.json is ${limit}`);
+    }
+  }
+  return { errors, warnings };
 }
 
 function check(args: string[]) {
@@ -387,7 +473,9 @@ function check(args: string[]) {
     }
   }
   for (const file of files) {
-    if (COVERED.some((prefix) => file.startsWith(prefix)) && SOURCE.test(file) && !TEST.test(file) && !moduleOf(modules, file)) problems.push(`${file}: belongs to no module; declare one in an enclosing directory's AGENTS.md`);
+    if (!COVERED.some((prefix) => file.startsWith(prefix)) || !SOURCE.test(file) || TEST.test(file) || !existsSync(join(root, file))) continue;
+    if (isGeneratedSource(file, readFileSync(join(root, file), 'utf8'))) continue;
+    if (!moduleOf(modules, file)) problems.push(`${file}: belongs to no module; declare one in an enclosing directory's AGENTS.md`);
   }
   const baseline = readBaseline();
   for (const [file, entry] of Object.entries(baseline.exempt)) {
@@ -397,20 +485,10 @@ function check(args: string[]) {
   for (const file of files) {
     if (!SOURCE.test(file) || TEST.test(file) || !moduleOf(modules, file) || !existsSync(join(root, file))) continue;
     const text = readFileSync(join(root, file), 'utf8');
+    if (isGeneratedSource(file, text)) continue;
     sizes.set(file, text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
   }
-  const over: string[] = [];
-  for (const [file, lines] of sizes) {
-    const exempt = baseline.exempt[file];
-    const recorded = baseline.lines[file];
-    if (exempt) {
-      if (lines > exempt.limit) over.push(`${file}: ${lines} lines, its exemption allows ${exempt.limit}`);
-    } else if (recorded !== undefined) {
-      if (lines > recorded && !(update && added.has(file))) {
-        over.push(`${file}: ${lines} lines, ${lines - recorded} past its baseline of ${recorded}; split it before growing further`);
-      }
-    } else if (lines > LINE_LIMIT && !(update && added.has(file))) over.push(`${file}: ${lines} lines, the limit for a file not in scripts/aif-baseline.json is ${LINE_LIMIT}`);
-  }
+  const { errors: over, warnings } = evaluateFileSizes(sizes, baseline, { update, added });
   if (update) {
     const next: Record<string, number> = {};
     for (const [file, allowed] of Object.entries(baseline.lines)) {
@@ -421,12 +499,13 @@ function check(args: string[]) {
     const exempt = Object.keys(baseline.exempt).length ? { exempt: baseline.exempt } : {};
     writeFileSync(baselinePath, `${JSON.stringify({ lines: Object.fromEntries(Object.entries(next).sort()), ...exempt }, null, 2)}\n`);
   }
+  for (const warning of warnings) console.warn(`warning: ${warning}`);
   problems.push(...over);
   if (problems.length) {
     console.error(`modules: ${problems.length} problem(s)`);
     fail(problems);
   }
-  console.log(`modules OK (${modules.length} module(s), ${sizes.size} source file(s) under the size ratchet).`);
+  console.log(`modules OK (${modules.length} module(s), ${sizes.size} source file(s) under the size ratchet${warnings.length ? `, ${warnings.length} baseline warning(s)` : ''}).`);
 }
 
 /** The `Missed:` trailer of a fix commit's message and what is wrong with it; nothing for any other commit. */
@@ -581,9 +660,10 @@ function sizes(args: string[]) {
       touched.set(file, entry);
     }
   }
-  const rows = [...touched].filter(([, entry]) => entry.changes >= 3).map(([file, entry]) => {
+  const rows = [...touched].filter(([, entry]) => entry.changes >= 3).flatMap(([file, entry]) => {
     const text = readFileSync(join(root, file), 'utf8');
-    return { file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), ...entry, language: /\.swift$/.test(file) ? 'Swift' : /\.kt$/.test(file) ? 'Kotlin' : 'TypeScript' };
+    if (isGeneratedSource(file, text)) return [];
+    return [{ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), ...entry, language: /\.swift$/.test(file) ? 'Swift' : /\.kt$/.test(file) ? 'Kotlin' : 'TypeScript' }];
   });
   const buckets: Array<[string, number, number]> = [['< 300', 0, 300], [`300–${LINE_LIMIT}`, 300, LINE_LIMIT], [`${LINE_LIMIT}–1500`, LINE_LIMIT, 1500], ['≥ 1500', 1500, Infinity]];
   console.log(`文件大小与修复比例（近 ${days} 天，改动 ≥ 3 次的非测试文件；相关不等于因果）：`);
@@ -608,24 +688,27 @@ function sizes(args: string[]) {
   if (!Object.keys(exempt).length) console.log('  （无）');
 }
 
-const [command, ...rest] = process.argv.slice(2);
-if (command === 'modules') {
-  const { modules, problems } = loadModules();
-  if (problems.length) fail(problems);
-  const layers = serverLayers();
-  for (const module of [...modules].sort((a, b) => a.id.localeCompare(b.id))) {
-    const layer = layerOf(module.dir, layers);
-    console.log(`${module.id.padEnd(32)} ${module.dir}${layer ? `  [${layer}]` : ''}`);
+const isMain = Boolean(process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url));
+if (isMain) {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === 'modules') {
+    const { modules, problems } = loadModules();
+    if (problems.length) fail(problems);
+    const layers = serverLayers();
+    for (const module of [...modules].sort((a, b) => a.id.localeCompare(b.id))) {
+      const layer = layerOf(module.dir, layers);
+      console.log(`${module.id.padEnd(32)} ${module.dir}${layer ? `  [${layer}]` : ''}`);
+    }
+  } else if (command === 'context') context(rest);
+  else if (command === 'verify') verify(rest);
+  else if (command === 'check') check(rest);
+  else if (command === 'commits') commits(rest[0]);
+  else if (command === 'commit-msg') commitMsg(rest[0]);
+  else if (command === 'hooks') installHooks();
+  else if (command === 'coupling') coupling(rest);
+  else if (command === 'sizes') sizes(rest);
+  else {
+    console.error('usage: tsx scripts/aif.ts modules | context [path...] | verify [path...] [--dry-run] | check [--update [--add <path>]] | commits <base>..<head> | hooks | coupling [--days N] | sizes [--days N]');
+    process.exit(2);
   }
-} else if (command === 'context') context(rest);
-else if (command === 'verify') verify(rest);
-else if (command === 'check') check(rest);
-else if (command === 'commits') commits(rest[0]);
-else if (command === 'commit-msg') commitMsg(rest[0]);
-else if (command === 'hooks') installHooks();
-else if (command === 'coupling') coupling(rest);
-else if (command === 'sizes') sizes(rest);
-else {
-  console.error('usage: tsx scripts/aif.ts modules | context [path...] | verify [path...] [--dry-run] | check [--update [--add <path>]] | commits <base>..<head> | hooks | coupling [--days N] | sizes [--days N]');
-  process.exit(2);
 }

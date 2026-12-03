@@ -1,0 +1,38 @@
+---
+module: packages.timeline
+verify:
+  - npx vitest run packages/timeline
+  - pnpm gen:timeline-fixtures:check
+co-change:
+  - when: toolPresentation.ts#describeToolRow
+    with:
+      - apps/mobile/core/src/commonMain/kotlin/riffet/core/ToolRowPresentation.kt#describeToolRow
+    reason: 四槽位工具行呈现规则在 Kotlin core 有一份同构端口，修改解析或归类规则须同步更新两侧与测试
+---
+
+## 职责
+
+无状态的时间线折叠规则、事件投影、回合划分与工具行四槽位展示语义（被服务端、Web 与跨端规则共同复用）。
+
+## 入口
+
+- `buildTimeline.ts#buildTimeline`：从日志事件与 Run 列表构建时间线项的主入口。
+- `projectEvents.ts`：原始事件流归一化与实体合并规则。
+- `timelineTurns.ts`：回合切分、锚点与页脚归属计算。
+- `toolPresentation.ts#describeToolRow`：工具调用统一四槽位呈现与 `mergeKey` 规则（新增命令展示规则落于此）。
+- `toolTitle.ts`：命令名、文件路径缩短与标题提取。
+
+## 不变量
+
+- 全部模块必须保持纯计算、无 I/O、无宿主状态，且禁止导入 `apps/`。
+- 修改折叠结果结构或排序语义时，须同步检查服务端 `apps/server/src/timeline/fold.ts#FOLD_VERSION` 是否需要升级。
+- `describeToolRow` 的动词、图标分类与 `mergeKey` 必须与 Kotlin 端口保持一致。
+
+## 外部行为
+
+- 折叠规则被服务端 `apps/server/src/timeline/` 持久化并经同步协议 v3 推送给各端；工具呈现规则同时被 Web `apps/web/src/app/session/toolView.ts` 直接消费。
+
+## 排障
+
+- 工具行展示或合并在 Web 与移动端表现不一致：对比 `toolPresentation.ts#describeToolRow` 与 `apps/mobile/core/src/commonMain/kotlin/riffet/core/ToolRowPresentation.kt`，补齐回归用例。
+- 回合内 steer 或错误行位置错乱：跑 `npx vitest run packages/timeline/src/projectEvents.test.ts` 排查 `buildTimeline.ts` 的放置逻辑。

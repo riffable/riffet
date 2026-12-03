@@ -1,0 +1,41 @@
+---
+module: web.terminal
+verify:
+  - pnpm typecheck
+  - pnpm check:design
+  - npx vitest run apps/web/src/app/session apps/web/src/app/terminal
+co-change:
+  - when: NativeSession.tsx#NativeSession
+    with:
+      - apps/web/src/app/session/nativeRunCommands.ts
+      - apps/web/src/app/session/AGENTS.md
+    reason: NativeSession 组合会话同步与运行命令，修改会话控制或转发逻辑须同步核对 web.session 不变量
+---
+
+## 职责
+
+原生会话主协调器（`NativeSession`）与浏览器端 xterm 终端视图（WebSocket 传输、lease 控制权与移动端按键）。
+
+## 入口
+
+- `NativeSession.tsx#NativeSession`：单会话顶层协调器；新增纯展示行去 `apps/web/src/app/session/Timeline*.tsx`，滚动与折叠不变量见 `apps/web/src/app/session/AGENTS.md`。
+- `nativeSessionHeader.tsx#useNativeSessionHeader`：会话头部状态、运行时提示、信息面板与菜单。
+- `useNativeSendCommands.ts#useNativeSendCommands`：发送、插话、压缩、停止、交互回复与重试。
+- `useNativeSessionActions.ts#useNativeLifecycle`：重开、重启应用配置、fork 与 rewind 生命周期动作。
+- `useNativeConfigSwitch.ts`：权限、模式与模型切换及 CLI 重启静默窗口。
+- `TerminalView.tsx#TerminalView`：xterm 终端渲染、二进制帧传输与 lease 握手（新增传输或租约状态机须独立拆文件）。
+
+## 不变量
+
+- `NativeSession.tsx` 中 `TranscriptView`、`Composer`、抽屉与侧边栏保持稳定树位置与 key，不因配置切换或重渲染重建挂载。
+- `TerminalView.tsx` 的 binary 协议探测、心跳与 lease epoch 校验必须保持协议一致；隐藏终端坞需待折叠动画结束后再卸载以避免空跑 WebSocket。
+- 涉及 `NativeSession` 文案的拆分文件留在 `apps/web/src/app/terminal/` 内以保持 Lingui `terminal` 区域归属。
+
+## 外部行为
+
+- 终端流经 WebSocket 与服务端 `apps/server/src/terminal/` 通信；会话流经 `apps/web/src/app/session/useSessionSync.ts` 消费同步协议 v3。
+
+## 排障
+
+- 会话转录跳动或折叠异常：先读 `apps/web/src/app/session/AGENTS.md` 并跑 `pnpm replay:transcript`。
+- 终端断连或控制权争抢：检查 `TerminalView.tsx` 的 lease epoch 与服务端 `terminal` 日志。

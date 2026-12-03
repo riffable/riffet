@@ -139,7 +139,7 @@
 
 base、kernel、kit、root 层内的模块可以互相导入；驱动、功能和表面不导入同层的其他模块，彼此需要的东西由 `app.ts` 传入。服务端与 `apps/web` 不互相导入，公共代码放 `packages/`。
 
-`pnpm check:layers`（CI 运行）按模块对统计越层导入了对方多少个文件，与 `scripts/layers-baseline.json` 比较：已有的只许减少，不许出现新的模块对。按文件而不是按 import 语句计数，所以把一个文件拆成两个不会被算作新增依赖。`--list` 列出每一处，`--update` 在清理后下调基线。层的归属写在 `scripts/check-layers.mjs` 的 `LAYERS` 里，新模块必须先登记。
+`pnpm check:layers`（CI 运行）按模块对统计越层导入了对方多少个文件，与 `scripts/layers-baseline.json` 比较：已有的只许减少，不许出现新的模块对。按文件而不是按 import 语句计数，所以把一个文件拆成两个不会被算作新增依赖。`--list` 列出每一处，`--update` 在清理后下调基线。层的归属写在 `scripts/check-layers.mjs` 的 `LAYERS` 里，新模块必须先登记。同一脚本也解析 Web 的 `@/` 与工作区别名，约束 `packages/` 不反引 `apps/`，以及 Web 底层（`components/ui`、`sync`、`lib`、`workspaceStore`）不回引页面与壳层。模块归属、迭代落点与所有权规则见 [AI 友好工程机制](aif.md)。
 
 `apps/web` 提供 React 工作台。`packages/contracts` 是共享契约，`src/index.ts` 只做导出，类型按领域放在 `session.ts`、`run.ts`、`native.ts`、`backends.ts`、`git.ts`、`settings.ts` 等文件里，新类型加到所属领域的文件。`src/schema/` 是其中进入兼容性快照和客户端 fixture 的那部分的 zod 定义；`schema/parity.ts` 在类型层面把每个 schema 与同名 interface 绑在一起，两边不一致时 `pnpm typecheck` 报出契约名和字段路径。服务接口见 `apps/server/src/` 下各路由与契约。
 

@@ -1,0 +1,31 @@
+---
+module: mobile.timeline.core
+verify:
+  - pnpm gen:timeline-fixtures:check
+co-change:
+  - when: ToolRowPresentation.kt#describeToolRow
+    with:
+      - packages/timeline/src/toolPresentation.ts#describeToolRow
+    reason: Kotlin core 的工具行呈现规则是 packages/timeline 的同构端口，修改归类或 mergeKey 须两边同步
+---
+
+## 职责
+
+无平台依赖的 Kotlin 时间线核心规则与工具行四槽位呈现端口（供 Android、iOS 与 macOS 共用）。
+
+## 入口
+
+- `ToolRowPresentation.kt#describeToolRow`：统一工具行动词、图标与 `mergeKey` 计算（与 TS 单一真源保持同构）。
+
+## 不变量
+
+- `:core` 不依赖任何平台 API（Android/iOS/macOS），必须可仅用 JDK 运行 `:core:jvmTest`。
+- 禁止在此模块单方面发明与 `packages/timeline/src/toolPresentation.ts` 不同的工具归类规则。
+
+## 外部行为
+
+- 为 Android Compose、iOS SwiftUI 与 macOS AppKit 共同提供工具行展示模型。
+
+## 排障
+
+- 跨端工具图标或标题不一致：对照 `ToolRowPresentation.kt#describeToolRow` 与 `packages/timeline/src/toolPresentation.ts#describeToolRow`，并运行 `./gradlew :core:jvmTest`。

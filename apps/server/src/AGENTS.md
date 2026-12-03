@@ -39,7 +39,7 @@ verify:
 - 一场讨论持有的会话是席位当前的会话，加上各发言的 `runId`、`recordRunId` 所在的会话（`sessionsOf`）：换模型、会话被归档后重开，旧会话里还有此前发言的过程和输入，只随讨论删除。启动时清理的是不被任何讨论持有的席位会话（`council.holds`），首次发送时会话已建好、席位还没记下它就重启的那种也在其中。
 
 - 首次启动生成服务器链接证书时报 OpenSSL `illegal padding`：检查 `links/identity.ts` 的证书序列号。DER 要求正整数采用最短编码，随机首字节清除符号位后可能为零。
-- 服务器链接服务端因 `ERR_HTTP2_INVALID_STREAM` 崩溃：当对端以 `NGHTTP2_NO_ERROR`（如正常关闭连接或浏览器取消预连接）关闭流且 `HEADERS` 与 `RST_STREAM` 合并到达时，Node HTTP/2 派发 `'stream'` 时 `stream.closed` 已为 `true` 而 `stream.destroyed` 仍为 `false`。`links/service.ts` 对流回复必须同时检查 `stream.destroyed || stream.closed || stream.headersSent`（经 `respond` 辅助函数）。
+- 服务器链接服务端因 `ERR_HTTP2_INVALID_STREAM` 崩溃：当对端以 `NGHTTP2_NO_ERROR`（如正常关闭连接或浏览器取消预连接）关闭流且 `HEADERS` 与 `RST_STREAM` 合并到达时，Node HTTP/2 派发 `'stream'` 时 `stream.closed` 已为 `true` 而 `stream.destroyed` 仍为 `false`。`links/service.ts` 对流回复必须同时检查 `stream.destroyed || stream.closed || stream.headersSent`（经 `links/wire.ts#respond` 辅助函数）。
 - 服务端异常退出无上下文或重启后脱离托管：`cli/launch.ts` 通过 `crash-diagnostics.ts` 的 `uncaughtExceptionMonitor` 在退出前同步写入 `<stateDir>/diagnostics/crash-*.json`（含插件堆栈归因，`riffet status` / `riffet doctor` 自动展示 24h 内的最近崩溃）；2 分钟内同插件崩溃 ≥ 2 次时启动前自动停用该插件，总崩溃 ≥ 3 次时自动启用插件 `recovery` 模式并记入 `<stateDir>/diagnostics/crash-guard.json`；已安装且匹配当前目录的登录服务（launchd/systemd）由 `cli/service.ts` 统一接管 `start` / `stop` / `restart`，systemd unit 默认带 `KillMode=process` 保住 Agent 子进程；无登录服务环境可用 `riffet start --supervise` 启用轻量重启守护（`cli/supervise.ts`）。
 - 主端口在 HTTP 或 TLS 接手前就持有原始 TCP 连接。`access/tls.ts#acceptTlsOnSamePort` 从接入时起处理原始 socket 的错误，读失败只关闭这条连接。
 

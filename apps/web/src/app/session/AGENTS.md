@@ -20,11 +20,12 @@ co-change:
 
 ## 入口
 
-- `TranscriptView.tsx#TranscriptView`：时间线容器、虚拟窗口化、选区冻结与行渲染。
+- `TranscriptView.tsx#TranscriptView`：时间线容器、虚拟窗口化、选区冻结与行渲染（新增行展示去 `Timeline*.tsx`，不往主容器塞业务分支）。
 - `useTranscriptScroll.ts#useTranscriptScroll`：转录区唯一滚动所有者、跟底状态与披露切换期间的锚点保持。
 - `readingAnchor.ts#readingAnchorTop`：阅读锚点捕获/恢复、跨文件 DOM 契约 `TRANSCRIPT_ATTR` 与过程折叠策略 `decideProcessFold`。
 - `TurnProcess.tsx#TurnProcess`：回合过程组折叠与推迟收起调度。
 - `useSessionSync.ts#useSessionSync`：接入同步引擎并向视图提供时间线、状态与大纲。
+- `nativeRunCommands.ts#useNativeRunCommands`：发送、插话、重试与 outbox 恢复命令（新增运行动作落于此）。
 - `Composer.tsx#Composer`：输入框、草稿持久化、附件与提交意图。
 
 ## 不变量

@@ -84,6 +84,7 @@
   "terminal -> backends/shared": 1,
   "terminal -> task-workspaces": 1,
   "update -> git": 1,
+  "web/lib -> web/app": 1,
   "workspace -> previews": 1,
   "workspace -> task-workspaces": 1
 }

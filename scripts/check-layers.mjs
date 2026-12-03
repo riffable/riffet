@@ -35,6 +35,7 @@ import ts from 'typescript';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = 'apps/server/src/';
 const WEB = 'apps/web/src/';
+const PACKAGES = 'packages/';
 const baselinePath = join(root, 'scripts/layers-baseline.json');
 const update = process.argv.includes('--update');
 const list = process.argv.includes('--list');
@@ -67,6 +68,14 @@ const RANK = { base: 0, 'kernel-fact': 1, 'kernel-engine': 2, 'kernel-wire': 3, 
 const OPEN = new Set(['base', 'kernel-fact', 'kernel-engine', 'kernel-wire', 'kit', 'root']);
 const layerOf = new Map(LAYERS.flatMap(([layer, modules]) => modules.map(module => [module, layer])));
 
+const WEB_FORBIDDEN_DESC = {
+  'packages -> apps': 'shared packages under packages/ may not import app code under apps/',
+  'web/components/ui -> web/app': 'base UI kit components may not import feature/shell code under apps/web/src/app/',
+  'web/sync -> web/app': 'the web sync client may not import UI/feature code under apps/web/src/app/',
+  'web/lib -> web/app': 'web library helpers under apps/web/src/lib/ may not import UI/feature code under apps/web/src/app/',
+  'web/workspaceStore -> web/shell-ui': 'workspaceStore owns pane state and may not import Workbench/Sidebar/PaneTabBar/WorkspaceCanvas',
+};
+
 const posix = path => path.split(sep).join('/');
 /** The module a server-relative path belongs to. */
 function moduleOf(path) {
@@ -77,8 +86,20 @@ function moduleOf(path) {
 }
 const layerOfModule = module => layerOf.get(module) ?? (module.startsWith('backends/') ? layerOf.get('backends/*') : undefined);
 
-const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'apps/server/src', 'apps/web/src'], { cwd: root, encoding: 'utf8' })
-  .split('\n').filter(file => /\.(?:[cm]?[jt]s|tsx)$/.test(file) && !/\.test\.[jt]sx?$/.test(file));
+/** Resolves relative imports and workspace path aliases (`@/` in web, `@contracts`, `@riffet/*`) to repo-relative paths. */
+function resolveTarget(file, specifier) {
+  if (specifier.startsWith('.')) return posix(relative(root, resolve(root, dirname(file), specifier)));
+  if (specifier.startsWith('@/')) return `${WEB}${specifier.slice(2)}`;
+  if (specifier === '@contracts' || specifier === '@riffet/contracts') return 'packages/contracts/src/index.ts';
+  if (specifier === '@riffet/plugin-api') return 'packages/plugin-api/src/index.ts';
+  if (specifier === '@riffet/plugin-api/kit') return 'packages/plugin-api/src/kit/index.ts';
+  if (specifier === '@riffet/plugin-api/experimental/agent') return 'packages/plugin-api/src/agent.ts';
+  if (specifier === '@riffet/plugin-web') return 'packages/plugin-web/src/index.ts';
+  return undefined;
+}
+
+const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'apps/server/src', 'apps/web/src', 'packages'], { cwd: root, encoding: 'utf8' })
+  .split('\n').filter(file => /\.(?:[cm]?[jt]s|tsx)$/.test(file) && !/\.test\.[jt]sx?$/.test(file) && !file.includes('/released/'));
 
 const problems = [];
 /** `<from> -> <to>` to the files it imports there, each with the import sites behind it. */
@@ -93,6 +114,8 @@ for (const file of files) {
   let text;
   try { text = readFileSync(resolve(root, file), 'utf8'); } catch { continue; }
   const inServer = file.startsWith(SERVER);
+  const inWeb = file.startsWith(WEB);
+  const inPackages = file.startsWith(PACKAGES);
   const from = inServer ? moduleOf(file.slice(SERVER.length)) : undefined;
   const fromLayer = from === undefined ? undefined : layerOfModule(from);
   if (inServer && fromLayer === undefined) {
@@ -100,11 +123,25 @@ for (const file of files) {
     continue;
   }
   for (const { fileName: specifier } of ts.preProcessFile(text, true, true).importedFiles) {
-    if (!specifier.startsWith('.')) continue;
-    const target = posix(relative(root, resolve(root, dirname(file), specifier)));
+    const target = resolveTarget(file, specifier);
+    if (!target) continue;
     const site = `${file} (${specifier})`;
-    if (!inServer) {
-      if (target.startsWith('apps/server/')) count('apps/web -> apps/server', target, site);
+    if (inPackages) {
+      if (target.startsWith('apps/')) count('packages -> apps', target, site);
+      continue;
+    }
+    if (inWeb) {
+      if (target.startsWith('apps/server/')) { count('apps/web -> apps/server', target, site); continue; }
+      if (!target.startsWith(WEB)) continue;
+      if (file.startsWith(`${WEB}components/ui/`) && target.startsWith(`${WEB}app/`)) {
+        count('web/components/ui -> web/app', target, site);
+      } else if (file.startsWith(`${WEB}sync/`) && target.startsWith(`${WEB}app/`)) {
+        count('web/sync -> web/app', target, site);
+      } else if (file.startsWith(`${WEB}lib/`) && target.startsWith(`${WEB}app/`)) {
+        count('web/lib -> web/app', target, site);
+      } else if (file.startsWith(`${WEB}app/workspace/workspaceStore`) && /(?:^|\/)(?:Workbench|Sidebar|PaneTabBar|WorkspaceCanvas)(?:\.|$)/.test(target)) {
+        count('web/workspaceStore -> web/shell-ui', target, site);
+      }
       continue;
     }
     if (target.startsWith('apps/web/')) { count('apps/server -> apps/web', target, site); continue; }
@@ -124,6 +161,7 @@ const counts = Object.fromEntries([...pairs].map(([pair, targets]) => [pair, tar
 const sitesOf = targets => [...targets].sort(([a], [b]) => a.localeCompare(b)).map(([target, sites]) => `  ${target}\n${sites.map(site => `    ${site}`).join('\n')}`).join('\n');
 const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : {};
 const describe = pair => {
+  if (pair in WEB_FORBIDDEN_DESC) return WEB_FORBIDDEN_DESC[pair];
   if (pair.startsWith('apps/')) return 'the server and the web app share code through packages/';
   const [from, to] = pair.split(' -> ');
   const [a, b] = [layerOfModule(from), layerOfModule(to)];

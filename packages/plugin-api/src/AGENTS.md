@@ -1,0 +1,39 @@
+---
+module: packages.plugin-api
+verify:
+  - pnpm check:plugins
+  - pnpm gen:plugin-api:check
+  - pnpm typecheck
+co-change:
+  - when: agent.ts#AgentBackend
+    with:
+      - apps/server/src/backends/plugin-backend.ts
+      - apps/server/src/backends/types.ts
+    reason: 插件 Agent 驱动契约与服务端宿主桥接层同步演进，变更能力分组或通道签名时须核对两侧适配
+---
+
+## 职责
+
+定义外部与内置插件可依赖的公开宿主契约、清单格式、Agent 驱动扩展接口与发布兼容性表面。
+
+## 入口
+
+- `index.ts`：稳定对外公开 API 入口（面向所有插件与 SDK）。
+- `agent.ts#AgentBackend`：实验性 Agent 驱动与 `AgentLaneWriter` / `AgentHost` 协议契约（豁免单文件行数上限）。
+- `manifest.ts`：插件清单结构与权限声明校验。
+- `released-compat.ts`：与已发布版本声明面的向后兼容守卫。
+
+## 不变量
+
+- 对外接口只能向后兼容演进：给已有宿主或 UiKit 扩展新成员时设为可选，避免破坏旧宿主或仓库外插件。
+- 严禁反向导入 `apps/`；所有公开声明变更必须同步更新生成物（`pnpm gen:plugin-api`）。
+- 内部专用能力不进入公开契约，只暴露通用扩展点。
+
+## 外部行为
+
+- 发布态类型与面向插件仓库 Agent 的说明由 `scripts/gen-plugin-api-released.ts` 同源生成。
+
+## 排障
+
+- `pnpm gen:plugin-api:check` 失败：确认是否为预期公开面变化，若是则运行 `pnpm gen:plugin-api` 并审查 `packages/plugin-api/released/` 差异。
+- `pnpm check:plugins` 失败：核对插件边界或清单引用是否引用了未导出符号。

@@ -1,3 +1,37 @@
 {
-  "lines": {}
+  "lines": {
+    "apps/macos/Riffet/App/Workbench.swift": 1842,
+    "apps/macos/Riffet/Features/Transcript/TranscriptController.swift": 2082,
+    "apps/macos/Riffet/Features/Transcript/TranscriptLayout.swift": 1857,
+    "apps/macos/Riffet/Features/Transcript/TranscriptViews.swift": 1726,
+    "apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionLists.kt": 1355,
+    "apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionStore.kt": 1241,
+    "apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionSync.kt": 1506,
+    "apps/mobile/core/src/commonMain/kotlin/riffet/core/ToolRowPresentation.kt": 1272,
+    "apps/web/src/app/ProjectHome.tsx": 1006,
+    "apps/web/src/app/Sidebar.tsx": 1319,
+    "apps/web/src/app/Workbench.tsx": 1398,
+    "apps/web/src/app/panels/FilesPanel.tsx": 1224,
+    "apps/web/src/app/terminal/TerminalView.tsx": 1254,
+    "apps/web/src/app/workspace/workspaceStore.ts": 1308,
+    "plugins/riffet/antigravity/transcript.ts": 1218,
+    "plugins/riffet/code-studio/web/CodeStudio.tsx": 1249,
+    "plugins/riffet/cursor/backend.ts": 1083,
+    "plugins/riffet/cursor/backend/transcript-source.ts": 1559,
+    "plugins/riffet/cursor/native/chat-store.ts": 1478
+  },
+  "exempt": {
+    "packages/contracts/src/budgets.ts": {
+      "limit": 1200,
+      "reason": "跨端共享资源与帧预算常量声明表（单一真源）"
+    },
+    "packages/plugin-api/src/agent.ts": {
+      "limit": 1400,
+      "reason": "插件 Agent 驱动协议类型与接口契约定义"
+    },
+    "packages/timeline/src/toolPresentation.ts": {
+      "limit": 1350,
+      "reason": "跨端工具调用四槽位呈现规则矩阵（后续按命令族演进）"
+    }
+  }
 }

@@ -1,0 +1,38 @@
+---
+module: plugins.cursor
+verify:
+  - pnpm check:plugins
+  - npx vitest run plugins/riffet/cursor
+co-change:
+  - when: backend.ts#CursorBackend
+    with:
+      - packages/plugin-api/src/agent.ts#AgentBackend
+      - apps/server/src/backends/plugin-backend.ts
+    reason: Cursor 后端实现依赖插件 Agent 契约与服务端桥接层，修改能力或通道语义时须核对两侧
+---
+
+## 职责
+
+Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLite 聊天库解码、转录增量拉取、模型目录与交互同步。
+
+## 入口
+
+- `backend.ts#CursorBackend`：插件 `AgentBackend` 驱动入口与生命周期装配。
+- `native/service.ts`：终端观测轮询与主协调器；输入提交在 `native/input-delivery.ts#writePrompt`，中断在 `native/interrupt.ts`，配置切换在 `native/config-switch.ts`，回合证据在 `native/turn-evidence.ts`，聊天归属扫描在 `native/chat-discovery.ts`。
+- `native/chat-store.ts`：Cursor 本地 SQLite（`store.db`）protobuf 解码与转录映射。
+- `backend/transcript-source.ts`：车道级增量读取与历史回填。
+
+## 不变量
+
+- 严禁反向导入 `apps/server` 内部实现，只通过 `@riffet/plugin-api` 与宿主交互（`pnpm check:plugins` 强制拦截）。
+- 涉及 Cursor CLI 版本、SQLite 表结构或 hook 载荷变化时，先补脱敏测试夹具复现，再改解析逻辑。
+- 会话预热键（`resourceKey`）须随影响启动的会话字段同步更新，避免误复用不同配置的进程。
+
+## 外部行为
+
+- 读取 Cursor 本地 `store.db` / `-wal` 与 CLI 终端输出，按 `AgentLaneWriter` 契约写入时间线日志。
+
+## 排障
+
+- `Missed: external` 或转录漏行/乱序：先核对 `native/chat-store.ts` 解码与 `backend/transcript-source.ts` 增量位点，跑 `npx vitest run plugins/riffet/cursor`。
+- 插件加载或边界报错：运行 `pnpm check:plugins` 检查导出与清单声明。
