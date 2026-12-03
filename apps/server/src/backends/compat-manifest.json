@@ -50,7 +50,8 @@
         "skills-discovery": { "status": "pass", "note": "ext=true slash=true" },
         "mcp-tools-audit": { "status": "pass", "note": "tools=13" },
         "side-chat": { "status": "pass" }
-      }
+      },
+      "vocabulary": ["item:text","item:thinking","item:tool_result","item:tool_use","row:ai-title","row:api-request","row:api-request-blob","row:api-request-shape","row:assistant","row:atis-latch","row:attachment","row:cost-state","row:file-history-delta","row:file-history-snapshot","row:last-prompt","row:mode","row:permission-mode","row:queue-operation","row:system:agents_killed","row:system:compact_boundary","row:system:local_command","row:system:stop_hook_summary","row:system:turn_duration","row:tools-used","row:user"]
     },
     "codex": {
       "tier": "A",
@@ -353,7 +354,8 @@
         "skills-discovery": { "status": "pass", "note": "ext=true slash=true" },
         "mcp-tools-audit": { "status": "pass", "note": "tools=18" },
         "side-chat": { "status": "pass" }
-      }
+      },
+      "vocabulary": ["row:ERROR_MESSAGE","row:GENERIC","row:PLANNER_RESPONSE","row:SYSTEM_MESSAGE","row:USER_INPUT","row:slash_command"]
     },
     "cursor": {
       "tier": "C",

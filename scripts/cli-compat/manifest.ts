@@ -102,6 +102,11 @@ export interface BackendCompatRecord {
   mode: CompatRunMode;
   scenarios: Record<ScenarioId, ScenarioVerdict>;
   notes?: string;
+  /**
+   * Protocol, hook and transcript vocabulary (`rpc:`, `item:`, `hook:`, `row:`) seen by the runs that advanced
+   * `testedThrough`, accumulated. The drift baseline: a later run's token outside it is new in the CLI.
+   */
+  vocabulary?: string[];
 }
 
 export interface CompatManifest {
@@ -118,6 +123,8 @@ export interface BackendRunSummary {
   mode?: CompatRunMode;
   scenarios: Partial<Record<ScenarioId, ScenarioVerdict>>;
   notes?: string;
+  /** Vocabulary tokens this run observed; folded into the record's `vocabulary` when the run advances it. */
+  vocabulary?: readonly string[];
 }
 
 export interface ManifestConsistencyResult {
@@ -211,6 +218,9 @@ export function mergeBackendRun(
     scenarios: mergedScenarios,
     ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
   };
+  if (advance && runSummary.vocabulary?.length) {
+    nextRecord.vocabulary = [...new Set([...(existing?.vocabulary ?? []), ...runSummary.vocabulary])].sort();
+  }
 
   return {
     ...manifest,
@@ -503,6 +513,10 @@ export function checkManifestConsistency(
       errors.push(`${backendId}: missing declared cliVersions for built-in backend`);
     }
 
+    if (record.vocabulary !== undefined && (!Array.isArray(record.vocabulary)
+      || record.vocabulary.some(token => typeof token !== 'string' || !/^(?:rpc|item|hook|row):./.test(token)))) {
+      errors.push(`${backendId}: vocabulary must be a list of rpc:/item:/hook:/row: tokens`);
+    }
     const scenarios = record.scenarios;
     if (!scenarios || typeof scenarios !== 'object') {
       errors.push(`${backendId}: scenarios must be an object`);

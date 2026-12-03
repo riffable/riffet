@@ -315,7 +315,10 @@ async function cmdRun(args: string[]): Promise<number> {
       hasFailures = true;
     }
 
-    const baseline = extractCommittedVocabulary(spec.id);
+    // The vocabulary recorded by earlier verified runs is the baseline; the recordings under fixtures/ come from
+    // other scenarios and differ from a TCK run even when the CLI has not changed.
+    const recorded = loadManifest().backends[spec.id]?.vocabulary;
+    const baseline = recorded?.length ? recorded : extractCommittedVocabulary(spec.id);
     const diff = compareVocabulary(baseline, report.observedVocabulary);
     if (opts.exportDriftDir && (diff.added.length > 0 || report.summary.fail > 0)) {
       const exported = exportRedactedDriftCandidate(
@@ -345,6 +348,7 @@ async function cmdRun(args: string[]): Promise<number> {
         os: report.os,
         mode: report.mode,
         scenarios,
+        ...(report.observedVocabulary ? { vocabulary: report.observedVocabulary.tokens } : {}),
       });
       if (updated !== current) {
         saveManifest(updated);

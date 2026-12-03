@@ -129,7 +129,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 ### 3.4 零膨胀录制与漂移闭环（每版全跑，有变才录）
 
 - **PR CI（纯离线）**：继续只跑 `apps/server/src/backends/conformance.test.ts` 与既有 `fixtures/` 回放测试，守住已验证历史版本不退化。
-- **新版预检（`scripts/cli-compat/drift.ts`）**：跑完 TCK 后，比对本次运行采集的输入词汇表（JSON-RPC method / item type、hook event、transcript row type）与 `apps/server/src/backends/*/fixtures/` 中最新录制：
+- **新版预检（`scripts/cli-compat/drift.ts`）**：跑完 TCK 后，比对本次运行采集的输入词汇表（JSON-RPC method / item type、hook event、transcript row type）与清单里该后端的 `vocabulary`。`vocabulary` 是此前前移 `testedThrough` 的各次运行看到的词汇的并集，由 `--write-manifest` 在前移时并入；只有本次出现、基线里没有的词汇算漂移，少了的不算。清单里还没有 `vocabulary` 的后端，退回比对 `apps/server/src/backends/*/fixtures/` 中最新录制，那些录制来自别的场景，即使 CLI 没变也会报出差异：
   - **全绿且无新增未知签名**：不写入重复录制，直接更新兼容清单与 `testedThrough`；
   - **出现未知签名或场景失败**：只针对漂移/失败场景调用 `pnpm record` 或导出脱敏样本入库，修复适配并通过回放测试后再合入。
 
