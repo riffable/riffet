@@ -663,6 +663,19 @@ export class ClaudeActivities {
     return this.put({ id, kind: 'compaction', status: 'running', title: COMPACTION_TITLE, startedAt: at, compaction: { trigger: 'manual' } }, at, runId);
   }
 
+  /** Re-applies an injected compaction activity during a full remap so the boundary row closes the same id. */
+  replayInjected(activity: NativeActivity): void {
+    if (activity.kind !== 'compaction') return;
+    if (isLiveActivity(activity)) {
+      this.compaction = { id: activity.id };
+      if (this.heldCompaction?.id === activity.id) this.heldCompaction = undefined;
+    } else if (this.compaction?.id === activity.id) {
+      this.compaction = undefined;
+    }
+    this.states.apply(activity);
+    this.changed.length = 0;
+  }
+
   /**
    * The CLI's PreCompact hook, heard beside the rows: a compaction runs under `id` until its boundary. Since 2.1.322 a
    * `/compact` writes no row before that boundary, so this is the only sign of one in progress.

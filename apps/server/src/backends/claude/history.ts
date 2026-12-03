@@ -439,7 +439,12 @@ export class ClaudeTranscript {
       let placed = full ? 0 : this.injected.length;
       const placeInjected = (all = false) => {
         while (placed < this.injected.length && (all || this.injected[placed]!.after <= fileEvents)) {
-          mapped.push({ ...this.injected[placed]!.event, sequence: mapped.length + 1 });
+          const event = this.injected[placed]!.event;
+          mapped.push({ ...event, sequence: mapped.length + 1 });
+          if (full) {
+            const activity = activityOfEvent(event);
+            if (activity) progress.state.activities?.replayInjected(activity);
+          }
           placed += 1;
         }
       };
@@ -457,6 +462,7 @@ export class ClaudeTranscript {
             const rowPromptId = promptIdOf(value) ?? (typeof value.parentUuid === 'string' ? progress.parents.get(value.parentUuid) : undefined);
             if (rowPromptId === undefined || rowPromptId === active.promptId) trackOpenToolUses(progress.openCalls, value);
           }
+          placeInjected();
           const events = mapRow(value, index, this.session, progress.state, this.hooks);
           progress.meter.add(value, events);
           for (const event of events) {

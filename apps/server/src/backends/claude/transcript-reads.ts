@@ -66,9 +66,9 @@ export class ClaudeTranscriptReads {
     const at = new Date().toISOString();
     if (trigger === 'manual') this.deps.sends.compactionStarted();
     this.deps.transcript.compactionHooked(id, trigger, at, promptId);
+    this.deps.dispatchSignal({ type: 'compact_start', origin: trigger === 'manual' ? 'human' : 'other' });
     await this.deps.host.transcript?.withSource(this.deps.session().id, (source, w) =>
       source instanceof ClaudeTranscriptSource ? source.compactionHooked(w, id, trigger, at, promptId) : undefined).catch(() => undefined);
-    this.deps.dispatchSignal({ type: 'compact_start', origin: trigger === 'manual' ? 'human' : 'other' });
   }
 
   settleCompactions(status: 'failed' | 'stopped'): void {

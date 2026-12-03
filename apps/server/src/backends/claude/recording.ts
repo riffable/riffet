@@ -135,10 +135,12 @@ export interface ReplayResult {
   permissionAnswers?: string[];
   /** The session id the conversation ends on, and how many times the CLI was launched. */
   nativeSessionId?: string; launches?: number;
+  /** Whether the runtime still reports context compaction in progress after settling. */
+  compacting?: boolean;
 }
 
 /** What a scenario has to have produced, from the journal rows of its replay and the phases seen. */
-export function scenarioProblems(scenario: ClaudeScenario, result: Pick<ReplayResult, 'rows' | 'phases' | 'stops' | 'sentKeys' | 'permissionAnswers' | 'nativeSessionId' | 'launches'> & { responded?: number; stopped?: boolean }): string[] {
+export function scenarioProblems(scenario: ClaudeScenario, result: Pick<ReplayResult, 'rows' | 'phases' | 'stops' | 'sentKeys' | 'permissionAnswers' | 'nativeSessionId' | 'launches' | 'compacting'> & { responded?: number; stopped?: boolean }): string[] {
   const { rows, phases } = result;
   const problems: string[] = [];
   const count = (kind: string) => rows.filter(row => row.kind === kind).length;
@@ -175,6 +177,7 @@ export function scenarioProblems(scenario: ClaudeScenario, result: Pick<ReplayRe
     if (result.nativeSessionId !== RECORDED_SESSION_ID) problems.push(`the conversation ends on session ${result.nativeSessionId}, expected the same one`);
   }
   if (scenario.compact && !rows.some(row => (row.payload as { data?: { activity?: { kind?: string; status?: string } } })?.data?.activity?.kind === 'compaction' && (row.payload as { data: { activity: { status?: string } } }).data.activity.status === 'completed')) problems.push('no completed compaction in the journal');
+  if (result.compacting) problems.push('the runtime still reports compacting after settling');
   if (scenario.clear && (!result.nativeSessionId || result.nativeSessionId === RECORDED_SESSION_ID)) problems.push(`the session id did not change (${result.nativeSessionId})`);
   if (scenario.subagent && !rows.some(row => row.kind === 'meta.subagent')) problems.push('no subagent lane');
   return problems;
@@ -440,8 +443,9 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
     const lane = row.kind === 'meta.subagent' ? (row.payload as { lane?: unknown }).lane : undefined;
     if (typeof lane === 'string' && lane.startsWith('sub:')) lanes[lane] = rowsOf(journal, laneKey(id, lane as `sub:${string}`));
   }
+  const compacting = Boolean(adapter.status(host, structuredClone(session)).activity?.compacting);
   return {
-    rows, lanes, phases, responded, stops, sentKeys, permissionAnswers, nativeSessionId: session.nativeSessionId, launches: launches.length,
+    rows, lanes, phases, responded, stops, sentKeys, permissionAnswers, nativeSessionId: session.nativeSessionId, launches: launches.length, compacting,
     dispose: async () => { release(); ingest.close(); await adapter.close().catch(() => undefined); await rm(root, { recursive: true, force: true }).catch(() => undefined); },
   };
 }

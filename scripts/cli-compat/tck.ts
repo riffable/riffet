@@ -1715,6 +1715,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         { name: 'initial anchored turn completed', ok: r1.state === 'completed', detail: r1.state },
         { name: `/${compactCmd} turn settled`, ok: TERMINAL_RUN_STATES.has(r2.state), detail: r2.state },
         { name: 'session returned to idle/offline after compact', ok: statusAfterCompact.phase === 'idle' || statusAfterCompact.phase === 'offline', detail: statusAfterCompact.phase },
+        { name: 'compacting activity cleared after compact', ok: !statusAfterCompact.activity?.compacting, detail: statusAfterCompact.activity },
         ...(ctx.live
           ? []
           : [{

@@ -46,7 +46,6 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 ## 外部行为
 
 - 原生多题或多选提问在终端作答，状态为 `attention`。自动模式邀请里的 Yes 由 Claude 自己推进到 `/auto-mode-setup`；已有配置的三项选择经共享终端交互逐页作答。冷重接、轮询和发送前用 `launch.ts#inspectClaudeScreen` 判断键盘归属，识别冷启动的主题选择和登录方式页。上一张卡消失或捕获失败时，仍等下一页或输入框。恢复后由状态变化唤醒队列。协议路径上的 `AskUserQuestion` 会把选项 `description` 与 `preview` 原样透传到 `NativeInteraction`；带双栏预览和 `n to add notes` 的 CLI 原生提问布局只标记为终端阻塞（`attention`），不提升为可作答卡片。
-
 - Riffet 的 `--mcp-config` 给 HTTP 和 stdio 连接都写入毫秒级 `timeout`。Claude Code 也用它抬高 HTTP 首字节和工具空闲超时的下限。
 - 常驻主会话的 `/new` 先检查当前原生会话的发送记录、prompt hook 和转写，空话题直接结算。`/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。交接时先从旧转写认领回执，再让旧 ID 下仍未认领的 `uncertain` 消息让出队列。下一条消息等 hook 确认后写入同一终端。新转写可能还没创建，读取器接收 hook 里的路径。Claude 2.1.332 把 `/clear` 写入新文件，读取器按相邻的会话 ID 和发送时间认领属于 `/new` 的命令行，并在这一行结束本地命令回合。终端手打的 `/clear` 仍显示原文。
 - 屏幕：输入框、页脚 agent 列表与任务入口见 `apps/server/src/adapters/cli/claude-code.ts#claudeComposer`，对话框见 `screen-dialog.ts`。各版本录制在 `fixtures/screens/`，测试 `screen-fixtures.test.ts`。打开页脚的任务入口时，2.1.332 只有一项任务会直接显示详情页，多项才打开列表。
@@ -85,3 +84,4 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 消息在回合结束后还转圈约一分钟，然后显示「结果未确认」：画面空闲不结算消息，结局要么来自转写的结束行（`turn_duration`、Stop 汇总，经日志的回合结束），要么来自 hook 按 `commandId` 报的结束。后者只在转写读不到（状态的 `transcript` 不是 `ok`）时发出（`runtime.ts#onTurnEnded` 的 `marked`），读得到时等转写。先看那段时间的 `transcript` 状态和日志里这一回合有没有 `meta.turn_ended`。
 - 点停止后界面显示「已停止」但 Claude 仍在跑：查 `journal.db` 是否未发停止键就写入合成 `turn_ended(cancelled)`，并跑 `screen-fixtures.test.ts` 与 `recordings.test.ts` 核对当前 CLI 版本的忙碌屏识别与停止键发送。
 - 停止后会话顶部一直挂着「Claude was interrupted before the web interaction completed.」：审批卡上点了允许、回执还没到时又点了停止。停止由读者发起，`stops.ts#stopMainTurn` 以 `quiet` 取消待确认的回答，不再发提示；结果看工具行。其余「Claude 没确认回答」的提示经 `runtime.ts` 的 `turnNotice` 只属于那一回合，下一回合开始时收回。之前状态里的 `notice` 会一直带到 CLI 重启。
+- 压缩结束后仍长期显示「正在压缩上下文」（直至 30 分钟 `COMPACTION_STALE_MS` 超时）：`history.ts#ClaudeTranscript` 在全量重映射时只回放了 `injected` 里的 `running` 记录，未把该压缩 ID 恢复进 `ClaudeActivities`，导致 `compact_boundary` 用边界 UUID 另开一条已完成记录、旧 hook ID 永远停在 `running`（`runtime.ts#applyLifecycle` 的 `replay` 分支也不再走 `dispatchSignal` 兜底）。现全量重映射会在映射下一行前经 `activity.ts#ClaudeActivities.replayInjected` 恢复注入的压缩状态，由原 ID 接住 `compact_boundary`。

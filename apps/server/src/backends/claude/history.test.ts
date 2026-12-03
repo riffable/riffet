@@ -1423,4 +1423,31 @@ describe('Claude system activities', () => {
     const copiedByPersisted = readFileSync(byPersistedIds!.path, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
     expect(copiedByPersisted.map(item => item.uuid)).toEqual(['u1', 'a1', 'r1', 'a2']);
   });
+
+  it('keeps a hooked compaction completed under its hook id across full transcript remaps', async () => {
+    const file = transcriptFile([text('u1', 1, 'keep going', { origin: { kind: 'human' }, promptId: 'p1' })]);
+    const transcript = new ClaudeTranscript(session, 'native-session');
+    await transcript.setFile(file);
+    await transcript.refresh();
+
+    const hookId = 'claude:compaction:hook-1';
+    transcript.compactionHooked(hookId, 'auto', at(2), 'p1');
+    expect(transcript.activities().filter(item => item.kind === 'compaction').map(item => [item.id, item.status])).toEqual([[hookId, 'running']]);
+
+    // A full remap before the boundary keeps the compaction running under its hook id.
+    transcript.rescan();
+    await transcript.refresh();
+    expect(transcript.activities().filter(item => item.kind === 'compaction').map(item => [item.id, item.status])).toEqual([[hookId, 'running']]);
+
+    // A full remap landing on the boundary completes the hook id instead of opening a separate boundary id.
+    appendFileSync(file, `${JSON.stringify(row({ type: 'system', subtype: 'compact_boundary', uuid: 'b1', timestamp: at(5), compactMetadata: { trigger: 'auto', preTokens: 5000, postTokens: 1200, durationMs: 3000 } }))}\n`);
+    transcript.rescan();
+    await transcript.refresh();
+    expect(transcript.activities().filter(item => item.kind === 'compaction').map(item => [item.id, item.status])).toEqual([[hookId, 'completed']]);
+
+    // A later rescan after the boundary does not resurrect the completed compaction as running.
+    transcript.rescan();
+    await transcript.refresh();
+    expect(transcript.activities().filter(item => item.kind === 'compaction').map(item => [item.id, item.status])).toEqual([[hookId, 'completed']]);
+  });
 });
