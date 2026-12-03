@@ -135,7 +135,7 @@ Riffet drives the official CLIs directly and keeps each CLI's own sign-in, rules
 - **Terminal round trip**: Claude Code and Codex sessions in a terminal can be imported into Riffet and handed back to the terminal.
 - **Views**: One session can be shown as a conversation, a live terminal, a canvas, or a trace. The canvas lays the answer out as cards by output type; the trace lists every model request with its token usage and tool calls.
 - **Files and Git**: Previews for PDF, Office, notebooks, and many other formats, text editing, and line-level staging and commits. Every turn saves a checkpoint you can roll back to or fork from, and diffs can be annotated and sent back to the agent.
-- **Studio**: opens a project as an IDE window: code browsing and editing with go to definition, find references and line-by-line blame; Git to review changes in a side-by-side diff, commit chosen files, push and read the history; and the project's terminals and an agent conversation in tool windows.
+- **Studio**: Opens a project as an IDE window: code browsing and editing with go to definition, find references and line-by-line blame; Git to review changes in a side-by-side diff, commit chosen files, push and read the history; and the project's terminals and an agent conversation in tool windows.
 - **Built-in browser**: People and agents work on the same web page together.
 
 <p align="center">
@@ -267,8 +267,8 @@ CLI paths can be set through `RIFFET_CLI`, `CLAUDE_CLI`, `CODEX_CLI`, `DSH_CLI`,
 
 The web client has the full feature set and installs as a PWA; the team is available on the web, iPhone, and Android; linked servers, agent calls, model collaboration, the task board, trace, and Studio are currently web-only.
 
-- **macOS**: native SwiftUI + AppKit app with a bundled server, permission prompts in the menu bar, Shortcuts, widgets, and Spotlight; once authorized, agents can capture windows, use the clipboard, and post notifications.
-- **iPhone**: native SwiftUI app with answering permission prompts and replying from push notifications (bring your own APNs key), widgets, and a terminal.
+- **macOS**: Native SwiftUI + AppKit app with a bundled server, permission prompts in the menu bar, Shortcuts, widgets, and Spotlight; once authorized, agents can capture windows, use the clipboard, and post notifications.
+- **iPhone**: Native SwiftUI app with answering permission prompts and replying from push notifications (bring your own APNs key), widgets, and a terminal.
 - **Android**: Kotlin Multiplatform + Compose app with a touch terminal; with per-session authorization and biometric confirmation, agents can operate the phone (preview).
 
 ---

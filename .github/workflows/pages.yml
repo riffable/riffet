@@ -5,7 +5,8 @@ on:
     branches: [main]
     # The plugin index is built from the registry records, the example packages and the built-in manifests,
     # packed and checked by the plugin tooling and the server's package reader.
-    paths: ['site/**', 'examples/plugins/**', 'plugins/**', 'packages/plugin-api/**', 'apps/server/src/plugins-host/**', 'scripts/build-site.ts', 'scripts/build-appcast.ts', '.github/workflows/pages.yml']
+    # The features page is generated from the READMEs and their recordings.
+    paths: ['site/**', 'README.md', 'README.zh-CN.md', 'docs/assets/reel-*', 'examples/plugins/**', 'plugins/**', 'packages/plugin-api/**', 'apps/server/src/plugins-host/**', 'scripts/build-site.ts', 'scripts/site-features.ts', 'scripts/build-appcast.ts', '.github/workflows/pages.yml']
   # The release workflow deploys again once a release is published, so its Mac update joins the appcast.
   workflow_call:
   # riffable/riffet-plugins dispatches this after it releases a plugin, so the new version joins the index.
@@ -45,6 +46,9 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The README recordings are published as MP4; without ffmpeg the build falls back to the GIFs.
+      - name: ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - name: Site and plugin index
         run: pnpm build:site --out dist/site
         env:

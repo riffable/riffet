@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features · Riffet</title>
+<meta name="description" content="What Riffet does, from the README.">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<style>
+/* Riffet's default theme, as on the homepage: white page, cool grey for what sits apart, blue only for links and focus. */
+:root {
+  --paper: #ffffff; --raised: #f7f8fa; --sunk: #f2f3f5;
+  --ink: #2a2c2e; --ink2: #50555d; --ink3: #7d838c;
+  --line: color-mix(in srgb, var(--ink) 12%, transparent); --accent: #3867f0;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --nav: 64px;
+}
+:root.dark {
+  --paper: #141416; --raised: #1a1a1d; --sunk: #1f1f22;
+  --ink: #e4e6e9; --ink2: #b6bac1; --ink3: #8a8f97;
+  --line: color-mix(in srgb, var(--ink) 14%, transparent); --accent: #5b8cff;
+}
+* { box-sizing: border-box; }
+html { background: var(--paper); color: var(--ink); font: 16px/1.7 var(--sans); -webkit-font-smoothing: antialiased; scroll-padding-top: calc(var(--nav) + 24px); }
+body { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+h1, h2, p { margin: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+[hidden] { display: none !important; }
+mark { background: color-mix(in srgb, var(--accent) 18%, transparent); color: inherit; border-radius: 2px; }
+
+nav { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 26px; height: var(--nav); padding: 0 28px; font-size: 14px; background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: blur(8px); }
+nav > * { color: var(--ink2); }
+nav b { margin-right: auto; color: var(--ink); font-weight: 620; font-size: 16px; letter-spacing: -.01em; }
+nav a:hover, nav button:hover, nav a[aria-current] { color: var(--ink); }
+@media (max-width: 640px) { nav { gap: 18px; padding: 0 18px; } nav .wide { display: none; } }
+
+.wrap { display: grid; grid-template-columns: 210px minmax(0, 880px); gap: 0 96px; justify-content: center; padding: 64px 40px 180px; }
+@media (max-width: 1080px) { .wrap { grid-template-columns: minmax(0, 880px); } .toc { display: none; } }
+@media (max-width: 640px) { .wrap { padding: 40px 22px 120px; } }
+
+/* Contents: the section you are in opens to its entries */
+.toc { position: sticky; top: calc(var(--nav) + 40px); align-self: start; max-height: calc(100vh - var(--nav) - 64px); overflow: auto; margin-top: 252px; font-size: 13.5px; line-height: 1.5; scrollbar-width: none; }
+.toc a { display: block; padding: 4px 0; color: var(--ink3); transition: color .15s; }
+.toc a:hover, .toc a.on { color: var(--ink); }
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc ol ol { margin: 2px 0 8px; padding-left: 12px; border-left: 1px solid var(--line); font-size: 13px; }
+.toc ol ol a { padding: 3px 0; }
+.toc li:not(.open) > ol { display: none; }
+
+header h1 { font: 500 44px/1.15 var(--sans); letter-spacing: -.015em; }
+.find { display: flex; align-items: center; gap: 10px; margin-top: 36px; max-width: 560px; height: 46px; padding: 0 12px 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--ink3); transition: border-color .15s, box-shadow .15s; }
+.find:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.find svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 15px; color: var(--ink); }
+.find input::placeholder { color: var(--ink3); }
+.find input::-webkit-search-cancel-button { display: none; }
+kbd { font: 11.5px var(--mono); color: var(--ink3); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+.find:focus-within kbd { visibility: hidden; }
+
+section { padding-top: 120px; }
+section:first-child { padding-top: 104px; }
+section h2 { display: flex; align-items: baseline; gap: 12px; font: 500 28px/1.25 var(--sans); letter-spacing: -.012em; }
+section h2 small { font: 12px var(--mono); color: var(--ink3); }
+.prose { margin-top: 18px; max-width: 42em; color: var(--ink2); font-size: 16px; line-height: 1.8; text-wrap: pretty; }
+.prose + .prose, .items + .prose, .tbl + .prose { margin-top: 24px; }
+.prose a, .item a, td a { border-bottom: 1px solid var(--line); }
+.prose a:hover, .item a:hover, td a:hover { color: var(--ink); border-color: var(--ink); }
+code { font: .86em var(--mono); background: var(--sunk); padding: 1px 5px; border-radius: 4px; }
+
+/* Entries: a name and what it does, ruled like a reference */
+.items { margin-top: 36px; border-top: 1px solid var(--line); }
+.item { position: relative; display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: 6px 48px; padding: 22px 0 23px; border-bottom: 1px solid var(--line); }
+.item b { font-weight: 600; font-size: 15.5px; line-height: 1.75; }
+.item p { max-width: 38em; color: var(--ink2); font-size: 15.5px; line-height: 1.75; text-wrap: pretty; }
+.item .hash { position: absolute; left: -28px; top: 23px; width: 18px; text-align: center; font: 13px var(--mono); color: var(--ink3); opacity: 0; transition: opacity .15s; }
+.item:hover .hash, .hash:focus-visible { opacity: 1; }
+.item:target { animation: lit 2.4s ease-out; }
+@keyframes lit { from { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: -14px 0 0 color-mix(in srgb, var(--accent) 9%, transparent), 14px 0 0 color-mix(in srgb, var(--accent) 9%, transparent); } }
+@media (max-width: 640px) { .item { grid-template-columns: 1fr; } }
+
+figure { margin: 48px 0 0; }
+figure img, figure video { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: var(--raised); }
+pre { margin: 28px 0 0; padding: 18px 20px; border-radius: 10px; background: var(--sunk); font: 13.5px/1.7 var(--mono); overflow-x: auto; }
+
+.tbl { margin-top: 32px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.6; }
+th { font-weight: 600; text-align: left; color: var(--ink); white-space: nowrap; }
+th, td { padding: 13px 20px 13px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+td { color: var(--ink2); }
+tr:first-child th { border-top: 1px solid var(--line); }
+th[align="center"], td[align="center"] { text-align: center; padding-right: 8px; padding-left: 8px; }
+.wide-tbl th, .wide-tbl td { white-space: nowrap; }
+.wide-tbl code { white-space: nowrap; }
+.tbl td:last-child code { word-break: break-all; }
+.tbl td:first-child { white-space: nowrap; }
+/* A table wider than the column scrolls sideways; the fade says there is more. */
+.wide-tbl { mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+.wide-tbl.end { mask-image: none; }
+.wide-tbl td:first-child, .wide-tbl th:first-child { position: sticky; left: 0; background: var(--paper); }
+
+.none { padding-top: 56px; color: var(--ink2); }
+.none button { margin-left: 12px; border-bottom: 1px solid var(--line); }
+.none button:hover { border-color: var(--ink); color: var(--ink); }
+</style>
+</head>
+<body>
+<nav>
+  <b><a href="../">Riffet</a></b>
+  <a href="./" aria-current="page" data-t="n0">Features</a>
+  <a href="../plugins/" data-t="n1">Plugins</a>
+  <a class="wide" href="https://github.com/riffable/riffet/tree/main/docs" data-t="n2">Docs</a>
+  <a class="wide" href="https://github.com/riffable/riffet">GitHub</a>
+  <button type="button" id="lang"></button>
+</nav>
+<div class="wrap">
+  <aside class="toc" aria-label="Contents"><ol id="toc"></ol></aside>
+  <main>
+    <header>
+      <h1 data-t="h1">Features</h1>
+      <label class="find">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input id="q" type="search" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+      </label>
+    </header>
+    <div id="doc"></div>
+    <p class="none" id="none" hidden><span data-t="none"></span><button type="button" id="clear" data-t="clear"></button></p>
+  </main>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const Q = new URLSearchParams(location.search);
+const COPY = {
+  en: { n0: 'Features', n1: 'Plugins', n2: 'Docs', lang: '中文', h1: 'Features', q: 'Filter', none: 'Nothing matches.', clear: 'Clear', toc: 'Contents' },
+  zh: { n0: '功能', n1: '插件', n2: '文档', lang: 'EN', h1: '功能', q: '筛选', none: '没有匹配的条目。', clear: '清除', toc: '目录' },
+};
+// English by default, like the README; a choice made on one page carries to the others.
+let lang = [Q.get('lang'), (() => { try { return localStorage.getItem('riffet.site.lang'); } catch { return null; } })()].find(v => v === 'zh' || v === 'en') || 'en';
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => Q.get('theme') ? Q.get('theme') === 'dark' : darkMq.matches;
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const doc = document.getElementById('doc'), toc = document.getElementById('toc'), q = document.getElementById('q');
+
+function render() {
+  const C = COPY[lang], dark = isDark();
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.documentElement.classList.toggle('dark', dark);
+  document.title = `${C.h1} · Riffet`;
+  document.querySelectorAll('[data-t]').forEach(el => el.textContent = C[el.dataset.t]);
+  document.getElementById('lang').textContent = C.lang;
+  document.querySelector('.toc').setAttribute('aria-label', C.toc);
+  q.placeholder = C.q;
+  doc.innerHTML = DATA[lang].map(s => `<section id="${s.id}"><h2>${s.num ? `<small>${s.num}</small>` : ''}${esc(s.title)}</h2>${s.blocks.map(b => {
+    if (b.kind === 'items') return `<div class="items">${b.items.map(it => `<div class="item" id="${it.id}"><a class="hash" href="#${it.id}" aria-label="${esc(it.name)}">#</a><b>${esc(it.name)}</b><p>${it.html}</p></div>`).join('')}</div>`;
+    if (b.kind === 'reel') {
+      const src = dark ? b.dark : b.light, size = `width="${b.w}" height="${b.h}" style="aspect-ratio: ${b.w} / ${b.h}"`;
+      return b.video
+        ? `<figure class="reel"><video data-src="${src}" ${size} muted loop playsinline preload="none" aria-label="${esc(b.alt)}"></video></figure>`
+        : `<figure class="reel"><img src="${src}" ${size} alt="${esc(b.alt)}" loading="lazy" decoding="async"></figure>`;
+    }
+    if (b.kind === 'code') return `<pre>${esc(b.text)}</pre>`;
+    if (b.kind === 'table') return `<div class="tbl${(b.html.match(/<th/g) || []).length > 6 ? ' wide-tbl' : ''}">${b.html}</div>`;
+    return `<div class="prose">${b.html}</div>`;
+  }).join('')}</section>`).join('');
+  toc.innerHTML = DATA[lang].map(s => {
+    const items = s.blocks.filter(b => b.kind === 'items').flatMap(b => b.items);
+    return `<li data-s="${s.id}"><a href="#${s.id}">${esc(s.title)}</a>${items.length ? `<ol>${items.map(it => `<li><a href="#${it.id}">${esc(it.name)}</a></li>`).join('')}</ol>` : ''}</li>`;
+  }).join('');
+  doc.querySelectorAll('.wide-tbl').forEach(el => { const f = () => el.classList.toggle('end', el.scrollLeft + el.clientWidth >= el.scrollWidth - 2); el.addEventListener('scroll', f, { passive: true }); f(); });
+  index(); filter(); spy(); reels();
+}
+
+// Filtering: entries and table rows that contain every word stay; prose and recordings step aside meanwhile.
+let rows = [];
+function index() {
+  rows = [...doc.querySelectorAll('.item, .tbl tbody tr')].map(el => ({ el, base: el.innerHTML, text: el.textContent.toLowerCase() }));
+}
+function mark(html, words) {
+  // Only text between tags is marked, so links and code stay intact.
+  return html.replace(/(^|>)([^<]+)/g, (_, a, t) => a + words.reduce((s, w) => s.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `\u0001${m}\u0002`), t).replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>'));
+}
+function filter() {
+  const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean), on = words.length > 0;
+  let hits = 0;
+  for (const r of rows) {
+    const ok = !on || words.every(w => r.text.includes(w));
+    r.el.hidden = !ok; r.el.innerHTML = on && ok ? mark(r.base, words) : r.base; hits += ok;
+  }
+  doc.querySelectorAll('.prose, figure, pre').forEach(el => el.hidden = on);
+  doc.querySelectorAll('.tbl').forEach(el => el.hidden = on && !el.querySelector('tbody tr:not([hidden])'));
+  doc.querySelectorAll('.items').forEach(el => el.hidden = on && !el.querySelector('.item:not([hidden])'));
+  doc.querySelectorAll('section').forEach(el => el.hidden = on && !el.querySelector('.item:not([hidden]), tbody tr:not([hidden])'));
+  document.getElementById('none').hidden = !on || hits > 0;
+  toc.querySelectorAll('li[data-s]').forEach(li => li.hidden = document.getElementById(li.dataset.s)?.hidden);
+  toc.querySelectorAll('li:not([data-s])').forEach(li => li.hidden = document.getElementById(decodeURIComponent(li.firstElementChild.hash.slice(1)))?.hidden);
+}
+q.addEventListener('input', () => { filter(); spy(); });
+document.getElementById('clear').onclick = () => { q.value = ''; filter(); q.focus(); };
+addEventListener('keydown', e => {
+  if (e.key === '/' && document.activeElement !== q && !e.metaKey && !e.ctrlKey) { e.preventDefault(); q.focus(); q.select(); }
+  else if (e.key === 'Escape' && document.activeElement === q) { q.value = ''; filter(); q.blur(); }
+});
+
+// Recordings load as they come near and play only while in view; with reduced motion they wait for the reader.
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const seen = new IntersectionObserver(entries => {
+  for (const { target: v, isIntersecting } of entries) {
+    if (isIntersecting && !v.src) { v.src = v.dataset.src; if (still.matches) { v.controls = true; v.preload = 'metadata'; } }
+    if (isIntersecting && !still.matches) v.play().catch(() => {});
+    else if (!isIntersecting) v.pause();
+  }
+}, { rootMargin: '300px 0px' });
+function reels() { seen.disconnect(); doc.querySelectorAll('video[data-src]').forEach(v => seen.observe(v)); }
+
+// Contents follow the reading position; at the bottom of the page the last section is the one being read.
+let spyRaf = 0;
+function spy() {
+  const set = id => toc.querySelectorAll('li[data-s]').forEach(li => { const on = li.dataset.s === id; li.classList.toggle('open', on); li.firstElementChild.classList.toggle('on', on); });
+  const secs = [...doc.querySelectorAll('section:not([hidden])')];
+  const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  const cur = atEnd ? secs.at(-1) : secs.filter(s => s.getBoundingClientRect().top < innerHeight * .35).at(-1) ?? secs[0];
+  set(cur?.id);
+}
+addEventListener('scroll', () => { if (!spyRaf) spyRaf = requestAnimationFrame(() => { spyRaf = 0; spy(); }); }, { passive: true });
+addEventListener('resize', spy);
+
+document.getElementById('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; try { localStorage.setItem('riffet.site.lang', lang); } catch {} render(); };
+darkMq.addEventListener('change', render);
+render();
+if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+</script>
+</body>
+</html>

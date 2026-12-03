@@ -7,27 +7,25 @@
 <meta name="description" content="Plugins for Riffet.">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <style>
-/* Tokens, rail and type are the homepage's (site/index.html); only --u differs, for the small lockup. */
+/* Riffet's default theme, as on the homepage: white page, cool grey for what sits apart, blue only for links and focus. */
 :root {
-  --paper: #f4f2ee; --raised: #faf9f6; --sunk: #eae7e1;
-  --ink: #15171a; --ink-2: #3a3d42; --ink-3: #7b7d81;
-  --line: color-mix(in srgb, var(--ink) 14%, transparent); --accent: #3867f0; --thread: var(--accent);
-  --add: #2f6b4a; --del: #9a3b33;
-  --u: 1.4px;
-  --pad: max(clamp(20px, 5vw, 64px), calc((100vw - 1120px) / 2));
-  --rail: calc(var(--pad) + 3.9 * var(--u));
-  --gap: clamp(28px, 4vw, 48px);
+  --paper: #ffffff; --raised: #f7f8fa; --sunk: #f2f3f5;
+  --ink: #2a2c2e; --ink-2: #50555d; --ink-3: #7d838c;
+  --line: color-mix(in srgb, var(--ink) 12%, transparent); --accent: #3867f0;
+  --add: #1f9d55; --del: #d43f45;
+  --pad: max(clamp(20px, 5vw, 64px), calc((100vw - 1080px) / 2));
+  --nav: 64px;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"] {
-  --paper: #15171a; --raised: #1c1f23; --sunk: #101214;
-  --ink: #f4f2ee; --ink-2: #c9c7c2; --ink-3: #8b8c8e;
-  --line: color-mix(in srgb, var(--ink) 16%, transparent); --accent: #5b8cff;
-  --add: #7fc79d; --del: #e08a80;
+  --paper: #141416; --raised: #1a1a1d; --sunk: #1f1f22;
+  --ink: #e4e6e9; --ink-2: #b6bac1; --ink-3: #8a8f97;
+  --line: color-mix(in srgb, var(--ink) 14%, transparent); --accent: #5b8cff;
+  --add: #3fb96f; --del: #f0676c;
 }
 * { box-sizing: border-box; }
-html { transition: background-color .35s, color .35s; background: var(--paper); color: var(--ink); font: 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; scrollbar-gutter: stable; }
+html { transition: background-color .35s, color .35s; background: var(--paper); color: var(--ink); font: 16px/1.7 var(--sans); scroll-padding-top: calc(var(--nav) + 24px); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; scrollbar-gutter: stable; }
 body { margin: 0; }
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--grain, none) 0 0 / 256px; opacity: var(--grain-o, 0); pointer-events: none; }
 a { color: inherit; text-decoration: none; }
@@ -36,33 +34,25 @@ h1, h2, h3, p, figure { margin: 0; }
 code, pre, .mono { font-family: var(--mono); font-size: .82em; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 [hidden] { display: none !important; }
-mark { background: color-mix(in srgb, var(--thread) 20%, transparent); color: inherit; border-radius: 3px; }
+mark { background: color-mix(in srgb, var(--accent) 20%, transparent); color: inherit; border-radius: 3px; }
 
-nav { display: flex; align-items: flex-start; gap: 28px; padding: 22px var(--pad) 0; font-size: 14px; color: var(--ink-2); }
-nav .brand { margin-right: auto; line-height: 0; }
-nav .brand svg { display: block; width: calc(67.5 * var(--u)); height: calc(27.4 * var(--u)); color: var(--ink); }
-nav > a:not(.brand), nav > button { margin-top: calc(12.1 * var(--u) - .8em); }
-nav > a:hover, nav > button:hover { color: var(--ink); }
-.word { stroke: var(--ink); fill: none; stroke-width: 2.8; stroke-linecap: round; }
-.word circle { fill: var(--ink); stroke: none; }
-.strand { fill: none; stroke: var(--thread); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+nav { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 26px; height: var(--nav); padding: 0 28px; font-size: 14px; background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: blur(8px); }
+nav > * { color: var(--ink-2); }
+nav b { margin-right: auto; color: var(--ink); font-weight: 620; font-size: 16px; letter-spacing: -.01em; }
+nav a:hover, nav button:hover, nav a[aria-current] { color: var(--ink); }
+@media (max-width: 640px) { nav { gap: 18px; padding: 0 18px; } nav .wide { display: none; } }
 
 main { position: relative; padding-bottom: 96px; }
-.rail { position: absolute; top: 0; left: calc(var(--rail) - 1px); width: 2px; background: color-mix(in srgb, var(--thread) 20%, transparent); pointer-events: none; }
-.rail i { display: block; height: 100%; background: var(--thread); transform-origin: top; transform: scaleY(0); }
-section { position: relative; padding: clamp(52px, 9vh, 88px) var(--pad) 0 calc(var(--rail) + var(--gap)); }
-section.top { padding-top: clamp(34px, 6vh, 60px); }
-h1, section > h2 { position: relative; }
-h1 { font-size: clamp(30px, 3.4vw, 44px); line-height: 1.1; letter-spacing: -.03em; font-weight: 640; text-wrap: balance; }
-section > h2 { font-size: clamp(21px, 2.2vw, 27px); line-height: 1.15; letter-spacing: -.02em; font-weight: 620; }
-h1::before, section > h2::before { content: ""; position: absolute; left: calc(-1 * var(--gap) - 5.5px); top: .55em; width: 11px; height: 11px; margin-top: -5.5px; border-radius: 50%; background: var(--paper); border: 2px solid color-mix(in srgb, var(--thread) 35%, var(--paper)); transition: border-color .3s, background-color .35s; }
-h1.on::before, section > h2.on::before { border-color: var(--thread); }
-section > h2 + p { margin-top: 12px; max-width: 38em; color: var(--ink-2); text-wrap: pretty; font-size: 16px; }
+section { position: relative; padding: clamp(72px, 11vh, 120px) var(--pad) 0; }
+section.top { padding-top: clamp(48px, 8vh, 88px); }
+h1 { font: 500 clamp(32px, 3.6vw, 44px)/1.15 var(--sans); letter-spacing: -.015em; text-wrap: balance; }
+section > h2 { font: 500 28px/1.25 var(--sans); letter-spacing: -.012em; }
+section > h2 + p { margin-top: 18px; max-width: 42em; color: var(--ink-2); text-wrap: pretty; font-size: 16px; line-height: 1.8; }
 section > h2 + p a, .prose a { border-bottom: 1px solid var(--line); }
 section > h2 + p a:hover, .prose a:hover { border-color: var(--ink); color: var(--ink); }
 
 /* ── Find ── */
-.search { display: flex; align-items: center; gap: 10px; margin-top: 26px; max-width: 560px; height: 46px; padding: 0 12px 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); color: var(--ink-3); transition: border-color .15s, box-shadow .15s; }
+.search { display: flex; align-items: center; gap: 10px; margin-top: 36px; max-width: 560px; height: 46px; padding: 0 12px 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--ink-3); transition: border-color .15s, box-shadow .15s; }
 .search:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 .search svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 16px; color: var(--ink); }
@@ -96,8 +86,8 @@ kbd { font: 11.5px var(--mono); color: var(--ink-3); border: 1px solid var(--lin
 .glyph .d { stroke: color-mix(in srgb, var(--ink) 24%, transparent); stroke-width: 1.2; }
 .glyph .s { fill: currentColor; transition: fill .15s; }
 .glyph .o { stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; transition: stroke .15s; }
-a:hover .glyph .s, a:focus-visible .glyph .s { fill: var(--thread); }
-a:hover .glyph .o, a:focus-visible .glyph .o { stroke: var(--thread); }
+a:hover .glyph .s, a:focus-visible .glyph .s { fill: var(--accent); }
+a:hover .glyph .o, a:focus-visible .glyph .o { stroke: var(--accent); }
 .who { min-width: 0; }
 .who b { display: block; font-weight: 600; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .id { display: block; font: 11.5px/1.5 var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -160,12 +150,9 @@ a:hover .glyph .o, a:focus-visible .glyph .o { stroke: var(--thread); }
 .links a:hover { color: var(--ink); border-color: var(--ink); }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 30px; margin-top: 22px; font: 13px var(--mono); color: var(--ink-2); }
 
-/* Where it plugs in: the strand leaves the rail and enters the workbench at the slots this package fills. */
+/* Where it plugs in: the slots this package fills. */
 .fits { position: relative; display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 30px clamp(28px, 5vw, 64px); align-items: start; margin-top: 30px; }
 .fits.wide { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.plug { position: absolute; left: calc(-1 * var(--gap) - 1px); top: -26px; width: calc(var(--gap) + 1px); height: 96px; border: solid color-mix(in srgb, var(--thread) 20%, var(--paper)); border-width: 0 0 2px 2px; border-radius: 0 0 0 22px; pointer-events: none; transition: border-color .3s; }
-.plug::after { content: ""; position: absolute; right: -4px; bottom: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--thread); opacity: .25; transition: opacity .3s; }
-h2.on ~ .fits .plug { border-color: var(--thread); } h2.on ~ .fits .plug::after { opacity: 1; }
 .map svg { display: block; width: 100%; height: auto; overflow: visible; fill: none; }
 .map .f { fill: var(--raised); stroke: color-mix(in srgb, var(--ink) 26%, transparent); }
 .map .nv { fill: color-mix(in srgb, var(--ink) 5%, transparent); }
@@ -176,11 +163,11 @@ h2.on ~ .fits .plug { border-color: var(--thread); } h2.on ~ .fits .plug::after 
 .map .ic { stroke: color-mix(in srgb, var(--ink) 30%, transparent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .map .slot { transition: opacity .2s; }
 .map .slot .hl { fill: none; }
-.map .slot.on .hl { fill: color-mix(in srgb, var(--thread) 15%, transparent); }
-.map .slot.on .bar { fill: var(--thread); }
-.map .slot.on .sk { fill: color-mix(in srgb, var(--thread) 42%, transparent); }
-.map .slot.on .ic { stroke: var(--thread); }
-.map .slot.on .box { stroke: var(--thread); stroke-width: 1.4; }
+.map .slot.on .hl { fill: color-mix(in srgb, var(--accent) 15%, transparent); }
+.map .slot.on .bar { fill: var(--accent); }
+.map .slot.on .sk { fill: color-mix(in srgb, var(--accent) 42%, transparent); }
+.map .slot.on .ic { stroke: var(--accent); }
+.map .slot.on .box { stroke: var(--accent); stroke-width: 1.4; }
 .map .slot.only:not(.on) { display: none; }
 .map.dim .slot.on:not(.hot) { opacity: .28; }
 .looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; max-width: 760px; }
@@ -241,35 +228,10 @@ h2.on ~ .fits .plug { border-color: var(--thread); } h2.on ~ .fits .plug::after 
 /* ── The end of the line ── */
 pre.start { margin: 24px 0 0; width: fit-content; max-width: 100%; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); font: 14px/1.9 var(--mono); overflow-x: auto; }
 pre.start .p { color: var(--ink-3); }
-.end { padding-top: clamp(36px, 6vh, 60px); }
-.finish { display: flex; align-items: flex-start; margin: 0 0 0 calc(-1 * var(--gap) - 1px); height: 84px; transition: opacity .3s; }
-.finish > svg:first-child { width: 150px; height: 46px; flex: none; fill: none; stroke: var(--thread); stroke-width: 2; overflow: visible; }
-.finish .brand-live { width: 68px; height: 68px; margin: 12px 0 0 -14px; --mane: var(--thread); }
+.end { padding-top: clamp(56px, 8vh, 88px); }
 footer { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 28px; font-size: 14px; color: var(--ink-2); }
 footer a:hover { color: var(--ink); }
 footer span { color: var(--ink-3); }
-
-/* ── The mark's parts and loops (same rig as the homepage and the app's LiveBrandMark) ── */
-.brand-live { color: var(--ink); --mane: var(--thread); }
-.brand-live [data-part="tooth"] path, .brand-live .speed { fill: var(--mane); stroke: var(--mane); }
-.brand-live [data-part="speed"] { display: none; }
-.brand-live mask circle { fill: #000; }
-@keyframes brand-blink { 0%, 44%, 50%, 100% { transform: scaleY(1); } 47% { transform: scaleY(.08); } }
-@keyframes brand-flick { 0%, 66%, 78%, 100% { transform: rotate(0); } 69%, 75% { transform: rotate(-13deg); } 72% { transform: rotate(-2deg); } }
-@keyframes brand-sway { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(3deg); } }
-.brand-live[data-style="mood"] [data-part="eye"] { animation: brand-blink 5s infinite; }
-.brand-live[data-style="mood"] [data-part="ear"] { animation: brand-flick 5s ease-out infinite; }
-.brand-live[data-style="mood"] [data-part="tooth"] { animation: brand-sway 5s ease-in-out infinite; }
-@keyframes brand-gallop { 0%, 100% { transform: translate(0, 0) rotate(-5deg); } 50% { transform: translate(.3px, -.9px) rotate(-8deg); } }
-@keyframes brand-stream { 0%, 100% { transform: rotate(14deg) scale(1.18, 1); } 50% { transform: rotate(22deg) scale(1.3, 1); } }
-@keyframes brand-dash { 0% { transform: translateX(9px); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateX(-7px); opacity: 0; } }
-.brand-live[data-style="run"] [data-part="whole"] { animation: brand-gallop .46s ease-in-out infinite; }
-.brand-live[data-style="run"] [data-part="tooth"] { animation: brand-stream .23s ease-in-out infinite; }
-.brand-live[data-style="run"] g:nth-of-type(2) > [data-part="tooth"] { animation-delay: -.08s; }
-.brand-live[data-style="run"] g:nth-of-type(3) > [data-part="tooth"] { animation-delay: -.16s; }
-.brand-live[data-style="run"].lines [data-part="speed"] { display: block; animation: brand-dash .7s linear infinite; }
-.brand-live[data-style="run"].lines [data-part="speed"]:nth-child(2) { animation-delay: -.25s; }
-.brand-live[data-style="run"].lines [data-part="speed"]:nth-child(3) { animation-delay: -.5s; }
 
 @media (max-width: 1000px) {
   .row { grid-template-columns: 48px minmax(0, 12em) minmax(0, 1fr) 6.4em; }
@@ -292,22 +254,21 @@ footer span { color: var(--ink-3); }
   .sets > div > span:last-child { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .brand-live [data-part] { animation: none !important; }
-  .rail i { transform: none !important; }
   .wb { transition: none; }
 }
 </style>
 </head>
 <body>
 <nav>
-  <a class="brand" href="../" aria-label="Riffet"><span id="brand"></span></a>
-  <a href="https://github.com/riffable/riffet/tree/main/docs" data-t="docs">Docs</a>
-  <a href="https://github.com/riffable/riffet">GitHub</a>
+  <b><a href="../">Riffet</a></b>
+  <a href="../features/" data-t="features">Features</a>
+  <a href="./" aria-current="page" data-t="plugins">Plugins</a>
+  <a class="wide" href="https://github.com/riffable/riffet/tree/main/docs" data-t="docs">Docs</a>
+  <a class="wide" href="https://github.com/riffable/riffet">GitHub</a>
   <button id="lang" type="button">中文</button>
 </nav>
 
 <main>
-  <div class="rail"><i></i></div>
   <div id="index">
     <section class="top">
       <h1 data-t="plugins">Plugins</h1>
@@ -331,7 +292,6 @@ footer span { color: var(--ink-3); }
   </div>
   <div id="detail" hidden></div>
   <section class="end">
-    <div class="finish"><svg viewBox="0 0 150 46"><path d="M1 0V14Q1 45 32 45H150"/></svg><span id="runner"></span></div>
     <footer>
       <a href="../">Riffet</a>
       <a href="https://github.com/riffable/riffet">GitHub</a>
@@ -348,12 +308,13 @@ const q = new URLSearchParams(location.search);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const root = document.documentElement;
 root.dataset.theme = q.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-let lang = ['zh', 'en'].includes(q.get('lang')) ? q.get('lang') : navigator.language.startsWith('zh') ? 'zh' : 'en';
+// English by default, like the README; a choice made on one page carries to the others.
+let lang = [q.get('lang'), (() => { try { return localStorage.getItem('riffet.site.lang'); } catch { return null; } })()].find(v => v === 'zh' || v === 'en') || 'en';
 
 /* ── Copy ── */
 const STR = {
   en: {
-    docs: 'Docs', plugins: 'Plugins', search: 'Search', all: 'All', publish: 'Publish', guide: 'Plugin guide', official_repo: 'Official plugins',
+    docs: 'Docs', features: 'Features', plugins: 'Plugins', search: 'Search', all: 'All', publish: 'Publish', guide: 'Plugin guide', official_repo: 'Official plugins',
     p_publish: 'Attach the archive that <code>pack</code> writes to a release, then add a record with its address and integrity to <a href="https://github.com/riffable/riffet/tree/main/site/plugins/registry">site/plugins/registry</a>.',
     k_agent: 'Agents', k_models: 'Model sources', k_views: 'Views', k_commands: 'Commands', k_tasks: 'Tasks', k_appearance: 'Appearance', k_share: 'Sharing', k_avatars: 'Avatars',
     r_assets: 'Assets only', r_sandbox: 'Sandboxed', r_trusted: 'Full access', r_builtin: 'Built in',
@@ -376,7 +337,7 @@ const STR = {
     secret: 'Secret, kept on the server',
   },
   zh: {
-    docs: '文档', plugins: '插件', search: '搜索', all: '全部', publish: '发布', guide: '开发指南', official_repo: '官方插件仓',
+    docs: '文档', features: '功能', plugins: '插件', search: '搜索', all: '全部', publish: '发布', guide: '开发指南', official_repo: '官方插件仓',
     p_publish: '把 <code>pack</code> 生成的归档放到 Release，再把它的地址和完整性摘要作为一条记录提交到 <a href="https://github.com/riffable/riffet/tree/main/site/plugins/registry">site/plugins/registry</a>。',
     k_agent: 'Agent', k_models: '模型源', k_views: '视图', k_commands: '命令', k_tasks: '任务', k_appearance: '外观', k_share: '分享', k_avatars: '头像',
     r_assets: '仅资源', r_sandbox: '隔离', r_trusted: '完整权限', r_builtin: '内置',
@@ -447,29 +408,6 @@ const title = (p) => loc(p.m.title, p.m.name);
 const about = (p) => loc(p.m.description);
 const command = (p) => `riffet plugin install ${p.id}` + (p.reach === 'trusted' ? ' --trusted' : '') + (p.m.capabilities?.length ? ` --grant ${p.m.capabilities.join(',')}` : '');
 
-/* ── The mark, rigged (the homepage's) ── */
-const BODY = 'M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8Z';
-const TEETH = [
-  ['M8.77 6.2Q6.51 6.56 5.15 8.55L7.76 8.17L9.3 9.2L9.7 6.4Z', 8.9, 7.6],
-  ['M7.76 8.17Q5.43 9.17 4.26 11.65L6.94 10.68L8.7 11.8L9.1 8.4Z', 8.2, 10.2],
-  ['M6.94 10.68Q4.72 12.24 3.82 15.1L6.42 13.42L8.2 14.6L8.6 11Z', 7.6, 13],
-];
-const EAR = 'M8.8 5.8L9.4 2.6L11.2 5.4L10.6 7.2L9.2 7.2Z';
-const WORD = '<path d="M0 20V2h5a4.5 4.5 0 0 1 0 9H0M3.6 11l6.4 9"/><path d="M15.4 8v12"/><path d="M23 20V6a4 4 0 0 1 4-4M20.8 8h4.4"/><path d="M32.8 20V6a4 4 0 0 1 4-4M30.6 8h4.4"/><path d="M40.4 14h12a6 6 0 1 0-1.76 4.24"/><path d="M60 2v14a4 4 0 0 0 4 4M57.8 8h4.4"/><circle cx="15.4" cy="2.6" r="1.736"/>';
-let markId = 0;
-const part = (x, y, name, inner) => `<g transform="translate(${x} ${y})"><g data-part="${name}"><g transform="translate(${-x} ${-y})">${inner}</g></g></g>`;
-function rig(under = '') {
-  const id = `mark-${markId++}`;
-  return `<mask id="${id}" maskUnits="userSpaceOnUse" x="-4" y="-4" width="32" height="32"><rect x="-4" y="-4" width="32" height="32" fill="#fff"/>${part(12.5, 8.2, 'eye', '<circle cx="12.5" cy="8.2" r="1"/>')}</mask>`
-    + '<g class="speed" stroke-width=".7" stroke-linecap="round"><path data-part="speed" d="M1 9h3.2"/><path data-part="speed" d="M0 13.5h4"/><path data-part="speed" d="M2 17.5h2.6"/></g>'
-    + under
-    + part(9, 21, 'whole', TEETH.map(([d, x, y]) => part(x, y, 'tooth', `<path d="${d}" stroke-width=".6"/>`)).join('')
-      + `<g mask="url(#${id})" fill="currentColor" stroke="currentColor"><path data-part="head" d="${BODY}"/>${part(10, 5.9, 'ear', `<path d="${EAR}"/>`)}</g>`);
-}
-document.getElementById('brand').outerHTML = `<svg class="brand-live" id="brand" data-style="mood" viewBox="0.6 -0.2 67.5 27.4" stroke-linejoin="round" overflow="visible">`
-  + rig('<path class="strand" d="M6.2 12.6C5 15 4.4 18.4 4.5 21.6V27.2"/>') + `<g class="word" transform="translate(27.25 6.29) scale(.6125)">${WORD}</g></svg>`;
-document.getElementById('runner').outerHTML = `<svg class="brand-live lines" data-style="run" viewBox="0.6 -0.2 24 24" stroke-linejoin="round" overflow="visible" aria-hidden="true">${rig()}</svg>`;
-const brand = document.getElementById('brand');
 
 /* ── Drawings made from a manifest ── */
 const ICON = {
@@ -631,7 +569,6 @@ function renderList() {
     const rest = members.filter((p) => !shown.includes(p));
     return `<section><h2>${t(`g_${group}`)}</h2>${shown.length ? `<div class="specs">${shown.map(spec).join('')}</div>` : ''}${rest.length ? `<div class="rows">${rest.map(row).join('')}</div>` : ''}</section>`;
   }).join('');
-  layout();
 }
 function remember() {
   const params = new URLSearchParams();
@@ -721,8 +658,8 @@ function renderDetail(p) {
       <div class="facts">${facts}</div>
     </section>
     <section><h2>${t('adds')}</h2>
-      ${looks ? `<div class="fits wide"><i class="plug"></i>${figure}</div><div class="ledger contrib" style="margin-top:34px">${list}</div>`
-        : figure ? `<div class="fits"><i class="plug"></i>${figure}<div class="ledger contrib">${list}</div></div>`
+      ${looks ? `<div class="fits wide">${figure}</div><div class="ledger contrib" style="margin-top:34px">${list}</div>`
+        : figure ? `<div class="fits">${figure}<div class="ledger contrib">${list}</div></div>`
         : `<div class="ledger contrib" style="margin-top:22px">${list}</div>`}
     </section>
     <section><h2>${t('access')}</h2>${access(p)}</section>
@@ -737,7 +674,7 @@ function renderDetail(p) {
 const detail = document.getElementById('detail');
 detail.addEventListener('click', (event) => {
   if (event.target.closest('#wear')) { wear(wearing ? null : byId.get(current).look); event.target.closest('#wear').setAttribute('aria-pressed', Boolean(wearing)); }
-  if (event.target.closest('#mode')) { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; if (wearing) wear(wearing); renderDetail(byId.get(current)); layout(); }
+  if (event.target.closest('#mode')) { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; if (wearing) wear(wearing); renderDetail(byId.get(current)) }
 });
 // Pointing at a contribution shows which slot of the workbench it fills.
 const point = (event, enter) => {
@@ -753,28 +690,7 @@ document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-copy]'); if (!button) return;
   navigator.clipboard?.writeText(button.dataset.copy);
   button.innerHTML = ICON.done; setTimeout(() => { button.innerHTML = ICON.copy; }, 1400);
-  if (!reduced) brand.animate([{ transform: 'none' }, { transform: 'translateY(-5px) rotate(-3deg)', offset: 0.4 }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.3,1)' });
 });
-
-/* ── The rail: from the lockup's strand to the last horse, written as the reader scrolls ── */
-const main = document.querySelector('main'), rail = document.querySelector('.rail'), ink = rail.firstElementChild, finish = document.querySelector('.finish');
-let railHeight = 0;
-function layout() {
-  railHeight = finish.getBoundingClientRect().top - main.getBoundingClientRect().top;
-  rail.style.height = `${railHeight}px`;
-  write();
-}
-function write() {
-  // On a page shorter than the window the line is simply complete.
-  const room = root.scrollHeight - innerHeight, share = room <= 0 ? 1 : 0.62 + 0.38 * Math.min(1, scrollY / room);
-  const done = Math.max(0, Math.min(1, (scrollY + innerHeight * share - main.offsetTop) / railHeight));
-  ink.style.transform = `scaleY(${done})`;
-  const tip = main.offsetTop + done * railHeight;
-  for (const head of document.querySelectorAll('h1, section > h2')) head.classList.toggle('on', head.getBoundingClientRect().top + scrollY + 12 <= tip);
-  finish.style.opacity = done >= 1 ? 1 : 0.2;
-}
-new ResizeObserver(layout).observe(main);
-addEventListener('scroll', write, { passive: true });
 
 /* ── Routes: #/ is the index (with its filters), #/<id> one package ── */
 let current = '', indexScroll = 0;
@@ -799,7 +715,6 @@ function route() {
   detail.hidden = !p;
   const back = !p && current;
   if (!p) current = '';
-  layout();
   scrollTo(0, back ? indexScroll : 0);
 }
 addEventListener('hashchange', route);
@@ -826,10 +741,10 @@ function setLang(next) {
   document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
   document.querySelectorAll('[data-h]').forEach((el) => { el.innerHTML = t(el.dataset.h); });
   input.placeholder = t('search'); input.setAttribute('aria-label', t('search'));
-  langButton.textContent = lang === 'zh' ? 'English' : '中文';
+  langButton.textContent = lang === 'zh' ? 'EN' : '中文';
   route();
 }
-langButton.onclick = () => { const y = scrollY; setLang(lang === 'zh' ? 'en' : 'zh'); scrollTo(0, y); };
+langButton.onclick = () => { const y = scrollY; setLang(lang === 'zh' ? 'en' : 'zh'); try { localStorage.setItem('riffet.site.lang', lang); } catch {} scrollTo(0, y); };
 setLang(lang);
 </script>
 </body>

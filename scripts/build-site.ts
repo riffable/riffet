@@ -1,5 +1,5 @@
-// Builds the public site: a copy of site/ plus the plugin index the marketplace page and every Riffet
-// read (docs/PLUGINS.md「插件市场」).
+// Builds the public site: a copy of site/, the features page generated from the READMEs (scripts/site-features.ts),
+// and the plugin index the marketplace page and every Riffet read (docs/PLUGINS.md「插件市场」).
 //
 //   pnpm build:site [--out dist/site] [--published <index url>|none]
 //
@@ -26,6 +26,7 @@ import { assetsOf, buildRegistry, writeIndex, type ExternalRecord, type IndexEnt
 import { satisfies } from '../packages/contracts/src/semver.js';
 import { builtinPlugins } from '../plugins/index.js';
 import { DEFAULT_PLUGIN_INDEX } from '../apps/server/src/plugins-host/market.js';
+import { buildFeatures } from './site-features.js';
 
 const root = resolve(import.meta.dirname, '..');
 const outFlag = process.argv.indexOf('--out');
@@ -34,6 +35,7 @@ const publishedFlag = process.argv.indexOf('--published');
 const published = publishedFlag >= 0 ? process.argv[publishedFlag + 1]! : DEFAULT_PLUGIN_INDEX;
 const repository = 'https://github.com/riffable/riffet';
 const registry = join(root, 'site/plugins/registry');
+const featuresTemplate = join(root, 'site/features/template.html');
 const pluginsDir = join(out, 'plugins');
 
 const gitDate = (path: string) => execFileSync('git', ['log', '-1', '--format=%ad', '--date=short', '--', path], { cwd: root, encoding: 'utf8' }).trim() || new Date().toISOString().slice(0, 10);
@@ -110,7 +112,8 @@ async function builtin(): Promise<IndexEntry[]> {
 
 async function main(): Promise<void> {
   await rm(out, { recursive: true, force: true });
-  await cp(join(root, 'site'), out, { recursive: true, filter: source => !source.startsWith(registry) });
+  await cp(join(root, 'site'), out, { recursive: true, filter: source => !source.startsWith(registry) && source !== featuresTemplate });
+  console.log(`${out}/features: ${await buildFeatures(root, out)}`);
   await mkdir(pluginsDir, { recursive: true });
   const plugins = await buildRegistry({
     registry, out: pluginsDir, published, carryForward: true, strictPublished: true,

@@ -1424,3 +1424,10 @@
 - **原因**：每个版本一个主仓 PR，开 PR 的 token 一直没有配置，迁移时的记录是手写的，之后每次发版都要人工同步；PR 只重复了构建时已做的下载和摘要核对。官方插件的代码审查在插件仓的 PR 里完成，主仓只需要决定收录哪些插件。
 - **否决**：把市场页和索引搬到 `riffet-plugins`（已发布的客户端读取的索引地址固定在 `https://riffable.github.io/riffet/plugins/index.json`，GitHub Pages 不能跨仓库重定向；索引还收录内置插件、主仓示例和第三方记录，校验与安装共用 `index-builder`）；配置开 PR 的 token 继续逐版本开 PR（仍要人工合并，token 需要推分支和开 PR 的权限）；对组织外仓库也自动读取 Release（新版本未经审查即上架）。
 - **规则**：[PLUGINS.md](../PLUGINS.md)「插件市场」；[PLUGIN_ARCHITECTURE.md](../PLUGIN_ARCHITECTURE.md)「官方可选插件仓库」；`scripts/build-site.ts`、`.github/workflows/pages.yml`。
+
+## 2026-12-03 · 公开站点改版：首页讲用法，功能页由 README 生成
+
+- **决定**：`site/index.html` 改为三幕滚动演示：一个会话在终端、Web、手机等形态与多台服务器之间的样子；同一段对话里的多个 Agent（每个 Agent 用自己的颜色写字，@ 提及与 Agent 调用各开一条支线，成员和辩论裁决由会话里的原话拼成）；主题与外观。新增功能页 `site/features/`，由 `scripts/site-features.ts` 在构建时从两份 README 的「功能」到「架构」之间生成（左侧目录、筛选、条目锚点），README 里的录屏在有 ffmpeg 时转成 MP4 发布。首页、功能页、插件市场页统一用 Riffet 默认主题的颜色，默认英语，与 README 一致；切换语言后记在浏览器里，三页共用。文案只写平实的陈述句。
+- **原因**：旧首页逐项罗列功能，和 README 重复；暖纸色只是早期站点沿用下来的，和产品界面不是一套。功能说明以 README 为唯一来源，站点不另写一份。
+- **否决**：首页继续按功能分节；功能页手写长文；按浏览器语言选默认语言（与 README 的默认语言不一致）；整页背景上的窗影、按时间变化的纸色等装饰（喧宾夺主）。
+- **规则**：[文案](system/content.md)；`site/index.html`、`site/features/template.html`、`scripts/site-features.ts`、`.github/workflows/pages.yml`。
