@@ -366,6 +366,39 @@ async function findLeakedTmuxForStateDir(stateDir: string): Promise<number[]> {
     || isSameOrInside(server.socket, stateCanonical)).map(server => server.pid);
 }
 
+/**
+ * Process groups whose command line names a path in the sandbox. The CLIs leave detached helpers that the
+ * tmux kill never reaches: Codex app-servers run in their own group by design (they outlive a service
+ * restart) and carry the sandbox's hook paths in argv. The runner's own group is never included.
+ */
+async function sandboxProcessGroups(roots: readonly string[]): Promise<number[]> {
+  if (process.platform === 'win32') return [];
+  const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,pgid=,command='], { maxBuffer: 16 << 20 }).catch(() => ({ stdout: '' }));
+  const rows = stdout.split('\n').flatMap(line => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    return match ? [{ pid: Number(match[1]), pgid: Number(match[2]), command: match[3]! }] : [];
+  });
+  const ownGroup = rows.find(row => row.pid === process.pid)?.pgid;
+  const groups = new Set<number>();
+  for (const row of rows) {
+    if (row.pid === process.pid || row.pid === process.ppid || row.pgid <= 1 || row.pgid === ownGroup) continue;
+    if (roots.some(root => row.command.includes(root))) groups.add(row.pgid);
+  }
+  return [...groups];
+}
+
+/** Ends what `sandboxProcessGroups` finds: SIGTERM, then SIGKILL for any group still alive after a grace period. */
+async function stopSandboxProcesses(roots: readonly string[]): Promise<number> {
+  const groups = await sandboxProcessGroups(roots);
+  const signal = (pgid: number, name: NodeJS.Signals) => { try { process.kill(-pgid, name); } catch { /* already gone */ } };
+  for (const pgid of groups) signal(pgid, 'SIGTERM');
+  for (let waited = 0; waited < 3_000 && (await sandboxProcessGroups(roots)).length; waited += 200) {
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  for (const pgid of await sandboxProcessGroups(roots)) signal(pgid, 'SIGKILL');
+  return groups.length;
+}
+
 function terminateChild(child: ChildProcess): void {
   if (child.killed || child.exitCode !== null) return;
   if (child.pid && process.platform !== 'win32') {
@@ -514,9 +547,13 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
         leakedTmux = true;
       }
 
+      const stray = await stopSandboxProcesses([...new Set([root, canonicalRoot])]);
+      if (stray) console.warn(`[cli-compat] stopped ${stray} process group(s) left running in the sandbox`);
+
       if (!keep) {
         assertIsolatedPath(canonicalRoot);
-        await rm(canonicalRoot, { recursive: true, force: true });
+        // A process that was just signalled may still be closing files in the tree.
+        await rm(canonicalRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }
       if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Failed to clean up compat sandbox services', { cause: cleanupErrors[0] });
 
