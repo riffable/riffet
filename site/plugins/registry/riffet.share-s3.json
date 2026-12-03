@@ -1,14 +1,10 @@
 {
   "id": "riffet.share-s3",
   "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3",
-  "readme": "https://raw.githubusercontent.com/riffable/riffet-plugins/share-s3/v1.0.1/plugins/share-s3/README.md",
   "license": "Apache-2.0",
-  "versions": [
-    {
-      "version": "1.0.1",
-      "date": "2026-11-30",
-      "archive": "https://github.com/riffable/riffet-plugins/releases/download/share-s3/v1.0.1/riffet.share-s3-1.0.1.tgz",
-      "integrity": "sha256-c45f021d95d4ad88ed3b80fa0e5e7dbb1f8c376e1af33dc5bf3b8ca4ccee89c4"
-    }
-  ]
+  "releases": {
+    "repository": "riffable/riffet-plugins",
+    "tag": "share-s3",
+    "readme": "plugins/share-s3/README.md"
+  }
 }

@@ -41,6 +41,8 @@ export interface BuildOptions {
   describe?(record: PathRecord, directory: string): { source?: string; date?: string; readmeBase?: string };
   /** An HTML rendering of the README Markdown, for a page that shows it. */
   html?(readme: string): string;
+  /** Turns a record of the caller's own kind into one of the two above, e.g. by reading a repository's releases. */
+  record?(name: string, record: Record<string, unknown>): Promise<PathRecord | ExternalRecord | undefined>;
   warn?(message: string): void;
 }
 
@@ -217,7 +219,8 @@ export async function buildRegistry(options: BuildOptions): Promise<IndexEntry[]
   const published = await readPublished(options.published ?? 'none', options.strictPublished === true, options.warn);
   const entries: IndexEntry[] = [];
   for (const name of (await readdir(options.registry)).filter(item => item.endsWith('.json')).sort()) {
-    const record = JSON.parse(await readFile(join(options.registry, name), 'utf8')) as PathRecord | ExternalRecord;
+    const raw = JSON.parse(await readFile(join(options.registry, name), 'utf8')) as Record<string, unknown>;
+    const record = (await options.record?.(name, raw)) ?? raw as unknown as PathRecord | ExternalRecord;
     const isPath = 'path' in record;
     const entry = isPath ? await local(options, name, record) : await external(options, name, record);
     if (`${entry.id}.json` !== name) fail(name, `the file must be named ${entry.id}.json`);

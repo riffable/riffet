@@ -1,14 +1,10 @@
 {
   "id": "riffet.android",
   "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/android",
-  "readme": "https://raw.githubusercontent.com/riffable/riffet-plugins/android/v0.6.1/plugins/android/README.md",
   "license": "Apache-2.0",
-  "versions": [
-    {
-      "version": "0.6.1",
-      "date": "2026-11-30",
-      "archive": "https://github.com/riffable/riffet-plugins/releases/download/android/v0.6.1/riffet.android-0.6.1.tgz",
-      "integrity": "sha256-cb71cb9bd673ac53f0ad2b38480a395ffa4197f8601fe8e3377563e744b75736"
-    }
-  ]
+  "releases": {
+    "repository": "riffable/riffet-plugins",
+    "tag": "android",
+    "readme": "plugins/android/README.md"
+  }
 }

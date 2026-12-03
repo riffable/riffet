@@ -289,6 +289,17 @@ Riffet 自带构建与打包工具，不依赖插件安装 CLI 或相邻源码 c
 }
 ```
 
+`riffable` 组织内的仓库可以不列版本，改写 `releases`，站点构建时读取该仓库打了 `<tag>/vX.Y.Z` 标签的正式 Release（草稿和预发布不算），归档取 `<id>-<版本>.tgz`，摘要取 Release 说明里的 ``Integrity: `sha256-…` `` 一行，之后的核对与固定版本记录相同：
+
+```json
+{
+  "id": "riffet.android",
+  "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/android",
+  "license": "Apache-2.0",
+  "releases": { "repository": "riffable/riffet-plugins", "tag": "android", "readme": "plugins/android/README.md" }
+}
+```
+
 `versions` 新版本在前，顺序不对则构建失败。构建会下载每个归档、核对 ID、版本与摘要，不符则失败；已在公共索引里的版本内容不能再变（本仓库的包改了文件就要升版本），`--published none` 跳过这项检查。说明的相对链接改为指向源码；索引同时带 Markdown 原文（客户端用自己的渲染器）和页面用的 HTML（原始 HTML 与不安全的链接协议被去掉）。本仓库里的包只写 `{ "path": "examples/plugins/echo" }`（相对仓库根目录），构建时打包并由站点托管。内置插件自动列出，标为随 Riffet 提供。构建逻辑与 `riffet plugin index build` 共用（`apps/server/src/plugins-host/index-builder.ts`），站点另加内置插件、页面用的 HTML 和 `page`。
 
 ## 版本、回滚与数据

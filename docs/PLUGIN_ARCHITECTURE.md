@@ -456,7 +456,7 @@ Web 和 macOS 在工作台侧栏提供独立「插件」入口，命令面板也
 1. 在插件仓建 `plugins/<name>/`，从相近的插件复制最小文件集。在 `riffet-plugin.json` 声明唯一 ID、版本、宿主接口要求和能力。纯资源插件只需 manifest、资源、说明和许可。代码插件再加入口和依赖。
 2. 本地用 `riffet plugin dev plugins/<name>` 调试。PR 的 CI 按变更目录发现插件，检查 ID 冲突，执行适用的类型检查和已有测试，用 `riffet plugin pack` 打包，并在独立状态目录安装归档。共享 SDK 或构建依赖变动时，检查所有受影响的插件。
 3. 合并后，维护者为单个插件打标签，例如 `appearance-paper/v1.0.2`。共用的发布工作流从标签定位目录，核对版本与 manifest 一致，再将归档上传到该标签的 GitHub Release。重试时核对已发布版本的完整性摘要，内容有变动就升版本。
-4. 发布工作流生成主仓的市场 PR，更新 `site/plugins/registry/<id>.json`，写入版本、日期、Release 归档地址和 `pack` 输出的完整性摘要。主仓 PR 工作流（`plugin-registry.yml`）验证归档后合并，由现有 Pages 工作流更新市场。
+4. 发布工作流把 `pack` 输出的完整性摘要写进 Release 说明，再触发主仓的 Pages 工作流（插件仓 secret `RIFFET_PAGES_TOKEN`，只需 `riffable/riffet` 的 Actions 写权限）。站点构建按主仓 `site/plugins/registry/<id>.json` 的 `releases` 记录读取该插件的全部正式 Release，核对归档后更新市场；Pages 每天另有一次定时构建，触发失败时最晚次日上架。新版本不改主仓；新增插件时在主仓加一条 `releases` 记录。
 
 代码插件面向当前发布版 Riffet 开发和验证。主仓用 `pnpm build:plugin-sdk` 生成 SDK 归档并随宿主 Release 发布，插件仓按需引入，并在共享锁文件中固定依赖。插件需要新的宿主能力时，先在主仓补通用接口，发布对应的 SDK 和宿主版本。
 

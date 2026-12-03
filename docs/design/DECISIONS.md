@@ -1417,3 +1417,10 @@
 - **否决**：在预览里点元素直接切换（开关列表更容易扫读，也能用键盘）；调整顺序（顺序按视觉权重定，发送键旁不能出现同等权重的东西）；让输入框、「+」、发送键、回答操作和「正在处理」可关（关掉后会话无法使用）；模型按钮本身可关（会话里没有别处换模型）；存一份「隐藏列表」（默认关闭的项无法表达，以后新增的默认关闭项会对已保存过的人显示出来）。
 - **范围**：Web、Mac。Mac 只列它画出的部分（计时、速度、时间、稍后发送、权限、全屏、上下文用量），没有实时预览，也还没有 token 数和模型参数；Mac 只提交它改的那一项，其他项保持原样。手机暂不做。
 - **规则**：[界面](system/surfaces.md) §1.8「不默认加常驻按钮」、「模型」，[模式](system/patterns.md) §1.3。代码见 `apps/web/src/app/settings/SessionViewSection.tsx`、`apps/web/src/app/session/sessionViewPrefs.ts`、`packages/contracts/src/settings.ts`（`SESSION_VIEW_DEFAULTS`）、`apps/macos/Riffet/Features/Settings/SessionViewSettings.swift`。
+
+## 2026-12-03 · 官方插件的新版本按 Release 自动上架
+
+- **决定**：主仓 `site/plugins/registry/<id>.json` 对 `riffable` 组织内仓库的插件改用 `releases` 记录（`{ id, source, license, releases: { repository, tag, readme } }`）：站点构建从该仓库读取打了 `<tag>/vX.Y.Z` 标签的正式 Release，归档取 `<id>-<版本>.tgz`，完整性摘要取发布工作流写在 Release 说明里的 `Integrity:` 行，再按固定版本记录同样下载、核对，并与已发布索引比对（同一版本内容不能变）。新版本不再改主仓；新增一个官方插件仍要在主仓加一条记录。`riffet-plugins` 发版后用只有 `riffable/riffet` Actions 写权限的 token 触发 Pages 工作流，Pages 另有每天一次的定时构建兜底。组织外的仓库仍写固定版本，经 PR 收录。修改 2026-11-30「官方可选插件迁入独立仓库」中「主仓 registry 以 `ExternalRecord` 指向其 Release 归档并由 `plugin-registry.yml` 在 PR 阶段校验」。
+- **原因**：每个版本一个主仓 PR，开 PR 的 token 一直没有配置，迁移时的记录是手写的，之后每次发版都要人工同步；PR 只重复了构建时已做的下载和摘要核对。官方插件的代码审查在插件仓的 PR 里完成，主仓只需要决定收录哪些插件。
+- **否决**：把市场页和索引搬到 `riffet-plugins`（已发布的客户端读取的索引地址固定在 `https://riffable.github.io/riffet/plugins/index.json`，GitHub Pages 不能跨仓库重定向；索引还收录内置插件、主仓示例和第三方记录，校验与安装共用 `index-builder`）；配置开 PR 的 token 继续逐版本开 PR（仍要人工合并，token 需要推分支和开 PR 的权限）；对组织外仓库也自动读取 Release（新版本未经审查即上架）。
+- **规则**：[PLUGINS.md](../PLUGINS.md)「插件市场」；[PLUGIN_ARCHITECTURE.md](../PLUGIN_ARCHITECTURE.md)「官方可选插件仓库」；`scripts/build-site.ts`、`.github/workflows/pages.yml`。

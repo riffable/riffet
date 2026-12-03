@@ -8,7 +8,11 @@ on:
     paths: ['site/**', 'examples/plugins/**', 'plugins/**', 'packages/plugin-api/**', 'apps/server/src/plugins-host/**', 'scripts/build-site.ts', 'scripts/build-appcast.ts', '.github/workflows/pages.yml']
   # The release workflow deploys again once a release is published, so its Mac update joins the appcast.
   workflow_call:
+  # riffable/riffet-plugins dispatches this after it releases a plugin, so the new version joins the index.
   workflow_dispatch:
+  # In case a dispatch was missed (an expired token, an outage): the index is rebuilt from the releases once a day.
+  schedule:
+    - cron: '23 4 * * *'
 
 concurrency:
   group: pages
@@ -43,6 +47,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Site and plugin index
         run: pnpm build:site --out dist/site
+        env:
+          # Official plugins are listed from riffable/riffet-plugins releases.
+          GITHUB_TOKEN: ${{ github.token }}
       # Every deployment replaces the whole site, so the Sparkle feed is rebuilt from the published
       # releases each time rather than kept anywhere else.
       - name: Mac update feed

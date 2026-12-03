@@ -1,14 +1,10 @@
 {
   "id": "riffet.avatars-dicebear",
   "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/avatars-dicebear",
-  "readme": "https://raw.githubusercontent.com/riffable/riffet-plugins/avatars-dicebear/v1.0.0/plugins/avatars-dicebear/README.md",
   "license": "Apache-2.0",
-  "versions": [
-    {
-      "version": "1.0.0",
-      "date": "2026-11-30",
-      "archive": "https://github.com/riffable/riffet-plugins/releases/download/avatars-dicebear/v1.0.0/riffet.avatars-dicebear-1.0.0.tgz",
-      "integrity": "sha256-ecb0f4e6b6a6d9493f39f45c2a64ca0c0241b6718799fa0a948438671f575617"
-    }
-  ]
+  "releases": {
+    "repository": "riffable/riffet-plugins",
+    "tag": "avatars-dicebear",
+    "readme": "plugins/avatars-dicebear/README.md"
+  }
 }
