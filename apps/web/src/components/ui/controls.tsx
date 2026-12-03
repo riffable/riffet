@@ -129,7 +129,7 @@ export function spinnerRef(node: HTMLSpanElement | null) {
 
 export function Spinner({ className }: { className?: string }) {
   return (
-    <span ref={spinnerRef} aria-hidden className={cn('ui-spinner block size-3.5 text-fg-3', className)}>
+    <span ref={spinnerRef} aria-hidden className={cn('ui-spinner grid size-3.5 place-items-center text-fg-3', className)}>
       <IconLoaderCircle className="size-full" />
     </span>
   );

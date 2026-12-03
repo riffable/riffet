@@ -2313,6 +2313,12 @@ html:root {
   will-change: transform;
 }
 
+.ui-spinner > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* The conversation canvas. Its ground has three steps: the desk under everything, with the dots; the
    paper each conversation lies on, a step lighter; and the answer cards, a step above that. In dark
    mode the desk sinks to the page colour so the paper keeps its step below the cards. */
