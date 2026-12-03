@@ -17,7 +17,9 @@ export type SecurityEventKind =
   | 'access-denied'
   | 'terminal-opened'
   | 'remote-exec'
-  | 'secret-revealed';
+  | 'secret-revealed'
+  /** A webhook endpoint was created or deleted, or its secret rotated (`detail`); `subject` is its name. */
+  | 'webhook-changed';
 
 /** Who did it, as far as the server could tell. */
 export interface SecurityActor {

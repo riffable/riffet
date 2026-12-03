@@ -9,7 +9,7 @@ import {
   Paperclip, Pause, PencilLine, PictureInPicture2, Pin, PinOff, Play, Plus, Printer, Regex, Repeat, RotateCw, Rows2, Save,
   Search, Send, Server, Settings, Settings2, ShieldCheck, Shrink, Slash, Smartphone, Sparkle,
   Sparkles, Square, SquareArrowOutUpRight, TextQuote, SquareKanban, List, Inbox, SwatchBook, SquareCheck, SquarePen, SquareTerminal, Star, Sun, Tag, Target, Terminal,
-  Timer, Trash2, Undo2, Unlock, Upload, User, Volume2, WholeWord, Workflow, WrapText, Wrench, Zap,
+  Timer, Trash2, Undo2, Unlock, Upload, User, Volume2, Webhook, WholeWord, Workflow, WrapText, Wrench, Zap,
   FileSearch, FolderSearch, ListTree, TextSelect, CopyX, ArrowRightToLine, SquareX, ChevronsUpDown, Hash,
   createLucideIcon,
 } from 'lucide-react';
@@ -148,6 +148,7 @@ export const IconSave = icon(Save);
 export const IconSearch = icon(Search);
 export const IconServer = icon(Server);
 export const IconLink = icon(Link);
+export const IconWebhook = icon(Webhook);
 export const IconUnlink = icon(Unlink);
 export const IconSettings = icon(Settings);
 export const IconSettings2 = icon(Settings2);

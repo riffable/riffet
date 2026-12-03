@@ -41,8 +41,12 @@ export function registerSecretRoutes(app: FastifyInstance, deps: RouteDeps): voi
         const key = requireString(ref.key, 'key', 64);
         return { value: deps.channels.secret(accountId, key), subject: `channel ${accountId} ${key}` };
       }
+      case 'webhook': {
+        const endpointId = requireString(ref.endpointId, 'endpointId', 64);
+        return { value: deps.webhooks.secret(endpointId), subject: `webhook ${endpointId}` };
+      }
       default:
-        throw new AppError('INVALID_SECRET_REF', 'kind must be provider, voice, plugin or channel');
+        throw new AppError('INVALID_SECRET_REF', 'kind must be provider, voice, plugin, channel or webhook');
     }
   }
 }

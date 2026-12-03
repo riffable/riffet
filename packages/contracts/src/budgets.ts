@@ -205,6 +205,20 @@ export const ASSISTANT_BUDGET = {
   servedFileBytes: 50 * MIB,
 } as const;
 
+/** Inbound webhooks (docs/WEBHOOKS.md). */
+export const WEBHOOK_BUDGET = {
+  /** Endpoints on one server. */
+  endpoints: 20,
+  /** Largest request body accepted; a larger one is refused with 413 before it is read. */
+  bodyBytes: 1 * MIB,
+  /** Deliveries one endpoint takes in a minute; more get 429. */
+  deliveriesPerMinute: 60,
+  /** Deliveries remembered per endpoint for its log and for dropping repeats. */
+  keptDeliveries: 50,
+  /** Characters of a delivery's payload a run is shown; the rest is cut. */
+  payloadChars: 12_000,
+} as const;
+
 /** What session references (`@` another conversation) capture from their sources (docs/guide/performance.md §2). */
 export const SESSION_REFERENCE_BUDGET = {
   /** References one message may carry. */

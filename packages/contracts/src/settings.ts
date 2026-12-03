@@ -181,10 +181,13 @@ export type AssistantDelegationTrigger =
   | { kind: 'page'; url: string; everyMinutes?: number }
   | { kind: 'task-status'; workItemId: string; taskNumber: number; status: WorkItemStatus }
   /** An event a plugin emits (`host.assistant.emit`); `topic` is a declared `contributes.assistantEvents` id. */
-  | { kind: 'plugin-event'; topic: string };
+  | { kind: 'plugin-event'; topic: string }
+  /** A delivery to one of this server's webhook endpoints (docs/WEBHOOKS.md). */
+  | { kind: 'webhook'; endpointId: string };
 /**
  * Something the owner handed the 助理 to follow over time (docs/ASSISTANT.md §7.3). It ends on `until`,
  * or when the owner or the 助理 ends it. `cursor` holds a release tag, page digest, or last consumed task event id.
+ * Only a `webhook` delegation may have no `until`: it then runs until it is ended, its cost bounded by the member's daily runs.
  */
 export interface AssistantDelegation {
   id: string;
@@ -194,7 +197,7 @@ export interface AssistantDelegation {
   /** What is worth acting on, and what is worth telling the owner about. */
   attention: string;
   trigger: AssistantDelegationTrigger;
-  until: string;
+  until?: string;
   state: 'active' | 'ended';
   endedReason?: 'expired' | 'owner' | 'assistant' | 'task-deleted';
   cursor?: string;

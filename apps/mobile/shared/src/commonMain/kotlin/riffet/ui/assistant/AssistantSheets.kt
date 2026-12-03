@@ -226,6 +226,7 @@ private fun triggerLabel(item: AssistantDelegation): String {
         "schedule" -> stringResource(Res.string.assistant_trigger_schedule, trigger.cron.orEmpty())
         "github-release" -> stringResource(Res.string.assistant_trigger_release, trigger.repo.orEmpty())
         "plugin-event" -> trigger.topic.orEmpty()
+        "webhook" -> "Webhook"
         "task-status" -> {
             val number = trigger.taskNumber ?: return ""
             val status = when (trigger.status) {

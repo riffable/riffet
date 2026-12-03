@@ -8,7 +8,8 @@ export type SecretRef =
   | { kind: 'provider'; backendId: string; profileId: string }
   | { kind: 'voice' }
   | { kind: 'plugin'; pluginId: string; key: string }
-  | { kind: 'channel'; accountId: string; key: string };
+  | { kind: 'channel'; accountId: string; key: string }
+  | { kind: 'webhook'; endpointId: string };
 
 /** `POST /api/settings/secrets/reveal`. */
 export interface SecretRevealResponse { value: string }

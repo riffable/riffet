@@ -33,6 +33,11 @@ msgstr "，含内边距"
 msgid "“{name}”会从所有设备上移除，正在使用它的设备会回到 Riffet。"
 msgstr "“{name}”会从所有设备上移除，正在使用它的设备会回到 Riffet。"
 
+#. placeholder {0}: delivery.delegations
+#: src/app/settings/WebhooksSection.tsx
+msgid "{0, plural, other {交给了 # 项委托}}"
+msgstr "{0, plural, other {交给了 # 项委托}}"
+
 #. placeholder {0}: knownSource(named)?.label ?? named
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "{0} · 不可用"
@@ -139,6 +144,11 @@ msgstr "{0} 操作本机"
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "{0} 条"
 msgstr "{0} 条"
+
+#. placeholder {0}: endpoint?.name
+#: src/app/settings/WebhooksSection.tsx
+msgid "{0} 的投递记录"
+msgstr "{0} 的投递记录"
 
 #. placeholder {0}: ANDROID_STYLES.length
 #: src/app/design/android/StylesChapter.tsx
@@ -390,6 +400,10 @@ msgstr "AgentLogo 在内置 id 上等同 AgentMark，插件 Agent 画它声明�
 msgid "Android 不手写这些值：改源文件，运行生成器，再用 --check 确认生成物最新。"
 msgstr "Android 不手写这些值：改源文件，运行生成器，再用 --check 确认生成物最新。"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "Bearer 令牌"
+msgstr "Bearer 令牌"
+
 #: src/app/design/components/NavigationChapter.tsx
 msgid "bg-active，文字 fg；调用方传对应的 ARIA。"
 msgstr "bg-active，文字 fg；调用方传对应的 ARIA。"
@@ -476,6 +490,10 @@ msgstr "Git 面板整块用英文"
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "hero，文本区下限 76，居中"
 msgstr "hero，文本区下限 76，居中"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "HMAC-SHA256 签名"
+msgstr "HMAC-SHA256 签名"
 
 #: src/app/settings/ThemeEditor.tsx
 msgid "id 必须是 custom- 加 8–64 位小写字母、数字或连字符"
@@ -653,6 +671,10 @@ msgstr "Web、Mac"
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "Web、Mac、手机"
 msgstr "Web、Mac、手机"
+
+#: src/app/settings/settingsSections.ts
+msgid "Webhook"
+msgstr "Webhook"
 
 #: src/app/design/overview/SystemChapter.tsx
 msgid "一个可复用的部件"
@@ -867,6 +889,10 @@ msgstr "不可用"
 #: src/app/settings/PreferencesSections.tsx
 msgid "不支持"
 msgstr "不支持"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "不是 JSON"
+msgstr "不是 JSON"
 
 #: src/app/design/patterns/KeyboardChapter.tsx
 msgid "不是可用的组合"
@@ -1148,6 +1174,14 @@ msgstr "主题说明"
 msgid "主题颜色写入 Mac、Android、iOS 与 Web 的主题文件"
 msgstr "主题颜色写入 Mac、Android、iOS 与 Web 的主题文件"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "事件"
+msgstr "事件"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "事件名"
+msgstr "事件名"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "事件循环延迟"
 msgstr "事件循环延迟"
@@ -1322,6 +1356,10 @@ msgstr "代码高亮"
 #: src/app/settings/ThemeEditor.tsx
 msgid "代码高亮（14 色）"
 msgstr "代码高亮（14 色）"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "令牌"
+msgstr "令牌"
 
 #: src/app/settings/SettingsPage.tsx
 msgid "以弹窗打开"
@@ -1627,6 +1665,7 @@ msgstr "侧边面板"
 #: src/app/settings/PushKeySection.tsx
 #: src/app/settings/ThemeEditor.tsx
 #: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "保存"
 msgstr "保存"
 
@@ -1905,6 +1944,7 @@ msgstr "全选本页"
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SearchChapter.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "全部"
 msgstr "全部"
 
@@ -2138,6 +2178,10 @@ msgstr "最近一次：{0}"
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "最近会话"
 msgstr "最近会话"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "最近投递"
+msgstr "最近投递"
 
 #: src/app/design/patterns/SearchChapter.tsx
 msgid "最近搜索"
@@ -2378,6 +2422,7 @@ msgstr "创建应用"
 #: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "删除"
 msgstr "删除"
 
@@ -2387,6 +2432,11 @@ msgstr "删除"
 msgctxt "settings-delete-action"
 msgid "删除"
 msgstr "删除"
+
+#. placeholder {0}: endpoint.name
+#: src/app/settings/WebhooksSection.tsx
+msgid "删除 {0}？"
+msgstr "删除 {0}？"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "删除 {displayName}？"
@@ -2404,6 +2454,10 @@ msgstr "删除「{0}」？"
 #: src/app/settings/ThemeEditor.tsx
 msgid "删除主题？"
 msgstr "删除主题？"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "删除了 Webhook {subject}"
+msgstr "删除了 Webhook {subject}"
 
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/ConfirmChapter.tsx
@@ -2706,6 +2760,10 @@ msgstr "反馈出现在发生的地方：错误贴着字段，结果在浮出的
 msgid "反馈放在哪里"
 msgstr "反馈放在哪里"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "发到这个地址的投递会被拒绝，接收它的委托不再触发"
+msgstr "发到这个地址的投递会被拒绝，接收它的委托不再触发"
+
 #: src/app/settings/UpdateSection.tsx
 msgid "发布 tag 冲突"
 msgstr "发布 tag 冲突"
@@ -2810,6 +2868,7 @@ msgstr "取得一个值的控件。字段共用 fieldClass 的外观，聚焦时
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/ShortcutSettings.tsx
 #: src/app/settings/StorageSection.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "取消"
 msgstr "取消"
 
@@ -3082,6 +3141,7 @@ msgstr "同色的两种状态靠实心与空心区分；脉动用于仍在进行
 #: src/app/settings/ProfileSection.tsx
 #: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/ThemeEditor.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "名称"
 msgstr "名称"
 
@@ -3487,6 +3547,7 @@ msgstr "在飞书聊天里以本人身份回复或生成待审草稿"
 
 #: src/app/settings/PairingDialogs.tsx
 #: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "地址"
 msgstr "地址"
 
@@ -3786,6 +3847,7 @@ msgstr "安装到当前连接的服务器"
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/LinksSection.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "完成"
 msgstr "完成"
 
@@ -4340,6 +4402,10 @@ msgstr "已开始 {0} 次，{1} 次在等"
 msgid "已归档"
 msgstr "已归档"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "已忽略"
+msgstr "已忽略"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "已打开"
 msgstr "已打开"
@@ -4585,6 +4651,10 @@ msgstr "底部面板"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "延迟"
 msgstr "延迟"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "建好后，让团队成员建一项委托来接收它的投递"
+msgstr "建好后，让团队成员建一项委托来接收它的投递"
 
 #: src/app/design/components/InputsChapter.tsx
 msgid "开"
@@ -5122,6 +5192,14 @@ msgstr "把超时统一成一个常量"
 #: src/app/settings/ThemeEditor.tsx
 msgid "把配色改成画板"
 msgstr "把配色改成画板"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "投递 ID"
+msgstr "投递 ID"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "投递记录"
+msgstr "投递记录"
 
 #: src/app/design/android/OverlayChapter.tsx
 #: src/app/design/mac/OverlayChapter.tsx
@@ -5847,13 +5925,22 @@ msgstr "新增一种模式"
 #: src/app/design/components/ActionsChapter.tsx
 #: src/app/design/overview/SystemChapter.tsx
 #: src/app/design/patterns/PagesChapter.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "新建"
 msgstr "新建"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "新建 Webhook"
+msgstr "新建 Webhook"
 
 #: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "新建主题"
 msgstr "新建主题"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "新建了 Webhook {subject}"
+msgstr "新建了 Webhook {subject}"
 
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "新建任务"
@@ -5922,6 +6009,7 @@ msgstr "无法互联"
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/channels/CardSettings.tsx
 #: src/app/settings/LinksSection.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "无法保存"
 msgstr "无法保存"
 
@@ -6003,6 +6091,7 @@ msgid "无法保存默认提供商"
 msgstr "无法保存默认提供商"
 
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "无法删除"
 msgstr "无法删除"
 
@@ -6066,6 +6155,10 @@ msgstr "无法整理存储空间"
 msgid "无法断开互联"
 msgstr "无法断开互联"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "无法更换密钥"
+msgstr "无法更换密钥"
+
 #: src/app/settings/UpdateSection.tsx
 msgid "无法检查更新"
 msgstr "无法检查更新"
@@ -6126,6 +6219,10 @@ msgstr "无法计算"
 msgctxt "settings-build-read-failed"
 msgid "无法读取"
 msgstr "无法读取"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "无法读取 Webhook"
+msgstr "无法读取 Webhook"
 
 #: src/app/settings/LinksSection.tsx
 msgid "无法读取互联的服务器"
@@ -6231,6 +6328,10 @@ msgstr "日志与诊断"
 #: src/app/settings/TitleRulesSection.tsx
 msgid "日期"
 msgstr "日期"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "旧密钥立即失效，发送方要改用新密钥"
+msgstr "旧密钥立即失效，发送方要改用新密钥"
 
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/foundations/MotionChapter.tsx
@@ -6378,8 +6479,22 @@ msgstr "更多"
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "更多操作"
 msgstr "更多操作"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "更换"
+msgstr "更换"
+
+#. placeholder {0}: endpoint.name
+#: src/app/settings/WebhooksSection.tsx
+msgid "更换 {0} 的密钥？"
+msgstr "更换 {0} 的密钥？"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "更换了 Webhook {subject} 的密钥"
+msgstr "更换了 Webhook {subject} 的密钥"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "更换凭据"
@@ -6392,6 +6507,10 @@ msgstr "更换后会切换账号与原生历史范围"
 #: src/app/settings/ProfileSection.tsx
 msgid "更换头像"
 msgstr "更换头像"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "更换密钥"
+msgstr "更换密钥"
 
 #: src/app/design/components/NavigationChapter.tsx
 #: src/app/settings/UpdateSection.tsx
@@ -6877,6 +6996,14 @@ msgstr "标题陈述要发生的事，按钮是动词加对象。"
 msgid "栏标题"
 msgstr "栏标题"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "校验"
+msgstr "校验"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "校验未通过"
+msgstr "校验未通过"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "样例"
 msgstr "样例"
@@ -7267,6 +7394,10 @@ msgstr "没有半档字号：11.5 并入 12，12.5 并入 13"
 msgid "没有可用的辅助模型"
 msgstr "没有可用的辅助模型"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "没有委托接收"
+msgstr "没有委托接收"
+
 #: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/settings/DevicesSection.tsx
 msgid "没有已配对的设备"
@@ -7283,6 +7414,7 @@ msgstr "没有符合条件的收藏"
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/SecurityLog.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "没有记录"
 msgstr "没有记录"
 
@@ -7798,6 +7930,10 @@ msgstr "留空则使用服务器解析出的凭据"
 msgid "留空则沿用 CLI 自己的默认值。"
 msgstr "留空则沿用 CLI 自己的默认值。"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "留空时接收全部事件"
+msgstr "留空时接收全部事件"
+
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "留空沿用服务器启动环境中的 CLI"
 msgstr "留空沿用服务器启动环境中的 CLI"
@@ -8251,6 +8387,14 @@ msgstr "筛选的选项固定且少，用分段控件；更多条件收进图标
 msgid "筛选胶囊没选中时只是文字，选中的一个有底，选中底滑到新的位置"
 msgstr "筛选胶囊没选中时只是文字，选中的一个有底，选中底滑到新的位置"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "签名"
+msgstr "签名"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "签名密钥"
+msgstr "签名密钥"
+
 #: src/app/design/android/PhoneMiniature.tsx
 msgid "简体中文"
 msgstr "简体中文"
@@ -8539,6 +8683,7 @@ msgstr "缓慢淡入淡出"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/LinksSection.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "编辑"
 msgstr "编辑"
 
@@ -9212,6 +9357,10 @@ msgstr "请求"
 msgid "请求与延迟"
 msgstr "请求与延迟"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "请求头"
+msgstr "请求头"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "请求数"
 msgstr "请求数"
@@ -9316,6 +9465,10 @@ msgstr "起始 · 读取中"
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "起始输入与模型菜单"
 msgstr "起始输入与模型菜单"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "超出频率上限"
+msgstr "超出频率上限"
 
 #: src/app/design/android/OverlayChapter.tsx
 msgid "超大字体时确认框的操作改为竖排"
@@ -9648,6 +9801,10 @@ msgstr "返回设置分区"
 msgid "还有 {0} 处问题…"
 msgstr "还有 {0} 处问题…"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "还没有 Webhook"
+msgstr "还没有 Webhook"
+
 #: src/app/settings/channels/BotDetail.tsx
 msgid "还没有人"
 msgstr "还没有人"
@@ -9655,6 +9812,10 @@ msgstr "还没有人"
 #: src/app/settings/ServiceCharts.tsx
 msgid "还没有完成的请求"
 msgstr "还没有完成的请求"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "还没有投递"
+msgstr "还没有投递"
 
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "还没有提供商"
@@ -9728,6 +9889,10 @@ msgstr "这套主题"
 #: src/app/settings/ThemeEditor.tsx
 msgid "这套主题已经被其他设备删除，请重新加载主题库。"
 msgstr "这套主题已经被其他设备删除，请重新加载主题库。"
+
+#: src/app/settings/WebhooksSection.tsx
+msgid "这是本机地址；发送方要用它能访问到的地址"
+msgstr "这是本机地址；发送方要用它能访问到的地址"
 
 #: src/app/design/components/FeedbackChapter.tsx
 msgid "这段历史来自导入的终端会话。"
@@ -10088,6 +10253,10 @@ msgstr "重命名会话"
 msgid "重命名会话的弹窗"
 msgstr "重命名会话的弹窗"
 
+#: src/app/settings/WebhooksSection.tsx
+msgid "重复投递"
+msgstr "重复投递"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "重新加载最新版"
 msgstr "重新加载最新版"
@@ -10133,6 +10302,7 @@ msgstr "重新统计"
 #: src/app/settings/ProviderUsage.tsx
 #: src/app/settings/ServiceStatusSection.tsx
 #: src/app/settings/StorageSection.tsx
+#: src/app/settings/WebhooksSection.tsx
 msgid "重试"
 msgstr "重试"
 

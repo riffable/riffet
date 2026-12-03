@@ -26,6 +26,7 @@ import { SharesSection } from '../shares/SharesSection';
 import { ChannelsSection } from './ChannelsSection';
 import { DevicesSection } from './DevicesSection';
 import { LinksSection } from './LinksSection';
+import { WebhooksSection } from './WebhooksSection';
 import { TabsSection } from './TabsSection';
 import { ShortcutSettings } from './ShortcutSettings';
 import { ViewsSection } from './ViewsSection';
@@ -210,6 +211,7 @@ function SettingsSectionBody({
       {section === 'shares' && <SharesSection />}
       {section === 'devices' && <DevicesSection settings={settings} onSaved={onSettingsChanged} />}
       {section === 'links' && <LinksSection />}
+      {section === 'webhooks' && <WebhooksSection />}
       {section === 'channels' && <ChannelsSection />}
       {section === 'service' && <div className="flex flex-col gap-6"><ReclaimSection settings={settings} onSaved={onSettingsChanged} onError={onError} /><Suspense fallback={sectionFallback}><ServiceStatusSection /></Suspense></div>}
       {section === 'storage' && <Suspense fallback={sectionFallback}><StorageSection /></Suspense>}

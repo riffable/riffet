@@ -120,6 +120,7 @@ data class AssistantDelegationTrigger(
     val taskNumber: Int? = null,
     val status: String? = null,
     val topic: String? = null,
+    val endpointId: String? = null,
 )
 
 /** Something the owner handed the 助理 to follow over time (docs/ASSISTANT.md §7.3). */
@@ -129,7 +130,8 @@ data class AssistantDelegation(
     val goal: String,
     val attention: String = "",
     val trigger: AssistantDelegationTrigger,
-    val until: String,
+    /** Absent on a webhook delegation that runs until it is ended. */
+    val until: String? = null,
     /** `active` or `ended`. */
     val state: String,
     val endedReason: String? = null,

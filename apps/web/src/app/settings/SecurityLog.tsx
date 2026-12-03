@@ -42,6 +42,7 @@ export function SecurityLog() {
       case 'terminal-opened': return t`打开了终端`;
       case 'remote-exec': return event.detail === 'shell' ? t`打开了远程终端` : t`远程执行 ${event.detail ?? ''}`;
       case 'secret-revealed': return t`读取了密钥 ${subject}`;
+      case 'webhook-changed': return event.detail === 'deleted' ? t`删除了 Webhook ${subject}` : event.detail === 'secret-rotated' ? t`更换了 Webhook ${subject} 的密钥` : t`新建了 Webhook ${subject}`;
     }
   };
   const actor = (event: SecurityEvent) => [event.actor.name, event.actor.address].filter(Boolean).join(' · ');

@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID, WEBHOOK_BUDGET, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 
 /*
  * Delegations (docs/ASSISTANT.md §7.3): what the owner handed the 助理 to follow over time. The server checks each
- * one's trigger itself and starts a background run when it fires: a time, a release, a page change, a task status or an event a plugin emits.
+ * one's trigger itself and starts a background run when it fires: a time, a release, a page change, a task status, an event a plugin emits
+ * or a delivery to a webhook endpoint (docs/WEBHOOKS.md).
  */
 
 const DEFAULT_EVERY_MINUTES = 60;
@@ -22,6 +23,9 @@ export interface DelegationFire { delegation: AssistantDelegation; reason: strin
 type TaskStatusTrigger = Extract<AssistantDelegationTrigger, { kind: 'task-status' }>;
 type TaskStatusEvent = Extract<WorkItemEvent, { kind: 'status' }>;
 const pluginEventKey = (delegationId: string) => `delegation-event:${delegationId}:`;
+const webhookKey = (delegationId: string) => `delegation-webhook:${delegationId}:`;
+/** When a delegation ends by itself; one without `until` (only a webhook's) never does. */
+const deadline = (delegation: Pick<AssistantDelegation, 'until'>): number => (delegation.until ? Date.parse(delegation.until) : Number.MAX_SAFE_INTEGER);
 
 export interface AssistantDelegationsDeps {
   store: Store;
@@ -37,6 +41,8 @@ export interface AssistantDelegationsDeps {
   };
   /** Plugin events (`host.assistant.emit`): which topics an enabled plugin declares, and how many runs of a delegation are still queued or going. */
   pluginEvents?: { declared(topic: string): boolean; backlog(delegationId: string): number };
+  /** Webhook endpoints a trigger may name (`assistant/webhooks.ts`). */
+  webhooks?: { exists(endpointId: string): boolean };
   /** Current lifecycle state of a delegation's owning member: paused skips polling/events; deleted ends open delegations. */
   memberState?(memberId: string): 'active' | 'paused' | 'deleted';
   /** A delegation that ended on its date, for the main conversation to mention. */
@@ -100,13 +106,14 @@ export class AssistantDelegations {
     if (openCount >= ASSISTANT_BUDGET.delegations) throw new AppError('TOO_MANY_DELEGATIONS', `At most ${ASSISTANT_BUDGET.delegations} delegations can be open; end one first`, 409);
     const now = new Date();
     const trigger = this.trigger(input.trigger);
+    const end = until(input.until, now, trigger.trigger.kind);
     const delegation: AssistantDelegation = {
       id: randomUUID(),
       memberId: owner,
       goal: text(input.goal, 'goal', 4000, true)!,
       attention: text(input.attention, 'attention', 4000, true)!,
       ...trigger,
-      until: until(input.until, now),
+      ...(end ? { until: end } : {}),
       state: 'active',
       createdAt: now.toISOString(), updatedAt: now.toISOString(),
     };
@@ -123,14 +130,17 @@ export class AssistantDelegations {
       ...current,
       ...(input.goal !== undefined ? { goal: text(input.goal, 'goal', 4000, true)! } : {}),
       ...(input.attention !== undefined ? { attention: text(input.attention, 'attention', 4000, true)! } : {}),
-      ...(input.until !== undefined ? { until: until(input.until, now) } : {}),
       updatedAt: now.toISOString(),
     };
     const trigger = input.trigger !== undefined ? this.trigger(input.trigger) : undefined;
     // A new source has nothing handled yet.
     if (trigger) { delete next.cursor; Object.assign(next, trigger); }
+    if (input.until !== undefined || (trigger && !next.until && trigger.trigger.kind !== 'webhook')) {
+      const end = until(input.until, now, next.trigger.kind);
+      if (end) next.until = end; else delete next.until;
+    }
     const due = this.nextCheck(id) ?? this.firstCheck(next, now);
-    this.write(next, trigger ? this.firstCheck(next, now) : next.trigger.kind === 'task-status' ? Math.min(due, Date.parse(next.until)) : next.trigger.kind === 'plugin-event' ? Date.parse(next.until) : due);
+    this.write(next, trigger ? this.firstCheck(next, now) : next.trigger.kind === 'task-status' ? Math.min(due, deadline(next)) : next.trigger.kind === 'plugin-event' || next.trigger.kind === 'webhook' ? deadline(next) : due);
     return next;
   }
 
@@ -214,11 +224,16 @@ export class AssistantDelegations {
       if (!this.deps.pluginEvents?.declared(topic)) throw invalid('topic must be declared by an enabled plugin; read workbench.assistant_events for the topics');
       return { trigger: { kind: 'plugin-event', topic } };
     }
-    throw invalid('trigger.kind must be schedule, github-release, page, task-status or plugin-event');
+    if (value.kind === 'webhook') {
+      const endpointId = text(value.endpointId, 'endpointId', 64, true)!;
+      if (!this.deps.webhooks?.exists(endpointId)) throw invalid('endpointId must name a webhook endpoint of this server; read workbench.webhooks for them');
+      return { trigger: { kind: 'webhook', endpointId } };
+    }
+    throw invalid('trigger.kind must be schedule, github-release, page, task-status, plugin-event or webhook');
   }
 
   private firstCheck(delegation: AssistantDelegation, now: Date): number {
-    if (delegation.trigger.kind === 'task-status' || delegation.trigger.kind === 'plugin-event') return Date.parse(delegation.until);
+    if (delegation.trigger.kind === 'task-status' || delegation.trigger.kind === 'plugin-event' || delegation.trigger.kind === 'webhook') return deadline(delegation);
     // A watch looks once at the start, to learn where the source is; that look fires nothing.
     return delegation.trigger.kind === 'schedule' ? this.cronAfter(delegation, now) : now.getTime();
   }
@@ -282,18 +297,45 @@ export class AssistantDelegations {
     for (const row of subscribed) {
       const { delegation } = this.row(row)!;
       if (!this.memberAllows(delegation)) continue;
-      if (Date.parse(delegation.until) <= now.getTime() || delegation.cursor === eventKey) continue;
+      if (deadline(delegation) <= now.getTime() || delegation.cursor === eventKey) continue;
       if (this.deps.pluginEvents && this.deps.pluginEvents.backlog(delegation.id) >= ASSISTANT_BUDGET.pluginEventBacklog) {
         console.warn('[riffet] delegation has too many runs waiting; plugin event dropped', delegation.id, topic);
         continue;
       }
       this.deps.store.transaction(() => {
         this.deps.fire({ delegation, reason: `插件事件 ${topic}。`, payload: JSON.stringify({ topic, key: eventKey, ...(payload !== undefined ? { payload } : {}) }), cursor: eventKey, key: pluginEventKey(delegation.id) + eventKey });
-        this.write({ ...delegation, cursor: eventKey, lastCheckedAt: now.toISOString(), lastRunAt: now.toISOString() }, Date.parse(delegation.until));
+        this.write({ ...delegation, cursor: eventKey, lastCheckedAt: now.toISOString(), lastRunAt: now.toISOString() }, deadline(delegation));
       });
       queued += 1;
     }
     return { delegations: queued };
+  }
+
+  /**
+   * An accepted delivery to webhook endpoint [endpointId] (`assistant/webhooks.ts` checked its proof and dropped
+   * repeats). Like a plugin event, each open delegation naming the endpoint queues one run, once per delivery key; the
+   * payload is cut to `WEBHOOK_BUDGET.payloadChars` rather than refused, since a sender cannot be asked to send less.
+   */
+  webhookEvent(endpointId: string, delivery: { event?: string; key: string; payload: unknown }): number {
+    const now = new Date();
+    const body = clip(JSON.stringify({ ...(delivery.event ? { event: delivery.event } : {}), key: delivery.key, payload: delivery.payload }), WEBHOOK_BUDGET.payloadChars);
+    let queued = 0;
+    const subscribed = this.db.prepare(`SELECT json, next_check_at FROM assistant_delegations WHERE state='active'
+      AND json_extract(json,'$.trigger.kind')='webhook' AND json_extract(json,'$.trigger.endpointId')=?`).all(endpointId);
+    for (const row of subscribed) {
+      const { delegation } = this.row(row)!;
+      if (!this.memberAllows(delegation) || deadline(delegation) <= now.getTime()) continue;
+      if (this.deps.pluginEvents && this.deps.pluginEvents.backlog(delegation.id) >= ASSISTANT_BUDGET.pluginEventBacklog) {
+        console.warn('[riffet] delegation has too many runs waiting; webhook delivery dropped', delegation.id, endpointId);
+        continue;
+      }
+      this.deps.store.transaction(() => {
+        this.deps.fire({ delegation, reason: `Webhook 收到${delivery.event ? `事件 ${delivery.event}` : '一次投递'}。`, payload: body, cursor: delivery.key, key: webhookKey(delegation.id) + delivery.key });
+        this.write({ ...delegation, cursor: delivery.key, lastCheckedAt: now.toISOString(), lastRunAt: now.toISOString() }, deadline(delegation));
+      });
+      queued += 1;
+    }
+    return queued;
   }
 
   private checkFailed(id: string, error: unknown, now: Date): void {
@@ -306,11 +348,11 @@ export class AssistantDelegations {
   private checkTaskStatus(delegation: AssistantDelegation, trigger: TaskStatusTrigger, now: Date): void {
     const events = delegation.cursor && this.deps.taskStatuses.events(trigger.workItemId, delegation.cursor, ASSISTANT_BUDGET.taskStatusEvents);
     if (!events) { this.end(delegation.id, 'task-deleted'); return; }
-    const deadline = Date.parse(delegation.until);
+    const ends = deadline(delegation);
     const more = events.length === ASSISTANT_BUDGET.taskStatusEvents;
-    const expired = !more && deadline <= now.getTime();
-    const matches = events.filter(event => event.to === trigger.status && Date.parse(event.at) < deadline);
-    if (!expired && !events.length && this.nextCheck(delegation.id) === deadline) return;
+    const expired = !more && ends <= now.getTime();
+    const matches = events.filter(event => event.to === trigger.status && Date.parse(event.at) < ends);
+    if (!expired && !events.length && this.nextCheck(delegation.id) === ends) return;
     const progress = {
       ...delegation,
       cursor: events.at(-1)?.id ?? delegation.cursor,
@@ -331,7 +373,7 @@ export class AssistantDelegations {
         const ended = { ...progress, state: 'ended', endedReason: 'expired', updatedAt: now.toISOString() } as const;
         this.write(ended, 0);
         this.deps.expired(ended);
-      } else this.write(progress, more ? now.getTime() : deadline);
+      } else this.write(progress, more ? now.getTime() : ends);
     });
   }
 
@@ -342,13 +384,13 @@ export class AssistantDelegations {
       this.checkTaskStatus(delegation, trigger, now);
       return;
     }
-    if (Date.parse(delegation.until) <= now.getTime()) {
+    if (deadline(delegation) <= now.getTime()) {
       const ended = this.end(delegation.id, 'expired');
       this.deps.expired(ended);
       return;
     }
     // Nothing to look at: the plugin brings the event (`pluginEvent`); the row only waits for the deadline.
-    if (trigger.kind === 'plugin-event') return;
+    if (trigger.kind === 'plugin-event' || trigger.kind === 'webhook') return;
     if (trigger.kind === 'schedule') {
       // The slot is moved on before the run starts, so a restart does not run it twice; the key does the rest.
       const slot = new Date(this.nextCheck(delegation.id) ?? now.getTime());
@@ -433,8 +475,11 @@ function text(value: unknown, key: string, max: number, required: boolean): stri
   if (!trimmed && required) throw invalid(`${key} is required`);
   return trimmed;
 }
-function until(value: unknown, now: Date): string {
-  if (value === undefined || value === null || value === '') return new Date(now.getTime() + DEFAULT_DAYS * 86_400_000).toISOString();
+/** A webhook's delegation runs until ended unless given a date; `null` asks for that, and only a webhook may. */
+function until(value: unknown, now: Date, kind: AssistantDelegationTrigger['kind']): string | undefined {
+  if (kind === 'webhook' && (value === undefined || value === null || value === '')) return undefined;
+  if (value === null) throw invalid('only a webhook delegation may run without until');
+  if (value === undefined || value === '') return new Date(now.getTime() + DEFAULT_DAYS * 86_400_000).toISOString();
   const at = typeof value === 'string' ? Date.parse(value) : NaN;
   if (!Number.isFinite(at) || at <= now.getTime()) throw invalid('until must be a future ISO time');
   if (at > now.getTime() + MAX_DAYS * 86_400_000) throw invalid('until is at most a year ahead');

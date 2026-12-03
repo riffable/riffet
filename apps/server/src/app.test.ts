@@ -2770,6 +2770,25 @@ describe('API authentication boundary', () => {
     expect([...new Set(missing.map(route => `${route.method} ${route.url}`))]).toEqual([]);
   });
 
+  it('takes a webhook delivery without a session, on its signature alone, and refuses one through a link', async () => {
+    const { app, call } = await boot(undefined, undefined, undefined, true);
+    const created = await call('POST', '/api/webhooks', { name: 'CI', verification: 'token' });
+    expect(created.statusCode).toBe(201);
+    const { endpoint, secret } = created.json() as { endpoint: { id: string; path: string }; secret: string };
+    const deliver = (authorization?: string) => app.inject({ method: 'POST', url: endpoint.path,
+      headers: { host: '127.0.0.1:4317', 'content-type': 'application/json', ...(authorization ? { authorization } : {}) }, payload: '{"ok":true}' });
+    expect((await deliver()).statusCode).toBe(401);
+    expect((await deliver('Bearer wrong')).statusCode).toBe(401);
+    const accepted = await deliver(`Bearer ${secret}`);
+    expect(accepted.statusCode).toBe(202);
+    expect(accepted.json()).toMatchObject({ status: 'accepted' });
+    // Managing endpoints is not public.
+    expect((await app.inject({ method: 'GET', url: '/api/webhooks', headers: { host: '127.0.0.1:4317' } })).statusCode).toBe(401);
+    const { linkPolicy } = await import('./links/policy.js');
+    expect(linkPolicy('POST', '/api/hooks/:id')).toBe('deny');
+    expect(linkPolicy('GET', '/api/webhooks')).toBe('deny');
+  });
+
   it('lets a browser on an unencrypted LAN connection only read, whatever headers it sends', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-access-'));
     const token = 'z'.repeat(32);

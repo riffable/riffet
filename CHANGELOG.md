@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Webhooks: Settings › Webhook creates addresses that GitHub, CI or any service can post to, checked by HMAC signature or token, with a delivery log. A team member's delegation can name one, and each accepted delivery starts its run with the event and payload; such a delegation can run until ended.
 - Share pages and IM cards replace keys, tokens, private keys and similar credentials with `[REDACTED:<kind>]` before they leave the server; a share page notes how many it replaced.
 - While scrolling on Android or iPhone, the session list and transcript hold routine background updates until scrolling stops. Approval requests, questions, and failures still appear during a scroll.
 - Images an Agent's tools read or return stay visible in the conversation after the file is moved or deleted, and large images returned by Pi, Droid, Antigravity and Cursor tools are shown instead of being left out.

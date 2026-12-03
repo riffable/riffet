@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWrapText } from '@/components/icons';
+import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWebhook, IconWrapText } from '@/components/icons';
 
 /**
  * Shared by the settings navigation and command palette. `appearance` is the theme page: the
@@ -9,7 +9,7 @@ import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconD
  * a plugin contributes is named by its view id (`<pluginId>/<name>`). `design` opens the
  * standalone design-system page (`/design`) and closes Settings.
  */
-export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
+export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'webhooks' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
 export type PluginSettingsSection = `${string}/${string}`;
 
 /** The navigation's groups. 个人资料 and 通用设置 stand alone at the top, untitled; the others are titled. */
@@ -76,6 +76,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'shares', label: msg`会话分享`, group: 'access', icon: IconSquareArrowOutUpRight, parent: 'connection', keywords: 'shares publish link 分享 链接' }, // i18n-ignore
   { id: 'devices', label: msg`设备管理`, group: 'access', icon: IconSmartphone, keywords: 'devices phone pair qr revoke 手机 配对 二维码 撤销' }, // i18n-ignore
   { id: 'links', label: msg`多机互联`, group: 'access', icon: IconLink, keywords: 'links multi server ssh devbox peer 多服务器 链接串' }, // i18n-ignore
+  { id: 'webhooks', label: msg`Webhook`, group: 'access', icon: IconWebhook, keywords: 'webhook github hook delivery signature 回调 投递 签名 委托' }, // i18n-ignore
   { id: 'service', label: msg`服务管理`, group: 'server', icon: IconServer, keywords: 'service monitor cpu memory process restart reclaim 内存 进程 监控 重启 回收' }, // i18n-ignore
   { id: 'storage', label: msg`存储空间`, group: 'server', icon: IconDatabase, keywords: 'storage disk cache cleanup snapshot 磁盘 清理 缓存 快照' }, // i18n-ignore
   { id: 'backup', label: msg`备份与恢复`, group: 'server', icon: IconHardDriveDownload, keywords: 'backup restore export import 导出 导入 迁移' }, // i18n-ignore

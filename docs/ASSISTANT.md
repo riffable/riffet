@@ -297,15 +297,16 @@ Claude 后端连续两次在启动后 30 秒内退出时，放弃 `--resume`，�
 | 字段 | 内容 |
 | --- | --- |
 | 目标 | 用户的原话，以及首次交代时澄清过的范围 |
-| 触发 | 定时（cron，用户时区），GitHub 仓库发版、网页内容变化，指定任务进入指定状态，或插件发出的事件 |
+| 触发 | 定时（cron，用户时区），GitHub 仓库发版、网页内容变化，指定任务进入指定状态，插件发出的事件，或投递到本机 Webhook 地址 |
 | 关注点 | 什么样的变化值得处理，什么样的值得打扰用户 |
-| 期限 | 到期后结束，不无限重复；最长一年 |
+| 期限 | 到期后结束，不无限重复；最长一年。Webhook 委托可以不设期限 |
 | 进度 | 已处理的版本、内容摘要或任务事件 ID |
 
 - 主对话用 `delegation_create`、`delegation_list`、`delegation_update`、`delegation_end` 管理委托，做法在 `riffet:delegations`。用户补充范围时改原来那条。
 - GitHub 和网页订阅由服务端轮询，间隔至少 15 分钟。检查本身不调用模型。服务端把匹配的变化作为数据放入简报。
 - 用户可以说「任务 #42 进入待验收时提醒我」。委托保存当前任务事件作为起点。每次任务从另一状态进入目标状态，服务端按委托 ID 和任务事件 ID 入队。消费进度与入队在同一事务中写入，重启时恢复此前尚未消费的事件。删除任务会结束其委托。
 - 插件事件：触发写 `{ "kind": "plugin-event", "topic": "<插件 id>/<名称>" }`，创建时主题必须是已启用插件在 `contributes.assistantEvents` 里声明的；主对话用能力 `workbench.assistant_events` 查可用主题（`delegation_create` 的说明指向它）。插件用 `host.assistant?.emit(topic, payload?, { key? })` 发出（只有进程内的包有，主题必须是自己声明的）。每条订阅该主题且未到期的委托入队一次 `delegation` 运行，简报里带事件的 JSON（至多 `ASSISTANT_BUDGET.pluginEventBytes`，超过拒收，不截断）；运行的键是委托 ID 加事件 `key`（缺省为主题与内容的哈希），同一事件不起第二次运行，委托的进度记录最近一个事件 `key`。同一条委托排队与进行中的运行已有 `pluginEventBacklog` 个时，新事件丢弃；运行总数仍受每日上限与并发限制。事件不持久：服务器关着时发生的不补发，启动完成前 emit 得到 503；已入队的运行照常在重启后恢复。
+- Webhook：触发写 `{ "kind": "webhook", "endpointId": "…" }`，地址由用户在设置里建，主对话用能力 `workbench.webhooks` 查。校验、去重和投递记录见 [WEBHOOKS.md](WEBHOOKS.md)。
 - 到期的委托结束，进待告知列表说一声。
 - 委托在个人助理页的会话信息里列出，可以结束。
 

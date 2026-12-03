@@ -311,6 +311,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
       case 'page': return t`${trigger.url} 有变化`;
       case 'task-status': return t`任务 #${trigger.taskNumber} 状态变化`;
       case 'plugin-event': return trigger.topic;
+      case 'webhook': return 'Webhook';
     }
   };
 

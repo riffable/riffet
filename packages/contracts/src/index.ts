@@ -50,6 +50,7 @@ export type * from './orchestration.js';
 export * from './backends.js';
 export type { NativeBackendProfileFields } from './backends.js';
 export * from './settings.js';
+export * from './webhooks.js';
 export * from './title-rules.js';
 export * from './shortcuts.js';
 export type * from './stats.js';

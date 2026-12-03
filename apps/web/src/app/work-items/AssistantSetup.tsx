@@ -223,6 +223,7 @@ export function DelegationsDialog({ open, delegations, onClose, onEnded }: { ope
     if (trigger.kind === 'schedule') return t`定时 ${trigger.cron}`;
     if (trigger.kind === 'task-status') return `#${trigger.taskNumber} · ${statusLabel(trigger.status)}`;
     if (trigger.kind === 'plugin-event') return trigger.topic;
+    if (trigger.kind === 'webhook') return 'Webhook';
     const source = trigger.kind === 'github-release' ? trigger.repo : trigger.url;
     return trigger.kind === 'github-release' ? t`${source} 发版` : t`${source} 有变化`;
   };
@@ -248,7 +249,7 @@ export function DelegationsDialog({ open, delegations, onClose, onEnded }: { ope
                 <ListRow
                   key={item.id}
                   leading={<IconRepeat />}
-                  meta={item.state === 'active' ? t`到 ${new Date(item.until).toLocaleDateString()}` : t({ message: '已结束', context: 'delegation' })}
+                  meta={item.state !== 'active' ? t({ message: '已结束', context: 'delegation' }) : item.until ? t`到 ${new Date(item.until).toLocaleDateString()}` : undefined}
                   actions={item.state === 'active' ? <Button size="xs" variant="secondary" disabled={busy === item.id} onClick={() => void end(item)}><Trans>结束</Trans></Button> : undefined}
                 >
                   <span className={item.state === 'active' ? 'text-fg' : 'text-fg-3'}>{item.goal}</span>

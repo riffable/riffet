@@ -36,6 +36,9 @@ const RULES: readonly Rule[] = [
   { path: '/api/links', prefix: true, policy: 'deny' },
   { path: '/api/servers', prefix: true, policy: 'deny' },
   { path: '/api/riffet-mcp', prefix: true, policy: 'deny' },
+  // Webhooks: configuration of this server, and an address external senders reach directly (docs/WEBHOOKS.md).
+  { path: '/api/webhooks', prefix: true, policy: 'deny' },
+  { path: '/api/hooks', prefix: true, policy: 'deny' },
   { path: '/api/ocr/image', methods: ['POST'], policy: 'deny' },
 
   // Merged lists: only this server's part.

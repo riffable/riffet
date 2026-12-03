@@ -37,6 +37,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/links/tunnel', methods: READ, access: 'public' },
   { path: '/api/riffet-mcp', prefix: true, access: 'public' },
   { path: '/api/file-sites/*', methods: READ, access: 'public' },
+  // An endpoint's signature or token is the credential (docs/WEBHOOKS.md).
+  { path: '/api/hooks/:id', methods: ['POST'], access: 'public' },
   { path: '/api/shares/drafts/:id/files/*', methods: READ, access: 'read' },
 
   // Writes that only move the caller's own view.
@@ -137,6 +139,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/owner', access: 'admin' },
   { path: '/api/themes', methods: READ, access: 'read' },
   { path: '/api/themes', access: 'admin' },
+  { path: '/api/webhooks', prefix: true, access: 'admin' },
   { path: '/api/system', prefix: true, methods: READ, access: 'read' },
   { path: '/api/system', prefix: true, access: 'admin' },
   { path: '/api/service', prefix: true, methods: READ, access: 'read' },

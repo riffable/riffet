@@ -87,6 +87,7 @@ import { AssistantStanding } from './assistant/standing.js';
 import { AgentTeamService } from './assistant/team.js';
 import { AssistantRuns } from './assistant/runs.js';
 import { AssistantDelegations } from './assistant/delegations.js';
+import { WEBHOOK_ROUTE, WebhookEndpoints, webhooksRead } from './assistant/webhooks.js';
 import { createAssistantWorkbenchQueries, workbenchReads } from './assistant/workbench-queries.js';
 import { assistantEventsRead } from './assistant/plugin-events.js';
 import { syncPluginPacks } from './assistant/plugin-packs.js';
@@ -111,6 +112,7 @@ import { SessionReferenceService } from './context-references/service.js';
 import { SessionCommands } from './orchestration/session-commands.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerSecretRoutes } from './routes/secrets.js';
+import { registerWebhookRoutes } from './routes/webhooks.js';
 import { registerThemeRoutes } from './routes/themes.js';
 import { registerExtensionRoutes } from './routes/extensions.js';
 import type { Plugin } from '@riffet/plugin-api';
@@ -449,7 +451,8 @@ export async function createApp(options: AppOptions = {}) {
   await app.register(websocket,{options:{maxPayload:256*1024}});
   const streams=new Set<import('node:http').ServerResponse>();
   // Exact matches on the matched route pattern, so a shaped or encoded path stays guarded.
-  const PUBLIC_API=new Set(['/api/auth/status','/api/auth/login','/api/devices/pair','/api/devices/prove','/api/client-reports',LINK_TUNNEL_ROUTE]);
+  // WEBHOOK_ROUTE: the endpoint's signature or token is the credential (docs/WEBHOOKS.md).
+  const PUBLIC_API=new Set(['/api/auth/status','/api/auth/login','/api/devices/pair','/api/devices/prove','/api/client-reports',LINK_TUNNEL_ROUTE,WEBHOOK_ROUTE]);
   // Read-only access to an explicit path outside the project (e.g. a /tmp screenshot the agent just
   // produced). Unset, it follows the binding: on for loopback, off once other machines can connect —
   // including through `tailscale serve` or a reverse proxy, which reach a loopback binding too.
@@ -580,14 +583,16 @@ export async function createApp(options: AppOptions = {}) {
     pluginToolGroups:session=>riffetMcp.pluginToolGroups(session),restartability:()=>dispatch.restartability(),
   });
   riffetMcp.registerCapabilities(new CapabilityCatalog(
-    [...workbenchReads(workbenchQueries), attentionRead(assistantRef), assistantEventsRead(()=>plugins.assistantEvents()), instanceSettingsRead(settings), webThemeRead(themes,()=>appearance.catalog()), sharedThemeRead(themes),
+    [...workbenchReads(workbenchQueries), attentionRead(assistantRef), assistantEventsRead(()=>plugins.assistantEvents()),webhooksRead(()=>webhooks), instanceSettingsRead(settings), webThemeRead(themes,()=>appearance.catalog()), sharedThemeRead(themes),
       agentDefaultsRead(settings,nativeBackends.catalog,nativeBackends)],
     [instanceSettingCommand(settings), sharedThemeCommand(themes), agentDefaultsCommand(settings,nativeBackends.catalog,nativeBackends)],
   ));
   // Seats are Agent conversations; deleting one goes through the same path as a reader's delete, set up below.
   let deletionRef:SessionDeletion|undefined;
   const council=createCouncilService({store,stateDir,orchestration,timeline,nativeBackends,dispatch,workItems,deletion:()=>deletionRef,log:app.log});
-  const deps:RouteDeps={profile,team:()=>team,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
+  // docs/WEBHOOKS.md: an accepted delivery goes to the delegations naming the endpoint; they exist once the assistant does.
+  const webhooks=new WebhookEndpoints({db:store.db,stateDir,deliver:(id,delivery)=>{if(!assistantDelegationsRef)throw new AppError('SERVICE_STARTING','The assistant is starting; send the delivery again',503);return assistantDelegationsRef.webhookEvent(id,delivery);}});
+  const deps:RouteDeps={profile,webhooks,team:()=>team,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
     if((!request.headers['x-riffet-workbench'] && !request.headers.authorization) || session.origin?.kind==='assistant') return;
     const project=store.getProject(session.projectId);
     const member=team.resolveFor(project,session);
@@ -657,6 +662,7 @@ export async function createApp(options: AppOptions = {}) {
   registerOrchestrationRoutes(app,deps);
   registerSettingsRoutes(app,deps);
   registerSecretRoutes(app,deps);
+  registerWebhookRoutes(app,deps);
   registerThemeRoutes(app,deps);
   registerExtensionRoutes(app,deps);
   registerPluginRoutes(app,deps);
@@ -810,8 +816,9 @@ export async function createApp(options: AppOptions = {}) {
       baseline:reference=>workItems.taskStatusBaseline(reference),
       events:(id,cursor,limit)=>workItems.taskStatusEvents(id,cursor,limit),
       subscribe:listener=>workItems.onStatusChange(listener)},
-    fire:({delegation,reason,payload,key})=>{queue('delegation',key,{goal:delegation.goal,attention:delegation.attention,trigger:JSON.stringify(delegation.trigger),until:delegation.until,cursor:delegation.cursor??'（还没有）',reason,payload:payload||'（没有附带内容）'},delegation.id,delegation.memberId);},
+    fire:({delegation,reason,payload,key})=>{queue('delegation',key,{goal:delegation.goal,attention:delegation.attention,trigger:JSON.stringify(delegation.trigger),until:delegation.until??'用户结束为止',cursor:delegation.cursor??'（还没有）',reason,payload:payload||'（没有附带内容）'},delegation.id,delegation.memberId);},
     pluginEvents:{declared:topic=>plugins.assistantEventDeclared(topic),backlog:id=>runs.pendingCount('delegation',id)},
+    webhooks:{exists:id=>webhooks.exists(id)},
     memberState:memberDelegationState,
     expired:delegation=>{if(memberDelegationState(delegation.memberId??DEFAULT_AGENT_MEMBER_ID)!=='deleted')runs.addPending(undefined,`委托「${delegation.goal.slice(0,80)}」已到期结束。`,delegation.memberId);},
     changed:()=>store.workItemsChanged()});

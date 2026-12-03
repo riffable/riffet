@@ -2,6 +2,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { withShownTitle } from './shown-title';
 import type {
+  WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
   AgentMember, AgentMemberCreate, AgentMemberList, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
   AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList,
@@ -644,6 +645,13 @@ export const api = {
   settings: () => request<AppSettings>('/api/settings'),
   updateSettings: (body: AppSettingsUpdate) => request<AppSettings>('/api/settings', json('PATCH', body)),
   revealSecret: (ref: SecretRef) => request<SecretRevealResponse>('/api/settings/secrets/reveal', json('POST', ref)),
+  /** Inbound webhooks (docs/WEBHOOKS.md); configuration of this server, so never through a link. */
+  webhooks: (signal?: AbortSignal) => request<WebhookEndpointList>('/api/webhooks', { signal }),
+  createWebhook: (body: WebhookEndpointInput) => request<WebhookEndpointSecret>('/api/webhooks', json('POST', body)),
+  updateWebhook: (id: string, body: WebhookEndpointInput) => request<WebhookEndpoint>(`/api/webhooks/${encodeURIComponent(id)}`, json('PATCH', body)),
+  deleteWebhook: (id: string) => request<void>(`/api/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  rotateWebhookSecret: (id: string) => request<WebhookEndpointSecret>(`/api/webhooks/${encodeURIComponent(id)}/secret`, json('POST', {})),
+  webhookDeliveries: (id: string, signal?: AbortSignal) => request<WebhookDeliveryList>(`/api/webhooks/${encodeURIComponent(id)}/deliveries`, { signal }),
   /** The shared custom-theme library, not this device's selection. */
   themes: () => request<ThemeLibrary>(API.themes),
   updateThemes: (body: ThemeLibraryUpdate) => request<ThemeLibrary>(API.themes, json('PUT', body)),

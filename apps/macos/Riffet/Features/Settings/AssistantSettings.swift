@@ -312,7 +312,7 @@ private struct AssistantDelegationsSheet: View {
                 Text(Self.trigger(item.trigger)).font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg3)
             }
             Spacer(minLength: Space.sm)
-            Text(active ? untilNote(item.until) : String(localized: "已结束"))
+            Text(active ? item.until.map(untilNote) ?? "" : String(localized: "已结束"))
                 .font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg3)
             if active {
                 Button("结束") { ending = item }
@@ -359,6 +359,7 @@ private struct AssistantDelegationsSheet: View {
         case "schedule": String(localized: "定时 \(trigger.cron ?? "")")
         case "github-release": String(localized: "\(trigger.repo ?? "") 发版")
         case "plugin-event": trigger.topic ?? ""
+        case "webhook": "Webhook"
         default: String(localized: "\(trigger.url ?? "") 有变化")
         }
     }

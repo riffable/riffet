@@ -67,10 +67,10 @@ const ASSISTANT_TOOLS: readonly BoardDefinition[] = [...BOARD_TOOLS,
 /** Delegations (docs/ASSISTANT.md §7.3): the 助理's conversations manage what it follows over time. */
 const TRIGGER = {
   type: 'object',
-  description: 'What starts a run: {"kind":"schedule","cron":"0 9 * * 5"} (five fields, the owner\'s time zone), {"kind":"github-release","repo":"owner/name"}, {"kind":"page","url":"https://…"}, {"kind":"task-status","task":42,"status":"review"}, or {"kind":"plugin-event","topic":"<pluginId>/<name>"}. Use the task number or ID from task_get. The task trigger follows future transitions into the status. The topics plugins can raise are listed by the capability workbench.assistant_events (capability_find, then capability_read); a plugin event is not replayed if the server was down when it happened. GitHub and page triggers may add "everyMinutes" (15 or more, default 60).',
+  description: 'What starts a run: {"kind":"schedule","cron":"0 9 * * 5"} (five fields, the owner\'s time zone), {"kind":"github-release","repo":"owner/name"}, {"kind":"page","url":"https://…"}, {"kind":"task-status","task":42,"status":"review"}, {"kind":"plugin-event","topic":"<pluginId>/<name>"}, or {"kind":"webhook","endpointId":"…"}. Use the task number or ID from task_get. The task trigger follows future transitions into the status. The topics plugins can raise are listed by the capability workbench.assistant_events (capability_find, then capability_read); a plugin event is not replayed if the server was down when it happened. The webhook endpoints the owner set up are listed by the capability workbench.webhooks; each delivery to one starts a run with its event and JSON payload. GitHub and page triggers may add "everyMinutes" (15 or more, default 60).',
   properties: {
-    kind: { type: 'string', enum: ['schedule', 'github-release', 'page', 'task-status', 'plugin-event'] },
-    topic: { type: 'string' },
+    kind: { type: 'string', enum: ['schedule', 'github-release', 'page', 'task-status', 'plugin-event', 'webhook'] },
+    topic: { type: 'string' }, endpointId: { type: 'string' },
     cron: { type: 'string' }, timeZone: { type: 'string' }, repo: { type: 'string' }, url: { type: 'string' },
     task: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string', minLength: 1, maxLength: 100 }] },
     status: { type: 'string', enum: ['todo', 'doing', 'review', 'done', 'cancelled'] },
@@ -87,14 +87,14 @@ const DELEGATION_TOOLS: readonly BoardDefinition[] = [
       goal: { type: 'string', description: "What the owner wants, in their words, with the scope you agreed. At most 4000 characters." },
       attention: { type: 'string', description: 'What is worth acting on, and what is worth telling the owner about.' },
       trigger: TRIGGER,
-      until: { type: 'string', description: 'When it ends, an ISO time; default three months, at most a year.' },
+      until: { type: ['string', 'null'], description: 'When it ends, an ISO time; default three months, at most a year. A webhook delegation runs until ended unless given one; null clears it.' },
     }, ['goal', 'attention', 'trigger']),
   },
   { name: 'delegation_list', description: 'The delegations: open ones, then those ended in the last 30 days, with their trigger, end date and what was handled last.', inputSchema: object({}, []) },
   {
     name: 'delegation_update',
     description: "Change an open delegation when the owner adds to it or changes its scope. A new trigger starts from where its source stands now.",
-    inputSchema: object({ delegation: DELEGATION_REF, goal: { type: 'string' }, attention: { type: 'string' }, trigger: TRIGGER, until: { type: 'string' } }, ['delegation']),
+    inputSchema: object({ delegation: DELEGATION_REF, goal: { type: 'string' }, attention: { type: 'string' }, trigger: TRIGGER, until: { type: ['string', 'null'] } }, ['delegation']),
   },
   { name: 'delegation_end', description: 'End a delegation: the owner no longer wants it, or its goal is met.', inputSchema: object({ delegation: DELEGATION_REF }, ['delegation']) },
 ];

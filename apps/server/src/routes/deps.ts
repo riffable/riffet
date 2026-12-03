@@ -5,6 +5,7 @@ import type { FastifyRequest } from 'fastify';
 import type { AppSettings, ClientAccess, NativeRunInput, Run, SecurityEvent, SecurityEventKind, Session } from '../../../../packages/contracts/src/index.js';
 import type { Auth } from '../auth.js';
 import type { AssistantDelegations } from '../assistant/delegations.js';
+import type { WebhookEndpoints } from '../assistant/webhooks.js';
 import type { AssistantRuns } from '../assistant/runs.js';
 import type { AgentTeamService } from '../assistant/team.js';
 import type { NativeBackendService } from '../backends/service.js';
@@ -47,6 +48,8 @@ export interface RouteDeps {
   team?: () => AgentTeamService | undefined;
   /** The 助理's delegations (docs/ASSISTANT.md §7.3); made after the routes' dependencies. */
   assistantDelegations?: () => AssistantDelegations | undefined;
+  /** Inbound webhook endpoints (docs/WEBHOOKS.md). */
+  webhooks: WebhookEndpoints;
   /** The 助理's background runs (docs/ASSISTANT.md §7.1); made after the routes' dependencies. */
   assistantRuns?: () => AssistantRuns | undefined;
   /** Restarts the 助理's main conversation's CLI once it rests, so it loads what its launch gained (a pack). */
