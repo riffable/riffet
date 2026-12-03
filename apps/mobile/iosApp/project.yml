@@ -14,6 +14,9 @@ settings:
     CURRENT_PROJECT_VERSION: 26120201
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SUPPORTS_MACCATALYST: NO
+  configs:
+    Release:
+      ONLY_ACTIVE_ARCH: NO
 packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
@@ -60,6 +63,7 @@ targets:
         NSBonjourServices: [_riffet._tcp]
         NSFaceIDUsageDescription: 在你选择启用时，验证本人后提交操作确认。
         NSSupportsLiveActivities: YES
+        ITSAppUsesNonExemptEncryption: NO
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: YES
         CFBundleURLTypes:
@@ -121,6 +125,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.riffable.iphone.widgets
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
   RiffetTests:
     type: bundle.unit-test
     platform: iOS

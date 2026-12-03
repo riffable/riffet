@@ -54,6 +54,27 @@ xcrun devicectl device process launch --device "$RIFFET_DEVICE_UDID" io.github.r
 
 设备需要开启开发者模式，并在系统提示时信任本机开发签名。开发签名和设备配置描述文件的有效期由当前账号决定，不在仓库固定写入日期。
 
+### TestFlight 打包与上传
+
+`scripts/release.sh` 用于构建 Release `.xcarchive`、校验上架必备项（iOS App Archive 结构、`PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption`、`RiffetWidgets` 版本同步与 `aps-environment=production`）并导出或直传 TestFlight / App Store Connect。团队 ID 与 API Key 只经环境变量传入，不写入工程：
+
+```sh
+# 1. 无账号验证 Release Archive 与包内结构
+apps/mobile/iosApp/scripts/release.sh --unsigned
+
+# 2. 用 Xcode 登录的开发者账号直接归档并上传 TestFlight
+RIFFET_TEAM_ID='<your-team-id>' apps/mobile/iosApp/scripts/release.sh --upload
+
+# 3. 使用 App Store Connect API Key（免交互登录，可用于脚本/CI）
+RIFFET_TEAM_ID='<your-team-id>' \
+RIFFET_ASC_KEY='/path/to/AuthKey_XXXXXXXXXX.p8' \
+RIFFET_ASC_KEY_ID='XXXXXXXXXX' \
+RIFFET_ASC_ISSUER='xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' \
+apps/mobile/iosApp/scripts/release.sh --upload
+```
+
+重传同一版本号的新构建前，先在仓库根目录执行 `pnpm version:bump` 递增构建号（`CFBundleVersion`）。
+
 ## 自动化验证
 
 遵循[仓库协作规范](../../../AGENTS.md#测试与验证)：**非必要不增加测试**。`RiffetTests` 只保留关键草稿耐久与并发清理、创建恢复 ID、provider 配置及 origin 隔离、App-hosted Keychain，以及实际 WebKit/CSP 和公式资源隔离。UI 展示、布局、截图、滚动性能与 UI 驱动的重复业务测试已移除，工程不再包含 `RiffetUITests` target。
