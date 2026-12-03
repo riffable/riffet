@@ -190,7 +190,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | 版本声明与清单一致 | 已落地 |
-| P1 | 发现与定时验证 | 待做 |
+| P1 | 发现与定时验证 | `upstream --json` 已落地，其余待做 |
 | P2 | 统一的版本档位与 L2 降级 | 待做 |
 | P3 | 运行时兼容信号 | 待做 |
 | P4 | Cursor 离线假后端 | 待做 |
@@ -203,7 +203,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 
 ### 5.2 P1：发现与定时验证
 
-- `pnpm cli:compat upstream --json` 输出 `UpstreamCheckResult[]`。退出码：`0` 全部在已验证范围内，`10` 有后端上游领先，`1` 查询出错。没有公开发布渠道的后端（Droid、Cursor）以本机已安装的版本作为上游版本。
+- `pnpm cli:compat upstream --json` 输出 `UpstreamCheckResult[]`。退出码：`10` 有后端上游领先（其他渠道查询失败时也是 10，先验证能验证的），`1` 有渠道查询失败，`0` 全部在已验证范围内。没有公开发布渠道的后端（Droid、Cursor）以本机已安装的版本作为上游版本。
 - <!-- doc-paths:off -->`.github/workflows/cli-compat.yml`<!-- doc-paths:on --> 每天运行，也可手动指定后端与版本：
   - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端。
   - `verify`（矩阵）：把候选版本装进临时目录，运行 `cli:compat run <backend> --bin <候选> --out report.json --export-drift <目录>`，上传报告。这个 job 只有 `contents: read` 权限，不读取任何 secret，因为它执行第三方二进制。TRAE CLI 在 macOS runner 上运行，其余在 Linux 上运行。

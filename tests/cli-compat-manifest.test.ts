@@ -22,9 +22,11 @@ import {
 } from '../scripts/cli-compat/manifest.js';
 import {
   UPSTREAM_CHANNELS,
+  UPSTREAM_EXIT_AHEAD,
   checkUpstreamVersions,
   formatUpstreamTable,
   resolveAntigravityManifestUrl,
+  upstreamExitCode,
 } from '../scripts/cli-compat/upstream.js';
 
 describe('cliCapabilityMode and isVerifiedCliVersion', () => {
@@ -310,10 +312,11 @@ describe('checkUpstreamVersions', () => {
     expect(byId.pi!.error).toContain('HTTP 503');
     expect(byId.dsh).toMatchObject({ status: 'error' });
     expect(byId.dsh!.error).toContain('network unreachable');
-    expect(byId.droid?.status).toBe('manual');
-    expect(byId.droid?.upstreamVersion).toBeUndefined();
-    expect(byId.cursor?.status).toBe('manual');
-    expect(byId.cursor?.upstreamVersion).toBeUndefined();
+    // Without a public release channel the installed CLI stands in for upstream.
+    expect(byId.droid).toMatchObject({ status: 'manual', upstreamVersion: installed.droid, upstreamAhead: false });
+    expect(byId.cursor).toMatchObject({ status: 'manual', upstreamVersion: installed.cursor, upstreamAhead: false });
+    // A backend ahead outranks the failed pi and dsh channels.
+    expect(upstreamExitCode(results)).toBe(UPSTREAM_EXIT_AHEAD);
 
     const table = formatUpstreamTable(results);
     expect(table).toContain('Backend');

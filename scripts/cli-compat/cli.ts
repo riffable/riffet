@@ -32,7 +32,7 @@ import {
   type TckCategory,
   type TckSuiteReport,
 } from './tck.js';
-import { checkUpstreamVersions, formatUpstreamTable } from './upstream.js';
+import { checkUpstreamVersions, formatUpstreamTable, upstreamExitCode } from './upstream.js';
 
 const VALID_PROTOCOLS = new Set<BackendProtocol>([
   'anthropic-messages',
@@ -49,7 +49,7 @@ function printUsage(): void {
     'Usage:',
     '  pnpm cli:compat list',
     '  pnpm cli:compat check-manifest',
-    '  pnpm cli:compat upstream [backend|all]',
+    '  pnpm cli:compat upstream [backend|all] [--json]   exit 10 when a backend is ahead of testedThrough, 1 on a failed channel',
     '  pnpm cli:compat run <backend|all> [options]',
     '',
     'Run options:',
@@ -125,8 +125,8 @@ async function cmdUpstream(args: string[]): Promise<number> {
   const results = await checkUpstreamVersions({
     ...(target.length ? { backends: target } : {}),
   });
-  console.log(formatUpstreamTable(results));
-  return 0;
+  console.log(args.includes('--json') ? JSON.stringify(results, null, 2) : formatUpstreamTable(results));
+  return upstreamExitCode(results);
 }
 
 interface ParsedRunOptions {

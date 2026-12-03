@@ -247,6 +247,12 @@ function selectBackends(requested: readonly string[] | undefined): BuiltinCliBac
   return selected;
 }
 
+function aheadOf(version: string | undefined, declaredRange: CliVersionRange | undefined): boolean | undefined {
+  const found = parseVersion(version);
+  const tested = parseVersion(declaredRange?.testedThrough);
+  return found && tested ? compareVersions(found, tested) > 0 : undefined;
+}
+
 async function checkSingleBackend(
   backendId: BuiltinCliBackendId,
   declaredRange: CliVersionRange | undefined,
@@ -262,7 +268,9 @@ async function checkSingleBackend(
   ).then(raw => (raw ? parseVersion(raw)?.text ?? raw : undefined));
 
   if (channel.kind === 'manual' || !channel.url) {
+    // No public release channel: these CLIs update themselves, so the installed version is the one users run.
     const installedVersion = await installedTask;
+    const upstreamAhead = aheadOf(installedVersion, declaredRange);
     return {
       backendId,
       channel,
@@ -271,6 +279,8 @@ async function checkSingleBackend(
       ...(declaredRange?.minimum ? { minimum: declaredRange.minimum } : {}),
       ...(installedVersion ? { installedVersion } : {}),
       installedStatus: cliVersionStatus(declaredRange, installedVersion),
+      ...(installedVersion ? { upstreamVersion: installedVersion } : {}),
+      ...(upstreamAhead !== undefined ? { upstreamAhead } : {}),
       ...(channel.note ? { note: channel.note } : {}),
     };
   }
@@ -312,11 +322,7 @@ async function checkSingleBackend(
   }
 
   const installedVersion = await installedTask;
-  const parsedUpstream = parseVersion(upstreamVersion);
-  const parsedTested = parseVersion(declaredRange?.testedThrough);
-  const upstreamAhead = parsedUpstream && parsedTested
-    ? compareVersions(parsedUpstream, parsedTested) > 0
-    : undefined;
+  const upstreamAhead = aheadOf(upstreamVersion, declaredRange);
 
   return {
     backendId,
@@ -353,8 +359,18 @@ export async function checkUpstreamVersions(
   );
 }
 
+/**
+ * Exit status for `pnpm cli:compat upstream`: 10 when any backend is ahead of its `testedThrough`, even if
+ * another channel failed, so automation still verifies what it can; 1 when a channel failed; 0 otherwise.
+ */
+export const UPSTREAM_EXIT_AHEAD = 10;
+export function upstreamExitCode(results: readonly UpstreamCheckResult[]): number {
+  if (results.some(result => result.upstreamAhead === true)) return UPSTREAM_EXIT_AHEAD;
+  return results.some(result => result.status === 'error') ? 1 : 0;
+}
+
 function describeStatus(result: UpstreamCheckResult): string {
-  if (result.status === 'manual') return 'manual';
+  if (result.status === 'manual') return result.upstreamAhead === true ? 'installed-ahead' : 'manual';
   if (result.status === 'error') return 'error';
   if (result.upstreamAhead === true) return 'upgrade-available';
   if (result.upstreamAhead === false) return 'up-to-date';
