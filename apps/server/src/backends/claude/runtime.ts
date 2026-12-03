@@ -347,7 +347,7 @@ export class ClaudeSessionRuntime {
    * unreadable). Walking a screen over several keys (the footer's agent list, the background task list) is left
    * to the reader on such a version: one misread step there presses keys into a surface nobody checked.
    */
-  private async untestedVersion(): Promise<string | undefined> {
+  async untestedVersion(): Promise<string | undefined> {
     const probe = await runHelp(executableOf(this.binding.profile)).catch(() => undefined);
     return isVerifiedCliVersion(CLAUDE_CLI_VERSIONS, probe?.parsed) ? undefined : probe?.parsed.text ?? 'of an unknown version';
   }

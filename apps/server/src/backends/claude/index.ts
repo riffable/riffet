@@ -625,11 +625,15 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     const runtime = () => this.runtimes.get(session.id);
     const steering = new DeferredSteerInputs(host, { backendId, sessionId: session.id, currentTarget: () => undefined });
     const tail = host.terminal.tail?.bind(host.terminal);
-    return new ClaudeTranscriptSource({
+    const source: ClaudeTranscriptSource = new ClaudeTranscriptSource({
       sessionId: session.id,
       ...(tail ? {
         screen: new ClaudeScreenFeed({ terminalId: () => current().terminalId, tail, observe: (id, callback) => host.terminal.observe(id, callback) }),
-        drift: drift => console.warn('[claude] live draft differs from its transcript text', drift),
+        drift: drift => {
+          console.warn('[claude] live draft differs from its transcript text', drift);
+          // On a version whose screens were never captured, a drift means the layout moved: stop drafting.
+          void runtime()?.untestedVersion().then(version => { if (version) source.stopLive(); }).catch(() => undefined);
+        },
       } : {}),
       nativeSessionId: () => current().nativeSessionId,
       previousNativeSessionIds: () => current().previousNativeSessionIds ?? [],
@@ -653,6 +657,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         fileSnapshots: toolUseId => this.observer?.snapshots(session.id, toolUseId),
       },
     });
+    return source;
   }
 
   /**

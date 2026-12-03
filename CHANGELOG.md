@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On a Claude Code version Riffet has not verified, answers stop streaming from the terminal screen once the screen and the saved answer disagree, and arrive block by block instead.
 - Webhooks: Settings › Webhook creates addresses that GitHub, CI or any service can post to, checked by HMAC signature or token, with a delivery log. A team member's delegation can name one, and each accepted delivery starts its run with the event and payload; such a delegation can run until ended.
 - Team members can be exported as a `.riffet-member` file and imported on another server or by someone else. Secrets become placeholders filled in at import; memory is included file by file with credentials removed; the MCP and hook commands it would run are listed before import; capabilities only narrow to the importer's defaults, and permission modes and Claude permission settings are not carried.
 - Conversations outside a task, and team members' background runs, can ask you a question with options. It appears under Needs your answer in the inbox, and the answer goes back to the conversation that asked; a background run picks up where it stopped.

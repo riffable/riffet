@@ -192,7 +192,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 |---|---|---|
 | P0 | 版本声明与清单一致 | 已落地 |
 | P1 | 发现与定时验证 | `upstream --json` 已落地，其余待做 |
-| P2 | 统一的版本档位与 L2 降级 | 待做 |
+| P2 | 统一的版本档位与 L2 降级 | Claude、Antigravity 已落地；Cursor 推迟到 P4 |
 | P3 | 运行时兼容信号 | 待做 |
 | P4 | Cursor 离线假后端 | 待做 |
 
@@ -215,17 +215,19 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 
 ### 5.3 P2：统一的版本档位与 L2 降级
 
-- 宿主按探测到的版本与后端声明的范围算出 `cliMode`（`full` / `conservative`），通过 `AgentContext` 交给插件，内置驱动读同一个值；Claude 的 `runtime.ts#untestedVersion` 迁到这里。
+- 档位由各后端用自己已读到的版本算：`@riffet/plugin-api/kit` 的 `cliCapabilityMode` / `isVerifiedCliVersion` 配后端声明的 `cliVersions`。Claude 的探测在 `runtime.ts#untestedVersion`，Cursor 的版本在能力报告里，Antigravity 在启动前跑 `--version`。不给 `AgentContext` 加字段：各后端本来就读版本，宿主再算一遍只多一份要同步的状态。
 - 每个后端的 L2 动作在 `conservative` 下的去向：
 
-| 后端 | L2 动作 | `conservative` 下 |
-|---|---|---|
-| Claude Code | 切回主输入框、停后台 shell、按屏幕收敛状态、读屏流式草稿 | 前三项保持现有降级；读屏草稿在本进程第一次报告漂移后关闭，只用转录 |
-| Cursor | 输入框写坏后清空重写（`input-delivery.ts`）、读屏答复对话框（`turnControls`） | 不清空重写，交给回执阶段；对话框报告 `attention`，由用户在终端操作 |
-| Antigravity | 读屏判断输入框为空、启动向导识别 | 输入框为空是发送前置条件（[DELIVERY.md](../DELIVERY.md) S2），保留；向导只报告 `attention` |
-| Codex、TRAE CLI、Pi、DSH、Droid | 无，走协议 | 只显示未验证；引导仍按协议握手与 `minimum` 门控 |
+| 后端 | L2 动作 | `conservative` 下 | 状态 |
+|---|---|---|---|
+| Claude Code | 切回主输入框、停后台 shell、按屏幕收敛状态 | 拒绝并交给终端 | 已有 |
+| Claude Code | 读屏流式草稿 | 本进程第一次报告漂移后不再读屏起草，回答按块从转录到达（`transcript-source.ts#stopLive`） | 已落地 |
+| Antigravity | 给成员独立配置目录复制引导完成记录 | 不复制，agy 显示自己的引导页，队列报告待操作（`config.ts#ONBOARDING_CACHE_RANGE`） | 已落地 |
+| Antigravity | 读屏判断输入框为空 | 发送前置条件（[DELIVERY.md](../DELIVERY.md) S2），不降级 | — |
+| Cursor | 输入框写坏后清空重写（`input-delivery.ts`）、读屏答复对话框（`turnControls`） | 不清空重写，交给回执阶段；对话框报告 `attention` | 推迟到 P4：没有离线 TCK 验证，不改 |
+| Codex、TRAE CLI、Pi、DSH、Droid | 无，走协议 | 只显示未验证；引导仍按协议握手与 `minimum` 门控 | — |
 
-- 新增的读屏推断或多步按键必须读 `cliMode` 并写明降级去向（`apps/server/src/backends/AGENTS.md`）。
+- 新增的读屏推断或多步按键要按版本档位写明降级去向（`apps/server/src/backends/AGENTS.md`）。
 
 ### 5.4 P3：运行时兼容信号
 

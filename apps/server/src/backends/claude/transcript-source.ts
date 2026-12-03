@@ -208,10 +208,14 @@ export class ClaudeTranscriptSource implements TranscriptSource {
 
   /** Drafts of the text the CLI draws, for the turns this process saw open. */
   readonly live?: ClaudeLiveDrafts;
+  private liveStopped = false;
 
   constructor(private readonly options: ClaudeTranscriptSourceOptions) {
     if (options.screen) this.live = new ClaudeLiveDrafts({ sessionId: options.sessionId, clip: text => clip(text), ...(options.drift ? { report: options.drift } : {}) });
   }
+
+  /** No more drafts from the screen in this process (an untested CLI's draft drifted); answers arrive block by block. */
+  stopLive(): void { this.liveStopped = true; }
 
   get sessionId(): string { return this.options.sessionId; }
   get hooks(): NonNullable<ClaudeTranscriptSourceOptions['hooks']> {
@@ -288,7 +292,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
    */
   private async drawLive(w: LaneWriter): Promise<void> {
     const { live } = this, { screen } = this.options;
-    if (!live || !screen || w.scratch) return;
+    if (!live || !screen || w.scratch || this.liveStopped) return;
     const turnId = this.activeTurn(w)?.turnId;
     const watching = live.watching(turnId);
     screen.arm(watching);

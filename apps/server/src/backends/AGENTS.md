@@ -20,6 +20,7 @@ verify:
 
 ## 不变量
 
+- 读屏推断、多步按键、按推测补写 CLI 状态（L2）只在已验证的版本上做：用后端声明的 `cliVersions` 配 `cliCapabilityMode` / `isVerifiedCliVersion` 判断，未验证版本上交给终端或报告待操作，不按画面猜着继续（[cli-compat.md](../../../../docs/guide/cli-compat.md) §5.3）。只认一个确切版本号的写法不行：CLI 一升级就失效（`plugins/riffet/antigravity/config.ts#ONBOARDING_CACHE_RANGE`）。
 - 会话的运行状态只由 `service.ts#deriveSessionState` 根据证据推出；插件传来的状态不能直接写入，否则会与核心的证据竞争（`plugin-backend.ts#PluginBackendDriver` 的 `host.view` 写入处）。
 - 日志里的事件号以第一行为准，围栏的 `baselineSequence` 用同一套编号（`service.ts#journalBaseline`）。
 - 回合的结束就是它那次运行的结果：`dispatch-feed.ts#DispatchFeed` 先读并发出转写里记下的结局，再处理指名下一回合的状态，使前一回合自己的结局先于较新的回合把它判为未确认。
