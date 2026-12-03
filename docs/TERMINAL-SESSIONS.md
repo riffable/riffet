@@ -62,3 +62,33 @@ Codex 的 provider 切换沿用这个绑定：目标配置须共享会话目录�
 - 导入：新建会话页「Shell 终端」「并行尝试」旁的「继续终端会话」卡片，是唯一入口。选择器与 @ 会话选择器同一范式：范围（当前项目 / 按目录 / 全部）、agent 筛选、搜索、“含非交互”。已在 Riffet 里继续的会话不列出（服务端过滤，分页与目录计数一致）；`live: 'terminal'` 的条目可以导入，但发送前需对方退出。
 - 导出：会话更多菜单「在终端恢复…」打开弹窗，给出 provider 会话 ID 和恢复命令。复制命令时先 `release-cli`；之后 Riffet 再要启动 CLI 会因终端进程在跑而被拒（`NATIVE_SESSION_HELD_EXTERNALLY`）。
 - `riffet resume` 走 hold：`terminalHold` 存在时输入框换成“在终端中”与“收回”。
+
+## 跟随与接管（方案，未实现）
+
+2026-12-03 定的方向：终端里正在跑的会话，在 Riffet 里能实时看到进度；需要时由用户显式接管。规则不变：同一时刻只有一个写入方，确认不了持有者就只读。
+
+**现状**：导入 `live: 'terminal'` 的会话只建绑定，不跟随。`followExternal` 只在 `terminalHold` 存在时启动（`native/terminal-hold.ts`），所以从终端起、后导入的会话要等终端退出、Riffet 首次读历史时才更新。
+
+**跟随以导入为入口**。导入不启动 CLI，代价只是一条会话记录，所以不另做「不落库的只读查看」（Claude 没有 `stored.readOnly`，要新建一条读取路径）。导入时 driver 的 `externalHolder` 给出 pid，就为它记一个外部 hold：
+
+- 与 `riffet resume` 的 hold 同一个状态机，区别是没有 token、pid 直接取自 holder，进程身份按 pid 加启动时间核对（`TerminalHolds.running`），防 pid 复用。
+- hold 期间复用现有约束：`admit` 拒绝发送、`ensure` 拒绝启动、回收跳过；driver 的 `external.follow` 唤醒 journal。
+- `sweep` 发现进程已退出就释放 hold，之后 Riffet 正常写入。
+- holder 没有 pid（IDE、桌面 App 或无参恢复打开的会话，argv 里看不到 id）：不记 hold、不跟随，保持现在的行为。
+
+**接管**：hold 期间输入框显示「在终端中」和「接管」。接管等同于收回：进程仍在时先确认，确认后 SIGTERM 并等待退出，退出后释放 hold；等不到退出就报错，hold 保留。终端里未发出的输入会丢，确认文案要说明这一点。
+
+**风险**：
+
+- holder 判定除 Claude（pid 文件加 `procStart`）外都只能看 argv，覆盖不全；看不到的一律当作无法确认，不提供接管。
+- `/clear` 或 fork 会换 provider 会话 id，跟随要每次重新取 `nativeSessionId`（Claude 的 follow 已这样做）。
+- 轮询只看文件的 size 和 mtime；transcript 在回合中批量落盘，跟随的进度会滞后。
+- 判定和启动之间要在会话锁里完成（`runtime.withSession`），否则会和用户的发送竞争。
+
+| 后端 | 列出 | 持有者判定 | 跟随 |
+|---|---|---|---|
+| Claude | 有 | pid 文件 + `procStart` | 有（每秒 stat transcript） |
+| Codex / TRAE | 有 | `ps` 里的线程 id | 不需要：Riffet 持有 app-server，终端以 `--remote` 接入 |
+| Cursor、Antigravity、pi、Droid | 有 | `ps` 里的 argv | 有 |
+| DSH | 无 | 无 | 无（自己的 journal 读取） |
+| 插件 Agent | 可选（`AgentExternal`） | 可选 | 可选 |
