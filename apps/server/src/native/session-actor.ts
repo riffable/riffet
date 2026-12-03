@@ -34,7 +34,7 @@ export const CLI_BUSY_LIMIT_MS = 3 * 60_000;
 const LAUNCH_REFUSED = new Set(['NATIVE_LAUNCH_REQUIRED', 'NATIVE_LAUNCH_INVALID', 'NATIVE_LAUNCH_CWD_INVALID', 'NATIVE_LAUNCH_ENV_INVALID']);
 /**
  * A backend wrote the message, saw the CLI hold only part of it, emptied the prompt and never submitted it
- * (Cursor: `plugins/riffet/cursor/native/service.ts#writePrompt`). Past the fence, yet nothing ran.
+ * (Cursor: `plugins/riffet/cursor/native/input-delivery.ts#writePrompt`). Past the fence, yet nothing ran.
  */
 const INPUT_NOT_TAKEN = 'NATIVE_INPUT_NOT_TAKEN';
 

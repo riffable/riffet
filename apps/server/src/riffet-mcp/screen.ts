@@ -2,7 +2,7 @@ import type { DeviceCapability } from '../../../../packages/contracts/src/index.
 import type { PublicDevice } from '../auth.js';
 import { AppError } from '../errors.js';
 import { deviceObserveDescription, screenRules } from '../prompts/index.js';
-import type { DeviceTool } from './service.js';
+import type { DeviceTool } from './tool-catalog.js';
 
 /*
  * T1 phone control (docs/DEVICES.md §3「协议（R3，T1）」): the screen tools, their argument

@@ -1,19 +1,20 @@
-import http from 'node:http';
+import type http from 'node:http';
 import http2 from 'node:http2';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
-import WebSocket, { createWebSocketStream } from 'ws';
+import type WebSocket from 'ws';
+import { createWebSocketStream } from 'ws';
 import type { LinkAuditEntry, LinkInfo, LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkState, LinkTransportId, LinkUpdateRequest, ProtocolInfo, ServerInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { emitSafe, guardCallback } from '../safe-boundary.js';
-import { linkVerificationCode, loadLinkIdentity, sameFingerprint, type LinkIdentity } from './identity.js';
+import { linkVerificationCode, loadLinkIdentity, type LinkIdentity } from './identity.js';
 import { decodeInvite, encodeInvite, inviteProof, newInviteSecret, proofMatches, type LinkInvite } from './invite.js';
 import { LINK_SOCKET, LINK_WEB_SOCKET } from './socket.js';
+import { ALIAS_PATTERN, LinkStore, relaysWeb, slugifyAlias, type StoredLink } from './store.js';
 import { PinMismatchError, boundedWrites, plain, secure } from './tunnel.js';
 import { sshTransport } from './ssh.js';
-import { LinkWebPorts } from './web-ports.js';
+import { LinkWebPorts, webHost } from './web-ports.js';
+import { STALE, WEB_AUTHORITY, answerControl, control, parseHello, readBody, requestJsonOver, respond, serveUnknown, websocketTransport, type Hello } from './wire.js';
 
 /**
  * Links between this server and others (docs/SERVER-LINKS.md). Each link is a pinned pair of certificates and two
@@ -27,48 +28,9 @@ import { LinkWebPorts } from './web-ports.js';
  * marked with `LINK_WEB_SOCKET` instead and signs in like any remote browser.
  */
 
-export interface StoredLink {
-  serverId: string;
-  /** The name last reported by the peer itself. */
-  name: string;
-  /** Optional local display name set on this server; overrides `name` without being overwritten on reconnect. */
-  customName?: string;
-  /** Short local alias unique on this server (`^[a-z0-9][a-z0-9._-]{0,31}$`). */
-  alias?: string;
-  /** Optional local one-line note describing what this peer is used for. */
-  note?: string;
-  platform?: ServerPlatform;
-  transport: LinkTransportId;
-  /** `direct`: the acceptor's address. `ssh`: the destination. Empty on the accepting side. */
-  address: string;
-  remoteCommand?: string;
-  dialer: boolean;
-  peerFingerprint: string;
-  inbound: boolean;
-  outbound: boolean;
-  createdAt: string;
-  lastConnectedAt?: string;
-  removedByPeer?: true;
-  version?: string;
-  protocol?: ProtocolInfo;
-  /** The loopback port this side last relayed the peer's web app on, kept so the page's origin survives a restart. */
-  webPort?: number;
-}
+export { slugifyAlias, type StoredLink };
 
-/** The CONNECT authority of a browser's relayed connection. A peer without `link-web-v1` would treat it as the link's own. */
-const WEB_AUTHORITY = 'riffet.web:80';
-
-interface Hello { serverId: string; name: string; inbound: boolean; version: string; protocol: ProtocolInfo; platform?: ServerPlatform }
 interface PendingInvite { inviteId: string; key: string; inbound: boolean; expiresAt: number }
-interface StoredSelf { name?: string }
-
-const ALIAS_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
-
-/** Normalises any server name into a valid short alias seed. */
-export function slugifyAlias(seed: string): string {
-  const cleaned = seed.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+|[-._]+$/g, '');
-  return (cleaned || 'server').slice(0, LINK_BUDGET.aliasChars);
-}
 
 interface Live {
   /** Where this side sends its requests. */
@@ -109,43 +71,20 @@ type Listener = () => void;
 export class LinkService {
   readonly identity: LinkIdentity;
   private readonly webPorts: LinkWebPorts;
-  private records = new Map<string, StoredLink>();
+  private readonly store: LinkStore;
+  private readonly records: Map<string, StoredLink>;
   private readonly live = new Map<string, Live>();
   private readonly invites = new Map<string, PendingInvite>();
-  private readonly audits = new Map<string, LinkAuditEntry[]>();
   private readonly listeners = new Set<Listener>();
   private readonly revokers = new Set<(serverId: string) => void>();
-  private readonly path: string;
-  private readonly selfPath: string;
-  private readonly auditPath: string;
-  private customSelfName?: string;
-  private auditTimer?: NodeJS.Timeout;
   private closed = false;
   /** Tunnels accepted but not yet tied to a link (`LINK_BUDGET.pendingTunnels`). */
   private pendingTunnels = 0;
 
   constructor(private readonly options: LinkServiceOptions) {
-    this.path = join(options.stateDir, 'links.json');
-    this.selfPath = join(options.stateDir, 'link-self.json');
-    this.auditPath = join(options.stateDir, 'link-audit.json');
-    const savedSelf = readJson<StoredSelf>(this.selfPath, {});
-    if (typeof savedSelf?.name === 'string' && savedSelf.name.trim()) {
-      this.customSelfName = savedSelf.name.trim().slice(0, LINK_BUDGET.nameChars);
-    }
+    this.store = new LinkStore(options.stateDir);
+    this.records = this.store.records;
     this.identity = loadLinkIdentity(options.stateDir, this.selfName());
-    let needsSave = false;
-    for (const record of readJson<StoredLink[]>(this.path, [])) {
-      if (!record?.serverId) continue;
-      if (!record.alias || !ALIAS_PATTERN.test(record.alias)) {
-        record.alias = this.uniqueAlias(record.customName || record.name, record.serverId);
-        needsSave = true;
-      }
-      this.records.set(record.serverId, record);
-    }
-    if (needsSave) this.save();
-    for (const [serverId, entries] of Object.entries(readJson<Record<string, LinkAuditEntry[]>>(this.auditPath, {}))) {
-      if (Array.isArray(entries)) this.audits.set(serverId, entries.slice(-LINK_BUDGET.auditEntries));
-    }
     this.webPorts = new LinkWebPorts({
       open: serverId => this.openWeb(serverId),
       onListening: (serverId, port) => {
@@ -162,7 +101,7 @@ export class LinkService {
   }
 
   selfName(): string {
-    return this.customSelfName || this.defaultName();
+    return this.store.customSelfName() || this.defaultName();
   }
 
   private selfPlatform(): ServerPlatform {
@@ -176,9 +115,7 @@ export class LinkService {
   setSelfName(raw: string): LinkSelfInfo {
     const trimmed = raw.trim().slice(0, LINK_BUDGET.nameChars);
     const next = trimmed || undefined;
-    if (next !== this.customSelfName) {
-      this.customSelfName = next;
-      writeJson(this.selfPath, next ? { name: next } : {});
+    if (this.store.setCustomSelfName(next)) {
       const announced = this.selfName();
       for (const [serverId, live] of this.live) {
         const record = this.records.get(serverId);
@@ -226,19 +163,12 @@ export class LinkService {
 
   audit(serverId: string): LinkAuditEntry[] {
     if (!this.records.has(serverId)) throw new AppError('LINK_NOT_FOUND', 'No such linked server', 404);
-    return [...(this.audits.get(serverId) ?? [])].reverse();
+    return [...(this.store.audits.get(serverId) ?? [])].reverse();
   }
 
   /** Records one thing the peer did here (a write, or a stream it opened). */
   record(serverId: string, entry: LinkAuditEntry) {
-    if (!this.records.has(serverId)) return;
-    const entries = this.audits.get(serverId) ?? [];
-    entries.push(entry);
-    if (entries.length > LINK_BUDGET.auditEntries) entries.splice(0, entries.length - LINK_BUDGET.auditEntries);
-    this.audits.set(serverId, entries);
-    clearTimeout(this.auditTimer);
-    this.auditTimer = setTimeout(() => this.saveAudit(), 2000);
-    this.auditTimer.unref();
+    if (this.records.has(serverId)) this.store.appendAudit(serverId, entry);
   }
 
   /** Whether a request that came through `serverId`'s link may be answered at all. */
@@ -350,8 +280,8 @@ export class LinkService {
     const client = this.live.get(serverId)?.client;
     if (client && !client.destroyed && !record.removedByPeer) await control(client, '/_link/remove', {}).catch(() => undefined);
     this.records.delete(serverId);
-    this.audits.delete(serverId);
-    this.save(); this.saveAudit();
+    this.store.audits.delete(serverId);
+    this.save(); this.store.saveAudit();
     this.teardown(serverId);
     this.changed();
   }
@@ -378,63 +308,7 @@ export class LinkService {
 
   /** Sends one internal JSON HTTP request to a linked server over its tunnel (e.g. Riffet MCP `remote_*` tools). */
   async requestJson<T>(serverId: string, method: 'GET' | 'POST', path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; origin?: string }): Promise<T> {
-    const tunnel = this.open(serverId);
-    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8');
-    const timeoutMs = options?.timeoutMs ?? LINK_BUDGET.controlMs;
-    return new Promise<T>((resolve, reject) => {
-      let settled = false;
-      const done = (error?: Error, value?: T) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        options?.signal?.removeEventListener('abort', onAbort);
-        if (error) reject(error);
-        else resolve(value as T);
-      };
-      const req = http.request({
-        host: 'riffet.link',
-        port: 80,
-        method,
-        path,
-        createConnection: () => tunnel as unknown as import('node:net').Socket,
-        headers: {
-          host: 'riffet.link',
-          accept: 'application/json',
-          ...(payload ? { 'content-type': 'application/json', 'content-length': String(payload.length) } : {}),
-          ...(options?.origin ? { 'x-riffet-link-origin': options.origin } : {}),
-        },
-      }, (res) => {
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        const cap = LINK_BUDGET.execOutputBytes * 2 + 65_536;
-        res.on('data', (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes <= cap) chunks.push(chunk);
-        });
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
-          let parsed: unknown;
-          try { parsed = text ? JSON.parse(text) : {}; }
-          catch { done(new AppError('LINK_FAILED', `Linked server returned invalid JSON (HTTP ${res.statusCode ?? 502})`, 502)); return; }
-          const status = res.statusCode ?? 502;
-          if (status < 200 || status >= 300) {
-            const errBody = (parsed as { error?: { code?: string; message?: string } })?.error;
-            done(new AppError(errBody?.code || 'LINK_FAILED', errBody?.message || `Linked server answered HTTP ${status}`, status));
-            return;
-          }
-          done(undefined, parsed as T);
-        });
-        res.on('error', (error) => done(new AppError('LINK_FAILED', error.message, 502)));
-      });
-      const onAbort = () => { req.destroy(); tunnel.destroy(); done(new AppError('ABORTED', 'Remote request cancelled', 499)); };
-      if (options?.signal?.aborted) { onAbort(); return; }
-      options?.signal?.addEventListener('abort', onAbort, { once: true });
-      const timer = setTimeout(() => { req.destroy(); tunnel.destroy(); done(new AppError('LINK_FAILED', 'Remote request timed out', 504)); }, timeoutMs);
-      timer.unref();
-      req.on('error', (error) => done(new AppError('LINK_FAILED', error.message, 502)));
-      if (payload) req.write(payload);
-      req.end();
-    });
+    return requestJsonOver<T>(this.open(serverId), method, path, body, options);
   }
 
   /** `GET /api/links/tunnel`: a tunnel the other side dialed. The TLS certificate says which link it belongs to. */
@@ -462,7 +336,7 @@ export class LinkService {
     // with an invite this side still holds.
     this.pruneInvites();
     const pendingJoin = query.join && this.invites.has(query.join) ? query.join : undefined;
-    if (!record && !pendingJoin) { this.serveUnknown(secured.socket); return; }
+    if (!record && !pendingJoin) { serveUnknown(secured.socket); return; }
     if (record) {
       settle();
       // The dialer opens a primary tunnel only after dropping its old ones; whatever is left here is stale.
@@ -475,8 +349,7 @@ export class LinkService {
   close() {
     this.closed = true;
     this.webPorts.closeAll();
-    clearTimeout(this.auditTimer);
-    this.saveAudit();
+    this.store.flushAudit();
     for (const serverId of [...this.live.keys()]) this.teardown(serverId);
   }
 
@@ -486,24 +359,8 @@ export class LinkService {
     return record.customName || record.name;
   }
 
-  private aliasTaken(alias: string, excludeServerId?: string): boolean {
-    for (const record of this.records.values()) {
-      if (record.removedByPeer || record.serverId === excludeServerId) continue;
-      if (record.alias?.toLowerCase() === alias.toLowerCase()) return true;
-    }
-    return false;
-  }
-
-  private uniqueAlias(seed: string, excludeServerId?: string): string {
-    const base = slugifyAlias(seed);
-    if (!this.aliasTaken(base, excludeServerId)) return base;
-    for (let n = 2; n < 1000; n++) {
-      const suffix = `-${n}`;
-      const candidate = `${base.slice(0, LINK_BUDGET.aliasChars - suffix.length)}${suffix}`;
-      if (!this.aliasTaken(candidate, excludeServerId)) return candidate;
-    }
-    return `${base.slice(0, LINK_BUDGET.aliasChars - 7)}-${(excludeServerId ?? 'x').slice(0, 6)}`;
-  }
+  private aliasTaken(alias: string, excludeServerId?: string): boolean { return this.store.aliasTaken(alias, excludeServerId); }
+  private uniqueAlias(seed: string, excludeServerId?: string): string { return this.store.uniqueAlias(seed, excludeServerId); }
 
   private info(record: StoredLink): LinkInfo {
     const live = this.live.get(record.serverId);
@@ -694,7 +551,7 @@ export class LinkService {
         this.options.httpServer().emit('connection', connection);
         return;
       }
-      return readBody(stream).then(async body => {
+      return answerControl(stream, readBody(stream).then(async body => {
         const path = String(headers[':path'] ?? '');
         if (path === '/_link/join') {
           const joined = this.completeJoin(fingerprint, pendingJoin, body);
@@ -707,31 +564,9 @@ export class LinkService {
         }
         if (!linkId) throw new AppError('LINK_REMOVED', 'This server is no longer linked with yours', 410);
         return this.handleControl(linkId, path, body);
-      }).then(reply => {
-        if (!respond(stream, { ':status': 200, 'content-type': 'application/json' })) return;
-        stream.end(JSON.stringify(reply ?? {}));
-      }, error => {
-        const status = error instanceof AppError ? error.statusCode : 500;
-        const code = error instanceof AppError ? error.code : 'LINK_CONTROL_FAILED';
-        if (respond(stream, { ':status': status, 'content-type': 'application/json' })) stream.end(JSON.stringify({ error: { code, message: error instanceof Error ? error.message : String(error) } }));
-      });
+      }));
     }, (_error, stream) => { if (!stream.destroyed) stream.destroy(); }));
     server.emit('connection', plain(socket));
-  }
-
-  /** A certificate nobody here paired with: answer only that the link is gone, so its dialer stops retrying. */
-  private serveUnknown(socket: import('node:tls').TLSSocket) {
-    const server = http2.createServer({ settings: { maxConcurrentStreams: 1 } });
-    server.on('sessionError', () => undefined);
-    server.on('session', session => { session.on('error', () => undefined); });
-    server.on('stream', guardCallback('link-http2-unknown', (stream: http2.ServerHttp2Stream) => {
-      stream.on('error', () => undefined);
-      if (!respond(stream, { ':status': 410, 'content-type': 'application/json' })) return;
-      stream.end(JSON.stringify({ error: { code: 'LINK_REMOVED', message: 'This server is no longer linked with yours' } }));
-      setTimeout(() => stream.session?.destroy(), 100).unref();
-    }, (_error, stream) => { if (!stream.destroyed) stream.destroy(); }));
-    server.emit('connection', plain(socket));
-    setTimeout(() => socket.destroy(), LINK_BUDGET.handshakeMs).unref();
   }
 
   private addServed(serverId: string, session: http2.ServerHttp2Session) {
@@ -763,7 +598,7 @@ export class LinkService {
       inbound: invite.inbound, outbound: hello.inbound, createdAt: new Date().toISOString(), lastConnectedAt: new Date().toISOString(),
       version: hello.version, protocol: hello.protocol,
     };
-    if (previous) { this.teardown(hello.serverId); this.audits.delete(hello.serverId); }
+    if (previous) { this.teardown(hello.serverId); this.store.audits.delete(hello.serverId); }
     this.records.set(record.serverId, record);
     this.save();
     this.changed();
@@ -849,17 +684,8 @@ export class LinkService {
     return live;
   }
 
-  /** The live link pinned to this certificate; one the peer ended does not count, so the two can link again. */
-  private byFingerprint(fingerprint: string): StoredLink | undefined {
-    for (const record of this.records.values()) if (!record.removedByPeer && sameFingerprint(record.peerFingerprint, fingerprint)) return record;
-    return undefined;
-  }
-
-  private require(serverId: string): StoredLink {
-    const record = this.records.get(serverId);
-    if (!record) throw new AppError('LINK_NOT_FOUND', 'No such linked server', 404);
-    return record;
-  }
+  private byFingerprint(fingerprint: string): StoredLink | undefined { return this.store.byFingerprint(fingerprint); }
+  private require(serverId: string): StoredLink { return this.store.require(serverId); }
 
   private pruneInvites() {
     const now = Date.now();
@@ -879,104 +705,7 @@ export class LinkService {
     this.webPorts.sync(wanted);
   }
 
-  private save() { writeJson(this.path, [...this.records.values()]); }
-  private saveAudit() { writeJson(this.auditPath, Object.fromEntries(this.audits)); }
-}
-
-function relaysWeb(record: StoredLink): boolean {
-  return !record.removedByPeer && record.outbound && !!record.protocol?.features?.includes('link-web-v1');
-}
-
-/**
- * One loopback host name per peer. Cookies ignore the port, so on a shared name the peer's sign-in would replace this
- * server's (and another peer's); `*.localhost` keeps each apart and still counts as a secure context.
- */
-function webHost(alias: string, serverId: string): string {
-  const label = alias.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
-  // An alias with dots or underscores could fold onto another one's label, so it is told apart by the server id.
-  return `${label === alias ? label : `${label || 'server'}-${serverId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()}`}.localhost`;
-}
-
-/** Thrown by a dial that found the link changed under it; it is not the link's error. */
-const STALE = 'The link changed while its tunnel was opening';
-
-/** `direct`: a WebSocket to the other server's `/api/links/tunnel`. */
-async function websocketTransport(address: string, role: 'primary' | 'reverse', join?: string): Promise<Duplex> {
-  const url = new URL('/api/links/tunnel', address);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.searchParams.set('role', role);
-  if (join) url.searchParams.set('join', join);
-  const socket = new WebSocket(url, { handshakeTimeout: LINK_BUDGET.handshakeMs, maxPayload: LINK_BUDGET.tunnelMessageBytes });
-  await new Promise<void>((resolve, reject) => {
-    socket.once('open', () => resolve());
-    socket.once('error', reject);
-    socket.once('unexpected-response', (_request, response) => reject(new Error(`The other server refused the tunnel (HTTP ${response.statusCode})`)));
-  });
-  return boundedWrites(createWebSocketStream(socket));
-}
-
-/** A JSON request on the link's own control path, inside the tunnel. */
-function control<T>(session: http2.ClientHttp2Session, path: string, body: unknown): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const stream = session.request({ ':method': 'POST', ':path': path, 'content-type': 'application/json' });
-    const timer = setTimeout(() => { stream.close(); reject(new Error('The other server did not answer in time')); }, LINK_BUDGET.controlMs);
-    let status = 0;
-    const chunks: Buffer[] = [];
-    stream.on('response', headers => { status = Number(headers[':status'] ?? 0); });
-    stream.on('data', chunk => chunks.push(chunk));
-    stream.on('end', () => {
-      clearTimeout(timer);
-      let parsed: { error?: { code?: string; message?: string } } & Record<string, unknown> = {};
-      try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { /* reported below */ }
-      if (status >= 200 && status < 300) resolve(parsed as T);
-      else reject(new AppError(parsed.error?.code ?? 'LINK_CONTROL_FAILED', parsed.error?.message ?? `The other server answered ${status}`, status || 502));
-    });
-    stream.on('error', error => { clearTimeout(timer); reject(error); });
-    stream.end(JSON.stringify(body));
-  });
-}
-
-/** Answers an HTTP/2 stream unless the peer already closed it (`RST_STREAM(NO_ERROR)` sets `closed` before `destroyed`). */
-function respond(stream: http2.ServerHttp2Stream, headers: http2.OutgoingHttpHeaders): boolean {
-  if (stream.destroyed || stream.closed || stream.headersSent) return false;
-  try { stream.respond(headers); return true; } catch (error) {
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code === 'ERR_HTTP2_INVALID_STREAM' || code === 'ERR_HTTP2_STREAM_CANCEL' || code === 'ERR_HTTP2_INVALID_SESSION') return false;
-    throw error;
-  }
-}
-
-function readBody(stream: http2.ServerHttp2Stream): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    stream.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > LINK_BUDGET.controlBytes) { stream.close(); reject(new AppError('LINK_CONTROL_TOO_LARGE', 'Control request too large', 413)); return; }
-      chunks.push(chunk);
-    });
-    stream.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
-      catch { reject(new AppError('LINK_CONTROL_INVALID', 'Control request is not JSON', 400)); }
-    });
-    stream.on('error', reject);
-  });
-}
-
-function parseHello(body: Record<string, unknown>): Hello {
-  const { serverId, name, inbound, version, protocol, platform } = body as Partial<Hello>;
-  if (typeof serverId !== 'string' || !/^[0-9a-f-]{36}$/.test(serverId) || typeof name !== 'string' || typeof inbound !== 'boolean'
-    || typeof version !== 'string' || typeof protocol?.version !== 'number' || !Array.isArray(protocol.features)) {
-    throw new AppError('LINK_CONTROL_INVALID', 'The other server sent an invalid hello', 400);
-  }
-  const parsedPlatform = platform && typeof platform === 'object' && typeof platform.os === 'string' && typeof platform.arch === 'string'
-    ? { os: platform.os.slice(0, 32), arch: platform.arch.slice(0, 32) }
-    : undefined;
-  return {
-    serverId, name: name.slice(0, LINK_BUDGET.nameChars), inbound, version: version.slice(0, 64),
-    protocol: { version: protocol.version, features: protocol.features.filter(item => typeof item === 'string').slice(0, 64) },
-    ...(parsedPlatform ? { platform: parsedPlatform } : {}),
-  };
+  private save() { this.store.save(); }
 }
 
 function normalUrl(value: string): string {
@@ -985,14 +714,4 @@ function normalUrl(value: string): string {
   catch { throw new AppError('INVALID_LINK_URL', `Not an address: ${value}`, 400); }
   if (!['http:', 'https:'].includes(url.protocol)) throw new AppError('INVALID_LINK_URL', 'The address must start with http:// or https://', 400);
   return url.origin;
-}
-
-function readJson<T>(path: string, fallback: T): T {
-  try { return JSON.parse(readFileSync(path, 'utf8')) as T; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback; throw error; }
-}
-
-function writeJson(path: string, value: unknown) {
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
 }

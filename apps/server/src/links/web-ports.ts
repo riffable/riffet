@@ -115,3 +115,13 @@ function listenOn(server: net.Server, host: string, port: number): Promise<numbe
     });
   });
 }
+
+/**
+ * One loopback host name per peer. Cookies ignore the port, so on a shared name the peer's sign-in would replace this
+ * server's (and another peer's); `*.localhost` keeps each apart and still counts as a secure context.
+ */
+export function webHost(alias: string, serverId: string): string {
+  const label = alias.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  // An alias with dots or underscores could fold onto another one's label, so it is told apart by the server id.
+  return `${label === alias ? label : `${label || 'server'}-${serverId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()}`}.localhost`;
+}

@@ -1,0 +1,77 @@
+import type { Session } from '../../../../packages/contracts/src/index.js';
+import type { Auth } from '../auth.js';
+import { materializeAttachment } from '../backends/attachments.js';
+import { AppError } from '../errors.js';
+import type { WorkspaceService } from '../workspace/index.js';
+import type { DeviceChannel, StoredDeviceCall } from './devices.js';
+import { SCREEN_TOOLS, stoppedLine } from './screen.js';
+import { DEFAULT_WAIT, errorResult, stringArg, type DeviceTool, type McpToolResult } from './tool-catalog.js';
+
+/*
+ * Running one `device_*` tool (docs/DEVICES.md §3) for a conversation whose devices `service.ts` already narrowed to
+ * the snapshot's paired ones: the device's own permission and capabilities, the wait, the audit, and the result with
+ * the files the device sent back.
+ */
+
+export interface DeviceCallDeps { auth: Auth; devices: DeviceChannel; workspace: WorkspaceService }
+
+/** The image block an agent sees of a photo; the full file stays at its path. */
+const PREVIEW_EDGE = 1024, PREVIEW_FALLBACK_BYTES = 1024 * 1024;
+
+export async function callDeviceTool(deps: DeviceCallDeps, session: Session, devices: string[], tool: DeviceTool, input: Record<string, unknown>, signal?: AbortSignal): Promise<McpToolResult> {
+  const requested = stringArg(input, 'device', 100, false);
+  if (requested === undefined && devices.length !== 1) throw new AppError('INVALID_ARGUMENT', `device is required: one of ${devices.join(', ')}`);
+  const deviceId = requested ?? devices[0]!;
+  if (!devices.includes(deviceId)) return errorResult('DEVICE_NOT_ALLOWED', `${deviceId} is not one of this conversation's devices (${devices.join(', ')})`);
+  const device = deps.auth.device(deviceId)!;
+  if (device.allowControl !== true) return errorResult('DEVICE_NOT_ALLOWED', `${device.name} does not allow being controlled; the user can turn it on in the Riffet app on that device`);
+  if (!(device.capabilities ?? []).includes(tool.capability)) return errorResult('DEVICE_CAPABILITY_MISSING', `${device.name} does not offer ${tool.capability} right now`);
+  const wait = tool.wait ?? DEFAULT_WAIT;
+  const timeout = input.timeoutSeconds ?? wait.initial;
+  if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 1 || timeout > wait.max) throw new AppError('INVALID_ARGUMENT', `timeoutSeconds must be a number from 1 to ${wait.max}`);
+  const args = tool.args(input);
+  const call = await deps.devices.call({ sessionId: session.id, deviceId, capability: tool.capability, args, timeoutMs: timeout * 1000, ...(signal ? { signal } : {}) });
+  if (tool.audit) deps.devices.audit.record(tool.audit, call);
+  const screen = SCREEN_TOOLS.includes(tool);
+  const result = await deviceResult(deps.workspace, call, device.name, screen, tool.render);
+  // A batch that stopped at a failing step answered, but did not do what was asked.
+  const outcome = call.receipt?.outcome;
+  const stopped = screen && outcome?.ok ? stoppedLine(outcome.result) : undefined;
+  if (stopped && result.content[0]?.type === 'text') return { ...result, content: [{ type: 'text', text: `${stopped}\n${result.content[0].text}` }, ...result.content.slice(1)], isError: true };
+  return result;
+}
+
+/** `compact` keeps screen trees on one line: they are large, and the agent reads them often. */
+async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall, name: string, compact = false, render?: DeviceTool['render']): Promise<McpToolResult> {
+  const outcome = call.receipt?.outcome;
+  if (!outcome) return errorResult(call.error?.code ?? 'DEVICE_UNREACHABLE', `${name}: ${call.error?.message ?? 'The call ended without an answer'}`);
+  if (!outcome.ok) return errorResult(outcome.code, `${name}: ${outcome.message ?? 'The device could not complete the call'}`);
+  const json = (value: Record<string, unknown>) => compact ? JSON.stringify(value) : JSON.stringify(value, null, 2);
+  const fileIds = Array.isArray(outcome.result.fileIds) ? outcome.result.fileIds as string[] : [];
+  if (!fileIds.length) { const value = { device: { id: call.deviceId, name }, result: outcome.result }; return { content: [{ type: 'text', text: render ? `${name}\n${render(outcome.result)}` : json(value) }], structuredContent: value }; }
+  const { fileIds: _ids, ...rest } = outcome.result;
+  const files: Array<Record<string, unknown>> = [];
+  const images: McpToolResult['content'] = [];
+  for (const id of fileIds) {
+    try {
+      const { attachment, data } = await workspace.readAttachment(id);
+      // A named copy beside the attachment: tools read the format from the extension, not from `.bin`.
+      files.push({ path: await materializeAttachment(attachment, data, { durable: true }), name: attachment.name, mimeType: attachment.mimeType, size: attachment.size });
+      const preview = attachment.mimeType.startsWith('image/') ? await previewImage(data) : undefined;
+      if (preview) images.push({ type: 'image', ...preview });
+      else if (attachment.mimeType.startsWith('image/') && data.length <= PREVIEW_FALLBACK_BYTES) images.push({ type: 'image', data: data.toString('base64'), mimeType: attachment.mimeType });
+    } catch { files.push({ fileId: id, error: 'The file is no longer available' }); }
+  }
+  const value = { device: { id: call.deviceId, name }, result: { ...rest, files } };
+  return { content: [{ type: 'text', text: json(value) }, ...images], structuredContent: value };
+}
+
+/** A JPEG no larger than PREVIEW_EDGE on its long side, or undefined when the image cannot be decoded. */
+async function previewImage(data: Buffer): Promise<{ data: string; mimeType: string } | undefined> {
+  try {
+    const { default: sharp } = await import('sharp');
+    const encoded = await sharp(data, { limitInputPixels: 64 * 1024 * 1024 }).autoOrient()
+      .resize({ width: PREVIEW_EDGE, height: PREVIEW_EDGE, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
+    return { data: encoded.toString('base64'), mimeType: 'image/jpeg' };
+  } catch { return undefined; }
+}

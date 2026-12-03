@@ -1,6 +1,6 @@
 import type { PublicDevice } from '../auth.js';
 import { AppError } from '../errors.js';
-import type { DeviceTool } from './service.js';
+import type { DeviceTool } from './tool-catalog.js';
 
 /*
  * T0 window capture on a Mac (docs/DEVICES.md §3「窗口截图」): two tools under one capability,

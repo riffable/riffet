@@ -5,6 +5,7 @@ import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
 import { adoptableApproval, approvalFromFooter, configureGate, NativeService, Transcript, type SettledCursorTurn } from './service.js';
 import type { CursorLiveStep } from './live.js';
+import type { CursorTurnEvidence } from './turn-evidence.js';
 import { Watch } from './watch.js';
 
 /** A footer the CLI painted: prompt bar above the model/context/permission line above the workspace. */
@@ -309,7 +310,7 @@ it('lets the protocol stream settle a turn the tap follows, whatever the pane sh
     expect(answered.mock.calls[1]?.[1]).toMatchObject({ turnId: 'next', rootId: 'next-root' });
 
     // A confirmed stop leaves its run's stream to close on the server: it is not the CLI working.
-    (service as unknown as { stoppedLiveSteps: Map<string, string> }).stoppedLiveSteps.set(session.id, 'request:2');
+    (service as unknown as { turns: CursorTurnEvidence }).turns.noteStopped(session.id, 'request:2');
     step = { turn: 'next', at: '', step: 'request:3', sealed: true, parts: [{ type: 'text', text: 'stopping' }], turnEnds: true };
     await poll(16000);
     expect(watch.status.phase).toBe('idle');
