@@ -774,7 +774,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
           const { config } = ownProfile(profileId);
           // A source answers for the protocol itself; a typed API endpoint is read in that protocol's own directory.
           const source = modelSourceOf(config);
-          if (source) return await sourceCatalog(source, [protocol], config);
+          if (source) return await sourceCatalog(source, [protocol], { backendId: this.id, id: profileId, config });
           const endpoint = typeof config.apiEndpoint === 'string' ? config.apiEndpoint.trim() : '';
           if (!endpoint) return undefined;
           const apiKey = typeof config.apiKey === 'string' && config.apiKey ? config.apiKey : undefined;

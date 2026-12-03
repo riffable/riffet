@@ -318,6 +318,9 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
       sourceIds.add(item.id);
       if (item.role !== undefined && item.role !== 'source' && item.role !== 'adapter') return 'contributes.modelSources.role must be source or adapter';
       if (item.usage !== undefined && typeof item.usage !== 'boolean') return 'contributes.modelSources.usage must be a boolean';
+      if (item.standardCatalog !== undefined && (item.role !== 'adapter' || !list(item.protocols)?.length)) {
+        return 'contributes.modelSources.standardCatalog requires an adapter with declared protocols';
+      }
       const problem = localized(item.title, 'contributes.modelSources.title', 80);
       if (problem) return problem;
       if (item.hosts !== undefined && (!Array.isArray(item.hosts) || item.hosts.length > MAX_SOURCE_HOSTS || !item.hosts.every(validSourceHost))) return 'contributes.modelSources.hosts must be at most 16 lowercase hostnames, each optionally with a leading "*." and a ":port"';
@@ -396,6 +399,7 @@ const pickView = (view: ViewDeclaration): ViewDeclaration => ({
 export function knownDeclarations(declarations: PluginDeclarations | undefined): PluginDeclarations | undefined {
   if (!declarations) return undefined;
   const { appearance } = declarations;
+  const modelSources = declarations.modelSources?.map(item => pick(item, ['id', 'role', 'usage', 'title', 'protocols', 'backends', 'defaultEndpoint', 'overridable', 'loginAction', 'hint', 'hosts', 'standardCatalog']));
   const views = declarations.views?.map(pickView);
   const commands = declarations.commands?.map((item): CommandDeclaration => ({
     ...pick(item, ['id', 'title', 'keybinding', 'scope', 'icon']),
@@ -414,7 +418,7 @@ export function knownDeclarations(declarations: PluginDeclarations | undefined):
   const modelUses = declarations.modelUses?.map(item => pick(item, ['id', 'title', 'fallback']));
   const { palettes, fonts, backgrounds, logos, presets, iconPacks } = appearance ?? {};
   const known = { ...(iconPacks?.length ? { iconPacks } : {}), ...(palettes?.length ? { palettes } : {}), ...(fonts?.length ? { fonts } : {}), ...(backgrounds?.length ? { backgrounds } : {}), ...(logos?.length ? { logos } : {}), ...(presets?.length ? { presets } : {}) };
-  const declared = { ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(declarations.modelSources ? { modelSources: declarations.modelSources.map(item => pick(item, ['id', 'role', 'usage', 'title', 'protocols', 'backends', 'defaultEndpoint', 'overridable', 'loginAction', 'hint', 'hosts'])) } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
+  const declared = { ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(modelSources ? { modelSources } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
   return Object.keys(declared).length ? declared : undefined;
 }
 
@@ -469,7 +473,18 @@ export const rendererSchema = z.discriminatedUnion('kind', [
 const MAX_VIEW_EXTENSIONS = 32;
 const filesSchema = z.object({ extensions: z.array(z.string().regex(/^[a-z0-9][a-z0-9_+-]{0,15}$/)).min(1).max(MAX_VIEW_EXTENSIONS) }).strict();
 const viewSchema = z.object({ id: z.string(), title: titleSchema, icon: iconSchema.optional(), locations: z.array(z.enum(VIEW_LOCATIONS)).min(1), defaultLocation: z.enum(VIEW_LOCATIONS).optional(), settingsCategory: z.enum(['agent', 'providers']).optional(), clients: z.array(z.enum(PLUGIN_CLIENTS)).min(1), instances: z.enum(VIEW_INSTANCES), when: conditionSchema.optional(), renderer: rendererSchema.optional(), requires: z.array(z.string().regex(VIEW_REQUIREMENT)).max(64).optional(), files: filesSchema.optional() }).passthrough();
-const modelSourceSchema = z.object({ role: z.enum(['source', 'adapter']).optional(), usage: z.boolean().optional(), id: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), title: titleSchema, protocols: z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/)).min(1).max(8).optional(), backends: z.array(z.enum(['claude', 'codex'])).optional(), defaultEndpoint: z.url().refine(value => /^https?:/.test(value), 'must use http or https').optional(), overridable: z.array(z.enum(['apiEndpoint', 'apiKey'])).optional(), loginAction: z.string().max(64).optional(), hint: z.object({ text: z.string().max(2000), command: z.string().max(2000).optional() }).optional(), hosts: z.array(z.string().refine(validSourceHost, 'must be a lowercase hostname, optionally with a leading "*." and a ":port"')).max(MAX_SOURCE_HOSTS).optional() }).passthrough();
+const modelSourceSchema = z.object({
+  role: z.enum(['source', 'adapter']).optional(), usage: z.boolean().optional(),
+  id: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), title: titleSchema,
+  protocols: z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/)).min(1).max(8).optional(),
+  backends: z.array(z.enum(['claude', 'codex'])).optional(),
+  defaultEndpoint: z.url().refine(value => /^https?:/.test(value), 'must use http or https').optional(),
+  overridable: z.array(z.enum(['apiEndpoint', 'apiKey'])).optional(),
+  loginAction: z.string().max(64).optional(),
+  hint: z.object({ text: z.string().max(2000), command: z.string().max(2000).optional() }).optional(),
+  hosts: z.array(z.string().refine(validSourceHost, 'must be a lowercase hostname, optionally with a leading "*." and a ":port"')).max(MAX_SOURCE_HOSTS).optional(),
+  standardCatalog: z.object({ reasoningLevels: z.boolean().optional() }).strict().optional(),
+}).passthrough();
 const licenseSchema = z.object({ redistributable: z.boolean() });
 const contributionSchema = { id: z.string(), title: titleSchema };
 const appearanceSchema = z.object({

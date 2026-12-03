@@ -3,8 +3,8 @@ import { createServer, request, STATUS_CODES, type IncomingHttpHeaders } from 'n
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
+import { connectEgress } from '../backends/shared/network-dial.js';
 import { AddressLookupBusy, AddressRefused, type SourceAddresses } from './addresses.js';
-import { connectEgress } from './dial.js';
 import { createEgressDirectory } from './egress-directory.js';
 
 export type PluginEgress = ({ socketPath: string; port?: never } | { port: number; socketPath?: never }) & {

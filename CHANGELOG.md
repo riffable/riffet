@@ -19,6 +19,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Gateway adapters that declare standard model catalogs can list models through a configured local SSH tunnel, both before and after saving a provider. Changing the gateway address clears the previous API key.
+
 - Isolated plugins can now run on Linux with bubblewrap. On Linux and macOS their network grant allows proxied public destinations within their declared hosts and configured endpoints, and blocks local services and private networks.
 - Image previews on the web keep the thumbnail visible while the original loads. Closing during the opening animation returns the image smoothly to its thumbnail.
 

@@ -29,7 +29,7 @@ verify:
 - 会话绑定的原生会话 id 只因能对应到本次启动的证据改变：Riffet 指定的 id、协议返回的 id、带本次启动归属的 hook 或进程信号。按工作区、目录或修改时间推断的候选不算，问不到就保持原绑定，也不把「无法确认」报给用户（[NATIVE-BINDING.md](../../../../docs/NATIVE-BINDING.md) §3；`plugins/riffet/cursor/native/service.ts#scan` 曾按修改时间猜，成员的 `/new` 会认回刚归档的 chat）。
 - 核心不带 Cursor 插件也必须能启动：它留下的会话、历史与存储的配置保留，需要 CLI 的操作被拒并写明后端（`no-cursor.test.ts`）。
 - 停服不是会话的结束：`service.ts#NativeBackendService.closeAll` 只调用各驱动的 `close`，插件驱动的 `close` 先对每个会话 `detach`（`plugin-backend.ts`）；`dispose` 和插件的 `stop` 结束原生进程，只留给归档、删除、关闭终端。停服时逐个 `dispose` 曾让插件的 `stop` 关掉 tmux 里的 Antigravity 等插件 Agent，每次重启都中断它们的回合。
-- 探测后端可用性之前先让模型源完成 `prepare`（`catalog.ts#prepareSource`）：自带进程的模型源在此之前只回答未就绪，结果会被缓存 30 秒，刚启动时提供方会显示为不可用（b6108c7）。
+- 用户显式配置的本机标准目录适配器按档案的 API 连接探测可用性。其他模型源在探测后端可用性之前先完成 `prepare`（`catalog.ts#prepareSource`）：自带进程的模型源在此之前只回答未就绪，结果会被缓存 30 秒，刚启动时提供方会显示为不可用（b6108c7）。
 
 ## 外部行为
 
@@ -43,6 +43,7 @@ verify:
 - 侧边聊天沿用主会话的 profile。直接跑 CLI 的驱动通过 `streamDiscussion` 执行无工具的独立文本请求；同一 profile 可连接多个提供方时，用 `discussionModelScope` 约束模型切换。
 
 - Agent 列表的 `cliMissing` 表示所有提供商都已确认找不到 CLI。`GET /api/backends?recheckMissing=1` 会重新探测缓存中缺失的 CLI，已安装的仍沿用正常的缓存时限。
+- 模型探测和档案保存共用 `../settings/index.ts#sameNativeProfileKeyTarget`。保留旧 API Key 需要同一地址、同一模型源，或者在同一地址上切换普通 API 和网关适配器。省略 Key 表示按上述规则保留，传空字符串或 `null` 表示清空本次探测或保存所用的 Key。
 - 没有外部输入：消费的是各驱动经 `types.ts#NativeBackendHost` 回报的状态、转写批和事件，以及插件进程经 `AgentHost` 传来的普通数据。各驱动的 CLI 录制放在各自目录。
 
 ## 排障

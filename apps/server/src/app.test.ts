@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFi
 import os, { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
@@ -10,6 +10,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { createApp } from './app.js';
+import { listAuxiliaryModels } from './auxiliary/models.js';
 import { CLIENT_FEATURES_HEADER, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SESSION_REFERENCE_BUDGET } from '../../../packages/contracts/src/index.js';
 import { nextCronTime, parseCron } from './orchestration/cron.js';
 import { resolveNativeSessionInput } from './native/session-input.js';
@@ -1548,12 +1549,18 @@ describe('app route surface after ACP removal', () => {
     expect(profile).not.toHaveProperty('apiKey');
     expect(JSON.stringify(saved.json())).not.toContain('profile-secret-123');
     expect(statSync(join(stateDir, 'native-backend-profiles.json')).mode & 0o777).toBe(0o600);
+    const sameAddress = await call('PATCH', '/api/backends/codex/profiles/local', { apiEndpoint: 'https://example.com/api/' });
+    expect(sameAddress.json().profiles).toContainEqual(expect.objectContaining({ id: 'local', hasApiKey: true }));
+    const changedAddress = await call('PATCH', '/api/backends/codex/profiles/local', { apiEndpoint: 'https://other.example.com/api' });
+    expect(changedAddress.json().profiles).toContainEqual(expect.objectContaining({ id: 'local', hasApiKey: false }));
+    const newKey = await call('PATCH', '/api/backends/codex/profiles/local', { apiEndpoint: 'https://example.com/api', apiKey: 'replacement-key' });
+    expect(newKey.json().profiles).toContainEqual(expect.objectContaining({ id: 'local', hasApiKey: true }));
     const cleared = await call('PATCH', '/api/backends/codex/profiles/local', { configDir: '', apiEndpoint: '', sourceDir: '' });
     expect(cleared.statusCode).toBe(200);
     const clearedProfile = cleared.json().profiles.find((item: { id: string }) => item.id === 'local');
     expect(clearedProfile).not.toHaveProperty('configDir');
     expect(clearedProfile).not.toHaveProperty('apiEndpoint');
-    expect(clearedProfile).toMatchObject({ hasApiKey: true, name: 'Private profile' });
+    expect(clearedProfile).toMatchObject({ hasApiKey: false, name: 'Private profile' });
 
     // A rejected save must leave private settings readable, including at both storage limits.
     const privatePath = join(stateDir, 'native-backend-profiles.json');
@@ -1570,6 +1577,55 @@ describe('app route surface after ACP removal', () => {
     expect(tooLarge.statusCode).toBe(413);
     expect(await readFile(privatePath, 'utf8')).toBe(nearLimit);
     expect((await call('GET', '/api/backends/codex/profiles')).statusCode).toBe(200);
+  });
+
+  it('reads an explicitly configured loopback catalog from the form and saved profile without calling the adapter', async () => {
+    const requests: Array<[string | undefined, string | undefined, string | undefined]> = [];
+    const gateway = createServer((request, response) => {
+      requests.push([request.method, request.url, request.headers.authorization]);
+      if (request.url === '/redirect/v1/models') return response.writeHead(302, { location: '/other' }).end();
+      if (request.url === '/private/v1/models') return response.writeHead(403).end('private server details');
+      response.end(JSON.stringify({ data: [{ id: 'fixture-model', context_length: 4096, supported_reasoning_levels: ['low', 'high'] }] }));
+    });
+    await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise<void>(resolve => gateway.close(() => resolve())));
+    const address = gateway.address();
+    if (!address || typeof address === 'string') throw new Error('Missing fixture port');
+    const root = `http://127.0.0.1:${address.port}`;
+    const modelSource = 'fixture.gateway.models';
+    const pluginCall = vi.fn(() => { throw new Error('Unexpected adapter call'); });
+    const plugin: Plugin = {
+      manifest: { id: 'fixture.gateway', vendor: 'Fixture', name: 'Gateway', apiVersion: 1, defaultEnabled: true,
+        contributes: { modelSources: [{ id: modelSource, title: { en: 'Gateway' }, role: 'adapter',
+          protocols: ['openai-responses'], standardCatalog: { reasoningLevels: true } }] } },
+      activate: () => ({ modelSources: [{ id: modelSource, role: 'adapter', label: 'Gateway', protocols: ['openai-responses'],
+        prepare: pluginCall, resolve: pluginCall, catalog: pluginCall }] }),
+    };
+    const { app, call, nativeBackends, projectDir, store } = await boot(undefined, undefined, [plugin]);
+    const project = store.createProject(projectDir, 'Local catalog');
+    const driver = nativeBackends.registry.require('codex');
+    vi.spyOn(driver, 'available').mockResolvedValue({ available: true });
+    const profile = { modelSource, apiEndpoint: root + '/prefix/v1', apiKey: 'fixture-key' };
+    const probe = (overrides: object) => call('POST', '/api/backends/codex/model-probe', { modelSource, ...overrides });
+    const models = [{ value: 'fixture-model', contextWindow: 4096, configOptions: [{ id: 'effort' }] }];
+    expect((await probe(profile)).json().models).toMatchObject(models);
+    expect((await call('POST', '/api/backends/codex/profiles', { ...profile, executable: '/nonexistent/fixture-codex', id: 'fixture', name: 'Fixture' })).statusCode).toBe(200);
+    expect((await call('GET', `/api/backends/codex/catalog?projectId=${project.id}&profileId=fixture&allModels=1`)).json().models).toMatchObject(models);
+    const saved = nativeBackends.catalog.validateProfile('codex', 'fixture');
+    expect(await listAuxiliaryModels(id => id === 'codex' ? [saved] : [])).toMatchObject([{ model: 'fixture-model' }]);
+    await expect(nativeBackends.catalog.listModels(driver, project, { ...saved, id: 'driver-default' })).rejects.toThrow(/address rejected/i);
+    expect((await probe({ profileId: 'fixture', apiEndpoint: root + '/changed' })).json().models).toMatchObject(models);
+    expect((await probe({ ...profile, apiEndpoint: root + '/redirect' })).json().error.message).toMatch(/redirect/i);
+    expect((await probe({ ...profile, apiEndpoint: root + '/private' })).json().error.message).toBe('Local model catalog authentication failed. Check the API key.');
+    expect((await probe({ profileId: 'fixture', apiEndpoint: profile.apiEndpoint, apiKey: null })).json().models).toMatchObject(models);
+    const ownAddress = await app.listen({ host: '127.0.0.1', port: 0 });
+    expect((await probe({ ...profile, apiEndpoint: ownAddress })).json().error.message).toMatch(/port belongs to Riffet/);
+    expect(pluginCall).not.toHaveBeenCalled();
+    expect(requests).toEqual([
+      ...Array(3).fill(['GET', '/prefix/v1/models', 'Bearer fixture-key']),
+      ['GET', '/changed/v1/models', undefined], ['GET', '/redirect/v1/models', 'Bearer fixture-key'],
+      ['GET', '/private/v1/models', 'Bearer fixture-key'], ['GET', '/prefix/v1/models', undefined],
+    ]);
   });
 
   it('persists model sources and probes their declared catalog without reusing another source credential', async () => {
@@ -1614,6 +1670,7 @@ describe('app route surface after ACP removal', () => {
       expect((await call('PATCH', '/api/backends/codex/profiles/source-gateway', { modelSource: null })).statusCode).toBe(200);
       const cleared = (await call('GET', '/api/backends/codex/profiles')).json().profiles.find((profile: { id: string }) => profile.id === 'source-gateway');
       expect(cleared).not.toHaveProperty('modelSource');
+      expect(cleared.hasApiKey).toBe(false);
     } finally { request.mockRestore(); }
   });
 

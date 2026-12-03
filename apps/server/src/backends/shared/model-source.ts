@@ -8,7 +8,9 @@
 
 import { type GatewayProtocol, type ModelSourceBackend, type ModelSourceProvider, type ResolvedSource, type SourceCredential, type SourceOverrides } from '@riffet/plugin-api';
 import { protocolBackend, sourceEndpoint, sourceProtocols } from '@riffet/plugin-api/kit';
-import type { ModelInfo, NativeBackendUsage, NativeModelSource } from '../../../../../packages/contracts/src/index.js';
+import type { ModelInfo, NativeBackendId, NativeBackendUsage, NativeModelSource, PluginDeclarations } from '../../../../../packages/contracts/src/index.js';
+import type { NativeBackendProfileConfig } from '../types.js';
+import { fetchLocalGatewayModels, localGatewayUrl } from './local-gateway-catalog.js';
 
 export { sourceEndpoint };
 export type { ModelSourceBackend, ResolvedSource };
@@ -17,11 +19,23 @@ let providers: () => readonly ModelSourceProvider[] = () => [];
 let activate: (source: string) => Promise<void> = async () => undefined;
 let declaredRole: (source: string) => ModelSourceProvider['role'] = () => undefined;
 
+type CatalogProfile = Pick<NativeBackendProfileConfig, 'id' | 'backendId' | 'config'>;
+
+interface LocalCatalogSettings {
+  declaration(source: string): NonNullable<PluginDeclarations['modelSources']>[number] | undefined;
+  savedConfig(backendId: NativeBackendId, profileId: string): Record<string, unknown> | undefined;
+  backendProtocols(backendId: NativeBackendId): readonly GatewayProtocol[];
+  serverPorts(): readonly number[];
+}
+
+let localCatalog: LocalCatalogSettings | undefined;
+
 /**
  * Where sources come from: the app's plugin registry, consulted on every lookup so a source
  * follows its plugin being turned on or off. Until this is called no source resolves.
  */
-export function provideModelSources(lookup: () => readonly ModelSourceProvider[], ensure?: (source: string) => Promise<void>, role?: (source: string) => ModelSourceProvider['role']): void {
+export function provideModelSources(lookup: () => readonly ModelSourceProvider[], ensure?: (source: string) => Promise<void>, role?: (source: string) => ModelSourceProvider['role'], catalog?: LocalCatalogSettings): void {
+  localCatalog = catalog;
   providers = lookup;
   activate = ensure ?? (async () => undefined);
   declaredRole = role ?? (() => undefined);
@@ -104,11 +118,39 @@ export function launchSource(config: Record<string, unknown>): { resolved?: Reso
   return apiKey ? { credential: { kind: 'static', key: apiKey } } : {};
 }
 
-/**
- * The picker's catalog for one source, already narrowed to the tiers this backend can send. `consumes` is the
- * backend's `traits.consumesProtocols`: the source answers for the first protocol it shares with them.
- */
-export async function sourceCatalog(source: NativeModelSource, consumes: readonly GatewayProtocol[], config: Record<string, unknown>): Promise<ModelInfo[]> {
+export function localCatalogDeclaration(source: string, config: Record<string, unknown>) {
+  const declaration = localCatalog?.declaration(source);
+  if (declaration?.role !== 'adapter' || !declaration.standardCatalog || typeof config.apiEndpoint !== 'string') return;
+  const endpoint = localGatewayUrl(config.apiEndpoint);
+  if (endpoint) return { endpoint, protocols: declaration.protocols ?? [], reasoningLevels: declaration.standardCatalog.reasoningLevels };
+}
+
+/** The CLI's availability probe can check this API connection without preparing or resolving its catalog adapter. */
+export function catalogCheckProfile<T extends CatalogProfile>(profile: T): T {
+  const source = savedModelSourceOf(profile.config);
+  if (!source || !modelSourceProvider(source) || !localCatalogDeclaration(source, profile.config)) return profile;
+  const { modelSource: _source, ...config } = profile.config;
+  return { ...profile, config };
+}
+
+/** Read the first directory that the backend and source share. The form and the settings store own local connections. */
+export async function sourceCatalog(source: NativeModelSource, consumes: readonly GatewayProtocol[], input: CatalogProfile | { form: Record<string, unknown> }, signal?: AbortSignal): Promise<ModelInfo[]> {
+  const config = 'form' in input ? input.form : input.config;
+  const local = localCatalogDeclaration(source, config);
+  if (local && localCatalog) {
+    if (!modelSourceProvider(source)) throw new Error(unavailable(source));
+    // Driver defaults and old session snapshots can also populate config. Only the explicit form or
+    // the current saved profile authorizes a local request and supplies the credential for it.
+    const entered = 'form' in input ? input.form : localCatalog.savedConfig(input.backendId, input.id);
+    if (entered?.modelSource !== source || entered.apiEndpoint !== config.apiEndpoint) {
+      throw new Error('Local model catalog address rejected. Enter the gateway address in the profile.');
+    }
+    const standard = ['openai-responses', 'openai-chat', 'anthropic-messages', 'google-generative-ai'];
+    const supported = 'form' in input ? consumes : localCatalog.backendProtocols(input.backendId);
+    const protocol = consumes.find(item => supported.includes(item) && local.protocols.includes(item) && standard.includes(item));
+    if (!protocol) throw new Error('The adapter and backend do not share a standard catalog protocol.');
+    return await fetchLocalGatewayModels(local.endpoint, { apiKey: overridesOf(entered).apiKey, protocol, reasoningLevels: local.reasoningLevels, signal }, localCatalog.serverPorts);
+  }
   await prepareSource({ ...config, modelSource: source });
   const provider = modelSourceProvider(source);
   if (!provider) throw new Error(unavailable(source));

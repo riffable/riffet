@@ -279,6 +279,15 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "standardCatalog": {
+                "type": "object",
+                "properties": {
+                  "reasoningLevels": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": [

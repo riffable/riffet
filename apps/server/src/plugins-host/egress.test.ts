@@ -61,6 +61,15 @@ describe('isolated plugin egress', () => {
     ]) {
       expect((await through(proxy, endpoint)).status, endpoint).toBe(403);
     }
+    await addresses.during({ apiEndpoint: 'http://127.0.0.1:18080' }, async () => {
+      expect((await through(proxy, 'http://127.0.0.1:18080/v1/models')).status).toBe(403);
+      const tunnel = request({ host: '127.0.0.1', port: proxy.port, method: 'CONNECT', path: '127.0.0.1:18080' });
+      const connected = once(tunnel, 'connect');
+      tunnel.end();
+      const [reply, socket] = await connected;
+      socket.destroy();
+      expect(reply.statusCode).toBe(403);
+    });
     expect(network.lookup.mock.calls).toEqual([['eu.gateway.example', { all: true }]]);
     expect(network.dial).not.toHaveBeenCalled();
   });

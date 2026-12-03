@@ -202,6 +202,12 @@ function toModel(entry: unknown, reasoningLevels: boolean): ModelInfo | undefine
 
 type CatalogTransport = (url: URL, options: { headers: Record<string, string>; signal: AbortSignal; redirect: 'manual' }) => Promise<Response>;
 
+export class GatewayCatalogHttpError extends Error {
+  constructor(url: URL, readonly status: number) {
+    super(`${url.origin}${url.pathname} responded ${status}`);
+  }
+}
+
 /**
  * Throws on an unreachable or rejecting gateway so callers can surface the reason; an endpoint
  * that answers with no usable entries yields an empty list rather than an error.
@@ -271,7 +277,7 @@ async function fetchFrom(
   }
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`${url.origin}${url.pathname} responded ${response.status}`);
+    throw new GatewayCatalogHttpError(url, response.status);
   }
   const models: ModelInfo[] = [];
   const seen = new Set<string>();

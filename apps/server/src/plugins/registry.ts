@@ -277,10 +277,14 @@ export class PluginRegistry {
     }));
   }
 
-  /** The validated declaration's identity, including when its owner is disabled; never runs plugin code. */
-  modelSourceRole(id: string): ModelSourceProvider['role'] {
+  /** The validated declaration, including when its owner is disabled; never runs plugin code. */
+  modelSourceDeclaration(id: string): NonNullable<PluginDeclarations['modelSources']>[number] | undefined {
     const owner = this.declared.get(MODEL_SOURCE_CLAIM + id);
-    const declaration = owner ? this.entries.get(owner)?.plugin.manifest.contributes?.modelSources?.find(source => source.id === id) : undefined;
+    return owner ? this.entries.get(owner)?.plugin.manifest.contributes?.modelSources?.find(source => source.id === id) : undefined;
+  }
+
+  modelSourceRole(id: string): ModelSourceProvider['role'] {
+    const declaration = this.modelSourceDeclaration(id);
     return declaration ? declaration.role ?? 'source' : undefined;
   }
 

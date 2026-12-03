@@ -60,7 +60,7 @@ describe('without integrations', () => {
     const config = { modelSource: 'gateway', apiKey: 'stale-test-key' };
     expect(modelSourceOf(config)).toBe('gateway');
     expect(resolveSource('gateway', config)).toEqual({ reason: '模型源「gateway」当前不可用：提供它的集成未开启' });
-    await expect(sourceCatalog('gateway', ['openai-responses'], config)).rejects.toThrow('当前不可用');
+    await expect(sourceCatalog('gateway', ['openai-responses'], { form: config })).rejects.toThrow('当前不可用');
     // Nothing is launched against a guess: no endpoint, and the stale key is not exported either.
     expect(codexFlavor.args(config)).toEqual([]);
     expect(codexFlavor.env(config)).toEqual({});

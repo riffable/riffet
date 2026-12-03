@@ -102,7 +102,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
    * A named source carries its own address, so `apiEndpoint` is required only for a manual gateway.
    * The source is validated downstream, where the backend is known.
    */
-  app.post<{Params:{id:string};Body:{apiEndpoint?:string;apiKey?:string;profileId?:string;modelSource?:string;apiProtocol?:NativeModelApiProtocol}}>('/api/backends/:id/model-probe',async(request)=>{
+  app.post<{Params:{id:string};Body:{apiEndpoint?:string;apiKey?:string|null;profileId?:string;modelSource?:string;apiProtocol?:NativeModelApiProtocol}}>('/api/backends/:id/model-probe',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
     const source=request.body?.modelSource;
     return {models:await nativeBackends.catalog.probeModels(request.params.id,{
@@ -113,7 +113,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
       ...(source===undefined
         ?{apiEndpoint:requireString(request.body?.apiEndpoint,'apiEndpoint',8192)}
         :request.body?.apiEndpoint?{apiEndpoint:requireString(request.body.apiEndpoint,'apiEndpoint',8192)}:{}),
-      ...(typeof request.body?.apiKey==='string'?{apiKey:request.body.apiKey}:{}),
+      ...(request.body?.apiKey===null||typeof request.body?.apiKey==='string'?{apiKey:request.body.apiKey??''}:{}),
       ...(request.body?.profileId?{profileId:requireString(request.body.profileId,'profileId',100)}:{}),
     })};
   });

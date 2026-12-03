@@ -19,7 +19,7 @@ export async function listModelsOf(ctx: ModelListContext, project: Project | und
   // app-server — and for some sources it is the only answer there is, since their models are not
   // in any Codex-side listing.
   const source = modelSourceOf(profile.config);
-  if (source) return await sourceCatalog(source, ctx.consumesProtocols ?? [], profile.config);
+  if (source) return await sourceCatalog(source, ctx.consumesProtocols ?? [], profile);
   const builtIn = () => ctx.withTransport(project, profile, session, transport => listModels(transport, ctx.flavor));
   // A typed endpoint with a key is a provider of its own: the app-server's `model/list` still
   // answers from Codex's built-in OpenAI catalog and never asks it, so the gateway says which

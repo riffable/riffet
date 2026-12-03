@@ -117,7 +117,7 @@ import { registerThemeRoutes } from './routes/themes.js';
 import { registerExtensionRoutes } from './routes/extensions.js';
 import type { Plugin } from '@riffet/plugin-api';
 import { PluginRegistry } from './plugins/registry.js';
-import { provideModelSources } from './backends/shared/model-source.js';
+import { modelSourceRole, provideModelSources } from './backends/shared/model-source.js';
 import { registerPluginRoutes } from './plugins/routes.js';
 import { TaskService } from './tasks/service.js';
 import { registerTaskRoutes } from './tasks/routes.js';
@@ -220,7 +220,7 @@ export async function createApp(options: AppOptions = {}) {
   configureExecWorker({idleMs:profileBudget.execWorkerIdleMs});
   const legacyCliPath=options.cliPath??process.env.RIFFET_CLI??'cursor-agent';
   // A config that is about to be saved is checked by the driver of the backend it belongs to.
-  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:backendId=>nativeBackends.catalog.consumesProtocols(backendId).length>0});
+  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:backendId=>nativeBackends.catalog.consumesProtocols(backendId).length>0});
   const themes=new ThemeService({stateDir});
   const owner=new OwnerService({stateDir,avatarStyles:()=>plugins});
   options.onStartupPhase?.('databases');
@@ -336,7 +336,12 @@ export async function createApp(options: AppOptions = {}) {
   // A plugin turned off or uninstalled takes its approvals with it.
   const stopApprovalSweep=plugins.onChange(()=>{const ids=pluginApprovals.pluginIds();if(ids.length)void plugins.offPlugins(ids).then(off=>{for(const id of off)pluginApprovals.withdrawAll(id);}).catch(()=>undefined);});
   const appearance=new AppearanceService(plugins);
-  provideModelSources(()=>plugins.modelSources(),source=>plugins.ensureContribution('model-source',source),source=>plugins.modelSourceRole(source));
+  provideModelSources(()=>plugins.modelSources(),source=>plugins.ensureContribution('model-source',source),source=>plugins.modelSourceRole(source),{
+    declaration:source=>plugins.modelSourceDeclaration(source),
+    savedConfig:(backendId,id)=>settings.getNativeBackendProfileConfig(backendId,id),
+    backendProtocols:id=>nativeBackends.catalog.consumesProtocols(id),
+    serverPorts:plugins.serverPorts,
+  });
   const claudeAdapter=new ClaudeBackendAdapter({stateDir});
   const chatAdapter=new ChatBackendAdapter({stateDir,get catalog(){return nativeBackends.catalog;},gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),defaultModel:()=>settings.getSettings().auxiliaryModels?.chat,latestModel:except=>store.listSessions().find(session=>session.backendId==='chat'&&session.origin?.kind!=='discussion'&&session.id!==except&&session.model)?.model,presets:()=>settings.getSettings().quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS,recordAuxiliaryCall});
   const backendRegistry=new NativeBackendRegistry()

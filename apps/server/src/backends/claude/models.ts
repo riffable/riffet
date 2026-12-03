@@ -133,7 +133,7 @@ async function readGatewayModels(profile: NativeBackendProfileConfig): Promise<M
   // A named source answers for itself: its catalog is not necessarily reachable over plain HTTP,
   // and its own metadata is more accurate than the gateway's.
   const source = modelSourceOf(profile.config);
-  if (source) return await sourceCatalog(source, ['anthropic-messages'], profile.config);
+  if (source) return await sourceCatalog(source, ['anthropic-messages'], profile);
   const endpoint = string(profile.config.apiEndpoint)?.trim();
   if (!endpoint) return undefined;
   const apiKey = string(profile.config.apiKey);

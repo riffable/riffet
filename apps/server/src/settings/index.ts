@@ -104,19 +104,44 @@ export function validateNativeProfileEndpoint(value:unknown,key:string):string {
   }catch{throw new AppError('INVALID_BACKEND_PROFILE',`${key} must be an HTTP(S) URL without credentials, query parameters, or fragments`);}
 }
 
+type ModelSourceRole = (source: NativeModelSource) => 'adapter' | 'source' | undefined;
+
+function profileEndpointIdentity(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  try { return validateNativeProfileEndpoint(value, 'apiEndpoint'); }
+  catch { return value.trim(); } // Older profile files can contain an address the editor no longer accepts.
+}
+
+/** The saved key stays with the address and connection it was supplied for. */
+export function sameNativeProfileKeyTarget(
+  saved: { apiEndpoint?: unknown; modelSource?: unknown },
+  current: { apiEndpoint?: unknown; modelSource?: unknown },
+  roleOf: ModelSourceRole,
+): boolean {
+  const endpoint = profileEndpointIdentity(saved.apiEndpoint);
+  if (endpoint !== profileEndpointIdentity(current.apiEndpoint)) return false;
+  if (saved.modelSource === current.modelSource) return true;
+  // Plain APIs and adapters share the profile's own connection. A missing adapter with a typed
+  // endpoint also runs as a plain API, unless it is declared as a connection source.
+  const ownsEndpoint = (source: unknown) => typeof source !== 'string' || roleOf(source) !== 'source';
+  return Boolean(endpoint) && ownsEndpoint(saved.modelSource) && ownsEndpoint(current.modelSource);
+}
+
 export class SettingsService {
   readonly stateDir: string;
   private readonly cursor: CursorSettingsCompat;
   private readonly consumesModelSources: (backendId: NativeBackendId) => boolean;
+  private readonly modelSourceRole: ModelSourceRole;
   /**
    * `cliPath` is the executable the server was started with, handed to the backend that had one first as
    * a fallback. `validateProfileConfig` asks that backend's driver whether a config can launch it, before it is saved.
    * `consumesModelSources` says whether a backend's profiles can name a model source (it consumes a gateway protocol); without it none can.
    */
-  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId): boolean }) {
+  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId): boolean; modelSourceRole?: ModelSourceRole }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
     this.consumesModelSources = options.consumesModelSources ?? (() => false);
+    this.modelSourceRole = options.modelSourceRole ?? (() => undefined);
     this.cursor = new CursorSettingsCompat({ stateDir: this.stateDir, cliPath: options.cliPath, validateProfileConfig: options.validateProfileConfig });
     // Unreadable settings fail the start, not the first request.
     this.getSettings();
@@ -269,8 +294,10 @@ export class SettingsService {
       else next.modelContextWindows=validateModelContextWindows(values.modelContextWindows,'INVALID_BACKEND_PROFILE','modelContextWindows');
     }
     if(Object.prototype.hasOwnProperty.call(values,'apiKey')){
-      if(values.apiKey===null)delete next.apiKey;
+      if(values.apiKey===null||values.apiKey==='')delete next.apiKey;
       else next.apiKey=validateApiKey(values.apiKey,'apiKey');
+    }else if(previous?.apiKey&&!sameNativeProfileKeyTarget(previous,next,this.modelSourceRole)){
+      delete next.apiKey;
     }
     const updated=[...items];
     if(index>=0)updated[index]=next;else updated.push(next);

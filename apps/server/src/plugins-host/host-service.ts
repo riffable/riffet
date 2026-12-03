@@ -1,16 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { get as httpGet } from 'node:http';
-import { get as httpsGet } from 'node:https';
 import { relative, isAbsolute } from 'node:path';
-import { Readable } from 'node:stream';
 import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
 import type { PluginHost, ProjectContext } from '@riffet/plugin-api';
 import { AppError } from '../errors.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
 import { INSTALLED_ENV_VALUE_BYTES, installedEnvNameAllowed } from '../backends/shared/installed-env.js';
+import { getPinnedCatalog } from '../backends/shared/network-dial.js';
 import { AddressLookupBusy, AddressRefused, type SourceAddresses } from './addresses.js';
-import { connectEgress } from './dial.js';
 import type { ProjectCall } from '../../../../packages/plugin-api/src/runtime/protocol.js';
 
 const MAX_READ_BYTES = 1024 * 1024;
@@ -64,51 +61,13 @@ function gatewayRequest(value: unknown): GatewayModelsRequest {
   } as GatewayModelsRequest;
 }
 
-/** The URL supplies the HTTP Host and TLS server name. Socket creation uses only addresses validated by the host. */
 async function fetchCatalog(addresses: SourceAddresses, url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
   if (url.username || url.password) throw new AddressRefused('a gateway URL cannot contain credentials');
   const grant = addresses.temporaryGrant(url);
   const requestSignal = grant ? AbortSignal.any([signal, grant]) : signal;
   const connectSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(budget.connectMs)]);
   const hosts = await addresses.resolveEgress(url, connectSignal);
-  const tls = url.protocol === 'https:';
-  const upstream = await connectEgress(url, hosts, connectSignal, { tls });
-  const get = tls ? httpsGet : httpGet;
-  return new Promise<Response>((resolve, reject) => {
-    requestSignal.throwIfAborted();
-    const request = get(url, {
-      headers: { ...headers, 'accept-encoding': 'identity' },
-      signal: requestSignal,
-      createConnection: () => upstream,
-    }, message => {
-      const status = message.statusCode ?? 502;
-      if (status < 200 || status > 599) {
-        message.destroy();
-        reject(new Error('Invalid model catalog response status'));
-        return;
-      }
-      try {
-        const responseHeaders = message.headers.location ? { location: message.headers.location } : undefined;
-        const empty = status === 204 || status === 205 || status === 304;
-        const stream = empty ? null : Readable.toWeb(message, {
-          type: 'bytes', strategy: { highWaterMark: message.readableHighWaterMark },
-        }) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>;
-        if (empty) message.destroy();
-        resolve(new Response(stream, { status, headers: responseHeaders }));
-      } catch (error) {
-        message.destroy();
-        reject(error);
-      }
-    });
-    request.once('error', reject);
-    request.once('upgrade', (_message, socket) => {
-      socket.destroy();
-      reject(new Error('The model catalog tried to upgrade the connection'));
-    });
-  }).catch(error => {
-    upstream.destroy();
-    throw error;
-  });
+  return getPinnedCatalog(url, hosts, headers, requestSignal, connectSignal);
 }
 
 /**

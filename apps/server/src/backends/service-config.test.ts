@@ -563,6 +563,11 @@ it('reuses a saved API key only for an adapter on the same connection while prob
   await catalog.probeModels('dsh', { profileId: 'local', apiEndpoint: 'https://other.example/v1', modelSource: 'adapter' });
   await catalog.probeModels('dsh', { profileId: 'local', apiEndpoint: endpoint, modelSource: 'source' });
   await catalog.probeModels('dsh', { profileId: 'local', apiEndpoint: endpoint, modelSource: 'adapter', apiKey: '' });
+  storedConfig.modelSource = 'adapter';
+  await catalog.probeModels('dsh', { profileId: 'local', apiEndpoint: `${endpoint}/`, modelSource: 'adapter' });
+  await catalog.probeModels('dsh', { profileId: 'local', apiEndpoint: 'https://other.example/v1', modelSource: 'adapter' });
+  await catalog.probeModels('dsh', { profileId: 'local', apiEndpoint: 'https://other.example/v1', modelSource: 'adapter', apiKey: 'new-key' });
+  await catalog.probeModels('dsh', { profileId: 'local', modelSource: 'adapter' });
   storedConfig.modelSource = 'source';
   await catalog.probeModels('dsh', { profileId: 'local', apiEndpoint: endpoint, modelSource: 'adapter' });
   expect(observed).toEqual([
@@ -570,6 +575,10 @@ it('reuses a saved API key only for an adapter on the same connection while prob
     { apiEndpoint: 'https://other.example/v1' },
     { apiEndpoint: endpoint },
     { apiEndpoint: endpoint },
+    { apiEndpoint: endpoint, apiKey: 'saved-key' },
+    { apiEndpoint: 'https://other.example/v1' },
+    { apiEndpoint: 'https://other.example/v1', apiKey: 'new-key' },
+    {},
     { apiEndpoint: endpoint },
   ]);
 });

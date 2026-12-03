@@ -6,10 +6,10 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { TerminalLaunchEnv } from '../terminal/service.js';
-import { validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
+import { sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
-import { modelSourceOf, modelSourceProvider, modelSourceRole, prepareSource, savedModelSourceOf, sourceCatalog, sourceUsage } from './shared/model-source.js';
+import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, prepareSource, savedModelSourceOf, sourceCatalog, sourceUsage } from './shared/model-source.js';
 import { modelFamily, parseNativeModelSelection } from './shared/model-selection.js';
 import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { FreshCache } from './shared/fresh-cache.js';
@@ -481,8 +481,9 @@ export class BackendCatalog {
 
   private async checkAvailability(driver: NativeBackendDriver, profile: NativeBackendProfileConfig): Promise<NativeBackendAvailability> {
     // A source backed by another process can only resolve after prepare completes.
-    await prepareSource(profile.config).catch(() => undefined);
-    return driver.available(this.host, profile)
+    const check = catalogCheckProfile(profile);
+    await prepareSource(check.config).catch(() => undefined);
+    return driver.available(this.host, check)
       .catch(error => ({ available: false, reason: error instanceof Error ? error.message : 'Backend is unavailable' }));
   }
 
@@ -542,10 +543,11 @@ export class BackendCatalog {
       ?? profiles[0];
     const pendingChoiceRemoved = session !== requestedSession;
     if (!selected || (profileId && selected.id !== profileId && !(pendingChoiceRemoved && profileId === requestedSession?.backendProfileId))) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
-    await prepareSource(selected.config);
+    const check = catalogCheckProfile(selected);
+    await prepareSource(check.config);
     const [capabilities, availability] = await Promise.all([
-      this.driverCapabilities(driver, selected),
-      driver.available(this.host, selected).catch((error): NativeBackendAvailability => ({ available: false, reason: error instanceof Error ? error.message : 'Backend is unavailable' })),
+      this.driverCapabilities(driver, check),
+      driver.available(this.host, check).catch((error): NativeBackendAvailability => ({ available: false, reason: error instanceof Error ? error.message : 'Backend is unavailable' })),
     ]);
     let reason = availability.reason ? safeBackendReason(availability.reason, selected) : undefined;
     let models: ModelInfo[] = [];
@@ -593,8 +595,9 @@ export class BackendCatalog {
     const listed = await Promise.all(candidates.map(async profile => {
       const normalize = modelNormalizer(driver, profile);
       const listing = (async () => {
-        await prepareSource(profile.config);
-        if (driver.canContinueProfile && !driver.canContinueProfile(current, profile, session)) return undefined;
+        const check = catalogCheckProfile(profile);
+        await prepareSource(check.config);
+        if (driver.canContinueProfile && !driver.canContinueProfile(catalogCheckProfile(current), check, session)) return undefined;
         return curateModels(await this.listModels(driver, project, profile), profile, undefined, normalize);
       })();
       listing.catch(() => undefined);
@@ -725,19 +728,10 @@ export class BackendCatalog {
     const profiles = this.profiles(driver);
     const profile = profiles.find(item => item.id === input.profileId) ?? profiles.find(item => item.isDefault) ?? profiles[0];
     const normalize = profile ? modelNormalizer(driver, profile) : (id: string) => id;
-    // A blank key means "reuse what is already saved" so re-fetching does not force a retype.
+    // Omission can reuse the key for this connection. An explicit blank means clear.
     const storedConfig = input.profileId ? this.options.profiles?.getConfig(backendId, input.profileId) : undefined;
-    const storedSource = savedModelSourceOf(storedConfig ?? {});
-    // A saved adapter nothing provides any more is the plain API connection it was layered on.
-    const storedApiConnection = !modelSourceOf(storedConfig ?? {}) || modelSourceRole(storedSource!) === 'adapter';
-    const targetApiConnection = !input.modelSource || Boolean(modelSourceProvider(input.modelSource)) && modelSourceRole(input.modelSource) === 'adapter';
-    // Changing a gateway adapter keeps the same connection. A type change must not forward its key
-    // to a different address or to a source that supplies its own connection/credentials.
-    const sameConnection = Boolean(input.apiEndpoint?.trim())
-      && input.apiEndpoint!.trim() === str(storedConfig?.apiEndpoint)?.trim()
-      && storedApiConnection && targetApiConnection;
-    const stored = input.apiKey === undefined && (input.modelSource === storedSource || sameConnection)
-      ? str(storedConfig?.apiKey)
+    const stored = input.apiKey === undefined && storedConfig && sameNativeProfileKeyTarget(storedConfig, input, modelSourceRole)
+      ? str(storedConfig.apiKey)
       : undefined;
     const apiKey = input.apiKey?.trim() || stored;
     // A source answers for itself, with its own endpoint and credential; the form only has to say
@@ -746,13 +740,12 @@ export class BackendCatalog {
     const probedSource = input.modelSource ? modelSourceOf({ modelSource: validateNativeModelSource(input.modelSource), apiEndpoint: input.apiEndpoint }) : undefined;
     if (probedSource) {
       const source = probedSource;
-      await prepareSource({ modelSource: source, ...(apiKey ? { apiKey } : {}), ...(input.apiEndpoint ? { apiEndpoint: input.apiEndpoint } : {}) });
       if (!modelSourceProvider(source)) throw new AppError('INVALID_BACKEND_PROFILE', 'This model source is not available on this server');
       const consumes = driver.traits?.consumesProtocols ?? [];
       if (!consumes.length) throw new AppError('INVALID_BACKEND_PROFILE', 'This backend does not support a model source');
       const config: Record<string, unknown> = { modelSource: source, ...(apiKey ? { apiKey } : {}), ...(input.apiEndpoint ? { apiEndpoint: validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint') } : {}) };
       try {
-        const models = await sourceCatalog(source, consumes, config);
+        const models = await sourceCatalog(source, consumes, { form: config });
         return models.map(model => ({ ...model, value: normalize(model.value) }));
       } catch (error) {
         const message = redactSecret(error instanceof Error ? error.message : 'The model catalog could not be read', apiKey);

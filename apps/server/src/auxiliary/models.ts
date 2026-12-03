@@ -2,7 +2,7 @@ import type { AppSettings, AuxiliaryModelOption, AuxiliaryModelPurpose, Auxiliar
 import { driverGatewayOf, type NativeBackendProfileConfig } from '../backends/types.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { launchSource, modelSourceOf, prepareSource, sourceCatalog, sourceEndpoint } from '../backends/shared/model-source.js';
+import { launchSource, modelSourceOf, prepareSource, sourceCatalog, sourceEndpoint, localCatalogDeclaration } from '../backends/shared/model-source.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
 import { AUXILIARY_MODEL_BACKENDS, complete, gatewayEfforts, GatewayHttpError, gatewayModelId, gatewayProtocol, streamComplete, type CompletionMetrics, type GatewayEndpoint, type GatewayProtocol } from './gateway.js';
 import type { AuxiliaryCallRecorder } from './telemetry.js';
@@ -134,7 +134,7 @@ export async function profileChatModels(ref: AuxiliaryModelRef, profile: NativeB
   const endpoint = source ? undefined : await profileModelEndpoint(ref, profile);
   const protocol = gatewayProtocol(ref.backendId);
   const listed = source && protocol
-    ? await sourceCatalog(source, [SOURCE_PROTOCOL[protocol]], profile.config)
+    ? await sourceCatalog(source, [SOURCE_PROTOCOL[protocol]], profile)
     : Array.isArray(profile.config.enabledModels) ? profile.config.enabledModels.filter((id): id is string => typeof id === 'string').map(value => ({ value, name: value, configOptions: [] } as ModelInfo))
       : await fetchGatewayModels({ ...endpoint!, reasoningLevels: true, timeoutMs: 10_000 });
   const currentId = gatewayModelId(ref.backendId, ref.model);
@@ -158,9 +158,40 @@ export async function profileChatModels(ref: AuxiliaryModelRef, profile: NativeB
   });
 }
 
+interface AuxiliaryCatalogOptions {
+  listModels?: (request: GatewayModelsRequest) => Promise<ModelInfo[]>;
+  signal?: AbortSignal;
+}
+
+async function readAuxiliaryCatalog(profile: NativeBackendProfileConfig, backendId: NativeBackendId, options: AuxiliaryCatalogOptions) {
+  const source = modelSourceOf(profile.config);
+  const protocol = gatewayProtocol(backendId);
+  const timeoutMs = 5_000;
+  if (source && protocol && localCatalogDeclaration(source, profile.config)) {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    return await sourceCatalog(source, [SOURCE_PROTOCOL[protocol]], profile, signal);
+  }
+  const endpoint = await profileModelEndpoint({ backendId, profileId: profile.id, model: '' }, profile, options.signal, { bypassAuthCache: true });
+  if (source && localCatalogDeclaration(source, { apiEndpoint: endpoint.baseUrl })) {
+    // A resolved/default address is not the user's authorization to contact a local service.
+    throw new Error('Local model catalog address rejected. Enter the gateway address in the profile.');
+  }
+  const headers = !options.listModels && endpoint.protocol === 'anthropic' && endpoint.headers?.['x-api-key']
+    ? { 'anthropic-version': '2023-06-01', ...endpoint.headers }
+    : endpoint.headers;
+  return await (options.listModels ?? fetchGatewayModels)({
+    baseUrl: endpoint.baseUrl,
+    ...(endpoint.apiKey ? { apiKey: endpoint.apiKey } : {}),
+    ...(headers ? { headers } : {}),
+    ...(!options.listModels ? { protocol: SOURCE_PROTOCOL[endpoint.protocol] } : {}),
+    timeoutMs,
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+}
+
 /** Every model an auxiliary job can run on: each gateway profile's curated list, else its catalog. */
-export async function listAuxiliaryModels(gatewayProfiles: GatewayProfiles, options: { listModels?: (request: GatewayModelsRequest) => Promise<ModelInfo[]>; signal?: AbortSignal } = {}): Promise<AuxiliaryModelOption[]> {
-  const listModels = options.listModels ?? fetchGatewayModels;
+export async function listAuxiliaryModels(gatewayProfiles: GatewayProfiles, options: AuxiliaryCatalogOptions = {}): Promise<AuxiliaryModelOption[]> {
   const groups = await Promise.all(AUXILIARY_MODEL_BACKENDS.flatMap(backendId => {
     let profiles: NativeBackendProfileConfig[];
     try { profiles = gatewayProfiles(backendId); } catch { return []; }
@@ -175,18 +206,7 @@ export async function listAuxiliaryModels(gatewayProfiles: GatewayProfiles, opti
           if (isCliProcess) {
             ids = (await driverGateway!.auxiliaryModels!(profile, options.signal)).map(model => model.value);
           } else {
-            const endpoint = await profileModelEndpoint({ backendId, profileId: profile.id, model: '' }, profile, options.signal, { bypassAuthCache: true });
-            const headers = !options.listModels && endpoint.protocol === 'anthropic' && endpoint.headers?.['x-api-key']
-              ? { 'anthropic-version': '2023-06-01', ...endpoint.headers }
-              : endpoint.headers;
-            const listed = await listModels({
-              baseUrl: endpoint.baseUrl,
-              ...(endpoint.apiKey ? { apiKey: endpoint.apiKey } : {}),
-              ...(headers ? { headers } : {}),
-              ...(!options.listModels ? { protocol: SOURCE_PROTOCOL[endpoint.protocol] } : {}),
-              timeoutMs: 5_000,
-              ...(options.signal ? { signal: options.signal } : {}),
-            });
+            const listed = await readAuxiliaryCatalog(profile, backendId, options);
             const rawIds = listed.map(model => model.value);
             if (profile.config.gatewayModelScope === 'claude') {
               const claudeOnly = rawIds.filter(id => /claude/i.test(id));

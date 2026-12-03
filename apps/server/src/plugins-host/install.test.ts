@@ -421,7 +421,7 @@ describe('running an installed package', () => {
     const { registry: reg } = await registry([], { serverPorts: () => [4999] });
     const served = entry(`globalThis.attempt = (url, headers) => host.gateway.fetchModels({ baseUrl: url, headers, timeoutMs: 1000 }).then(() => 'allowed', error => error.code);`)
       .replace(/resolve: overrides => .*?, catalog:/s, "resolve: o => ({ codexBaseUrl: o.apiKey === 'bad' ? 'https://evil.example/v1' : (o.apiEndpoint ?? 'https://models.example/v1') }), catalog:")
-      .replace("pid: {", "attempt: { label: 'Attempt', kind: 'run', run: async () => ({ kind: 'hint', text: JSON.stringify([await globalThis.attempt('http://models.example:4999'), await globalThis.attempt('http://169.254.169.254'), await globalThis.attempt('https://models.example', { Host: 'other.example' })]) }) },\n        pid: {");
+      .replace("pid: {", "attempt: { label: 'Attempt', kind: 'run', run: async () => ({ kind: 'hint', text: JSON.stringify([await globalThis.attempt('http://models.example:4999'), await globalThis.attempt('http://169.254.169.254'), await globalThis.attempt('http://127.0.0.1:18080'), await globalThis.attempt('https://models.example', { Host: 'other.example' })]) }) },\n        pid: {");
     await install(reg, pack({
       'riffet-plugin.json': manifest('acme.hosts', '1.0.0', { capabilities: ['models.provide', 'network'], contributes: { modelSources: [{ id: 'acme.hosts.remote', title: { en: 'Remote' }, hosts: ['models.example', '*.gateway.example'] }] } }),
       'server/index.mjs': served,
@@ -434,7 +434,7 @@ describe('running an installed package', () => {
     // The address the profile names is the user's own.
     await source!.prepare!({ apiEndpoint: 'https://typed.example/v1' });
     expect(source!.resolve({ apiEndpoint: 'https://typed.example/v1' })).toMatchObject({ codexBaseUrl: 'https://typed.example/v1' });
-    expect(JSON.parse(((await reg.runAction('acme.hosts', 'attempt')) as { text: string }).text)).toEqual(['PLUGIN_ADDRESS_REFUSED', 'PLUGIN_ADDRESS_REFUSED', 'INVALID_INPUT']);
+    expect(JSON.parse(((await reg.runAction('acme.hosts', 'attempt')) as { text: string }).text)).toEqual(['PLUGIN_ADDRESS_REFUSED', 'PLUGIN_ADDRESS_REFUSED', 'PLUGIN_ADDRESS_REFUSED', 'INVALID_INPUT']);
 
     const policy = new SourceAddresses({ contributes: { modelSources: [{ id: 'a.b', title: {}, hosts: ['*.gateway.example', 'models.example:8443'] }] }, settings: [{ key: 'url', label: 'URL', kind: 'text' }] }, () => ({ url: 'http://10.0.0.5:8080/v1' }), () => [4999]);
     expect(() => policy.checkFetch(new URL('https://eu.gateway.example/v1'))).not.toThrow();
