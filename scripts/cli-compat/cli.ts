@@ -34,6 +34,7 @@ import {
   type TckSuiteReport,
 } from './tck.js';
 import { checkUpstreamVersions, formatUpstreamTable, upstreamExitCode } from './upstream.js';
+import { parseWeeklyArgs, runWeekly } from './weekly.js';
 
 const VALID_PROTOCOLS = new Set<BackendProtocol>([
   'anthropic-messages',
@@ -52,6 +53,7 @@ function printUsage(): void {
     '  pnpm cli:compat check-manifest',
     '  pnpm cli:compat upstream [backend|all] [--json]   exit 10 when a backend is ahead of testedThrough, 1 on a failed channel',
     '  pnpm cli:compat run <backend|all> [options]',
+    '  pnpm cli:compat weekly [--run] [--state-dir <dir>]   installed CLIs newer than testedThrough and this machine\'s compatibility signals',
     '',
     'Run options:',
     '  --scenario <id1,id2>     Comma-separated TCK scenario IDs',
@@ -417,6 +419,9 @@ async function main(): Promise<void> {
         break;
       case 'run':
         exitCode = await cmdRun(argv.slice(1));
+        break;
+      case 'weekly':
+        exitCode = (await runWeekly({ ...parseWeeklyArgs(argv.slice(1)), runSuite: cmdRun })).exitCode;
         break;
       default:
         console.error(`Unknown subcommand "${subcommand}".`);

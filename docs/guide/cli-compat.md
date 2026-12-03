@@ -191,7 +191,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | 版本声明与清单一致 | 已落地 |
-| P1 | 发现与定时验证 | `upstream --json` 已落地，其余待做 |
+| P1 | 发现与定时验证 | `upstream --json`、`weekly` 已落地；CI 工作流待做 |
 | P2 | 统一的版本档位与 L2 降级 | Claude、Antigravity 已落地；Cursor 推迟到 P4 |
 | P3 | 运行时兼容信号 | 已落地（`riffet doctor`） |
 | P4 | Cursor 离线假后端 | 待做 |
@@ -211,7 +211,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
   - `report`：只有 `issues: write` 与 `pull-requests: write` 权限。失败或出现漂移时，按「后端 + 版本」打开或更新一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定与脱敏后的漂移摘要。全部通过且无漂移时，开一个 PR，内容是 `--write-manifest` 产生的清单与版本声明改动，由人审核合入。
 - 前置：TCK 目前只在 macOS 上跑过。先在 Linux runner 上跑通 A 档后端并量出单个后端耗时，再定运行频率。
 - 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
-- `pnpm cli:compat weekly` 覆盖 CI 做不到的部分：本机已安装版本、Cursor 录制刷新（§5.5）、本机兼容信号（§5.4）。报告写在本地数据目录，不进仓库。
+- `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本要在仓库里用 `run --write-manifest` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。
 
 ### 5.3 P2：统一的版本档位与 L2 降级
 
