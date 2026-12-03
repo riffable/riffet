@@ -32,6 +32,7 @@ import { revealOnOwnHover, useRestReveal } from './sessionLayout';
 import { MentionedAgents, SessionReferences } from './SessionReferences';
 import { tokensPerSecond, formatTokensPerSecond } from './speed';
 import { Disclosure, TurnTokens } from './TimelineBlocks';
+import { useSessionViewShows } from './sessionViewPrefs';
 import { ToolVerbLabel } from './TimelineTools';
 import { useTranscriptResources } from './transcriptResources';
 
@@ -355,7 +356,8 @@ export function MessageFooter({ text, showActions, time, modelLabel, footerPinne
 }) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
-  const rate = tokensPerSecond(metrics);
+  const shows = useSessionViewShows();
+  const rate = shows('footerRate') ? tokensPerSecond(metrics) : undefined;
   const rest = useRestReveal();
   if (!showActions && !time && progress === undefined && !leadingSlot && !extraActions && !metricsExtra) return null;
   const hasSettledFooter = showActions || Boolean(time) || (!progress && Boolean(leadingSlot || extraActions || metricsExtra));
@@ -366,9 +368,9 @@ export function MessageFooter({ text, showActions, time, modelLabel, footerPinne
     {extraActions}
     <MarkedIndicator target={mark} />
     {stopped && <span role="status" className="shrink-0 px-1 text-2xs text-fg-3">{t`已停止`}</span>}
-    {time && <time dateTime={time} className="shrink-0 px-1 text-2xs tabular-nums text-fg-3">{formatDateTime(time)}</time>}
-    {modelLabel && <span className="shrink-0 px-1 text-2xs text-fg-3">{modelLabel}</span>}
-    {time && metrics && metrics.outputTokens > 0 && <TurnTokens metrics={metrics} className="shrink-0 px-1 text-2xs" />}
+    {time && shows('footerTime') && <time dateTime={time} className="shrink-0 px-1 text-2xs tabular-nums text-fg-3">{formatDateTime(time)}</time>}
+    {modelLabel && shows('footerModel') && <span className="shrink-0 px-1 text-2xs text-fg-3">{modelLabel}</span>}
+    {time && metrics && metrics.outputTokens > 0 && shows('footerTokens') && <TurnTokens metrics={metrics} className="shrink-0 px-1 text-2xs" />}
     {time && metrics && rate !== undefined && (
       <span className={cn('shrink-0 px-1 text-2xs tabular-nums', metrics.tokens === 'provider' ? 'text-fg-3' : 'text-fg-4')}>
         {metrics.tokens === 'provider' ? '' : '~'}{formatTokensPerSecond(rate)} tok/s

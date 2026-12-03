@@ -68,7 +68,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     }
 
     private var hasText: Bool { !model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var showsFullscreenControl: Bool { fullscreen != nil && (hasText || composing || isFullscreen) }
+    private var showsFullscreenControl: Bool { fullscreen != nil && (isFullscreen || (!features.hidesFullscreen && (hasText || composing))) }
 
     /// How the card's own size changes animate; nothing while it switches drafts or under Reduce Motion.
     private var motion: Animation? {
@@ -695,11 +695,12 @@ struct SessionControls: View {
     let session: Session
     let catalog: NativeBackendCatalogEntry?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var hidesPermission: Bool { workbench.settings?.sessionViewShows("composerPermission") == false }
 
     var body: some View {
         HStack(spacing: Space.xxs) {
             if let catalog {
-                if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
+                if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty, !hidesPermission {
                     let modes = session.agentID != AgentDirectory.quickChat && catalog.capabilities.supportsModeSelection ? catalog.capabilities.modes : []
                     let defaultApproval = catalog.capabilities.defaultPermission.flatMap { id in catalog.capabilities.permissions.first { $0.id == id }?.id }
                         ?? catalog.capabilities.permissions.first?.id ?? ""
@@ -757,7 +758,7 @@ struct SessionModelControls: View {
         }.map(\.element)
     }
 
-    private var showsMeter: Bool { !quickChat && (workbench.context?.size ?? 0) > 0 }
+    private var showsMeter: Bool { !quickChat && (workbench.context?.size ?? 0) > 0 && workbench.settings?.sessionViewShows("composerContext") != false }
 
     var body: some View {
         HStack(spacing: Space.xxs) {

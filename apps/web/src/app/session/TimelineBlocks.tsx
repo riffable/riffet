@@ -24,6 +24,7 @@ import { ZoomableImage } from './ImageViewer';
 import { lineDiff } from './lineDiff';
 import { useRemembered } from './rememberedState';
 import { outputRateDescription, outputTokensPerSecond, formatTokensPerSecond } from './speed';
+import { useSessionViewShows } from './sessionViewPrefs';
 import { useTranscriptResources } from './transcriptResources';
 
 export function Disclosure({ icon, title, detail, inline, status, open, onToggle, children, expandable = true, tone, failed = false, opensPage, touchCompact = false }: {
@@ -506,19 +507,20 @@ export function WorkingIndicator({ startedAt, outputRate, metrics, connected = t
   agentLabel?: string;
 }) {
   const { t } = useLingui();
+  const shows = useSessionViewShows();
   const awaiting = !label && progress?.kind === 'awaiting_turn_end';
   const retrying = !label && progress?.kind === 'retrying';
   const shownLabel = label ?? (retrying ? t`正在重试`
     : awaiting ? (agentLabel ? t`等待 ${agentLabel} 结束本轮` : t`等待本轮结束`)
     : t`正在处理`);
-  const rate = awaiting || retrying ? undefined : outputTokensPerSecond(outputRate, connected);
+  const rate = awaiting || retrying || !shows('workingRate') ? undefined : outputTokensPerSecond(outputRate, connected);
   const estimated = outputRate?.tokens === 'estimated' || outputRate?.tokens === 'mixed';
   const dot = (
     // motion-loop: liveness dot while the run is working
     <span className="grid size-4 shrink-0 place-items-center"><StatusDot tone="accent" className="size-2" pulse /></span>
   );
   // Keep the ticking values out of the live announcement for the label.
-  const elapsed = startedAt !== undefined && Number.isFinite(startedAt)
+  const elapsed = startedAt !== undefined && Number.isFinite(startedAt) && shows('workingElapsed')
     ? <span aria-live="off" className="contents"><ElapsedSince startedAt={startedAt} /></span>
     : undefined;
   if (retrying && progress.detail) {
@@ -529,7 +531,7 @@ export function WorkingIndicator({ startedAt, outputRate, metrics, connected = t
       {dot}
       <ShimmerText className="font-medium">{shownLabel}</ShimmerText>
       {elapsed}
-      {connected && metrics && metrics.outputTokens > 0 && <TurnTokens metrics={metrics} className="text-xs" />}
+      {connected && metrics && metrics.outputTokens > 0 && shows('workingTokens') && <TurnTokens metrics={metrics} className="text-xs" />}
       {rate !== undefined && outputRate && (
         // An estimate is dimmed and marked `~`, so it never reads as a measurement even in a screenshot.
         <Tip label={outputRateDescription(outputRate)}>

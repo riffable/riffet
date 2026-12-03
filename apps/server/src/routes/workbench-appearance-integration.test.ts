@@ -92,7 +92,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     expect(await rpc('setting_set', {setting:'allowOutsideRead',value:true,expectedValue:false})).toMatchObject({isError:true});
     expect(await rpc('setting_set', {setting:'composerSendLater',value:true,expectedValue:false})).toMatchObject({structuredContent:{scope:'instance',changed:true,value:true}});
     expect(await rpc('setting_set', {setting:'composerSendLater',value:true,expectedValue:false})).toMatchObject({structuredContent:{changed:false}});
-    expect(await rpc('capability_read', {id:'settings.catalog',arguments:{section:'interaction'}})).toMatchObject({structuredContent:{settings:expect.arrayContaining([expect.objectContaining({id:'composerSendLater',value:true})])}});
+    expect(await rpc('capability_read', {id:'settings.catalog',arguments:{section:'session-view'}})).toMatchObject({structuredContent:{settings:expect.arrayContaining([expect.objectContaining({id:'composerSendLater',value:true})])}});
     expect(await rpc('task_continue', {text:'unrelated'})).toMatchObject({isError:true});
     const provider = nativeBackends.catalog.validateProfile('codex');
     const capabilities = await nativeBackends.catalog.capabilitiesFor('codex', provider.id);

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ASSISTANT_BUDGET, AUXILIARY_MODEL_PURPOSES, MODEL_PICKER_BUDGET, rememberProfileModel, isAssistantBackend, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_BUDGET, AUXILIARY_MODEL_PURPOSES, MODEL_PICKER_BUDGET, rememberProfileModel, isAssistantBackend, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { isContributionOf, PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
@@ -363,7 +363,7 @@ export class SettingsService {
   }
 
   private validateSettings(values: Record<string, unknown>): AppSettings {
-    const known = new Set(['editorCommand', 'defaultModel', 'defaultMode', 'defaultBackendId', 'nativeBackendDefaults', 'notifications', 'allowOutsideRead', 'allowInsecureChat', 'composerEnterBehavior', 'composerRunningBehavior', 'composerSendLater', 'auxiliaryModels', 'pluginModels', 'idleReclaimMinutes', 'maxAgentMemoryMb', 'maxLiveAgents', 'quickChat', 'assistant', 'workItems', 'cursorCli', 'taskWorkspaceRoot', 'sidebarPinned', 'teamMemberOrder', 'voiceInput', 'titleRules', 'terminal']);
+    const known = new Set(['editorCommand', 'defaultModel', 'defaultMode', 'defaultBackendId', 'nativeBackendDefaults', 'notifications', 'allowOutsideRead', 'allowInsecureChat', 'composerEnterBehavior', 'composerRunningBehavior', 'composerSendLater', 'sessionView', 'auxiliaryModels', 'pluginModels', 'idleReclaimMinutes', 'maxAgentMemoryMb', 'maxLiveAgents', 'quickChat', 'assistant', 'workItems', 'cursorCli', 'taskWorkspaceRoot', 'sidebarPinned', 'teamMemberOrder', 'voiceInput', 'titleRules', 'terminal']);
     for (const key of Object.keys(values)) if (!known.has(key)) throw new AppError('INVALID_SETTINGS', `Unknown setting: ${key}`);
     const result: AppSettings = {};
     if (values.taskWorkspaceRoot !== undefined && values.taskWorkspaceRoot !== null && values.taskWorkspaceRoot !== '') {
@@ -444,6 +444,15 @@ export class SettingsService {
     if (values.composerSendLater !== undefined) {
       if (typeof values.composerSendLater !== 'boolean') throw new AppError('INVALID_SETTINGS', 'composerSendLater must be a boolean');
       result.composerSendLater = values.composerSendLater;
+    }
+    if (values.sessionView !== undefined) {
+      const choices = values.sessionView;
+      if (!choices || typeof choices !== 'object' || Array.isArray(choices) || !Object.values(choices).every((value) => typeof value === 'boolean')) {
+        throw new AppError('INVALID_SETTINGS', 'sessionView must map element ids to booleans');
+      }
+      // An id from a newer client is dropped rather than refused, so the rest of the choice still saves.
+      const known = new Set<string>(SESSION_VIEW_ELEMENTS);
+      result.sessionView = Object.fromEntries(Object.entries(choices).filter(([id]) => known.has(id))) as SessionViewChoices;
     }
     // `maxLiveAgents` is what clients before the memory budget send; it is accepted and dropped.
     for (const [key, max] of [['idleReclaimMinutes', 7 * 24 * 60], ['maxAgentMemoryMb', 1024 * 1024]] as const) {
@@ -549,6 +558,8 @@ export class SettingsService {
       for(const key of Object.keys(merged))if(merged[key]===null)delete merged[key];
       input.workItems=merged;
     }
+    // One element at a time, so a Mac and a browser switching different parts do not undo each other.
+    if(input.sessionView&&typeof input.sessionView==='object'&&!Array.isArray(input.sessionView))input.sessionView={...generalCurrent.sessionView,...input.sessionView};
     if(input.voiceInput!==undefined)input.voiceInput=mergeVoiceInput(generalCurrent.voiceInput,input.voiceInput);
     if(input.terminal===null){delete input.terminal;delete generalCurrent.terminal;}
     else if(input.terminal&&typeof input.terminal==='object'&&!Array.isArray(input.terminal)){

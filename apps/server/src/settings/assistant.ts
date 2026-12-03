@@ -9,7 +9,7 @@ const locations = {
   editorCommand: 'files', defaultModel: 'backends', defaultMode: 'backends', notifications: 'notifications',
   allowOutsideRead: 'files', allowInsecureChat: 'devices', cursorCli: 'backends', taskWorkspaceRoot: 'files', defaultBackendId: 'backends',
   nativeBackendDefaults: 'backends', composerEnterBehavior: 'interaction', composerRunningBehavior: 'interaction',
-  composerSendLater: 'interaction', auxiliaryModels: 'auxiliary', pluginModels: 'auxiliary', idleReclaimMinutes: 'service',
+  composerSendLater: 'session-view', sessionView: 'session-view', auxiliaryModels: 'auxiliary', pluginModels: 'auxiliary', idleReclaimMinutes: 'service',
   maxAgentMemoryMb: 'service', quickChat: 'quickchat', assistant: 'assistant', workItems: 'workitems',
   sidebarPinned: 'sidebar', teamMemberOrder: 'sidebar', voiceInput: 'interaction', titleRules: 'titles', terminal: 'terminal',
 } satisfies Record<keyof AppSettings, string>;

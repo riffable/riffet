@@ -19,6 +19,7 @@ import type { Choice } from './model';
 import { presentFailure } from './failurePresentation';
 import { isComposingKey } from './composerKeyboard';
 import { useLingering, WAIT_GRACE_MS } from './sessionLayout';
+import { useSessionViewShows } from './sessionViewPrefs';
 
 const kindOrder: Record<ParamKind, number> = { effort: 0, toggle: 1, select: 2, fast: 3, max: 4 };
 const mobilePickerTriggerClass = 'inline-flex h-11 w-full min-w-0 items-center justify-between gap-1.5 rounded-xl border border-line-strong bg-bg px-3 text-base text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg';
@@ -285,7 +286,7 @@ function PickerScrollSync({ listRef, agentsRef, providersRef, activeOptionId, re
   return null;
 }
 
-export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, loadUsage, refreshCatalog, usageScopeKey, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices }: {
+export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, loadUsage, refreshCatalog, usageScopeKey, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices }: {
   models: Choice[];
   placeholder?: string;
   value?: string;
@@ -346,6 +347,8 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   sourceLabel?: string;
   /** The model's name in the trigger, where the trigger is set larger than the composer's (a council seat). */
   labelClassName?: string;
+  /** A composer's button: the parameters the reader chose to see (外观 › 会话) follow the name. */
+  paramsInTrigger?: boolean;
   /** Opened by its host rather than its trigger (a mention written in the draft); `onOpenChange` hears every change. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -495,6 +498,10 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const tags = selectionTags(params);
   const paramTags = [tags.effort, tags.fast && 'Fast', tags.max && 'MAX', tags.context].filter((tag): tag is string => Boolean(tag));
   const summaryTip = paramTags.length ? [label, ...paramTags].join(' · ') : undefined;
+  const shows = useSessionViewShows();
+  const triggerTags = paramsInTrigger && !inlineParams
+    ? [shows('composerEffort') && tags.effort, shows('composerFast') && tags.fast && 'Fast', shows('composerMax') && tags.max && 'MAX', shows('composerContextWindow') && tags.context].filter((tag): tag is string => Boolean(tag))
+    : [];
   const alternateSummary = alternateValue ? [label, currentAlternate?.description].filter(Boolean).join(' · ') : undefined;
   const triggerTip = retryTitle ?? failure ?? alternateSummary ?? summaryTip;
   const selectedEffort = params.find((param) => paramKind(param) === 'effort')?.value;
@@ -823,6 +830,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
             {label}
             {currentAlternate?.description && <span className="ml-1.5 text-xs text-fg-3">· {currentAlternate.description}</span>}
           </span>
+          {triggerTags.length > 0 && <span className="shrink-0 text-xs text-fg-3">· {triggerTags.join(' · ')}</span>}
           {failure && <StatusDot tone="warning" />}
           {loading ? waited && <Spinner className="size-3 shrink-0 text-fg-4" /> : retryOnly ? <IconRotateCw aria-hidden className="size-3 shrink-0" /> : null}
         </PopoverTrigger>

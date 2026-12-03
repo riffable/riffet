@@ -65,6 +65,13 @@ export interface AppSettings {
   /** Shows send later beside the composer's send button. Off unless set. */
   composerSendLater?: boolean;
   /**
+   * The reader's choices on 外观 › 会话: `true` shows an optional part of the session view, `false`
+   * hides it, an absent one follows `SESSION_VIEW_DEFAULTS`. Only choices are stored, so a part added
+   * later starts at its own default. A save merges per key. An element a backend cannot offer stays
+   * absent either way. Send later is `composerSendLater`, which predates this.
+   */
+  sessionView?: SessionViewChoices;
+  /**
    * Models the workbench calls itself, one per purpose, each picked from a gateway a backend profile
    * already holds credentials for, so no second key is stored. `title` names a conversation whose CLI
    * offers no title worth keeping; `handoff` condenses a conversation for the agent taking it over.
@@ -280,6 +287,31 @@ export const DEFAULT_QUICK_CHAT_PRESETS: readonly QuickChatPreset[] = [
   { id: 'explain', name: '解释', prompt: '用用户的语言简明解释用户发来的内容：先说它是什么，再说最要紧的一两点。不要开场白。' },
   { id: 'polish', name: '润色', prompt: '改写用户发来的文字，使其清楚自然，保持原有语言、意思和语气。只回复改写后的文字。' },
 ];
+/**
+ * The session view's optional parts, by where they sit: the line under a running turn, the footer
+ * under an answer, and the composer's toolbar. Core parts (the label, actions, send) are not listed.
+ */
+export const SESSION_VIEW_ELEMENTS = [
+  'workingElapsed', 'workingTokens', 'workingRate',
+  'footerTime', 'footerModel', 'footerTokens', 'footerRate',
+  'composerVoice', 'composerPermission', 'composerFullscreen', 'composerContext',
+  'composerEffort', 'composerFast', 'composerMax', 'composerContextWindow',
+] as const;
+export type SessionViewElement = typeof SESSION_VIEW_ELEMENTS[number];
+export type SessionViewChoices = Partial<Record<SessionViewElement, boolean>>;
+/**
+ * What shows before the reader chooses. The model name in the footer and the model's parameters on
+ * the composer's model button are off: the button carries only the name (DECISIONS 2026-12-01).
+ */
+export const SESSION_VIEW_DEFAULTS: Readonly<Record<SessionViewElement, boolean>> = {
+  workingElapsed: true, workingTokens: true, workingRate: true,
+  footerTime: true, footerModel: false, footerTokens: true, footerRate: true,
+  composerVoice: true, composerPermission: true, composerFullscreen: true, composerContext: true,
+  composerEffort: false, composerFast: false, composerMax: false, composerContextWindow: false,
+};
+export function sessionViewShows(choices: SessionViewChoices | undefined, element: SessionViewElement): boolean {
+  return choices?.[element] ?? SESSION_VIEW_DEFAULTS[element];
+}
 /**
  * What an unset setting means, in one place for every client and the server. A key absent from the saved
  * record reads as the value here; the doc comment on each field says the same in words.

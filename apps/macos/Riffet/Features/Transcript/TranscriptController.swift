@@ -41,11 +41,13 @@ struct TranscriptFeed {
     /// The successor line, shown as the last row when this conversation was handed off.
     var handedOff: HandedOffSpec?
     var supportsRecovery = false
+    /// `AppSettings.sessionView`: the footer elements are dropped at layout, the working line's in the feed.
+    var hidden: Set<String> = []
     /// What plugin commands run on this conversation's answers have answered, drawn under those answers.
     var commandResults: [CommandResultSpec] = []
 
     func same(as other: TranscriptFeed) -> Bool {
-        commandResults == other.commandResults && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
+        hidden == other.hidden && commandResults == other.commandResults && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
             && suppressesHeldFooter == other.suppressesHeldFooter
             && emptyText == other.emptyText && startingText == other.startingText && working?.step == other.working?.step && working?.since == other.working?.since
             && working?.speed?.label == other.working?.speed?.label && working?.stopping == other.working?.stopping && working?.progressLabel == other.working?.progressLabel
@@ -498,6 +500,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         guard let next else { return }
         if let feed, feed.same(as: next) { return }
         feed = next
+        if style.hidden != next.hidden { style.hidden = next.hidden }
         requestBuild()
     }
 
@@ -512,7 +515,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// The style changed (appearance, theme, text size, column width): every row lays out again.
     func restyle() {
         let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let next = TranscriptStyle.current(dark: dark)
+        var next = TranscriptStyle.current(dark: dark)
+        next.hidden = style.hidden
         guard next.key != style.key else { return }
         style = next
         applyChromeStyle()
@@ -670,7 +674,9 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let resolvedCodeTheme = ThemeStore.shared.codeTheme
         let resolvedCodeRevision = ThemeStore.shared.codeThemeRevision
         if preferences.textScale != style.scale || preferences.contentWidth != style.column || preferences.density != style.density || ThemeStore.shared.entry.id != style.palette.values.id || ThemeStore.shared.revision != style.palette.revision || resolvedCodeTheme.id != style.codeTheme.id || resolvedCodeRevision != style.codeThemeRevision || AppearanceStore.shared.fonts != style.fonts || preferences.style.radii != style.radii || preferences.style.text.readingLine != style.bodyLineHeight || preferences.style.fonts != style.styleFonts || IconPack.shared.effective != style.iconPack {
+            let hidden = style.hidden
             style = TranscriptStyle.current(dark: style.dark)
+            style.hidden = hidden
             applyChromeStyle()
         }
     }

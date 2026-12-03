@@ -3370,16 +3370,6 @@
         }
       }
     },
-    "展示稍后发送按钮": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Send Later button"
-          }
-        }
-      }
-    },
     "线": {
       "localizations": {
         "en": {
@@ -18094,6 +18084,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paper white"
+          }
+        }
+      }
+    },
+    "处理中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        }
+      }
+    },
+    "回复脚注": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reply footer"
+          }
+        }
+      }
+    },
+    "计时": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timer"
+          }
+        }
+      }
+    },
+    "处理中、回复脚注与输入框的可选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working line, reply footer and composer options"
+          }
+        }
+      }
+    },
+    "外观 会话 计时 速度 时间 脚注 稍后发送 权限 上下文 全屏 session timer speed footer": {
+      "comment": "Search terms, space-separated",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "appearance session timer speed footer send later permission context fullscreen"
           }
         }
       }

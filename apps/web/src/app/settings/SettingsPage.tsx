@@ -30,8 +30,10 @@ import { WebhooksSection } from './WebhooksSection';
 import { TabsSection } from './TabsSection';
 import { ShortcutSettings } from './ShortcutSettings';
 import { ViewsSection } from './ViewsSection';
+import { SessionViewSection } from './SessionViewSection';
 import { SidebarSection } from './SidebarSection';
 import { SettingsSidebar } from './SettingsSidebar';
+import { SettingsPinnedSlot } from './SettingsLayout';
 import { DEFAULT_SETTINGS_SECTION, filterSettingsNavigation, settingsGroupTitle, settingsSections, type SettingsSection, type SettingsSectionGroup } from './settingsSections';
 
 export type { SettingsSection } from './settingsSections';
@@ -190,6 +192,7 @@ function SettingsSectionBody({
       {section === 'tabs' && <TabsSection />}
       {section === 'shortcuts' && <ShortcutSettings />}
       {section === 'views' && <ViewsSection />}
+      {section === 'session-view' && <SessionViewSection settings={settings} onSaved={onSettingsChanged} onError={onError} />}
       {section === 'terminal' && <TerminalSettingsSection settings={settings} onSaved={onSettingsChanged} onError={onError} />}
       {section === 'appicon' && <AppIconSection />}
       {section === 'notifications' && <NotificationsSection settings={settings} onSaved={onSettingsChanged} onError={onError} />}
@@ -255,6 +258,7 @@ export function SettingsDialog({
     setFilesDirty,
     setSectionBusy,
   } = useSettingsSession(open);
+  const [pinnedSlot, setPinnedSlot] = useState<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
     return () => { cancelSettingsTransition(); };
@@ -298,8 +302,11 @@ export function SettingsDialog({
               </Tip>
             </div>
           </header>
+          {/* Empty unless the page puts something here; the settings scroll below it, not under it. */}
+          <div ref={setPinnedSlot} className="shrink-0 px-6 pt-5 empty:hidden" />
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <div className="@container flex flex-col gap-6">
+              <SettingsPinnedSlot.Provider value={pinnedSlot}>
               <SettingsSectionBody
                 section={section}
                 sectionVisit={sectionVisit}
@@ -319,6 +326,7 @@ export function SettingsDialog({
                 onFilesDirtyChange={setFilesDirty}
                 onBusyChange={setSectionBusy}
               />
+              </SettingsPinnedSlot.Provider>
             </div>
           </div>
         </div>

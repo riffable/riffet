@@ -29,6 +29,8 @@ struct ComposerFeatures {
     var sendLater: ((Date) -> Void)?
     /// The menu opens below the card (the home page's hero composer) instead of above it.
     var menuBelow = false
+    /// The fullscreen editor toggle is switched off (`composerFullscreen`); it still shows while fullscreen is on.
+    var hidesFullscreen = false
 }
 
 /// The live `/` or `@` token under the caret (`Composer.tsx`'s `detectTrigger`).

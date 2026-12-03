@@ -634,7 +634,10 @@ struct RowBuilder {
             ticking = true
             fragments.append(Fragment(frame: frame, kind: .progress))
         } else {
-            fragments.append(Fragment(frame: frame, kind: .footer(spec())))
+            var footer = spec()
+            if style.hidden.contains("footerTime") { footer.time = nil }
+            if style.hidden.contains("footerRate") { footer.speed = nil }
+            fragments.append(Fragment(frame: frame, kind: .footer(footer)))
         }
     }
 

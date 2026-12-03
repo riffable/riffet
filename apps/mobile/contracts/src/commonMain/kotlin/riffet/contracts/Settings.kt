@@ -597,6 +597,8 @@ data class AppSettingsUpdate(
     val composerEnterBehavior: String? = null,
     val composerRunningBehavior: String? = null,
     val composerSendLater: Boolean? = null,
+    /** Session view choices by element id; absent ids follow the defaults, a save merges per key. */
+    val sessionView: Map<String, Boolean>? = null,
     val idleReclaimMinutes: Int? = null,
     val maxAgentMemoryMb: Int? = null,
     val quickChat: QuickChatSettings? = null,

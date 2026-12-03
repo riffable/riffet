@@ -24,6 +24,7 @@ enum SettingsPatch {
         composerEnterBehavior: String? = nil,
         composerRunningBehavior: String? = nil,
         composerSendLater: Bool? = nil,
+        sessionView: [String: Bool]? = nil,
         idleReclaimMinutes: Int? = nil,
         maxAgentMemoryMb: Int? = nil,
         quickChat: QuickChatSettings? = nil,
@@ -42,6 +43,7 @@ enum SettingsPatch {
             composerEnterBehavior: composerEnterBehavior,
             composerRunningBehavior: composerRunningBehavior,
             composerSendLater: composerSendLater.map { KotlinBoolean(bool: $0) },
+            sessionView: sessionView?.mapValues { KotlinBoolean(bool: $0) },
             idleReclaimMinutes: idleReclaimMinutes.map { KotlinInt(int: Int32($0)) },
             maxAgentMemoryMb: maxAgentMemoryMb.map { KotlinInt(int: Int32($0)) },
             quickChat: quickChat,
@@ -50,6 +52,19 @@ enum SettingsPatch {
             sidebarPinned: sidebarPinned
         )
     }
+}
+
+extension AppSettings {
+    /// Whether a session view element is shown: the stored choice, else the element's default.
+    func sessionViewShows(_ id: String) -> Bool {
+        sessionView?[id]?.boolValue ?? Self.sessionViewDefaults[id] ?? true
+    }
+
+    /// Defaults of the elements the Mac draws; keep in step with `SESSION_VIEW_DEFAULTS` in packages/contracts/src/settings.ts.
+    private static let sessionViewDefaults: [String: Bool] = [
+        "workingElapsed": true, "workingRate": true, "footerTime": true, "footerRate": true,
+        "composerPermission": true, "composerContext": true, "composerFullscreen": true,
+    ]
 }
 
 @MainActor

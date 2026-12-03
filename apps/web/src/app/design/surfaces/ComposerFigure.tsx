@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { AgentMark } from '@/components/agent-marks';
-import { IconArrowUp, IconAtSign, IconChevronRight, IconFile, IconPlus, IconSlash, IconSquare } from '@/components/icons';
+import { IconArrowUp, IconAtSign, IconCalendarClock, IconChevronRight, IconFile, IconMaximize, IconMic, IconPlus, IconSlash, IconSquare } from '@/components/icons';
+import { ContextMeter } from '@/app/session/ComposerPickers';
+import type { ContextUsage } from '@/app/session/model';
 import { ApprovalPicker } from '@/app/session/ApprovalPicker';
 import { menuSurface } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/controls';
@@ -42,11 +44,12 @@ export function SplitPermissionMenu() {
 }
 
 /** The model button as the toolbar draws it: mark and name. */
-export function ModelPill({ agent = 'claude', label, className }: { agent?: string; label: string; className?: string }) {
+export function ModelPill({ agent = 'claude', label, tags, className }: { agent?: string; label: string; tags?: readonly string[]; className?: string }) {
   return (
     <span className={cn('inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3', className)}>
       <AgentMark backend={agent} size={14} className="shrink-0" />
       <span className="max-w-44 truncate">{label}</span>
+      {tags?.length ? <span className="shrink-0 text-xs text-fg-3">· {tags.join(' · ')}</span> : null}
     </span>
   );
 }
@@ -55,11 +58,14 @@ export function ModelPill({ agent = 'claude', label, className }: { agent?: stri
  * The composer as drawn at rest, from `Composer.tsx`'s own classes: the card, the textarea floor,
  * the toolbar row. The toolbar's permission control is the real `ApprovalPicker`; the rest is
  * static, so nothing here needs a draft store, a model catalogue or a session.
+ * `parts` draws the optional toolbar buttons in a session's order; absent, only the permission shows.
  */
-export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', agent, leadingModel = false, draft, className, running = false, rail }: {
+export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', modelTags, agent, leadingModel = false, draft, className, running = false, rail, parts }: {
   shape?: ComposerShape;
   placeholder: string;
   model?: string;
+  /** Parameters the reader chose to see on the model button (外观 › 会话). */
+  modelTags?: readonly string[];
   agent?: string;
   /** The model button opens the row, as on the start page where it also picks the agent. */
   leadingModel?: boolean;
@@ -69,7 +75,9 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
   running?: boolean;
   /** Attachment chips above the textarea. */
   rail?: ReactNode;
+  parts?: { voice?: boolean; sendLater?: boolean; permission?: boolean; fullscreen?: boolean; context?: ContextUsage };
 }) {
+  const tool = 'grid size-7 shrink-0 place-items-center rounded-md text-fg-3';
   const compact = shape === 'compact';
   const send = running
     ? <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-fg"><IconSquare className="size-3 fill-current" /></span>
@@ -87,11 +95,15 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
         ? running && <div className="flex shrink-0 items-center py-0.5 pr-1">{send}</div>
         : (
           <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1 md:flex-nowrap">
-            <span className="grid size-7 shrink-0 place-items-center rounded-md text-fg-3"><IconPlus className="size-[18px]" /></span>
+            <span className={tool}><IconPlus className="size-[18px]" /></span>
             {leadingModel && <ModelPill label={model} {...(agent ? { agent } : {})} />}
-            <ApprovalPicker value="default" options={MODES} onChange={() => undefined} compact size="sm" side="bottom" />
+            {parts?.voice && <span className={tool}><IconMic className="size-[18px]" /></span>}
+            {parts?.sendLater && <span className={tool}><IconCalendarClock className="size-[18px]" /></span>}
+            {(parts?.permission ?? true) && <ApprovalPicker value="default" options={MODES} onChange={() => undefined} compact size="sm" side="bottom" />}
+            {parts?.fullscreen && <span className={tool}><IconMaximize className="size-4" /></span>}
             <div className="ml-auto flex min-w-0 items-center gap-1">
-              {!leadingModel && <ModelPill label={model} {...(agent ? { agent } : {})} />}
+              {parts?.context && <ContextMeter usage={parts.context} />}
+              {!leadingModel && <ModelPill label={model} {...(agent ? { agent } : {})} {...(modelTags ? { tags: modelTags } : {})} />}
               {send}
             </div>
           </div>

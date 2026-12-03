@@ -220,6 +220,8 @@ data class AppSettings(
     val composerRunningBehavior: String? = null,
     /** Shows send later beside the composer's send button. Off unless set. */
     val composerSendLater: Boolean? = null,
+    /** Session view choices by element id (true shows, false hides); absent ids follow the defaults, a save merges per key. */
+    val sessionView: Map<String, Boolean>? = null,
     /** The gateway model for each side job (titles, handoff summaries); a missing purpose uses none. */
     val auxiliaryModels: AuxiliaryModels? = null,
     /** Minutes an unused conversation CLI may sit idle before the server stops it; null is 360, 0 never. */

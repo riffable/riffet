@@ -222,10 +222,11 @@ struct TranscriptHost: NSViewControllerRepresentable {
             let agent = workbench.selected.flatMap { workbench.catalogs.cached(for: $0)?.label ?? $0.agent.map(backendLabel) }
             return L10n.shared.turnProgressTitle(kind: progress.kind, agent: agent)
         }
+        let hidden = Set(["workingElapsed", "workingRate", "footerTime", "footerRate"].filter { workbench.settings?.sessionViewShows($0) == false })
         let working: WorkingSpec? = stopping || showsWorking
             ? WorkingSpec(step: stopping || progressLabel != nil ? nil : presentation.step,
-                          since: stopping ? nil : workbench.runs.first { $0.state == .running }.flatMap { ServerTime.date($0.updatedAt) },
-                          speed: stopping || progressLabel != nil ? nil : presentation.sessionSpeed,
+                          since: stopping || hidden.contains("workingElapsed") ? nil : workbench.runs.first { $0.state == .running }.flatMap { ServerTime.date($0.updatedAt) },
+                          speed: stopping || progressLabel != nil || hidden.contains("workingRate") ? nil : presentation.sessionSpeed,
                           stopping: stopping, progressLabel: progressLabel)
             : nil
         let agents = Int(presentation.delegatedAgents), workflows = Int(presentation.delegatedWorkflows)
@@ -249,6 +250,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
             lineage: lineage(workbench, sessionId: sessionId),
             handedOff: handedOff(workbench, sessionId: sessionId),
             supportsRecovery: workbench.list.sessions.first(where: { $0.id == sessionId }).flatMap { workbench.catalogs.cached(for: $0) }?.capabilities.supportsRecovery?.boolValue == true,
+            hidden: hidden,
             commandResults: workbench.pluginCommands.results.filter { $0.sessionId == sessionId }
         )
     }

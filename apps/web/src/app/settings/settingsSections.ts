@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWebhook, IconWrapText } from '@/components/icons';
+import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconMessageSquareText, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWebhook, IconWrapText } from '@/components/icons';
 
 /**
  * Shared by the settings navigation and command palette. `appearance` is the theme page: the
@@ -9,7 +9,7 @@ import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconD
  * a plugin contributes is named by its view id (`<pluginId>/<name>`). `design` opens the
  * standalone design-system page (`/design`) and closes Settings.
  */
-export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'webhooks' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
+export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'session-view' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'webhooks' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
 export type PluginSettingsSection = `${string}/${string}`;
 
 /** The navigation's groups. 个人资料 and 通用设置 stand alone at the top, untitled; the others are titled. */
@@ -58,6 +58,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'sidebar', label: msg`侧栏`, group: 'appearance', icon: IconPanelLeft, keywords: 'sidebar pin navigation order 固定 导航 排序' }, // i18n-ignore
   { id: 'tabs', label: msg`标签页`, group: 'appearance', icon: IconColumns2, keywords: 'tabs preview keep strip inline 临时标签 标题栏' }, // i18n-ignore
   { id: 'views', label: msg`视图`, group: 'appearance', icon: IconPanelRight, keywords: 'views panel dock float 侧边面板 悬浮 停靠' }, // i18n-ignore
+  { id: 'session-view', label: msg({ message: '会话', context: 'settings-page' }), group: 'appearance', icon: IconMessageSquareText, keywords: 'session composer input toolbar footer tokens speed tok/s voice send later permission context fullscreen 输入框 工具栏 脚注 速度 语音 稍后发送 定时发送 权限 上下文 全屏 计时' }, // i18n-ignore
   { id: 'terminal', label: msg`终端`, group: 'appearance', icon: IconTerminal, keywords: 'terminal shell font padding 字体 字号 边距' }, // i18n-ignore
   { id: 'appicon', label: msg`图标`, group: 'appearance', icon: IconImage, keywords: 'icon app permission shield 应用图标 权限图标' }, // i18n-ignore
   { id: 'interaction', label: msg`输入`, group: 'behavior', icon: IconCornerDownLeft, keywords: 'input enter send voice dictation microphone 回车 发送 语音输入 麦克风' }, // i18n-ignore

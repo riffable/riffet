@@ -379,7 +379,8 @@ struct ConversationView: View {
             enterSends: workbench.settings?.composerEnterBehavior != "newline",
             steersWhileRunning: quickChat ? false : defaultSendSteers,
             enqueue: defaultSendSteers ? { Task { await send(interrupt: false, state: state, enqueue: true) } } : nil,
-            sendLater: quickChat || workbench.settings?.composerSendLater?.boolValue != true ? nil : { date in Task { await sendLater(date) } }
+            sendLater: quickChat || workbench.settings?.composerSendLater?.boolValue != true ? nil : { date in Task { await sendLater(date) } },
+            hidesFullscreen: workbench.settings?.sessionViewShows("composerFullscreen") == false
         )
     }
 

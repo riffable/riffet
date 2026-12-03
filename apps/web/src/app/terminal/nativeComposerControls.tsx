@@ -136,6 +136,7 @@ function NativeModelPicker({ session, catalog, continuations, profiles, provider
     <Tip label={disabled ? blockedReason : undefined}><div className="flex min-w-0 items-end">
       <ModelPicker
         inlineParams={mobile}
+        paramsInTrigger
         side="top"
         models={models}
         {...(providers ? { providers, activeProviderId: profileId } : { providerLabel })}

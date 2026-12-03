@@ -1,7 +1,14 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { IconChevronRight, IconExternalLink } from '@/components/icons';
 import { Spinner, useRoving } from '@/components/ui/controls';
 import { cn } from '@/lib/utils';
+
+/**
+ * Where a page may put something that stays while its settings scroll: a band between the page's
+ * header and its scroller (the 会话 page's preview). Only the dialog has one; elsewhere it is null and
+ * the page keeps the thing in its own flow.
+ */
+export const SettingsPinnedSlot = createContext<HTMLElement | null>(null);
 
 export function SettingsRow({ title, description, children }: { title: ReactNode; description?: ReactNode; children: ReactNode }) {
   return (

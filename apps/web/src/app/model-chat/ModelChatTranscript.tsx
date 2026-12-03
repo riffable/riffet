@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type {
   ModelChatConfig,
@@ -16,6 +16,7 @@ import {
   WorkingIndicator,
 } from '@/app/session/Timeline';
 import { ContentColumn } from '@/app/session/sessionLayout';
+import { SessionViewContext } from '@/app/session/sessionViewPrefs';
 import {
   COLUMN_GUTTER_TOTAL,
   ContentWidthHandle,
@@ -824,6 +825,8 @@ export function ModelChatTranscript({
   providerSettings,
 }: ModelChatTranscriptProps) {
   const { t } = useLingui();
+  const readerView = useContext(SessionViewContext);
+  const sessionView = useMemo(() => ({ ...readerView, footerModel: true }), [readerView]);
   const frameRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
@@ -879,6 +882,9 @@ export function ModelChatTranscript({
   };
 
   return (
+    // Answers from several models sit side by side here: each keeps its model name whatever the
+    // reader chose for the session footer (外观 › 会话).
+    <SessionViewContext.Provider value={sessionView}>
     <div ref={frameRef} className="relative flex min-h-0 flex-1 flex-col bg-bg">
       <div ref={scrollRef} onScroll={handleScroll} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <ContentColumn className="relative pb-4 pt-6 md:pt-8">
@@ -946,5 +952,6 @@ export function ModelChatTranscript({
 
       <MarkLayer scrollRef={scrollRef} onQuote={onQuote} />
     </div>
+    </SessionViewContext.Provider>
   );
 }

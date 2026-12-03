@@ -26,6 +26,7 @@ import { readEnterKeyBehavior, type EnterKeyBehavior } from './composerKeyboard'
 import { handleComposerKeyDown } from './composerKeyDown';
 import { ComposerTriggerMenu } from './ComposerMenus';
 import { compactTokens, ComposerMobileSettings, ContextMeter, ModePicker } from './ComposerPickers';
+import { useSessionViewShows } from './sessionViewPrefs';
 import type { ComposerProps } from './composerTypes';
 import { DictationBar } from './DictationBar';
 import { holdDocked, HoldToTalkBar, HoldToTalkOverlay, type HoldEnd, type HoldSession } from './HoldToTalk';
@@ -286,7 +287,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** 语音输入 (docs/VOICE.md §7): offered once a recognizer is chosen in settings, while it is still there to use. */
   const recognizer = useSettings((settings) => settings.voiceInput?.recognizer);
   const plugins = usePlugins();
-  const voiceInput = Boolean(recognizer) && (recognizer === REMOTE_SPEECH_RECOGNIZER || !plugins || plugins.some((plugin) => plugin.id === recognizer && plugin.enabled));
+  const shows = useSessionViewShows();
+  const voiceInput = shows('composerVoice') && Boolean(recognizer) && (recognizer === REMOTE_SPEECH_RECOGNIZER || !plugins || plugins.some((plugin) => plugin.id === recognizer && plugin.enabled));
   const dictation = useDictation({
     text: () => textRef.current,
     selection: () => {
@@ -569,7 +571,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const modelsIssue = props.modelsLoading ? '' : props.modelsError?.trim() || (props.onModelChange && props.models && !props.models.length ? t`没有可用模型` : '');
   const attachable = props.attachmentsAllowed !== false;
   const toolsInMenu = !isMobile && Boolean(props.toolsPicker);
-  const hasMobileSettings = Boolean(props.toolbar || props.toolsPicker || props.onModelChange || props.startPickers || props.endPickers || props.usage);
+  // Hidden parts leave the row; on a phone the permission stays in the settings sheet, its only home there.
+  const usage = shows('composerContext') ? props.usage : undefined;
+  const toolbar = isMobile || shows('composerPermission') ? props.toolbar : undefined;
+  const hasMobileSettings = Boolean(toolbar || props.toolsPicker || props.onModelChange || props.startPickers || props.endPickers || usage);
   const showStop = Boolean(props.onStop && (props.stopping || (running || props.backgroundCount) && !text.trim()));
   // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) live inside the text, not as top chips.
   const inlineReferenceMask = visibleReferences.map((item) => (isInlineReference(text, item, visibleReferences) ? '1' : '0')).join('');
@@ -591,10 +596,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const effectiveStopDisabled = Boolean(props.stopDisabled || serverOffline);
   const modelLeadsRow = !isMobile && Boolean(props.modelLeading);
   const renderModelPicker = () => (!isMobile && props.modelTrigger) ? props.modelTrigger : props.onModelChange ? (
-    <ModelPicker align={isMobile || modelLeadsRow ? 'start' : 'end'} models={props.models ?? []} value={props.model} params={props.modelParams} onChange={props.onModelChange} onParamChange={props.onModelParamChange} disabled={disabled || effectivePickersDisabled} loading={props.modelsLoading} error={props.modelsError} onRetry={props.onRetryModels} side={hero && !fullscreen ? 'bottom' : 'top'} inlineParams={isMobile} loadUsage={props.loadModelUsage} refreshCatalog={props.refreshCatalog} usageScopeKey={props.usageScopeKey} providers={props.providers} activeProviderId={props.activeProviderId} onPreviewProvider={props.onPreviewModelProvider} onSelectProvider={props.onSelectModelProvider} onOpenChange={props.onModelPickerOpenChange} leading={props.modelLeading} sourceLabel={props.modelSourceLabel} />
+    <ModelPicker paramsInTrigger align={isMobile || modelLeadsRow ? 'start' : 'end'} models={props.models ?? []} value={props.model} params={props.modelParams} onChange={props.onModelChange} onParamChange={props.onModelParamChange} disabled={disabled || effectivePickersDisabled} loading={props.modelsLoading} error={props.modelsError} onRetry={props.onRetryModels} side={hero && !fullscreen ? 'bottom' : 'top'} inlineParams={isMobile} loadUsage={props.loadModelUsage} refreshCatalog={props.refreshCatalog} usageScopeKey={props.usageScopeKey} providers={props.providers} activeProviderId={props.activeProviderId} onPreviewProvider={props.onPreviewModelProvider} onSelectProvider={props.onSelectModelProvider} onOpenChange={props.onModelPickerOpenChange} leading={props.modelLeading} sourceLabel={props.modelSourceLabel} />
   ) : null;
   const hasDesktopModelPicker = Boolean(props.modelTrigger || props.onModelChange);
-  const fullscreenToggle = !isMobile && fullscreenOffered && (text.trim() || fullscreen) ? (
+  const fullscreenToggle = !isMobile && fullscreenOffered && shows('composerFullscreen') && (text.trim() || fullscreen) ? (
     <Tip label={fullscreen ? t`退出全屏编辑` : t`全屏编辑`}>
       <button
         ref={fullscreenToggleRef}
@@ -872,11 +877,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               modelsLoading={props.modelsLoading}
               settingsSummary={settingsSummary}
               mobileSettingsPrefix={props.mobileSettingsPrefix}
-              usage={props.usage}
+              usage={usage}
               onCompact={props.onCompact}
               compacting={props.compacting}
               compactDisabled={effectiveCompactDisabled}
-              toolbar={props.toolbar}
+              toolbar={toolbar}
               toolsPicker={props.toolsPicker}
               startPickers={props.startPickers}
               hasModelPicker={isMobile ? Boolean(props.onModelChange) : hasDesktopModelPicker}
@@ -897,7 +902,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               stranded from the model while the send button sat right against it.
             */}
             <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 md:flex-nowrap">
-              {!isMobile && props.usage && <span className="hidden md:inline-flex"><ContextMeter usage={props.usage} onCompact={props.onCompact} compacting={props.compacting} compactDisabled={effectiveCompactDisabled} /></span>}
+              {!isMobile && usage && <span className="hidden md:inline-flex"><ContextMeter usage={usage} onCompact={props.onCompact} compacting={props.compacting} compactDisabled={effectiveCompactDisabled} /></span>}
               {!isMobile && props.startPickers && <span className="hidden min-w-0 md:inline-flex">{props.startPickers}</span>}
               {!isMobile && !modelLeadsRow && hasDesktopModelPicker && <span className="hidden min-w-0 md:inline-flex">{renderModelPicker()}</span>}
               {!isMobile && props.endPickers && <span className="hidden min-w-0 md:inline-flex">{props.endPickers}</span>}

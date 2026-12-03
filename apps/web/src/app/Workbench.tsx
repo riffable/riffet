@@ -28,6 +28,7 @@ import { Sidebar, type SessionAction } from './Sidebar';
 import { councilAttention } from './state/councilStore';
 import { readDraft, writeDraft } from './session/composerDraft';
 import { joinQuotes, splitQuotes } from './session/quotes';
+import { DEFAULT_SESSION_VIEW, SessionViewContext } from './session/sessionViewPrefs';
 import { useSidebarSessions } from './useSidebarSessions';
 import { MobileSidebar } from './MobileSidebar';
 import { AttemptGroupPage } from './session/Attempts';
@@ -1017,12 +1018,15 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     );
   } else if (designOpen) {
     content = (
-      <DesignPage
-        sidebarCollapsed={desktop && sidebarCollapsed}
-        onClose={() => nav.back(() => nav.set({ designOpen: false }))}
-        onOpenSidebar={openMobileSidebar}
-        onExpandSidebar={expandSidebar}
-      />
+      // The specimens draw the defaults, whatever this reader chose for their own sessions.
+      <SessionViewContext.Provider value={DEFAULT_SESSION_VIEW}>
+        <DesignPage
+          sidebarCollapsed={desktop && sidebarCollapsed}
+          onClose={() => nav.back(() => nav.set({ designOpen: false }))}
+          onOpenSidebar={openMobileSidebar}
+          onExpandSidebar={expandSidebar}
+        />
+      </SessionViewContext.Provider>
     );
   } else if (attemptsGroupId) {
     content = (
@@ -1247,6 +1251,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   return (
     // Clip, not hide: the context panel and sidebar wait off-screen before they slide in, and a
     // hidden overflow still scrolls, so a `scrollIntoView` inside them would shove the whole window.
+    <SessionViewContext.Provider value={settings.sessionView ?? DEFAULT_SESSION_VIEW}>
     <ConversationHostContext.Provider value={conversationHost}>
     <div className={cn('workbench-viewport relative flex h-dvh overflow-clip text-fg', desktop ? 'bg-canvas' : 'bg-bg')}>
       <AppearanceBackdrop placement="underlay" />
@@ -1439,5 +1444,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <AppearanceBackdrop placement="overlay" />
     </div>
     </ConversationHostContext.Provider>
+    </SessionViewContext.Provider>
   );
 }

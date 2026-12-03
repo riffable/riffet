@@ -784,9 +784,17 @@ msgstr "上下文"
 msgid "上下文占用"
 msgstr "上下文占用"
 
+#: src/app/settings/SessionViewSection.tsx
+msgid "上下文用量"
+msgstr "上下文用量"
+
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "上下文视图"
 msgstr "上下文视图"
+
+#: src/app/settings/SessionViewSection.tsx
+msgid "上下文窗口"
+msgstr "上下文窗口"
 
 #: src/app/settings/ProviderModelList.tsx
 msgid "上下文长度"
@@ -1417,6 +1425,11 @@ msgstr "会变化的数字用等宽数字"
 msgid "会话"
 msgstr "会话"
 
+#: src/app/settings/settingsSections.ts
+msgctxt "settings-page"
+msgid "会话"
+msgstr "会话"
+
 #: src/app/settings/ServiceStatusSection.tsx
 #: src/app/settings/StorageSection.tsx
 msgctxt "settings-session-label"
@@ -1695,6 +1708,7 @@ msgid "保存在当前服务器"
 msgstr "保存在当前服务器"
 
 #: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/SessionViewSection.tsx
 msgid "保存在服务器，所有设备生效。"
 msgstr "保存在服务器，所有设备生效。"
 
@@ -1924,6 +1938,10 @@ msgstr "全不选"
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "全屏"
 msgstr "全屏"
+
+#: src/app/settings/SessionViewSection.tsx
+msgid "全屏编辑"
+msgstr "全屏编辑"
 
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "全角标点旁"
@@ -3290,6 +3308,10 @@ msgstr "回复中"
 msgid "回复用时超过 15 分钟"
 msgstr "回复用时超过 15 分钟"
 
+#: src/app/settings/SessionViewSection.tsx
+msgid "回复脚注"
+msgstr "回复脚注"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "回答"
 msgstr "回答"
@@ -3598,6 +3620,11 @@ msgstr "声音"
 msgid "处理中"
 msgstr "处理中"
 
+#: src/app/settings/SessionViewSection.tsx
+msgctxt "settings-session-view"
+msgid "处理中"
+msgstr "处理中"
+
 #: src/app/settings/SupportSections.tsx
 msgid "备份不包含项目与任务目录中的工作文件。"
 msgstr "备份不包含项目与任务目录中的工作文件。"
@@ -3860,6 +3887,7 @@ msgid "实底卡片，与转录同宽同轴；悬浮玻璃只用于移动端。"
 msgstr "实底卡片，与转录同宽同轴；悬浮玻璃只用于移动端。"
 
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/SessionViewSection.tsx
 #: src/app/settings/TerminalPreviewCards.tsx
 msgid "实时预览"
 msgstr "实时预览"
@@ -4147,10 +4175,6 @@ msgstr "展示"
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "展示时序见"
 msgstr "展示时序见"
-
-#: src/app/settings/PreferencesSections.tsx
-msgid "展示稍后发送按钮"
-msgstr "展示稍后发送按钮"
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "峰值"
@@ -5274,6 +5298,7 @@ msgid "指针能做的，键盘都能做。"
 msgstr "指针能做的，键盘都能做。"
 
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/SessionViewSection.tsx
 msgid "按 Esc 关闭时也回到这个按钮吗"
 msgstr "按 Esc 关闭时也回到这个按钮吗"
 
@@ -5424,6 +5449,10 @@ msgstr "控件"
 #: src/app/settings/StorageSection.tsx
 msgid "控制数据"
 msgstr "控制数据"
+
+#: src/app/settings/SessionViewSection.tsx
+msgid "推理强度"
+msgstr "推理强度"
 
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "推翻一条规则"
@@ -6029,6 +6058,10 @@ msgstr "无法保存，请重试"
 msgid "无法保存主题"
 msgstr "无法保存主题"
 
+#: src/app/settings/SessionViewSection.tsx
+msgid "无法保存会话显示设置"
+msgstr "无法保存会话显示设置"
+
 #: src/app/settings/ProfileSection.tsx
 msgid "无法保存名称"
 msgstr "无法保存名称"
@@ -6352,6 +6385,11 @@ msgstr "时长与曲线的档位"
 
 #: src/app/design/foundations/MotionChapter.tsx
 #: src/app/settings/TitleRulesSection.tsx
+msgid "时间"
+msgstr "时间"
+
+#: src/app/settings/SessionViewSection.tsx
+msgctxt "settings-session-view"
 msgid "时间"
 msgstr "时间"
 
@@ -6797,6 +6835,10 @@ msgstr "权限图标"
 msgid "权限图标风格"
 msgstr "权限图标风格"
 
+#: src/app/settings/SessionViewSection.tsx
+msgid "权限模式"
+msgstr "权限模式"
+
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "来源"
@@ -7138,6 +7180,10 @@ msgstr "模型与工具名"
 msgid "模型协作"
 msgstr "模型协作"
 
+#: src/app/settings/SessionViewSection.tsx
+msgid "模型名"
+msgstr "模型名"
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 #: src/app/settings/settingsSections.ts
 msgid "模型对话"
@@ -7146,6 +7192,10 @@ msgstr "模型对话"
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "模型对话和个人助理除外"
 msgstr "模型对话和个人助理除外"
+
+#: src/app/settings/SessionViewSection.tsx
+msgid "模型按钮"
+msgstr "模型按钮"
 
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "模型接口测速"
@@ -7721,6 +7771,7 @@ msgid "焦点回到打开弹窗的按钮。"
 msgstr "焦点回到打开弹窗的按钮。"
 
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/SessionViewSection.tsx
 msgid "焦点在弹窗关闭后回到了页面顶部。已改为回到打开弹窗的按钮，并补上 Esc 的处理。"
 msgstr "焦点在弹窗关闭后回到了页面顶部。已改为回到打开弹窗的按钮，并补上 Esc 的处理。"
 
@@ -8226,6 +8277,10 @@ msgstr "移除推送密钥？"
 #: src/app/settings/ThemeCanvas.tsx
 msgid "移除颜色"
 msgstr "移除颜色"
+
+#: src/app/settings/SessionViewSection.tsx
+msgid "稍后发送"
+msgstr "稍后发送"
 
 #: src/app/design/components/InputsChapter.tsx
 msgid "空与有内容"
@@ -9116,6 +9171,10 @@ msgstr "触摸屏上没有悬停：名称交给无障碍，操作用长按菜单
 msgid "计数"
 msgstr "计数"
 
+#: src/app/settings/SessionViewSection.tsx
+msgid "计时"
+msgstr "计时"
+
 #: src/app/design/components/NavigationChapter.tsx
 msgid "让 Agent 操作一个由 Riffet 托管的浏览器。"
 msgstr "让 Agent 操作一个由 Riffet 托管的浏览器。"
@@ -9328,6 +9387,7 @@ msgid "语音识别服务"
 msgstr "语音识别服务"
 
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/SessionViewSection.tsx
 #: src/app/settings/VoiceInputSection.tsx
 msgid "语音输入"
 msgstr "语音输入"
@@ -9653,6 +9713,7 @@ msgstr "输入时滚到底部"
 #: src/app/design/patterns/KeyboardChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/SessionViewSection.tsx
 msgid "输入框"
 msgstr "输入框"
 
@@ -9695,6 +9756,14 @@ msgstr "输入消息…"
 #: src/app/settings/ProviderModelList.tsx
 msgid "输入类型"
 msgstr "输入类型"
+
+#: src/app/settings/SessionViewSection.tsx
+msgid "输出 token 数"
+msgstr "输出 token 数"
+
+#: src/app/settings/SessionViewSection.tsx
+msgid "输出速度"
+msgstr "输出速度"
 
 #: src/app/design/components/InputsChapter.tsx
 msgid "边距"

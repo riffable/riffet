@@ -59,7 +59,7 @@ enum PreferenceKey {
 /// pane's case stays so stored selections and links open the pane that took it over (`pane`).
 /// `appearance` is the theme pane: the appearance pane it named was split into its group's pages.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case profile, general, assistant, workItems, appearance, window, sidebar, tabs, typography, terminal, appIcon
+    case profile, general, assistant, workItems, appearance, window, sidebar, tabs, typography, terminal, appIcon, sessionView
     case input, shortcuts, notifications, files
     case agents, modelProviders, auxiliaryModels, quickChat
     case connection, shares, channels, server, storage, backup
@@ -87,6 +87,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .typography: String(localized: "排版")
         case .terminal: String(localized: "终端")
         case .appIcon: String(localized: "图标")
+        case .sessionView: String(localized: "会话")
         case .input: String(localized: "输入")
         case .shortcuts: String(localized: "快捷键")
         case .notifications: String(localized: "通知")
@@ -119,6 +120,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .typography: "textformat.size"
         case .terminal: "terminal"
         case .appIcon: "app.badge"
+        case .sessionView: "bubble.left"
         case .input: "character.cursor.ibeam"
         case .shortcuts: "command"
         case .notifications: "bell"
@@ -143,7 +145,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var group: SettingsGroup {
         switch pane {
-        case .appearance, .window, .sidebar, .tabs, .typography, .terminal, .appIcon: .appearance
+        case .appearance, .window, .sidebar, .tabs, .typography, .terminal, .appIcon, .sessionView: .appearance
         case .input, .shortcuts, .notifications, .files: .behavior
         case .assistant, .workItems, .quickChat, .channels: .features
         case .agents, .modelProviders, .auxiliaryModels: .models
@@ -165,6 +167,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .typography: String(localized: "文字大小、间距与阅读宽度")
         case .terminal: String(localized: "终端字号与边距")
         case .appIcon: String(localized: "Dock 中的应用图标与权限图标")
+        case .sessionView: String(localized: "处理中、回复脚注与输入框的可选项")
         case .input: String(localized: "发送键与运行中发送的消息")
         case .shortcuts: String(localized: "全局快捷键与应用内快捷键")
         case .notifications: String(localized: "系统通知与网页端提醒")
@@ -198,6 +201,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .typography: String(localized: "外观 文字 字号 字体 间距 宽度 预览 font", comment: "Search terms, space-separated")
         case .terminal: String(localized: "外观 终端 字体 字号 字重 边距 光标 右键 滚动 滚轮 terminal font scroll", comment: "Search terms, space-separated")
         case .appIcon: String(localized: "外观 图标 dock icon", comment: "Search terms, space-separated")
+        case .sessionView: String(localized: "外观 会话 计时 速度 时间 脚注 稍后发送 权限 上下文 全屏 session timer speed footer", comment: "Search terms, space-separated")
         case .input: String(localized: "回车 enter 发送 排队 引导 steer queue 键盘", comment: "Search terms, space-separated")
         case .shortcuts: String(localized: "快捷 热键 快捷键 键盘 hotkey shortcut command", comment: "Search terms, space-separated")
         case .notifications: String(localized: "通知 提醒 权限 notification", comment: "Search terms, space-separated")
@@ -226,7 +230,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var scope: SettingsScope? {
         switch pane {
         case .general, .appearance, .window, .tabs, .typography, .terminal, .appIcon, .shortcuts, .notifications, .connection: .mac
-        case .profile, .sidebar, .input, .files, .agents, .modelProviders, .auxiliaryModels, .quickChat, .assistant, .workItems, .shares, .channels: .server
+        case .profile, .sidebar, .sessionView, .input, .files, .agents, .modelProviders, .auxiliaryModels, .quickChat, .assistant, .workItems, .shares, .channels: .server
         default: nil
         }
     }
@@ -238,7 +242,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     private static let all: [SettingsSection] = [
         .profile, .general,
-        .appearance, .window, .sidebar, .tabs, .typography, .terminal, .appIcon,
+        .appearance, .window, .sidebar, .tabs, .typography, .terminal, .appIcon, .sessionView,
         .input, .shortcuts, .notifications, .files,
         .assistant, .workItems, .quickChat, .channels,
         .agents, .modelProviders, .auxiliaryModels,

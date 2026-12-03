@@ -1401,3 +1401,11 @@
 - **例外**：[插件界面](system/plugins.md) 要求页面「不在内容里另起一行工具栏」；图标栏是对它的例外，只给有多个工具窗口的页面（目前只有工作室）。
 - **范围**：Web 桌面。窄屏（< 768）没有图标栏，窗口从标签行行首的菜单打开、盖住整页。
 - **规则**：[CODE-STUDIO-LAYOUT.md](../CODE-STUDIO-LAYOUT.md)、[CODE-STUDIO.md](../CODE-STUDIO.md) §2、§2.1；[插件界面](system/plugins.md) §4（`ProjectTerminals`、`Conversation`、`PluginHost.commands`、`quote` 的 `sessionId`）。代码见 `plugins/riffet/code-studio/web/toolWindows.tsx`、`AgentWindow.tsx`、`apps/web/src/plugins/ProjectTerminals.tsx`、`apps/web/src/plugins/Conversation.tsx`、`apps/web/src/plugins/hostCommands.ts`。
+
+## 2026-12-03 · 会话里可选的部分集中到「外观 › 会话」
+
+- **决定**：设置的「外观」组加一页「会话」，按位置分四组开关：处理中（计时、输出 token 数、输出速度）、回答脚注（时间、模型名、输出 token 数、输出速度）、输入框（语音输入、稍后发送、权限模式、全屏编辑、上下文用量）、模型按钮（推理强度、Fast、MAX、上下文窗口）。预览在宽屏整页时固定在右侧；弹窗里放在页头和滚动区之间，不随设置滚动，开关在它下面滚，底色就是弹窗自己的（有壁纸时是玻璃）；整页单栏时吸顶；手机上预览占去半屏，随页面滚走；处理中那一行和回答脚注用会话里的真组件，输入框用设计规范页的输入框图。「展示稍后发送按钮」从「行为 › 输入」移到这一页，「输入」只留管发送方式的设置。默认值：回答脚注的模型名和模型按钮上的四项参数关闭，稍后发送关闭，其余显示。保存在服务器，只存读者改过的项（`sessionView`，稍后发送仍是 `composerSendLater`），没改过的跟随默认值，以后新增的项也从自己的默认值开始；每次保存按项合并，Mac 和浏览器各改一项不会互相覆盖。所有设备生效，经链接打开的会话也按入口服务器的选择显示。补充 2026-12-01「输入框模型按钮只显示模型名」：默认仍只显示模型名，参数改为读者可选打开。
+- **原因**：可选的部分原来只有稍后发送一个开关，放在「输入」页；新加的 token 数、已有的速度、计时和模型参数没有开关，各人对工具行和脚注的密度要求不同，又需要边看效果边改。脚注里的模型名与输入框的模型按钮重复，默认关掉。
+- **否决**：在预览里点元素直接切换（开关列表更容易扫读，也能用键盘）；调整顺序（顺序按视觉权重定，发送键旁不能出现同等权重的东西）；让输入框、「+」、发送键、回答操作和「正在处理」可关（关掉后会话无法使用）；模型按钮本身可关（会话里没有别处换模型）；存一份「隐藏列表」（默认关闭的项无法表达，以后新增的默认关闭项会对已保存过的人显示出来）。
+- **范围**：Web、Mac。Mac 只列它画出的部分（计时、速度、时间、稍后发送、权限、全屏、上下文用量），没有实时预览，也还没有 token 数和模型参数；Mac 只提交它改的那一项，其他项保持原样。手机暂不做。
+- **规则**：[界面](system/surfaces.md) §1.8「不默认加常驻按钮」、「模型」，[模式](system/patterns.md) §1.3。代码见 `apps/web/src/app/settings/SessionViewSection.tsx`、`apps/web/src/app/session/sessionViewPrefs.ts`、`packages/contracts/src/settings.ts`（`SESSION_VIEW_DEFAULTS`）、`apps/macos/Riffet/Features/Settings/SessionViewSettings.swift`。

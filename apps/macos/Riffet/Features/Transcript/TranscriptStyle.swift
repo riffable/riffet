@@ -28,11 +28,13 @@ struct TranscriptStyle: @unchecked Sendable {
     /// The prose line 14pt text is set on (`StyleSpec.Text.readingLine`).
     var bodyLineHeight: CGFloat = MarkdownStyle.bodyLineHeight
     let gutter: CGFloat = TranscriptStyle.gutterWidth
+    /// Session view elements the reader switched off (`AppSettings.sessionView`); part of [key], since footers lay out without them.
+    var hidden: Set<String> = []
     /// The reading column's side margin, also used to tell how much slack the column has around it.
     static let gutterWidth: CGFloat = 28
 
     /// The revision belongs in the key: editing a custom theme keeps its id and changes its colours.
-    var key: String { "\(palette.values.id)|\(palette.revision)|\(codeTheme.id)|\(codeThemeRevision)|\(scale)|\(density)|\(column)|\(dark)|\(fonts.key)|\(styleFonts.ui),\(styleFonts.mono)|\(radii.control),\(radii.container),\(radii.card),\(radii.floating)|\(iconPack)|\(bodyLineHeight)" }
+    var key: String { "\(palette.values.id)|\(palette.revision)|\(codeTheme.id)|\(codeThemeRevision)|\(scale)|\(density)|\(column)|\(dark)|\(fonts.key)|\(styleFonts.ui),\(styleFonts.mono)|\(radii.control),\(radii.container),\(radii.card),\(radii.floating)|\(iconPack)|\(bodyLineHeight)|\(hidden.sorted().joined(separator: ","))" }
 
     @MainActor
     static func current(dark: Bool) -> TranscriptStyle {

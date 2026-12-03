@@ -162,6 +162,7 @@ struct SettingsView: View {
         case .typography: TypographySettings()
         case .terminal: TerminalSettings()
         case .appIcon: AppIconSettings()
+        case .sessionView: SessionViewSettings()
         case .input: InputSettings()
         case .shortcuts: ShortcutSettings()
         case .notifications: NotificationSettings()
