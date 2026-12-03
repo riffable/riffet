@@ -73,10 +73,22 @@ async function pasteText(host: AgentHost, control: Control, text: string): Promi
 }
 
 /**
+ * Whether a numbered choice sits under the last border. agy (1.5.23) draws a confirmation (`Run this command?`,
+ * `> 1. Yes, run command`) below the echo of the message it just took, and that echo, between the two borders above,
+ * reads as our prompt in the composer: an Enter there picks option 1.
+ */
+function choiceOpen(screen: string): boolean {
+  const lines = screen.split(/\r?\n/);
+  let last = -1;
+  lines.forEach((line, index) => { if (/^[─━]{8,}[ \t]*$/.test(line)) last = index; });
+  return last >= 0 && lines.slice(last + 1).some(line => /^\s*>\s*\d+\.\s+\S/.test(line));
+}
+
+/**
  * Whether agy has taken the submitted input: the live trajectory gained a user step or left idle (a dialog is
- * waiting, too), or the status line reports work or a pending tool confirmation. Once it has, a re-press lands on
- * whatever agy shows next: with a fast model agy 1.5.22 and 1.5.23 surfaced a tool confirmation 180 ms after the first
- * Enter, the screen still read as our prompt in the composer, and the re-press approved the tool.
+ * waiting, too), or the status line reports work or a pending tool confirmation. Either source can trail the
+ * screen by more than the 200 ms recheck, so `choiceOpen` guards the re-press as well. With a fast model agy 1.5.22
+ * and 1.5.23 surfaced a tool confirmation 180 ms after the first Enter, and the re-press approved the tool.
  */
 async function inputTaken(runtime: Runtime, users: number): Promise<boolean> {
   const snapshot = runtime.snapshot;
@@ -106,6 +118,7 @@ async function submitComposer(host: AgentHost, control: Control, runtime: Runtim
     if (await inputTaken(runtime, users)) return;
     const screen = await control.screen().catch(() => undefined);
     if (screen !== undefined) {
+      if (choiceOpen(screen)) return;
       if (stillHeld(screen)) {
         if (presses >= SUBMIT_RESEND_LIMIT) {
           throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity kept the prompt in the composer after submitting', 409);
