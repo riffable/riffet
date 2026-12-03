@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import {
   getBackendCompatSpec,
@@ -35,6 +35,7 @@ import {
 } from './tck.js';
 import { checkUpstreamVersions, formatUpstreamTable, upstreamExitCode } from './upstream.js';
 import { parseWeeklyArgs, runWeekly } from './weekly.js';
+import { fetchCandidate } from './candidate.js';
 
 const VALID_PROTOCOLS = new Set<BackendProtocol>([
   'anthropic-messages',
@@ -53,6 +54,8 @@ function printUsage(): void {
     '  pnpm cli:compat check-manifest',
     '  pnpm cli:compat upstream [backend|all] [--json]   exit 10 when a backend is ahead of testedThrough, 1 on a failed channel',
     '  pnpm cli:compat run <backend|all> [options]',
+    '  pnpm cli:compat fetch <backend> [version] --into <dir>   install a candidate CLI; prints its path last',
+    '  pnpm cli:compat record <report.json>... [--summary <file.md>]   merge passing --out reports into the manifest',
     '  pnpm cli:compat weekly [--run] [--state-dir <dir>]   installed CLIs newer than testedThrough and this machine\'s compatibility signals',
     '',
     'Run options:',
@@ -130,6 +133,17 @@ async function cmdUpstream(args: string[]): Promise<number> {
   });
   console.log(args.includes('--json') ? JSON.stringify(results, null, 2) : formatUpstreamTable(results));
   return upstreamExitCode(results);
+}
+
+async function cmdFetch(args: string[]): Promise<number> {
+  const at = args.indexOf('--into');
+  const into = at >= 0 ? args[at + 1] : undefined;
+  const [backend, version] = args.filter((_arg, index) => at < 0 || (index !== at && index !== at + 1));
+  if (!backend || !into || !(BUILTIN_CLI_BACKENDS as readonly string[]).includes(backend)) {
+    throw new Error(`Usage: pnpm cli:compat fetch <${BUILTIN_CLI_BACKENDS.join('|')}> [version] --into <dir>`);
+  }
+  console.log(await fetchCandidate(backend as BuiltinCliBackendId, version, into));
+  return 0;
 }
 
 interface ParsedRunOptions {
@@ -276,6 +290,74 @@ function formatSuiteSummaryTable(report: TckSuiteReport): string {
   return lines.join('\n');
 }
 
+/** The vocabulary of earlier verified runs; the recordings under fixtures/ come from other scenarios. */
+function vocabularyDiff(report: TckSuiteReport) {
+  const recorded = loadManifest().backends[report.backendId]?.vocabulary;
+  return compareVocabulary(recorded?.length ? recorded : extractCommittedVocabulary(report.backendId), report.observedVocabulary);
+}
+
+/**
+ * Merges a passing run into compat-manifest.json and moves the declared `testedThrough` with it. A run with a
+ * failed scenario or a leaked tmux server is not recorded: the manifest only lists versions that work.
+ */
+function recordReport(report: TckSuiteReport): boolean {
+  if (report.summary.fail > 0 || report.leakedTmux || !report.cliVersion) {
+    console.log(`Not recorded: "${report.backendId}" ${report.cliVersion ?? '(unknown version)'} ${report.leakedTmux ? 'leaked a tmux server' : 'has failed scenarios'}.`);
+    return false;
+  }
+  const scenarios: Partial<Record<ScenarioId, ScenarioVerdict>> = {};
+  for (const { id, verdict } of report.results) {
+    const note = verdict.note && redactString(verdict.note).replace(/\s+/g, ' ').slice(0, 200);
+    scenarios[id] = { status: verdict.status, ...(note ? { note } : {}) };
+  }
+  const current = loadManifest();
+  const updated = mergeBackendRun(current, report.backendId, {
+    tier: report.tier,
+    testedThrough: report.cliVersion,
+    testedAt: report.finishedAt.slice(0, 10),
+    os: report.os,
+    mode: report.mode,
+    scenarios,
+    ...(report.observedVocabulary ? { vocabulary: report.observedVocabulary.tokens } : {}),
+  });
+  if (updated === current) return true;
+  saveManifest(updated);
+  console.log(`Updated compat-manifest.json for "${report.backendId}".`);
+  const testedThrough = updated.backends[report.backendId]?.testedThrough;
+  if (testedThrough && (BUILTIN_CLI_BACKENDS as readonly string[]).includes(report.backendId)) {
+    const changed = writeDeclaredTestedThrough(report.backendId as BuiltinCliBackendId, testedThrough);
+    if (changed) console.log(`Updated cliVersions.testedThrough for "${report.backendId}" to ${testedThrough} in ${relative(process.cwd(), changed)}.`);
+  }
+  return true;
+}
+
+/** A Markdown account of one run for an issue or PR: versions, verdicts and vocabulary tokens only, redacted. */
+function reportMarkdown(report: TckSuiteReport): string {
+  const diff = vocabularyDiff(report);
+  const failed = report.results.filter(result => result.verdict.status === 'fail');
+  const counts = Object.entries(report.summary).filter(([, count]) => count > 0).map(([status, count]) => `${status} ${count}`).join(', ');
+  return [
+    `### ${report.backendId} ${report.cliVersion ?? '(unknown version)'}`,
+    '',
+    `${report.os}, ${report.mode}: ${counts}${report.leakedTmux ? '; leaked a tmux server' : ''}`,
+    ...failed.length ? ['', '| Scenario | Note |', '|---|---|', ...failed.map(({ id, verdict }) => `| \`${id}\` | ${redactString(verdict.note ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').slice(0, 200)} |`)] : [],
+    ...diff.added.length || diff.missing.length ? ['', `Vocabulary: added ${diff.added.map(token => `\`${token}\``).join(' ') || 'none'}; missing ${diff.missing.map(token => `\`${token}\``).join(' ') || 'none'}`] : [],
+    '',
+  ].join('\n');
+}
+
+/** `record <report.json>...`: merges reports produced elsewhere (CI, `weekly --run`) without running the CLI again. */
+function cmdRecord(args: string[]): number {
+  const at = args.indexOf('--summary');
+  const summaryPath = at >= 0 ? args[at + 1] : undefined;
+  const files = args.filter((_arg, index) => at < 0 || (index !== at && index !== at + 1));
+  if (!files.length) throw new Error('Usage: pnpm cli:compat record <report.json>... [--summary <file.md>]');
+  const reports = files.flatMap(file => [JSON.parse(readFileSync(file, 'utf8')) as TckSuiteReport | TckSuiteReport[]].flat());
+  const sections = reports.map(report => ({ markdown: reportMarkdown(report), recorded: recordReport(report) }));
+  if (summaryPath) writeFileSync(summaryPath, sections.map(section => section.markdown).join('\n'), 'utf8');
+  return sections.every(section => section.recorded) ? 0 : 1;
+}
+
 async function cmdRun(args: string[]): Promise<number> {
   // The candidate under test runs with full automation: that is what the suite verifies.
   process.env[CLI_COMPAT_VERIFYING_ENV] = '1';
@@ -317,11 +399,7 @@ async function cmdRun(args: string[]): Promise<number> {
       hasFailures = true;
     }
 
-    // The vocabulary recorded by earlier verified runs is the baseline; the recordings under fixtures/ come from
-    // other scenarios and differ from a TCK run even when the CLI has not changed.
-    const recorded = loadManifest().backends[spec.id]?.vocabulary;
-    const baseline = recorded?.length ? recorded : extractCommittedVocabulary(spec.id);
-    const diff = compareVocabulary(baseline, report.observedVocabulary);
+    const diff = vocabularyDiff(report);
     if (opts.exportDriftDir && (diff.added.length > 0 || report.summary.fail > 0)) {
       const exported = exportRedactedDriftCandidate(
         opts.exportDriftDir,
@@ -336,32 +414,7 @@ async function cmdRun(args: string[]): Promise<number> {
       console.log(`Exported redacted drift candidate: ${exported.filePath}`);
     }
 
-    if (opts.writeManifest) {
-      const scenarios: Partial<Record<ScenarioId, ScenarioVerdict>> = {};
-      for (const { id, verdict } of report.results) {
-        const note = verdict.note && redactString(verdict.note).replace(/\s+/g, ' ').slice(0, 200);
-        scenarios[id] = { status: verdict.status, ...(note ? { note } : {}) };
-      }
-      const current = loadManifest();
-      const updated = mergeBackendRun(current, spec.id, {
-        tier: report.tier,
-        testedThrough: report.leakedTmux ? undefined : report.cliVersion,
-        testedAt: new Date().toISOString().slice(0, 10),
-        os: report.os,
-        mode: report.mode,
-        scenarios,
-        ...(report.observedVocabulary ? { vocabulary: report.observedVocabulary.tokens } : {}),
-      });
-      if (updated !== current) {
-        saveManifest(updated);
-        console.log(`Updated compat-manifest.json for "${spec.id}".`);
-        const testedThrough = updated.backends[spec.id]?.testedThrough;
-        if (testedThrough && (BUILTIN_CLI_BACKENDS as readonly string[]).includes(spec.id)) {
-          const changed = writeDeclaredTestedThrough(spec.id as BuiltinCliBackendId, testedThrough);
-          if (changed) console.log(`Updated cliVersions.testedThrough for "${spec.id}" to ${testedThrough} in ${relative(process.cwd(), changed)}.`);
-        }
-      }
-    }
+    if (opts.writeManifest) recordReport(report);
   }
 
   if (opts.outPath) {
@@ -419,6 +472,12 @@ async function main(): Promise<void> {
         break;
       case 'run':
         exitCode = await cmdRun(argv.slice(1));
+        break;
+      case 'fetch':
+        exitCode = await cmdFetch(argv.slice(1));
+        break;
+      case 'record':
+        exitCode = cmdRecord(argv.slice(1));
         break;
       case 'weekly':
         exitCode = (await runWeekly({ ...parseWeeklyArgs(argv.slice(1)), runSuite: cmdRun })).exitCode;

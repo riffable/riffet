@@ -85,7 +85,7 @@ export async function runWeekly(options: WeeklyOptions): Promise<{ report: Weekl
   for (const row of signals) console.log(`${row.day}  ${row.backendId}${row.cliVersion ? ` ${row.cliVersion}` : ''}  ${row.kind} ×${row.count}`);
   console.log(`\nWrote ${file}`);
   for (const run of runs) {
-    if (run.outcome === 'pass') console.log(`${run.backendId} ${run.version} passed; record it from a checkout with: pnpm cli:compat run ${run.backendId} --write-manifest`);
+    if (run.outcome === 'pass') console.log(`${run.backendId} ${run.version} passed; record it from a checkout with: pnpm cli:compat record ${run.report}`);
   }
 
   const attention = upstreamExitCode(upstream) === UPSTREAM_EXIT_AHEAD || runs.some(run => run.outcome !== 'pass') || signals.some(row => row.kind !== 'untested-version');

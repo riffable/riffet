@@ -1,0 +1,166 @@
+name: CLI compatibility
+
+# Verifies Agent CLI releases newer than the versions Riffet was tested through (docs/guide/cli-compat.md §5.2).
+# Started by hand until the suite has passed on the Linux runner; the daily schedule is added after that.
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: One backend to verify even when it is not ahead (claude, codex, pi, dsh, traex, antigravity); empty for every backend whose release is ahead
+        required: false
+        default: ''
+      version:
+        description: Version for that backend; empty for its latest release
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: cli-compat
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Releases ahead of testedThrough
+        id: pick
+        env:
+          BACKEND: ${{ inputs.backend }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Exit 10 means a release is ahead and 1 that a channel failed; both still list what could be read.
+          pnpm -s cli:compat upstream --json > "$RUNNER_TEMP/upstream.json" || { code=$?; [ "$code" -eq 10 ] || [ "$code" -eq 1 ]; }
+          # shellcheck disable=SC2016 # the script is JavaScript
+          node -e '
+            const results = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const { BACKEND, VERSION } = process.env;
+            // Droid and Cursor publish no installable release; TRAE CLI is sandboxed by Seatbelt, so it runs on macOS.
+            const installable = r => r.channel.kind === "npm" || r.channel.kind === "json-manifest";
+            const picked = results.filter(r => installable(r) && (BACKEND ? r.backendId === BACKEND : r.upstreamAhead && r.upstreamVersion));
+            if (BACKEND && !picked.length) throw new Error(`${BACKEND} cannot be installed in CI`);
+            const matrix = picked.map(r => ({ backend: r.backendId, version: (BACKEND && VERSION) || r.upstreamVersion, os: r.backendId === "traex" ? "macos-latest" : "ubuntu-latest" }));
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify(matrix)}\n`);
+            console.log(matrix.length ? matrix.map(m => `${m.backend} ${m.version} on ${m.os}`).join("\n") : "every installable backend is within testedThrough");
+          ' "$RUNNER_TEMP/upstream.json"
+
+  # Runs a third-party binary: read-only token, no secrets.
+  verify:
+    needs: detect
+    if: needs.detect.outputs.matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: tmux
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update && sudo apt-get install -y tmux; else brew install tmux; fi
+      - name: Candidate
+        id: candidate
+        env:
+          BACKEND: ${{ matrix.backend }}
+          VERSION: ${{ matrix.version }}
+        run: echo "bin=$(pnpm -s cli:compat fetch "$BACKEND" "$VERSION" --into "$RUNNER_TEMP/candidate" | tail -n 1)" >> "$GITHUB_OUTPUT"
+      - name: TCK
+        env:
+          BACKEND: ${{ matrix.backend }}
+          BIN: ${{ steps.candidate.outputs.bin }}
+        run: |
+          mkdir -p out
+          # A failing suite still leaves its report for the report job.
+          pnpm -s cli:compat run "$BACKEND" --bin "$BIN" --out "out/$BACKEND.json" --export-drift out/drift || echo "::warning::$BACKEND failed scenarios"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: cli-compat-${{ matrix.backend }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Never runs a candidate; it only reads the reports.
+  report:
+    needs: [detect, verify]
+    if: always() && needs.detect.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: cli-compat-*
+          path: reports
+      - name: Record passing runs, file failing ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATRIX: ${{ needs.detect.outputs.matrix }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create cli-compat --color BFD4F2 --description 'Agent CLI release that failed the compatibility suite' --force
+          passed=()
+          for entry in $(echo "$MATRIX" | jq -c '.[]'); do
+            backend=$(echo "$entry" | jq -r .backend); version=$(echo "$entry" | jq -r .version)
+            report="reports/cli-compat-$backend/$backend.json"
+            body="$RUNNER_TEMP/$backend.md"
+            if [ -f "$report" ] && pnpm -s cli:compat record "$report" --summary "$body"; then
+              passed+=("$backend $version"); cat "$body" >> "$RUNNER_TEMP/pr.md"; continue
+            fi
+            [ -f "$body" ] || echo "No report: the run did not finish." > "$body"
+            printf '\n%s\n' "$RUN_URL" >> "$body"
+            title="$backend $version fails the compatibility suite"
+            issue=$(gh issue list --label cli-compat --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+            if [ -n "$issue" ]; then gh issue comment "$issue" --body-file "$body"; else gh issue create --title "$title" --label cli-compat --body-file "$body"; fi
+          done
+          git diff --quiet && exit 0
+          branch="cli-compat/$(date -u +%Y%m%d)-${GITHUB_RUN_ID}"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898283+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          joined=$(IFS=,; echo "${passed[*]}")
+          summary="chore(backends): verify ${joined//,/, }"
+          git commit -qam "$summary"
+          git push -q origin "$branch"
+          printf '\n%s\n' "$RUN_URL" >> "$RUNNER_TEMP/pr.md"
+          gh pr create --head "$branch" --title "$summary" --body-file "$RUNNER_TEMP/pr.md"

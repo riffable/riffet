@@ -191,7 +191,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | 版本声明与清单一致 | 已落地 |
-| P1 | 发现与定时验证 | `upstream --json`、`weekly` 已落地；CI 工作流待做 |
+| P1 | 发现与定时验证 | `upstream`、`fetch`、`record`、`weekly` 与 CI 工作流已落地；定时触发等 Linux 首跑 |
 | P2 | 统一的版本档位与 L2 降级 | Claude、Antigravity 已落地；Cursor 推迟到 P4 |
 | P3 | 运行时兼容信号 | 已落地（`riffet doctor`） |
 | P4 | Cursor 离线假后端 | 待做 |
@@ -205,13 +205,12 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 ### 5.2 P1：发现与定时验证
 
 - `pnpm cli:compat upstream --json` 输出 `UpstreamCheckResult[]`。退出码：`10` 有后端上游领先（其他渠道查询失败时也是 10，先验证能验证的），`1` 有渠道查询失败，`0` 全部在已验证范围内。没有公开发布渠道的后端（Droid、Cursor）以本机已安装的版本作为上游版本。
-- <!-- doc-paths:off -->`.github/workflows/cli-compat.yml`<!-- doc-paths:on --> 每天运行，也可手动指定后端与版本：
-  - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端。
-  - `verify`（矩阵）：把候选版本装进临时目录，运行 `cli:compat run <backend> --bin <候选> --out report.json --export-drift <目录>`，上传报告。这个 job 只有 `contents: read` 权限，不读取任何 secret，因为它执行第三方二进制。TRAE CLI 在 macOS runner 上运行，其余在 Linux 上运行。
-  - `report`：只有 `issues: write` 与 `pull-requests: write` 权限。失败或出现漂移时，按「后端 + 版本」打开或更新一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定与脱敏后的漂移摘要。全部通过且无漂移时，开一个 PR，内容是 `--write-manifest` 产生的清单与版本声明改动，由人审核合入。
-- 前置：TCK 目前只在 macOS 上跑过。先在 Linux runner 上跑通 A 档后端并量出单个后端耗时，再定运行频率。
+- `.github/workflows/cli-compat.yml` 先只手动触发（可指定一个后端与版本，不指定时取全部上游领先的后端）；在 Linux runner 上跑通一次并量出耗时后，再加每天的定时触发。
+  - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端（npm 与公开清单渠道；Droid、Cursor 没有可安装的发布）。
+  - `verify`（矩阵）：`cli:compat fetch <后端> <版本> --into <目录>` 装候选版本（npm 不跑安装脚本；TRAE CLI 与 Antigravity 只发布最新版，按清单里的摘要校验），再运行 `cli:compat run <后端> --bin <候选> --out <报告> --export-drift <目录>`，上传报告。这个 job 执行第三方二进制，只有 `contents: read`，不读取任何 secret。TRAE CLI 依赖 Seatbelt，在 macOS runner 上运行，其余在 Linux 上运行。
+  - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 tmux 的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
 - 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
-- `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本要在仓库里用 `run --write-manifest` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。
+- `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本在仓库里用 `record <报告>` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。
 
 ### 5.3 P2：统一的版本档位与 L2 降级
 
