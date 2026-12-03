@@ -262,6 +262,8 @@
 | `GET /api/team/members/:id/runs` | 成员历次独立运行与后台运行记录 |
 | `POST /api/team/members/:id/sessions` | 为该成员发起新会话（`fresh` 模式新建；`continuous` 模式返回或初始化主对话） |
 
+成员导出为文件、在另一台服务器或另一个用户处导入的接口（`POST /api/team/members/:id/export`、`POST /api/team/import/preview`、`POST /api/team/import`）见 [MEMBER-PACKAGES.md](MEMBER-PACKAGES.md)。
+
 原有 `/api/assistant/*` 接口作为兼容别名保留一个过渡周期，默认指向 `default` 成员。
 
 ### 8.2 资源预算

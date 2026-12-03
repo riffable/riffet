@@ -77,6 +77,7 @@ import { useFirstRun } from './onboarding/useFirstRun';
 import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sortProjectsByRecentUse } from '@/lib/project-family';
 import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
+import { ImportMemberDialog } from './team/ImportMemberDialog';
 import { MemberConfigDialog } from './team/MemberConfigDialog';
 import { InboxAlertDock } from './work-items/InboxAlertDock';
 import { confirmDialog } from '@/lib/dialogs';
@@ -276,6 +277,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const missingHome = routeKind === 'member' ? !activeMember || !project || Boolean(project.archivedAt)
     : routeKind === 'project' && (!project || Boolean(project.archivedAt));
   const [createMemberOpen, setCreateMemberOpen] = useState(false);
+  const [importMemberFile, setImportMemberFile] = useState<File>();
   const [editingMemberId, setEditingMemberId] = useState<string>();
   const [customPanelSlot, setCustomPanelSlot] = useState<HTMLDivElement | null>(null);
   const [customPanelChrome, setCustomPanelChrome] = useState<CustomPanelChrome>();
@@ -1392,6 +1394,16 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         projects={projects}
         onClose={() => setCreateMemberOpen(false)}
         onCreated={(member) => {
+          lists.upsertTeamMember(member);
+          void loadBootstrap().then(() => openMember(member), () => openMember(member));
+        }}
+        onImport={(file) => { setCreateMemberOpen(false); setImportMemberFile(file); }}
+      />
+      <ImportMemberDialog
+        file={importMemberFile}
+        projects={projects}
+        onClose={() => setImportMemberFile(undefined)}
+        onImported={(member) => {
           lists.upsertTeamMember(member);
           void loadBootstrap().then(() => openMember(member), () => openMember(member));
         }}

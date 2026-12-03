@@ -15,6 +15,7 @@ import {
   type AgentMemberAvatarInput,
   type AgentMemberCapabilities,
   type AgentMemberCreate,
+  type AgentMemberOrigin,
   type AgentMemberScope,
   type AgentMemberSessionMode,
   type AgentMemberTarget,
@@ -323,7 +324,16 @@ export class AgentTeamService {
     return undefined;
   }
 
-  async create(input: AgentMemberCreate): Promise<AgentMember> {
+  /** Whether the Agent backend can run an isolated standing member on this server. */
+  supportsBackend(backendId: NativeBackendId): boolean {
+    return (this.deps.supportsMemberBackend ?? isAssistantBackend)(backendId);
+  }
+
+  /**
+   * `origin` records the member package it was imported from. With `commit: false` the caller writes more files
+   * into `memberDir` and commits them itself, so two commits never race for the repository's index lock.
+   */
+  async create(input: AgentMemberCreate, options: { origin?: AgentMemberOrigin; commit?: boolean } = {}): Promise<AgentMember> {
     const members = this.ensureReady();
     const activeCount = members.filter(member => !member.archivedAt).length;
     if (activeCount >= TEAM_BUDGET.maxMembers) {
@@ -405,11 +415,12 @@ export class AgentTeamService {
         budget: { dailyRuns },
         projectId,
         ...(input.pinned ? { pinned: true } : {}),
+        ...(options.origin ? { origin: options.origin } : {}),
         createdAt: stamp,
         updatedAt: stamp,
       };
       this.writeRaw([...members, member]);
-      void commitAssistantHome(dir);
+      if (options.commit !== false) void commitAssistantHome(dir);
       return member;
     } catch (error) {
       if (createdProjectId) {

@@ -14,7 +14,7 @@ import {
   type AgentMemberSessionMode,
   type ToolGroupId,
 } from '@contracts';
-import { IconChevronDown, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
+import { IconChevronDown, IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { fieldClass, Input, Segmented, Select, Spinner, Switch, Textarea, UnderlineTabs } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -29,6 +29,7 @@ import { ModelPicker } from '../session/ModelPicker';
 import { phoneGroup, serverGroup, useControllablePhones, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
 import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
 import { useCatalog, useLists } from '../state/stores';
+import { ExportMemberDialog } from './ExportMemberDialog';
 import { avatarDraftFromMember, avatarInputFromDraft, MemberAvatar, MemberAvatarControls, type MemberAvatarDraft } from './MemberAvatar';
 
 type Tab = 'general' | 'rules' | 'capabilities';
@@ -137,6 +138,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
 
   const parsedRuns = Number(dailyRuns);
   const isDefault = member?.id === DEFAULT_AGENT_MEMBER_ID;
+  const [exporting, setExporting] = useState<AgentMember>();
   const avatarDirty = JSON.stringify(avatar) !== JSON.stringify(avatarBaseline);
   const targetDirty = JSON.stringify(target ?? null) !== JSON.stringify(targetBaseline ?? null);
   const normalizedMemberCapabilities = useMemo(
@@ -286,6 +288,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={(next) => { if (!next) discard.close(onClose); }}>
       <DialogContent
         size="workspace"
@@ -428,6 +431,15 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                         onChange={(event) => setDailyRuns(event.target.value)}
                         className="w-28 max-md:w-full"
                       />
+                    </SettingsRow>
+                  </SettingsGroup>
+
+                  <SettingsGroup>
+                    <SettingsRow title={t`导出成员`}>
+                      <Button variant="secondary" size="sm" disabled={busy} onClick={() => setExporting(member)}>
+                        <IconDownload />
+                        <Trans>导出…</Trans>
+                      </Button>
                     </SettingsRow>
                   </SettingsGroup>
 
@@ -592,5 +604,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
         </div>
       </DialogContent>
     </Dialog>
+    <ExportMemberDialog member={exporting} onClose={() => setExporting(undefined)} />
+    </>
   );
 }

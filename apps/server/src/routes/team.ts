@@ -5,6 +5,7 @@ import { basename } from 'node:path';
 import {
   ASSISTANT_BUDGET,
   OWNER_AVATAR_MAX_BYTES,
+  TEAM_BUDGET,
   type AgentMember,
   type AgentMemberCreate,
   type AgentMemberList,
@@ -14,15 +15,23 @@ import {
   type AssistantInstructions,
   type AssistantMemory,
   type AssistantRunSummary,
+  type MemberExportRequest,
+  type MemberImportPreview,
+  type MemberImportRequest,
+  type MemberImportResult,
   type Session,
 } from '../../../../packages/contracts/src/index.js';
 import { proxiedRequest } from '../auth.js';
 import { isLoopbackHost } from '../connection-addresses.js';
 import { AppError } from '../errors.js';
+import { decodePackage, exportMemberPackage, importMemberPackage, previewMemberImport, type MemberPackageContext } from '../assistant/member-package.js';
 import type { RouteDeps } from './deps.js';
 
 /** Enough JSON body room for a 1 MiB base64 avatar upload alongside member metadata and rules. */
 const TEAM_BODY_LIMIT = Math.ceil(OWNER_AVATAR_MAX_BYTES / 3) * 4 + 256 * 1024;
+
+/** A member package travels as base64 in JSON like every other team body: no second parser, and the request layer sends it as it does the avatar. */
+const PACKAGE_BODY_LIMIT = Math.ceil(TEAM_BUDGET.packageBytes / 3) * 4 + 64 * 1024;
 
 /** Team & members (docs/TEAM.md): class C entry-server routes, denied over server links. */
 export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void {
@@ -147,5 +156,33 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
     const rawLimit = request.query.limit ? Number(request.query.limit) : 20;
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 20;
     return { runs: runs.recentSummaries(limit, member.id) };
+  });
+
+  const packageContext = (): MemberPackageContext => ({
+    pluginToolGroupEnabled: group => deps.plugins.agentToolGroups().some(entry => entry.declaration.id === group),
+  });
+
+  // Member packages (docs/MEMBER-PACKAGES.md). `GET /api/team/members/:id/memory` lists the files to choose from.
+  app.post<{ Params: { id: string }; Body: MemberExportRequest | undefined }>('/api/team/members/:id/export', async (request, reply) => {
+    const memory = request.body?.memory;
+    if (memory !== undefined && !Array.isArray(memory)) throw new AppError('INVALID_ARGUMENT', 'memory must list file names');
+    const exported = exportMemberPackage(team(), request.params.id, { memory });
+    const ascii = exported.filename.replace(/[^\x20-\x7e]+/g, '_').replace(/"/g, '');
+    return reply.type('application/zip')
+      .header('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+      .header('X-Riffet-Redactions', String(exported.redactions))
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cache-Control', 'no-store')
+      .send(Buffer.from(exported.bytes));
+  });
+
+  app.post<{ Body: MemberImportRequest }>('/api/team/import/preview', { bodyLimit: PACKAGE_BODY_LIMIT }, async (request): Promise<MemberImportPreview> => (
+    previewMemberImport(team(), decodePackage(request.body?.package), packageContext())
+  ));
+
+  app.post<{ Body: MemberImportRequest }>('/api/team/import', { bodyLimit: PACKAGE_BODY_LIMIT }, async (request, reply): Promise<MemberImportResult> => {
+    const result = await importMemberPackage(team(), decodePackage(request.body?.package), request.body, packageContext());
+    reply.code(201);
+    return result;
   });
 }

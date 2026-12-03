@@ -4,7 +4,7 @@ import { withShownTitle } from './shown-title';
 import type {
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
-  AgentMember, AgentMemberCreate, AgentMemberList, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
+  AgentMember, AgentMemberCreate, AgentMemberList, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
   AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList, SessionQuestion, SessionQuestionList,
   NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
   WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
@@ -763,6 +763,9 @@ export const api = {
   teamMemberInstructions: (id: string) => request<AssistantInstructions>(`/api/team/members/${encodeURIComponent(id)}/instructions`),
   saveTeamMemberInstructions: (id: string, text: string | null) => request<AssistantInstructions>(`/api/team/members/${encodeURIComponent(id)}/instructions`, json('PUT', { text })),
   teamMemberMemory: (id: string) => request<AssistantMemory>(`/api/team/members/${encodeURIComponent(id)}/memory`),
+  /** Member packages (docs/MEMBER-PACKAGES.md): the file travels as base64 in JSON. */
+  previewMemberImport: (pkg: string) => request<MemberImportPreview>('/api/team/import/preview', json('POST', { package: pkg })),
+  importMember: (body: MemberImportRequest) => request<MemberImportResult>('/api/team/import', json('POST', body)),
   forgetTeamMemberMemory: (id: string, name: string) => request<void>(`/api/team/members/${encodeURIComponent(id)}/memory/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   teamMemberFiles: (id: string) => request<{ files: AssistantFile[] }>(`/api/team/members/${encodeURIComponent(id)}/files`),
   teamMemberFileUrl: (id: string, path: string) => `/api/team/members/${encodeURIComponent(id)}/file?${new URLSearchParams({ path })}`,
@@ -865,6 +868,24 @@ export async function exportStats(query: string, format: 'csv' | 'json'): Promis
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+/** `POST /api/team/members/:id/export`: downloads the `.riffet-member` file; the result is how many credentials its memory lost. */
+export async function exportTeamMember(id: string, memory: string[]): Promise<{ redactions: number }> {
+  const response = await requestResponse(`/api/team/members/${encodeURIComponent(id)}/export`, json('POST', { memory }));
+  const blob = await response.blob();
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const encoded = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1];
+  const named = encoded ? decodeURIComponent(encoded) : /filename="?([^";]+)"?/.exec(disposition)?.[1];
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = named || 'member.riffet-member';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  return { redactions: Number(response.headers.get('x-riffet-redactions')) || 0 };
 }
 
 export function statsStreamUrl(): string {

@@ -1,7 +1,7 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { isStandingMemberBackend, memberChoice, type AgentMember, type AgentMemberScope, type AgentMemberScopeKind, type AgentMemberSessionMode, type AgentMemberTarget } from '@contracts';
-import { IconChevronDown } from '@/components/icons';
+import { IconChevronDown, IconUpload } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Field, fieldClass, Input, Segmented, Select, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -20,14 +20,17 @@ interface Props {
   projects: ProjectRecord[];
   onClose: () => void;
   onCreated: (member: AgentMember) => void;
+  /** A `.riffet-member` file was chosen; the import dialog takes over (docs/MEMBER-PACKAGES.md). */
+  onImport: (file: File) => void;
 }
 
 /**
  * Creation dialog for a standing team member (docs/TEAM.md §7.2):
  * two-column workspace layout with identity + AGENTS.md on the left, runtime settings on the right.
  */
-export function CreateMemberDialog({ open, projects, onClose, onCreated }: Props) {
+export function CreateMemberDialog({ open, projects, onClose, onCreated, onImport }: Props) {
   const { t } = useLingui();
+  const fileInput = useRef<HTMLInputElement>(null);
   const instructionsId = useId();
   const backends = useCatalog((state) => state.backends);
   const isolatedBackends = useMemo(() => backends.filter((entry) => isStandingMemberBackend(entry)), [backends]);
@@ -214,6 +217,17 @@ export function CreateMemberDialog({ open, projects, onClose, onCreated }: Props
           </div>
         </DialogBody>
         <DialogFooter className="edge-t px-6 py-4 md:px-7">
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".riffet-member,application/zip"
+            className="hidden"
+            onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) onImport(file); }}
+          />
+          <Button variant="quiet" className="mr-auto" disabled={busy} onClick={() => fileInput.current?.click()}>
+            <IconUpload />
+            <Trans>从文件导入…</Trans>
+          </Button>
           <Button variant="ghost" onClick={() => discard.close(onClose)}><Trans>取消</Trans></Button>
           <Button variant="primary" busy={busy} onClick={() => void submit()}>
             <Trans>创建</Trans>

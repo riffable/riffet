@@ -83,8 +83,16 @@ export interface AgentMember {
   mainSessionId?: string;
   pinned?: boolean;
   archivedAt?: string;
+  /** Set when the member was imported from a member package (docs/MEMBER-PACKAGES.md). */
+  origin?: AgentMemberOrigin;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Which package a member came from; `version` is the exporting server's timestamp, compared as text. */
+export interface AgentMemberOrigin {
+  packageId: string;
+  version: string;
 }
 
 export interface AgentMemberCreate {
@@ -156,4 +164,96 @@ export function memberChoice(target: AgentMemberTarget | undefined, backends: re
     ...(profileKept && target?.profileId ? { profileId: target.profileId } : {}),
     ...(profileKept && target?.model ? { model: target.model } : {}),
   };
+}
+
+/** A value replaced by `${name}` in a package; the importer supplies it again (`MemberImportRequest.placeholders`). */
+export interface MemberPackagePlaceholder {
+  /** Package file holding the placeholder, e.g. `.mcp.json` or `packs/<id>/.mcp.json`. */
+  file: string;
+  /** JSON Pointer (RFC 6901) of the string inside that file. */
+  path: string;
+  name: string;
+}
+
+/** `manifest.json` of a `.riffet-member` file (docs/MEMBER-PACKAGES.md). */
+export interface MemberPackageManifest {
+  format: 1;
+  /** Stable across exports of the same member; imports record it in `AgentMember.origin`. */
+  packageId: string;
+  /** ISO timestamp of the export, unique per export of one `packageId`. */
+  version: string;
+  exportedAt: string;
+  riffetVersion: string;
+  member: {
+    name: string;
+    description?: string;
+    /** An emoji, or the name of an image file inside the package. */
+    avatar?: { kind: 'emoji'; value: string } | { kind: 'image'; file: string };
+    scope: { kind: AgentMemberScopeKind };
+    sessionMode: AgentMemberSessionMode;
+    target?: { backendId?: NativeBackendId; model?: string };
+    /** A request: the importer intersects it with the defaults of its own scope. */
+    capabilities: AgentMemberCapabilities;
+    toolGroups?: ToolGroupId[];
+    memory: { consolidation: boolean };
+    budget: { dailyRuns: number };
+  };
+  placeholders: MemberPackagePlaceholder[];
+  /** Memory files carried, with how many credential matches were removed from each. */
+  memory: Array<{ file: string; redactions: number }>;
+  requires: MemberPackageRequires;
+}
+
+export interface MemberPackageRequires {
+  backends: NativeBackendId[];
+  /** Plugins whose packs or tool groups the member uses. */
+  plugins: string[];
+  /** Whether the member was bound to code projects, which the importer must choose again. */
+  project: boolean;
+}
+
+/** Something the package would run on the importing machine. */
+export interface MemberPackageExecutable {
+  /** Package file, with `#<server name>` for an MCP server. */
+  source: string;
+  kind: 'mcp' | 'hook';
+  command: string;
+}
+
+export interface MemberPackageDropped {
+  kind: 'tool-group' | 'backend' | 'file' | 'setting';
+  name: string;
+  /** `not-carried`: a `.claude/settings.json` key a package may not set (permissions, commands, where the CLI connects). */
+  reason: 'plugin-disabled' | 'backend-unsupported' | 'unsupported' | 'not-carried';
+}
+
+export interface MemberExportRequest {
+  /** File names inside the member's `memory/` to carry; none by default. */
+  memory?: string[];
+}
+
+export interface MemberImportRequest {
+  /** The `.riffet-member` file, base64. */
+  package: string;
+  /** Required when the package member was project-scoped. */
+  scope?: AgentMemberScope;
+  profileId?: string;
+  /** Values for the placeholders of the member's own files, by name. */
+  placeholders?: Record<string, string>;
+}
+
+export interface MemberImportPreview {
+  manifest: MemberPackageManifest;
+  executables: MemberPackageExecutable[];
+  placeholders: MemberPackagePlaceholder[];
+  requires: MemberPackageRequires;
+  dropped: MemberPackageDropped[];
+  warnings: string[];
+}
+
+export interface MemberImportResult {
+  member: AgentMember;
+  dropped: MemberPackageDropped[];
+  /** Placeholder names left as `${name}` because no value was given. */
+  unresolved: string[];
 }

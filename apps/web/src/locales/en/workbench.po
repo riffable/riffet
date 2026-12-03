@@ -82,6 +82,10 @@ msgstr "{inboxCount} pending in Inbox"
 msgid "{label}（运行中）"
 msgstr "{label} (running)"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "{redactions, plural, other {记忆里有 # 处凭据已脱敏}}"
+msgstr "{redactions, plural, one {Removed # credential from memory} other {Removed # credentials from memory}}"
+
 #: src/app/SessionDeletion.tsx
 msgid "{schedules, plural, other {# 个定时计划继续运行。}}"
 msgstr "{schedules, plural, one {# scheduled task keeps running.} other {# scheduled tasks keep running.}}"
@@ -224,6 +228,7 @@ msgid "与另一会话重叠"
 msgstr "Overlaps another conversation"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "个人事务"
 msgstr "Personal"
@@ -294,9 +299,17 @@ msgstr "Overview"
 msgid "从哪个目录开始"
 msgstr "Which directory to start in"
 
+#: src/app/team/CreateMemberDialog.tsx
+msgid "从文件导入…"
+msgstr "Import from file…"
+
 #: src/app/ImportSessionDialog.tsx
 msgid "从终端导入…"
 msgstr "Import from terminal…"
+
+#: src/app/team/ImportMemberDialog.tsx
+msgid "以下内容不会导入："
+msgstr "Not imported:"
 
 #: src/app/plugins/PluginGrantDialog.tsx
 msgid "以你的身份运行本机命令"
@@ -384,6 +397,7 @@ msgid "会话标签页"
 msgstr "Conversation tabs"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "作用范围"
 msgstr "Scope"
@@ -782,6 +796,10 @@ msgstr "{left}% left"
 msgid "加入标签栏"
 msgstr "Add to tab bar"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "勾选的记忆脱敏后带上。"
+msgstr "Checked memory is included with credentials removed."
+
 #: src/app/plugins/PluginVersionsDialog.tsx
 msgid "卸载"
 msgstr "Uninstall"
@@ -829,6 +847,8 @@ msgstr "Send failed"
 #: src/app/plugins/PluginGrantDialog.tsx
 #: src/app/plugins/PluginsPage.tsx
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ExportMemberDialog.tsx
+#: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 #: src/plugins/TaskConfirmDialog.tsx
 #: src/plugins/taskControls.tsx
@@ -1127,6 +1147,14 @@ msgstr "Installation and enablement affect every client connected to this server
 msgid "完成"
 msgstr "Done"
 
+#: src/app/team/ImportMemberDialog.tsx
+msgid "密钥"
+msgstr "Secrets"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "密钥换成占位，会话和运行记录不导出。"
+msgstr "Secrets become placeholders. Conversations and run history are not exported."
+
 #: src/plugins/hostViews.ts
 msgctxt "session-view"
 msgid "对话"
@@ -1137,9 +1165,43 @@ msgstr "Chat"
 msgid "对话模式"
 msgstr "Session mode"
 
+#: src/app/team/ImportMemberDialog.tsx
+msgid "导入"
+msgstr "Import"
+
+#. placeholder {0}: member.name
+#: src/app/team/ImportMemberDialog.tsx
+msgid "导入「{0}」"
+msgstr "Import “{0}”"
+
+#: src/app/team/ImportMemberDialog.tsx
+msgid "导入后会运行"
+msgstr "Runs after import"
+
+#: src/app/team/ImportMemberDialog.tsx
+msgid "导入成员"
+msgstr "Import member"
+
 #: src/app/ImportSessionDialog.tsx
 msgid "导入范围"
 msgstr "Import scope"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "导出"
+msgstr "Export"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "导出…"
+msgstr "Export…"
+
+#. placeholder {0}: member?.name ?? ''
+#: src/app/team/ExportMemberDialog.tsx
+msgid "导出「{0}」"
+msgstr "Export “{0}”"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "导出成员"
+msgstr "Export member"
 
 #: src/app/plugins/PluginPageView.tsx
 msgid "展开"
@@ -1250,6 +1312,11 @@ msgctxt "workbench-item-status-completed"
 msgid "已完成"
 msgstr "Completed"
 
+#. placeholder {0}: result.member.name
+#: src/app/team/ImportMemberDialog.tsx
+msgid "已导入「{0}」"
+msgstr "Imported “{0}”"
+
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 msgid "已就绪"
 msgstr "Ready"
@@ -1284,6 +1351,11 @@ msgstr "Updated; refresh to continue"
 msgid "已用尽"
 msgstr "Exhausted"
 
+#. placeholder {0}: existing.name
+#: src/app/team/ImportMemberDialog.tsx
+msgid "已经从这个文件导入过「{0}」，再导入会新建一个成员。"
+msgstr "“{0}” was already imported from this file. Importing again creates another member."
+
 #: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "已设置"
@@ -1301,6 +1373,10 @@ msgstr "Expired"
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "已连接"
 msgstr "Connected"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "带上的记忆"
+msgstr "Memory to include"
 
 #: src/app/Sidebar.tsx
 #: src/app/workspace/OpenFileBesideButton.tsx
@@ -2074,6 +2150,14 @@ msgstr "Couldn't locate this favorite"
 msgid "无法导入会话"
 msgstr "Could not import the conversation"
 
+#: src/app/team/ImportMemberDialog.tsx
+msgid "无法导入成员"
+msgstr "Couldn't import member"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "无法导出成员"
+msgstr "Couldn't export member"
+
 #: src/app/Workbench.tsx
 msgid "无法开始这个任务"
 msgstr "Couldn't start this task"
@@ -2158,6 +2242,10 @@ msgstr "Couldn't read shares"
 #: src/app/ResumeInTerminalDialog.tsx
 msgid "无法读取恢复命令"
 msgstr "Couldn't read the resume command"
+
+#: src/app/team/ImportMemberDialog.tsx
+msgid "无法读取成员文件"
+msgstr "Couldn't read the member file"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "无法读取成员规则"
@@ -2742,6 +2830,10 @@ msgstr "Leave empty to show the folder name"
 msgid "留空时使用目录名"
 msgstr "Leave empty to use the folder name"
 
+#: src/app/team/ImportMemberDialog.tsx
+msgid "留空的保留占位，之后在成员目录的配置里填。"
+msgstr "Blank ones stay as placeholders; fill them in the member directory's config later."
+
 #: src/app/use-project-actions.ts
 msgid "留空自动生成"
 msgstr "Leave blank to generate automatically"
@@ -2972,6 +3064,7 @@ msgid "绑定代码项目时生效"
 msgstr "Applies when bound to a code project"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "绑定项目"
 msgstr "Project-bound"
@@ -3228,6 +3321,7 @@ msgid "跟随系统"
 msgstr "System"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "跨项目通用"
 msgstr "Cross-project"
@@ -3428,6 +3522,7 @@ msgid "选择运行服务器的电脑上的代码目录，所选 Agent 会在其
 msgstr "Choose a code folder on the computer running the server; the selected agent reads and writes files and runs commands there."
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ImportMemberDialog.tsx
 msgid "选择项目"
 msgstr "Choose a project"
 

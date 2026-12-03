@@ -934,6 +934,10 @@ export const TEAM_BUDGET = {
   defaultDailyRuns: 30,
   /** Highest 24-hour background run cap a member may be configured to. */
   maxDailyRuns: 200,
+  /** Maximum bytes of a member package file (`.riffet-member`), compressed and unpacked (docs/MEMBER-PACKAGES.md). */
+  packageBytes: 8 * MIB,
+  /** Maximum files in a member package. */
+  packageFiles: 400,
 } as const;
 
 /** Model Chat (direct LLM workbench) limits (docs/QUICK-CHAT.md). */
