@@ -21,11 +21,11 @@ msgstr "[Process exited]"
 msgid "{0} 终端"
 msgstr "{0} terminal"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionNotices.ts
 msgid "{backendLabel} 当前未运行。"
 msgstr "{backendLabel} is not running."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionNotices.ts
 msgid "{backendLabel} 无法启动"
 msgstr "{backendLabel} couldn't start"
 
@@ -45,7 +45,7 @@ msgstr "{height} pixels"
 msgid "Agent 启动时间较长。"
 msgstr "Agent startup is taking longer than usual."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "Agent 正在运行，等它停下后再回退代码"
 msgstr "The agent is running; wait for it to stop before rewinding the code"
 
@@ -81,7 +81,7 @@ msgstr "Down"
 msgid "下一个匹配"
 msgstr "Next match"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeComposerControls.tsx
 msgid "下次启动时生效"
 msgstr "Applies on next launch"
 
@@ -98,7 +98,7 @@ msgstr "Interrupt the current process?"
 msgid "中断进程 (SIGINT)"
 msgstr "Interrupt process (SIGINT)"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "交接会话…"
 msgstr "Hand off conversation…"
 
@@ -106,12 +106,12 @@ msgstr "Hand off conversation…"
 msgid "从预设新建终端"
 msgstr "New terminal from profile"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "代码与本轮开始前一致，无需回退"
 msgstr "The code matches the start of this turn; no revert is needed"
 
 #. placeholder {0}: changes.length
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "代码将回到本轮开始前，撤销 {0} 个文件自那之后的改动。对话记录会保留，Agent 不会感知到回退，可以接着告诉它。"
 msgstr "The code will return to the start of this turn, undoing later changes to {0} files. The conversation is kept. The agent will not know about the revert; tell it before continuing."
 
@@ -123,7 +123,7 @@ msgstr "Sends Ctrl+C to the terminal. The agent CLI stops the current task and m
 msgid "会话已归档"
 msgstr "Session archived"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionViews.tsx
 msgid "会话视图"
 msgstr "Session views"
 
@@ -131,7 +131,7 @@ msgstr "Session views"
 msgid "停止中"
 msgstr "Stopping"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "停止任务"
 msgstr "Stop task"
 
@@ -148,7 +148,7 @@ msgstr "Close search"
 msgid "关闭终端"
 msgstr "Close terminal"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "其他 Agent"
 msgstr "another agent"
 
@@ -156,19 +156,20 @@ msgstr "another agent"
 msgid "其他设备正在控制"
 msgstr "Another device has control"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "分享会话…"
 msgstr "Share session…"
 
 #: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "切换对话视图"
 msgstr "Switch to chat view"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "切换终端视图"
 msgstr "Switch to terminal view"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgctxt "terminal-change-delete"
 msgid "删除"
 msgstr "Delete"
@@ -197,11 +198,11 @@ msgstr "Writable"
 msgid "右"
 msgstr "Right"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "后台任务"
 msgstr "Background task"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "启动中"
 msgstr "Starting"
 
@@ -213,15 +214,15 @@ msgstr "Back to live"
 msgid "回车"
 msgstr "Enter"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "回退"
 msgstr "Rewind"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "回退代码到本轮开始前？"
 msgstr "Revert code to before this turn?"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "在终端中"
 msgstr "In terminal"
 
@@ -230,7 +231,7 @@ msgstr "In terminal"
 msgid "在终端中查找"
 msgstr "Find in terminal"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "存为自动化…"
 msgstr "Save as automation…"
 
@@ -238,7 +239,7 @@ msgstr "Save as automation…"
 msgid "完成后会自动发送排队的消息。"
 msgstr "Queued messages will send automatically when you finish."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "导出为 PDF…"
 msgstr "Export as PDF…"
 
@@ -250,16 +251,16 @@ msgstr "Export terminal layout diagnostics"
 msgid "左"
 msgstr "Left"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "已交接给 {successorAgentLabel}，在新会话中继续。"
 msgstr "Handed off to {successorAgentLabel}; continue in the new session."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "已删除的会话"
 msgstr "Deleted session"
 
 #. placeholder {0}: changes.length
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "已回退 {0} 个文件"
 msgstr "Rewound {0, plural, one {# file} other {# files}}"
 
@@ -279,19 +280,19 @@ msgstr "Split side by side"
 msgid "当前任务暂不接受补充"
 msgstr "The current task isn't accepting follow-ups"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSendCommands.ts
 msgid "当前任务暂不接受补充，输入已保留"
 msgstr "The current task isn't accepting follow-ups. Your input was kept."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "待恢复"
 msgstr "Ready to resume"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "恢复"
 msgstr "Restore"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgctxt "terminal-resume-session"
 msgid "恢复"
 msgstr "Resume"
@@ -301,15 +302,17 @@ msgid "恢复中"
 msgstr "Resuming"
 
 #: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgctxt "terminal-resume-session"
 msgid "恢复会话"
 msgstr "Resume session"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "打开"
 msgstr "Open"
 
 #: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "打开终端"
 msgstr "Open terminal"
 
@@ -335,7 +338,7 @@ msgstr "Collapse terminal"
 msgid "新建终端"
 msgstr "New terminal"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "新配置将在后端重启后生效"
 msgstr "New settings take effect after the backend restarts"
 
@@ -343,31 +346,31 @@ msgstr "New settings take effect after the backend restarts"
 msgid "无法中断进程"
 msgstr "Couldn't interrupt the process"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "无法保存模型设置"
 msgstr "Couldn't save model settings"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeConfigSwitch.ts
 msgid "无法切换工作模式"
 msgstr "Couldn't switch work mode"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeConfigSwitch.ts
 msgid "无法切换权限模式"
 msgstr "Couldn't switch permission mode"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeComposerControls.tsx
 msgid "无法切换模型"
 msgstr "Couldn't switch model"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "无法另开会话"
 msgstr "Could not start another conversation"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "无法回退代码"
 msgstr "Couldn't rewind the code"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeComposerControls.tsx
 msgid "无法更新技能与工具"
 msgstr "Couldn't update skills & tools"
 
@@ -375,11 +378,11 @@ msgstr "Couldn't update skills & tools"
 msgid "无法粘贴附件"
 msgstr "Could not paste attachments"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionNotices.ts
 msgid "无法解析 {backendLabel} 的会话存储，请查看后端版本与诊断信息。"
 msgstr "Couldn't parse the {backendLabel} session store; check the backend version and diagnostics."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeQueue.tsx
 msgid "无法读取附件"
 msgstr "Couldn't read the attachment"
 
@@ -387,7 +390,7 @@ msgstr "Couldn't read the attachment"
 msgid "无法调整终端尺寸"
 msgstr "Couldn't resize the terminal"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSendCommands.ts
 msgid "无法重新发送消息"
 msgstr "Could not resend message"
 
@@ -399,15 +402,15 @@ msgstr "More actions"
 msgid "未命名会话"
 msgstr "Untitled session"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "本轮开始前没有检查点，无法回退代码。"
 msgstr "There is no checkpoint from before this turn, so the code cannot be reverted."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeComposerControls.tsx
 msgid "本轮结束后生效"
 msgstr "Takes effect after this turn"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "来源会话"
 msgstr "Source conversation"
 
@@ -424,7 +427,7 @@ msgstr "Search term"
 msgid "正则表达式"
 msgstr "Use regular expression"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "正在停止"
 msgstr "Stopping"
 
@@ -452,7 +455,7 @@ msgstr "Checking control status"
 msgid "正在申请"
 msgstr "Requesting control"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "正在重新连接"
 msgstr "Reconnecting"
 
@@ -464,7 +467,7 @@ msgstr "No models available"
 msgid "没有运行中的终端"
 msgstr "No running terminals"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "由 {parentAgentLabel} 交接自"
 msgstr "Handed off from {parentAgentLabel}"
 
@@ -472,16 +475,17 @@ msgstr "Handed off from {parentAgentLabel}"
 msgid "空格"
 msgstr "Space"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "等待交互"
 msgstr "Waiting for interaction"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgctxt "terminal-awaiting-confirmation"
 msgid "等待确认"
 msgstr "Waiting for confirmation"
 
 #: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "等待终端操作"
 msgstr "Waiting for terminal action"
 
@@ -541,7 +545,7 @@ msgstr "Continue on the computer running the agent."
 msgid "请打开终端继续。"
 msgstr "Open the terminal to continue."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeQueue.tsx
 msgid "请重新选择文件"
 msgstr "Select the file again"
 
@@ -557,16 +561,16 @@ msgstr "Enter your next message…"
 msgid "输入消息…"
 msgstr "Type a message…"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 msgid "运行中"
 msgstr "Running"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "运行中的任务会中断，对话记录保留"
 msgstr "Running tasks will be interrupted. Conversation history will be kept."
 
 #. placeholder {0}: runOwnerMember?.name
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionLineage.tsx
 msgid "返回 {0}"
 msgstr "Back to {0}"
 
@@ -575,20 +579,22 @@ msgstr "Back to {0}"
 msgid "返回对话"
 msgstr "Back to chat"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "还原"
 msgstr "Revert"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "连接中"
 msgstr "Connecting"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/nativeSessionNotices.ts
 msgid "连接冲突"
 msgstr "Connection conflict"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/nativeSessionNotices.ts
 msgid "连接已断开"
 msgstr "Disconnected"
 
@@ -596,6 +602,7 @@ msgstr "Disconnected"
 msgid "退出分屏"
 msgstr "Exit split"
 
+#: src/app/terminal/nativeComposerControls.tsx
 #: src/app/terminal/NativeSession.tsx
 msgctxt "terminal-model-picker-label"
 msgid "选择模型"
@@ -605,11 +612,12 @@ msgstr "Select model"
 msgid "释放控制权"
 msgstr "Release control"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "重启并应用"
 msgstr "Restart and apply"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeSessionActions.ts
 msgid "重启并应用？"
 msgstr "Restart and apply?"
 
@@ -621,7 +629,7 @@ msgstr "Reopen"
 msgid "重新打开 {backendLabel} 后继续原生会话。"
 msgstr "Reopen {backendLabel} to continue the native session."
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "重新连接"
 msgstr "Reconnect"
@@ -634,7 +642,7 @@ msgstr "Retry connection"
 msgid "重连中"
 msgstr "Reconnecting"
 
-#: src/app/terminal/NativeSession.tsx
+#: src/app/terminal/useNativeQueue.tsx
 msgid "附件"
 msgstr "Attachment"
 

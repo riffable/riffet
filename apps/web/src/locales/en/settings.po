@@ -513,7 +513,7 @@ msgstr "material3 uses Material's dialog, whose width and action layout come fro
 msgid "material3 风格的取值；其他风格的导航栏与底栏高度见「风格」一章。"
 msgstr "material3 values; the bar heights of the other styles are in the Styles chapter."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "Option 作为 Meta 键"
 msgstr "Use Option as Meta key"
 
@@ -574,15 +574,15 @@ msgstr "Sheets, menus and notifications"
 msgid "SheetScaffold 统一标题、正文、页脚和键盘操作，调用处只填内容和按钮。点 sheet 外部不关闭。"
 msgstr "SheetScaffold unifies the title, body, footer and keyboard handling; call sites only fill in content and buttons. Clicking outside the sheet does not close it."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "Shell Integration"
 msgstr "Shell Integration"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "Shell 环境"
 msgstr "Shell environment"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "Shell 预设"
 msgstr "Shell profiles"
 
@@ -814,7 +814,7 @@ msgstr "Move up"
 msgid "下一章"
 msgstr "Next chapter"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "下划线"
 msgstr "Underline"
 
@@ -1203,7 +1203,7 @@ msgstr "Product features"
 msgid "产品周会"
 msgstr "Product weekly"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "仅作用于 Riffet 启动的新 Shell，不修改本地 rc 文件"
 msgstr "Applies only to new shells launched by Riffet without modifying local rc files"
 
@@ -1215,7 +1215,8 @@ msgstr "Saved on the server only"
 msgid "仅保存到服务器；留空保留现有 Key"
 msgstr "Saved on the server only. Leave empty to keep the current key"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "仅保存在这个浏览器"
 msgstr "Saved only in this browser"
 
@@ -1266,7 +1267,7 @@ msgstr "Display only"
 msgid "今天"
 msgstr "Today"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "今天的工作"
 msgstr "Today's work"
 
@@ -1313,7 +1314,7 @@ msgid "代码有两种写法：工具输出用 CodeBlock，回答里的代码围
 msgstr "Code has two forms: tool output uses CodeBlock, while code fences in answers are drawn by Markdown. Appearance and behavior are implemented separately."
 
 #: src/app/design/foundations/ColorChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "代码高亮"
 msgstr "Code highlighting"
@@ -1471,7 +1472,7 @@ msgstr "In a conversation: a dot plus elapsed time"
 msgid "会话里的失败：原因可见，诊断折叠"
 msgstr "A failure in a conversation: the reason is visible, diagnostics are collapsed"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "会话间距"
 msgstr "Session spacing"
 
@@ -1618,6 +1619,7 @@ msgstr "Side panel"
 #: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/LinksSection.tsx
@@ -1649,7 +1651,7 @@ msgstr "The saved key will be cleared on save"
 msgid "保存后读取额度"
 msgstr "Save to read quota"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "保存在当前服务器"
 msgstr "Saved on this server"
 
@@ -1854,15 +1856,15 @@ msgstr "Run Codex first, then commit."
 msgid "先问选的是值，还是下方内容所属的对象；再问选项是固定的几个，还是随数据变化。"
 msgstr "First ask whether you are choosing a value or the object the content below belongs to; then ask whether the options are a fixed few or vary with data."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "光标与交互"
 msgstr "Cursor & interaction"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "光标样式"
 msgstr "Cursor style"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "光标闪烁"
 msgstr "Cursor blink"
 
@@ -1920,7 +1922,7 @@ msgid "全部恢复默认"
 msgstr "Reset all"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "全部放行"
 msgstr "Run everything"
 
@@ -1969,7 +1971,7 @@ msgstr "About Riffet"
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 #: src/app/settings/AuxiliaryPreviewDialog.tsx
 #: src/app/settings/ModelProbeDialog.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "关闭"
 msgstr "Close"
 
@@ -2115,8 +2117,8 @@ msgstr "Last online {0}"
 msgid "最多 {0} 个字符"
 msgstr "At most {0, plural, one {# character} other {# characters}}"
 
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/AuxiliaryPreviewDialog.tsx
-#: src/app/settings/PreferencesSections.tsx
 msgid "最多 {limit} 个字符"
 msgstr "Up to {limit} characters"
 
@@ -2429,12 +2431,12 @@ msgstr "Delete rule"
 msgid "删除这个会话？"
 msgstr "Delete this session?"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "删除预设"
 msgstr "Delete profile"
 
 #. placeholder {0}: profile.name
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "删除预设：{0}"
 msgstr "Delete profile: {0}"
 
@@ -2740,6 +2742,7 @@ msgstr "Runs when creating a handoff draft"
 #: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/KeyboardChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/PreferencesSections.tsx
 msgid "发送"
 msgstr "Send"
@@ -2802,9 +2805,9 @@ msgstr "A control that obtains a value. Fields share the look of fieldClass; on 
 #: src/app/design/mac/OverlayChapter.tsx
 #: src/app/design/patterns/ConfirmChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/LinksSection.tsx
-#: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ShortcutSettings.tsx
 #: src/app/settings/StorageSection.tsx
 msgid "取消"
@@ -2896,7 +2899,7 @@ msgstr "Only for two or three short options"
 
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "只读"
 msgstr "Read-only"
 
@@ -2996,7 +2999,7 @@ msgid "右滑返回可以在设置里关掉，或只留屏幕边缘。"
 msgstr "Swipe back can be turned off in Settings, or kept to the screen edge."
 
 #. placeholder {0}: mobileKeyLabels[id]
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "右移 {0}"
 msgstr "Move {0} right"
 
@@ -3013,7 +3016,7 @@ msgstr "Context menus are still system menus"
 msgid "右键菜单用系统菜单"
 msgstr "Context menus use the system menu"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "右键行为"
 msgstr "Right-click behavior"
 
@@ -3076,8 +3079,8 @@ msgstr "Two states of the same colour differ by filled and hollow; the pulse mar
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/foundations/AccessibilityChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
-#: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ProfileSection.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "名称"
 msgstr "Name"
@@ -3159,7 +3162,7 @@ msgstr "Wed"
 msgid "命令"
 msgstr "Commands"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "命令，如 /bin/bash -l"
 msgstr "Command, e.g. /bin/bash -l"
 
@@ -3175,7 +3178,7 @@ msgstr "Commands and Skills"
 msgid "命令会默认开启「本机操作远端」；断线重连需要免交互 SSH（密钥或 ssh-agent）"
 msgstr "Allows operating the remote server by default; automatic reconnect requires non-interactive SSH (key or ssh-agent)"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "响铃提醒"
 msgstr "Bell"
 
@@ -3334,7 +3337,7 @@ msgid "圆点导航条"
 msgstr "Dot rail"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "圆环"
 msgstr "Ring"
 
@@ -3494,7 +3497,7 @@ msgstr "Leave the address blank to use the default address for {0}"
 msgid "均 {0} · p95 {1}"
 msgstr "Avg {0} · p95 {1}"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "垂直边距"
 msgstr "Vertical padding"
 
@@ -3521,7 +3524,7 @@ msgstr "Declarative description"
 msgid "声明式页面"
 msgstr "Declarative pages"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "声音"
 msgstr "Sound"
 
@@ -3566,7 +3569,7 @@ msgstr "Copy {identityLabel}"
 msgid "复制命令"
 msgstr "Copy command"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "复制或粘贴"
 msgstr "Copy or paste"
 
@@ -3619,7 +3622,7 @@ msgid "多行中文段落不低于 1.5 倍；单行控件的文字在容器里�
 msgstr "Multi-line Chinese paragraphs use at least 1.5; text in a single-line control is vertically centered in its container."
 
 #: src/app/design/components/InputsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "大"
 msgstr "Large"
 
@@ -3675,11 +3678,11 @@ msgid "子进程"
 msgstr "Child process"
 
 #: src/app/design/foundations/TypeChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "字体"
 msgstr "Font"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalPreviewCards.tsx
 msgid "字体 · 字距 · 行高 · 字重"
 msgstr "Font · Spacing · Line height · Weight"
 
@@ -3691,7 +3694,7 @@ msgstr "Fonts, type scale and roles"
 msgid "字体与图标"
 msgstr "Fonts and icons"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "字体与排版"
 msgstr "Font & typography"
 
@@ -3701,7 +3704,7 @@ msgstr "Font scale and animation duration scale"
 
 #: src/app/design/components/OverlaysChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "字号"
 msgstr "Font size"
 
@@ -3725,7 +3728,7 @@ msgstr "Fields and validation"
 msgid "字符与默认"
 msgstr "Characters and defaults"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "字距"
 msgstr "Letter spacing"
 
@@ -3790,7 +3793,8 @@ msgstr "Locate the redirect issue"
 msgid "实底卡片，与转录同宽同轴；悬浮玻璃只用于移动端。"
 msgstr "A solid card on the transcript’s width and axis; floating glass is for mobile only."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/TerminalPreviewCards.tsx
 msgid "实时预览"
 msgstr "Live preview"
 
@@ -3860,7 +3864,7 @@ msgstr "Width follows the main area; height is set by the user dragging"
 msgid "宽或高"
 msgstr "Width or height"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "宽松"
 msgstr "Relaxed"
 
@@ -3985,7 +3989,7 @@ msgid "将调用"
 msgstr "Will call"
 
 #: src/app/design/components/InputsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "小"
 msgstr "Small"
 
@@ -4084,7 +4088,7 @@ msgstr "Nesting"
 
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "工作区"
 msgstr "Workspace"
 
@@ -4173,7 +4177,7 @@ msgid "左右 12 · 16 · 48，顶 24 · 32，底 16"
 msgstr "Left and right 12 · 16 · 48, top 24 · 32, bottom 16"
 
 #. placeholder {0}: mobileKeyLabels[id]
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "左移 {0}"
 msgstr "Move {0} left"
 
@@ -4242,7 +4246,7 @@ msgstr "Rule deleted"
 msgid "已向 {0}（PID {1}）发送结束信号"
 msgstr "Sent a termination signal to {0} (PID {1})"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "已启用按键"
 msgstr "Active keys"
 
@@ -4279,7 +4283,7 @@ msgstr "Link copied"
 msgid "已安装"
 msgstr "Installed"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "已安装的 Web 应用图标不变。"
 msgstr "Installed web apps keep their existing icon."
 
@@ -4351,7 +4355,7 @@ msgstr "Existing sessions keep their current setting."
 msgid "已注册"
 msgstr "Registered"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "已生效"
 msgstr "Applied"
 
@@ -4450,7 +4454,7 @@ msgstr "With descriptions"
 msgid "席位读完前，舞台按方式的初始席位立好，Agent 与模型处是骨架。"
 msgstr "Until the seats are read, the stage stands with the format's opening seats, skeletons where the Agents and models go."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "常规字重"
 msgstr "Font weight"
 
@@ -4516,7 +4520,7 @@ msgstr "In-app modules"
 msgid "应用内模块经 usePluginHost().ui 取得。"
 msgstr "In-app modules get it through usePluginHost().ui."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "应用图标"
 msgstr "App icon"
 
@@ -4832,32 +4836,32 @@ msgstr "After the restore completes, start Riffet with the target state folder."
 msgid "恢复跟随主题"
 msgstr "Follow theme"
 
-#: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ShortcutSettings.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "恢复默认"
 msgstr "Reset to default"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "恢复默认：{label}"
 msgstr "Reset to default: {label}"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "恢复默认：字号"
 msgstr "Reset font size"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "恢复默认：字距"
 msgstr "Reset letter spacing"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "恢复默认：滚轮速度"
 msgstr "Reset scroll speed"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "恢复默认：终端字体"
 msgstr "Reset terminal font"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "恢复默认：行高"
 msgstr "Reset to default: Line height"
 
@@ -5129,7 +5133,7 @@ msgstr "Drawer"
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "拒绝"
 msgstr "Deny"
 
@@ -5719,12 +5723,12 @@ msgstr "File access"
 #: src/app/design/catalog.tsx
 #: src/app/design/foundations/TypeChapter.tsx
 #: src/app/design/mac/StylesChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "文字"
 msgstr "Type"
 
 #: src/app/design/components/InputsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "文字大小"
 msgstr "Text size"
 
@@ -5832,7 +5836,7 @@ msgstr "Add a pattern"
 msgid "新建"
 msgstr "New"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "新建主题"
 msgstr "New theme"
@@ -5867,11 +5871,11 @@ msgstr "Version {available}"
 msgid "新设置从下一条回复开始生效"
 msgstr "Applies from the next reply"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "新输出时滚到底部"
 msgstr "Scroll to bottom on output"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "方块"
 msgstr "Block"
 
@@ -5951,7 +5955,7 @@ msgstr "Couldn't save Model Chat settings"
 msgid "无法保存消息输入设置"
 msgstr "Couldn't save the message input setting"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "无法保存终端设置"
 msgstr "Unable to save terminal settings"
 
@@ -6248,7 +6252,7 @@ msgstr "Timeline"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "明暗"
 msgstr "Color mode"
 
@@ -6272,7 +6276,7 @@ msgstr "Yes"
 #: src/app/design/components/OverlaysChapter.tsx
 #: src/app/design/patterns/KeyboardChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "显示"
 msgstr "Display"
 
@@ -6647,12 +6651,12 @@ msgid "权限、文件选择与分享"
 msgstr "Permissions, file picking and sharing"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "权限图标"
 msgstr "Permission icons"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "权限图标风格"
 msgstr "Permission icon style"
 
@@ -6669,7 +6673,7 @@ msgstr "After the source clears, one exit animation is kept and can show \"Resto
 msgid "极光"
 msgstr "Aurora"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "极简墨色"
 msgstr "Monochrome"
@@ -6721,11 +6725,11 @@ msgstr "Components marked New have no Mac implementation yet; when migrating, bu
 
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/MotionChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "标准"
 msgstr "Standard"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "标志"
 msgstr "Logo"
 
@@ -6921,7 +6925,7 @@ msgctxt "design-system-checks"
 msgid "检查"
 msgstr "Checks"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "检查一下当前主题和代码高亮"
 msgstr "Check the current theme and syntax highlighting"
 
@@ -6941,7 +6945,7 @@ msgstr "Check for updates"
 msgid "检查结果"
 msgstr "Check result"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "检查项目进度，继续处理会话。"
 msgstr "Check on your projects and pick up your sessions."
 
@@ -7103,7 +7107,7 @@ msgstr "Body text"
 msgid "正文、代码、错误原因"
 msgstr "Body text, code, error reasons"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "正文字色、代码块纸底与按钮层级会随所选配色实时变化。"
 msgstr "Body text color, code block surface, and button hierarchy update live with the selected palette."
 
@@ -7168,7 +7172,7 @@ msgid "每次交付多跑一次只读会话"
 msgstr "Runs one extra read-only conversation per delivery"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "每次询问"
 msgstr "Ask each time"
 
@@ -7208,7 +7212,7 @@ msgstr "Compare"
 msgid "毫秒；弹簧为阻尼比与刚度"
 msgstr "Milliseconds; springs as damping ratio and stiffness"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "水平边距"
 msgstr "Horizontal padding"
 
@@ -7290,7 +7294,7 @@ msgstr "Streaming"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "浅色"
 msgstr "Light"
@@ -7407,7 +7411,7 @@ msgstr "Abyss"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "深色"
 msgstr "Dark"
@@ -7424,8 +7428,8 @@ msgstr "Mixed text, punctuation, truncation, wrapping"
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/ChannelsSection.tsx
-#: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ProviderModelList.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "添加"
 msgstr "Add"
@@ -7438,7 +7442,7 @@ msgstr "Add {onlyProvider} bot"
 msgid "添加 {platform} 机器人"
 msgstr "Add {platform} bot"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "添加按键"
 msgstr "Add keys"
 
@@ -7494,7 +7498,7 @@ msgstr "Clear"
 msgid "渐变"
 msgstr "Gradient"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "渲染器"
 msgstr "Renderer"
 
@@ -7514,11 +7518,11 @@ msgstr "Slider track"
 msgid "滚动"
 msgstr "Scroll"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "滚动与渲染"
 msgstr "Scrolling & rendering"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "滚轮速度"
 msgstr "Scroll speed"
 
@@ -7571,7 +7575,7 @@ msgstr "After the dialog closed, focus went to the top of the page. It now retur
 msgid "焦点在弹窗关闭后回到了页面顶部。改为回到打开弹窗的按钮，并补上 Esc 的处理。"
 msgstr "Focus went back to the top of the page after the dialog closed. It now returns to the button that opened it, and Esc is handled."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "特大"
 msgstr "Extra large"
 
@@ -7739,7 +7743,7 @@ msgid "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.
 msgstr "The interface uses 12, 14, 16 and 18. At larger sizes the stroke stays 1.25px."
 
 #: src/app/design/mac/StylesChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "界面字体"
 msgstr "Interface font"
 
@@ -7822,7 +7826,7 @@ msgid "相连的按钮"
 msgstr "Connected buttons"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "盾牌"
 msgstr "Shield"
 
@@ -8008,7 +8012,7 @@ msgstr "The role of offline"
 msgid "私聊机器人发送 <0>{command}</0>"
 msgstr "Send <0>{command}</0> to the bot in a direct message"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "移动端快捷按键栏"
 msgstr "Mobile quick key bar"
 
@@ -8026,8 +8030,8 @@ msgstr "Remove"
 
 #. placeholder {0}: mobileKeyLabels[id]
 #. placeholder {0}: model.value
-#: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ProviderModelList.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "移除 {0}"
 msgstr "Remove {0}"
 
@@ -8081,7 +8085,7 @@ msgstr "When empty it can show a shortcut hint, replaced by clear once there is 
 msgid "空时右侧提示聚焦键，有内容时换成清除。"
 msgstr "When empty, the right side hints at the focus key; with content, it becomes clear."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "空格"
 msgstr "Space"
 
@@ -8151,7 +8155,7 @@ msgstr "Runs immediately, with undo in the toast"
 msgid "立即整理"
 msgstr "Clean up now"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "竖线"
 msgstr "Bar"
 
@@ -8167,7 +8171,7 @@ msgstr "The first row is the current row; the second shows how it looks once the
 msgid "等宽"
 msgstr "Monospace"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "等宽字体"
 msgstr "Monospace font"
 
@@ -8242,7 +8246,7 @@ msgstr "Type"
 msgid "类型决定骨架与内容列；同一类型的页面不另起布局。"
 msgstr "The type determines the skeleton and content column; pages of the same type do not define their own layout."
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "粗体字重"
 msgstr "Bold font weight"
 
@@ -8311,7 +8315,7 @@ msgstr "Rules"
 msgid "素"
 msgstr "Plain"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "紧凑"
 msgstr "Compact"
 
@@ -8395,11 +8399,11 @@ msgstr "The terminal accepts only #rrggbb; transparency is ignored."
 msgid "终端命令"
 msgstr "Terminal command"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "终端字体"
 msgstr "Terminal font"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "终端字号"
 msgstr "Terminal font size"
 
@@ -8520,7 +8524,7 @@ msgid "编辑"
 msgstr "Edit"
 
 #. placeholder {0}: theme.name
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "编辑“{0}”"
 msgstr "Edit \"{0}\""
 
@@ -8528,7 +8532,7 @@ msgstr "Edit \"{0}\""
 msgid "编辑中，有未保存的修改"
 msgstr "Editing, with unsaved changes"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "编辑主题"
 msgstr "Edit theme"
@@ -8614,7 +8618,7 @@ msgstr "Duration {0}"
 msgid "聊天"
 msgstr "Chats"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "背景"
 msgstr "Background"
 
@@ -8648,7 +8652,7 @@ msgstr "Reads and writes files and runs commands on its own"
 msgid "自动"
 msgstr "Auto"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "自动 (WebGL)"
 msgstr "Auto (WebGL)"
 
@@ -8670,7 +8674,7 @@ msgid "自动增高上限"
 msgstr "Auto-grow limit"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "自动审查"
 msgstr "Auto review"
 
@@ -8695,7 +8699,7 @@ msgstr "Auto-edit"
 msgid "自动选择"
 msgstr "Automatic"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgctxt "settings-code-theme-customize"
 msgid "自定义…"
 msgstr "Customize…"
@@ -8704,11 +8708,13 @@ msgstr "Customize…"
 msgid "自定义代码高亮"
 msgstr "Customize code highlighting"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "自定义字体…"
 msgstr "Custom font…"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "自定义字体名"
 msgstr "Custom font name"
 
@@ -8832,7 +8838,7 @@ msgid "行距"
 msgstr "Line spacing"
 
 #: src/app/design/foundations/TypesetChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "行高"
 msgstr "Row height"
 
@@ -9123,7 +9129,7 @@ msgid "详情视图"
 msgstr "Detail view"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "语义"
 msgstr "Semantic"
 
@@ -9367,7 +9373,7 @@ msgstr "Same as new conversations"
 msgid "跟随模型对话"
 msgstr "Follow Model Chat"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "跟随界面主题"
 msgstr "Follow theme"
 
@@ -9376,7 +9382,7 @@ msgstr "Follow theme"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "跟随系统"
 msgstr "System"
 
@@ -9393,7 +9399,7 @@ msgstr "Follow default"
 msgid "跟随默认 · {0}"
 msgstr "Default · {0}"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "跟随默认等宽字体"
 msgstr "Follow default monospace font"
 
@@ -9463,7 +9469,7 @@ msgstr "Input and selection"
 msgid "输入新 Key 替换现有值"
 msgstr "Enter a new key to replace the current one"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "输入时滚到底部"
 msgstr "Scroll to bottom on input"
 
@@ -9846,7 +9852,7 @@ msgstr "Applies to"
 msgid "选中"
 msgstr "Selected"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "选中即复制"
 msgstr "Copy on select"
 
@@ -10022,11 +10028,11 @@ msgstr "Agent being configured"
 msgid "配置目录"
 msgstr "Config folder"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "配色"
 msgstr "Color theme"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "配色来源：{credits}"
 msgstr "Palettes from {credits}"
 
@@ -10201,11 +10207,11 @@ msgid "长行自动换行"
 msgstr "Wrap long lines"
 
 #: src/app/design/foundations/IconChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "门禁"
 msgstr "Gate"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "闪烁"
 msgstr "Visual"
 
@@ -10571,20 +10577,20 @@ msgstr "Project is a Git repository"
 msgid "预测式返回时页面缩到 {0} 并带圆角"
 msgstr "Predictive back shrinks the page to {0} with rounded corners"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "预览"
 msgstr "Preview"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "预设"
 msgstr "Preset"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "预设名称"
 msgstr "Profile name"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "预设命令"
 msgstr "Profile command"
 
@@ -10651,7 +10657,7 @@ msgstr "Could not read quota"
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/catalog.tsx
 #: src/app/design/overview/SystemChapter.tsx
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "风格"
 msgstr "Style"
 
@@ -10737,6 +10743,7 @@ msgstr "Solid ink, at most one per region"
 #: src/app/design/foundations/StatesChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 #: src/app/settings/PreferencesSections.tsx
@@ -10757,7 +10764,7 @@ msgstr "14 px by default, secondary text color; use text-current inside buttons.
 msgid "默认 Agent"
 msgstr "Default Agent"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "默认 Shell"
 msgstr "Default shell"
 
@@ -10799,7 +10806,7 @@ msgstr "Default permission mode"
 msgid "默认模型"
 msgstr "Default model"
 
-#: src/app/settings/PreferencesSections.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "默认菜单"
 msgstr "Default menu"
 

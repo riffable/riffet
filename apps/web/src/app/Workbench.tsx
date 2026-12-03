@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { MODEL_CHAT_DEFAULT_CONFIG, SETTING_DEFAULTS, WORKSPACE_PANE_BUDGET, type AgentMember, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatPinnedDoc, type NativeBackendId, type RiffetNotice, type Session, type StatsRunRow, type Task, type WorkItem } from '@contracts';
+import type { AgentMember, AttemptGroup, NativeBackendId, Session, StatsRunRow, Task, WorkItem } from '@contracts';
 import { focusTask } from '@/lib/tasks';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,24 +9,18 @@ import { ResizeHandle } from '@/components/ui/resize-handle';
 import { EmptyState, UnderlineTabs } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { IconArchive, IconSquareKanban, IconBookmark, IconBot, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconRows2, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
+import { IconPuzzle } from '@/components/icons';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery, useMobileViewport } from '@/lib/use-media-query';
 import { BrandMark, LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
-import { runnerFits } from '@/components/runner/RunnerDock';
-import { openRunner } from '@/components/runner/store';
 import { api, type PromptContextReference } from '@/lib/api';
-import { plainMarkdownText } from '@/lib/markdown-preview';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, writeStored } from '@/lib/utils';
-import { isShellTerminal, sessionBackend } from '@/lib/backends';
+import { sessionBackend } from '@/lib/backends';
 import { parseSelection } from '@/lib/models';
 import { sessionActivityAt } from '@/lib/session-order';
-import { setThemeMode } from '@/lib/theme';
 import { setDisplaySettings, useDisplaySettings, type SettingsPresentation } from '@/lib/display-settings';
 import { useDocumentTitle } from '@/lib/document-title';
-import type { PaletteAction } from './CommandPalette';
-import { sendSessionCommand } from '@/lib/session-commands';
 import type { HeaderSlots } from './Header';
 import { NoProjects, NewSessionHome } from './ProjectHome';
 import { Sidebar, type SessionAction } from './Sidebar';
@@ -35,13 +29,7 @@ import { readDraft, writeDraft } from './session/composerDraft';
 import { joinQuotes, splitQuotes } from './session/quotes';
 import { useSidebarSessions } from './useSidebarSessions';
 import { MobileSidebar } from './MobileSidebar';
-import { NativeSession } from './terminal/NativeSession';
-import { ModelChatSession } from './model-chat/ModelChatSession';
-import { ModelChatInspector } from './model-chat/ModelChatInspector';
-import type { InspectorTab } from './model-chat/ModelChatTranscript';
-import { estimateTextTokens, inferModelProtocol } from './model-chat/tree';
 import { AttemptGroupPage } from './session/Attempts';
-import { SessionFrame } from './session/sessionFrame';
 import { SidebarPeekTrigger, useSidebarPeek } from './use-sidebar-peek';
 import { useWorkbenchBootstrap } from './use-workbench-bootstrap';
 import { useGlobalShortcuts } from './use-global-shortcuts';
@@ -54,17 +42,16 @@ import { useHomeServerOptions } from './useServerLabel';
 import { settingsSections, type SettingsSection } from './settings/settingsSections';
 import { SettingsSidebar } from './settings/SettingsSidebar';
 import { runSettingsTransition } from '@/lib/view-transition';
-import { createWorkbenchStores, StoresProvider, useCatalog, useLists, useNav, useSettings, useStores, useApprovals, useCouncil, useUi, useWorkItems, WorkbenchEffects } from './state/stores';
+import { createWorkbenchStores, StoresProvider, useCatalog, useLists, useNav, useSettings, useStores, useCouncil, useUi, useWorkItems, WorkbenchEffects } from './state/stores';
 import { countWorkItemInbox } from './work-items/model';
 import { NO_PAGE, STORAGE_KEYS, type NavPage } from './state/navStore';
 import { paintPaneWidth, panelDockMinWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, sidebarMaxWidth } from './state/uiStore';
-import { togglePanelTab, WorkbenchHeader } from './WorkbenchHeader';
+import { WorkbenchHeader } from './WorkbenchHeader';
 import { useSessionViews, setViewVisible } from './session/viewPrefs';
-import { shownView, useSidebarViews } from './panels/useSidebarViews';
+import { useSidebarViews } from './panels/useSidebarViews';
 import { DockHost, loadingPanel, PanelHost, type CustomPanelChrome } from './WorkbenchPanels';
 import { PageScaffold } from './PageScaffold';
 import { PluginView } from '@/plugins/PluginView';
-import { viewIcon } from '@/plugins/viewIcons';
 import { useViewCatalog } from '@/plugins/registry';
 import { mainViewsIn } from '@/plugins/catalog';
 import { serverOfObject } from '@/lib/server-routing';
@@ -75,18 +62,22 @@ import { FileDiffDialog } from './panels/FileDiffDialog';
 import { SplitDirectionContext } from './workspace/OpenFileBesideButton';
 import { WorkspaceCanvas } from './workspace/WorkspaceCanvas';
 import { useWorkspace } from './workspace/useWorkspace';
-import { activeSessionIdOf, resolveSplitOrientation, type OpenFileOptions } from './workspace/workspaceStore';
+import { activeSessionIdOf, type OpenFileOptions } from './workspace/workspaceStore';
 import type { ResolvedSplitOrientation, WorkspacePane } from './workspace/types';
 import { useDraftsGuard } from './panels/fileDrafts';
 import { AppearanceBackdrop } from '@/components/appearance-backdrop';
 import { WorkbenchOverlays } from './WorkbenchOverlays';
+import { useInboxAlerts } from './useInboxAlerts';
+import { ModelChatHomeInspector, useModelChatHome } from './useModelChatHome';
+import { useWorkbenchPalette } from './workbenchPalette';
+import { renderWorkbenchSession, type WorkbenchSessionShared } from './workbenchSession';
 import { Onboarding } from './onboarding/Onboarding';
 import { useFirstRun } from './onboarding/useFirstRun';
 import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sortProjectsByRecentUse } from '@/lib/project-family';
 import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { MemberConfigDialog } from './team/MemberConfigDialog';
-import { InboxAlertDock, type InboxAlertItem } from './work-items/InboxAlertDock';
+import { InboxAlertDock } from './work-items/InboxAlertDock';
 import { confirmDialog } from '@/lib/dialogs';
 const StatsPage = lazy(() => import('./stats/StatsPage').then((module) => ({ default: module.StatsPage })));
 const InboxPage = lazy(() => import('./work-items/InboxPage').then((module) => ({ default: module.InboxPage })));
@@ -101,24 +92,6 @@ const SettingsPage = lazy(() => import('./settings/SettingsPage').then((module) 
 const SettingsDialog = lazy(() => import('./settings/SettingsPage').then((module) => ({ default: module.SettingsDialog })));
 
 const pushError = (message: string) => toast.error(message);
-
-function resolveNoticeMember(notice: RiffetNotice, sessions: readonly Session[], members: readonly AgentMember[]): AgentMember | undefined {
-  const active = members.filter((item) => !item.archivedAt);
-  const source = notice.sessionId ? sessions.find((item) => item.id === notice.sessionId) : undefined;
-  if (source?.agentMemberId) {
-    const byId = active.find((item) => item.id === source.agentMemberId);
-    if (byId) return byId;
-  }
-  if (source) {
-    const byProject = active.find((item) => item.scope.kind !== 'project' && item.projectId === source.projectId);
-    if (byProject) return byProject;
-  }
-  if (notice.senderName) {
-    const byName = active.find((item) => item.name === notice.senderName);
-    if (byName) return byName;
-  }
-  return undefined;
-}
 
 /**
  * The workbench's state lives in external stores (`./state`), created once per mount. This
@@ -135,7 +108,7 @@ export function Workbench({ onLogout }: { onLogout?: () => void }) {
 
 function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const { t } = useLingui();
-  const { lists, nav, ui, tabs, workspace, catalog, settings: settingsStore, handlers, workItems, approvals: approvalsStore } = useStores();
+  const { lists, nav, ui, tabs, workspace, catalog, settings: settingsStore, handlers, workItems } = useStores();
   const loaded = useLists((state) => state.loaded);
   const projectlessTasks = useLists((state) => state.projectlessTasks);
   const sessionReferences = useLists(state => state.sessionReferences);
@@ -305,10 +278,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const [editingMemberId, setEditingMemberId] = useState<string>();
   const [customPanelSlot, setCustomPanelSlot] = useState<HTMLDivElement | null>(null);
   const [customPanelChrome, setCustomPanelChrome] = useState<CustomPanelChrome>();
-  const [homeChatConfig, setHomeChatConfig] = useState<ModelChatConfig>(() => ({ ...MODEL_CHAT_DEFAULT_CONFIG }));
-  const [homeChatDocs, setHomeChatDocs] = useState<ModelChatPinnedDoc[]>([]);
-  const [homeChatModel, setHomeChatModel] = useState('');
-  const [homeInspectorTab, setHomeInspectorTab] = useState<InspectorTab>('params');
   const isModelChatSession = Boolean(
     session?.kind === 'native'
     && session.backendId === 'chat'
@@ -317,32 +286,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   );
   const isModelChatHome = Boolean(quickChat && !session);
   const usesModelChatPanel = isModelChatSession || isModelChatHome;
-  const updateHomeChatConfig = useCallback(async (patch: ModelChatConfigPatch) => {
-    const { pinnedDocs, summary: _summary, temperature, topP, thinkingBudget, ...rest } = patch;
-    if (pinnedDocs !== undefined) setHomeChatDocs(pinnedDocs);
-    if (Object.keys(rest).length > 0 || 'temperature' in patch || 'topP' in patch || 'thinkingBudget' in patch) {
-      setHomeChatConfig((current) => {
-        const next: ModelChatConfig = { ...current, ...rest };
-        if ('temperature' in patch) {
-          if (temperature === undefined || temperature === null) delete next.temperature;
-          else next.temperature = temperature;
-        }
-        if ('topP' in patch) {
-          if (topP === undefined || topP === null) delete next.topP;
-          else next.topP = topP;
-        }
-        if ('thinkingBudget' in patch) {
-          if (thinkingBudget === undefined || thinkingBudget === null) delete next.thinkingBudget;
-          else next.thinkingBudget = thinkingBudget;
-        }
-        return next;
-      });
-    }
-  }, []);
-  const openHomeChatInspector = useCallback((tab: 'params' | 'context') => {
-    setHomeInspectorTab(tab);
-    ui.setPanelOpen(true);
-  }, [ui]);
   const modelChatPanelConfig = useMemo(() => (usesModelChatPanel ? {
     title: isModelChatSession ? t`参数、上下文与 Wire` : t`参数与上下文`,
     onSlot: setCustomPanelSlot,
@@ -537,26 +480,13 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     if (!writeDraft(key, { ...draft, text: joinQuotes([...quotes, quote], body) })) pushError(t`草稿无法保存到浏览器，刷新后会丢失`);
     newSession();
   }, [newSession, t]);
-  const promoteModelChatToAgent = useCallback((payload: { prompt: string; title?: string; docs?: ModelChatPinnedDoc[] }) => {
-    const key = 'riffet.draft.new:home';
-    const draft = readDraft(key);
-    const { quotes, body } = splitQuotes(draft.text);
-    const docNotes = (payload.docs ?? [])
-      .filter((doc) => doc.pinned && doc.text.trim())
-      .map((doc) => `[${doc.name}]\n${doc.text.slice(0, 4_000)}`);
-    const nextBody = [body.trim(), payload.prompt.trim(), ...docNotes].filter(Boolean).join('\n\n');
-    if (!writeDraft(key, { ...draft, text: joinQuotes(quotes, nextBody) })) pushError(t`草稿无法保存到浏览器，刷新后会丢失`);
-    const target = projectlessTasks ? regular.find((item) => item.id === taskProjectId && !item.archivedAt) : lastTaskProject;
-    void nav.navigate(() => {
-      nav.set({ projectId: target?.id ?? '', sessionId: '', ...NO_PAGE });
-      ui.set({ previewTarget: undefined, mobileSidebar: false });
-    });
-    toast.success(t`已带入新建任务草稿`);
-  }, [lastTaskProject, nav, projectlessTasks, regular, t, taskProjectId, ui]);
+  /** Where the task tab of the new-conversation page lands. */
+  const taskTarget = projectlessTasks ? regular.find((item) => item.id === taskProjectId && !item.archivedAt) : lastTaskProject;
+  const modelChatHome = useModelChatHome({ recentModel, auxiliaryChat: settings.auxiliaryModels?.chat, taskTarget, createNative });
   const pluginCommands = usePluginCommands({ project: quickChat ? undefined : project, sessionId: session?.id, openSession: openSessionById });
   const selectHomeTab = (tab: HomeTab) => {
     if (tab === homeTab) return;
-    const target = tab === 'chat' ? quickChatProject : projectlessTasks ? regular.find((item) => item.id === taskProjectId && !item.archivedAt) : lastTaskProject;
+    const target = tab === 'chat' ? quickChatProject : taskTarget;
     // These are two launch targets for one draft. Task references stay parked while chat is active.
     void nav.navigate(() => {
       nav.set({ projectId: target?.id ?? '', sessionId: '', ...NO_PAGE });
@@ -627,125 +557,9 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   }, [loaded, assistantMain, selectedProjectId, selectedSessionId, selectedMemberId, nav]);
   const onAssistantMain = Boolean(assistantMain && session?.id === assistantMain.id);
   useEffect(() => { if (onAssistantMain) settingsStore.syncAssistantTimeZone(); }, [onAssistantMain, settings.assistant?.timeZone]);
-  const approvalsList = useApprovals((state) => state.approvals);
-  const inboxNotices = useApprovals((state) => state.notices);
-  const approvalsLoaded = useApprovals((state) => state.loaded);
-  const [inboxAlerts, setInboxAlerts] = useState<InboxAlertItem[]>([]);
-  const seenInboxRef = useRef<Set<string> | undefined>(undefined);
-
-  const openNoticeFromAlert = useCallback((notice: RiffetNotice) => {
-    if (!notice.readAt) void approvalsStore.markNoticeRead(notice.id);
-    if (notice.sessionId) openSessionById(notice.sessionId);
-    else openPage('inbox');
-  }, [approvalsStore, openSessionById, openPage]);
-
-  const markNoticeReadFromAlert = useCallback((notice: RiffetNotice) => {
-    if (!notice.readAt) void approvalsStore.markNoticeRead(notice.id);
-  }, [approvalsStore]);
-
-  const dismissInboxAlert = useCallback((key: string) => {
-    setInboxAlerts((current) => current.filter((item) => item.key !== key));
-  }, []);
-
-  const onUserMenuOpenChange = useCallback((open: boolean) => {
-    if (open) setInboxAlerts([]);
-  }, []);
-
-  const isViewingNotice = useCallback((notice: RiffetNotice, member: AgentMember | undefined): boolean => {
-    if (inboxOpen) return true;
-    if (anyPageOpen) return false;
-    if (selectedSessionId && notice.sessionId === selectedSessionId) return true;
-    if (activeMember && activeMember.sessionMode === 'continuous' && member && activeMember.id === member.id) return true;
-    return false;
-  }, [inboxOpen, anyPageOpen, selectedSessionId, activeMember]);
-
-  const inboxContextRef = useRef({
-    sessions,
-    teamMembers,
-    inboxOpen,
-    notifications: settings.notifications,
-    isViewingNotice,
-    openNoticeFromAlert,
-    openPage,
+  const { inboxAlerts, inboxUnreadCount, openNoticeFromAlert, markNoticeReadFromAlert, dismissInboxAlert, onUserMenuOpenChange } = useInboxAlerts({
+    sessions, teamMembers, inboxOpen, anyPageOpen, selectedSessionId, activeMember, notifications: settings.notifications, openSessionById, openPage,
   });
-  inboxContextRef.current = {
-    sessions,
-    teamMembers,
-    inboxOpen,
-    notifications: settings.notifications,
-    isViewingNotice,
-    openNoticeFromAlert,
-    openPage,
-  };
-
-  useEffect(() => {
-    if (!approvalsLoaded) return;
-    const keys = new Set([
-      ...approvalsList.map((item) => `approval:${item.pluginId}:${item.id}`),
-      ...inboxNotices.filter((item) => !item.readAt).map((item) => `notice:${item.id}`),
-    ]);
-    // Drop any floating alerts that have since been read, resolved, or deleted.
-    setInboxAlerts((current) => {
-      const next = current.filter((item) => keys.has(item.key));
-      return next.length === current.length ? current : next;
-    });
-
-    const previous = seenInboxRef.current;
-    seenInboxRef.current = keys;
-    if (!previous) return;
-
-    const ctx = inboxContextRef.current;
-    const pushNativeNotification = (tag: string, body: string, onClick: () => void) => {
-      if (ctx.notifications === true && 'Notification' in window && Notification.permission === 'granted') {
-        try {
-          const notification = new Notification('Riffet', { body, tag });
-          notification.onclick = () => { window.focus(); onClick(); };
-        } catch { /* ignore */ }
-      }
-    };
-
-    const incoming: InboxAlertItem[] = [];
-    for (const item of approvalsList) {
-      const key = `approval:${item.pluginId}:${item.id}`;
-      if (previous.has(key)) continue;
-      if (!ctx.inboxOpen) incoming.push({ key, kind: 'approval', approval: item });
-      if (!ctx.inboxOpen || document.visibilityState === 'hidden') {
-        pushNativeNotification(key, item.title, () => ctx.openPage('inbox'));
-      }
-    }
-    for (const notice of inboxNotices) {
-      if (notice.readAt) continue;
-      const key = `notice:${notice.id}`;
-      if (previous.has(key)) continue;
-      const member = resolveNoticeMember(notice, ctx.sessions, ctx.teamMembers);
-      const suppressed = ctx.isViewingNotice(notice, member);
-      if (!suppressed) incoming.push({ key, kind: 'notice', notice, ...(member ? { member } : {}) });
-      if (!suppressed || document.visibilityState === 'hidden') {
-        const summary = plainMarkdownText(notice.title || notice.body, { singleLine: true });
-        const headline = [member?.name || notice.senderName, summary].filter(Boolean).join(' · ').slice(0, 120);
-        pushNativeNotification(key, headline, () => ctx.openNoticeFromAlert(notice));
-      }
-    }
-    if (incoming.length > 0) {
-      // Latest arrival sits on top of the stack; older unread items peek behind it.
-      setInboxAlerts((current) => {
-        const incomingKeys = new Set(incoming.map((item) => item.key));
-        return [...incoming.reverse(), ...current.filter((item) => !incomingKeys.has(item.key))];
-      });
-    }
-  }, [approvalsLoaded, approvalsList, inboxNotices]);
-
-  // Dismiss matching floating alerts as soon as the reader enters Inbox or the target conversation.
-  useEffect(() => {
-    setInboxAlerts((current) => {
-      if (current.length === 0) return current;
-      if (inboxOpen) return [];
-      const next = current.filter((item) => item.kind !== 'notice' || !isViewingNotice(item.notice, item.member));
-      return next.length === current.length ? current : next;
-    });
-  }, [inboxOpen, isViewingNotice]);
-  const unreadNoticeCount = useMemo(() => inboxNotices.filter((item) => !item.readAt).length, [inboxNotices]);
-  const inboxUnreadCount = approvalsList.length + unreadNoticeCount;
   const tasksAttentionCount = useMemo(() => (workItemSummaries ? countWorkItemInbox(workItemSummaries, sessions) : 0), [workItemSummaries, sessions]);
   /** 开始 on a 任务: its first conversation, with its assignee's defaults, while the reader stays on the board. */
   const startWorkItem = async (item: WorkItem): Promise<boolean> => {
@@ -896,6 +710,14 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const sessionHeaderId = session?.id;
   const renderSessionHeader = useMemo(() => (slots: HeaderSlots) => <WorkbenchHeader sessionId={sessionHeaderId} slots={slots} />, [sessionHeaderId]);
 
+  /** Built when the palette opens, so the labels describe the workbench as it is then. */
+  const paletteActions = useWorkbenchPalette({
+    desktop, sidebarCollapsed, project, session, quickChat, assistantProject, assistantPage, pageOpen, anyPageOpen, attemptsGroupId,
+    workItemsSupported, workspaceMultiPane, activeSessionPaneId, mainViews, sidebarViews,
+    pluginActions: () => pluginCommands.actions(),
+    newSession, openAssistant, openPage, openMainView, openSettingsAt, sessionAction, onError: pushError,
+  });
+
   // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
   const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
   useEffect(() => {
@@ -970,7 +792,31 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     />
   );
 
-  const nativeTerminal = session?.kind === 'native' ? terminals.find((item) => item.id === session.terminalId) ?? terminals.find((item) => item.sessionId === session.id && !isShellTerminal(item)) : undefined;
+  /** What the page's conversation and every workspace pane's take the same way. */
+  const sessionShared: WorkbenchSessionShared = {
+    settings,
+    sessions,
+    projects,
+    terminals,
+    sessionReferences,
+    focusMessage,
+    nativeRunSeed,
+    startingNativeId,
+    sessionView,
+    panelChrome: customPanelChrome,
+    onSessionChanged: upsertSession,
+    onTerminalChanged: upsertTerminal,
+    rememberModel: (backendId, patch) => settingsStore.remember(backendId, patch),
+    onReopen: (target) => void reopenNative(target),
+    onLaunched: openLaunched,
+    findSession,
+    onOpenSession: openSessionById,
+    onAttemptAdopted: onWorktreeMerged,
+    onOpenAttemptGroup: openAttemptGroup,
+    onPromoteToAgent: modelChatHome.promoteToAgent,
+    onViewChange: (sessionId, view) => nav.set({ sessionView: { sessionId, view } }),
+    onError: pushError,
+  };
   const homeCatalogState = { catalog: standInCatalog ?? nativeCatalog, catalogLoading, catalogError: nativeCatalogError };
   /** What every new-conversation composer shares: the project page's. */
   const composerProps = {
@@ -1019,6 +865,48 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       ...(quickChatProject ? [{ value: 'chat' as const, label: t`模型对话` }] : []),
     ]}
   />} />;
+
+  /** The new-conversation page, on its own or in a workspace pane. */
+  const renderHome = () => {
+    if (!project && !projectlessTasks && !homeServerId) {
+      return <NoProjects onAddProject={() => ui.set({ addProjectOpen: true })} header={homeHeader} />;
+    }
+    return (
+      <>
+      <NewSessionHome
+        {...composerProps}
+        serverId={homeServerId}
+        serverOptions={homeServerOptions}
+        onSelectServer={selectHomeServer}
+        onOpenLinksSettings={() => openSettingsAt('links')}
+        backendId={quickChat ? 'chat' : homeBackendId}
+        profileId={quickChat ? undefined : homeProfileId}
+        profileCatalogs={quickChat ? undefined : composerProps.profileCatalogs}
+        recentModel={recentModel}
+        project={project}
+        member={activeMember}
+        onOpenMemberConfig={activeMember ? () => setEditingMemberId(activeMember.id) : undefined}
+        referenceProjectId={quickChat ? taskProjectId ?? '' : project?.id ?? ''}
+        sessions={sessions.filter((item) => project ? item.projectId === project.id : projects.some((target) => target.id === item.projectId && target.system === 'task-workspace'))}
+        onSelectProject={selectProject}
+        onChooseDirectory={() => void chooseSessionDirectory(homeServerId)}
+        onOpenDirectory={(path) => void startSessionInDirectory(path)}
+        onCreateWorktree={project && !project.system ? () => void startIsolatedDirectory() : undefined}
+        isolating={creatingWorktree}
+        onOpenShell={() => void openShell()}
+        onAttemptsStarted={onAttemptsStarted}
+        onOpenAttemptGroup={openAttemptGroup}
+        onSelectSession={selectSession}
+        onSessionAction={onSessionAction}
+        header={homeHeader}
+        {...(quickChat ? modelChatHome.composerProps : {})}
+      />
+      {isModelChatHome && !anyPageOpen && customPanelSlot && (
+        <ModelChatHomeInspector home={modelChatHome} slot={customPanelSlot} chrome={customPanelChrome} models={nativeCatalog} />
+      )}
+      </>
+    );
+  };
 
   const sharedSettingsProps = {
     project: quickChat ? undefined : project,
@@ -1207,160 +1095,21 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       : <EmptyState title={availability === 'fresh' ? t`该会话已不存在` : t`无法连接 Riffet 服务器`} />;
   } else if ((!project && !projectlessTasks && !homeServerId) || (selectedSessionId && !project)) {
     content = <NoProjects onAddProject={() => ui.set({ addProjectOpen: true })} header={homeHeader} />;
-  } else if (isModelChatSession && session) {
-    content = (
-      <SessionFrame sessionId={session.id}>
-        <ModelChatSession
-          session={session}
-          catalog={backend}
-          catalogLoading={homeCatalogState.catalogLoading}
-          catalogError={nativeCatalogError}
-          onRetryCatalog={loadCatalog}
-          onSessionChanged={upsertSession}
-          onPromoteToAgent={promoteModelChatToAgent}
-          onError={pushError}
-          renderHeader={renderSessionHeader}
-          onOpenSession={openSessionById}
-          enterBehavior={settings.composerEnterBehavior}
-          panelSlot={customPanelSlot}
-          panelChrome={customPanelChrome}
-        />
-      </SessionFrame>
-    );
-  } else if (session?.kind === 'native') {
-    // The frame stays across conversations; `SessionFrame` mounts each one afresh under its id.
-    content = (
-      <SessionFrame sessionId={session.id}>
-        <NativeSession
-          session={session}
-          {...(focusMessage?.sessionId === session.id ? { focus: focusMessage.focus } : {})}
-          initialRun={nativeRunSeed?.sessionId === session.id ? nativeRunSeed.run : undefined}
-          terminal={nativeTerminal}
-          root={project?.cwd}
-          reopening={startingNativeId === session.id}
-          sendingInitial={false}
-          catalog={nativeCatalog}
-          {...(currentCatalog?.entry.continuations ? { continuations: currentCatalog.entry.continuations } : {})}
-          backendCapabilities={backend?.capabilities}
-          catalogLoading={homeCatalogState.catalogLoading}
-          catalogError={nativeCatalogError}
-          onRetryCatalog={loadCatalog}
-          onReopen={() => void reopenNative(session)}
-          onTerminalChanged={upsertTerminal}
-          onSessionChanged={upsertSession}
-          {...(serverOfObject(session.id) ? {} : { onRememberModel: (model: string) => settingsStore.remember(sessionBackend(session), { model, ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}) }) })}
-          onError={pushError}
-          notificationsEnabled={settings.notifications === true}
-          enterBehavior={settings.composerEnterBehavior}
-          runningBehavior={settings.composerRunningBehavior}
-          sendLaterEnabled={settings.composerSendLater ?? SETTING_DEFAULTS.composerSendLater}
-          sessionReferences={sessionReferences}
-          referenceSessions={sessions}
-          referenceProjects={projects}
-          references={references}
-          onReferencesChange={ui.setReferences}
-          onOpenPath={ui.preview}
-          renderHeader={renderSessionHeader}
-          onLaunched={openLaunched}
-          backends={backends}
-          findSession={findSession}
-          onOpenSession={openSessionById}
-          onAttemptAdopted={onWorktreeMerged}
-          onOpenAttemptGroup={openAttemptGroup}
-          {...(sessionView?.sessionId === session.id ? { initialView: sessionView.view } : {})}
-          onViewChange={(view) => nav.set({ sessionView: { sessionId: session.id, view } })}
-        />
-      </SessionFrame>
-    );
+  } else if (session && (isModelChatSession || session.kind === 'native')) {
+    content = renderWorkbenchSession(sessionShared, {
+      session,
+      modelChat: isModelChatSession,
+      root: project?.cwd,
+      catalog: { backend, models: nativeCatalog, continuations: currentCatalog?.entry.continuations, loading: catalogLoading, error: nativeCatalogError, retry: loadCatalog },
+      backends,
+      references,
+      onReferencesChange: ui.setReferences,
+      onOpenPath: ui.preview,
+      renderHeader: renderSessionHeader,
+      panelSlot: customPanelSlot,
+    });
   } else {
-    const homeChatTokenBreakdown = {
-      systemTokens: homeChatConfig.bareMode ? 0 : estimateTextTokens(homeChatConfig.systemPrompt),
-      pinnedDocsTokens: homeChatDocs.filter((doc) => doc.pinned).reduce((sum, doc) => sum + (doc.tokens || estimateTextTokens(doc.text)), 0),
-      summaryTokens: 0,
-      historyTokens: 0,
-      totalTokens: (homeChatConfig.bareMode ? 0 : estimateTextTokens(homeChatConfig.systemPrompt))
-        + homeChatDocs.filter((doc) => doc.pinned).reduce((sum, doc) => sum + (doc.tokens || estimateTextTokens(doc.text)), 0),
-      budget: homeChatConfig.contextBudget,
-      includedTurnIds: [],
-      droppedTurnIds: [],
-    };
-    const homeChatProtocol = inferModelProtocol(
-      homeChatModel
-      || recentModel
-      || (settings.auxiliaryModels?.chat
-        ? `${settings.auxiliaryModels.chat.backendId}:${settings.auxiliaryModels.chat.profileId}:${settings.auxiliaryModels.chat.model}`
-        : undefined),
-    );
-    content = (
-      <>
-      <NewSessionHome
-        {...composerProps}
-        serverId={homeServerId}
-        serverOptions={homeServerOptions}
-        onSelectServer={selectHomeServer}
-        onOpenLinksSettings={() => openSettingsAt('links')}
-        backendId={quickChat ? 'chat' : homeBackendId}
-        profileId={quickChat ? undefined : homeProfileId}
-        profileCatalogs={quickChat ? undefined : composerProps.profileCatalogs}
-        recentModel={recentModel}
-        project={project}
-        member={activeMember}
-        onOpenMemberConfig={activeMember ? () => setEditingMemberId(activeMember.id) : undefined}
-        referenceProjectId={quickChat ? taskProjectId ?? '' : project?.id ?? ''}
-        sessions={sessions.filter((item) => project ? item.projectId === project.id : projects.some((target) => target.id === item.projectId && target.system === 'task-workspace'))}
-        onSelectProject={selectProject}
-        onChooseDirectory={() => void chooseSessionDirectory(homeServerId)}
-        onOpenDirectory={(path) => void startSessionInDirectory(path)}
-        onCreateWorktree={project && !project.system ? () => void startIsolatedDirectory() : undefined}
-        isolating={creatingWorktree}
-        onOpenShell={() => void openShell()}
-        onAttemptsStarted={onAttemptsStarted}
-        onOpenAttemptGroup={openAttemptGroup}
-        onSelectSession={selectSession}
-        onSessionAction={onSessionAction}
-        header={homeHeader}
-        {...(quickChat ? {
-          modelChatConfig: homeChatConfig,
-          modelChatDocs: homeChatDocs,
-          onUpdateModelChatConfig: updateHomeChatConfig,
-          onOpenModelChatPanel: openHomeChatInspector,
-          onActiveModelChange: setHomeChatModel,
-          onCreate: async (input) => {
-            const ok = await createNative(input);
-            if (ok) {
-              setHomeChatConfig({ ...MODEL_CHAT_DEFAULT_CONFIG });
-              setHomeChatDocs([]);
-            }
-            return ok;
-          },
-        } : {})}
-      />
-      {isModelChatHome && !anyPageOpen && customPanelSlot && createPortal(
-        <ModelChatInspector
-          hideWire
-          tab={homeInspectorTab}
-          onTabChange={setHomeInspectorTab}
-          chrome={customPanelChrome}
-          config={homeChatConfig}
-          protocol={homeChatProtocol}
-          pinnedDocs={homeChatDocs}
-          summary=""
-          tokenBreakdown={homeChatTokenBreakdown}
-          turns={[]}
-          nodes={[]}
-          models={nativeCatalog}
-          selectedWireId={undefined}
-          onSelectWireId={() => undefined}
-          wireCache={{}}
-          wireLoadingId={undefined}
-          onLoadWire={async () => undefined}
-          onUpdateConfig={updateHomeChatConfig}
-          onSetTurnFlags={async () => undefined}
-        />,
-        customPanelSlot,
-      )}
-      </>
-    );
+    content = renderHome();
   }
 
   const renderWorkspaceSession = (targetSession: Session, _pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean) => {
@@ -1398,9 +1147,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         key: `${targetServerId}@${targetSession.projectId}:${targetSession.id}:${targetBackendId}:${targetSession.backendProfileId ?? 'default'}:${targetSession.nativeSessionId ?? ''}`,
       });
     };
-    const targetTerminal = targetSession.kind === 'native'
-      ? terminals.find((item) => item.id === targetSession.terminalId) ?? terminals.find((item) => item.sessionId === targetSession.id && !isShellTerminal(item))
-      : undefined;
     const headerKey = `${targetSession.id}:${targetSession.projectId}:${isRightmostPane ? '1' : '0'}`;
     let targetHeader = paneHeaderRenderers.current.get(headerKey);
     if (!targetHeader) {
@@ -1410,189 +1156,41 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       );
       paneHeaderRenderers.current.set(headerKey, targetHeader);
     }
-    if (targetQuickChat) {
-      return (
-        <SessionFrame sessionId={targetSession.id}>
-          <ModelChatSession
-            session={targetSession}
-            catalog={targetBackend}
-            catalogLoading={targetCatalogLoading}
-            catalogError={targetCatalogError}
-            onRetryCatalog={targetRetryCatalog}
-            onSessionChanged={upsertSession}
-            onPromoteToAgent={promoteModelChatToAgent}
-            onError={pushError}
-            renderHeader={targetHeader}
-            paneActive={isActivePane}
-            onOpenSession={openSessionById}
-            enterBehavior={settings.composerEnterBehavior}
-            panelSlot={isActivePane ? customPanelSlot : null}
-            panelChrome={customPanelChrome}
-          />
-        </SessionFrame>
-      );
-    }
-    if (targetSession.kind !== 'native') {
+    if (!targetQuickChat && targetSession.kind !== 'native') {
       return <NoProjects onAddProject={() => ui.set({ addProjectOpen: true })} header={homeHeader} />;
     }
-    const targetReferences = referencesBySession[targetSession.id] ?? [];
     const targetAssistant = isAssistantProject(targetProject);
-    return (
-      <SessionFrame sessionId={targetSession.id}>
-        <NativeSession
-          session={targetSession}
-          {...(focusMessage?.sessionId === targetSession.id ? { focus: focusMessage.focus } : {})}
-          initialRun={nativeRunSeed?.sessionId === targetSession.id ? nativeRunSeed.run : undefined}
-          terminal={targetTerminal}
-          root={targetProject?.cwd}
-          reopening={startingNativeId === targetSession.id}
-          sendingInitial={false}
-          catalog={targetModels}
-          {...(targetContinuations ? { continuations: targetContinuations } : {})}
-          backendCapabilities={targetBackend?.capabilities}
-          catalogLoading={targetCatalogLoading}
-          catalogError={targetCatalogError}
-          onRetryCatalog={targetRetryCatalog}
-          onReopen={() => void reopenNative(targetSession)}
-          onTerminalChanged={upsertTerminal}
-          onSessionChanged={upsertSession}
-          {...(targetServerId ? {} : { onRememberModel: (model: string) => settingsStore.remember(targetBackendId, { model, ...(targetSession.backendProfileId ? { profileId: targetSession.backendProfileId } : {}) }) })}
-          onError={pushError}
-          notificationsEnabled={settings.notifications === true}
-          enterBehavior={settings.composerEnterBehavior}
-          runningBehavior={settings.composerRunningBehavior}
-          sendLaterEnabled={settings.composerSendLater ?? SETTING_DEFAULTS.composerSendLater}
-          sessionReferences={sessionReferences}
-          referenceSessions={sessions}
-          referenceProjects={projects}
-          references={targetReferences}
-          onReferencesChange={(next) => ui.setReferencesFor(targetSession.id, next)}
-          onOpenPath={(path: string, line?: number) => {
-            if (workspaceMultiPane) {
-              workspace.openFile({ projectId: targetSession.projectId, sessionId: targetSession.id, path, line, view: 'code' });
-            } else ui.preview(path, line);
-          }}
-          {...(targetAssistant ? {} : {
-            onOpenOutputDiff: (output) => {
-              const file = {
-                projectId: targetSession.projectId,
-                sessionId: targetSession.id,
-                path: output.path,
-                preferSession: output.hasSnapshotDiff === true,
-                outsideProject: output.outsideProject === true,
-              };
-              if (workspaceMultiPane) workspace.openFile({ ...file, view: 'diff', diffScope: file.preferSession ? 'session' : 'git' });
-              else setOutputDiff(file);
-            },
-            onOpenFollowDiff: () => workspace.openReview({ split: true }),
-          })}
-          paneActive={isActivePane}
-          renderHeader={targetHeader}
-          onLaunched={openLaunched}
-          backends={targetBackends}
-          findSession={findSession}
-          onOpenSession={openSessionById}
-          onAttemptAdopted={onWorktreeMerged}
-          onOpenAttemptGroup={openAttemptGroup}
-          {...(sessionView?.sessionId === targetSession.id ? { initialView: sessionView.view } : {})}
-          onViewChange={(view) => nav.set({ sessionView: { sessionId: targetSession.id, view } })}
-        />
-      </SessionFrame>
-    );
-  };
-
-  const renderHomeContent = () => {
-    if (!project && !projectlessTasks && !homeServerId) {
-      return <NoProjects onAddProject={() => ui.set({ addProjectOpen: true })} header={homeHeader} />;
-    }
-    const homeChatTokenBreakdown = {
-      systemTokens: homeChatConfig.bareMode ? 0 : estimateTextTokens(homeChatConfig.systemPrompt),
-      pinnedDocsTokens: homeChatDocs.filter((doc) => doc.pinned).reduce((sum, doc) => sum + (doc.tokens || estimateTextTokens(doc.text)), 0),
-      summaryTokens: 0,
-      historyTokens: 0,
-      totalTokens: (homeChatConfig.bareMode ? 0 : estimateTextTokens(homeChatConfig.systemPrompt))
-        + homeChatDocs.filter((doc) => doc.pinned).reduce((sum, doc) => sum + (doc.tokens || estimateTextTokens(doc.text)), 0),
-      budget: homeChatConfig.contextBudget,
-      includedTurnIds: [],
-      droppedTurnIds: [],
-    };
-    const homeChatProtocol = inferModelProtocol(
-      homeChatModel
-      || recentModel
-      || (settings.auxiliaryModels?.chat
-        ? `${settings.auxiliaryModels.chat.backendId}:${settings.auxiliaryModels.chat.profileId}:${settings.auxiliaryModels.chat.model}`
-        : undefined),
-    );
-    return (
-      <>
-      <NewSessionHome
-        {...composerProps}
-        serverId={homeServerId}
-        serverOptions={homeServerOptions}
-        onSelectServer={selectHomeServer}
-        onOpenLinksSettings={() => openSettingsAt('links')}
-        backendId={quickChat ? 'chat' : homeBackendId}
-        profileId={quickChat ? undefined : homeProfileId}
-        profileCatalogs={quickChat ? undefined : composerProps.profileCatalogs}
-        recentModel={recentModel}
-        project={project}
-        member={activeMember}
-        onOpenMemberConfig={activeMember ? () => setEditingMemberId(activeMember.id) : undefined}
-        referenceProjectId={quickChat ? taskProjectId ?? '' : project?.id ?? ''}
-        sessions={sessions.filter((item) => project ? item.projectId === project.id : projects.some((target) => target.id === item.projectId && target.system === 'task-workspace'))}
-        onSelectProject={selectProject}
-        onChooseDirectory={() => void chooseSessionDirectory(homeServerId)}
-        onOpenDirectory={(path) => void startSessionInDirectory(path)}
-        onCreateWorktree={project && !project.system ? () => void startIsolatedDirectory() : undefined}
-        isolating={creatingWorktree}
-        onOpenShell={() => void openShell()}
-        onAttemptsStarted={onAttemptsStarted}
-        onOpenAttemptGroup={openAttemptGroup}
-        onSelectSession={selectSession}
-        onSessionAction={onSessionAction}
-        header={homeHeader}
-        {...(quickChat ? {
-          modelChatConfig: homeChatConfig,
-          modelChatDocs: homeChatDocs,
-          onUpdateModelChatConfig: updateHomeChatConfig,
-          onOpenModelChatPanel: openHomeChatInspector,
-          onActiveModelChange: setHomeChatModel,
-          onCreate: async (input) => {
-            const ok = await createNative(input);
-            if (ok) {
-              setHomeChatConfig({ ...MODEL_CHAT_DEFAULT_CONFIG });
-              setHomeChatDocs([]);
-            }
-            return ok;
-          },
-        } : {})}
-      />
-      {isModelChatHome && !anyPageOpen && customPanelSlot && createPortal(
-        <ModelChatInspector
-          hideWire
-          tab={homeInspectorTab}
-          onTabChange={setHomeInspectorTab}
-          chrome={customPanelChrome}
-          config={homeChatConfig}
-          protocol={homeChatProtocol}
-          pinnedDocs={homeChatDocs}
-          summary=""
-          tokenBreakdown={homeChatTokenBreakdown}
-          turns={[]}
-          nodes={[]}
-          models={nativeCatalog}
-          selectedWireId={undefined}
-          onSelectWireId={() => undefined}
-          wireCache={{}}
-          wireLoadingId={undefined}
-          onLoadWire={async () => undefined}
-          onUpdateConfig={updateHomeChatConfig}
-          onSetTurnFlags={async () => undefined}
-        />,
-        customPanelSlot,
-      )}
-      </>
-    );
+    return renderWorkbenchSession(sessionShared, {
+      session: targetSession,
+      modelChat: targetQuickChat,
+      root: targetProject?.cwd,
+      catalog: { backend: targetBackend, models: targetModels, continuations: targetContinuations, loading: targetCatalogLoading, error: targetCatalogError, retry: targetRetryCatalog },
+      backends: targetBackends,
+      references: referencesBySession[targetSession.id] ?? [],
+      onReferencesChange: (next) => ui.setReferencesFor(targetSession.id, next),
+      onOpenPath: (path, line) => {
+        if (workspaceMultiPane) {
+          workspace.openFile({ projectId: targetSession.projectId, sessionId: targetSession.id, path, line, view: 'code' });
+        } else ui.preview(path, line);
+      },
+      ...(targetAssistant ? {} : {
+        onOpenOutputDiff: (output) => {
+          const file = {
+            projectId: targetSession.projectId,
+            sessionId: targetSession.id,
+            path: output.path,
+            preferSession: output.hasSnapshotDiff === true,
+            outsideProject: output.outsideProject === true,
+          };
+          if (workspaceMultiPane) workspace.openFile({ ...file, view: 'diff', diffScope: file.preferSession ? 'session' : 'git' });
+          else setOutputDiff(file);
+        },
+        onOpenFollowDiff: () => workspace.openReview({ split: true }),
+      }),
+      renderHeader: targetHeader,
+      paneActive: isActivePane,
+      panelSlot: isActivePane ? customPanelSlot : null,
+    });
   };
 
   const mainContent = useWorkspaceCanvas ? (
@@ -1603,98 +1201,10 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       onExpandSidebar={expandSidebar}
       onNewSession={newSession}
       renderSession={renderWorkspaceSession}
-      renderHome={() => renderHomeContent()}
+      renderHome={() => renderHome()}
       onError={pushError}
     />
   ) : content;
-
-  const shownTab = () => shownView(sidebarViews, ui.get().panelTab)?.id;
-  const panelShows = (tab: string) => ui.get().panelOpen && shownTab() === tab;
-  const composerShown = !attemptsGroupId && !pageOpen && Boolean(project) && !session?.archivedAt;
-  /** Built when the palette opens, so the labels describe the workbench as it is then. */
-  const paletteActions = (): PaletteAction[] => [
-    { id: 'new-session', label: t`新建会话`, keywords: 'new conversation', icon: <IconMessageCirclePlus className="size-4 shrink-0 text-fg-3" />, run: newSession },
-    ...(assistantProject ? [{ id: 'open-assistant', label: t`打开个人助理`, keywords: 'assistant', icon: <IconBot className="size-4 shrink-0 text-fg-3" />, run: openAssistant }] : []),
-    // i18n-ignore: search keywords in both languages, not interface text
-    { id: 'open-stats', label: t`打开统计`, keywords: 'stats statistics 统计 用量', icon: <IconChartColumn className="size-4 shrink-0 text-fg-3" />, run: () => openPage('stats') },
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...(workItemsSupported ? [{ id: 'open-work-items', label: t`打开任务看板`, keywords: 'tasks board kanban inbox 任务 看板 收件箱', icon: <IconSquareKanban className="size-4 shrink-0 text-fg-3" />, run: () => openPage('tasks') }] : []),
-    // i18n-ignore: search keywords in both languages, not interface text
-    { id: 'open-automations', label: t`打开自动化`, keywords: 'automations templates schedules cron 模板 定时', icon: <IconCalendarClock className="size-4 shrink-0 text-fg-3" />, run: () => openPage('automations') },
-    // i18n-ignore: search keywords in both languages, not interface text
-    { id: 'open-council', label: t`打开模型协作`, keywords: 'council debate prism insight 模型协作 讨论 辩论 审阅', icon: <IconMessagesSquare className="size-4 shrink-0 text-fg-3" />, run: () => openPage('council') },
-    // i18n-ignore: search keywords in both languages, not interface text
-    { id: 'open-marks', label: t`打开收藏夹`, keywords: 'marks bookmarks highlights saved 收藏 收藏夹 高亮 书签', icon: <IconBookmark className="size-4 shrink-0 text-fg-3" />, run: () => openPage('marks') },
-    { id: 'open-plugins', label: t`管理插件`, keywords: 'plugins install packages', icon: <IconPuzzle className="size-4 shrink-0 text-fg-3" />, run: () => openPage('plugins') },
-    ...mainViews.map((view) => {
-      const Icon = viewIcon(view);
-      return { id: `open-view:${view.id}`, label: view.title, keywords: `plugin view ${view.id} ${view.title}`, icon: <Icon className="size-4 shrink-0 text-fg-3" />, run: () => openMainView(view.id) };
-    }),
-    // i18n-ignore: search keywords in both languages, not interface text
-    { id: 'open-extensions', label: t`打开扩展管理`, keywords: 'extensions skills mcp plugins hooks rules commands 拓展 扩展 管理', icon: <IconWrench className="size-4 shrink-0 text-fg-3" />, run: () => openPage('extensions') },
-    // i18n-ignore: search keywords in both languages, not interface text
-    { id: 'toggle-sidebar', label: desktop ? (sidebarCollapsed ? t`展开侧栏` : t`收起侧栏`) : t`打开侧栏`, keywords: 'sidebar 侧栏', icon: <IconPanelLeft className="size-4 shrink-0 text-fg-3" />, run: () => { if (desktop) ui.setSidebarCollapsed((value) => !value); else ui.setMobileSidebar((value) => !value); } },
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...(quickChat || isAssistantProject(project) ? [] : [{ id: 'toggle-terminal', label: ui.get().dockOpen ? t`隐藏终端` : t`显示终端`, keywords: 'terminal 终端', icon: <IconTerminal className="size-4 shrink-0 text-fg-3" />, run: () => { void nav.navigate(() => ui.setDockOpen((value) => !value)); } }]),
-    ...(project && !quickChat && !pageOpen ? [
-      // i18n-ignore: search keywords in both languages, not interface text
-      ...(sidebarViews.some((view) => view.id === 'changes') ? [{ id: 'toggle-changes', label: panelShows('changes') ? t`收起变更面板` : t`打开变更面板`, keywords: 'git diff changes panel 变更 改动 差异', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => togglePanelTab(ui, 'changes', shownTab()) }] : []),
-      // i18n-ignore: search keywords in both languages, not interface text
-      ...(sidebarViews.some((view) => view.id === 'files') ? [{ id: 'toggle-files', label: panelShows('files') ? t`收起文件面板` : t`打开文件面板`, keywords: 'files explorer panel 文件 目录', icon: <IconFolder className="size-4 shrink-0 text-fg-3" />, run: () => togglePanelTab(ui, 'files', shownTab()) }] : []),
-    ] : []),
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...(!pageOpen && !attemptsGroupId && !session?.archivedAt && runnerFits() ? [{ id: 'open-runner', label: t`黑马跑酷`, keywords: 'game runner horse dino 游戏 小游戏 跑酷 黑马', icon: <BrandMark forceDefault className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => openRunner() }] : []),
-    // i18n-ignore: search keywords in both languages, not interface text
-    { id: 'toggle-color-mode', label: t`切换浅色 / 深色`, keywords: 'theme dark light appearance 主题 明暗 深色 浅色', icon: <IconMoon className="size-4 shrink-0 text-fg-3" />, run: () => setThemeMode(document.documentElement.classList.contains('dark') ? 'light' : 'dark') },
-    ...(desktop && !anyPageOpen && !assistantPage ? [
-      // i18n-ignore: search keywords in both languages, not interface text
-      { id: 'pane-split', label: t`分屏打开当前标签`, keywords: 'split pane right bottom 分屏 拆分 窗格 上下 左右', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.splitCurrent() },
-      ...(workspaceMultiPane ? (() => {
-        const mainEl = document.querySelector<HTMLElement>('[data-workspace-orientation]');
-        const width = mainEl?.clientWidth ?? window.innerWidth;
-        const height = mainEl?.clientHeight ?? window.innerHeight;
-        const currentOrientation = resolveSplitOrientation(workspace.get().splitOrientation, width, height);
-        const isVertical = currentOrientation === 'vertical';
-        const canToggle = isVertical
-          ? width >= WORKSPACE_PANE_BUDGET.minPaneWidthPx * 2
-          : height >= WORKSPACE_PANE_BUDGET.minPaneHeightPx * 2;
-        return [
-          ...(canToggle ? [
-            // i18n-ignore: search keywords in both languages, not interface text
-            { id: 'pane-toggle-orientation', label: isVertical ? t`切换为左右分屏` : t`切换为上下分屏`, keywords: 'split orientation vertical horizontal portrait landscape 分屏 方向 上下 左右 竖屏 横屏', icon: isVertical ? <IconColumns2 className="size-4 shrink-0 text-fg-3" /> : <IconRows2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.toggleSplitOrientation(currentOrientation) },
-          ] : []),
-          ...(workspace.get().splitOrientation !== 'auto' ? [
-            // i18n-ignore: search keywords in both languages, not interface text
-            { id: 'pane-reset-orientation', label: t`分屏方向：跟随窗口`, keywords: 'split orientation auto reset portrait landscape 分屏 自动 方向 竖屏', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.setSplitOrientation('auto') },
-          ] : []),
-        ];
-      })() : []),
-      // i18n-ignore: search keywords in both languages, not interface text
-      { id: 'open-follow-diff', label: t`并排跟随会话改动`, keywords: 'follow diff review outputs 联动 审阅 产出 差异 跟随', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => workspace.openFollowDiff({ split: true }) },
-    ] : []),
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...(session && !session.archivedAt ? [{ id: 'focus-composer', label: t`聚焦输入框`, keywords: 'composer input focus 输入 消息', icon: <IconPencilLine className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => {
-      const scope = (activeSessionPaneId ? document.querySelector(`[data-pane-id="${activeSessionPaneId}"]`) : null) ?? document;
-      scope.querySelector<HTMLTextAreaElement>('textarea[data-composer-input]')?.focus();
-    } }] : []),
-    // Opens the composer's model list; `ModelPicker` has no handle on it other than its trigger.
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...(composerShown ? [{ id: 'choose-model', label: t({ message: '选择模型', context: 'workbench-choose-model-action' }), keywords: 'model 模型 切换', icon: <IconBrain className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => {
-      const scope = (activeSessionPaneId ? document.querySelector(`[data-pane-id="${activeSessionPaneId}"]`) : null) ?? document.querySelector('main') ?? document;
-      const trigger = scope.querySelector<HTMLButtonElement>('button[data-model-picker]:not(:disabled)');
-      trigger?.focus();
-      trigger?.click();
-    } }] : []),
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...(session && ['starting', 'running', 'waiting'].includes(session.state) ? [{ id: 'stop-run', label: t`停止当前运行`, keywords: 'stop cancel interrupt 停止 中断', icon: <IconSquare className="size-4 shrink-0 text-fg-3" />, run: () => { if (!sendSessionCommand(session.id, 'stop')) void api.cancelSession(session.id).catch((error) => pushError(errorMessage(error, t({ message: '无法停止', context: 'workbench-stop-failed' })))); } }] : []),
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...(session ? [{ id: 'archive-session', label: session.archivedAt ? t`恢复当前会话` : t`归档当前会话`, keywords: 'archive restore 归档 恢复', icon: <IconArchive className="size-4 shrink-0 text-fg-3" />, run: () => void sessionAction(session, 'archive') }] : []),
-    ...pluginCommands.actions(),
-    { id: 'open-settings', label: t`打开设置`, keywords: 'settings preferences', icon: <IconSettings className="size-4 shrink-0 text-fg-3" />, run: () => openSettingsAt() },
-    // The palette and the settings navigation list the same pages, matching section keywords too.
-    // i18n-ignore: search keywords in both languages, not interface text
-    ...settingsSections.map(({ id, label, keywords, icon: Icon }) => ({ id: `settings:${id}`, label: t`设置：${label}`, keywords: `settings 设置 ${label} ${keywords}`, icon: <Icon className="size-4 shrink-0 text-fg-3" />, run: () => openSettingsAt(id) })),
-  ];
 
   // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
   const panelMaximized = panelFullscreen && desktop;

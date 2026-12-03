@@ -145,7 +145,7 @@ msgstr "低饱和绿色系，暖而沉稳。"
 msgid "侧栏"
 msgstr "侧栏"
 
-#: src/lib/api.ts
+#: src/lib/api/native-outbox.ts
 #: src/lib/native-outbox-storage.ts
 msgid "保存的消息存在冲突，无法重试"
 msgstr "保存的消息存在冲突，无法重试"
@@ -776,11 +776,11 @@ msgstr "蓝"
 msgid "蓝色"
 msgstr "蓝色"
 
-#: src/lib/api.ts
+#: src/lib/api/native-outbox.ts
 msgid "补充消息的发送记录不完整，请恢复内容后重试"
 msgstr "补充消息的发送记录不完整，请恢复内容后重试"
 
-#: src/lib/api.ts
+#: src/lib/api/native-outbox.ts
 msgid "补充消息的发送记录无法读取，请恢复内容后重试"
 msgstr "补充消息的发送记录无法读取，请恢复内容后重试"
 

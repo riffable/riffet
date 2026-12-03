@@ -2,164 +2,61 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { withShownTitle } from './shown-title';
 import type {
-  ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult,
-  ListRevisions, SessionListDelta,
-  AgentMember, AgentMemberCreate, AgentMemberList, AgentMemberUpdate, AgentMemberUserProfile,
-  AssistantDelegation, AssistantDelegationTrigger, AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList, NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief, WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
-  CommandObservation,
-  ActionStep,
-  ApiError,
-  BuildInfo,
-  DeviceInfo, PushKeyInput, PushKeyStatus,
-  LinkAuditEntry, LinkInfo, LinkInviteRequest, LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkUpdateRequest, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
-  CouncilContinueRequest, CouncilCreateRequest, CouncilDiscussion, CouncilExportRequest, CouncilExportResult, CouncilPatchRequest, CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest,
-  ChannelAccountInfo, ChannelAccountInput, ChannelBindCode, ChannelChat, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
-  UpdateCheck,
-  ExtensionContext, ExtensionInventory, ExtensionDetail, ExtensionDocument, ExtensionManagementCapabilities, ExtensionActionRequest, ExtensionActionResult, ExtensionRuntimeReport,
-  NativeBackendUsage,
-  OwnerAvatarGenerateRequest,
-  OwnerAvatarStyle,
-  OwnerAvatarUpload,
-  OwnerInfo,
-  OwnerUpdate,
-  NativeRuntimeActionRequest,
-  NativeTurnTarget,
-  SessionOutputDiff,
-  NativeStopRequest,
-  NativeRunRecovery,
-  SessionReferenceInput,
-  AgentMention,
-  AgentCall,
-  NativeSlashCatalog,
-  ApprovalMode,
-  AppSettings,
-  AppSettingsUpdate,
-  AuxiliaryModelOption,
-  AuxiliaryModelPurpose,
-  AuxiliaryModelRef,
-  HandoffDraft,
-  DiscussionCreateRequest,
-  Attachment,
-  AttemptComparison,
-  AttemptGroup,
-  BranchInfo,
-  Checkpoint,
-  CheckpointChange,
-  ConfigFile,
-  FileEntry,
-  FilePreview,
-  FileVersion,
-  FileDeletion,
-  FolderFavorite,
-  FolderFavoritesResponse,
-  PluginDefaultsUpdate,
-  PluginDescriptor,
-  PluginsResponse,
-  PluginMarketList,
-  PluginUpdate,
-  GitCommitDetail,
-  GitDiff,
-  GitDiscardResult,
-  GitLineChange,
-  GitLog,
-  GitRefs,
-  GitStatus,
-  LaunchTarget,
-  Mark,
-  MarkCreateRequest,
-  MarkFacets,
-  MarkListPage,
-  MarkListQuery,
-  MarkLocation,
-  MarkPrompt,
-  MarkUpdateRequest,
-  MergeResult,
-  MachineReport,
-  ModelInfo,
-  NativeBackendId,
-  ServiceMonitorSnapshot,
-  StorageReport,
-  StatsDashboard,
-  StatsGranularity,
-  StatsLatency,
-  StatsRunsPage,
-  StatsSeries,
-  StatsSeriesMetric,
-  StatsSplit,
-  AuxiliaryInspectResponse,
-  ModelLeaderboardCategory,
-  ModelLeaderboardResponse,
-  ModelLeaderboardSource,
-  ModelProbePreset,
-  ModelProbeResult,
-  LoadedExtensions,
-  NativeBackendCatalogEntry,
-  NativeBackendProfilesResponse,
-  NativeBackendProfileSettings,
-  NativeBackendProfileSettingsUpdate,
-  NativeModelSource, NativeModelApiProtocol,
-  NativeInteraction as ContractNativeInteraction,
-  NativeInteractionResponse as ContractNativeInteractionResponse,
-  NativeInteractionResult as ContractNativeInteractionResult,
-  NativeHistoryState as ContractNativeHistoryState,
-  PullRequestStatus,
-  Automation,
-  AutomationRun,
-  AutomationTrigger,
-  PushResult,
-  ReviewComment,
-  Run,
-  SearchHit,
-  CodeDefinitions,
-  CodeReferences,
-  Session,
-  ExternalSessionDirectory,
-  ExternalSessionPage,
-  SessionDeletionPreview,
-  SessionDeletionReceipt,
-  ToolGroupId,
-  TerminalGridDiagnostics,
-  TerminalInfo,
-  TerminalAppearance,
-  TerminalAttachmentPaste,
-  TerminalPasteResult,
-  AppearanceCatalog,
-  ThemeLibrary,
-  ThemeLibraryUpdate,
-  WorkbenchEvent,
-  WorktreeComparison,
-  WorktreeInfo,
-  ReleaseNotes,
-  ClientAccess,
-  ModelChatConfigPatch,
-  ModelChatSendRequest,
-  ModelChatTreeSnapshot,
-  ModelChatWireRecord,
+  ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
+  AgentMember, AgentMemberCreate, AgentMemberList, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
+  AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList,
+  NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
+  WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
+  CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, LinkAuditEntry, LinkInfo, LinkInviteRequest,
+  LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkUpdateRequest, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
+  CouncilContinueRequest, CouncilCreateRequest, CouncilDiscussion, CouncilExportRequest, CouncilExportResult, CouncilPatchRequest,
+  CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest, ChannelAccountInfo, ChannelAccountInput, ChannelBindCode,
+  ChannelChat, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState, UpdateCheck,
+  ExtensionContext, ExtensionInventory, ExtensionDetail, ExtensionDocument, ExtensionManagementCapabilities, ExtensionActionRequest,
+  ExtensionActionResult, ExtensionRuntimeReport, NativeBackendUsage, OwnerAvatarGenerateRequest, OwnerAvatarStyle, OwnerAvatarUpload,
+  OwnerInfo, OwnerUpdate, NativeRuntimeActionRequest, NativeTurnTarget, SessionOutputDiff, NativeStopRequest, NativeRunRecovery, AgentCall,
+  NativeSlashCatalog, ApprovalMode, AppSettings, AppSettingsUpdate, AuxiliaryModelOption, AuxiliaryModelPurpose, AuxiliaryModelRef,
+  HandoffDraft, DiscussionCreateRequest, Attachment, AttemptComparison, AttemptGroup, BranchInfo, Checkpoint, CheckpointChange, ConfigFile,
+  FileEntry, FilePreview, FileVersion, FileDeletion, FolderFavorite, FolderFavoritesResponse, PluginDefaultsUpdate, PluginDescriptor,
+  PluginsResponse, PluginMarketList, PluginUpdate, GitCommitDetail, GitDiff, GitDiscardResult, GitLineChange, GitLog, GitRefs, GitStatus,
+  LaunchTarget, Mark, MarkCreateRequest, MarkFacets, MarkListPage, MarkListQuery, MarkLocation, MarkPrompt, MarkUpdateRequest, MergeResult,
+  MachineReport, ModelInfo, NativeBackendId, ServiceMonitorSnapshot, StorageReport, StatsDashboard, StatsGranularity, StatsLatency,
+  StatsRunsPage, StatsSeries, StatsSeriesMetric, StatsSplit, AuxiliaryInspectResponse, ModelLeaderboardCategory, ModelLeaderboardResponse,
+  ModelLeaderboardSource, ModelProbePreset, ModelProbeResult, LoadedExtensions, NativeBackendCatalogEntry, NativeBackendProfilesResponse,
+  NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, NativeModelSource, NativeModelApiProtocol,
+  NativeInteraction as ContractNativeInteraction, NativeInteractionResponse as ContractNativeInteractionResponse,
+  NativeInteractionResult as ContractNativeInteractionResult, NativeHistoryState as ContractNativeHistoryState, PullRequestStatus, Automation,
+  AutomationRun, AutomationTrigger, PushResult, ReviewComment, Run, SearchHit, CodeDefinitions, CodeReferences, Session,
+  ExternalSessionDirectory, ExternalSessionPage, SessionDeletionPreview, SessionDeletionReceipt, ToolGroupId, TerminalGridDiagnostics,
+  TerminalInfo, TerminalAppearance, TerminalAttachmentPaste, TerminalPasteResult, AppearanceCatalog, ThemeLibrary, ThemeLibraryUpdate,
+  WorkbenchEvent, WorktreeComparison, WorktreeInfo, ReleaseNotes, ClientAccess, ModelChatConfigPatch, ModelChatSendRequest,
+  ModelChatTreeSnapshot, ModelChatWireRecord,
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
 import { registerBounded } from './cache-registry';
-import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_APPEARANCE_HEADER, TERMINAL_BINARY_PROTOCOL } from '@contracts';
-import { pageTerminalAppearance } from './terminal-theme';
+import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_BINARY_PROTOCOL } from '@contracts';
 import { HttpError } from './errors';
 import { newId } from './utils';
 import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
-import { readNativeOutbox, removeNativeOutbox, writeNativeOutbox } from './native-outbox-storage';
+import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures, workbenchPost } from './api/transport';
+import type { PromptContextReference } from './api/context-references';
+import { isSteerEntry, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry, type NativeSessionCreateInput, type NativeSteerInput } from './api/native-outbox';
 
-/**
- * What this web client can decode. Every request names it in the features header; a stream that
- * cannot set headers (the browser's `EventSource`) carries the same value in its URL instead.
- */
+// The request layer's protocol subdomains; callers keep importing them from here.
+export { CLIENT_FEATURES, etagRevision, onSessionDeletedResponse, onUnauthenticated, readSseStream, request, requestResponse, setCsrfToken, withClientFeatures, type ConditionalList } from './api/transport';
+export { isUnreachable, SERVER_UNAVAILABLE_CODES, subscribeServerReachability, type ServerReachabilityEvent } from './api/reachability';
+export {
+  isAgentReference, isFileReference, isSessionReference, mergeRestoredReferences, messageContext, restoreContext, restoreNewSessionContext, sameContextReference,
+  type AgentContextReference, type FileContextReference, type PromptContextReference, type SessionContextReference,
+} from './api/context-references';
+export {
+  listNativeCreateRequests, listNativeSendRequests, nativeSteerInput, removeNativeCreateRequest, removeNativeSendRequest, saveNativeCreateRequest, saveNativeSendRequest,
+  type NativeMessageInput, type NativeSendOutboxEntry, type NativeSessionCreateInput, type NativeSteerInput,
+} from './api/native-outbox';
+export { HttpError };
+
 /** The plugin page's item kinds this client draws beyond the base six (`PluginPageView`). */
 const PAGE_KINDS = `${PLUGIN_PAGE_KINDS_PARAM}=${PLUGIN_PAGE_EXTRA_KINDS.join(',')}`;
-
-export const CLIENT_FEATURES = 'quick-chat,pi-agent,antigravity-agent,projectless-tasks,plugin-agents,session-references-v1';
-
-/** Native browser loads cannot send the feature header used by JSON requests. Also addresses the path to its server. */
-export function withClientFeatures(path: string): string {
-  const [url, hash] = serverPath(path).split('#', 2);
-  const separator = url.includes('?') ? '&' : '?';
-  return `${url}${separator}features=${encodeURIComponent(CLIENT_FEATURES)}${hash ? `#${hash}` : ''}`;
-}
 
 const IMAGE_DISPLAY_ROUTE = /^(\/api\/(?:servers\/[^/?#]+\/)?(?:projects\/[^/?#]+\/file\/image|sessions\/[^/?#]+\/media|attachments\/[^/?#]+))(\?[^#]*)?(#.*)?$/;
 
@@ -275,192 +172,15 @@ export interface BrowseResult { path: string; parent?: string; home: string; ent
  */
 export interface PickDirectoryResult { supported: boolean; cancelled: boolean; path?: string; }
 
-export interface FileContextReference { kind?: 'file'; path: string; line?: number; text?: string; inline?: boolean; }
-export interface SessionContextReference extends SessionReferenceInput {
-  title?: string;
-  backendId?: NativeBackendId;
-  inline?: boolean;
-  path?: never;
-  line?: never;
-  text?: never;
-}
-/** An @-mentioned Agent the conversation may call (docs/AGENT-CALLS.md); `label` is for the chip only. */
-export interface AgentContextReference extends AgentMention {
-  kind: 'agent';
-  label?: string;
-  path?: never;
-  line?: never;
-  text?: never;
-}
-export type PromptContextReference = FileContextReference | SessionContextReference | AgentContextReference;
-export const isSessionReference = (reference: PromptContextReference): reference is SessionContextReference => reference.kind === 'session';
-export const isAgentReference = (reference: PromptContextReference): reference is AgentContextReference => reference.kind === 'agent';
-export const isFileReference = (reference: PromptContextReference): reference is FileContextReference => reference.kind !== 'session' && reference.kind !== 'agent';
-export const sameContextReference = (left: PromptContextReference, right: PromptContextReference): boolean => isSessionReference(left)
-  ? isSessionReference(right) && left.sessionId === right.sessionId
-  // One mention per team member or per Agent: its provider and model are a choice on the chip, not another mention.
-  : isAgentReference(left)
-    ? isAgentReference(right) && (left.memberId || right.memberId ? left.memberId === right.memberId : left.backendId === right.backendId)
-  : isFileReference(right) && left.path === right.path && left.line === right.line;
-export function mergeRestoredReferences(current: PromptContextReference[], restored: PromptContextReference[]): PromptContextReference[] {
-  return [...restored, ...current.filter(item => !restored.some(reference => sameContextReference(reference, item)))];
-}
-export function messageContext(references: readonly PromptContextReference[]): Pick<NativeMessageInput, 'context' | 'references' | 'agents'> {
-  const context = references.filter(isFileReference).map(({ path, line }) => ({ path, ...(line === undefined ? {} : { line }) }));
-  const sessions = references.filter(isSessionReference).map(({ sessionId, fromRunId }) => ({ kind: 'session' as const, sessionId, ...(fromRunId ? { fromRunId } : {}) }));
-  const agents = references.filter(isAgentReference).map(({ backendId, backendProfileId, model, memberId, label }) => ({
-    backendId,
-    ...(backendProfileId ? { backendProfileId } : {}),
-    ...(model ? { model } : {}),
-    ...(memberId ? { memberId } : {}),
-    ...(memberId && label ? { label } : {}),
-  }));
-  return { ...(context.length ? { context } : {}), ...(sessions.length ? { references: sessions } : {}), ...(agents.length ? { agents } : {}) };
-}
-export function restoreContext(input: Pick<NativeMessageInput, 'context' | 'references' | 'agents'>, run?: Run): PromptContextReference[] {
-  return [...input.context ?? [], ...input.references?.map(item => {
-    const captured = run?.native?.contextSnapshots?.find(snapshot => snapshot.sessionId === item.sessionId);
-    // Exact recovery retains the previously chosen version even when this local Run has no receipt yet.
-    return { ...item, ...(captured ? { title: captured.title, backendId: captured.backendId, fromRunId: run!.id } : {}) };
-  }) ?? [], ...input.agents?.map(item => ({ kind: 'agent' as const, ...item })) ?? []];
-}
-
-/** An editable new-recipient draft starts from source identity, never another recipient's Run. */
-export function restoreNewSessionContext(input: Pick<NativeMessageInput, 'context' | 'references' | 'agents'>): PromptContextReference[] {
-  return restoreContext(input).map(reference => {
-    if (!isSessionReference(reference)) return reference;
-    const { fromRunId: _previousRecipient, ...source } = reference;
-    return source;
-  });
-}
-
-export interface NativeMessageInput {
-  commandId: string;
-  text: string;
-  attachments?: Array<{ id: string }>;
-  context?: FileContextReference[];
-  references?: SessionReferenceInput[];
-  agents?: AgentMention[];
-  expectedConfigRevision?: number;
-  stop?: NativeStopRequest;
-}
-
-export interface NativeSteerInput extends Omit<NativeMessageInput, 'expectedConfigRevision' | 'stop'> { target: NativeTurnTarget; }
-
-export interface NativeSessionCreateInput {
-  /** Local acknowledgement only; omitted from the create protocol. */
-  draftCleared?: boolean;
-  rejected?: boolean;
-  invalidReason?: string;
-  backendId?: NativeBackendId;
-  backendProfileId?: string;
-  clientSessionId: string;
-  projectId?: string;
-  projectless?: boolean;
-  title?: string;
-  model?: string;
-  mode?: string;
-  approval?: string;
-  /** The phones (`device:<id>`) the agent may control; absent or empty means none. */
-  toolGroups?: ToolGroupId[];
-  /** MCP servers and skills switched off for this conversation, `mcp:<name>` / `skill:<name>`; absent or empty means all on. */
-  extensionsOff?: string[];
-  /** The 任务 this conversation starts; absent, it belongs to none. */
-  workItemId?: string;
-  /** The team member that owns this conversation (docs/TEAM.md). */
-  agentMemberId?: string;
-  /** Optional initial Model Chat configuration applied before the first turn dispatches. */
-  chatConfig?: ModelChatConfigPatch;
-  initialMessage: NativeMessageInput;
-}
-
 export interface NativeSessionCreateResult { session: Session; run: Run; project?: ProjectRecord; }
 export interface ForkSessionResult { session: Session; run?: Run; project?: ProjectRecord; }
-export interface NativeSendOutboxEntry { sessionId: string; body: NativeMessageInput; createdAt: string; mode?: 'interrupt'; steerTarget?: NativeTurnTarget; sourceRunId?: string; ownerRunId?: string; version?: 2; invalidReason?: string; }
 
 let sessionReferencesSupported: boolean | undefined;
-
-const nativeCreateOutboxPrefix = 'riffet.native-create.';
-const nativeSendOutboxPrefix = 'riffet.native-send.';
-const nativeSteerOutboxPrefix = 'riffet.native-steer.v2.';
-
-/** Persist before POST so an uncertain HTTP result can be retried with the same idempotency keys. */
-export function saveNativeCreateRequest(body: NativeSessionCreateInput): void {
-  writeNativeOutbox(`${nativeCreateOutboxPrefix}${body.clientSessionId}`, JSON.stringify(body));
-}
-
-export function removeNativeCreateRequest(clientSessionId: string): void {
-  removeNativeOutbox(`${nativeCreateOutboxPrefix}${clientSessionId}`);
-}
-
-export function listNativeCreateRequests(): NativeSessionCreateInput[] {
-  const result = new Map<string, NativeSessionCreateInput>();
-  for (const { value } of readNativeOutbox([nativeCreateOutboxPrefix])) {
-    try {
-      const parsed = JSON.parse(value) as NativeSessionCreateInput | null;
-      if (!parsed?.clientSessionId || !parsed.initialMessage?.commandId || !(parsed.projectId || parsed.projectless === true)) continue;
-      const prior = result.get(parsed.clientSessionId);
-      const input = ({ draftCleared: _draft, rejected: _rejected, invalidReason: _reason, ...body }: NativeSessionCreateInput) => JSON.stringify(body);
-      if (prior && input(prior) !== input(parsed)) prior.invalidReason = i18n._(msg`保存的消息存在冲突，无法重试`);
-      else result.set(parsed.clientSessionId, { ...parsed, ...(prior?.draftCleared ? { draftCleared: true } : {}), ...(prior?.rejected ? { rejected: true, invalidReason: prior.invalidReason } : {}) });
-    } catch { /* Retain unreadable recovery records. */ }
-  }
-  return [...result.values()];
-}
-
-const nativeSendOutboxKey = (sessionId: string, commandId: string, steer = false) => `${steer ? nativeSteerOutboxPrefix : nativeSendOutboxPrefix}${sessionId}.${commandId}`;
-
-function validSteerTarget(target: NativeTurnTarget | undefined): boolean {
-  return Boolean(target && typeof target.nativeSessionId === 'string' && target.nativeSessionId && typeof target.turnId === 'string' && target.turnId);
-}
-
-/** The dedicated mapper is shared by first send and retry; it cannot acquire current config/target. */
-export function nativeSteerInput(entry: NativeSendOutboxEntry): NativeSteerInput {
-  if (entry.invalidReason || entry.version !== 2 || !validSteerTarget(entry.steerTarget) || entry.mode || entry.body.expectedConfigRevision !== undefined || entry.body.stop !== undefined || entry.sourceRunId !== undefined && (typeof entry.sourceRunId !== 'string' || !entry.sourceRunId)) {
-    throw new Error(entry.invalidReason ?? i18n._(msg`补充消息的发送记录不完整，请恢复内容后重试`));
-  }
-  const { commandId, text, attachments, context, references, agents } = entry.body;
-  return { commandId, text, ...(attachments ? { attachments } : {}), ...(context ? { context } : {}), ...(references ? { references } : {}), ...(agents ? { agents } : {}), target: { nativeSessionId: entry.steerTarget!.nativeSessionId, turnId: entry.steerTarget!.turnId } };
-}
-
-export function saveNativeSendRequest(entry: NativeSendOutboxEntry): void {
-  if (!entry.invalidReason && (entry.steerTarget || entry.version !== undefined || entry.sourceRunId !== undefined)) nativeSteerInput(entry);
-  writeNativeOutbox(nativeSendOutboxKey(entry.sessionId, entry.body.commandId, Boolean(entry.steerTarget || entry.version !== undefined || entry.sourceRunId !== undefined)), JSON.stringify(entry));
-}
-
-export function removeNativeSendRequest(sessionId: string, commandId: string): void {
-  removeNativeOutbox(nativeSendOutboxKey(sessionId, commandId));
-  removeNativeOutbox(nativeSendOutboxKey(sessionId, commandId, true));
-}
-
-export function listNativeSendRequests(sessionId: string): NativeSendOutboxEntry[] {
-  const prefixes = [nativeSendOutboxPrefix, nativeSteerOutboxPrefix].map(prefix => `${prefix}${sessionId}.`);
-  const result = new Map<string, NativeSendOutboxEntry>();
-  for (const { key, value } of readNativeOutbox(prefixes)) {
-    try {
-      const parsed = JSON.parse(value) as NativeSendOutboxEntry | null;
-      if (parsed?.sessionId !== sessionId || !parsed.body?.commandId || typeof parsed.body.text !== 'string') continue;
-      const steer = key.startsWith(nativeSteerOutboxPrefix);
-      if (steer) {
-        try { nativeSteerInput(parsed); }
-        catch { parsed.invalidReason ??= i18n._(msg`补充消息的发送记录不完整，请恢复内容后重试`); }
-      } else if (parsed.steerTarget || parsed.version !== undefined || parsed.sourceRunId !== undefined) {
-        parsed.invalidReason = i18n._(msg`补充消息的发送记录无法读取，请恢复内容后重试`);
-      }
-      const prior = result.get(parsed.body.commandId);
-      if (prior && JSON.stringify(prior) !== JSON.stringify(parsed)) prior.invalidReason = i18n._(msg`保存的消息存在冲突，无法重试`);
-      else result.set(parsed.body.commandId, parsed);
-    } catch {
-      // Retain unreadable records for recovery; never turn them into ordinary sends.
-    }
-  }
-  return [...result.values()];
-}
 
 /** Replays the persisted action exactly, including after a reload or a lost HTTP response. */
 export function submitNativeSendRequest(entry: NativeSendOutboxEntry, workbenchConnectionId?: string): Promise<Run> {
   if (entry.invalidReason) return Promise.reject(new Error(entry.invalidReason));
-  if (entry.steerTarget || entry.version !== undefined || entry.sourceRunId !== undefined) {
+  if (isSteerEntry(entry)) {
     const input = nativeSteerInput(entry);
     return entry.sourceRunId ? api.steerQueuedNativeRun(entry.sessionId, entry.sourceRunId, { commandId: input.commandId, target: input.target }) : api.nativeSteer(entry.sessionId, input);
   }
@@ -481,258 +201,6 @@ export type AutomationInput = {
 
 export interface AuthStatus { authenticated: boolean; tokenRequired: boolean; csrfToken?: string; }
 export type AuthLogin = { code: string; name?: string } | { token: string };
-
-let csrfToken = '';
-
-export function setCsrfToken(value: string | undefined): void {
-  csrfToken = value ?? '';
-}
-
-export { HttpError };
-
-/**
- * The server could not be reached, a gateway in front of it answered for it (a restart behind a
- * proxy's 502/503/504), or a timed read never started. None of these say anything about the sign-in;
- * the app's own 500 does say something, and is shown as the error it is.
- */
-export function isUnreachable(error: unknown): boolean {
-  if (error instanceof HttpError) return error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504;
-  return (error as { name?: unknown } | undefined)?.name === 'TimeoutError';
-}
-
-/**
- * Status and poll reads give up when no response has started after this long. Each poller lets one
- * read run at a time, so a half-open connection that never answers would otherwise freeze it while
- * it still looks current. Only the wait for the response is timed: a large list arriving slowly over
- * a weak link is still arriving, and cutting its body off would turn "slow" into "never".
- */
-const STATUS_TIMEOUT_MS = 15_000;
-const responseDeadlines = new WeakMap<AbortSignal, () => void>();
-/** Signals their deadline aborted: an engine may reject with a plain AbortError rather than the reason. */
-const expired = new WeakSet<AbortSignal>();
-function timeout(ms = STATUS_TIMEOUT_MS): AbortSignal {
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    expired.add(controller.signal);
-    controller.abort(new DOMException('The server did not answer in time', 'TimeoutError'));
-  }, ms);
-  responseDeadlines.set(controller.signal, () => clearTimeout(timer));
-  return controller.signal;
-}
-
-let unauthenticatedHandler: (() => void) | undefined;
-
-/** Called when the server says the browser's sign-in is gone (not a backend's own 401). */
-export function onUnauthenticated(handler: (() => void) | undefined): void {
-  unauthenticatedHandler = handler;
-}
-
-let sessionDeletedHandler: ((sessionId: string) => void) | undefined;
-
-/** Called with the conversation a request named when the server answers `410 SESSION_DELETED`. */
-export function onSessionDeletedResponse(handler: ((sessionId: string) => void) | undefined): void {
-  sessionDeletedHandler = handler;
-}
-
-async function responsePayload(response: Response): Promise<unknown> {
-  const contentType = response.headers.get('content-type') ?? '';
-  return contentType.includes('application/json') ? response.json() : response.text();
-}
-
-export interface ServerReachabilityEvent {
-  /** The linked server id, or undefined for the entry server. */
-  serverId?: string;
-  reachable: boolean;
-  /** True when a single timed-out read should trigger a probe instead of flipping an open stream offline at once. */
-  probe?: boolean;
-}
-
-const reachabilityListeners = new Set<(event: ServerReachabilityEvent) => void>();
-
-/**
- * Notifies listeners whenever a request proves a server reachable or unreachable, so list stores
- * flip to offline or recover without waiting for the next background poll.
- */
-export function subscribeServerReachability(listener: (event: ServerReachabilityEvent) => void): () => void {
-  reachabilityListeners.add(listener);
-  return () => { reachabilityListeners.delete(listener); };
-}
-
-function emitServerReachability(event: ServerReachabilityEvent): void {
-  for (const listener of reachabilityListeners) listener(event);
-}
-
-const LINKED_API_PATH = /^\/api\/servers\/([^/?#]+)\//;
-
-function routedServerId(path: string): string | undefined {
-  const match = LINKED_API_PATH.exec(path);
-  return match ? decodeURIComponent(match[1]!) : undefined;
-}
-
-/** Codes the server returns before accepting work because it or a linked peer is stopping, starting, or offline. */
-export const SERVER_UNAVAILABLE_CODES = new Set([
-  'DISPATCH_STOPPED',
-  'SERVICE_STARTING',
-  'SERVICE_CLOSED',
-  'TERMINAL_SERVICE_CLOSED',
-  'LINK_OFFLINE',
-]);
-
-/** Shared authentication and errors for JSON requests and streamed responses. */
-export async function requestResponse(path: string, init: RequestInit = {}): Promise<Response> {
-  // Before anything is awaited, so a request inside `withServer` is addressed to that server.
-  path = serverPath(path);
-  const targetServerId = routedServerId(path);
-  const headers = new Headers(init.headers);
-  // The web has the quick-chat and pi surfaces, so every read asks the server to include them.
-  headers.set(CLIENT_FEATURES_HEADER, CLIENT_FEATURES);
-  // A FormData body gets its multipart boundary from the browser.
-  if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  if (init.method && !['GET', 'HEAD', 'OPTIONS'].includes(init.method.toUpperCase())) {
-    headers.set('X-CSRF-Token', csrfToken);
-    if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
-      const appearance = pageTerminalAppearance();
-      headers.set(TERMINAL_APPEARANCE_HEADER, `${appearance.foreground};${appearance.background}`);
-    }
-  }
-  let response: Response;
-  try {
-    response = await fetch(path, { ...init, headers, credentials: 'same-origin' });
-    if (init.signal) responseDeadlines.get(init.signal)?.();
-  } catch (error) {
-    // A timed read that went quiet is a lost connection; only the caller's own abort is passed through.
-    if (init.signal?.aborted && !expired.has(init.signal)) throw error;
-    // Best-effort keepalive beacons (e.g. tab-hide metrics/jank uploads) are subject to browser
-    // 64 KB quotas and lifecycle aborts; their failure must not mark the workbench offline.
-    if (!init.keepalive) {
-      const timedOut = Boolean(init.signal && expired.has(init.signal));
-      emitServerReachability({
-        ...(targetServerId ? { serverId: targetServerId } : {}),
-        reachable: false,
-        ...(timedOut ? { probe: true } : {}),
-      });
-    }
-    throw new HttpError(0, error instanceof Error ? error.message : 'Network request failed');
-  }
-  if (!response.ok && !(response.status === 304 && headers.has('If-None-Match'))) {
-    const payload = await responsePayload(response);
-    const apiError = payload as ApiError | undefined;
-    const code = apiError?.error?.code;
-    if (response.status === 401 && code === 'UNAUTHENTICATED') unauthenticatedHandler?.();
-    if (response.status === 410 && code === 'SESSION_DELETED') {
-      // Only the id the server names: a fork or handoff of a live source may fail on a deleted new id.
-      const details: unknown = apiError?.error?.details;
-      const named = typeof details === 'object' && details !== null ? (details as { sessionId?: unknown }).sessionId : undefined;
-      if (typeof named === 'string' && named) sessionDeletedHandler?.(named);
-    }
-    if (code === 'LINK_OFFLINE' && targetServerId) {
-      emitServerReachability({ reachable: true });
-      emitServerReachability({ serverId: targetServerId, reachable: false });
-    } else if (code && SERVER_UNAVAILABLE_CODES.has(code)) {
-      if (targetServerId) emitServerReachability({ reachable: true });
-      emitServerReachability({ ...(targetServerId ? { serverId: targetServerId } : {}), reachable: false });
-    } else if (!code && (response.status === 502 || response.status === 503 || response.status === 504)) {
-      emitServerReachability({ ...(targetServerId ? { serverId: targetServerId } : {}), reachable: false });
-    } else {
-      emitServerReachability({ reachable: true });
-      if (targetServerId) emitServerReachability({ serverId: targetServerId, reachable: true });
-    }
-    throw new HttpError(
-      response.status,
-      apiError?.error?.message ?? (typeof payload === 'string' ? payload : response.statusText),
-      code,
-      apiError?.error?.details,
-      apiError?.error?.params,
-    );
-  }
-  emitServerReachability({ reachable: true });
-  if (targetServerId) emitServerReachability({ serverId: targetServerId, reachable: true });
-  return response;
-}
-
-export async function readSseStream(
-  response: Response,
-  onEvent: (event: string, data: string) => void,
-): Promise<void> {
-  if (!response.body) return;
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  const dispatch = (block: string) => {
-    let event = 'message';
-    const data: string[] = [];
-    for (const line of block.split(/\r?\n/)) {
-      if (line.startsWith('event:')) event = line.slice(6).trim();
-      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-    }
-    if (data.length) onEvent(event, data.join('\n'));
-  };
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let end: RegExpExecArray | null;
-      while ((end = /\r?\n\r?\n/.exec(buffer))) {
-        dispatch(buffer.slice(0, end.index));
-        buffer = buffer.slice(end.index + end[0].length);
-      }
-    }
-    const rest = buffer + decoder.decode();
-    if (rest.trim()) dispatch(rest);
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-}
-
-/** One round trip; `response` is kept for callers that need headers (a list's `ETag`). */
-async function send<T>(path: string, init: RequestInit): Promise<{ data: T; response: Response }> {
-  const response = await requestResponse(path, init);
-  // Conditional list reads have no payload when the server returns 304.
-  if (response.status === 204 || response.status === 304) return { data: undefined as T, response };
-  return { data: await responsePayload(response) as T, response };
-}
-
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return (await send<T>(path, init)).data;
-}
-
-/** A list read that may be answered "unchanged since `etag`" instead of with the list. */
-export type ConditionalList<T> = { unchanged: true } | { unchanged: false; data: T; etag?: string };
-
-/**
- * Sends `If-None-Match` when the caller holds an ETag. A server without ETag support answers 200
- * with no header, which reads as a changed list with nothing to remember, so nothing is skipped.
- */
-async function requestList<T>(path: string, etag?: string, signal?: AbortSignal): Promise<ConditionalList<T>> {
-  const { data, response } = await send<T>(path, { ...(etag ? { headers: { 'If-None-Match': etag } } : {}), ...(signal ? { signal } : {}) });
-  if (response.status === 304) return { unchanged: true };
-  return { unchanged: false, data, ...(response.headers.get('ETag') ? { etag: response.headers.get('ETag')! } : {}) };
-}
-
-/** The revision a list ETag (`W/"12"`) names, or undefined for anything else. */
-export function etagRevision(etag: string | undefined): number | undefined {
-  const match = etag ? /^(?:W\/)?"(\d+)"$/.exec(etag) : null;
-  return match ? Number(match[1]) : undefined;
-}
-
-const queryString = (params: object): string => {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== '' && value !== false) query.set(key, value === true ? '1' : String(value));
-  const text = query.toString();
-  return text ? `?${text}` : '';
-};
-
-const json = (method: string, body?: unknown): RequestInit => ({
-  method,
-  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-});
-
-/** The live source of an assistant request stays in the transport, outside the durable outbox. */
-const workbenchPost = (body: unknown, connectionId?: string): RequestInit => ({
-  ...json('POST', body),
-  ...(connectionId ? { headers: { 'X-Riffet-Workbench': connectionId } } : {}),
-});
 
 const OCR_NEGATIVE_TTL_MS = 60_000;
 const ocrServers = boundedCache<string, { promise: Promise<ImageOcrCapabilities>; expiresAt?: number }>({ limit: IMAGE_OCR_BUDGET.cacheEntries });

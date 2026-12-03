@@ -202,27 +202,27 @@ msgstr "CLI status: {0}"
 msgid "Esc 拒绝"
 msgstr "Esc to deny"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Fast 模式"
 msgstr "Fast mode"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "Input / Cache Read"
 msgstr "Input / Cache Read"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "JSON Schema"
 msgstr "JSON Schema"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "JSON Schema 顶层必须是对象"
 msgstr "JSON Schema root must be an object"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "JSON 语法无效，请检查括号与引号"
 msgstr "Invalid JSON syntax; check brackets and quotes"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Max Output Tokens"
 msgstr "Max Output Tokens"
 
@@ -234,31 +234,31 @@ msgstr "MCP"
 msgid "MCP 与动态工具"
 msgstr "MCP and dynamic tools"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "Output / Stop"
 msgstr "Output / Stop"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "Prompt Caching"
 msgstr "Prompt Caching"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Raw 模式不发送 System Prompt"
 msgstr "Raw mode sends no System Prompt"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Raw（不发送系统提示）"
 msgstr "Raw (omit system prompt)"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Response Format"
 msgstr "Response Format"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Schema 名称"
 msgstr "Schema name"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Seed"
 msgstr "Seed"
 
@@ -272,32 +272,32 @@ msgstr "Skills"
 msgid "Stateless · 下一轮不携带上文"
 msgstr "Stateless · next turn omits history"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Stop 序列"
 msgstr "Stop sequences"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatSession.tsx
 msgid "System"
 msgstr "System"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Temperature"
 msgstr "Temperature"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "Token 构成"
 msgstr "Token breakdown"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Top P"
 msgstr "Top P"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "TTFT / Auth"
 msgstr "TTFT / Auth"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "Web Search"
 msgstr "Web Search"
 
@@ -329,7 +329,7 @@ msgstr "Previous question"
 msgid "上下文"
 msgstr "Context"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "上下文上限"
 msgstr "Context limit"
 
@@ -353,7 +353,7 @@ msgstr "Context compacted"
 msgid "上下文用量"
 msgstr "Context usage"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "上下文策略"
 msgstr "Context strategy"
 
@@ -473,7 +473,7 @@ msgstr "Handoff summary"
 msgid "产出"
 msgstr "Outputs"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "仅 Responses 协议支持"
 msgstr "Responses protocol only"
 
@@ -730,7 +730,7 @@ msgid "最近回复节选：{0}"
 msgstr "Recent answer excerpt: {0}"
 
 #. placeholder {0}: doc.name
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "切换材料 {0}"
 msgstr "Toggle document {0}"
 
@@ -747,7 +747,7 @@ msgstr "Delete…"
 msgid "加入队列"
 msgstr "Add to queue"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "加载脱敏报文…"
 msgstr "Loading redacted payload…"
 
@@ -767,11 +767,11 @@ msgstr "Matched {0}"
 msgid "单个附件最大 {0}：{1} 超了"
 msgstr "Max attachment size is {0}: {1} is too large"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "历史摘要"
 msgstr "History summary"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatSession.tsx
 msgid "历史轮次"
 msgstr "History turns"
@@ -835,7 +835,7 @@ msgstr "The send record is missing, so it can't be retried."
 msgid "发送设置"
 msgstr "Send settings"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatTranscript.tsx
 #: src/app/session/DictationBar.tsx
 #: src/app/session/NativeInteractionCard.tsx
@@ -857,7 +857,7 @@ msgstr "Remove from favorites"
 msgid "取消自动换行"
 msgstr "Disable word wrap"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "取消钉住"
 msgstr "Unpin"
 
@@ -866,7 +866,7 @@ msgid "取消钉住本轮"
 msgstr "Unpin this turn"
 
 #. placeholder {0}: turn.turnNumber
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "取消钉住第 {0} 轮"
 msgstr "Unpin turn {0}"
 
@@ -958,7 +958,7 @@ msgstr "Next task"
 msgid "向前翻了 {SEEK_PAGES} 页仍未找到这条消息"
 msgstr "Looked back {SEEK_PAGES} pages without finding this message"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "吞吐速度"
 msgstr "Throughput"
 
@@ -1088,11 +1088,11 @@ msgstr "Note"
 msgid "复制"
 msgstr "Copy"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "复制 cURL"
 msgstr "Copy cURL"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "复制 JSON"
 msgstr "Copy JSON"
 
@@ -1335,11 +1335,11 @@ msgstr "Summary active · {0} tok"
 msgid "已处理"
 msgstr "Processed"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "已复制 cURL"
 msgstr "cURL copied"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "已复制 JSON"
 msgstr "JSON copied"
 
@@ -1437,7 +1437,7 @@ msgstr "Parallel attempts do not accept session references yet"
 msgid "延长"
 msgstr "Extend"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "开启推理时不可调采样"
 msgstr "Sampling locked while reasoning is enabled"
 
@@ -1503,11 +1503,11 @@ msgstr "The current task has ended or isn't synced yet. Check the session and tr
 msgid "当前会话未关联项目，无法预览"
 msgstr "This session isn't linked to a project, so it can't be previewed"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "当前协议不支持"
 msgstr "Not supported by this protocol"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "当前协议不支持联网检索"
 msgstr "Web search is not supported by this protocol"
 
@@ -1538,11 +1538,11 @@ msgid "恢复大小"
 msgstr "Restore size"
 
 #. placeholder {0}: turn.turnNumber
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "恢复第 {0} 轮上下文"
 msgstr "Include turn {0} in context"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "恢复纳入上下文"
 msgstr "Include in context"
@@ -1673,7 +1673,7 @@ msgstr "Searching…"
 msgid "搜索成员或模型"
 msgstr "Search members or models"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatSession.tsx
 msgid "摘要"
 msgstr "Summary"
@@ -1950,7 +1950,7 @@ msgstr "Couldn't add the attempt"
 msgid "无法重试"
 msgstr "Couldn't retry the attempt"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "无缓存命中"
 msgstr "No cache hits"
 
@@ -1966,11 +1966,11 @@ msgstr "Show earlier topics"
 msgid "显示源码"
 msgstr "Show source"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "暂无 Wire 报文"
 msgstr "No Wire payloads yet"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "暂无常驻参考材料。"
 msgstr "No pinned reference documents yet."
 
@@ -2099,11 +2099,11 @@ msgstr "Permission mode: {0}"
 msgid "材料 {activeDocCount}"
 msgstr "Docs {activeDocCount}"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "材料名称"
 msgstr "Document name"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "材料正文"
 msgstr "Document content"
 
@@ -2312,7 +2312,7 @@ msgstr "The message may have run, so it can't be restored as a new message."
 msgid "消息导航"
 msgstr "Message navigation"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "添加"
 msgstr "Add"
 
@@ -2362,7 +2362,7 @@ msgstr "Generated by {profileName} · {model}"
 msgid "由对话记录拼成"
 msgstr "Built from the conversation"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "留空随机"
 msgstr "Random if blank"
 
@@ -2405,13 +2405,13 @@ msgstr "Views"
 msgid "离线"
 msgstr "Offline"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "移出上下文"
 msgstr "Exclude from context"
 
 #. placeholder {0}: turn.turnNumber
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "移出第 {0} 轮上下文"
 msgstr "Exclude turn {0} from context"
 
@@ -2446,12 +2446,12 @@ msgstr "Remove session reference"
 msgid "移除引用"
 msgstr "Remove quote"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "移除材料"
 msgstr "Remove document"
 
 #. placeholder {0}: doc.name
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "移除材料 {0}"
 msgstr "Remove document {0}"
 
@@ -2484,7 +2484,7 @@ msgstr "Waiting for confirmation"
 msgid "等这个尝试完成后再采用"
 msgstr "Wait for this attempt to finish before adopting"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "粘贴只读参考片段"
 msgstr "Paste read-only reference text"
 
@@ -2501,11 +2501,11 @@ msgid "红色"
 msgstr "Red"
 
 #. placeholder {0}: compactTokens(estimateTextTokens(docText))
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "约 {0} tok"
 msgstr "~{0} tok"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "纯文本"
 msgstr "Plain text"
 
@@ -2555,8 +2555,8 @@ msgstr "Green"
 msgid "缓存写入"
 msgstr "Cache writes"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/model-chat/ModelChatTranscript.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "缓存命中 {cachePct}%"
 msgstr "Cache hit {cachePct}%"
 
@@ -2686,7 +2686,7 @@ msgstr "Couldn't transcribe: {message}"
 msgid "识别文字"
 msgstr "Recognize text"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "该回复未保留 Wire 快照。仅记录当前服务内发出的脱敏请求报文。"
 msgstr "No Wire snapshot was saved for this reply. Only redacted request payloads sent by this server are recorded."
 
@@ -2777,7 +2777,7 @@ msgstr "Cost {0} {1}"
 msgid "起点"
 msgstr "Base"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "超出窗口的历史会自动压缩到此，也可直接改写。"
 msgstr "History beyond the window is compacted here automatically; you can also edit it directly."
 
@@ -2806,7 +2806,7 @@ msgstr "Promote to Agent task"
 msgid "输入"
 msgstr "Input"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "输入 System Prompt"
 msgstr "Enter System Prompt"
 
@@ -2976,7 +2976,7 @@ msgctxt "session-model-picker-label"
 msgid "选择模型"
 msgstr "Choose a model"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "选择要检查的回复轮次"
 msgstr "Select reply turn to inspect"
 
@@ -2985,11 +2985,11 @@ msgstr "Select reply turn to inspect"
 msgid "选项：{0}"
 msgstr "Options: {0}"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "逐轮编排"
 msgstr "Turn controls"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "逗号分隔"
 msgstr "Comma-separated"
 
@@ -3026,7 +3026,7 @@ msgstr "Reload"
 msgid "重新加载模型列表"
 msgstr "Reload model list"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 msgid "重新拉取报文"
 msgstr "Reload payload"
 
@@ -3039,7 +3039,7 @@ msgstr "Regenerate"
 msgid "重新读取附件"
 msgstr "Reload attachment"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "重置"
 msgstr "Reset"
 
@@ -3076,28 +3076,28 @@ msgstr "Retry sync"
 msgid "重连后提交"
 msgstr "Submit after reconnecting"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "钉住"
 msgstr "Pin"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "钉住本轮"
 msgstr "Pin this turn"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 #: src/app/model-chat/ModelChatSession.tsx
 msgid "钉住材料"
 msgstr "Pinned docs"
 
 #. placeholder {0}: pinnedDocs.length
 #. placeholder {1}: MODEL_CHAT_BUDGET.maxPinnedDocs
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "钉住材料 ({0}/{1})"
 msgstr "Pinned docs ({0}/{1})"
 
 #. placeholder {0}: turn.turnNumber
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatContextTab.tsx
 msgid "钉住第 {0} 轮"
 msgstr "Pin turn {0}"
 
@@ -3204,14 +3204,14 @@ msgstr "Microphone access was denied; allow it in the browser's settings"
 msgid "黄色"
 msgstr "Yellow"
 
-#: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/model-chat/ModelChatParamsTab.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/ToolsPicker.tsx
 msgid "默认"
 msgstr "Default"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/model-chat/ModelChatTranscript.tsx
+#: src/app/model-chat/ModelChatWireTab.tsx
 #: src/app/session/agentModelChoice.tsx
 #: src/app/session/Composer.tsx
 #: src/app/session/LaunchTargetBar.tsx

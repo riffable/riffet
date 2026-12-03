@@ -130,7 +130,7 @@ msgstr ""
 msgid "Couldn't read Git status"
 msgstr ""
 
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "Diff"
 msgstr ""
 
@@ -147,7 +147,7 @@ msgstr ""
 msgid "Shell 终端"
 msgstr ""
 
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "Worktree"
 msgstr ""
 
@@ -448,7 +448,7 @@ msgstr ""
 msgid "停止"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "停止当前运行"
 msgstr ""
 
@@ -533,12 +533,12 @@ msgstr ""
 msgid "关闭"
 msgstr ""
 
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "关闭{name}"
 msgstr ""
 
 #: src/app/tabs/TabBar.tsx
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "关闭{title}"
 msgstr ""
 
@@ -561,7 +561,7 @@ msgid "关闭标签"
 msgstr ""
 
 #: src/app/tabs/TabBar.tsx
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "关闭标签后仍在后台运行"
 msgstr ""
 
@@ -643,11 +643,11 @@ msgctxt "plugin-shares-section"
 msgid "分享"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "分屏打开当前标签"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 #: src/app/workspace/PaneTabBar.tsx
 msgid "分屏方向：跟随窗口"
 msgstr ""
@@ -656,13 +656,13 @@ msgstr ""
 msgid "分支"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "切换为上下分屏"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "切换为左右分屏"
@@ -672,7 +672,7 @@ msgstr ""
 msgid "切换到第 1–8 个标签"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "切换浅色 / 深色"
 msgstr ""
 
@@ -1143,7 +1143,7 @@ msgstr ""
 msgid "展开会话"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "展开侧栏"
 msgstr ""
 
@@ -1169,7 +1169,7 @@ msgstr ""
 
 #: src/app/Header.tsx
 #: src/app/tabs/TabBar.tsx
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "已中断"
 msgstr ""
 
@@ -1234,7 +1234,7 @@ msgstr ""
 
 #: src/app/state/listsStore.ts
 #: src/app/tabs/TabBar.tsx
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgctxt "workbench-item-status-completed"
 msgid "已完成"
 msgstr ""
@@ -1243,7 +1243,7 @@ msgstr ""
 msgid "已就绪"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/useModelChatHome.tsx
 msgid "已带入新建任务草稿"
 msgstr ""
 
@@ -1296,7 +1296,7 @@ msgstr ""
 msgid "并排打开"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "并排跟随会话改动"
 msgstr ""
@@ -1327,7 +1327,7 @@ msgstr ""
 msgid "归档会话"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "归档当前会话"
 msgstr ""
 
@@ -1373,7 +1373,7 @@ msgstr ""
 msgid "恢复原启用策略"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "恢复当前会话"
 msgstr ""
 
@@ -1444,11 +1444,11 @@ msgstr ""
 msgid "打开"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开个人助理"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开任务看板"
 msgstr ""
 
@@ -1456,7 +1456,7 @@ msgstr ""
 msgid "打开侧板"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开侧栏"
 msgstr ""
 
@@ -1466,23 +1466,23 @@ msgstr ""
 msgid "打开侧边栏"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开变更面板"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开扩展管理"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开收藏夹"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开文件面板"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开模型协作"
 msgstr ""
 
@@ -1490,15 +1490,15 @@ msgstr ""
 msgid "打开源码"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开统计"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开自动化"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "打开设置"
 msgstr ""
 
@@ -1751,7 +1751,7 @@ msgstr ""
 msgid "收起侧板"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "收起侧栏"
 msgstr ""
 
@@ -1763,11 +1763,11 @@ msgstr ""
 msgid "收起历史会话"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "收起变更面板"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "收起文件面板"
 msgstr ""
 
@@ -1827,6 +1827,7 @@ msgid "文件不存在"
 msgstr ""
 
 #: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "文件改动"
 msgstr ""
@@ -1838,6 +1839,7 @@ msgstr ""
 #: src/app/hostShortcuts.ts
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "新会话"
 msgstr ""
 
@@ -1864,6 +1866,7 @@ msgid "新建任务"
 msgstr ""
 
 #: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "新建会话"
 msgstr ""
 
@@ -1949,7 +1952,7 @@ msgstr ""
 msgid "无法修改收藏"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgctxt "workbench-stop-failed"
 msgid "无法停止"
 msgstr ""
@@ -2227,7 +2230,7 @@ msgstr ""
 msgid "显示的记录 / 全部记录"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "显示终端"
 msgstr ""
 
@@ -2322,7 +2325,7 @@ msgstr ""
 msgid "服务器范围"
 msgstr ""
 
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "未保存修改"
 msgstr ""
 
@@ -2825,7 +2828,7 @@ msgstr ""
 
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "等待处理"
 msgstr ""
 
@@ -2898,6 +2901,7 @@ msgid "管理互联…"
 msgstr ""
 
 #: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "管理插件"
 msgstr ""
 
@@ -2996,7 +3000,7 @@ msgstr ""
 msgid "聚焦左侧窗格"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "聚焦输入框"
 msgstr ""
 
@@ -3034,6 +3038,7 @@ msgid "自定义侧栏"
 msgstr ""
 
 #: src/app/use-session-actions.ts
+#: src/app/useModelChatHome.tsx
 #: src/app/Workbench.tsx
 msgid "草稿无法保存到浏览器，刷新后会丢失"
 msgstr ""
@@ -3070,7 +3075,7 @@ msgctxt "plugin-detail-tab"
 msgid "设置"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "设置：{label}"
 msgstr ""
 
@@ -3216,7 +3221,7 @@ msgstr ""
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 #: src/plugins/TasksView.tsx
 msgid "运行中"
 msgstr ""
@@ -3228,7 +3233,7 @@ msgstr ""
 #: src/app/Sidebar.tsx
 #: src/app/state/listsStore.ts
 #: src/app/tabs/TabBar.tsx
-#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
 msgid "运行失败"
 msgstr ""
 
@@ -3352,7 +3357,7 @@ msgstr ""
 msgid "选择新会话的目录"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgctxt "workbench-choose-model-action"
 msgid "选择模型"
 msgstr ""
@@ -3476,7 +3481,7 @@ msgstr ""
 msgid "隐藏已归档"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "隐藏终端"
 msgstr ""
 
@@ -3531,7 +3536,7 @@ msgstr ""
 msgid "首次运行这条命令"
 msgstr ""
 
-#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
 msgid "黑马跑酷"
 msgstr ""
 

@@ -145,7 +145,7 @@ msgstr "Muted greens, warm and calm."
 msgid "侧栏"
 msgstr "Sidebar"
 
-#: src/lib/api.ts
+#: src/lib/api/native-outbox.ts
 #: src/lib/native-outbox-storage.ts
 msgid "保存的消息存在冲突，无法重试"
 msgstr "The saved message conflicts with the current state and can't be retried"
@@ -776,11 +776,11 @@ msgstr "Blue"
 msgid "蓝色"
 msgstr "Blue"
 
-#: src/lib/api.ts
+#: src/lib/api/native-outbox.ts
 msgid "补充消息的发送记录不完整，请恢复内容后重试"
 msgstr "The follow-up message record is incomplete. Restore the content and try again."
 
-#: src/lib/api.ts
+#: src/lib/api/native-outbox.ts
 msgid "补充消息的发送记录无法读取，请恢复内容后重试"
 msgstr "Couldn't read the follow-up message record. Restore the content and try again."
 
