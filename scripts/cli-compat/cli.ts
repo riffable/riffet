@@ -24,6 +24,7 @@ import {
   type ScenarioId,
   type ScenarioVerdict,
 } from './manifest.js';
+import { CLI_COMPAT_VERIFYING_ENV } from '../../packages/plugin-api/src/kit/cli-version.js';
 import { runAllActiveCleanups } from './sandbox.js';
 import {
   TCK_CATEGORY_LABELS,
@@ -274,6 +275,8 @@ function formatSuiteSummaryTable(report: TckSuiteReport): string {
 }
 
 async function cmdRun(args: string[]): Promise<number> {
+  // The candidate under test runs with full automation: that is what the suite verifies.
+  process.env[CLI_COMPAT_VERIFYING_ENV] = '1';
   const opts = parseRunArgs(args);
   const specs: BackendCompatSpec[] = opts.target === 'all'
     ? listBackendCompatSpecs()

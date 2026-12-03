@@ -97,11 +97,18 @@ export function cliVersionStatus(range: CliVersionRange | undefined, found: CliV
  */
 export type CliCapabilityMode = 'full' | 'conservative' | 'blocked';
 
+/**
+ * Set by `pnpm cli:compat` in its own process. The compatibility suite verifies a candidate newer than
+ * `testedThrough` precisely to find out whether full automation works on it, so there an untested or
+ * unreadable version runs `full`; a version below `minimum` stays `blocked`.
+ */
+export const CLI_COMPAT_VERIFYING_ENV = 'RIFFET_CLI_COMPAT_VERIFYING';
+
 /** Runtime capability gate for a CLI's reported version against its adapter's declared range. */
 export function cliCapabilityMode(range: CliVersionRange | undefined, found: CliVersion | string | undefined): CliCapabilityMode {
   const status = cliVersionStatus(range, found);
   if (status === 'too-old') return 'blocked';
-  if (status === 'supported') return 'full';
+  if (status === 'supported' || process.env[CLI_COMPAT_VERIFYING_ENV] === '1') return 'full';
   return 'conservative';
 }
 

@@ -140,6 +140,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
    - `blocked`：低于 `minimum`，按适配器规则拒绝启动；
    - `full`：处于 `[minimum, testedThrough]` 区间，启用全部能力；
    - `conservative`：高于 `testedThrough` 或版本不可读——**L1 基础通路**（发消息、收回复、读历史）照常放行并提示 `untested`；**L2 脆弱自动化**（多步 TUI 走屏、屏幕版面推断）自动退回保守模式，避免在未验证的新界面上误操作。
+   - `pnpm cli:compat` 在自身进程里设置 `RIFFET_CLI_COMPAT_VERIFYING=1`，被测的新版按 `full` 运行：套件要验证的正是完整自动化在新版上是否可用。低于 `minimum` 仍为 `blocked`。
 3. **上游哨兵（`scripts/cli-compat/upstream.ts`）**：查询各仓内 CLI 官方渠道的最新版本，对照本机安装版与 `testedThrough` 输出差异表，供「AIF 每周检查」定期调用；只产出报告，不自动改代码或覆盖本机 CLI。
 
 ## 4. 目录布局与命令
