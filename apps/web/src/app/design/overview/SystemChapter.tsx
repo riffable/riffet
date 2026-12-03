@@ -32,7 +32,7 @@ function Ladder() {
         <span className="flex items-end gap-2">
           <span className="size-6 rounded-full bg-fg" />
           <span className="size-6 rounded-full bg-fg-3" />
-          <span className="size-6 rounded-md bg-elevated shadow-[0_0_0_1px_var(--line-strong)]" />
+          <span className="size-6 rounded-sm bg-elevated shadow-[0_0_0_1px_var(--line-strong)]" />
           <span className="font-semibold leading-none text-fg" style={{ fontSize: 24 }}>Aa</span>
         </span>
       </Rung>
@@ -54,7 +54,7 @@ function Ladder() {
           <span className="flex flex-1 flex-col gap-1.5 p-2">
             <span className="ml-auto h-3 w-16 rounded-full bg-bubble" />
             {[90, 70, 80].map((width) => <span key={width} className="h-1.5 rounded-full bg-fg/[0.12]" style={{ width: `${width}%` }} />)}
-            <span className="mt-auto h-5 rounded-md bg-elevated shadow-composer" />
+            <span className="mt-auto h-5 rounded bg-elevated shadow-composer" />
           </span>
         </span>
       </Rung>

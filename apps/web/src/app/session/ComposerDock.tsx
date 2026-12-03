@@ -235,7 +235,7 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
     const steerPrimary = steerOn && !steerDisabled;
     const hasMore = Boolean(onEdit || onRemove || (steerPrimary ? sendOn : steerOn));
     return (
-      <div className="flex min-h-11 min-w-0 shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 md:min-h-9 md:gap-2">
+      <div className="flex min-h-11 min-w-0 shrink-0 items-center gap-1 rounded-md px-1.5 py-1 md:min-h-9 md:gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {showLead && <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />}
           {attachments.length > 0 && <span className="flex min-w-0 max-w-[35%] items-center gap-1 overflow-hidden md:max-w-none md:gap-2">

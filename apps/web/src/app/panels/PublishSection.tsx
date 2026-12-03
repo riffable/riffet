@@ -271,7 +271,7 @@ export function PublishSection({ project, status, sessionId, active, onError, on
               </div>
               {pr.checks.state !== 'none' && (
                 <>
-                  <button type="button" onClick={() => setChecksOpen((value) => !value)} className="-mx-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-fg-2 hover:bg-hover">
+                  <button type="button" onClick={() => setChecksOpen((value) => !value)} className="-mx-1 flex items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs text-fg-2 hover:bg-hover">
                     <StatusDot tone={checkTone(pr.checks.state)} pulse={pr.checks.state === 'pending'} />
                     <span>{checksSummary}</span>
                     <IconChevronRight className={cn('ml-auto size-3 text-fg-4 transition-transform', checksOpen && 'rotate-90')} />

@@ -10,7 +10,7 @@
 
 ### 变体与尺寸
 
-`label`、`kbd`（字符串，如 `⌘K`）、`side`（默认 `bottom`，偏移 6）。表面：`bg-toast`、白字、`rounded-md`、`text-xs`，最宽 288；`kbd` 在 `bg-white/15` 的小块里。
+`label`、`kbd`（字符串，如 `⌘K`）、`side`（默认 `bottom`，偏移 6）。表面：`bg-toast`、白字、`rounded-sm`、`text-xs`，最宽 288；`kbd` 在 `bg-white/15` 的小块里。
 
 ### 状态
 

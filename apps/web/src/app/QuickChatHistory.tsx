@@ -56,7 +56,7 @@ export function QuickChatHistory({ project, sessions, onSelectSession, onSession
             aria-label={t`显示已归档`}
             aria-pressed={showArchived}
             onClick={() => setShowArchived((value) => !value)}
-            className={cn('ml-auto grid size-6 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg', showArchived && 'bg-active text-fg')}
+            className={cn('ml-auto grid size-6 place-items-center rounded-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg', showArchived && 'bg-active text-fg')}
           >
             <IconEye className="size-3.5" />
           </button>

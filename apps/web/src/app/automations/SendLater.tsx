@@ -180,7 +180,7 @@ export function CustomTimeDialog({
                     type="button"
                     onClick={() => selectDate(today)}
                     className={cn(
-                      'rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 no-hover:px-3',
+                      'rounded-sm px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 no-hover:px-3',
                       sameDay(selected, today) ? 'bg-accent/15 text-accent' : 'text-fg-3 hover:bg-hover hover:text-fg',
                     )}
                   >
@@ -190,7 +190,7 @@ export function CustomTimeDialog({
                     type="button"
                     onClick={() => selectDate(tomorrow)}
                     className={cn(
-                      'rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 no-hover:px-3',
+                      'rounded-sm px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 no-hover:px-3',
                       sameDay(selected, tomorrow) ? 'bg-accent/15 text-accent' : 'text-fg-3 hover:bg-hover hover:text-fg',
                     )}
                   >
@@ -219,7 +219,7 @@ export function CustomTimeDialog({
                       aria-pressed={active}
                       onClick={() => selectDate(cell)}
                       className={cn(
-                        'grid h-8 w-full place-items-center rounded-lg text-sm tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:h-11',
+                        'grid h-8 w-full place-items-center rounded-md text-sm tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:h-11',
                         past
                           ? 'cursor-not-allowed text-fg-4/35'
                           : active

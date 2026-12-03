@@ -578,7 +578,7 @@ export function AttemptsHistory({ projectId, onOpenGroup }: { projectId: string;
         <h2 className="mb-1 px-2 text-xs font-medium text-fg-3"><Trans>并行尝试</Trans></h2>
         <div className="flex flex-col">
           {shown?.slice(0, 5).map((group) => (
-            <button key={group.id} type="button" onClick={() => onOpenGroup(group)} className="flex h-10 items-center gap-3 rounded-lg px-2 text-left text-sm hover:bg-hover">
+            <button key={group.id} type="button" onClick={() => onOpenGroup(group)} className="flex h-10 items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-hover">
               <IconColumns2 className="size-4 shrink-0 text-fg-4" />
               <span className="min-w-0 flex-1 truncate text-fg">{group.prompt}</span>
               {group.adopted && <IconCheck className="size-4 shrink-0 text-success" />}

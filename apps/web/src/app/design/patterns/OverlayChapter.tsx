@@ -101,7 +101,7 @@ function Anatomy() {
           <div className="relative flex flex-col gap-1 px-5 pb-3 pt-5 pr-12">
             <span className="text-lg font-semibold text-fg">{t`删除这个会话？`}</span>
             <span className="text-sm text-fg-3">{t`会话和它的历史从所有设备移除，无法恢复。`}</span>
-            <span className="absolute right-3 top-3 grid size-7 place-items-center rounded-lg text-fg-3 shadow-[inset_0_0_0_1px_var(--line-strong)]">×</span>
+            <span className="absolute right-3 top-3 grid size-7 place-items-center rounded-md text-fg-3 shadow-[inset_0_0_0_1px_var(--line-strong)]">×</span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 px-5 pb-5 pt-4">
             <Button variant="ghost" tabIndex={-1} className="ring-2 ring-focus">{t`取消`}</Button>

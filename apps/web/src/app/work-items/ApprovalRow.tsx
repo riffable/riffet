@@ -44,7 +44,7 @@ export function ApprovalRow({ approval, onOpenSession }: { approval: PluginAppro
   };
 
   return (
-    <div data-plugin-approval="" className="flex flex-col gap-1.5 rounded-lg px-2.5 py-2 text-sm text-fg">
+    <div data-plugin-approval="" className="flex flex-col gap-1.5 rounded-md px-2.5 py-2 text-sm text-fg">
       <div className="flex min-h-5 min-w-0 items-center gap-2">
         <span className="grid size-4 shrink-0 place-items-center text-warning"><IconShieldCheck /></span>
         <span className="min-w-0 flex-1 truncate font-medium">{approval.title}</span>

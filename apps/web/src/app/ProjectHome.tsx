@@ -509,7 +509,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     [directories, hasServerPill, activeServerId],
   );
   const needsRemoteDirectory = !quickChat && !assistant && Boolean(activeServerId) && !project;
-  const pillClass = 'flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs text-fg-2 transition-colors outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg focus-visible:ring-2 focus-visible:ring-focus';
+  const pillClass = 'flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-fg-2 transition-colors outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg focus-visible:ring-2 focus-visible:ring-focus';
 
   const creationNotices: FeedbackMessage[] = [];
   if (backendIssue) creationNotices.push({ id: `backend:${backendIssue}`, text: backendIssue, tone: 'danger' });
@@ -650,7 +650,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                 <button
                   type="button"
                   onClick={() => onOpenModelChatPanel?.('params')}
-                  className="inline-flex h-6 items-center rounded-md bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+                  className="inline-flex h-6 items-center rounded-sm bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
                 >
                   System
                 </button>
@@ -659,7 +659,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                 <button
                   type="button"
                   onClick={() => onOpenModelChatPanel?.('context')}
-                  className="inline-flex h-6 items-center rounded-md bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+                  className="inline-flex h-6 items-center rounded-sm bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
                 >
                   {t`材料 ${activeDocCount}`}
                 </button>
@@ -670,7 +670,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                   type="button"
                   onClick={() => onOpenModelChatPanel?.(chip.id === 'stateless' || chip.id === 'window' || chip.id === 'full' || chip.id === 'cache' ? 'context' : 'params')}
                   className={cn(
-                    'inline-flex h-6 items-center rounded-md px-2 text-2xs transition-colors',
+                    'inline-flex h-6 items-center rounded-sm px-2 text-2xs transition-colors',
                     chip.tone === 'warning'
                       ? 'bg-warning-soft text-warning hover:opacity-90'
                       : chip.tone === 'accent'
@@ -891,7 +891,7 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
                   <h2 className="mb-1 px-2 text-xs font-medium text-fg-3"><Trans>最近会话</Trans></h2>
                   <div className="flex flex-col">
                     {recent.map((session) => (
-                      <button key={session.id} type="button" onClick={() => onSelectSession(session)} className="group/recent flex h-10 items-center gap-3 rounded-lg px-2 text-left text-sm hover:bg-hover">
+                      <button key={session.id} type="button" onClick={() => onSelectSession(session)} className="group/recent flex h-10 items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-hover">
                         {session.kind === 'native' ? <IconSquareTerminal className="size-4 shrink-0 text-fg-4" /> : <StatusDot className="mx-[5px]" tone={session.state === 'running' ? 'accent' : session.state === 'waiting' ? 'warning' : 'idle'} />}
                         <span className="min-w-0 flex-1 truncate text-fg">{session.title}</span>
                         <span className="shrink-0 text-xs text-fg-3">{label(sessionBackend(session))}</span>

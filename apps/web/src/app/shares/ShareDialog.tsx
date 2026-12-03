@@ -373,8 +373,8 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
               <label htmlFor="share-theme" className="text-sm text-fg-2"><Trans>主题</Trans></label>
               <Select id="share-theme" label={t`主题`} value={appearance.themeId} disabled={pending} onChange={themeId => setAppearance(previous => ({ ...previous, themeId }))}
                 options={[
-                  ...themeOptions.map(theme => ({ value: theme.id, label: theme.name, icon: <ThemeSwatch id={theme.id} className="h-4 w-6 rounded-sm" /> })),
-                  ...pluginPalettes.map(({ palette, key }) => ({ value: key, label: localizedText(palette.title) ?? palette.id, icon: <ThemeSwatch id={key} className="h-4 w-6 rounded-sm" /> })),
+                  ...themeOptions.map(theme => ({ value: theme.id, label: theme.name, icon: <ThemeSwatch id={theme.id} className="h-4 w-6 rounded" /> })),
+                  ...pluginPalettes.map(({ palette, key }) => ({ value: key, label: localizedText(palette.title) ?? palette.id, icon: <ThemeSwatch id={key} className="h-4 w-6 rounded" /> })),
                 ]} />
               <span className="text-sm text-fg-2 max-sm:mt-2"><Trans>明暗</Trans></span>
               <Segmented ariaLabel={t`明暗`} value={appearance.mode} onChange={mode => setAppearance(previous => ({ ...previous, mode }))} options={[{ value: 'system', label: t`跟随系统`, disabled: pending }, { value: 'light', label: t`浅色`, disabled: pending }, { value: 'dark', label: t`深色`, disabled: pending }]} />

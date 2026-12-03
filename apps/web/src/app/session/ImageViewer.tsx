@@ -181,7 +181,7 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
     // The small placeholder is already a line this tall; a larger reserved box keeps its size and
     // shows the failure inside, so the transcript does not shrink by the height the image held.
     if (!known && reserve === 'small') {
-      return <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-subtle px-2 py-1 text-xs text-fg-3">{notice}</span>;
+      return <span className="inline-flex max-w-full items-center gap-1.5 rounded-sm bg-subtle px-2 py-1 text-xs text-fg-3">{notice}</span>;
     }
     return (
       <span
@@ -387,12 +387,12 @@ function ViewerBody({ src, name, originalSize, thumb, closer, onClose }: {
         )}
         {result && result.lines.length > 0 && (
           <CopyButton label={t`复制文字`} text={result.lines.map((line) => line.text).join('\n')}
-            className="size-11 rounded-lg px-0 text-white/75 hover:bg-white/10 hover:text-white" />
+            className="size-11 rounded-md px-0 text-white/75 hover:bg-white/10 hover:text-white" />
         )}
-        <a href={src} download={name} aria-label={t`下载图片`} className="grid size-11 place-items-center rounded-lg text-white/75 transition-colors hover:bg-white/10 hover:text-white">
+        <a href={src} download={name} aria-label={t`下载图片`} className="grid size-11 place-items-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white">
           <IconDownload className="size-4.5" />
         </a>
-        <DialogClose aria-label={t`关闭`} className="grid size-11 place-items-center rounded-lg text-white/75 transition-colors hover:bg-white/10 hover:text-white">
+        <DialogClose aria-label={t`关闭`} className="grid size-11 place-items-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white">
           <IconX className="size-5" />
         </DialogClose>
       </div>

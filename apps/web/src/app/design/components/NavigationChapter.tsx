@@ -76,7 +76,7 @@ function SortableDemo() {
 
 /** The 32 frame plugin rows draw their mark in (`app/plugins/PluginMark.tsx`). */
 function RowMark({ children }: { children: ReactNode }) {
-  return <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-fg-2 [&_svg]:size-4.5">{children}</span>;
+  return <span className="flex size-8 items-center justify-center rounded-md bg-muted text-fg-2 [&_svg]:size-4.5">{children}</span>;
 }
 
 export function NavigationChapter() {

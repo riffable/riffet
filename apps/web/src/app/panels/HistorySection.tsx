@@ -45,7 +45,7 @@ function GraphCell({ row, head, lanes }: { row: GraphRow; head: boolean; lanes: 
 
 function RefChip({ label }: { label: GitRefLabel }) {
   return (
-    <span className={cn('flex h-4 max-w-28 shrink-0 items-center gap-0.5 rounded-sm px-1 font-mono text-2xs', label.current ? 'bg-accent-soft text-accent' : label.kind === 'remote' ? 'bg-muted text-fg-3' : 'bg-muted text-fg-2')}>
+    <span className={cn('flex h-4 max-w-28 shrink-0 items-center gap-0.5 rounded px-1 font-mono text-2xs', label.current ? 'bg-accent-soft text-accent' : label.kind === 'remote' ? 'bg-muted text-fg-3' : 'bg-muted text-fg-2')}>
       {label.kind === 'tag' && <IconTag className="size-2.5 shrink-0" />}
       <span className="truncate">{label.name}</span>
     </span>
@@ -165,7 +165,7 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
         <DropdownMenu>
           <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
             <DropdownMenuTrigger asChild>
-              <button type="button" disabled={server.offline || !refs || Boolean(busy)} className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-fg-2 hover:bg-hover disabled:opacity-50">
+              <button type="button" disabled={server.offline || !refs || Boolean(busy)} className="flex min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-1 text-xs text-fg-2 hover:bg-hover disabled:opacity-50">
                 {busy === 'switch' ? <Spinner className="size-3.5" /> : <IconGitBranch className="size-3.5 shrink-0 text-fg-3" />}
                 <span className="min-w-0 truncate font-mono">{refs ? refs.head ?? 'HEAD' : status?.branch ?? '…'}</span>
                 <IconChevronDown className="size-3 shrink-0 text-fg-4" />
@@ -251,7 +251,7 @@ export function HistorySection({ project, status, active, onError, onShowFile, o
                   const tone = file.status === 'A' ? 'text-success' : file.status === 'D' ? 'text-danger' : file.status === 'R' ? 'text-accent' : 'text-warning';
                   return (
                     <Tip key={file.path} label={file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}><button type="button" onClick={() => onShowFile({ path: file.path, commit: detail.hash, ...(file.originalPath ? { from: file.originalPath } : {}) })}
-                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-hover max-md:h-11 no-hover:h-11">
+                      className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-hover max-md:h-11 no-hover:h-11">
                       <span className="min-w-0 shrink truncate text-fg">{basename(file.path)}</span>
                       <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{directory}</span>
                       {(file.added || file.removed) ? <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">{file.added ? <span className="text-success">+{file.added}</span> : null}{file.removed ? <span className="text-danger">−{file.removed}</span> : null}</span> : null}

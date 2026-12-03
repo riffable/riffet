@@ -160,7 +160,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             <dd className="flex min-h-7 min-w-0 flex-col items-start gap-0.5">
               {blockers.map((entry) => (
                 <div key={entry.item.id} className="group/blocker flex max-w-full min-w-0 items-center">
-                  <button type="button" onClick={() => onOpenItem(entry.item.id)} className="-ml-2 flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
+                  <button type="button" onClick={() => onOpenItem(entry.item.id)} className="-ml-2 flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
                     <StatusIcon status={entry.item.status} />
                     <WorkItemNumber number={entry.item.number} />
                     <span className={cn('min-w-0 truncate', entry.item.status === 'done' || entry.item.status === 'cancelled' ? 'text-fg-2' : 'text-fg')}>{entry.title}</span>
@@ -224,7 +224,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
               {sessions.map((session) => {
                 const own = liveOf([session]).live;
                 return (
-                  <button key={session.id} type="button" onClick={() => onOpenSession(session.id)} className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-left text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
+                  <button key={session.id} type="button" onClick={() => onOpenSession(session.id)} className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
                     <AgentLogo backend={sessionBackend(session)} size={14} style={agentMarkStyle(sessionBackend(session))} />
                     <span className="min-w-0 flex-1 truncate">{session.title}</span>
                     {own === 'waiting'
@@ -240,7 +240,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             <section className="mb-5">
               <SectionHeading count={`${children.filter((entry) => entry.item.status === 'done').length}/${children.length}`}><Trans>子任务</Trans></SectionHeading>
               {children.map((entry) => (
-                <button key={entry.item.id} type="button" onClick={() => onOpenItem(entry.item.id)} className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
+                <button key={entry.item.id} type="button" onClick={() => onOpenItem(entry.item.id)} className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
                   <StatusIcon status={entry.item.status} />
                   <WorkItemNumber number={entry.item.number} />
                   <span className={cn('min-w-0 flex-1 truncate', entry.item.status === 'done' || entry.item.status === 'cancelled' ? 'text-fg-2' : 'text-fg')}>{entry.title}</span>
@@ -449,7 +449,7 @@ function ValueMenu({ label, children }: { label: ReactNode; children: ReactNode 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="-ml-2 inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover">
+        <button type="button" className="-ml-2 inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover">
           {label}<IconChevronDown className="size-3 shrink-0 text-fg-4" />
         </button>
       </DropdownMenuTrigger>
@@ -475,7 +475,7 @@ function EditableTitle({ value, onSave }: { value: string; onSave: (value: strin
         if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
         if (event.key === 'Escape') { event.stopPropagation(); setText(value); requestAnimationFrame(() => event.currentTarget?.blur()); }
       }}
-      className="mb-3 -ml-1 field-sizing-content w-full resize-none rounded-lg bg-transparent px-1 py-0.5 text-lg font-medium text-fg outline-none transition-colors hover:bg-hover focus:bg-subtle"
+      className="mb-3 -ml-1 field-sizing-content w-full resize-none rounded-md bg-transparent px-1 py-0.5 text-lg font-medium text-fg outline-none transition-colors hover:bg-hover focus:bg-subtle"
     />
   );
 }
@@ -495,7 +495,7 @@ function Description({ value, onSave }: { value: string; onSave: (value: string)
         // A link, or text being selected, is not a request to edit.
         onClick={(event) => { if (!(event.target as Element).closest('a') && !window.getSelection()?.toString()) setEditing(true); }}
         onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === 'Enter') { event.preventDefault(); setEditing(true); } }}
-        className="mb-4 -ml-1 cursor-text rounded-lg px-1 py-1 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"
+        className="mb-4 -ml-1 cursor-text rounded-md px-1 py-1 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"
       >
         <Markdown className="min-w-0 text-base text-fg select-text" text={value} />
       </div>
@@ -515,7 +515,7 @@ function Description({ value, onSave }: { value: string; onSave: (value: string)
         if (text.trim() !== value.trim()) onSave(text.trim());
       }}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); cancelled.current = true; event.currentTarget.blur(); } }}
-      className="mb-4 -ml-1 field-sizing-content min-h-9 w-full resize-none rounded-lg bg-transparent px-1 py-1 text-base text-fg outline-none transition-colors placeholder:text-fg-4 hover:bg-hover focus:bg-subtle"
+      className="mb-4 -ml-1 field-sizing-content min-h-9 w-full resize-none rounded-md bg-transparent px-1 py-1 text-base text-fg outline-none transition-colors placeholder:text-fg-4 hover:bg-hover focus:bg-subtle"
     />
   );
 }
@@ -554,7 +554,7 @@ function Question({ item, question, onOpenSession }: { item: WorkItem; question:
           maxLength={WORK_ITEM_LIMITS.comment}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isComposingKey(event.nativeEvent)) { event.preventDefault(); void send(text); } }}
-          className="block field-sizing-content max-h-30 min-h-9 min-w-0 flex-1 resize-none rounded-lg bg-bg px-2.5 py-2 text-sm text-fg outline-none shadow-[inset_0_0_0_1px_var(--line)] placeholder:text-fg-4 focus:shadow-[inset_0_0_0_1px_var(--line-strong)]"
+          className="block field-sizing-content max-h-30 min-h-9 min-w-0 flex-1 resize-none rounded-md bg-bg px-2.5 py-2 text-sm text-fg outline-none shadow-[inset_0_0_0_1px_var(--line)] placeholder:text-fg-4 focus:shadow-[inset_0_0_0_1px_var(--line-strong)]"
         />
         <Button size="icon-sm" variant="primary" className="rounded-full" aria-label={t`发送回答`} disabled={!text.trim()} busy={Boolean(sending) && sending === text.trim()} onClick={() => void send(text)}><IconArrowUp /></Button>
       </div>
@@ -583,7 +583,7 @@ function Criteria({ criteria, submission, onSave }: { criteria: string[]; submis
       {lines.map((line, index) => {
         const word = said(line);
         return (
-          <div key={index} className="group/criterion flex items-start gap-2 rounded-lg px-1 py-0.5">
+          <div key={index} className="group/criterion flex items-start gap-2 rounded-md px-1 py-0.5">
             <span className="mt-2 grid size-4 shrink-0 place-items-center">
               {word?.met === true ? <IconCheck aria-label={t`已达成`} className="size-3.5 text-fg-2" /> : word?.met === false ? <IconX aria-label={t`未达成`} className="size-3.5 text-danger" /> : <span className="size-1 rounded-full bg-fg-4" />}
             </span>
@@ -608,7 +608,7 @@ function Criteria({ criteria, submission, onSave }: { criteria: string[]; submis
         );
       })}
       {lines.length < WORK_ITEM_LIMITS.criteria && (
-        <button type="button" onClick={add} className="flex h-8 items-center gap-2 rounded-lg px-1 text-sm text-fg-4 outline-none transition-colors hover:bg-hover hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus">
+        <button type="button" onClick={add} className="flex h-8 items-center gap-2 rounded-md px-1 text-sm text-fg-4 outline-none transition-colors hover:bg-hover hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus">
           <IconPlus className="size-4" /><Trans>添加验收标准</Trans>
         </button>
       )}
@@ -788,7 +788,7 @@ function BlockerPicker({ candidates, onPick }: { candidates: WorkItemView[]; onP
         <SearchField aria-label={t`搜索任务`} placeholder={t`搜索任务`} value={query} onChange={setQuery} className="mb-1" />
         <div className="max-h-64 overflow-y-auto">
           {shown.map((entry) => (
-            <button key={entry.item.id} type="button" onClick={() => { onPick(entry.item.id); setOpen(false); }} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
+            <button key={entry.item.id} type="button" onClick={() => { onPick(entry.item.id); setOpen(false); }} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
               <StatusIcon status={entry.item.status} />
               <WorkItemNumber number={entry.item.number} />
               <span className="min-w-0 flex-1 truncate">{entry.title}</span>

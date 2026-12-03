@@ -83,7 +83,7 @@ function paneTabClass({
   paneFocused: boolean;
 }) {
   return cn(
-    'group/tab relative flex h-7 shrink items-center gap-1.5 whitespace-nowrap rounded-lg border pl-2 pr-1 text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-focus',
+    'group/tab relative flex h-7 shrink items-center gap-1.5 whitespace-nowrap rounded-md border pl-2 pr-1 text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-focus',
     pinned
       ? cn('flex-none', active ? 'max-w-72' : 'max-w-40')
       : cn('w-64', active ? 'min-w-36' : 'min-w-22'),
@@ -181,7 +181,7 @@ export function SessionTabItem({
             event.stopPropagation();
             onCloseTab(tab.id);
           }}
-          className="hidden size-5 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
+          className="hidden size-5 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
         >
           <IconX className="size-3" />
         </button>
@@ -264,7 +264,7 @@ export function FileTabItem({
               onCloseTab(tab.id);
             }}
             className={cn(
-              'hidden size-5 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid',
+              'hidden size-5 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid',
               !dirty && 'group-data-[active=true]/tab:grid',
             )}
           >
@@ -333,7 +333,7 @@ export function ReviewTabItem({
             event.stopPropagation();
             onCloseTab(tab.id);
           }}
-          className="hidden size-5 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
+          className="hidden size-5 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
         >
           <IconX className="size-3" />
         </button>
@@ -400,7 +400,7 @@ export function HomeTabItem({
             event.stopPropagation();
             onCloseTab(tab.id);
           }}
-          className="hidden size-5 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
+          className="hidden size-5 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
         >
           <IconX className="size-3" />
         </button>

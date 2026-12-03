@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
  * The standard list row: 32 high (44 on a touch screen), 10 side padding, radius `lg`. Rows that
  * carry their own buttons cannot nest them in a `<button>`, so they render as `role="button"`.
  */
-export const listRowClass = 'group/row flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-hover [&:active:not(:has(button:active))]:bg-active focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 [&_svg]:shrink-0';
+export const listRowClass = 'group/row flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-sm outline-none transition-colors hover:bg-hover [&:active:not(:has(button:active))]:bg-active focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 [&_svg]:shrink-0';
 
 /**
  * Trailing actions that wait for the row: shown while the pointer is on it, the keyboard is inside

@@ -139,7 +139,7 @@ export function DialogContent({ className, overlayClassName, children, size = 'f
           {shown}
         </ModalDialogContext.Provider>
         {!hideClose && (
-          <Primitive.Close className="ui-dialog-close absolute right-2 top-2 grid size-11 place-items-center rounded-lg text-fg-3 transition-colors hover:bg-hover hover:text-fg md:right-3 md:top-3 md:size-7" aria-label={t`关闭`}>
+          <Primitive.Close className="ui-dialog-close absolute right-2 top-2 grid size-11 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg md:right-3 md:top-3 md:size-7" aria-label={t`关闭`}>
             <IconX className="size-4" />
           </Primitive.Close>
         )}

@@ -38,7 +38,7 @@ export function MemberSessionsList({ member, sessions, onSelectSession }: Props)
             key={session.id}
             type="button"
             onClick={() => onSelectSession(session)}
-            className="group/recent flex h-10 items-center gap-3 rounded-lg px-2 text-left text-sm hover:bg-hover"
+            className="group/recent flex h-10 items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-hover"
           >
             {session.kind === 'native'
               ? <IconSquareTerminal className="size-4 shrink-0 text-fg-4" />

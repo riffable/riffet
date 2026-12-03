@@ -499,7 +499,7 @@ export const TurnOutline = memo(function TurnOutline({ topicOnly = false, ...tra
                   type="button"
                   aria-current={index === active ? 'true' : undefined}
                   onClick={() => jump(turn.key)}
-                  className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-lg px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
+                  className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
                 >
                   {/* The number is the turn list's left content, so it sits on the column's left edge —
                       the same edge as a todo's glyph and an output's file name. Right-aligning it inside

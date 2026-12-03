@@ -258,7 +258,7 @@ export function SearchDialog({ api, projectId, messages: m, open, onOpenChange, 
             key={row.key} id={optionId(index)} role="option" aria-selected={index === activeIndex}
             onMouseMove={() => { const at = choices.indexOf(index); if (at >= 0 && at !== activeAt) setActiveAt(at); }}
             onClick={() => pick(row)}
-            className={cn('flex h-8 cursor-default items-center gap-2.5 rounded-lg px-3', index === activeIndex && 'bg-active')}
+            className={cn('flex h-8 cursor-default items-center gap-2.5 rounded-md px-3', index === activeIndex && 'bg-active')}
           >
             <RowBody row={row} needle={needle} options={options} messages={m} />
           </div>

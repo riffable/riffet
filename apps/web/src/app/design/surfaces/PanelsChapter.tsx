@@ -118,7 +118,7 @@ function Git() {
           </div>
           <div className="flex flex-col px-2 pb-2">
             {ROWS.map(([name, dir, added, removed, letter, tone]) => (
-              <div key={name} className="flex h-8 items-center gap-2 rounded-lg px-2 hover:bg-hover">
+              <div key={name} className="flex h-8 items-center gap-2 rounded-md px-2 hover:bg-hover">
                 <span className="flex min-w-0 flex-1 items-center gap-2 text-sm"><span className="min-w-0 shrink truncate text-fg">{name}</span><span className="min-w-0 flex-1 truncate text-xs text-fg-3">{dir}</span></span>
                 <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">{added > 0 && <span className="text-success">+{added}</span>}{removed > 0 && <span className="text-danger">−{removed}</span>}</span>
                 <span className={cn('w-3 shrink-0 text-center font-mono text-xs font-semibold', tone)}>{letter}</span>

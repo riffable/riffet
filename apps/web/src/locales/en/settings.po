@@ -2055,8 +2055,8 @@ msgid "内容区"
 msgstr "Content area"
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "内容卡、用户消息、设置分组"
-msgstr "Content cards, user messages, settings groups"
+msgid "内容卡、设置分组"
+msgstr "Content cards, settings groups"
 
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "内容可以选中复制；界面文字和元信息不可选，光标保持箭头。"
@@ -4001,6 +4001,10 @@ msgstr "Will call"
 msgid "小"
 msgstr "Small"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "小件"
+msgstr "Small pieces"
+
 #: src/app/settings/UpdateSection.tsx
 msgid "尚无发布版本"
 msgstr "No releases yet"
@@ -4296,6 +4300,7 @@ msgid "已安装的 Web 应用图标不变。"
 msgstr "Installed web apps keep their existing icon."
 
 #: src/app/design/components/DisplayChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/settings/channels/CardSettings.tsx
 msgid "已完成"
 msgstr "Done"
@@ -8504,6 +8509,7 @@ msgid "统计未完成：{0}"
 msgstr "The scan did not finish: {0}"
 
 #: src/app/design/components/ActionsChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 msgid "继续"
 msgstr "Continue"
 
@@ -10713,6 +10719,10 @@ msgstr "The home mode switch is underline tabs"
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "骨架：首次加载的整块内容，与真实内容同高"
 msgstr "Skeleton: a whole block on first load, as tall as the real content"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "高 24 及以下，圆角约为高度的 1/4。"
+msgstr "24 high or less: the radius is about a quarter of the height."
 
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "高 26，透明底"

@@ -145,9 +145,9 @@ function ThemeLivePreview({ label }: { label: string }) {
               {html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{CODE_PREVIEW_SNIPPET}</code>}
             </pre>
             <div className="flex items-center gap-2 pt-1">
-              <span className="inline-flex h-6 items-center rounded-md bg-primary px-2.5 text-2xs font-medium text-primary-fg"><Trans>发送</Trans></span>
-              <span className="inline-flex h-6 items-center rounded-md bg-fg/[0.07] px-2.5 text-2xs font-medium text-fg"><Trans>取消</Trans></span>
-              <span className="ml-auto inline-flex h-5 items-center rounded-md bg-success-soft px-2 text-2xs font-medium text-success"><Trans>已生效</Trans></span>
+              <span className="inline-flex h-6 items-center rounded-sm bg-primary px-2.5 text-2xs font-medium text-primary-fg"><Trans>发送</Trans></span>
+              <span className="inline-flex h-6 items-center rounded-sm bg-fg/[0.07] px-2.5 text-2xs font-medium text-fg"><Trans>取消</Trans></span>
+              <span className="ml-auto inline-flex h-5 items-center rounded bg-success-soft px-2 text-2xs font-medium text-success"><Trans>已生效</Trans></span>
             </div>
           </div>
         </div>
@@ -233,7 +233,7 @@ export function ThemeSection() {
           <button
             type="button"
             onClick={() => openEditor({ from: paletteKey ?? themeId })}
-            className="flex min-h-11 items-center gap-3 rounded-lg border border-dashed border-line-strong px-2.5 py-2 text-left text-sm text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+            className="flex min-h-11 items-center gap-3 rounded-md border border-dashed border-line-strong px-2.5 py-2 text-left text-sm text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           >
             <span className="flex h-6 w-9 shrink-0 items-center justify-center"><IconPlus className="size-4" /></span>
             <Trans>新建主题</Trans>

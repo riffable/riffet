@@ -56,7 +56,7 @@ function Loading() {
         <Button size="sm" busy>{t`安装`}</Button>
       </Cell>
       <Cell name="Skeleton" where={t`骨架：首次加载的整块内容，与真实内容同高`}>
-        <div className="flex w-full flex-col gap-2"><Skeleton className="h-8 rounded-lg" /><Skeleton className="h-12 rounded-lg" /></div>
+        <div className="flex w-full flex-col gap-2"><Skeleton className="h-8 rounded-md" /><Skeleton className="h-12 rounded-lg" /></div>
       </Cell>
       <Cell name="WorkingIndicator" where={t`会话里：圆点加已用时间`}>
         <WorkingIndicator startedAt={Date.now() - 12_000} />

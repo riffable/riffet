@@ -150,7 +150,7 @@ export function QuickCreate({ projects, defaultProjectId, backends, enterBehavio
             const item = { when: example.when, label: i18n._(example.text) };
             return (
             <li key={item.label}>
-              <button type="button" onClick={() => { setText(item.label); setWhen(item.when); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-fg-2 transition-colors hover:bg-hover md:min-h-9">
+              <button type="button" onClick={() => { setText(item.label); setWhen(item.when); }} className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-fg-2 transition-colors hover:bg-hover md:min-h-9">
                 <span className="w-28 shrink-0 text-fg-3">{whenLabel(item.when)}</span>
                 <span className="min-w-0 truncate">{item.label}</span>
               </button>

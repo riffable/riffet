@@ -76,7 +76,7 @@ export function DisplayChapter() {
         <Specimen name={t`将调用`} prop="Composer.tsx:1535" note={t`输入框里出现的 / 引用；输入框自带，未抽成组件。`}>
           <div className="flex flex-wrap items-center gap-1">
             {[['skill', 'review'], ['command', 'compact']].map(([kind, name]) => (
-              <span key={name} className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-md bg-accent/10 pl-1.5 pr-0.5 text-xs text-accent">
+              <span key={name} className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-sm bg-accent/10 pl-1.5 pr-0.5 text-xs text-accent">
                 {kind === 'skill' ? <IconSparkles className="size-3 shrink-0" /> : <IconSlash className="size-3 shrink-0" />}
                 <span className="min-w-0 truncate font-mono">{name}</span>
                 <span className="grid size-5 shrink-0 place-items-center rounded text-accent/70"><IconX className="size-3" /></span>

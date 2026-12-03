@@ -268,7 +268,7 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
         data-index={index}
         onClick={() => select(index)}
         onPointerMove={() => { if (index !== activeIndex) setActive(index); }}
-        className={cn('flex cursor-default items-start gap-3 rounded-lg px-3 py-2.5', index === activeIndex && 'bg-active')}
+        className={cn('flex cursor-default items-start gap-3 rounded-md px-3 py-2.5', index === activeIndex && 'bg-active')}
       >
         <IconMessagesSquare aria-hidden className="mt-0.5 size-4 shrink-0 text-fg-4" />
         <div className="min-w-0 flex-1">
@@ -375,7 +375,7 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
           ? messages.hits.map((hit, index) => row(recentCount + index, `${hit.sessionId}:${hit.messageId}`, hit.sessionTitle, hit.projectId, hit.at, hit.archived, hit.snippet))
           : offerContent
             ? (
-              <div id={optionId(0)} role="option" aria-selected data-index={0} onClick={() => select(0)} className="flex cursor-default items-center gap-3 rounded-lg bg-active px-3 py-2.5 text-sm text-fg">
+              <div id={optionId(0)} role="option" aria-selected data-index={0} onClick={() => select(0)} className="flex cursor-default items-center gap-3 rounded-md bg-active px-3 py-2.5 text-sm text-fg">
                 <IconSearch aria-hidden className="size-4 shrink-0 text-fg-4" />
                 <span className="min-w-0 flex-1 truncate"><Trans>在内容中搜索「{needle}」</Trans></span>
               </div>

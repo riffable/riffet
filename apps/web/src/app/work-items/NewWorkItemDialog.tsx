@@ -108,7 +108,7 @@ export function NewWorkItemDialog({ draft, projects, backends, parents, onClose,
               <p className="text-xs text-fg-3"><Trans>Agent 交付时逐条说明，由你验收</Trans></p>
             </div> : <Button type="button" variant="quiet" size="sm" className="-mt-2 self-start" onClick={() => setCriteriaOpen(true)}><IconPlus aria-hidden /><Trans>完成标准</Trans></Button>}
             <div className="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
-              <ModelPicker side="bottom" align="start" className="h-8 min-w-0 rounded-lg border border-line-strong bg-elevated px-3 text-fg-2 max-md:w-full" placeholder={t`默认模型`} {...picker}
+              <ModelPicker side="bottom" align="start" className="h-8 min-w-0 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:w-full" placeholder={t`默认模型`} {...picker}
                 onChange={(id) => { const picked = pick(id); if (picked) setChoice(picked); }} />
               <Select
                 className="min-w-0 flex-1 max-md:w-full"

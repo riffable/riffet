@@ -103,7 +103,7 @@ function ReaderAppearance({ customSyntaxTheme }: { customSyntaxTheme?: { id: str
               options={options.map(theme => ({
                 value: theme.id,
                 label: theme.name,
-                icon: <ThemeSwatch id={theme.id} className="h-4 w-6 rounded-sm" />,
+                icon: <ThemeSwatch id={theme.id} className="h-4 w-6 rounded" />,
               }))}
             />
           </div>

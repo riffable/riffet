@@ -70,8 +70,8 @@ function Conversation() {
           <span className="px-1 text-fg-4">{t`回复 Claude Code`}</span>
           <div className="flex items-center gap-1">
             <Button size="icon-sm" variant="quiet" tabIndex={-1} aria-hidden><IconPlus /></Button>
-            <span className="flex h-7 items-center rounded-lg px-2 text-xs text-fg-2">{t`自动编辑`}</span>
-            <span className="ml-auto flex h-7 items-center rounded-lg px-2 text-xs text-fg-3">Opus 5.5</span>
+            <span className="flex h-7 items-center rounded-md px-2 text-xs text-fg-2">{t`自动编辑`}</span>
+            <span className="ml-auto flex h-7 items-center rounded-md px-2 text-xs text-fg-3">Opus 5.5</span>
             <span className="grid size-8 place-items-center rounded-full bg-primary text-primary-fg"><IconArrowUp className="size-4" strokeWidth={2.4} /></span>
           </div>
         </div>
@@ -82,7 +82,7 @@ function Conversation() {
 
 function MenuPiece() {
   const { t } = useLingui();
-  const item = 'flex h-8 items-center gap-2 rounded-lg px-2 text-sm [&_svg]:size-4';
+  const item = 'flex h-8 items-center gap-2 rounded-md px-2 text-sm [&_svg]:size-4';
   return (
     <div className={cn(card, 'flex w-52 flex-col bg-popover p-1')}>
       <span className={cn(item, 'bg-hover text-fg [&_svg]:text-fg-2')}><IconPencilLine />{t`重命名`}</span>
@@ -315,7 +315,7 @@ function OriginDemo() {
               : `transform ${MOTION_DURATION.exitFast * SLOW}ms var(--ease-accelerate), opacity ${MOTION_DURATION.exitFast * SLOW}ms var(--ease-accelerate)`,
           }}
         >
-          {items.map(([glyph, label]) => <span key={label} className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm text-fg [&_svg]:size-4 [&_svg]:text-fg-3">{glyph}{label}</span>)}
+          {items.map(([glyph, label]) => <span key={label} className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-fg [&_svg]:size-4 [&_svg]:text-fg-3">{glyph}{label}</span>)}
         </div>
       </div>
       <span className="absolute bottom-4 right-5 font-mono text-2xs text-fg-4">{t`缩放与时长放大 ${SLOW} 倍`}</span>

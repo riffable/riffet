@@ -250,7 +250,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                 if (entry) { event.preventDefault(); move(entry, 'watching'); }
               }}
               className={cn(
-                'mx-2 flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 text-xs transition-colors max-md:hidden',
+                'mx-2 flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed px-3 text-xs transition-colors max-md:hidden',
                 dropTarget === 'watching' ? 'border-line-strong bg-hover text-fg' : 'border-line text-fg-3',
               )}
             >
@@ -696,7 +696,7 @@ function ListRow({ entry, projectName, selected, onOpen }: { entry: WorkItemView
       data-work-item=""
       onClick={onOpen}
       onKeyDown={activateWorkItem(onOpen)}
-      className={cn('flex min-h-9 w-full min-w-0 cursor-default select-none items-center gap-2 rounded-lg px-2.5 text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11', selected && 'bg-active')}
+      className={cn('flex min-h-9 w-full min-w-0 cursor-default select-none items-center gap-2 rounded-md px-2.5 text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11', selected && 'bg-active')}
     >
       <StatusIcon status={item.status} running={live === 'running'} />
       <WorkItemNumber number={item.number} className="w-9" />

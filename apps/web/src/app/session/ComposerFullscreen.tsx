@@ -281,7 +281,7 @@ export function ComposerFullscreen({ open, title, label, onExit, children }: Com
                     aria-label={t`退出全屏`}
                     onClick={onExit}
                     onMouseDown={swallowPress}
-                    className="grid size-11 shrink-0 place-items-center rounded-lg text-fg-3 transition-colors hover:bg-hover hover:text-fg md:size-7"
+                    className="grid size-11 shrink-0 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg md:size-7"
                   >
                     <IconX className="size-4" />
                   </button>

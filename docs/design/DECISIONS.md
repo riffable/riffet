@@ -1376,3 +1376,11 @@
 - **否决**：给设置页、插件页加颜色、底板或渐变（颜色规则没错，错在层级）；只在 400 和 500 里调（同号时 400 对 500 几乎看不出）；新增 20 这一档（与 22 只差 2，档位变密）；页头栏和身份头同时显示名称（同一屏两个一样的标题）。
 - **范围**：Web。Mac 与手机待迁移，记在[模式](system/patterns.md) §7 的现状。
 - **规则**：[基础](system/foundations.md) §2；[Riffet 风格](riffet-style.md) §2；[模式](system/patterns.md) §1.4、§7.1；[展示](system/components/display.md)「ObjectHeader」；[插件界面](system/plugins.md) §6.2。代码见 `apps/web/src/components/ui/object-header.tsx`、`apps/web/src/app/PageScaffold.tsx`、`apps/web/src/app/settings/SettingsLayout.tsx`、`apps/web/src/plugins/PluginPageMainView.tsx`。
+
+## 2026-12-03 · Web 的控件取控件档 8，24 及以下的小件按高度取圆角
+
+- **决定**：Web 的按钮、列表行、菜单行、输入框、标签页、分段控件从 `rounded-lg`（10）改为 `rounded-md`（8），与 foundations §5 的控件档和 Mac 的 `radii.control` 一致；菜单行因此满足「外圆角 12 − 内边距 4」。高 24 及以下的小件不套控件档，圆角约为高度的 1/4：高 24 取 6（`rounded-sm`：`xs` 按钮、`icon-xs`、复制按钮、提示气泡），高 20 及以下取 4（`rounded`：`Badge`、`Kbd`、行内图标位、标签页的关闭按钮、骨架条）。容器档（代码块、图片、提示条、浮动工具栏）保持 10。用户消息的气泡取 20（`rounded-3xl`），统一 foundations 写的卡片档 12、surfaces 写的 24 与代码里的 20。`--radius-*` 的取值不变。
+- **原因**：Web 的 `--radius-sm/md/lg` 是 6/8/10，比 Tailwind 默认的同名类大一号，代码又按 Tailwind 的习惯给按钮和行写 `rounded-lg`，控件因此比规范和 Mac 圆一档。小件最明显：20 高的徽标圆角 8、28 高的按钮圆角 10，圆角占高度的 35%–40%，既不是矩形也不是胶囊，显得发软。
+- **否决**：改 `--radius-*` 的取值（这些变量是 Mac 与手机生成主题的源头，三端会一起变，而 Mac 已经是 8）；把小件改成胶囊（徽标和按键成排出现时，胶囊比圆角矩形更占眼）；用户消息取卡片档 12（单行气泡失去对话的形状，与输入框的 16 也不呼应）。
+- **范围**：Web。Mac 与手机的取值不变。
+- **规则**：[基础](system/foundations.md) §4 Web 按钮、§5，[界面](system/surfaces.md) §1.3，[展示](system/components/display.md)、[输入](system/components/inputs.md)、[反馈](system/components/feedback.md)、[导航](system/components/navigation.md)。代码见 `apps/web/src/components/ui/`（`button.tsx`、`controls.tsx`、`list-row.tsx`、`dropdown-menu.tsx`、`tooltip.tsx`、`copy-button.tsx`），设计规范页「圆角」一章的「小件」。

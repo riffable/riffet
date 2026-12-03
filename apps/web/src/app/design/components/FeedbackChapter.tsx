@@ -21,8 +21,8 @@ function ToastSurface({ tone, message, action }: { tone: 'success' | 'info' | 'e
     <div className="flex max-w-md items-start gap-2.5 rounded-xl bg-elevated py-2 pl-3 pr-2 text-sm text-fg shadow-pop">
       {tone === 'success' ? <IconCircleCheck className="mt-0.5 size-4 shrink-0 text-success" /> : tone === 'error' ? <IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" /> : <IconInfo className="mt-0.5 size-4 shrink-0 text-fg-3" />}
       <span className="min-w-0 flex-1">{message}</span>
-      {action && <span className="-my-0.5 inline-flex h-6 shrink-0 items-center rounded-md bg-subtle px-2 text-sm font-medium text-fg">{action}</span>}
-      <span aria-label={t`关闭通知`} className="grid size-5 shrink-0 place-items-center rounded-md text-fg-3"><IconX className="size-3.5" /></span>
+      {action && <span className="-my-0.5 inline-flex h-6 shrink-0 items-center rounded-sm bg-subtle px-2 text-sm font-medium text-fg">{action}</span>}
+      <span aria-label={t`关闭通知`} className="grid size-5 shrink-0 place-items-center rounded text-fg-3"><IconX className="size-3.5" /></span>
     </div>
   );
 }
@@ -30,7 +30,7 @@ function ToastSurface({ tone, message, action }: { tone: 'success' | 'info' | 'e
 /** The tooltip surface as Tip draws it (tooltip.tsx:50). */
 function TipSurface({ label, kbd }: { label: string; kbd?: string }) {
   return (
-    <span className="flex max-w-72 items-center gap-2 rounded-md bg-toast px-2 py-1 text-xs text-white shadow-pop">
+    <span className="flex max-w-72 items-center gap-2 rounded-sm bg-toast px-2 py-1 text-xs text-white shadow-pop">
       <span>{label}</span>
       {kbd && <span className="rounded bg-white/15 px-1 font-sans text-2xs text-white/80">{kbd}</span>}
     </span>
@@ -107,7 +107,7 @@ export function FeedbackChapter() {
       <Family title="Skeleton">
         <Specimen name={t`与内容同高`} prop="className" note={t`尺寸与圆角写在 className；减少动态时静止。数据到达时页面不跳动。`} wide>
           <div className="flex w-full max-w-sm flex-col gap-2">
-            <Skeleton className="h-8 rounded-lg" />
+            <Skeleton className="h-8 rounded-md" />
             <Skeleton className="h-12 rounded-lg" />
           </div>
         </Specimen>

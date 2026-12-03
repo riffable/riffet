@@ -21,7 +21,7 @@ export function ThemeSwatch({ id, className }: { id: string; className?: string 
     </span>
   );
   return (
-    <span aria-hidden className={cn('flex h-6 w-9 shrink-0 overflow-hidden rounded-md border border-line', className)}>
+    <span aria-hidden className={cn('flex h-6 w-9 shrink-0 overflow-hidden rounded-sm border border-line', className)}>
       {half(false)}
       {half(true)}
     </span>

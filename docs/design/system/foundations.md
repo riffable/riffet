@@ -151,13 +151,13 @@
 
 | `size` | 高 | 圆角 | 文字 | 图标 |
 |---|---|---|---|---|
-| `xs` | 24 | `rounded-md` | `text-xs` | 14 |
-| `sm` | 28 | `rounded-lg` | `text-sm` | 14 |
-| `md`（默认） | 32 | `rounded-lg` | `text-sm` | 16 |
-| `lg` | 36 | `rounded-lg` | `text-base` | 16 |
-| `icon-xs` | 24 × 24 | `rounded-md` | | 14 |
-| `icon-sm` | 28 × 28 | `rounded-lg` | | 16 |
-| `icon` | 32 × 32 | `rounded-lg` | | 16 |
+| `xs` | 24 | `rounded-sm` | `text-xs` | 14 |
+| `sm` | 28 | `rounded-md` | `text-sm` | 14 |
+| `md`（默认） | 32 | `rounded-md` | `text-sm` | 16 |
+| `lg` | 36 | `rounded-md` | `text-base` | 16 |
+| `icon-xs` | 24 × 24 | `rounded-sm` | | 14 |
+| `icon-sm` | 28 × 28 | `rounded-md` | | 16 |
+| `icon` | 32 × 32 | `rounded-md` | | 16 |
 
 - **Web 的触摸点击区**：指针是手指的设备（`@media (hover: none)`，Tailwind 变体 `no-hover:`）上，`Button` 通过 `.ui-button` 取 44 × 44 的最小尺寸，`Input` 是 `no-hover:min-h-11`，`Switch` 是 `no-hover:size-11`（轨道仍画 32 × 18）。判断依据是指针而不是视口宽度：窄的桌面窗口保持鼠标尺寸。手写的可点元素自己加 `no-hover:min-h-11`。
 - **阅读列宽**：Web 的对话列宽可由用户拖动，默认 920，范围 640–1600（`apps/web/src/lib/content-width.ts`，存在 `localStorage` 的 `riffet.contentWidth`，CSS 变量 `--content-width`）；Mac 默认 760，范围 640–1600（[决定](../DECISIONS.md) 2026-11-13，[macos.md](macos.md) §3.1）。输入框比列宽多 24。移动端内容最大宽度 760（iOS）、840（Android）。
@@ -172,11 +172,14 @@
 |---|---|---|---|---|
 | 控件 | 按钮、页签、胶囊、列表行 | 8 | 10 | 12 |
 | 容器 | 代码块、菜单里的行 | 10 | 8 | 12 |
-| 卡片 | 内容卡、用户消息、设置分组 | 12 | 12 | 20 |
+| 卡片 | 内容卡、设置分组 | 12 | 12 | 20 |
 | 菜单 | 菜单、弹出层 | 12 | 10 | 12 |
 | 浮层 | 输入框、悬浮面板 | 16 | 14 | 20 |
 
 - 嵌套时内圆角 = 外圆角 − 内边距，小于 4 时取 4。
+- 高 24 及以下的小件（徽标、按键、`xs` 按钮、行内的图标位和关闭按钮）不套控件档，圆角约为高度的 1/4：高 24 取 6，高 20 及以下取 4。圆角到高度的 35%–40%，形状既不是矩形也不是胶囊，显得发软。
+- Web 的类与取值：`rounded` 4、`rounded-sm` 6、`rounded-md` 8、`rounded-lg` 10、`rounded-xl` 12、`rounded-2xl` 16、`rounded-3xl` 20，比 Tailwind 默认的同名类大一号。控件档是 `rounded-md`，容器档是 `rounded-lg`，不要按 Tailwind 的习惯给按钮和行写 `rounded-lg`。
+- 用户消息的气泡单独取 20（`rounded-3xl`），见 [界面](surfaces.md) §1.3。
 - 胶囊和圆形按钮取高度的一半（Web `rounded-full`）。例：高 26 的胶囊半径 13。
 - 圆角用连续曲线（Apple 的 `.continuous`），Web 用普通圆角。
 - iOS 原生的分组 16、输入框 24，比 `MOBILE_IPHONE_DIMENSIONS`（12、14）圆：Liquid Glass 的形状与屏幕圆角同心。这是 iOS 原生端有意的覆盖，同样写在 `IOS_NATIVE_OVERRIDES`。

@@ -1000,7 +1000,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                 <div className="flex flex-1 items-center justify-center p-6">
                   <div className="grid w-full max-w-72 gap-0.5">
                     {start.map((item) => (
-                      <button key={item.label} type="button" onClick={item.run} className="flex h-8 items-center justify-between gap-6 rounded-lg px-3 text-sm text-fg-2 hover:bg-hover hover:text-fg">
+                      <button key={item.label} type="button" onClick={item.run} className="flex h-8 items-center justify-between gap-6 rounded-md px-3 text-sm text-fg-2 hover:bg-hover hover:text-fg">
                         <span>{item.label}</span>
                         <kbd className="font-sans text-xs text-fg-4">{item.keys}</kbd>
                       </button>

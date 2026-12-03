@@ -13,7 +13,7 @@ export type { PluginGroup };
 const GROUP_LOCATIONS: Partial<Record<PluginGroup, readonly ViewLocation[]>> = { pages: ['main', 'navigation'], panels: ['sidebar', 'panel', 'file'], sessions: ['session-view'] };
 
 function Frame({ children }: { children: ReactNode }) {
-  return <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-sm font-medium text-fg-2 [&_svg]:size-4.5">{children}</span>;
+  return <span className="flex size-8 items-center justify-center rounded-md bg-muted text-sm font-medium text-fg-2 [&_svg]:size-4.5">{children}</span>;
 }
 
 /**

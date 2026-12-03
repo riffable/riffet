@@ -83,7 +83,7 @@ export function AnswerActions({ text, runId, onTurnAction, mark, at, pluginItems
   if (!text && !mark && !turn) return null;
   return (<>
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label={t`回答操作`} title={t`更多`} className="inline-flex h-6 items-center rounded-md px-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg no-hover:h-11 no-hover:px-3">
+      <DropdownMenuTrigger aria-label={t`回答操作`} title={t`更多`} className="inline-flex h-6 items-center rounded-sm px-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg no-hover:h-11 no-hover:px-3">
         <IconEllipsis className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-48">

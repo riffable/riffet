@@ -171,7 +171,7 @@ function NoticeRow({
   };
 
   return (
-    <div className={cn('flex flex-col gap-1.5 rounded-lg px-2.5 py-2.5 text-sm text-fg', !unread && 'opacity-75')}>
+    <div className={cn('flex flex-col gap-1.5 rounded-md px-2.5 py-2.5 text-sm text-fg', !unread && 'opacity-75')}>
       <div className="flex min-h-5 min-w-0 items-center gap-2">
         <span className="grid size-4 shrink-0 place-items-center">
           {unread ? <StatusDot tone="accent" label={t`未读`} /> : <IconMessageSquareText className="size-3.5 text-fg-4" />}

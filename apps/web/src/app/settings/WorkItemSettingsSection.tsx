@@ -47,13 +47,13 @@ export function WorkItemSettingsSection() {
           onChange={(value) => settings.rememberWorkItems(value === FOLLOW ? { backendId: null, profileId: null, model: null } : { backendId: value, profileId: null, model: null })} />
       </SettingsRow>
       <SettingsRow title={t`默认模型`}>
-        <ModelPicker side="bottom" align="end" className="h-8 rounded-lg border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1" placeholder={t`默认模型`} disabled={!pinned} {...picker} onChange={pickModel} />
+        <ModelPicker side="bottom" align="end" className="h-8 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1" placeholder={t`默认模型`} disabled={!pinned} {...picker} onChange={pickModel} />
       </SettingsRow>
     </SettingsGroup>
     <SettingsGroup>
       <SettingsRow title={t`核验`} description={t`每次交付多跑一次只读会话`}>
         <div className="flex items-center gap-1 max-md:w-full">
-          <ModelPicker side="bottom" align="end" className="h-8 rounded-lg border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1" placeholder={verifier ? backendLabel(verifier.backendId) : t`不核验`} {...verifierPicker} onChange={pickVerifierModel} />
+          <ModelPicker side="bottom" align="end" className="h-8 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1" placeholder={verifier ? backendLabel(verifier.backendId) : t`不核验`} {...verifierPicker} onChange={pickVerifierModel} />
           {verifier && <Button size="icon-sm" variant="quiet" aria-label={t`不核验`} onClick={() => settings.rememberWorkItems({ verifier: null })}><IconX /></Button>}
         </div>
       </SettingsRow>

@@ -253,7 +253,7 @@ const LogRow = memo(function LogRow({ row, columns, widths, tones, wrap, onTerm 
       })}
       {row.fields.level !== undefined && (
         <Tip label={`level:${row.fields.level}`}><button type="button" tabIndex={-1} onClick={() => onTerm('level', row.fields.level!, false)}
-          className={cn('mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-sm text-2xs font-semibold', levelTone ? CAP[levelTone] : 'bg-muted text-fg-3')}>{row.fields.level}</button></Tip>
+          className={cn('mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded text-2xs font-semibold', levelTone ? CAP[levelTone] : 'bg-muted text-fg-3')}>{row.fields.level}</button></Tip>
       )}
       <span className={cn('min-w-0', wrap ? 'flex-1 whitespace-pre-wrap break-words' : 'whitespace-pre', levelTone ? MESSAGE[levelTone] : 'text-fg-2')}>{row.fields.message ?? row.text}</span>
     </div>

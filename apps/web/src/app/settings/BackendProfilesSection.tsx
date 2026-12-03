@@ -650,7 +650,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                           <ModelPicker
                             side="bottom"
                             placeholder={t`CLI 默认`}
-                            className="h-8 rounded-lg border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1"
+                            className="h-8 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1"
                             models={pickable.map((item) => ({ id: item.value, label: cleanLabel(item.name) }))}
                             value={draftModel || undefined}
                             params={modelParams}

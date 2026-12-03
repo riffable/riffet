@@ -14,8 +14,8 @@ const DRAG_THRESHOLD = 5;
 
 export function sidebarNavRow(mobile: boolean) {
   return mobile
-    ? 'flex h-10 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-fg transition-colors hover:bg-hover'
-    : 'flex h-8 w-full items-center gap-[9px] rounded-lg px-2 text-sm text-fg-2 transition-colors hover:bg-hover hover:text-fg';
+    ? 'flex h-10 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-fg transition-colors hover:bg-hover'
+    : 'flex h-8 w-full items-center gap-[9px] rounded-md px-2 text-sm text-fg-2 transition-colors hover:bg-hover hover:text-fg';
 }
 
 interface Destination {
@@ -683,7 +683,7 @@ export function SidebarDestinationRows({ offered, saved, save, destinationOf, on
         aria-hidden
         style={{ width: floating.width, transform: `translate3d(${x}px, ${y}px, 0)` }}
         className={cn(
-          'pointer-events-none fixed left-0 top-0 z-(--z-drop) flex h-8 items-center gap-[9px] rounded-lg bg-elevated px-2 text-sm text-fg shadow-pop transition-opacity',
+          'pointer-events-none fixed left-0 top-0 z-(--z-drop) flex h-8 items-center gap-[9px] rounded-md bg-elevated px-2 text-sm text-fg shadow-pop transition-opacity',
           floating.dimmed && 'opacity-75',
         )}
       >

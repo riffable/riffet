@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './dropdown-menu';
 import { Tip } from './tooltip';
 
-export const fieldClass = 'w-full min-w-0 rounded-lg border border-line-strong bg-elevated px-2.5 text-sm text-fg outline-none transition-[border-color,box-shadow] placeholder:text-fg-4 hover:border-fg-4/60 focus:border-accent focus:ring-3 focus:ring-accent/15 disabled:opacity-50';
+export const fieldClass = 'w-full min-w-0 rounded-md border border-line-strong bg-elevated px-2.5 text-sm text-fg outline-none transition-[border-color,box-shadow] placeholder:text-fg-4 hover:border-fg-4/60 focus:border-accent focus:ring-3 focus:ring-accent/15 disabled:opacity-50';
 
 export function Input({ className, ...props }: React.ComponentProps<'input'>) {
   return <input className={cn(fieldClass, 'h-8 no-hover:min-h-11', className)} {...props} />;
@@ -42,7 +42,7 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
       id={id} aria-label={label} aria-describedby={valueId} disabled={disabled}
       className={cn(
         appearance === 'heading'
-          ? '-mx-2 inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-lg px-2 text-left text-base font-medium text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover max-md:h-11 [&_svg:not([class*=size-])]:size-4'
+          ? '-mx-2 inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-md px-2 text-left text-base font-medium text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover max-md:h-11 [&_svg:not([class*=size-])]:size-4'
           : cn(fieldClass, 'flex h-8 items-center gap-2 text-left max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:text-base data-[state=open]:border-accent data-[state=open]:ring-3 data-[state=open]:ring-accent/15'),
         className,
       )}
@@ -117,7 +117,7 @@ export function Switch({ className, ...props }: React.ComponentProps<typeof Swit
 }
 
 export function Kbd({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <kbd className={cn('inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-2xs font-medium text-fg-3', className)}>{children}</kbd>;
+  return <kbd className={cn('inline-flex h-5 min-w-5 items-center justify-center rounded bg-muted px-1 font-sans text-2xs font-medium text-fg-3', className)}>{children}</kbd>;
 }
 
 const spin = { keyframes: [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], duration: 1000 };
@@ -294,12 +294,12 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
     <div
       ref={track}
       role="radiogroup" aria-label={ariaLabel} onKeyDown={roving.onKeyDown}
-      className={cn('relative min-w-0 max-w-full overflow-x-auto scrollbar-none rounded-lg bg-muted p-0.5', fill ? 'grid w-full auto-cols-[minmax(max-content,1fr)] grid-flow-col' : 'inline-flex w-fit items-center', className)}
+      className={cn('relative min-w-0 max-w-full overflow-x-auto scrollbar-none rounded-md bg-muted p-0.5', fill ? 'grid w-full auto-cols-[minmax(max-content,1fr)] grid-flow-col' : 'inline-flex w-fit items-center', className)}
     >
       <span
         ref={thumb}
         aria-hidden
-        className="pointer-events-none absolute left-0 top-0 rounded-md bg-elevated shadow-soft ring-[0.5px] ring-line-strong transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-standard)] dark:bg-fg/[0.12]"
+        className="pointer-events-none absolute left-0 top-0 rounded-sm bg-elevated shadow-soft ring-[0.5px] ring-line-strong transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-standard)] dark:bg-fg/[0.12]"
       />
       {options.map((option) => (
         <button
@@ -312,7 +312,7 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
           onClick={() => onChange(option.value)}
           className={cn(
             // Labels never shrink: a narrow track scrolls instead of squeezing the longest one.
-            'relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-fg-2 outline-none transition-colors duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 no-hover:min-h-11 no-hover:min-w-11 [&_svg]:size-3.5',
+            'relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm text-fg-2 outline-none transition-colors duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 no-hover:min-h-11 no-hover:min-w-11 [&_svg]:size-3.5',
             !fill && 'flex-none',
             size === 'xs' ? 'h-6 px-2.5 text-xs' : 'h-7 px-3 text-sm',
             value === option.value && 'font-medium text-fg',
@@ -351,7 +351,7 @@ export function StatusDot({ tone, pulse, shape = 'dot', label, className }: { to
 }
 
 type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
-const badgeClass = 'inline-flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs font-medium [&_svg]:size-3';
+const badgeClass = 'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-2xs font-medium [&_svg]:size-3';
 const badgeTones: Record<BadgeTone, string> = {
   neutral: 'bg-muted text-fg-2',
   accent: 'bg-accent-soft text-accent',
@@ -404,7 +404,7 @@ export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, dis
         {actionable && <span className="col-start-1 row-start-1 flex opacity-0 transition-opacity can-hover:group-hover/pill:opacity-100 group-focus-visible/pill:opacity-100 no-hover:opacity-100">{actionIcon ?? icon}</span>}
       </span>
     );
-    const glyphClass = cn("inline-flex size-5 shrink-0 items-center justify-center rounded-md text-fg-3 [&_svg:not([class*='size-'])]:size-3.5", className);
+    const glyphClass = cn("inline-flex size-5 shrink-0 items-center justify-center rounded text-fg-3 [&_svg:not([class*='size-'])]:size-3.5", className);
     if (!actions) return <Tip label={title ?? label}><span role="img" aria-label={label} className={glyphClass}>{glyphs}</span></Tip>;
     return (
       <Tip label={title ?? (actionable ? actionLabel : label)}>

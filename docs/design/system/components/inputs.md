@@ -2,7 +2,7 @@
 
 取得一个值的控件：`Input` `Textarea` `Field` `Select` `Switch` `Segmented`（`apps/web/src/components/ui/controls.tsx`），以及 `SearchField` `SecretInput` `Checkbox` `RadioGroup` `Slider`（同目录各自的文件）。画面在 `/design/components/inputs`。选用规则（值、视图、对象各用哪个）在 [patterns.md](../patterns.md) 的选择一节。
 
-字段共用 `fieldClass`（`controls.tsx:7`）：`rounded-lg`、`border-line-strong`、`bg-elevated`；悬停边框加深；聚焦时边框 `accent`，外加 `ring-3 accent/15`；禁用不透明度 50%。
+字段共用 `fieldClass`（`controls.tsx:9`）：`rounded-md`、`border-line-strong`、`bg-elevated`；悬停边框加深；聚焦时边框 `accent`，外加 `ring-3 accent/15`；禁用不透明度 50%。
 
 ## Input
 

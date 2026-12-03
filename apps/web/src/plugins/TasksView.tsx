@@ -288,7 +288,7 @@ function TaskDetail({ task, log, visible, title, stateLabel, logStyle, cancelBus
                 return (
                   <li key={index}>
                     {item.file
-                      ? <Tip label={`${item.file}${item.line ? `:${item.line}` : ''}`}><button type="button" className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover max-md:min-h-11" onClick={() => openFile(item.file!, item.line)}>{body}</button></Tip>
+                      ? <Tip label={`${item.file}${item.line ? `:${item.line}` : ''}`}><button type="button" className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover max-md:min-h-11" onClick={() => openFile(item.file!, item.line)}>{body}</button></Tip>
                       : <div className="flex items-start gap-2 px-2 py-1.5">{body}</div>}
                   </li>
                 );
@@ -306,7 +306,7 @@ function TaskDetail({ task, log, visible, title, stateLabel, logStyle, cancelBus
       ))}
       {files.map((artifact) => (
         <a key={artifact.id} href={tasksApi.artifactUrl(task.id, artifact.id)} download={artifact.name} aria-label={t`下载 ${artifact.name}`}
-          className="mx-2 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-lg px-2 text-sm text-fg hover:bg-hover max-md:h-11">
+          className="mx-2 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-fg hover:bg-hover max-md:h-11">
           <IconDownload className="size-3.5 shrink-0 text-fg-3" />
           <span className="min-w-0 truncate">{artifact.name}</span>
           <span className="ml-auto shrink-0 text-xs tabular-nums text-fg-3">{formatBytes(artifact.size)}</span>

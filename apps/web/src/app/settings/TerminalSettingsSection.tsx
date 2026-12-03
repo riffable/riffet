@@ -430,7 +430,7 @@ export function TerminalSettingsSection({ settings, onSaved, onError }: ServerSe
           <span className="text-xs text-fg-3"><Trans>已启用按键</Trans></span>
           <div className="flex flex-wrap gap-1.5">
             {display.terminalMobileKeys.map((id, index) => (
-              <div key={id} className="inline-flex items-center gap-0.5 rounded-md border border-line bg-elevated px-1.5 py-1 font-mono text-xs text-fg">
+              <div key={id} className="inline-flex items-center gap-0.5 rounded-sm border border-line bg-elevated px-1.5 py-1 font-mono text-xs text-fg">
                 <Button
                   size="icon-xs"
                   variant="quiet"

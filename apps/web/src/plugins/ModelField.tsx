@@ -19,7 +19,7 @@ export function ModelField({ value, models, fallbackIds = [], placeholder, disab
         disabled={disabled}
         side="bottom"
         {...(placeholder ? { placeholder } : {})}
-        className="h-8 rounded-lg border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1"
+        className="h-8 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1"
         models={choices}
         value={model || undefined}
         params={params}

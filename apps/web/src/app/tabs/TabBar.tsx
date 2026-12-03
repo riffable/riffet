@@ -118,7 +118,7 @@ function Tab({ session, preview, active, stop, pinned, variant, enter, onMenu, o
       onPointerDown={() => onHover(undefined, id)}
       className={cn(
         'group/tab relative flex shrink items-center gap-1.5 whitespace-nowrap pr-1 text-sm outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-focus',
-        strip ? 'h-9 rounded-t-lg pl-3 focus-visible:ring-inset' : 'h-7 rounded-lg border pl-2',
+        strip ? 'h-9 rounded-t-lg pl-3 focus-visible:ring-inset' : 'h-7 rounded-md border pl-2',
         // Like a browser's tab strip: every tab starts from the same width, which also sizes the
         // row, and gives way evenly as more arrive, the current one more slowly and never below a
         // readable width; past the minimums the row scrolls.
@@ -148,7 +148,7 @@ function Tab({ session, preview, active, stop, pinned, variant, enter, onMenu, o
           tabIndex={-1}
           aria-label={t`关闭${title}`}
           onClick={(event) => { event.stopPropagation(); tabs.close(id); }}
-          className="hidden size-5 place-items-center rounded-md text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
+          className="hidden size-5 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
         >
           <IconX className="size-3" />
         </button>
@@ -171,7 +171,7 @@ function LeavingTab({ session, width, variant, onGone }: { session: Session; wid
     return exit(node, [{ minWidth: `${width}px`, maxWidth: `${width}px`, opacity: 1 }, { minWidth: '0px', maxWidth: '0px', opacity: 0 }], TAB_MOTION, () => gone.current());
   }, [width]);
   return (
-    <div ref={ref} aria-hidden className={cn('pointer-events-none flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-sm text-fg-2', variant === 'strip' ? 'h-9 pl-3' : 'h-7 rounded-lg border border-transparent pl-2')} style={{ width }}>
+    <div ref={ref} aria-hidden className={cn('pointer-events-none flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-sm text-fg-2', variant === 'strip' ? 'h-9 pl-3' : 'h-7 rounded-md border border-transparent pl-2')} style={{ width }}>
       <span className="grid size-3.5 shrink-0 place-items-center"><TabLead session={session} /></span>
       <span className="min-w-0 truncate">{session.title}</span>
     </div>

@@ -313,8 +313,8 @@ function Code() {
         rows={SWATCHES.map(([token, add, del]) => ({
           label: token.replace('add', '*'),
           cells: [
-            <span key="a" className="flex items-center gap-3"><span className={cn('size-6 rounded-md shadow-[0_0_0_1px_var(--line)]', add)} /><Value>{token}</Value></span>,
-            <span key="d" className="flex items-center gap-3"><span className={cn('size-6 rounded-md shadow-[0_0_0_1px_var(--line)]', del)} /><Value>{token.replace('add', 'del')}</Value></span>,
+            <span key="a" className="flex items-center gap-3"><span className={cn('size-6 rounded-sm shadow-[0_0_0_1px_var(--line)]', add)} /><Value>{token}</Value></span>,
+            <span key="d" className="flex items-center gap-3"><span className={cn('size-6 rounded-sm shadow-[0_0_0_1px_var(--line)]', del)} /><Value>{token.replace('add', 'del')}</Value></span>,
           ],
         }))}
       />

@@ -26,7 +26,7 @@ const mobilePickerTriggerClass = 'inline-flex h-11 w-full min-w-0 items-center j
  * like the switches beside it: a labelled box on its own line made the Effort parameter look like a
  * different kind of setting from Thinking, Fast and Max, which are three rows of the same height.
  */
-const desktopPickerTriggerClass = 'inline-flex h-6 min-w-0 items-center justify-between gap-1 rounded-md border border-line-strong bg-bg px-2 text-xs text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg';
+const desktopPickerTriggerClass = 'inline-flex h-6 min-w-0 items-center justify-between gap-1 rounded-sm border border-line-strong bg-bg px-2 text-xs text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg';
 
 function SlidingSegments({ param, onChange, disabled, options = param.options, value = param.value, label }: { param: ModelParam; onChange: (value: string) => void; disabled?: boolean; options?: ModelParam['options']; value?: string; label?: string }) {
   const segments = options.map((option) => ({ value: option.value, label: optionLabel(param, option.value), disabled }));
@@ -679,7 +679,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(model)}
                 disabled={disabled}
-                className={cn('flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm transition-colors disabled:opacity-50 md:h-8 md:min-h-0', index === active && 'bg-hover', selected ? 'text-fg' : 'text-fg-2')}
+                className={cn('flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors disabled:opacity-50 md:h-8 md:min-h-0', index === active && 'bg-hover', selected ? 'text-fg' : 'text-fg-2')}
               >
                 {model.icon}
                 <span className="min-w-0 flex-1 truncate">{model.label}</span>
@@ -716,7 +716,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     searchRef.current?.focus({ preventScroll: true });
   };
   const columnClass = 'relative flex shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain edge-r p-1 [contain:size]';
-  const rowClass = (shown: boolean, muted?: boolean) => cn('flex min-h-11 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left text-sm transition-colors md:h-8 md:min-h-0 [&_svg]:shrink-0', shown ? 'bg-hover text-fg' : 'text-fg-2', muted && !shown && 'text-fg-4');
+  const rowClass = (shown: boolean, muted?: boolean) => cn('flex min-h-11 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm transition-colors md:h-8 md:min-h-0 [&_svg]:shrink-0', shown ? 'bg-hover text-fg' : 'text-fg-2', muted && !shown && 'text-fg-4');
   const unusable = (provider: ModelProviderChoices) => Boolean(provider.issue) && !provider.models.length;
   const selectProvider = (provider: ModelProviderChoices) => {
     preview(provider);

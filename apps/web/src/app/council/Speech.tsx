@@ -25,7 +25,7 @@ export function SeatMark({ seat, backend = seat?.model.backendId ?? 'chat', size
 }
 
 const TILE = {
-  sm: { box: 'size-7 rounded-lg shadow-soft', mark: 16 },
+  sm: { box: 'size-7 rounded-md shadow-soft', mark: 16 },
   md: { box: 'size-11 rounded-xl shadow-soft', mark: 24 },
   lg: { box: 'size-16 rounded-2xl shadow-pop', mark: 32 },
 } as const;

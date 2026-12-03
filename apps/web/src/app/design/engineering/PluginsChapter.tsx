@@ -119,7 +119,7 @@ function Tokens() {
         <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-2.5">
           {THEME_ROLES.map((role) => (
             <span key={role} className="flex min-w-0 items-center gap-2">
-              <span className="size-4 shrink-0 rounded-sm shadow-[0_0_0_1px_var(--line-strong)]" style={{ background: `var(--${role})` }} />
+              <span className="size-4 shrink-0 rounded shadow-[0_0_0_1px_var(--line-strong)]" style={{ background: `var(--${role})` }} />
               <span className="truncate font-mono text-2xs text-fg-3">--{role}</span>
             </span>
           ))}

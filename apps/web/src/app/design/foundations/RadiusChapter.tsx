@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { DESKTOP_STYLE } from '@contracts';
+import { Button } from '@/components/ui/button';
+import { Badge, Kbd } from '@/components/ui/controls';
 import { cn } from '@/lib/utils';
 import { Chapter, display, Frame, Plate, Scrubber, Token, useRootValue, Value } from '../specimen';
 
@@ -87,6 +89,32 @@ function RadiusTier({ tier, name, use }: { tier: Tier; name: string; use: string
 }
 
 
+/** Pieces 24 high or less skip the control tier: their radius is about a quarter of their height. */
+function SmallPieces() {
+  const { t } = useLingui();
+  const rows: Array<[ReactNode, number, string, number]> = [
+    [<Button key="sm" size="sm" variant="secondary">{t`继续`}</Button>, 28, 'rounded-md', 8],
+    [<Button key="xs" size="xs" variant="secondary">{t`继续`}</Button>, 24, 'rounded-sm', 6],
+    [<Badge key="badge" tone="success">{t`已完成`}</Badge>, 20, 'rounded', 4],
+    [<Kbd key="kbd">⌘</Kbd>, 20, 'rounded', 4],
+  ];
+  return (
+    <Frame className="p-10 max-md:p-6">
+      <ol className="flex flex-col edge-t">
+        {rows.map(([piece, height, token, radius]) => (
+          <li key={token + height} className="grid grid-cols-[minmax(0,1fr)_4rem_6rem_2rem] items-center gap-4 py-3 edge-b">
+            <span className="flex">{piece}</span>
+            <Value>{height}</Value>
+            <Token className="text-fg-3">{token}</Token>
+            <span className="text-right font-medium tabular-nums text-fg">{radius}</span>
+          </li>
+        ))}
+      </ol>
+    </Frame>
+  );
+}
+
+
 /** A capsule's radius is half its height, so it follows the control it belongs to. */
 function PillTier({ name, use }: { name: string; use: string }) {
   const HEIGHT = 26;
@@ -109,7 +137,7 @@ export function RadiusChapter() {
   const tiers: Array<[Tier, string, string]> = [
     ['control', t`控件`, t`按钮、页签、列表行`],
     ['container', t`容器`, t`代码块、菜单里的行`],
-    ['card', t`卡片`, t`内容卡、用户消息、设置分组`],
+    ['card', t`卡片`, t`内容卡、设置分组`],
     ['menu', t`菜单`, t`菜单、弹出层`],
     ['floating', t`浮层`, t`输入框、悬浮面板`],
   ];
@@ -123,6 +151,9 @@ export function RadiusChapter() {
       </Plate>
       <Plate number={2} title={t`嵌套`} note={t`内圆角 = 外圆角 − 内边距，下限 4。`}>
         <Nesting />
+      </Plate>
+      <Plate number={3} title={t`小件`} note={t`高 24 及以下，圆角约为高度的 1/4。`}>
+        <SmallPieces />
       </Plate>
     </Chapter>
   );

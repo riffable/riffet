@@ -34,7 +34,7 @@ function Levels() {
 /** A tab strip drawn as the tab bar draws it: a kept tab is solid, a temporary one is dashed. */
 function Tabs() {
   const { t } = useLingui();
-  const tab = 'flex h-8 w-36 items-center rounded-lg border px-3 text-xs';
+  const tab = 'flex h-8 w-36 items-center rounded-md border px-3 text-xs';
   return (
     <Frame className="flex flex-col gap-6 p-8 max-md:p-4">
       <div className="flex flex-wrap gap-2">

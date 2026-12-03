@@ -157,7 +157,7 @@ export function useMemberBackgroundRuns(memberId: string | undefined, enabled: b
   return runs;
 }
 
-const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-lg px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
+const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 /** Member background runs shown in the wide session aside, including silent runs so none stay opaque. */
 export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSession, onInspectRun }: {
@@ -227,7 +227,7 @@ export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSessi
                       if (canOpen && run.sessionId) onOpenSession?.(run.sessionId);
                       else if (canInspect) inspect(run);
                     }}
-                    className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   >
                     {body}
                   </button>

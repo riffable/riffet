@@ -49,7 +49,7 @@ function declaredSize(value: { width?: unknown; height?: unknown }): { width: nu
 const metadataCache = boundedCache<string, UserAttachment>({ limit: 500 });
 registerBounded('attachment-metadata', metadataCache, 500);
 
-const attachmentChip = 'inline-flex min-h-6 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-md bg-muted px-2 text-xs text-fg-2 no-hover:min-h-11';
+const attachmentChip = 'inline-flex min-h-6 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-sm bg-muted px-2 text-xs text-fg-2 no-hover:min-h-11';
 
 export interface ImageBox { width: number; height: number; objectPosition: string; }
 

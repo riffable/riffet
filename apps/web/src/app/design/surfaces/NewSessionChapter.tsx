@@ -12,7 +12,7 @@ import { Legend, Line, Mark } from './wire';
 /** The project chip above the composer: the one choice that cannot change after the session starts. */
 function ProjectChip({ name }: { name: string }) {
   return (
-    <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs text-fg-2">
+    <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-fg-2">
       <IconFolderClosed className="size-3.5 shrink-0 text-fg-3" />
       <span className="min-w-0 truncate font-medium">{name}</span>
     </span>
@@ -23,7 +23,7 @@ function ProjectChip({ name }: { name: string }) {
 function QuickAction({ icon, title, note }: { icon: ReactNode; title: string; note?: string }) {
   return (
     <span className="flex min-w-0 items-center gap-3 rounded-xl border border-line bg-elevated px-3.5 py-3 text-left">
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-fg-2 [&_svg]:size-4">{icon}</span>
+      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-fg-2 [&_svg]:size-4">{icon}</span>
       <span className="flex min-w-0 flex-col gap-0.5">
         <span className="truncate text-sm font-medium text-fg">{title}</span>
         {note && <span className="truncate text-xs text-fg-3">{note}</span>}
@@ -69,7 +69,7 @@ function Structure() {
 }
 
 const COLUMN = 'flex shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain edge-r p-1';
-const ROW = (shown: boolean) => cn('flex h-8 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left text-sm [&_svg]:shrink-0', shown ? 'bg-hover text-fg' : 'text-fg-2');
+const ROW = (shown: boolean) => cn('flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm [&_svg]:shrink-0', shown ? 'bg-hover text-fg' : 'text-fg-2');
 
 /** The model menu on the start page: agent, provider, model, each its own column; parameters and quota below. */
 function ModelMenu({ agents, providers, models }: { agents: Array<[string, string]>; providers: string[]; models: Array<[string, string?]> }) {

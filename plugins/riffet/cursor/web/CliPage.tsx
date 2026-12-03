@@ -126,7 +126,7 @@ export default function CliPage({ context }: ViewProps) {
         {capabilities.warnings.map((warning, index) => <p key={index} className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning"><Icon name="circle-alert" className="mt-px size-3.5 shrink-0" />{warning}</p>)}
       </div>}
       {detected.length > 0 && <Group title={m.detectedModels}>
-        <div className="flex flex-wrap gap-1.5 py-3">{detected.map((model) => <span key={model.id} title={model.id} className="rounded-md bg-muted px-2 py-0.5 text-xs text-fg-2">{model.label}</span>)}</div>
+        <div className="flex flex-wrap gap-1.5 py-3">{detected.map((model) => <span key={model.id} title={model.id} className="rounded bg-muted px-2 py-0.5 text-xs text-fg-2">{model.label}</span>)}</div>
       </Group>}
       {capabilities && <details className="py-1"><summary className="cursor-pointer text-xs text-fg-3">{m.fullReport}</summary><pre className="mt-3 max-h-64 overflow-auto rounded-lg bg-subtle p-3 font-mono text-xs text-fg-2">{JSON.stringify(capabilities, null, 2)}</pre></details>}
       <section className="flex flex-col gap-2">

@@ -337,7 +337,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
             <>
               {sessionServer && (
                 <Tip label={sessionServer.label}>
-                  <span className={cn('inline-flex max-w-32 shrink-0 items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5 text-xs', sessionServer.offline ? 'text-warning' : 'text-fg-3')}>
+                  <span className={cn('inline-flex max-w-32 shrink-0 items-center gap-1 rounded bg-subtle px-1.5 py-0.5 text-xs', sessionServer.offline ? 'text-warning' : 'text-fg-3')}>
                     <IconServer className="size-3 shrink-0" />
                     <span className="truncate">{sessionServer.name}</span>
                   </span>

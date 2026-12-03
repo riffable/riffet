@@ -679,7 +679,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
         onChange={(event) => onChange(event.target.value)}
         aria-label={label}
         spellCheck={false}
-        className="h-6 w-24 shrink-0 rounded-md border border-line bg-elevated px-1.5 font-mono text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="h-6 w-24 shrink-0 rounded-sm border border-line bg-elevated px-1.5 font-mono text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus"
       />
     </div>
   );

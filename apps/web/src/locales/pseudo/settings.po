@@ -2055,7 +2055,7 @@ msgid "内容区"
 msgstr ""
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "内容卡、用户消息、设置分组"
+msgid "内容卡、设置分组"
 msgstr ""
 
 #: src/app/design/foundations/TypesetChapter.tsx
@@ -4001,6 +4001,10 @@ msgstr ""
 msgid "小"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "小件"
+msgstr ""
+
 #: src/app/settings/UpdateSection.tsx
 msgid "尚无发布版本"
 msgstr ""
@@ -4296,6 +4300,7 @@ msgid "已安装的 Web 应用图标不变。"
 msgstr ""
 
 #: src/app/design/components/DisplayChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/settings/channels/CardSettings.tsx
 msgid "已完成"
 msgstr ""
@@ -8502,6 +8507,7 @@ msgid "统计未完成：{0}"
 msgstr ""
 
 #: src/app/design/components/ActionsChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 msgid "继续"
 msgstr ""
 
@@ -10710,6 +10716,10 @@ msgstr ""
 
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "骨架：首次加载的整块内容，与真实内容同高"
+msgstr ""
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "高 24 及以下，圆角约为高度的 1/4。"
 msgstr ""
 
 #: src/app/design/mac/ComponentChapter.tsx

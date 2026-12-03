@@ -342,7 +342,7 @@ function InboxAlertCard({
             <button
               type="button"
               onClick={onOpenInbox}
-              className="-ml-1 truncate rounded-md px-1.5 py-0.5 text-2xs font-medium text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="-ml-1 truncate rounded px-1.5 py-0.5 text-2xs font-medium text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               <Trans>还有 {extraCount} 条</Trans>
             </button>

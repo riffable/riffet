@@ -617,7 +617,7 @@ export function Timeline({ folded, resetKey, selectedId, hoverId, range, marks, 
           aria-valuetext={range ? `${formatClock(range[0])} – ${formatClock(range[1])}` : undefined}
           onPointerDown={dragRange('both')}
           onKeyDown={keyRange('both')}
-          className="pointer-events-auto absolute left-0 top-1 flex h-4 cursor-grab items-center justify-center overflow-hidden rounded-sm text-2xs font-medium tabular-nums text-accent outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-focus"
+          className="pointer-events-auto absolute left-0 top-1 flex h-4 cursor-grab items-center justify-center overflow-hidden rounded text-2xs font-medium tabular-nums text-accent outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-focus"
           // Opaque, so the ticks under it do not run into its duration.
           style={{ display: 'none', background: 'color-mix(in oklab, var(--accent) 16%, var(--bg))' }}
         ><span /></div>

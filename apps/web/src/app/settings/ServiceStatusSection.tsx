@@ -195,7 +195,7 @@ function ServiceSkeleton() {
   const { t } = useLingui();
   return (
     <div className="flex flex-col gap-6" aria-busy aria-label={t`正在读取服务器状态`}>
-      <Skeleton className="h-5 w-56 rounded-md" />
+      <Skeleton className="h-5 w-56 rounded" />
       <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3">
         {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-[124px] rounded-xl" />)}
       </div>
@@ -247,7 +247,7 @@ function Tile({ icon, label, value, format, unit, tone = 'accent', spark, badge,
   return (
     <article className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-line bg-elevated p-3.5">
       <div className="flex min-h-5 items-center gap-2">
-        <span className={cn('grid size-6 shrink-0 place-items-center rounded-md [&_svg]:size-3.5', TONE_CHIP[tone])}>{icon}</span>
+        <span className={cn('grid size-6 shrink-0 place-items-center rounded-sm [&_svg]:size-3.5', TONE_CHIP[tone])}>{icon}</span>
         <h3 className="truncate text-xs text-fg-3">{label}</h3>
         {badge && <span className="ml-auto">{badge}</span>}
       </div>
@@ -360,7 +360,7 @@ function Fact({ label, children, mono }: { label: string; children: ReactNode; m
 function Counter({ icon, label, value, detail }: { icon: ReactNode; label: string; value: ReactNode; detail?: ReactNode }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5 rounded-lg bg-subtle px-3 py-2.5">
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-elevated text-fg-3 shadow-soft [&_svg]:size-4">{icon}</span>
+      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-elevated text-fg-3 shadow-soft [&_svg]:size-4">{icon}</span>
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-2xs text-fg-3">{label}</span>
         <span className="truncate text-sm font-medium tabular-nums text-fg">{value}{detail && <span className="ml-1 text-xs font-normal text-fg-3">{detail}</span>}</span>
@@ -544,7 +544,7 @@ function ProcessTable({ processes, agentProcesses, terminating, onTerminate }: {
                     <td className="max-w-[18rem]">
                       <div className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * 16 }}>
                         {depth > 0 && <span aria-hidden className="-ml-2 shrink-0 text-fg-4">└</span>}
-                        <span className="grid size-6 shrink-0 place-items-center rounded-md text-fg-2 [&_svg]:size-3.5" style={{ background: `color-mix(in srgb, ${meta.color} 16%, transparent)`, color: meta.color }}><Icon /></span>
+                        <span className="grid size-6 shrink-0 place-items-center rounded-sm text-fg-2 [&_svg]:size-3.5" style={{ background: `color-mix(in srgb, ${meta.color} 16%, transparent)`, color: meta.color }}><Icon /></span>
                         <span className="flex min-w-0 flex-col">
                           <span className="flex min-w-0 items-center gap-1.5">
                             <span className="truncate font-medium text-fg">{process.name}</span>

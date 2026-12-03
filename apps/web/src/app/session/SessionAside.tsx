@@ -54,7 +54,7 @@ function TodoMark({ status }: { status: TodoEntry['status'] }) {
 /** A list longer than this folds: settled items into one line, and the rest after this many. */
 const PLAN_LIMIT = 6;
 
-const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-lg px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3';
+const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3';
 
 const Plan = memo(function Plan({ goal, todos }: { goal?: SessionGoal; todos: TodoEntry[] }) {
   const { t } = useLingui();
@@ -150,7 +150,7 @@ const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Se
                 <button
                   type="button"
                   onClick={() => onOpenSession(call.id)}
-                  className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   {body}
                 </button>
@@ -210,7 +210,7 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
                     type="button"
                     disabled={!opener}
                     onClick={() => opener?.open({ toolCallId: entry.toolCallId, ...(entry.transcript.running !== undefined ? { running: entry.transcript.running } : {}) })}
-                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-sm transition-colors hover:bg-hover"
+                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm transition-colors hover:bg-hover"
                   >
                     <span className="grid size-3.5 shrink-0 place-items-center">{running ? <Spinner className="size-3.5 text-fg-3" /> : <StatusDot tone={entry.transcript.status === 'failed' ? 'danger' : entry.transcript.running === false ? 'success' : 'idle'} />}</span>
                     <span className={cn('min-w-0 flex-1 truncate', running ? 'text-fg' : 'text-fg-3')}>{title}</span>
@@ -281,7 +281,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
           return (
             <li key={output.path}>
               <Tip label={output.path}>
-                <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                   <span className="grid w-4 shrink-0 place-items-center"><FileIcon entry={{ kind: 'file', name }} className="size-3.5 text-fg-4" /></span>
                   <span className={cn('min-w-0 flex-1 truncate font-mono text-xs text-fg-2', status === 'deleted' && 'line-through text-fg-4')}>{label}</span>
                   <span className="flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">

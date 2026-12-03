@@ -232,7 +232,7 @@ function PaletteList({ sessions: liveSessions, projects: liveProjects, actions: 
             data-index={index}
             onClick={() => run(candidate)}
             onPointerMove={() => { if (index !== activeIndex) setActive(index); }}
-            className={cn('flex min-h-10 cursor-default items-center gap-3 rounded-lg px-3 text-sm text-fg', index === activeIndex && 'bg-active')}
+            className={cn('flex min-h-10 cursor-default items-center gap-3 rounded-md px-3 text-sm text-fg', index === activeIndex && 'bg-active')}
           >
             {rowIcon(candidate)}
             <span className="min-w-0 flex-1 truncate">{candidate.label}</span>

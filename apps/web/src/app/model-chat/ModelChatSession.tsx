@@ -369,7 +369,7 @@ export function ModelChatSession({
           <button
             type="button"
             onClick={() => openInspector('context')}
-            className="inline-flex h-6 items-center rounded-md bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+            className="inline-flex h-6 items-center rounded-sm bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           >
             {t`材料 ${activeDocCount}`}
           </button>
@@ -380,7 +380,7 @@ export function ModelChatSession({
             type="button"
             onClick={() => openInspector(chip.id === 'stateless' || chip.id === 'window' || chip.id === 'full' || chip.id === 'cache' ? 'context' : 'params')}
             className={cn(
-              'inline-flex h-6 items-center rounded-md px-2 text-2xs transition-colors',
+              'inline-flex h-6 items-center rounded-sm px-2 text-2xs transition-colors',
               chip.tone === 'warning'
                 ? 'bg-warning-soft text-warning hover:opacity-90'
                 : chip.tone === 'accent'
@@ -410,7 +410,7 @@ export function ModelChatSession({
             type="button"
             data-model-picker=""
             disabled={archived || (catalogLoading && models.length === 0)}
-            className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-lg px-2 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
+            className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-md px-2 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
           >
             {comparingCount > 0 ? (
               <>

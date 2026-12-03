@@ -141,7 +141,7 @@ export function CodeBlock({ children, className, maxHeight = 'max-h-72', copy, r
     <pre className={pre}>
       {clip.head}
       <Tip label={t`下载文件`}>
-        <button type="button" onClick={() => setFull(true)} className="my-1 block rounded-md bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+        <button type="button" onClick={() => setFull(true)} className="my-1 block rounded bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
           {clip.hiddenLines > 0 ? t`省略 ${formatNumber(clip.hiddenLines)} 行 · 展开全部` : t`中间部分已省略 · 展开全部`}
         </button>
       </Tip>
@@ -220,7 +220,7 @@ export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOff
           </div>
           {hiddenLines > 0 && (
             <Tip label={t`在 Finder 中显示`}>
-              <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded-md bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+              <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
                 {t`省略 ${formatNumber(hiddenLines)} 行 · 展开全部`}
               </button>
             </Tip>
@@ -270,7 +270,7 @@ export function PathLink({ path, line, canOpen = true, onOpenPath, className, qu
 }
 
 /** Copy, download and open-in-editor beside a path: one size, one colour. */
-export const pathActionClass = 'grid size-5 shrink-0 place-items-center rounded-md px-0 text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:opacity-100 no-hover:size-11 no-hover:opacity-100 [&_svg]:size-3.5';
+export const pathActionClass = 'grid size-5 shrink-0 place-items-center rounded px-0 text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:opacity-100 no-hover:size-11 no-hover:opacity-100 [&_svg]:size-3.5';
 
 export function FileDownloadButton({ path, className }: { path: string; className?: string }) {
   const { t } = useLingui();
@@ -447,7 +447,7 @@ export const StatusRow = memo(function StatusRow({
                 aria-expanded={detailOpen}
                 aria-controls={detailId}
                 onClick={() => setDetailOpen(!detailOpen)}
-                className="inline-flex min-h-6 items-center gap-1 rounded-md px-1 -ml-1 text-2xs text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
+                className="inline-flex min-h-6 items-center gap-1 rounded-sm px-1 -ml-1 text-2xs text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
               >
                 <IconChevronRight aria-hidden className={cn('size-3 transition-transform duration-[var(--duration-fast)]', detailOpen && 'rotate-90')} />
                 <span>{detailOpen ? t`隐藏原始错误` : t`查看原始错误`}</span>

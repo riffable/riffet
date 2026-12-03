@@ -156,11 +156,11 @@ export function CouncilLaunch({ backends, recent, onCreate, onOpenProviderSettin
     <div key={seat.key} role="group" aria-label={labels.roleOf(seat.role)} className="relative isolate flex min-w-0 flex-col overflow-hidden rounded-2xl bg-subtle">
       {seat.model && <Halo backend={seat.model.backendId} className="-inset-y-full -left-1/2 w-full opacity-70" />}
       <div className="relative flex flex-1 flex-col items-start justify-center gap-2 p-3.5 @md:min-h-22 @md:flex-row @md:items-center @md:justify-start @md:gap-3 @md:p-4 @3xl:min-h-26 @3xl:gap-4 @3xl:px-6 @3xl:py-5">
-        {pending ? <Skeleton className="size-8 shrink-0 rounded-lg" />
+        {pending ? <Skeleton className="size-8 shrink-0 rounded-md" />
           : seat.model && <SeatMark backend={seat.model.backendId} size={32} />}
         <div className="flex w-full min-w-0 flex-col items-start gap-0.5 @md:flex-1">
           <span className="text-xs font-medium text-fg-3">{labels.roleOf(seat.role)}</span>
-          {pending ? <div className="flex h-7 w-full items-center"><Skeleton className="h-4 w-full max-w-28 rounded-md" /></div>
+          {pending ? <div className="flex h-7 w-full items-center"><Skeleton className="h-4 w-full max-w-28 rounded" /></div>
             : <SeatPicker {...pickerProps(seat)} card />}
         </div>
         {removable && !pending && (
@@ -169,7 +169,7 @@ export function CouncilLaunch({ backends, recent, onCreate, onOpenProviderSettin
       </div>
       {seat.role === 'reviewer' && (
         <div className="flex min-w-0 px-3.5 pb-3.5 @md:px-4 @md:pb-4 @3xl:px-6">
-          {pending ? <Skeleton className="h-7 w-full max-w-48 rounded-lg" /> : (
+          {pending ? <Skeleton className="h-7 w-full max-w-48 rounded-md" /> : (
             <Segmented
               size="xs"
               ariaLabel={t`审阅角度`}

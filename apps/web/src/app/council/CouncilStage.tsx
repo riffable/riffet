@@ -262,9 +262,9 @@ export function CouncilStageSkeleton({ summary }: { summary: CouncilSummary }) {
   const members = summary.seats.filter((seat) => !LEAD_ROLES.has(seat.role));
   const lines = (
     <div className="flex flex-col gap-2.5">
-      <Skeleton className="h-4 w-full rounded-md" />
-      <Skeleton className="h-4 w-11/12 rounded-md" />
-      <Skeleton className="h-4 w-2/3 rounded-md" />
+      <Skeleton className="h-4 w-full rounded" />
+      <Skeleton className="h-4 w-11/12 rounded" />
+      <Skeleton className="h-4 w-2/3 rounded" />
     </div>
   );
   const columns = members.length >= 3 ? '@2xl:grid-cols-2 @3xl:grid-cols-3' : members.length === 2 ? '@2xl:grid-cols-2' : '';
@@ -274,7 +274,7 @@ export function CouncilStageSkeleton({ summary }: { summary: CouncilSummary }) {
         <div className="grid gap-y-8 @2xl:grid-cols-2">
           {[0, 1].map((side) => (
             <div key={side} className={cn('flex flex-col gap-3', side === 0 ? '@2xl:pr-6' : '@2xl:border-l @2xl:border-line @2xl:pl-6')}>
-              <Skeleton className="h-5 w-40 rounded-md" />
+              <Skeleton className="h-5 w-40 rounded" />
               {lines}
             </div>
           ))}

@@ -245,7 +245,7 @@ export function SaveImageButton({ src, name, path }: { src: string; name: string
         disabled={busy}
         onClick={(event) => { event.stopPropagation(); void toggle(); }}
         className={cn(
-          'absolute right-2 top-2 grid size-7 place-items-center rounded-lg bg-elevated/90 text-fg-2 shadow-sm ring-1 ring-line backdrop-blur transition-opacity duration-150 hover:text-fg focus-visible:opacity-100 no-hover:static no-hover:mt-1 no-hover:ml-auto no-hover:size-11 no-hover:bg-transparent no-hover:shadow-none no-hover:ring-0 no-hover:backdrop-blur-none',
+          'absolute right-2 top-2 grid size-7 place-items-center rounded-md bg-elevated/90 text-fg-2 shadow-sm ring-1 ring-line backdrop-blur transition-opacity duration-150 hover:text-fg focus-visible:opacity-100 no-hover:static no-hover:mt-1 no-hover:ml-auto no-hover:size-11 no-hover:bg-transparent no-hover:shadow-none no-hover:ring-0 no-hover:backdrop-blur-none',
           saved ? 'text-accent opacity-100 hover:text-accent' : 'opacity-0 group-hover/image:opacity-100 no-hover:opacity-100',
         )}
       >

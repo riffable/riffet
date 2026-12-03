@@ -20,7 +20,7 @@ export function FailureDetails({ text, detail, leading, trailing, className, rev
     <div className={cn('flex min-h-6 min-w-0 items-center gap-1 no-hover:min-h-11', leading && 'col-start-2 row-start-1')}>
       {/* With diagnostics behind it the reason keeps to one line until opened; the arrow beside it opens both. */}
       <Tip label={description.detail && !open ? description.summary : undefined}><span className={cn('min-w-0 select-text', description.detail && !open ? 'truncate' : 'whitespace-pre-wrap')}>{description.summary}</span></Tip>
-      {description.detail && <Tip label={t`详情`}><button type="button" aria-expanded={open} aria-controls={id} aria-label={t`详情`} onClick={() => setOpen(!open)} className="inline-grid size-6 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-fg no-hover:size-11">
+      {description.detail && <Tip label={t`详情`}><button type="button" aria-expanded={open} aria-controls={id} aria-label={t`详情`} onClick={() => setOpen(!open)} className="inline-grid size-6 shrink-0 place-items-center rounded-sm text-fg-3 hover:bg-hover hover:text-fg no-hover:size-11">
           <IconChevronRight aria-hidden className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
         </button></Tip>}
       {trailing}

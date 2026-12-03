@@ -364,7 +364,7 @@ export function AutonomyChart({ autonomy, summary }: { autonomy?: StatsAutonomy;
           {autonomy?.subagentTypes && autonomy.subagentTypes.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-0.5">
               {autonomy.subagentTypes.map((item) => (
-                <span key={item.key} className="inline-flex items-center gap-1 rounded-md bg-subtle px-2 py-0.5 text-2xs text-fg-2 tabular-nums">
+                <span key={item.key} className="inline-flex items-center gap-1 rounded bg-subtle px-2 py-0.5 text-2xs text-fg-2 tabular-nums">
                   <span>{item.key}</span>
                   <span className="text-fg-4">·</span>
                   <span>{formatCount(item.count)}</span>

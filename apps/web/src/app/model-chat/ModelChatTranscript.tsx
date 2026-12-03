@@ -131,7 +131,7 @@ function BranchPager({
   const { t } = useLingui();
   if (total <= 1) return null;
   return (
-    <span className="inline-flex items-center gap-0.5 rounded-md bg-subtle px-1 py-0.5 text-2xs tabular-nums text-fg-2">
+    <span className="inline-flex items-center gap-0.5 rounded bg-subtle px-1 py-0.5 text-2xs tabular-nums text-fg-2">
       <button
         type="button"
         disabled={index <= 0}
@@ -485,7 +485,7 @@ const TurnRow = memo(function TurnRow({
             disabled={running}
             onClick={startEditUser}
             aria-label={t`编辑并分叉`}
-            className="grid size-6 max-md:size-9 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
+            className="grid size-6 max-md:size-9 place-items-center rounded-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
           >
             <IconPencilLine aria-hidden className="size-3.5" />
           </button>
@@ -542,7 +542,7 @@ const TurnRow = memo(function TurnRow({
               disabled={running}
               aria-label={t`重新生成`}
               onClick={() => void onRegenerate(turn.userNode, activeAnswer.modelSelection ?? activeAnswer.model)}
-              className="grid size-6 max-md:size-9 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
+              className="grid size-6 max-md:size-9 place-items-center rounded-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
             >
               <IconRotateCw aria-hidden className="size-3.5" />
             </button>
@@ -556,7 +556,7 @@ const TurnRow = memo(function TurnRow({
                     type="button"
                     disabled={running}
                     aria-label={t`换模型对比`}
-                    className="grid size-6 max-md:size-9 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
+                    className="grid size-6 max-md:size-9 place-items-center rounded-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
                   >
                     <IconColumns2 aria-hidden className="size-3.5" />
                   </button>
@@ -587,7 +587,7 @@ const TurnRow = memo(function TurnRow({
               type="button"
               aria-label={t`编辑回复`}
               onClick={() => startEditAssistant(activeAnswer)}
-              className="grid size-6 max-md:size-9 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg"
+              className="grid size-6 max-md:size-9 place-items-center rounded-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg"
             >
               <IconPencilLine aria-hidden className="size-3.5" />
             </button>
@@ -599,7 +599,7 @@ const TurnRow = memo(function TurnRow({
               aria-label={turn.userNode.pinned ? t`取消钉住本轮` : t`钉住本轮`}
               onClick={() => onSetTurnFlags(turn.userNode.id, { pinned: !turn.userNode.pinned })}
               className={cn(
-                'grid size-6 max-md:size-9 place-items-center rounded-md transition-colors hover:bg-hover',
+                'grid size-6 max-md:size-9 place-items-center rounded-sm transition-colors hover:bg-hover',
                 turn.userNode.pinned ? 'text-accent' : 'text-fg-3 hover:text-fg',
               )}
             >
@@ -615,7 +615,7 @@ const TurnRow = memo(function TurnRow({
               aria-label={turn.userNode.muted ? t`恢复纳入上下文` : t`移出上下文`}
               onClick={() => onSetTurnFlags(turn.userNode.id, { muted: !turn.userNode.muted })}
               className={cn(
-                'grid size-6 max-md:size-9 place-items-center rounded-md transition-colors hover:bg-hover',
+                'grid size-6 max-md:size-9 place-items-center rounded-sm transition-colors hover:bg-hover',
                 turn.userNode.muted ? 'text-warning' : 'text-fg-3 hover:text-fg',
               )}
             >
@@ -630,7 +630,7 @@ const TurnRow = memo(function TurnRow({
           type="button"
           aria-label={t`查看 Wire 报文`}
           onClick={() => onOpenInspector('wire', activeAnswer.id)}
-          className="grid size-6 max-md:size-9 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg"
+          className="grid size-6 max-md:size-9 place-items-center rounded-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg"
         >
           <IconFileCode2 aria-hidden className="size-3.5" />
         </button>

@@ -283,7 +283,7 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
       {head && (
         <div className="flex gap-3 px-4 pb-3 pt-4">
           {!quickChat && (
-            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-subtle">
+            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-subtle">
               <AgentLogo backend={backend} size={18} style={agentMarkStyle(backend)} />
             </span>
           )}

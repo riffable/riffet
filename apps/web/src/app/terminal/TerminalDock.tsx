@@ -165,7 +165,7 @@ export function TerminalDock({
                     type="button"
                     aria-label={t`关闭${label}`}
                     onClick={() => onClose(terminal)}
-                    className="hidden size-5 place-items-center rounded-md text-fg-3 outline-none hover:bg-active hover:text-fg focus-visible:ring-2 focus-visible:ring-focus group-focus-within/tab:grid group-hover/tab:grid group-data-[active=true]/tab:grid no-hover:size-11"
+                    className="hidden size-5 place-items-center rounded text-fg-3 outline-none hover:bg-active hover:text-fg focus-visible:ring-2 focus-visible:ring-focus group-focus-within/tab:grid group-hover/tab:grid group-data-[active=true]/tab:grid no-hover:size-11"
                   >
                     <IconX className="size-3" />
                   </button>

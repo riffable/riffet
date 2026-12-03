@@ -114,7 +114,7 @@ export function ModelLeaderboard({
                   aria-selected={index === rowIndex}
                   onMouseEnter={() => setIndex(rowIndex)}
                   onMouseLeave={() => setIndex(-1)}
-                  className="grid grid-cols-[1.5rem_minmax(0,1.4fr)_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-1 text-xs transition-colors hover:bg-hover/60"
+                  className="grid grid-cols-[1.5rem_minmax(0,1.4fr)_minmax(0,1fr)_auto] items-center gap-2 rounded-sm px-1 py-1 text-xs transition-colors hover:bg-hover/60"
                 >
                   <span className="text-center font-medium tabular-nums text-fg-4">{rowIndex + 1}</span>
                   <div className="flex min-w-0 items-center gap-1.5">

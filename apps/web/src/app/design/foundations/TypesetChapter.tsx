@@ -101,8 +101,8 @@ export function TypesetChapter() {
           <Rule
             struck={false}
             title={<Token className="text-fg-3">h-8 · items-center</Token>}
-            good={<span className="inline-flex h-8 items-center rounded-lg bg-fg/[0.07] px-3 text-sm font-medium text-fg">{t`保存`}</span>}
-            bad={<span className="inline-flex h-8 items-start rounded-lg bg-fg/[0.07] px-3 text-sm font-medium">{t`保存`}</span>}
+            good={<span className="inline-flex h-8 items-center rounded-md bg-fg/[0.07] px-3 text-sm font-medium text-fg">{t`保存`}</span>}
+            bad={<span className="inline-flex h-8 items-start rounded-md bg-fg/[0.07] px-3 text-sm font-medium">{t`保存`}</span>}
           />
         </div>
       </Plate>

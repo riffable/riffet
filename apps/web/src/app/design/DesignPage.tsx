@@ -32,7 +32,7 @@ function Aside({ groups, current, sections, section, onGo, onSection }: {
   onSection: (key: string) => void;
 }) {
   const { t } = useLingui();
-  const row = 'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus';
+  const row = 'flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus';
   return (
     <nav aria-label={t({ message: '目录', context: 'design-contents' })} className="hidden w-56 shrink-0 flex-col overflow-y-auto edge-r bg-sidebar p-2 pb-10 lg:flex">
       <button type="button" aria-current={current ? undefined : 'page'} onClick={() => onGo('')} className={cn(row, 'mb-2', current ? 'text-fg-2 hover:bg-hover hover:text-fg' : 'bg-active text-fg')}>{t({ message: '目录', context: 'design-contents' })}</button>

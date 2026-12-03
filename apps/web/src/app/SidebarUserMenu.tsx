@@ -158,8 +158,8 @@ function ThemeMenu({ onOpenTheme }: { onOpenTheme?: () => void }) {
         const plugin = pluginPalettes.find(item => item.key === value);
         if (plugin) selectAppearanceItem('palette', plugin.palette.id); else setThemeId(value);
       }}>
-        {themes.map(theme => <DropdownMenuRadioItem key={theme.id} value={theme.id}><ThemeSwatch id={theme.id} className="h-4 w-6 rounded-sm" />{theme.name}</DropdownMenuRadioItem>)}
-        {pluginPalettes.map(({ palette, key }) => <DropdownMenuRadioItem key={key} value={key}><ThemeSwatch id={key} className="h-4 w-6 rounded-sm" />{localizedText(palette.title) ?? palette.id}</DropdownMenuRadioItem>)}
+        {themes.map(theme => <DropdownMenuRadioItem key={theme.id} value={theme.id}><ThemeSwatch id={theme.id} className="h-4 w-6 rounded" />{theme.name}</DropdownMenuRadioItem>)}
+        {pluginPalettes.map(({ palette, key }) => <DropdownMenuRadioItem key={key} value={key}><ThemeSwatch id={key} className="h-4 w-6 rounded" />{localizedText(palette.title) ?? palette.id}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
       {onOpenTheme && <>
         <DropdownMenuSeparator />

@@ -750,7 +750,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     // The project's favorite folders, a jump away from wherever the listing is.
     <div className="flex shrink-0 flex-wrap gap-1 px-3 pb-2" aria-label={t`收藏的文件夹`}>
       {favorites.favorites.map((favorite) => (
-        <div key={favorite.id} className={cn('group/fav flex h-6 max-w-full items-center rounded-md bg-subtle text-xs max-md:h-11 no-hover:h-11', favorite.path === current && 'bg-active')}>
+        <div key={favorite.id} className={cn('group/fav flex h-6 max-w-full items-center rounded-sm bg-subtle text-xs max-md:h-11 no-hover:h-11', favorite.path === current && 'bg-active')}>
           <Tip label={favorite.exists ? favorite.path : t`${favorite.path}（不存在）`}>
             <span className="flex h-full min-w-0">
               <button type="button" disabled={!favorite.exists} onClick={() => pick(favorite.path)} className="flex h-full min-w-0 items-center gap-1 pl-1.5 pr-1 text-fg-2 hover:text-fg disabled:text-fg-4">
@@ -1041,7 +1041,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       <form className="flex shrink-0 flex-col gap-2 p-3" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
         <label className="relative flex items-center">
           <IconSearch className="pointer-events-none absolute left-2.5 size-3.5 text-fg-4" />
-          <input autoFocus={focusSearch.current} value={query} onChange={(event) => { searchRequest.current += 1; searchScroll.current = 0; setSearching(false); setQuery(event.target.value); if (searchMode === 'content' || !event.target.value.trim()) setFound(undefined); setHits(undefined); }} placeholder={searchMode === 'name' ? t`按文件名查找` : t`搜索文件内容`} className="h-8 w-full rounded-lg border border-line-strong bg-elevated pl-8 pr-2.5 text-sm text-fg outline-none placeholder:text-fg-4 focus:border-accent focus:ring-3 focus:ring-accent/15" />
+          <input autoFocus={focusSearch.current} value={query} onChange={(event) => { searchRequest.current += 1; searchScroll.current = 0; setSearching(false); setQuery(event.target.value); if (searchMode === 'content' || !event.target.value.trim()) setFound(undefined); setHits(undefined); }} placeholder={searchMode === 'name' ? t`按文件名查找` : t`搜索文件内容`} className="h-8 w-full rounded-md border border-line-strong bg-elevated pl-8 pr-2.5 text-sm text-fg outline-none placeholder:text-fg-4 focus:border-accent focus:ring-3 focus:ring-accent/15" />
         </label>
         <Segmented size="xs" value={searchMode} onChange={(value) => { searchRequest.current += 1; searchScroll.current = 0; setSearching(false); setSearchMode(value); setFound(undefined); setHits(undefined); }} ariaLabel={t`搜索方式`} options={[{ value: 'name', label: t`文件名` }, { value: 'content', label: t`内容` }]} />
       </form>

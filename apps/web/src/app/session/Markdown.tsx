@@ -251,7 +251,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
                 type="button"
                 aria-pressed={preview}
                 aria-label={previewLabel}
-                className={cn('inline-flex h-6 items-center rounded-md px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
+                className={cn('inline-flex h-6 items-center rounded-sm px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
                 onClick={() => setPreview(!preview)}
               >
                 {preview ? <IconPencilLine className="size-3.5" /> : <IconEye className="size-3.5" />}
@@ -263,7 +263,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
               type="button"
               aria-pressed={wrapped}
               aria-label={wrapped ? t`取消自动换行` : t`自动换行`}
-              className={cn('inline-flex h-6 items-center rounded-md px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
+              className={cn('inline-flex h-6 items-center rounded-sm px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
               onClick={() => setWrapped(!wrapped)}
             >
               <IconWrapText className="size-3.5" />

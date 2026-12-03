@@ -28,7 +28,7 @@ function PageAnatomy() {
       <div className="relative mx-auto flex h-80 max-w-2xl flex-col overflow-hidden rounded-lg bg-bg shadow-[0_0_0_1px_var(--line-strong)]">
         <div className="flex h-11 shrink-0 items-center gap-2 px-4 edge-b">
           <span className="text-sm font-medium text-fg">{t`自动化`}</span>
-          <span className="ml-auto flex items-center gap-2" aria-hidden><span className="size-4 rounded-xs bg-fg/[0.12]" /><span className="h-6 w-14 rounded-md bg-primary" /></span>
+          <span className="ml-auto flex items-center gap-2" aria-hidden><span className="size-4 rounded-xs bg-fg/[0.12]" /><span className="h-6 w-14 rounded-sm bg-primary" /></span>
         </div>
         <div className="relative flex-1">
           <div className="absolute inset-x-[14%] bottom-[18%] top-[16%] flex flex-col gap-3 rounded-sm bg-fg/[0.04] p-4 shadow-[inset_0_0_0_1px_var(--line-strong)]">

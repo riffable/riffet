@@ -175,7 +175,7 @@ function IndexRow({ role, prefix = '' }: { role: string; prefix?: string }) {
   const token = `${prefix}${role}`;
   return (
     <div className="flex h-9 items-center gap-3 edge-b">
-      <span ref={ref} className="size-4 shrink-0 rounded-sm shadow-[inset_0_0_0_1px_var(--line)]" style={{ background: `var(--${token})` }} />
+      <span ref={ref} className="size-4 shrink-0 rounded shadow-[inset_0_0_0_1px_var(--line)]" style={{ background: `var(--${token})` }} />
       <Token className="min-w-0 flex-1 truncate">{token}</Token>
       <Value className="shrink-0">{value}</Value>
     </div>

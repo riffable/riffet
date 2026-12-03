@@ -101,7 +101,7 @@ function ModelPicker({ busy, loading, current, currentOption, options, board, on
         aria-label={t`默认模型`}
         aria-busy={loading || undefined}
         disabled={busy || loading}
-        className="group/model inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-line px-2.5 text-sm text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 max-md:h-11 max-md:flex-1"
+        className="group/model inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-line px-2.5 text-sm text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 max-md:h-11 max-md:flex-1"
       >
         {/* Loading shows inside the trigger, so the row keeps its height when the models arrive. */}
         {loading ? <Spinner /> : <span className="min-w-0 truncate md:max-w-56">{label}</span>}

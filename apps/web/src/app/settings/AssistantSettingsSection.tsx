@@ -73,7 +73,7 @@ export function AssistantSettingsSection() {
   return <div className="flex flex-col gap-6">
     <SettingsGroup>
       <SettingsRow title={t`模型`} description={backend?.label}>
-        <ModelPicker side="bottom" align="end" className="h-8 rounded-lg border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1" placeholder={t`默认模型`} disabled={!choice} {...picker} onChange={pickModel} />
+        <ModelPicker side="bottom" align="end" className="h-8 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1" placeholder={t`默认模型`} disabled={!choice} {...picker} onChange={pickModel} />
       </SettingsRow>
     </SettingsGroup>
     {packs && packs.length > 0 && <SettingsGroup title={t`能力包`} note={t`个人助理空闲时生效；去掉后记忆保留`}>

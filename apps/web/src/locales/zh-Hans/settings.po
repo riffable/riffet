@@ -2055,8 +2055,8 @@ msgid "内容区"
 msgstr "内容区"
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "内容卡、用户消息、设置分组"
-msgstr "内容卡、用户消息、设置分组"
+msgid "内容卡、设置分组"
+msgstr "内容卡、设置分组"
 
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "内容可以选中复制；界面文字和元信息不可选，光标保持箭头。"
@@ -4001,6 +4001,10 @@ msgstr "将调用"
 msgid "小"
 msgstr "小"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "小件"
+msgstr "小件"
+
 #: src/app/settings/UpdateSection.tsx
 msgid "尚无发布版本"
 msgstr "尚无发布版本"
@@ -4296,6 +4300,7 @@ msgid "已安装的 Web 应用图标不变。"
 msgstr "已安装的 Web 应用图标不变。"
 
 #: src/app/design/components/DisplayChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/settings/channels/CardSettings.tsx
 msgid "已完成"
 msgstr "已完成"
@@ -8504,6 +8509,7 @@ msgid "统计未完成：{0}"
 msgstr "统计未完成：{0}"
 
 #: src/app/design/components/ActionsChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 msgid "继续"
 msgstr "继续"
 
@@ -10713,6 +10719,10 @@ msgstr "首页的模式切换是下划线页签"
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "骨架：首次加载的整块内容，与真实内容同高"
 msgstr "骨架：首次加载的整块内容，与真实内容同高"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "高 24 及以下，圆角约为高度的 1/4。"
+msgstr "高 24 及以下，圆角约为高度的 1/4。"
 
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "高 26，透明底"

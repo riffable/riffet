@@ -13,7 +13,7 @@ import { Section } from '../session/SessionAside';
 import { alike, debateRoundPhase, readableCouncilText, seatName, seatOf, useCouncilLabels } from './model';
 import { SeatMark } from './Speech';
 
-const row = 'flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-sm';
+const row = 'flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm';
 
 /**
  * Which side the judge's notes favour so far: a side gains for each point it reinforced and each question the other

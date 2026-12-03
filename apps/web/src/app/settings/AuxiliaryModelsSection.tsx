@@ -276,7 +276,7 @@ function AuxiliaryModelRow({ title, description, offLabel, current, backends, bu
           side="bottom"
           align="end"
           placeholder={offLabel}
-          className="h-8 w-56 justify-start rounded-lg border border-line-strong bg-elevated px-2.5 text-fg-2 max-md:order-first max-md:w-auto max-md:min-w-0 max-md:flex-1"
+          className="h-8 w-56 justify-start rounded-md border border-line-strong bg-elevated px-2.5 text-fg-2 max-md:order-first max-md:w-auto max-md:min-w-0 max-md:flex-1"
           labelClassName="min-w-0 flex-1 truncate text-left max-w-none sm:max-w-none"
           {...picker}
           loading={loading || picker.loading}

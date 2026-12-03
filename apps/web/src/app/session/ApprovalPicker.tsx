@@ -259,7 +259,7 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
         compact
           ? 'grid size-11 place-items-center rounded-md md:size-7'
           : size === 'xs'
-            ? 'h-11 min-w-0 rounded-lg px-2 text-xs font-medium md:h-6'
+            ? 'h-11 min-w-0 rounded-md px-2 text-xs font-medium md:h-6 md:rounded-sm'
             : 'h-11 min-w-0 rounded-full px-2.5 text-sm md:h-7',
         risky && 'text-warning hover:text-warning aria-expanded:text-warning',
         className,

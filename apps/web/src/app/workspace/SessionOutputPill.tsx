@@ -75,7 +75,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-7 max-w-60 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-subtle px-2 text-xs text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-active data-[state=open]:text-fg"
+          className="inline-flex h-7 max-w-60 shrink-0 items-center gap-1.5 rounded-md border border-line bg-subtle px-2 text-xs text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-active data-[state=open]:text-fg"
         >
           {activeEditPath ? (
             <>
@@ -127,7 +127,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
                               onOpenDiff(path, false, false);
                             }
                           }}
-                          className="flex h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         >
                           <span className="grid w-4 shrink-0 place-items-center">
                             <Spinner className="size-3 text-accent" />
@@ -160,7 +160,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
                   return (
                     <li
                       key={output.path}
-                      className="group/row flex h-7 min-w-0 items-center gap-1 rounded-lg px-2 transition-colors hover:bg-hover"
+                      className="group/row flex h-7 min-w-0 items-center gap-1 rounded-md px-2 transition-colors hover:bg-hover"
                     >
                       <Tip label={overlaps.length > 0 ? `${output.path} · ${t`与另一会话重叠`}` : output.path} side="left">
                         <button
@@ -223,7 +223,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
                 <button
                   type="button"
                   onClick={() => setExpanded((value) => !value)}
-                  className="flex h-7 w-full items-center rounded-lg pl-8 pr-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3"
+                  className="flex h-7 w-full items-center rounded-md pl-8 pr-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3"
                 >
                   {expanded ? <Trans>收起</Trans> : <Trans>还有 {hiddenOutputs} 个文件</Trans>}
                 </button>

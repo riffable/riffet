@@ -56,7 +56,7 @@ function LocationChip({ path, line, outside, onOpenPath, onRevealPath }: {
   const resources = useTranscriptResources();
   const canOpen = !resources || Boolean(resources.resources[path]);
   return (
-    <span className="group/loc inline-flex min-h-6 max-w-full items-center gap-0.5 rounded-md bg-muted pl-2 pr-1 font-mono text-2xs text-fg-2 max-md:flex-wrap no-hover:min-h-11">
+    <span className="group/loc inline-flex min-h-6 max-w-full items-center gap-0.5 rounded-sm bg-muted pl-2 pr-1 font-mono text-2xs text-fg-2 max-md:flex-wrap no-hover:min-h-11">
       <PathLink path={path} line={line} canOpen={canOpen} onOpenPath={onOpenPath} className="inline-flex min-h-6 min-w-0 items-center gap-1 max-md:w-full no-hover:min-h-11" title={canOpen ? outside ? t`项目目录之外，只读预览 ${path}` : t`在右侧预览 ${path}` : path}>
         <IconFileText className="size-3 shrink-0" /><span className="truncate">{label}</span>
       </PathLink>
@@ -178,7 +178,7 @@ export function JobRow({ job, onOpenPath, root, more, onFold }: { job: NativeJob
       <div className="flex flex-wrap items-center gap-2">
         {job.startedAt && <time dateTime={job.startedAt} className="text-2xs tabular-nums text-fg-3">{formatDateTime(job.startedAt)}</time>}
         {elapsed && <span className="text-2xs tabular-nums text-fg-3">{elapsed}</span>}
-        {job.id && <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-2xs text-fg-3">shell {job.id}</span>}
+        {job.id && <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-fg-3">shell {job.id}</span>}
         {job.exitCode !== undefined && job.exitCode !== 0 && <span className="text-2xs tabular-nums text-fg-3">exit {job.exitCode}</span>}
         {job.matched && <span className="min-w-0 truncate font-mono text-2xs text-fg-3"><Trans>匹配 {job.matched}</Trans></span>}
         {job.truncated && <span className="text-2xs text-fg-3"><Trans>输出过大，只显示末尾</Trans></span>}

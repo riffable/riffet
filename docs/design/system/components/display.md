@@ -10,7 +10,7 @@
 
 ### 变体与尺寸
 
-`tone`：`neutral`（`bg-muted`）、`accent`、`success`、`warning`、`danger`（各自 `*-soft` 底，同色字）。高 20，`rounded-md`，`text-2xs font-medium`，图标 `size-3`。`title` 放细节。
+`tone`：`neutral`（`bg-muted`）、`accent`、`success`、`warning`、`danger`（各自 `*-soft` 底，同色字）。高 20，`rounded`（4），`text-2xs font-medium`，图标 `size-3`。`title` 放细节。
 
 ### 状态
 
@@ -86,7 +86,7 @@
 
 ### 用途
 
-快捷键。一个键一枚；组合键并排多枚。高 20，`bg-muted`，`text-2xs`，`fg-3`。
+快捷键。一个键一枚；组合键并排多枚。高 20，`rounded`（4），`bg-muted`，`text-2xs`，`fg-3`。
 
 ### 文案
 
