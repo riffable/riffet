@@ -535,6 +535,10 @@ msgstr "All models"
 msgid "关闭"
 msgstr "Close"
 
+#: src/plugins/ProjectTerminals.tsx
+msgid "关闭{label}"
+msgstr "Close {label}"
+
 #: src/app/workspace/PaneTabItems.tsx
 msgid "关闭{name}"
 msgstr "Close {name}"
@@ -1906,6 +1910,10 @@ msgstr "New file"
 msgid "新建文件夹"
 msgstr "New folder"
 
+#: src/plugins/ProjectTerminals.tsx
+msgid "新建终端"
+msgstr "New terminal"
+
 #: src/app/SidebarUpdateButton.tsx
 msgid "新版本 {version} 可用"
 msgstr "Version {version} is available"
@@ -2605,6 +2613,10 @@ msgstr "Nothing matches"
 msgid "没有符合筛选的记录"
 msgstr "No records match the filter"
 
+#: src/plugins/ProjectTerminals.tsx
+msgid "没有运行中的终端"
+msgstr "No running terminals"
+
 #: src/app/Sidebar.tsx
 msgid "没有进行中的会话"
 msgstr "No active conversations"
@@ -2950,6 +2962,10 @@ msgstr "The terminal won't use the model endpoint and keys configured in Riffet.
 #: src/app/ImportSessionDialog.tsx
 msgid "终端会话"
 msgstr "Terminal sessions"
+
+#: src/plugins/ProjectTerminals.tsx
+msgid "终端面板"
+msgstr "Terminal panel"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "绑定代码项目时生效"

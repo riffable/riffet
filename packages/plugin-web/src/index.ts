@@ -10,8 +10,8 @@
 // and no raw `fetch` with the user's credentials, so the same calls can later cross a message
 // bridge to an isolated view.
 
-import { createContext, createElement, useContext, useMemo, useSyncExternalStore, type ComponentProps, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
-import type { AppSettings, AppSettingsUpdate, ModelInfo, Run, Session, SyncLane, TimelinePage, TimelineRow, TurnOutlineV3 } from '@contracts';
+import { createContext, createElement, useContext, useEffect, useMemo, useSyncExternalStore, type ComponentProps, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import type { AppSettings, AppSettingsUpdate, GitLineChange, GitStatus, ModelInfo, Run, Session, SyncLane, TimelinePage, TimelineRow, TurnOutlineV3 } from '@contracts';
 
 // The message bridge of isolated views: protocol types and limits. The client a view bundles is `bridge-client.ts`.
 export * from './bridge.js';
@@ -179,8 +179,10 @@ export interface NavigationService {
    * when it is of that project, else a new conversation's composer. False when the project is unknown.
    * Added 2026-11: absent from an older host.
    */
-  quote?(projectId: string, reference: { path: string; line?: number; text?: string }): boolean;
+  quote?(projectId: string, reference: { path: string; line?: number; text?: string }, options?: QuoteOptions): boolean;
 }
+/** Added 2026-12: `sessionId` puts the reference in that conversation's composer (one the view shows itself, say) and leaves the page as it is. */
+export interface QuoteOptions { sessionId?: string }
 
 export interface NotifyService {
   /** Tells the user, using the error's own message when it has one and `fallback` otherwise. */
@@ -273,7 +275,8 @@ export type PluginIconName =
   | 'arrow-left' | 'arrow-right' | 'panel-left' | 'package' | 'folder-dot' | 'folder-code' | 'folder-kanban' | 'folder-archive' | 'folder-cog' | 'text-quote' | 'server'
   | 'file' | 'file-search' | 'folder-search' | 'folder-open' | 'list-tree' | 'arrow-up-right' | 'link' | 'text-select' | 'pin' | 'minimize'
   | 'rotate-ccw' | 'copy-x' | 'arrow-right-to-line' | 'square-x' | 'chevrons-up-down' | 'hash'
-  | 'file-plus' | 'folder-plus' | 'pencil-line' | 'trash-2' | 'undo-2' | 'lock' | 'wrap-text' | 'columns-2';
+  | 'file-plus' | 'folder-plus' | 'pencil-line' | 'trash-2' | 'undo-2' | 'lock' | 'wrap-text' | 'columns-2'
+  | 'arrow-up' | 'arrow-down' | 'download' | 'rows-2' | 'tag' | 'git-merge' | 'square-check' | 'ellipsis';
 
 export type IconComponent = ComponentType<{ className?: string }>;
 
@@ -500,7 +503,69 @@ export interface PopoverProps {
   side?: 'top' | 'right' | 'bottom' | 'left';
   /** Width and padding of the panel; it has none of its own. */
   className?: string;
+  /** Controlled: shown while true (added 2026-12; an older host ignores it). */
+  open?: boolean;
   onOpenChange?(open: boolean): void;
+}
+/** One of several selections (a file to commit), or a boolean taken with a form; `indeterminate` marks a select-all over a partly selected set. */
+export interface CheckboxProps { checked: boolean | 'indeterminate'; onCheckedChange(checked: boolean): void; disabled?: boolean; className?: string; 'aria-label'?: string; tabIndex?: number }
+/**
+ * Two versions of a file side by side (`split`, the default) or as one column with the removed lines inline
+ * (`unified`), highlighted as the code panes are, unchanged stretches collapsed. `onRevert` puts a control on
+ * each changed block that hands it back as the lines of `before` and the lines of `after` replacing them
+ * (zero-based, end exclusive, as `/git/lines` takes them); the view itself changes nothing.
+ */
+export interface CodeDiffProps {
+  path: string;
+  before: string;
+  after: string;
+  layout?: 'split' | 'unified';
+  onRevert?(change: GitLineChange): void;
+  /** The revert control's accessible name. */
+  revertLabel?: string;
+  /** Moves to the next or previous changed block; a new `token` runs it again. */
+  command?: { name: 'next' | 'previous'; token: number };
+  /** How many changed blocks there are, after each layout. */
+  onChunks?(count: number): void;
+  /** A double click on a line of the `after` side, by its 1-based number. */
+  onOpenLine?(line: number): void;
+  className?: string;
+}
+/** The lanes of a commit graph for a list of commits (newest first), one row of `rowHeight` per commit, drawn beside the list's rows. */
+export interface GitGraphProps {
+  commits: ReadonlyArray<{ hash: string; parents: readonly string[] }>;
+  rowHeight: number;
+  /** The commit checked out, drawn hollow. */
+  head?: string;
+  className?: string;
+}
+/**
+ * A project's shell terminals, as the workbench's terminal dock lists them (the same shells: one opened here shows
+ * there too): a tab per shell, a new one with the tab row's plus, the shell itself below. Off screen (`visible`
+ * false) its streams are dropped; the shells keep running and are reclaimed by the server's own rules.
+ */
+export interface ProjectTerminalsProps {
+  projectId: string;
+  visible: boolean;
+  /** A new request (a new object with a new `token`) starts another shell, in `cwd` (project-relative) when given, and shows it; the one last given is not acted on again when the view remounts. */
+  open?: { token: number; cwd?: string };
+  /** The shells listed and how many run a command now, for a badge where the view is opened. */
+  onSummary?(summary: { shells: number; running: number }): void;
+  className?: string;
+}
+/**
+ * One conversation of a project drawn in a narrow pane: its transcript and composer, the same conversation as the
+ * workbench shows (no copy). Without `sessionId` it is a new conversation's composer in `projectId`, and
+ * `onCreated` gets the conversation its first message starts. Off screen its stream is paused.
+ */
+export interface ConversationProps {
+  projectId: string;
+  sessionId?: string;
+  visible: boolean;
+  onCreated?(sessionId: string): void;
+  /** A project file the conversation opens (an output, a link), for the view to open itself. */
+  onOpenPath?(path: string, line?: number): void;
+  className?: string;
 }
 /** A determinate bar, `value` 0–1: how much of some work is done. */
 export interface ProgressProps { value: number; label: string; className?: string }
@@ -627,6 +692,18 @@ export interface UiKit {
   ProjectView?: ComponentType<ProjectViewProps>;
   /** Added 2026-12 (see `Select`): compact IDE-style task bar for a project's task providers and tool views. Test for the member before use. */
   ProjectTaskBar?: ComponentType<ProjectTaskBarProps>;
+  /** Added 2026-12, absent on an older host. */
+  Textarea?: ComponentType<ComponentProps<'textarea'>>;
+  /** Added 2026-12, absent on an older host. */
+  Checkbox?: ComponentType<CheckboxProps>;
+  /** Added 2026-12, absent on an older host. */
+  CodeDiff?: ComponentType<CodeDiffProps>;
+  /** Added 2026-12, absent on an older host. */
+  ProjectTerminals?: ComponentType<ProjectTerminalsProps>;
+  /** Added 2026-12, absent on an older host. */
+  Conversation?: ComponentType<ConversationProps>;
+  /** Added 2026-12, absent on an older host. */
+  GitGraph?: ComponentType<GitGraphProps>;
   icon(name: PluginIconName): IconComponent;
   /** The icon of a tool kind (`read`, `execute`...); a wrench for one it does not know. */
   toolIcon(kind: string): IconComponent;
@@ -656,6 +733,33 @@ export interface WorkspaceService {
   remove(projectId: string, path: string, options?: { onRestored?: () => void }): Promise<boolean>;
 }
 
+/** A project's last Git status, or why there is none (`code` `NOT_A_GIT_REPOSITORY`, say). */
+export interface GitStatusEntry { status?: GitStatus; error?: string; code?: string }
+/**
+ * The app's Git status per project: the one the session's changes panel and header show, pushed by the server
+ * as the working tree or the index changes. Offered to a plugin whose declared requests cover the projects' `git/status` route.
+ */
+export interface GitStatusService {
+  /** Keeps `projectId`'s status current until the returned function is called. */
+  watch(projectId: string): () => void;
+  get(projectId: string): GitStatusEntry | undefined;
+  subscribe(listener: () => void): () => void;
+  /** Reads it now; `fresh` skips the server's cached answer (after a commit, say). */
+  refresh(projectId: string, fresh?: boolean): Promise<void>;
+}
+/**
+ * The workbench's own commands a `main` view takes over while it is shown, as an IDE page answers them itself:
+ * `toggleTerminal` (⌃`) opens the page's terminal rather than the workbench's dock. `take` returns the release.
+ */
+export interface HostCommandService { take(id: 'toggleTerminal', run: () => void): () => void }
+/** The app's own confirmation and one-line question, drawn by the host. */
+export interface DialogService {
+  /** `confirmLabel` names the result (`Rollback`), never "OK". */
+  confirm(options: { title: string; description?: string; confirmLabel: string; destructive?: boolean }): Promise<boolean>;
+  /** The text entered, or null when dismissed. */
+  prompt(options: { title: string; description?: string; label?: string; initial?: string; placeholder?: string; confirmLabel?: string }): Promise<string | null>;
+}
+
 export interface PluginHost {
   /** The app's language as a BCP-47 tag, such as `zh-Hans` or `en`; changes when the user switches. */
   readonly locale: string;
@@ -675,6 +779,12 @@ export interface PluginHost {
    * panel judges them (the project's type, the views the reader hid there).
    */
   readonly useProjectViews?: (projectId: string | undefined) => readonly ProjectViewInfo[];
+  /** Added 2026-12, absent on an older host or for a plugin that does not declare the status route. */
+  readonly git?: GitStatusService;
+  /** Added 2026-12, absent on an older host. */
+  readonly dialogs?: DialogService;
+  /** Added 2026-12, absent on an older host. */
+  readonly commands?: HostCommandService;
 }
 
 /* ------------------------------------------------------------------ glue */
@@ -735,6 +845,14 @@ export function useDirtyPaths(projectId: string | undefined): readonly string[] 
 export function useCanWrite(): boolean {
   const { workspace } = usePluginHost();
   return useSyncExternalStore(workspace?.subscribe ?? noopSubscribe, workspace?.canWrite ?? falseFn);
+}
+
+/** `projectId`'s Git status (`PluginHost.git`), kept current while `watching`; undefined until read and on an older host. */
+export function useGitStatus(projectId: string | undefined, watching = true): GitStatusEntry | undefined {
+  const { git } = usePluginHost();
+  useEffect(() => (git && projectId && watching ? git.watch(projectId) : undefined), [git, projectId, watching]);
+  const getSnapshot = useMemo(() => (git && projectId ? () => git.get(projectId) : () => undefined), [git, projectId]);
+  return useSyncExternalStore(git?.subscribe ?? noopSubscribe, getSnapshot);
 }
 
 /** The declared settings keys, and re-renders when one changes. */

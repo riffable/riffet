@@ -4211,6 +4211,10 @@ msgstr "The workbench's default sizes come from interface-styles.ts; pages and S
 msgid "工作台里是应用菜单，设置里是系统弹出菜单"
 msgstr "An app menu in the workbench, a system pop-up menu in settings"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "工作室"
+msgstr "Studio"
+
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
@@ -5273,6 +5277,10 @@ msgstr "Anything the pointer can do, the keyboard can do."
 msgid "按 Esc 关闭时也回到这个按钮吗"
 msgstr "Does closing with Esc return there too"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "按 IDE 的窗口布局打开项目。"
+msgstr "Opens a project laid out as an IDE window."
+
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "按下"
@@ -5298,10 +5306,6 @@ msgstr "Split by document type: CRDTs for long text and lists, server arbitratio
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "按标题或内容找会话"
 msgstr "Find conversations by title or content"
-
-#: src/app/design/components/NavigationChapter.tsx
-msgid "按模块浏览与编辑项目代码。"
-msgstr "Browse and edit a project's code by module."
 
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "按模板写规范"

@@ -28,6 +28,8 @@ export interface MenuActions {
   root: string;
   hasGit: boolean;
   canQuote: boolean;
+  /** A shell in this folder, in the Terminal window; absent where the host has no terminal view. */
+  openInTerminal?(path: string): void;
   canWrite: boolean;
   isEditing: boolean;
   isDirty(path: string): boolean;
@@ -49,7 +51,15 @@ export interface MenuActions {
   closeAnnotations(): void;
   quote(path: string, line?: number): void;
   annotate(path: string): void;
-  compare(path: string): void;
+  /** The file has uncommitted changes (it is in the Commit window). */
+  changed(path: string): boolean;
+  /** The file on disk against HEAD, in an editor tab. */
+  showDiff(path: string): void;
+  /** The file's commits in the Git log. */
+  showHistory(path: string): void;
+  rollback(paths: readonly string[]): void;
+  /** Shows the Commit window with this file the only one checked. */
+  commitFile(path: string): void;
   editor(command: EditorCommand): void;
   newFile(folder: string): void;
   newFolder(folder: string): void;
@@ -90,13 +100,33 @@ function copyMenu(a: MenuActions, path: string, extra: { line?: number; referenc
 
 function gitMenu(a: MenuActions, path: string): MenuEntry {
   const { m } = a;
+  const changed = a.changed(path);
   return {
     kind: 'submenu', label: 'Git', icon: a.icon('git-branch'), disabled: !a.hasGit,
-    entries: [
+    entries: tidy([
+      ...(changed ? [item(m.git.commitFile, () => a.commitFile(path)), sep] : []),
       a.annotating && path === a.active ? item(m.git.closeAnnotate, a.closeAnnotations) : item(m.git.annotate, () => a.annotate(path)),
-      item(m.git.compare, () => a.compare(path)),
-    ],
+      item(m.git.showDiff, () => a.showDiff(path)),
+      item(m.git.showHistory, () => a.showHistory(path)),
+      ...(changed && a.canWrite ? [sep, item(m.git.rollback, () => a.rollback([path]))] : []),
+    ]),
   };
+}
+
+/** A file in the Commit window; `paths` are all the checked files when the row is one of several checked. */
+export function changeMenu(a: MenuActions, path: string, paths: readonly string[], options: { removed: boolean; keepDiff(): void }): MenuEntry[] {
+  const { m } = a;
+  return tidy([
+    item(m.git.showDiff, options.keepDiff, { icon: a.icon('git-compare') }),
+    options.removed ? undefined : item(m.diff.jumpToSource, () => a.open(path), { icon: a.icon('file-code'), shortcut: 'F4' }),
+    sep,
+    item(m.git.showHistory, () => a.showHistory(path), { icon: a.icon('history') }),
+    copyMenu(a, path),
+    sep,
+    a.canQuote && !options.removed ? item(m.quoteFile, () => a.quote(path), { icon: a.icon('text-quote') }) : undefined,
+    sep,
+    a.canWrite ? item(paths.length > 1 ? m.git.rollbackFiles(paths.length) : m.git.rollback, () => a.rollback(paths), { icon: a.icon('undo-2'), danger: true }) : undefined,
+  ].filter((entry): entry is MenuEntry => Boolean(entry)));
 }
 
 function foldingMenu(a: MenuActions): MenuEntry {
@@ -146,6 +176,7 @@ export function folderMenu(a: MenuActions, path: string, extra: MenuEntry[] = []
       sep,
     ] : []),
     item(m.menu.findInFolder, () => a.findInFolder(path), { icon: a.icon('folder-search'), shortcut: a.keys.text }),
+    ...(a.openInTerminal ? [item(m.windows.openInTerminal, () => a.openInTerminal!(path), { icon: a.icon('square-terminal') })] : []),
     ...extra,
     sep,
     copyMenu(a, path),

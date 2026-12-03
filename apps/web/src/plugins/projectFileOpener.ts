@@ -3,7 +3,7 @@ import { useStores } from '../app/state/stores';
 
 /**
  * Where the files a plugin view opens go (a build error's file and line). The side panel's file preview,
- * unless the view is drawn inside a page that reads files itself (`UiKit.ProjectView` in Code Studio).
+ * unless the view is drawn inside a page that reads files itself (`UiKit.ProjectView` in Studio).
  */
 export const ProjectFileOpener = createContext<((path: string, line?: number) => void) | undefined>(undefined);
 

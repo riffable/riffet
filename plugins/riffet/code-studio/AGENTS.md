@@ -7,11 +7,12 @@ verify:
 
 ## 职责
 
-Code Studio 官方插件：提供面向大仓库的 IDE 风格代码阅读、符号检索、Git 与多标签浏览视图。
+工作室（`riffet.code-studio`，2026-12 前叫 Code Studio）官方插件：按 IDE 的窗口布局打开一个项目，提供面向大仓库的代码阅读与编辑、符号检索、Git（改动、Diff 标签、提交、推送、日志）、项目终端与 Agent 会话窗口。
 
 ## 入口
 
 - `web/CodeStudio.tsx#CodeStudio`：主视图装配（新增工具窗口、检索逻辑或独立状态机应拆为独立 hook/子组件，不再堆进主文件）。
+- `web/toolWindows.tsx`：工具窗口模型（区域、图标栏、窗口头）；新增窗口在 `web/CodeStudio.tsx` 的 `windows` 登记，内容写成独立组件。
 
 ## 不变量
 

@@ -11,7 +11,7 @@ import * as diffApi from './diff.js';
 import { runProcess, type ProcessResult } from './exec.js';
 import { BlameCache, parseBlame, READ_ENV, readFailure, SerialQueue, ZERO_HASH } from './read.js';
 import {
-  asRelativePath, countLines, emptyTree, gitError, headCommit, literalPath,
+  asRelativePath, countLines, emptyTree, gitError, gitPaths, headCommit, literalPath,
   MAX_COUNTED_UNTRACKED, MAX_LISTED_UNTRACKED, MB, parseStatus, resolveGitPath, resolveRepo,
   runRepoGit, type GitHost, type LineStat, type ParsedStatus, type Repo,
 } from './shared.js';
@@ -348,11 +348,33 @@ export class GitService implements GitHost {
     return tracked;
   }
 
-  async commit(project: ProjectRef, message: string): Promise<{ hash: string; message: string; status: GitStatus }> {
+  /**
+   * Commits the index; with [options.paths] only those project paths' working-tree content (`git commit
+   * --only`), leaving other staged changes staged. Untracked paths are added first, as `--only` rejects
+   * paths git does not know. `amend` rewrites the last commit; amend with empty `paths` changes only its message.
+   */
+  async commit(project: ProjectRef, message: string, options: { paths?: string[]; amend?: boolean } = {}): Promise<{ hash: string; message: string; status: GitStatus }> {
     requireString(message, 'message', 5_000);
     const repo = await this.repo(project);
     return this.mutate(repo, async () => {
-      const result = await this.git(repo, ['commit', '--message', message], { timeoutMs: 120_000, maxOutputBytes: 2 * MB });
+      const safe = options.paths ? await gitPaths(repo, options.paths) : undefined;
+      const args = ['commit', '--message', message, ...(options.amend ? ['--amend'] : [])];
+      let input: Buffer | undefined;
+      if (safe) {
+        if (!safe.length && !options.amend) throw new AppError('INVALID_PATHS', 'At least one project path is required');
+        args.push('--only');
+        if (safe.length) {
+          const chosen = (file: string) => safe.some(item => file === item || file.startsWith(`${item}/`));
+          const untracked = (await this.statusRaw(repo, 'all')).paths.filter(item => item.status === '??' && chosen(item.path.replace(/\/$/, '')));
+          if (untracked.length) {
+            const added = await this.git(repo, ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], { input: Buffer.from(untracked.map(item => literalPath(item.path)).join('\0')), timeoutMs: 60_000, maxOutputBytes: 1 * MB });
+            if (added.code !== 0) throw gitError(added, 'stage');
+          }
+          args.push('--pathspec-from-file=-', '--pathspec-file-nul');
+          input = Buffer.from(safe.map(literalPath).join('\0'));
+        }
+      }
+      const result = await this.git(repo, args, { timeoutMs: 120_000, maxOutputBytes: 2 * MB, ...(input ? { input } : {}) });
       if (result.code !== 0) throw gitError(result, 'commit');
       const head = await this.git(repo, ['rev-parse', 'HEAD'], { maxOutputBytes: 4096 });
       if (head.code !== 0) throw gitError(head, 'rev-parse');
@@ -372,7 +394,7 @@ export class GitService implements GitHost {
   unstage(project: ProjectRef, paths: string[]): Promise<GitStatus> {
     return diffApi.unstage(this, project, paths);
   }
-  discard(project: ProjectRef, paths: string[], options: { permanent?: boolean } = {}): Promise<{ status: GitStatus; backup?: Checkpoint }> {
+  discard(project: ProjectRef, paths: string[], options: { permanent?: boolean; head?: boolean } = {}): Promise<{ status: GitStatus; backup?: Checkpoint }> {
     return diffApi.discard(this, project, paths, options);
   }
   applyLines(project: ProjectRef, input: { path: string; action: 'stage' | 'unstage' | 'discard'; changes: GitLineChange[]; version: string; base?: string }): Promise<{ status: GitStatus; backup?: Checkpoint }> {
@@ -411,7 +433,7 @@ export class GitService implements GitHost {
   branchInfo(project: ProjectRef): Promise<BranchInfo> {
     return branches.branchInfo(this, project);
   }
-  log(project: ProjectRef, options: { all?: boolean; skip?: number; limit?: number } = {}): Promise<GitLog> {
+  log(project: ProjectRef, options: { all?: boolean; skip?: number; limit?: number; path?: string; outgoing?: boolean } = {}): Promise<GitLog> {
     return branches.log(this, project, options);
   }
   commitDetail(project: ProjectRef, spec: string): Promise<GitCommitDetail> {

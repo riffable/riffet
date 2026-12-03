@@ -2,6 +2,7 @@ import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { usePluginHost } from '@riffet/plugin-web';
 import { cn } from './cn';
 import { dirName, fileName } from './data';
+import { parseDiff, tabFile } from './diffTabs';
 import type { Messages } from './messages';
 
 /**
@@ -27,7 +28,8 @@ export function EditorTabs({ tabs, active, preview, dirty, messages: m, onSelect
   const X = ui.icon('x');
   const strip = useRef<HTMLDivElement>(null);
   const names = new Map<string, number>();
-  for (const tab of tabs) names.set(fileName(tab), (names.get(fileName(tab)) ?? 0) + 1);
+  for (const tab of tabs) names.set(fileName(tabFile(tab)), (names.get(fileName(tabFile(tab))) ?? 0) + 1);
+  const Compare = ui.icon('git-compare');
 
   useEffect(() => {
     const element = strip.current?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -52,13 +54,17 @@ export function EditorTabs({ tabs, active, preview, dirty, messages: m, onSelect
     >
       {tabs.map((tab) => {
         const selected = tab === active;
-        const name = fileName(tab);
+        // A diff tab is named for its file with the diff icon, as the IDE's are; its tooltip says what is compared.
+        const diff = parseDiff(tab);
+        const file = diff?.path ?? tab;
+        const name = fileName(file);
         const twin = (names.get(name) ?? 0) > 1;
+        const title = !diff ? tab : diff.kind === 'local' ? `${file} (HEAD → ${m.diff.local})` : `${file} (${diff.hash.slice(0, 8)})`;
         const isDirty = dirty?.has(tab) ?? false;
         const isPreview = tab === preview && !isDirty;
         return (
           <div
-            key={tab} role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} title={tab}
+            key={tab} role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} title={title}
             onClick={() => onSelect(tab)}
             onDoubleClick={() => onDoubleClick(tab)}
             onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
@@ -71,9 +77,9 @@ export function EditorTabs({ tabs, active, preview, dirty, messages: m, onSelect
               selected ? 'text-fg after:bg-fg' : 'text-fg-3 after:bg-transparent hover:bg-hover hover:text-fg',
             )}
           >
-            {ui.FileIcon && <ui.FileIcon name={name} className="size-4 shrink-0" />}
-            <span className={cn('truncate', isPreview && 'italic')}>{name}</span>
-            {twin && <span className="truncate text-xs text-fg-4">{fileName(dirName(tab))}</span>}
+            {diff ? <Compare className="size-4 shrink-0 text-fg-3" /> : ui.FileIcon && <ui.FileIcon name={name} className="size-4 shrink-0" />}
+            <span className={cn('truncate', isPreview && 'pr-0.5 italic')}>{name}</span>
+            {twin && <span className="truncate text-xs text-fg-4">{fileName(dirName(file))}</span>}
             <button
               type="button" tabIndex={-1} aria-label={isDirty ? m.closeUnsavedTab : m.closeTab}
               onClick={(event) => { event.stopPropagation(); onClose(tab); }}

@@ -1,5 +1,6 @@
 import type {
-  CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, GitBlame, GitCommitDetail, GitFileAtRev, GitHead, GitRefs, SearchHit, SearchResults,
+  BranchInfo, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, GitBlame, GitCommitDetail, GitDiff, GitDiscardResult, GitFileAtRev, GitHead,
+  GitLineChange, GitLog, GitRefs, GitStatus, PushResult, SearchHit, SearchResults,
 } from '@contracts';
 import type { RequestService } from '@riffet/plugin-web';
 
@@ -48,6 +49,32 @@ export function codeApi(request: () => RequestService, projectId: string) {
     /** Checks out a local branch; the server refuses while a turn is editing the project, or when changes would be overwritten. */
     switchBranch: (branch: string) => request().post<GitRefs>(`${base}/git/switch`, { branch }),
     blame: (path: string, start: number, end: number, signal?: AbortSignal) => get<GitBlame>('/git/blame', { path, start: String(start), end: String(end) }, signal),
+    /** A file against HEAD (`base`), or as one commit changed it (`commit`, `from` its name before a rename). */
+    diff: (path: string, against: { base?: string; commit?: string; from?: string }, signal?: AbortSignal) =>
+      get<GitDiff>('/git/diff', { path, ...(against.base ? { base: against.base } : {}), ...(against.commit ? { commit: against.commit } : {}), ...(against.from ? { from: against.from } : {}) }, signal),
+    /** Takes one block of a diff read with `base` back to that base; refused (`GIT_DIFF_STALE`) when the file changed since. */
+    revertLines: (path: string, change: GitLineChange, version: string, to: string) =>
+      request().post<GitDiscardResult>(`${base}/git/lines`, { path, action: 'discard', changes: [change], version, base: to }),
+    /** Commits exactly `paths` as they are on disk (untracked ones added), leaving anything else staged as it was; `amend` rewrites HEAD. */
+    commitPaths: (message: string, paths: readonly string[], amend: boolean) =>
+      request().post<{ hash: string; message: string; status: GitStatus }>(`${base}/git/commit`, { message, paths, ...(amend ? { amend: true } : {}) }),
+    /** Back to HEAD, staged changes included; the server keeps a checkpoint first. */
+    rollback: (paths: readonly string[]) => request().post<GitDiscardResult>(`${base}/git/discard`, { paths, head: true }),
+    branch: (signal?: AbortSignal) => get<BranchInfo>('/git/branch', {}, signal),
+    /** History newest first: of the checkout, of every local branch (`all`), of one path, or what a push would send (`outgoing`). */
+    log: (options: { all?: boolean; path?: string; outgoing?: boolean; skip?: number; limit?: number }, signal?: AbortSignal) => get<GitLog>('/git/log', {
+      ...(options.all ? { all: 'true' } : {}), ...(options.path ? { path: options.path } : {}), ...(options.outgoing ? { outgoing: 'true' } : {}),
+      ...(options.skip ? { skip: String(options.skip) } : {}), ...(options.limit ? { limit: String(options.limit) } : {}),
+    }, signal),
+    /** Never forced; a first push sets the upstream. */
+    push: () => request().post<PushResult>(`${base}/git/push`, {}),
+    /** Fast-forward only: a branch that has gained commits of its own is refused (`GIT_PULL_DIVERGED`). */
+    pull: () => request().post<{ branch: BranchInfo; status: GitStatus }>(`${base}/git/pull`, {}),
+    fetchRemotes: () => request().post<GitRefs>(`${base}/git/fetch`, {}),
+    /** A new branch from `base` (a commit or branch) or HEAD, checked out. */
+    newBranch: (name: string, from?: string) => request().post<GitRefs>(`${base}/git/switch`, { branch: name, create: true, ...(from ? { base: from } : {}) }),
+    /** A remote branch (`origin/topic`), checked out as a local branch tracking it. */
+    checkoutRemote: (remote: string) => request().post<GitRefs>(`${base}/git/switch`, { remote }),
   };
 }
 export type CodeApi = ReturnType<typeof codeApi>;
@@ -100,7 +127,9 @@ export const TEXT_OPTIONS: TextOptions = { matchCase: false, word: false, regex:
  * the right pane shows: `structure`, or another plugin's view of the project (a build, Logcat) by its id.
  * `split` is the optional secondary editor file shown beside the active tab.
  */
-export interface Saved { tabs: string[]; active?: string; preview?: string; split?: string; mode?: 'modules' | 'project'; outline?: boolean; recent?: string[]; find?: TextOptions; side?: string }
+export interface Saved { tabs: string[]; active?: string; preview?: string; split?: string; mode?: 'modules' | 'project'; outline?: boolean; recent?: string[]; find?: TextOptions; side?: string;
+  /** The conversation the Agent window shows (absent: a new one). */
+  agent?: string }
 /** Files the search lists as recently opened. */
 export const MAX_RECENT = 30;
 const KEY = 'riffet.code-studio.v1';
@@ -153,8 +182,20 @@ export function rememberProject(project: string, server: string): void {
   } catch { /* As above. */ }
 }
 
-/** Pane sizes and editor preferences, for every project: they follow the screen, not the code. */
-export interface Layout { tree: number; outline: number; results: number; treeHidden?: boolean; wordWrap?: boolean }
+/** Where a tool window sits: beside the editor on either side, or under it. */
+export type Area = 'left' | 'right' | 'bottom';
+/**
+ * Area sizes and editor preferences, for every project: they follow the screen, not the code. `diff` is how diff
+ * tabs lay the two versions out. `tree`, `outline` and `results` are the left, right and bottom areas' sizes (named for what they first held).
+ * `open` is the window each area shows (`null` when the area is closed; absent, its default); `placement` the
+ * windows moved out of their default area. `treeHidden` and `left` are read once from a layout saved before the
+ * windows (2026-12) and not written again.
+ */
+export interface Layout {
+  tree: number; outline: number; results: number; wordWrap?: boolean; diff?: 'split' | 'unified';
+  open?: Partial<Record<Area, string | null>>; placement?: Record<string, Area>;
+  treeHidden?: boolean; left?: 'project' | 'commit';
+}
 export const LAYOUT: Layout = { tree: 300, outline: 260, results: 260 };
 
 export function loadLayout(): Layout {

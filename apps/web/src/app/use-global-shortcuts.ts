@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { runTakenHostCommand } from '@/plugins/hostCommands';
 import { useStores } from './state/stores';
 import { matchIndex, matches } from './shortcuts';
 import { isPageOpen } from './tabs/tabsStore';
@@ -14,7 +15,7 @@ export function useGlobalShortcuts(desktop: boolean, newSession: () => void) {
     const onKeyDown = (event: KeyboardEvent) => {
       const once = (run: () => void) => { event.preventDefault(); if (!event.repeat) run(); };
       const inTerminal = document.activeElement instanceof Element && Boolean(document.activeElement.closest('[data-terminal]'));
-      if (matches(event, 'toggleTerminal')) return once(() => void nav.navigate(() => ui.setDockOpen((value) => !value)));
+      if (matches(event, 'toggleTerminal')) return once(() => { if (!runTakenHostCommand('toggleTerminal')) void nav.navigate(() => ui.setDockOpen((value) => !value)); });
       if (matches(event, 'commandPalette')) return once(() => ui.openPalette());
       // When the terminal owns focus, pass control/alt chords (Ctrl+K, Ctrl+B, Alt+W, etc.)
       // through to the shell/TUI instead of hijacking them for workbench navigation.

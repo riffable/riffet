@@ -4211,6 +4211,10 @@ msgstr ""
 msgid "工作台里是应用菜单，设置里是系统弹出菜单"
 msgstr ""
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "工作室"
+msgstr ""
+
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
@@ -5273,6 +5277,10 @@ msgstr ""
 msgid "按 Esc 关闭时也回到这个按钮吗"
 msgstr ""
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "按 IDE 的窗口布局打开项目。"
+msgstr ""
+
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "按下"
@@ -5297,10 +5305,6 @@ msgstr ""
 
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "按标题或内容找会话"
-msgstr ""
-
-#: src/app/design/components/NavigationChapter.tsx
-msgid "按模块浏览与编辑项目代码。"
 msgstr ""
 
 #: src/app/design/engineering/ArchitectureChapter.tsx

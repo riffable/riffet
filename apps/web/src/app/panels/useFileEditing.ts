@@ -30,7 +30,7 @@ export function useFileEditing({ projectId, preview, onPreview, writable, watchi
   writable: boolean;
   /** The view shows this file, so changes on disk matter now. */
   watching: boolean;
-  /** Start directly in editing mode whenever a writable file opens (used by Code Studio on desktop). */
+  /** Start directly in editing mode whenever a writable file opens (used by Studio on desktop). */
   defaultEditing?: boolean;
   /** Called after a save succeeds (single save or Save All). */
   onSaved?: (path: string) => void;

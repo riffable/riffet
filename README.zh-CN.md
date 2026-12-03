@@ -135,7 +135,7 @@ Riffet 直接驱动官方 CLI，完整保留 CLI 自身的登录、Rules、Skill
 - **终端互通**：终端里的 Claude Code、Codex 会话可导入 Riffet，也可交还终端继续。
 - **多种视图**：同一会话可切换为对话、实时终端、画布和追踪；画布把回答按输出类型排成卡片，追踪列出每次模型请求的 token 用量与工具调用。
 - **文件与 Git**：支持 PDF、Office、Notebook 等多种格式的预览和文本编辑，以及按行暂存与提交；每轮对话自动保存检查点，可回退或从任一轮分叉；可在 Diff 上批注并发给 Agent。
-- **Code Studio**：提供 IDE 式的代码浏览，支持跳转定义、查找引用和逐行 blame。
+- **工作室**：按 IDE 的窗口布局打开项目，支持代码浏览与编辑（跳转定义、查找引用、逐行 blame）、Git（左右对照查看改动、勾选文件提交、推送和查看历史），以及在工具窗口里使用项目的终端和 Agent 会话。
 - **内置浏览器**：人与 Agent 可在同一个网页上协同操作。
 
 <p align="center">
@@ -225,7 +225,7 @@ riffet plugin install my-plugin.tgz
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-plugins-dark.gif">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-plugins-light.gif">
-    <img alt="插件页和插件源目录，会话旁的 Android 构建面板近看日志滚动，以及在 Code Studio 中搜索并打开定义" src="docs/assets/reel-plugins-light.gif" width="100%">
+    <img alt="插件页和插件源目录，会话旁的 Android 构建面板近看日志滚动，以及在工作室中搜索并打开定义" src="docs/assets/reel-plugins-light.gif" width="100%">
   </picture>
 </p>
 
@@ -265,7 +265,7 @@ riffet plugin install my-plugin.tgz
 
 ## 各端的差异
 
-Web 端功能最完整，支持安装为 PWA；团队目前在 Web、iPhone 和 Android 上提供；服务器互联、Agent 调用、模型协作、任务看板、追踪和 Code Studio 目前仅在 Web 端提供。
+Web 端功能最完整，支持安装为 PWA；团队目前在 Web、iPhone 和 Android 上提供；服务器互联、Agent 调用、模型协作、任务看板、追踪和工作室目前仅在 Web 端提供。
 
 - **macOS**：SwiftUI + AppKit 原生应用，内置服务端，支持在菜单栏处理权限确认、快捷指令、小组件和聚焦搜索；经授权后，Agent 可截取窗口、读写剪贴板和发送通知。
 - **iPhone**：SwiftUI 原生应用，支持在推送通知中直接确认权限请求或回复（需自行配置 APNs），提供小组件和终端。

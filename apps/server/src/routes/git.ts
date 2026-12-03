@@ -75,7 +75,7 @@ export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return {...readonlyDiff,path:file.path};
   });
   /** History, newest first: `all=true` walks every branch and tag, `skip` pages back. */
-  app.get<{Params:{id:string};Querystring:{all?:string;skip?:string;limit?:string}}>('/api/projects/:id/git/log',async(request)=>git.log(store.getProject(request.params.id),{all:request.query.all==='true',skip:Number(request.query.skip)||0,...(request.query.limit?{limit:Number(request.query.limit)||undefined}:{})}));
+  app.get<{Params:{id:string};Querystring:{all?:string;skip?:string;limit?:string;path?:string;outgoing?:string}}>('/api/projects/:id/git/log',async(request)=>git.log(store.getProject(request.params.id),{all:request.query.all==='true',outgoing:request.query.outgoing==='true',...(request.query.path?{path:requireString(request.query.path,'path',8192)}:{}),skip:Number(request.query.skip)||0,...(request.query.limit?{limit:Number(request.query.limit)||undefined}:{})}));
   app.get<{Params:{id:string;commit:string}}>('/api/projects/:id/git/commits/:commit',async(request)=>git.commitDetail(store.getProject(request.params.id),request.params.commit));
   /** `q` narrows the remote branches listed. */
   app.get<{Params:{id:string};Querystring:{q?:string}}>('/api/projects/:id/git/refs',async(request)=>git.refs(store.getProject(request.params.id),request.query.q?{query:request.query.q.slice(0,200)}:{}));
@@ -95,14 +95,19 @@ export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   /** What the branch changed since it left the main line, or since `base`. */
   app.get<{Params:{id:string};Querystring:{base?:string}}>('/api/projects/:id/git/compare',async(request)=>git.compare(store.getProject(request.params.id),request.query.base||undefined));
-  app.post<{Params:{id:string};Body:{paths:string[];permanent?:boolean}}>('/api/projects/:id/git/discard',async(request)=>git.discard(store.getProject(request.params.id),paths(request.body?.paths),{permanent:request.body?.permanent===true}));
+  app.post<{Params:{id:string};Body:{paths:string[];permanent?:boolean;head?:boolean}}>('/api/projects/:id/git/discard',async(request)=>git.discard(store.getProject(request.params.id),paths(request.body?.paths),{permanent:request.body?.permanent===true,head:request.body?.head===true}));
   app.post<{Params:{id:string};Body:{path:string;action:'stage'|'unstage'|'discard';changes:GitLineChange[];version:string;base?:string}}>('/api/projects/:id/git/lines',async(request)=>{
     const body=request.body??{} as never;
     return git.applyLines(store.getProject(request.params.id),{path:requireString(body.path,'path',8192),action:body.action,changes:body.changes,version:requireString(body.version,'version',64),...(body.base!==undefined?{base:requireString(body.base,'base',255)}:{})});
   });
   app.post<{Params:{id:string};Body:{paths:string[]}}>('/api/projects/:id/git/stage',async(request)=>git.stage(store.getProject(request.params.id),paths(request.body?.paths)));
   app.post<{Params:{id:string};Body:{paths:string[]}}>('/api/projects/:id/git/unstage',async(request)=>git.unstage(store.getProject(request.params.id),paths(request.body?.paths)));
-  app.post<{Params:{id:string};Body:{message:string}}>('/api/projects/:id/git/commit',async(request)=>git.commit(store.getProject(request.params.id),requireString(request.body?.message,'message',10_000)));
+  app.post<{Params:{id:string};Body:{message:string;paths?:string[];amend?:boolean}}>('/api/projects/:id/git/commit',async(request)=>{
+    const body=request.body??{} as never;
+    if(body.amend!==undefined&&typeof body.amend!=='boolean')throw new AppError('INVALID_INPUT','amend must be a boolean');
+    if(body.paths!==undefined&&(!Array.isArray(body.paths)||body.paths.some(item=>typeof item!=='string')))throw new AppError('INVALID_PATHS','paths must be a list of file paths');
+    return git.commit(store.getProject(request.params.id),requireString(body.message,'message',10_000),{...(body.paths?{paths:body.paths}:{}),amend:body.amend===true});
+  });
   app.get<{Params:{id:string}}>('/api/projects/:id/checkpoints',async(request)=>git.checkpoints(store.getProject(request.params.id)));
   app.post<{Params:{id:string};Body:{sessionId?:string;title?:string}}>('/api/projects/:id/checkpoints',async(request)=>git.createCheckpoint(store.getProject(request.params.id),request.body??{}));
   app.get<{Params:{id:string;checkpointId:string}}>('/api/projects/:id/checkpoints/:checkpointId/changes',async(request)=>git.checkpointChanges(store.getProject(request.params.id),request.params.checkpointId));

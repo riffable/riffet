@@ -535,6 +535,10 @@ msgstr ""
 msgid "关闭"
 msgstr ""
 
+#: src/plugins/ProjectTerminals.tsx
+msgid "关闭{label}"
+msgstr ""
+
 #: src/app/workspace/PaneTabItems.tsx
 msgid "关闭{name}"
 msgstr ""
@@ -1906,6 +1910,10 @@ msgstr ""
 msgid "新建文件夹"
 msgstr ""
 
+#: src/plugins/ProjectTerminals.tsx
+msgid "新建终端"
+msgstr ""
+
 #: src/app/SidebarUpdateButton.tsx
 msgid "新版本 {version} 可用"
 msgstr ""
@@ -2605,6 +2613,10 @@ msgstr ""
 msgid "没有符合筛选的记录"
 msgstr ""
 
+#: src/plugins/ProjectTerminals.tsx
+msgid "没有运行中的终端"
+msgstr ""
+
 #: src/app/Sidebar.tsx
 msgid "没有进行中的会话"
 msgstr ""
@@ -2949,6 +2961,10 @@ msgstr ""
 
 #: src/app/ImportSessionDialog.tsx
 msgid "终端会话"
+msgstr ""
+
+#: src/plugins/ProjectTerminals.tsx
+msgid "终端面板"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx

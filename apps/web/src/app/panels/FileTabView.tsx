@@ -72,7 +72,7 @@ export interface FileTabViewProps {
 }
 
 /**
- * Standalone file tab for workspace panes: loads a project file, shares drafts with Code Studio
+ * Standalone file tab for workspace panes: loads a project file, shares drafts with Studio
  * and the files panel, and supports preview/editing with conflict merge and in-place code/diff views.
  */
 export function FileTabView({

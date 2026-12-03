@@ -4,6 +4,7 @@ import { usePluginHost } from '@riffet/plugin-web';
 import { cn } from './cn';
 import { dirName, fileName } from './data';
 import type { Messages } from './messages';
+import { WindowHeader, type WindowFrame } from './toolWindows';
 import type { Place } from './SearchDialog';
 
 /** What the bottom panel lists: the declarations a ⌘-click could mean, a symbol's usages, or text hits. */
@@ -47,8 +48,9 @@ function lineText(location: CodeLocation, match: Results['match']): ReactNode {
  * view lists them. A click opens the place (in the preview tab); the arrows walk the lines and open each,
  * as the IDE's "navigate with single click" does; ← and → fold a file's lines.
  */
-export function ResultsPanel({ results, messages: m, current, onOpen, onKeep, onMenu, onScope, onClose }: {
+export function ResultsPanel({ results, messages: m, frame, current, onOpen, onKeep, onMenu, onScope }: {
   results: Results;
+  frame: WindowFrame;
   messages: Messages;
   current: Place | undefined;
   onOpen(place: Place): void;
@@ -57,10 +59,8 @@ export function ResultsPanel({ results, messages: m, current, onOpen, onKeep, on
   /** A row (a file's, or a line's) or the empty list was right-clicked; `groups` folds or unfolds every file. */
   onMenu(target: { path: string; location?: CodeLocation } | undefined, point: { x: number; y: number }, groups: { collapse(): void; expand(): void }): void;
   onScope?(scope: 'module' | 'project'): void;
-  onClose(): void;
 }) {
   const { ui } = usePluginHost();
-  const X = ui.icon('x');
   const Chevron = ui.icon('chevron-right');
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => setClosed(new Set()), [results.title]);
@@ -110,7 +110,7 @@ export function ResultsPanel({ results, messages: m, current, onOpen, onKeep, on
       case 'ArrowLeft': if (item?.type === 'file' && item.open) toggle(item.path); else if (item?.type === 'line') { const at = items.findLastIndex((entry, index) => index < cursor && entry.type === 'file'); if (at >= 0) setCursor(at); } break;
       case 'ArrowRight': if (item?.type === 'file' && !item.open) toggle(item.path); break;
       case 'Enter': if (item?.type === 'file') toggle(item.path); else if (cursor >= 0) choose(cursor); break;
-      case 'Escape': onClose(); break;
+      case 'Escape': frame.hide(); break;
       default: return;
     }
     event.preventDefault();
@@ -118,17 +118,21 @@ export function ResultsPanel({ results, messages: m, current, onOpen, onKeep, on
 
   return (
     <section aria-label={results.title} className="flex h-full min-h-0 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-2 edge-b pl-3 pr-1.5 text-xs">
-        <span className="min-w-0 truncate font-medium text-fg">{results.title}</span>
-        {!results.loading && results.locations.length > 0 && <span className="shrink-0 text-fg-3">{m.resultsIn(results.locations.length, files)}</span>}
-        {!results.loading && !results.locations.length && !results.error && <span className="shrink-0 text-fg-3">{m.noResults}</span>}
-        {results.loading && <ui.Spinner className="size-3" />}
-        <span className="flex-1" />
+      <WindowHeader
+        frame={frame} messages={m}
+        title={(
+          <>
+            <span className="min-w-0 truncate text-fg">{results.title}</span>
+            {!results.loading && results.locations.length > 0 && <span className="shrink-0 font-normal text-fg-3">{m.resultsIn(results.locations.length, files)}</span>}
+            {!results.loading && !results.locations.length && !results.error && <span className="shrink-0 font-normal text-fg-3">{m.noResults}</span>}
+            {results.loading && <ui.Spinner className="size-3" />}
+          </>
+        )}
+      >
         {results.scope && onScope && ui.Segmented && (
           <ui.Segmented size="xs" value={results.scope} ariaLabel={m.scope.project} onChange={(value) => onScope(value as 'module' | 'project')} options={[{ value: 'module', label: m.scope.module }, { value: 'project', label: m.scope.project }]} />
         )}
-        <ui.Tip label={m.closePanel} kbd="Esc"><ui.Button size="icon-xs" variant="quiet" aria-label={m.closePanel} onClick={onClose}><X /></ui.Button></ui.Tip>
-      </div>
+      </WindowHeader>
       <div
         ref={list} role="tree" tabIndex={0} aria-label={results.title} aria-activedescendant={cursor >= 0 ? itemId(cursor) : undefined} onKeyDown={onKeyDown}
         onFocus={() => { if (cursor < 0) { const first = items.findIndex((item) => item.type === 'line'); if (first >= 0) setCursor(first); } }}

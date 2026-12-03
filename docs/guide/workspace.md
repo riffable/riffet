@@ -95,7 +95,7 @@ Git 面板提供状态、工作区与暂存区 Diff、暂存、取消暂存、�
 
 状态是推送的：客户端打开 `GET /api/projects/:id/git/stream`（SSE），先收到当前状态，之后工作区或暂存区每变一次收到一条 `status` 事件。只要有客户端连着，服务端就监听这个项目：macOS 和 Windows 用一个句柄监听整棵目录，其他平台只监听 Git 自己的 index 与 HEAD，并按间隔重读状态来发现文件编辑。变化后等 400 毫秒再读，两次读取的间隔不小于上一次读取耗时的 4 倍（上限 20 秒），所以读一次要几秒的仓库不会被连续的文件写入拖住。被监听期间 `GET .../git/status` 直接返回上一次的结果，`fresh=true` 强制重读。
 
-只读的 Git 查询供代码查看页使用（`GIT_READ_BUDGET`，见 [Code Studio](../CODE-STUDIO.md) 的 Git 一节）：`GET /api/projects/:id/git/head`、`git/file?path=&rev=`（`rev` 只接受 `HEAD` 或提交哈希）、`git/blame?path=&start=&end=`。它们不取锁、不写配置，设 `GIT_NO_LAZY_FETCH=1`，在部分克隆里缺对象时报 `GIT_OBJECT_UNAVAILABLE`，不会联网拉取。
+只读的 Git 查询供代码查看页使用（`GIT_READ_BUDGET`，见 [工作室](../CODE-STUDIO.md) 的 Git 一节）：`GET /api/projects/:id/git/head`、`git/file?path=&rev=`（`rev` 只接受 `HEAD` 或提交哈希）、`git/blame?path=&start=&end=`。它们不取锁、不写配置，设 `GIT_NO_LAZY_FETCH=1`，在部分克隆里缺对象时报 `GIT_OBJECT_UNAVAILABLE`，不会联网拉取。
 
 大仓库下的取舍：未跟踪目录先按目录读取，文件数不超过 2000 时才逐个列出，超出时整个目录显示为一行；历史只标注本地 Branch、Tag 和本地 Branch 跟踪的远端 Branch，All 从本地 Branch 及其上游出发，不遍历所有远端 Branch；远端 Branch 超过 30 个时按名称检出，不逐个列出；一个 Commit 或一次比较涉及超过 300 个文件时不统计行数、不检测重命名，超过 2000 个时只列出前 2000 个；与主线的比较只在切到 Branch 范围时计算。
 
@@ -114,7 +114,7 @@ Checkpoint 是 Riffet 自己的快照，不是 Git 的概念：它把当时所�
 - 好了之后：跳转到定义在扫描前先按名字查索引；类型、方法、字段、常量等名字的引用只读倒排列出的含有这个词的文件（候选超过 `referenceFiles`、词短于三个字符或是关键字时仍走 ripgrep）。`R.layout.x`、`R.string.x`、xml 里的 `@id/x` 跳到资源文件或 `values` 里的那一行，每个限定符目录各列一条，默认目录在前。没建好、不是 Kotlin / Java / xml 时行为不变（ripgrep）。以全限定名不经 import 直接引用、别名 import 的使用处，类型引用路径不会找到。索引是上次核对时的内容，所以用它回答时还会再读「自上次核对以来变过的文件」：核对开始时记下 git HEAD 和当时的未提交文件，查询时取工作区对暂存区的 `git diff --name-only`、暂存区对该 HEAD 的差异（git 的 index 文件没变就沿用核对时的结果）、核对时就有改动的文件与未跟踪文件（未跟踪清单最长 20 秒刷新一次，刚创建且没 `git add` 的新文件最长 20 秒看不到）。不是 git 仓库、git 超过 1.5 秒、变动文件超过 2000 个，或服务刚重启还没做完第一次核对时，索引不回答「没有」，成员与类型引用退回 ripgrep，定义继续扫描。改动文件的旧词不删，只会多读几个文件。
 - `GET .../code/modules` 从文件清单里按构建文件列出模块，不遍历目录。
 
-使用这份索引的页面见 [Code Studio](../CODE-STUDIO.md)。
+使用这份索引的页面见 [工作室](../CODE-STUDIO.md)。
 
 ## 配置与 CLI 管理
 

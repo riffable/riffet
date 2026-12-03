@@ -108,6 +108,8 @@ export interface NewSessionComposerProps {
   /** Cuts a worktree off this project and switches to it, giving the next session its own checkout. */
   onCreateWorktree?: () => void;
   isolating?: boolean;
+  /** The directory is fixed by the page that draws the composer: no directory or server pills. */
+  pinnedProject?: boolean;
   settings: AppSettings;
   backends: NativeBackendCatalogEntry[];
   backendId: NativeBackendId;
@@ -162,7 +164,7 @@ interface Props extends NewSessionComposerProps {
 /**
  * The directory, agent, model and first message of a new conversation: the project page's hero.
  */
-export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
+export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
   const { t } = useLingui();
   const quickChat = backendId === 'chat';
   // A standing member or 助理 has its directory fixed by its scope, and keeps its own model selection.
@@ -522,7 +524,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
           it is offered right where the request is written — and only here, so that clicking
           "new session" in the sidebar stays a plain navigation step. Fixed `h-7` keeps the
           composer in place when switching between 新建任务 and 快速对话. */}
-      <div className="mb-1.5 flex h-7 items-center gap-1" inert={fullscreen || undefined}>
+      {!pinnedProject && <div className="mb-1.5 flex h-7 items-center gap-1" inert={fullscreen || undefined}>
         {!quickChat && !assistant && hasServerPill && serverOptions && <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className={cn(pillClass, 'shrink-0 max-w-44')}>
@@ -583,7 +585,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             />
           </DropdownMenuContent>
         </DropdownMenu>)}
-      </div>
+      </div>}
 
       <Composer
         variant="hero"

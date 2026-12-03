@@ -2275,6 +2275,37 @@ html:root {
   font-family: var(--font-sans);
   font-size: 12px;
 }
+/* Two versions side by side (UiKit.CodeDiff): one scroll for both, the left side's changes read as removed. */
+.cm-diff .cm-mergeView {
+  height: 100%;
+}
+.cm-host .cm-merge-a .cm-changedLine {
+  background: var(--diff-del) !important;
+}
+.cm-host .cm-merge-a .cm-changedText {
+  background: var(--diff-del-strong) !important;
+}
+.cm-host .cm-changedLineGutter {
+  background: var(--diff-add-marker);
+}
+.cm-host .cm-merge-a .cm-changedLineGutter,
+.cm-host .cm-deletedLineGutter {
+  background: var(--diff-del-marker);
+}
+.cm-host .cm-mergeSpacer {
+  background: var(--bg-subtle);
+}
+.cm-host .cm-merge-revert {
+  border-inline: 1px solid var(--line);
+  background: var(--bg-subtle);
+}
+.cm-host .cm-merge-revert .cm-diff-revert {
+  color: var(--fg-3);
+  font-family: var(--font-sans);
+}
+.cm-host .cm-merge-revert .cm-diff-revert:hover {
+  color: var(--danger);
+}
 
 /* The mask and the reversed text copy move on separate layers. The copy's glyphs stay on
    the label and inherit its wrapping and ellipsis. */

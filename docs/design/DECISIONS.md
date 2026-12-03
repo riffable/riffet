@@ -1384,3 +1384,20 @@
 - **否决**：改 `--radius-*` 的取值（这些变量是 Mac 与手机生成主题的源头，三端会一起变，而 Mac 已经是 8）；把小件改成胶囊（徽标和按键成排出现时，胶囊比圆角矩形更占眼）；用户消息取卡片档 12（单行气泡失去对话的形状，与输入框的 16 也不呼应）。
 - **范围**：Web。Mac 与手机的取值不变。
 - **规则**：[基础](system/foundations.md) §4 Web 按钮、§5，[界面](system/surfaces.md) §1.3，[展示](system/components/display.md)、[输入](system/components/inputs.md)、[反馈](system/components/feedback.md)、[导航](system/components/navigation.md)。代码见 `apps/web/src/components/ui/`（`button.tsx`、`controls.tsx`、`list-row.tsx`、`dropdown-menu.tsx`、`tooltip.tsx`、`copy-button.tsx`），设计规范页「圆角」一章的「小件」。
+
+## 2026-12-03 · Code Studio 改名「工作室」，并按 IDE 的方式做 Git
+
+- **决定**：页面名改为「工作室」（英文 Studio），与「画布」「浏览器」一样随应用语言；插件 ID `riffet.code-studio`、工具组 `riffet.code-studio/code` 与本地记录的键不变。页面里的文字仍整块英文。Git 按 Android Studio 的形态做进这一页，不再只读：Changes 窗口（IDE 的 Commit 窗口，`⌥0`）按勾选提交——已跟踪的改动默认勾选、未跟踪文件默认不勾，提交的是勾选文件在磁盘上的内容（`git commit --only`），其余暂存内容不动；下方是提交信息、Amend（带出上一条提交信息）、Commit 与 Commit and Push。Diff 是编辑区的标签（单击预览、双击保留，与文件标签同一套），左右对照或单栏，F7 / ⇧F7 跳差异，F4 打开文件，本地 Diff 的每块可以回滚到 HEAD。Git 窗口的日志有分支、提交图、文本过滤、HEAD / All 与单文件历史，提交的文件点开是这个提交的 Diff 标签；作者标注里点提交也是在这里选中它，不再另开提交详情。页头的分支显示 ↑↓ 计数，弹出菜单放 Update Project（只快进）、Commit…、Push…（`⌘⇧K`，列出待推送的提交）、Fetch、New Branch…、Show Git Log 与本地、远端分支。替代 11-23「Git 只做标注与比较」、「分支比较、整个仓库的历史用右侧的 Git 面板」两处。
+- **原因**：用户把这一页当 IDE 用，改完代码要回到会话的 Git 面板提交，打断上下文；会话 Git 面板是给审 Agent 产出的（按回合、评论发给 Agent、检查点），按暂存区组织，与 IDE 的勾选提交是两种工作方式。服务端已有状态流、Diff、按行回滚、提交、推送、拉取，只补了按路径提交与 Amend、单文件历史与待推送列表、回滚到 HEAD。「Code Studio」与 Android Studio、VS Code 的名字撞得近，又是唯一不随语言的页面名；中间试过的「代码」把只读文档、改配置、跑终端、和 Agent 协作的通用项目排除在外，侧栏入口又要 3–5 个字。
+- **否决**：页面里复用会话 Git 面板（按回合与评论组织，宽度按侧栏做）；按暂存区组织 Changes 窗口（与 Android Studio 的默认不同，也与会话 Git 面板重复）；强推与合并、变基按钮（沿用服务端「推送不强制、拉取只快进」的约定，这类选择交给终端）；改插件 ID（已勾选工具组的会话和本地记录会失效）；`⌘K` 提交（工作台的搜索键）；页面名「项目窗口」（页头读成「项目窗口 › 项目」）、「开发环境」「项目编辑器」（各自排除了一部分用途）。
+- **范围**：Web。Mac 与手机不做这一页（[Mac 范围](../guide/mac-scope.md)：W 类，暂不做原生页）。
+- **规则**：[CODE-STUDIO.md](../CODE-STUDIO.md) §2、§3.1、§3.2；[插件界面](system/plugins.md) §4（`CodeDiff`、`GitGraph`、`Checkbox`、`Textarea`、`PluginHost.git`、`PluginHost.dialogs`）。代码见 `plugins/riffet/code-studio/web/`（`CommitPane.tsx`、`DiffTab.tsx`、`GitLogPanel.tsx`、`PushPanel.tsx`、`BranchWidget.tsx`、`useVcs.ts`）、`apps/web/src/app/panels/CodeDiff.tsx`、`apps/web/src/plugins/GitGraph.tsx`、`apps/server/src/git/`。
+
+## 2026-12-03 · 工作室用 IDE 的区域与工具窗口，入口是两条图标栏
+
+- **决定**：工作室的编辑区四周是左、右、下三个区域，每个功能是一个工具窗口，一个区域一次显示一个。入口是两条 32 宽的图标栏（IntelliJ New UI）：左栏上半组开左区（Project、Changes），下半组开下区（Find、Git、Terminal），右栏开右区（Agent、Structure、别的插件给项目的视图）。窗口头的「…」与图标的右键菜单给 Move to 与 Hide，换区域记在本浏览器。打开过的窗口保持挂载。分支从状态栏移到页头。新增 Terminal 窗口（项目的 shell，与工作台终端区同一批，工作台的切换终端在页面可见时转给它）与 Agent 窗口（项目里的一个真实会话，或新会话的输入框；引用写进它的输入框）。
+- **原因**：左栏页签、右栏页签、底部「后开的顶掉先开的」是三套切换方式，底部关了就回不去，终端和 Agent 没有位置；窗口数量（八个以上，还会加）已经不是页签或一个开关能装下的。图标和区域在同一侧，位置即含义。
+- **否决**：入口放状态栏（Zed 的做法，状态栏已有八项，再加图标分不清开关）；一个区域里多个可折叠视图（VS Code，窄栏里读不清）；拖动换位、浮动窗口、独立浏览器窗口；把会话 Git 面板搬进来。
+- **例外**：[插件界面](system/plugins.md) 要求页面「不在内容里另起一行工具栏」；图标栏是对它的例外，只给有多个工具窗口的页面（目前只有工作室）。
+- **范围**：Web 桌面。窄屏（< 768）没有图标栏，窗口从标签行行首的菜单打开、盖住整页。
+- **规则**：[CODE-STUDIO-LAYOUT.md](../CODE-STUDIO-LAYOUT.md)、[CODE-STUDIO.md](../CODE-STUDIO.md) §2、§2.1；[插件界面](system/plugins.md) §4（`ProjectTerminals`、`Conversation`、`PluginHost.commands`、`quote` 的 `sessionId`）。代码见 `plugins/riffet/code-studio/web/toolWindows.tsx`、`AgentWindow.tsx`、`apps/web/src/plugins/ProjectTerminals.tsx`、`apps/web/src/plugins/Conversation.tsx`、`apps/web/src/plugins/hostCommands.ts`。

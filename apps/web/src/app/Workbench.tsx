@@ -22,7 +22,8 @@ import { sessionActivityAt } from '@/lib/session-order';
 import { setDisplaySettings, useDisplaySettings, type SettingsPresentation } from '@/lib/display-settings';
 import { useDocumentTitle } from '@/lib/document-title';
 import type { HeaderSlots } from './Header';
-import { NoProjects, NewSessionHome } from './ProjectHome';
+import { NoProjects, NewSessionHome, NewSessionComposer } from './ProjectHome';
+import { ConversationHostContext, type ConversationHost } from './conversationHost';
 import { Sidebar, type SessionAction } from './Sidebar';
 import { councilAttention } from './state/councilStore';
 import { readDraft, writeDraft } from './session/composerDraft';
@@ -1112,7 +1113,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     content = renderHome();
   }
 
-  const renderWorkspaceSession = (targetSession: Session, _pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean) => {
+  const renderWorkspaceSession = (targetSession: Session, _pane: WorkspacePane | undefined, isActivePane: boolean, isRightmostPane: boolean, embed?: Parameters<ConversationHost['renderSession']>[1]) => {
     const targetProject = projects.find((item) => item.id === targetSession.projectId);
     const targetQuickChat = targetSession.backendId === 'chat' || isQuickChatProject(targetProject);
     const targetServerId = serverOfObject(targetSession.id) ?? '';
@@ -1148,7 +1149,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       });
     };
     const headerKey = `${targetSession.id}:${targetSession.projectId}:${isRightmostPane ? '1' : '0'}`;
-    let targetHeader = paneHeaderRenderers.current.get(headerKey);
+    let targetHeader = embed?.renderHeader ?? paneHeaderRenderers.current.get(headerKey);
     if (!targetHeader) {
       if (paneHeaderRenderers.current.size >= 8) paneHeaderRenderers.current.clear();
       targetHeader = (slots: HeaderSlots) => (
@@ -1168,12 +1169,12 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       backends: targetBackends,
       references: referencesBySession[targetSession.id] ?? [],
       onReferencesChange: (next) => ui.setReferencesFor(targetSession.id, next),
-      onOpenPath: (path, line) => {
+      onOpenPath: embed ? embed.onOpenPath : (path, line) => {
         if (workspaceMultiPane) {
           workspace.openFile({ projectId: targetSession.projectId, sessionId: targetSession.id, path, line, view: 'code' });
         } else ui.preview(path, line);
       },
-      ...(targetAssistant ? {} : {
+      ...(targetAssistant || embed ? {} : {
         onOpenOutputDiff: (output) => {
           const file = {
             projectId: targetSession.projectId,
@@ -1189,8 +1190,38 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       }),
       renderHeader: targetHeader,
       paneActive: isActivePane,
-      panelSlot: isActivePane ? customPanelSlot : null,
+      panelSlot: isActivePane && !embed ? customPanelSlot : null,
     });
+  };
+
+  /** A plugin page's conversation (`UiKit.Conversation`): the pane rendering above, with that page's header and file opener. */
+  const conversationHost: ConversationHost = {
+    renderSession: (target, embed) => renderWorkspaceSession(target, undefined, true, true, embed),
+    renderNewComposer: (target, onCreated) => {
+      // The page's project, not the one the workbench shows: its own server's agents and defaults, and this
+      // browser's own pick rather than a member's. The model list is the one the workbench has read.
+      const server = serverOfObject(target.id) ?? '';
+      const choice = server ? remoteHomeMap[server] : undefined;
+      const targetBackendId = server ? (choice?.backendId ?? pickedBackendId) : pickedBackendId;
+      const targetSettings = server ? remoteSettingsMap[server] : undefined;
+      const targetProfileId = server ? (choice?.profileId ?? targetSettings?.nativeBackendDefaults?.[targetBackendId]?.profileId) : pickedProfileId;
+      return (
+      <NewSessionComposer
+        {...composerProps}
+        backends={server ? (remoteBackendsMap[server] ?? []) : backends}
+        backendId={targetBackendId}
+        {...(targetProfileId ? { profileId: targetProfileId } : {})}
+        settings={targetSettings ? { ...targetSettings, composerEnterBehavior: settings.composerEnterBehavior, composerRunningBehavior: settings.composerRunningBehavior, composerSendLater: settings.composerSendLater } : settings}
+        project={target}
+        referenceProjectId={target.id}
+        recentModel={recentModel}
+        pinnedProject
+        onSelectProject={() => {}}
+        onSelectNoProject={undefined}
+        onCreate={(input) => createNative({ ...input, projectId: target.id, follow: false, onAccepted: (created) => onCreated(created.id) })}
+      />
+      );
+    },
   };
 
   const mainContent = useWorkspaceCanvas ? (
@@ -1214,6 +1245,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   return (
     // Clip, not hide: the context panel and sidebar wait off-screen before they slide in, and a
     // hidden overflow still scrolls, so a `scrollIntoView` inside them would shove the whole window.
+    <ConversationHostContext.Provider value={conversationHost}>
     <div className={cn('workbench-viewport relative flex h-dvh overflow-clip text-fg', desktop ? 'bg-canvas' : 'bg-bg')}>
       <AppearanceBackdrop placement="underlay" />
       {desktop && (
@@ -1394,5 +1426,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       />
       <AppearanceBackdrop placement="overlay" />
     </div>
+    </ConversationHostContext.Provider>
   );
 }

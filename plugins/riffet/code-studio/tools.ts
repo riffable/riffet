@@ -86,7 +86,7 @@ function indexState(status: Status): { indexReady: boolean; index: string; note?
   if (status.state === 'ready') return { indexReady: false, index: 'partial', note: `The index does not cover every file (${status.error}); fall back to rg for anything it does not find.` };
   if (status.state === 'building') return { indexReady: false, index: `building ${status.files ? Math.floor((status.done / status.files) * 100) : 0}%`, note: `Index building ${status.files ? Math.floor((status.done / status.files) * 100) : 0}%; it builds only while Code Studio is open; results may be missing, fall back to rg.` };
   if (status.state === 'failed') return { indexReady: false, index: 'failed', note: `Index failed${status.error ? `: ${status.error}` : ''}; fall back to rg.` };
-  return { indexReady: false, index: 'idle', note: 'Index not built: it is built only while Code Studio is open on this project. Fall back to rg.' };
+  return { indexReady: false, index: 'idle', note: 'Index not built: it is built only while Studio is open on this project. Fall back to rg.' };
 }
 
 export function toolGroup(host: PluginHost): AgentToolGroup {

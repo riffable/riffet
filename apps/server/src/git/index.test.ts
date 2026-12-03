@@ -415,3 +415,46 @@ it('reads head, a file at a commit, and blame with uncommitted lines marked by t
     expect((await service.blame(project, 'fresh.txt', 1, 1)).ranges).toEqual([{ start: 1, count: 1, hash: '0'.repeat(40) }]);
   } finally { service.close(); }
 });
+
+it('commits only the chosen paths, amends a message alone, and discards back to HEAD', async () => {
+  const { root, service } = await repository();
+  const project = await realpath(root);
+  try {
+    await writeFile(path.join(root, 'staged.txt'), 'staged\n');
+    await git(root, 'add', 'staged.txt');
+    await writeFile(path.join(root, 'file.txt'), 'edited\n');
+    await mkdir(path.join(root, 'dir'));
+    await writeFile(path.join(root, 'dir', 'a.txt'), 'a\n');
+    await writeFile(path.join(root, 'fresh.txt'), 'fresh\n');
+    await service.commit(project, 'partial', { paths: ['file.txt', 'fresh.txt', 'dir/'] });
+    expect((await git(root, 'show', '--name-only', '--format=', 'HEAD')).split('\n').sort()).toEqual(['dir/a.txt', 'file.txt', 'fresh.txt']);
+    expect(await git(root, 'status', '--porcelain')).toBe('A  staged.txt');
+
+    await service.commit(project, 'renamed message', { paths: [], amend: true });
+    expect(await git(root, 'log', '-1', '--format=%s')).toBe('renamed message');
+    expect(await git(root, 'status', '--porcelain')).toBe('A  staged.txt');
+
+    // Outgoing: no upstream, no remotes, so everything counts; with a remote-tracking ref only newer commits do.
+    expect((await service.log(project, { outgoing: true })).commits).toHaveLength(2);
+    await git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD~1');
+    expect((await service.log(project, { outgoing: true })).commits).toHaveLength(1);
+    expect((await service.log(project, { path: 'file.txt' })).commits).toHaveLength(2);
+
+    await writeFile(path.join(root, 'staged.txt'), 'staged more\n');
+    await writeFile(path.join(root, 'file.txt'), 'again\n');
+    await git(root, 'add', 'file.txt');
+    await service.discard(project, ['staged.txt', 'file.txt'], { head: true });
+    expect(await readFile(path.join(root, 'file.txt'), 'utf8')).toBe('edited\n');
+    await expect(readFile(path.join(root, 'staged.txt'), 'utf8')).rejects.toThrow();
+    expect(await git(root, 'status', '--porcelain')).toBe('');
+
+    // Staged new, then deleted on disk (`AD`): nothing to restore, and the other file still goes back.
+    await writeFile(path.join(root, 'gone.txt'), 'gone\n');
+    await git(root, 'add', 'gone.txt');
+    await rm(path.join(root, 'gone.txt'));
+    await writeFile(path.join(root, 'file.txt'), 'once more\n');
+    await service.discard(project, ['gone.txt', 'file.txt'], { head: true });
+    expect(await readFile(path.join(root, 'file.txt'), 'utf8')).toBe('edited\n');
+    expect(await git(root, 'status', '--porcelain')).toBe('');
+  } finally { service.close(); }
+});

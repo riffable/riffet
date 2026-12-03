@@ -284,22 +284,42 @@ export async function unstage(host: GitHost, project: ProjectRef, paths: string[
  * partial checkpoint, returned as `backup`, so restoring it undoes the discard. When a file cannot
  * be saved (too large, say) nothing is discarded unless `permanent` accepts that there is no undo.
  */
-export async function discard(host: GitHost, project: ProjectRef, paths: string[], options: { permanent?: boolean } = {}): Promise<{ status: GitStatus; backup?: Checkpoint }> {
+export async function discard(host: GitHost, project: ProjectRef, paths: string[], options: { permanent?: boolean; head?: boolean } = {}): Promise<{ status: GitStatus; backup?: Checkpoint }> {
   const repo = await host.repo(project);
   return host.mutate(repo, async () => {
     const safe = await gitPaths(repo, paths);
     if (!safe.length) throw new AppError('INVALID_PATHS', 'At least one project path is required');
     const chosen = (file: string) => safe.some(item => file === item || file.startsWith(`${item}/`));
-    const targets = (await host.statusRaw(repo, 'all')).paths.filter(item => chosen(item.path) && (item.status === '??' || item.status[1] !== ' ') && !UNMERGED.has(item.status) && asRelativePath(repo.root, repo.projectRoot, item.path) !== undefined);
+    // With `head`, staged changes count too: the paths go back to HEAD, and a file only staged-new is removed.
+    const targets = (await host.statusRaw(repo, 'all')).paths.filter(item => chosen(item.path) && (item.status === '??' || item.status[1] !== ' ' || (options.head === true && item.status[0] !== ' ')) && !UNMERGED.has(item.status) && asRelativePath(repo.root, repo.projectRoot, item.path) !== undefined);
     if (!targets.length) return { status: await host.status(project, true) };
     const backup = await discardBackup(host, repo, targets.map(item => asRelativePath(repo.root, repo.projectRoot, item.path)!), options.permanent === true);
-    const tracked = targets.filter(item => item.status !== '??').map(item => item.path);
+    if (options.head) {
+      // Unstage first (restore --staged, or rm --cached with no HEAD): what was only staged-new is then untracked and removed below.
+      for (const item of targets) {
+        if (item.status === '??' || item.status[0] === ' ') continue;
+        // A staged rename is both names: the old one comes back with it.
+        const specs = [item.path, ...(item.originalPath ? [item.originalPath] : [])].map(literalPath);
+        let result = await host.git(repo, ['restore', '--staged', '--', ...specs], { timeoutMs: 15_000, maxOutputBytes: 1 * MB });
+        if (result.code !== 0) {
+          result = await host.git(repo, ['rm', '--cached', '--force', '--ignore-unmatch', '--', ...specs], { timeoutMs: 15_000, maxOutputBytes: 1 * MB });
+          if (result.code !== 0) throw gitError(result, 'unstage');
+        }
+      }
+    }
+    const afterUnstage = options.head ? (await host.statusRaw(repo, 'all')).paths : [];
+    const untrackedNow = new Set(afterUnstage.filter(item => item.status === '??').map(item => item.path));
+    const tracked = [
+      // Staged-new files have nothing in HEAD to go back to: unstaged, they are untracked (removed below) or, deleted on disk too, gone.
+      ...targets.filter(item => item.status !== '??' && !(options.head && (untrackedNow.has(item.path) || item.status[0] === 'A'))).map(item => item.path),
+      ...(options.head ? targets.flatMap(item => (item.originalPath ? [item.originalPath] : [])) : []),
+    ];
     if (tracked.length) {
       const restored = await host.git(repo, ['restore', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], { input: Buffer.from(tracked.map(literalPath).join('\0')), timeoutMs: 60_000, maxOutputBytes: 1 * MB });
       if (restored.code !== 0) throw gitError(restored, 'restore');
     }
     for (const item of targets) {
-      if (item.status === '??') await removeWorktreeFile(repo, path.join(repo.root, item.path));
+      if (item.status === '??' || (options.head && untrackedNow.has(item.path))) await removeWorktreeFile(repo, path.join(repo.root, item.path));
     }
     return { status: await host.status(project, true), ...(backup ? { backup } : {}) };
   });

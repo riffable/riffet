@@ -136,7 +136,7 @@ export function NavigationChapter() {
           <div className="w-full max-w-md">
             <SettingsGroup title={t`插件`}>
               <Tile layout="row" media={<RowMark><AgentMark backend="cursor" size={18} /></RowMark>} title="Cursor" description={t`运行 Cursor Agent 会话，管理提供商与 CLI。`} actions={<span className={cn('flex', rowReveal)}><Switch checked aria-label="Cursor" onCheckedChange={() => {}} /></span>} onOpen={() => {}} />
-              <Tile layout="row" className="bg-hover" media={<RowMark><IconLayers /></RowMark>} title="Code Studio" description={t`按模块浏览与编辑项目代码。`} actions={<Switch checked aria-label="Code Studio" onCheckedChange={() => {}} />} onOpen={() => {}} />
+              <Tile layout="row" className="bg-hover" media={<RowMark><IconLayers /></RowMark>} title={t`工作室`} description={t`按 IDE 的窗口布局打开项目。`} actions={<Switch checked aria-label={t`工作室`} onCheckedChange={() => {}} />} onOpen={() => {}} />
               <Tile layout="row" inactive media={<RowMark><IconPanelRight /></RowMark>} title={t`浏览器`} description={t`让 Agent 操作一个由 Riffet 托管的浏览器。`} actions={<Switch checked={false} aria-label={t`浏览器`} onCheckedChange={() => {}} />} onOpen={() => {}} />
               <Tile layout="row" media={<RowMark><IconCpu /></RowMark>} title={t`网关模型`} description={<span className="text-warning">{t`额度剩余 8%`}</span>} actions={<><Button size="sm" variant="secondary">{t`更新`}</Button><span className={cn('flex', rowReveal)}><Switch checked aria-label={t`网关模型`} onCheckedChange={() => {}} /></span></>} onOpen={() => {}} />
             </SettingsGroup>

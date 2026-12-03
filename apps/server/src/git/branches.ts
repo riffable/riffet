@@ -5,7 +5,7 @@ import { AppError, requireString } from '../errors.js';
 import type { ProjectRef } from '../workspace/scope.js';
 import { runProcess, type ProcessResult } from './exec.js';
 import {
-  asRelativePath, gitError, headCommit, literalPath, LOG_FORMAT, LOG_PAGE, MAX_CHANGED_FILES,
+  asRelativePath, gitError, gitPaths, headCommit, literalPath, LOG_FORMAT, LOG_PAGE, MAX_CHANGED_FILES,
   MAX_STAT_FILES, MB, NON_INTERACTIVE_ENV, PR_FIELDS, REMOTE_BRANCHES_LISTED, revision,
   type GitHost, type LineStat, type Repo,
 } from './shared.js';
@@ -203,20 +203,33 @@ export async function branchInfo(host: GitHost, project: ProjectRef): Promise<Br
 /**
  * A page of history, newest first, with each commit's parents so the reader can draw the graph.
  * `all` walks every local branch and what it tracks rather than only what the checkout can reach.
+ * `outgoing` lists what HEAD has beyond its upstream (or beyond every remote-tracking branch without one);
+ * `path` limits history to one project-relative file or directory.
  */
-export async function log(host: GitHost, project: ProjectRef, options: { all?: boolean; skip?: number; limit?: number } = {}): Promise<GitLog> {
+export async function log(host: GitHost, project: ProjectRef, options: { all?: boolean; skip?: number; limit?: number; path?: string; outgoing?: boolean } = {}): Promise<GitLog> {
   const repo = await host.repo(project);
   const limit = Math.min(Math.max(1, Math.trunc(options.limit ?? LOG_PAGE)), 500);
   const skip = Math.min(Math.max(0, Math.trunc(options.skip ?? 0)), 1_000_000);
   if (!(await headCommit(host, repo))) return { commits: [], more: false };
   const shown = await shownRefs(host, repo);
+  let scope = scopeArgs(repo);
+  if (options.path !== undefined) {
+    const [safe] = await gitPaths(repo, [options.path]);
+    if (!safe) throw new AppError('INVALID_PATH', 'Git path is invalid');
+    scope = ['--', literalPath(safe)];
+  }
+  let walk = options.all ? ['--ignore-missing', '--branches', ...shown.upstreams, 'HEAD'] : ['HEAD'];
+  if (options.outgoing) {
+    const upstream = await host.git(repo, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], { timeoutMs: 10_000, maxOutputBytes: 4096 });
+    walk = upstream.code === 0 && upstream.stdout.trim() ? ['HEAD', '--not', '@{upstream}'] : ['HEAD', '--not', '--remotes'];
+  }
   // Git's own order streams the newest commits without first walking all of history, which a
   // topological order has to; a repository's remote branches can run to tens of thousands, so
   // `all` starts from the local ones and what they track rather than from every ref.
   const result = await host.git(repo, [
     'log', `--format=${LOG_FORMAT}%x1e`, `--max-count=${limit + 1}`, `--skip=${skip}`,
     // An upstream deleted on the remote is still named by its branch; it is skipped rather than failing the walk.
-    ...(options.all ? ['--ignore-missing', '--branches', ...shown.upstreams, 'HEAD'] : ['HEAD']), ...scopeArgs(repo),
+    ...walk, ...scope,
   ], { timeoutMs: 60_000, maxOutputBytes: 8 * MB });
   if (result.code !== 0 || result.truncated) throw gitError(result, 'log');
   const commits = result.stdout.split('\x1e').map(record => logCommit(record, shown.labels)).filter((item): item is GitCommit => Boolean(item));

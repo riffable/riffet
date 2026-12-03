@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CODE_INDEX_BUDGET, type CodeIndexStatus, type CodeModule, type CodeOutline, type GitRefs, type SearchResults } from '@contracts';
+import { CODE_INDEX_BUDGET, type CodeIndexStatus, type CodeModule, type CodeOutline, type SearchResults } from '@contracts';
 import {
   EmptyState, useCanWrite, useDirtyPaths, useMessages, usePluginHost, useProjects, useProjectViews, useServers,
   type CodeFileEditState, type CodeFileTarget, type CodeIndent, type CodeMenuAt, type CodeSymbolAt, type MenuEntry, type ViewProps,
 } from '@riffet/plugin-web';
-import { ChangesPanel, type Changes } from './ChangesPanel';
-import { CommitPanel } from './CommitPanel';
-import { blameMenu, codeMenu, declarationMenu, type EditorCommand, fileMenu, folderMenu, lineMenu, type MenuActions, tidy } from './menus';
+import { AgentWindow } from './AgentWindow';
+import { BranchWidget } from './BranchWidget';
+import { CommitPane } from './CommitPane';
+import { DiffTabView } from './DiffTab';
+import { type DiffTab, diffKey, isDiffKey, parseDiff } from './diffTabs';
+import { GitLogPanel } from './GitLogPanel';
+import { blameMenu, changeMenu, codeMenu, declarationMenu, type EditorCommand, fileMenu, folderMenu, lineMenu, type MenuActions, tidy } from './menus';
 import { cn } from './cn';
 import {
   codeApi, type CodeApi, dirName, fileName, findInFiles, LAYOUT, type Layout, loadLayout, loadSaved, MAX_RECENT, projectPath, rememberProject, savedProject, storeLayout, storeSaved,
   TEXT_OPTIONS, type Saved, type TextOptions,
 } from './data';
+import { EditorStatus } from './EditorStatus';
 import { EditorTabs } from './EditorTabs';
 import { useNavHistory, type Spot } from './history';
 import { IndexStatus } from './IndexStatus';
@@ -21,8 +26,10 @@ import { Outline, scopeAt } from './Outline';
 import { ResultsPanel, type Results } from './ResultsPanel';
 import { scopeDir, SearchDialog, type Place, type SearchTab, type StudioAction } from './SearchDialog';
 import { moduleTree, useTree, type TreeMode, type TreeNode } from './tree';
-import { TreePane } from './TreePane';
+import { ToolStripe, type ToolWindow, useMedia, useToolWindows, WindowHeader, windowMenu } from './toolWindows';
+import { ProjectWindow } from './ProjectWindow';
 import { useGit } from './useGit';
+import { changePaths, useVcs } from './useVcs';
 
 const isApple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isApple ? '⌘' : 'Ctrl+';
@@ -31,10 +38,11 @@ const SHIFT = isApple ? '⇧' : 'Shift+';
 const KEYS = {
   everywhere: '⇧⇧', classes: `${MOD}O`, files: `${MOD}${SHIFT}O`, symbols: `${MOD}${ALT}O`, text: `${MOD}${SHIFT}F`, find: `${MOD}F`, recent: `${MOD}E`, line: `${MOD}L`,
   back: isApple ? '⌘[' : 'Alt+←', forward: isApple ? '⌘]' : 'Alt+→', declaration: 'F12', usages: `${ALT}F7`, foldAll: `${MOD}${SHIFT}-`, unfoldAll: `${MOD}${SHIFT}=`,
+  commitWindow: `${ALT}0`, push: `${MOD}${SHIFT}K`, nextDiff: 'F7', terminal: isApple ? '⌃`' : 'Ctrl+`',
   save: `${MOD}S`, saveAll: `${MOD}${SHIFT}S`, undo: `${MOD}Z`, redo: isApple ? '⇧⌘Z' : 'Ctrl+Y', comment: `${MOD}/`, selectNext: `${MOD}D`, wrap: `${ALT}Z`, split: `${MOD}\\`,
 };
 const PANES = { tree: { min: 180, max: 640 }, outline: { min: 180, max: 720 }, results: { min: 120, max: 720 } };
-/** The narrowest the right pane is drawn while it shows another plugin's view: those are made for the side panel's 320 and up. */
+/** The narrowest the right area is drawn while it shows a conversation or another plugin's view: those are made for the side panel's 320 and up. */
 const TOOL_MIN = 340;
 /** Renewed well within the server's `watchMs`, so a slow request does not let a build in sight lapse. */
 const INDEX_WATCH_MS = CODE_INDEX_BUDGET.watchMs / 3;
@@ -42,9 +50,11 @@ const INDEX_WATCH_MS = CODE_INDEX_BUDGET.watchMs / 3;
 const INDEX_DETAIL_MS = 1_000;
 /** The longest gap between the two presses of a double Shift. */
 const DOUBLE_SHIFT_MS = 350;
+/** Matches the find window lists: the server's largest page of a search (`pageSize`). */
+const FIND_LIMIT = 200;
 /** Closed tabs Reopen Closed Tab can bring back. */
 const CLOSED_KEPT = 20;
-const narrow = () => window.matchMedia('(max-width: 767px)').matches;
+const NARROW = '(max-width: 767px)';
 const coarsePointer = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 const renamePath = (path: string, from: string, to: string) => (path === from ? to : path.startsWith(`${from}/`) ? to + path.slice(from.length) : path);
 const underPath = (path: string, target: string) => path === target || path.startsWith(`${target}/`);
@@ -54,13 +64,17 @@ const dedupe = (items: readonly string[]) => {
 };
 
 type Menu = { at: { x: number; y: number }; entries: MenuEntry[] };
+/** What an area shows instead of a window this project does not offer. */
+const WINDOW_FALLBACK = { left: 'project', right: 'structure' } as const;
 /** How a file is opened: in the preview tab (a single click in the tree or the results), or in a tab that stays. */
 type Opening = 'preview' | 'keep';
 type PaneId = 'main' | 'split';
 
 /**
- * Code Studio: a project's modules or folders on the left, open files as tabs (with optional side-by-side
- * split) in the middle, structure & tool windows on the right and find/diff/commit results along the bottom.
+ * Studio: a project as an IDE window lays it out (docs/CODE-STUDIO-LAYOUT.md). Open files and diffs as tabs
+ * (with an optional side-by-side split) in the middle; tool windows in three areas around them, opened from
+ * two icon stripes: Project and Changes on the left, Agent, Structure and other plugins' views on the right,
+ * Find, Git and Terminal at the bottom. The branch and its Git commands sit in the page header.
  * Desktop opens writable UTF-8 files ready to edit (multi-cursor, auto-closing brackets, language comments,
  * indentation, shared drafts, optimistic-hash save with inline conflict merge, and tree CRUD with undo),
  * while touch devices default to read-only with a lock toggle.
@@ -97,34 +111,6 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   };
   // A linked server by the name the user gave its link (the alias is its short code); this one by its own name.
   const serverName = (id: string) => servers.find((item) => item.id === id)?.name ?? id;
-  const ServerIcon = ui.icon('server');
-  const FolderIcon = ui.icon('folder');
-  const FolderOpenIcon = ui.icon('folder-open');
-  const ChevronDown = ui.icon('chevron-down');
-  const ChevronRight = ui.icon('chevron-right');
-  const scopeBar = Header && ui.Menu ? (
-    <Header>
-      {servers.length > 1 && (
-        <>
-          <ChevronRight className="size-3.5 shrink-0 text-fg-4" />
-          <ui.Menu
-            tip={m.server}
-            trigger={<ui.Button size="xs" variant="quiet" className="min-w-0 max-w-56 text-fg-2"><ServerIcon /><span className="truncate">{serverName(serverId)}</span><ChevronDown className="text-fg-4" /></ui.Button>}
-            entries={servers.map((item) => ({ kind: 'radio' as const, icon: <ServerIcon />, label: item.online || item.self ? item.name : `${item.name} · ${m.offline}`, checked: item.id === serverId, disabled: !item.online && !item.self, onSelect: () => chooseServer(item.id) }))}
-          />
-        </>
-      )}
-      <ChevronRight className="size-3.5 shrink-0 text-fg-4" />
-      <ui.Menu
-        tip={m.project}
-        trigger={<ui.Button size="xs" variant="quiet" className="min-w-0 max-w-64 text-fg-2"><FolderIcon /><span className="truncate">{project?.name ?? m.noProjects}</span><ChevronDown className="text-fg-4" /></ui.Button>}
-        entries={[
-          ...(onServer.length ? onServer.map((item) => ({ kind: 'radio' as const, icon: <FolderIcon />, label: item.worktree ? `${item.name} · ${item.worktree.branch}` : item.name, checked: item.id === project?.id, onSelect: () => chooseProject(item.id) })) : [{ kind: 'label' as const, label: m.noProjectsOn }]),
-          ...(host.sessions.openDirectory ? [{ kind: 'separator' as const }, { kind: 'item' as const, label: m.openFolder, icon: <FolderOpenIcon />, onSelect: () => openFolder() }] : []),
-        ]}
-      />
-    </Header>
-  ) : null;
   // One client per project: reads, the tree and the index status start over only when the project changes.
   const request = useRef(host.request);
   request.current = host.request;
@@ -145,10 +131,17 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
 
   const history = useNavHistory();
   const [saved, setSaved] = useState<Saved>(() => loadSaved(scope));
-  useEffect(() => { setSaved(loadSaved(scope)); setTarget(undefined); setResults(undefined); setMainEdit(undefined); setSplitEdit(undefined); setFocusedPane('main'); history.clear(); }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setSaved(loadSaved(scope)); setTarget(undefined); setResults(undefined); setMainEdit(undefined); setSplitEdit(undefined); setFocusedPane('main'); history.clear();
+    // What the Git and Changes windows were asked about belongs to the project left.
+    setGitLog({}); setGitSelect(undefined); setPushOpen(false); setCommitOnly(undefined);
+  }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
   const update = useCallback((patch: Partial<Saved>) => setSaved((previous) => { const next = { ...previous, ...patch }; storeSaved(scope, next); return next; }), [scope]);
   const mode: TreeMode = saved.mode ?? 'modules';
-  const active = saved.active && saved.tabs.includes(saved.active) ? saved.active : saved.tabs.at(-1);
+  const activeTab = saved.active && saved.tabs.includes(saved.active) ? saved.active : saved.tabs.at(-1);
+  // A diff tab is not a file: what reads "the open file" (outline, blame, path bar) sees none while one is shown.
+  const activeDiff = parseDiff(activeTab);
+  const active = activeDiff ? undefined : activeTab;
   const preview = saved.preview && saved.tabs.includes(saved.preview) ? saved.preview : undefined;
   const splitFile = saved.split;
 
@@ -160,13 +153,11 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
   const resize = (patch: Partial<Layout>) => setLayoutState((previous) => ({ ...previous, ...patch }));
   const keepLayout = (patch: Partial<Layout>) => setLayoutState((previous) => { const next = { ...previous, ...patch }; storeLayout(next); return next; });
-  // On a phone the tree covers the page until a file is chosen; on a wider screen it is a pane that can be hidden.
-  const [treeShown, setTreeShown] = useState(false);
-  const toggleTree = () => { if (narrow()) setTreeShown((value) => !value); else keepLayout({ treeHidden: !layout.treeHidden }); };
   const toggleWrap = useCallback(() => keepLayout({ wordWrap: !layout.wordWrap }), [layout.wordWrap]);
-  // Right pane (Structure / tool windows) starts collapsed like VS Code / Android Studio so code gets the full width;
-  // current-file symbols remain one click away from the breadcrumbs menu or on-demand toggle.
-  const showOutline = saved.outline ?? false;
+  // On a phone there are no areas: the tool window chosen covers the page until a file is opened from it.
+  const isNarrow = useMedia(NARROW);
+  const [cover, setCover] = useState<string>();
+  useEffect(() => { if (!isNarrow) setCover(undefined); }, [isNarrow]);
 
   // ── Modules and the tree ──────────────────────────────────────────────────
   const [modules, setModules] = useState<{ api: CodeApi; list: CodeModule[] }>();
@@ -189,7 +180,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   const tree = useTree(api, roots, onError);
   const [focus, setFocus] = useState<{ path: string; token: number }>();
   const locate = useCallback((path: string) => {
-    if (narrow()) setTreeShown(true); else keepLayout({ treeHidden: false });
+    openWindowRef.current('project');
     void tree.reveal(path).then((found) => { if (found) setFocus({ path, token: Date.now() }); });
   }, [tree]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -208,6 +199,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   hereRef.current = here;
 
   const show = useCallback((place: Place, how: Opening = 'keep') => {
+    setCover(undefined);
     setSaved((previous) => {
       const at = previous.tabs.indexOf(place.path);
       let { tabs } = previous;
@@ -224,7 +216,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
         tabs = after >= 0 ? [...tabs.slice(0, after + 1), place.path, ...tabs.slice(after + 1)] : [...tabs, place.path];
         if (how === 'preview') previewTab = place.path;
       }
-      const recent = [place.path, ...(previous.recent ?? []).filter((item) => item !== place.path)].slice(0, MAX_RECENT);
+      const recent = isDiffKey(place.path) ? previous.recent ?? [] : [place.path, ...(previous.recent ?? []).filter((item) => item !== place.path)].slice(0, MAX_RECENT);
       const next: Saved = { ...previous, tabs, active: place.path, recent };
       if (previewTab === undefined) delete next.preview; else next.preview = previewTab;
       storeSaved(scope, next);
@@ -395,24 +387,8 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     }
   }, [project, host.workspace, savingAll, go]);
 
-  // ── The right pane: the structure, or another plugin's view of the project (Android build, Logcat) as a tool window ──
+  // ── Other plugins' views of the project (Android build, Logcat), as right-hand tool windows ──
   const toolViews = useProjectViews(project?.id);
-  const side = saved.side && toolViews.some((view) => view.id === saved.side) ? saved.side : 'structure';
-  // Without an opened file, fall back to the first tool window so clicking the right-pane toggle always reveals project tools.
-  const activeSide = !active && side === 'structure' && toolViews.length > 0 ? toolViews[0]!.id : side;
-  const canShowSide = Boolean(active || toolViews.length > 0);
-  /**
-   * Tool windows opened so far: they stay mounted (hidden) so their state survives switching back. Not reset with the
-   * project: each view's instance is keyed by its project, and the ones another project does not offer are not drawn.
-   */
-  const [mountedTools, setMountedTools] = useState<string[]>([]);
-  useEffect(() => { if (activeSide !== 'structure') setMountedTools((previous) => (previous.includes(activeSide) ? previous : [...previous, activeSide])); }, [activeSide]);
-  const showSide = useCallback((id: string) => { setMaximized(false); update({ side: id, outline: true }); }, [update]);
-  const toggleRightPane = useCallback(() => {
-    if (showOutline) { update({ outline: false }); return; }
-    if (!active && side === 'structure' && toolViews.length > 0) update({ side: toolViews[0]!.id, outline: true });
-    else update({ outline: true });
-  }, [showOutline, active, side, toolViews, update]);
   // A file a tool window opens (a build error's file and line) opens here, in a tab that stays. Stable, as the view keys its host on it.
   const toolFile = useRef<(path: string, line?: number) => void>(undefined);
   toolFile.current = (path, line) => {
@@ -444,6 +420,8 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     const controller = lookup.current = new AbortController();
     const base: Results = { title: m.usages(word), locations: [], loading: true, complete: false, scope: scopeOf, match: { text: word, atColumn: true, matchCase: true } };
     setResults(base);
+    // A new find is shown even in a maximized editor: it is what the reader just asked for.
+    openWindowRef.current('find');
     rerun.current = () => findUsages(path, word, scopeOf);
     api.references({ path, word, scope: scopeOf }, controller.signal).then(
       (found) => { rerun.current = undefined; setResults({ ...base, locations: found.locations, complete: found.complete, loading: false }); },
@@ -458,11 +436,12 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     const controller = lookup.current = new AbortController();
     api.definition({ path, ...at }, controller.signal).then(({ locations }) => {
       if (controller.signal.aborted) return;
-      if (!locations.length) { setResults({ title: m.noDefinition(at.word), locations: [], loading: false, complete: true }); return; }
+      if (!locations.length) { setResults({ title: m.noDefinition(at.word), locations: [], loading: false, complete: true }); openWindowRef.current('find'); return; }
       // F12 or ⌘-click on a declaration itself lists its usages, as Studio does.
       if (locations.length === 1 && locations[0]!.path === path && locations[0]!.line === at.line) { findUsages(path, at.word, 'project'); return; }
       if (locations.length === 1) { go(locations[0]!); return; }
       setResults({ title: m.definitions(at.word), locations, loading: false, complete: true, match: { text: at.word, atColumn: true, matchCase: true } });
+      openWindowRef.current('find');
     }, (error: unknown) => { if (!controller.signal.aborted) host.notify.error(error, m.loadFailed); });
   }, [api, findUsages, go, host.notify, m]);
 
@@ -480,9 +459,10 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     const controller = lookup.current = new AbortController();
     const base: Results = { title: m.textResults(query), locations: [], loading: true, complete: false, match: { text: query, matchCase: findOptions.matchCase, regex: findOptions.regex } };
     setResults(base);
+    openWindowRef.current('find');
     rerun.current = () => textSearch(query);
     const located = (found: SearchResults) => found.hits.map((hit) => ({ path: hit.path, line: hit.line, column: 1, text: hit.text }));
-    findInFiles(api, query, findOptions, scopeDir(findOptions, moduleDir), 1_000, controller.signal, (part) => { if (!controller.signal.aborted) setResults({ ...base, locations: located(part) }); }).then(
+    findInFiles(api, query, findOptions, scopeDir(findOptions, moduleDir), FIND_LIMIT, controller.signal, (part) => { if (!controller.signal.aborted) setResults({ ...base, locations: located(part) }); }).then(
       (found) => { rerun.current = undefined; setResults({ ...base, loading: false, complete: !found.more && !found.incomplete, locations: located(found) }); },
       (error: unknown) => { if (!controller.signal.aborted) { rerun.current = undefined; setResults({ ...base, loading: false, error: host.notify.errorText(error, m.loadFailed) }); } },
     );
@@ -504,19 +484,20 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     if (path) setTarget({ path, line: tops.current.get(path) ?? 1, restore: true, token: ++token.current });
     if (api) api.modules().then((found) => setModules((previous) => (previous && JSON.stringify(previous.list) === JSON.stringify(found.modules) ? previous : { api, list: found.modules })), () => undefined);
   }, [headHash]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Local branches, read when the branch menu opens.
-  const [refs, setRefs] = useState<{ list?: GitRefs; error?: string }>();
-  const [switching, setSwitching] = useState(false);
-  const readRefs = (open: boolean) => {
-    if (!open || !api) return;
-    api.refs().then((list) => setRefs({ list }), (error: unknown) => setRefs({ error: host.notify.errorText(error, m.loadFailed) }));
-  };
-  useEffect(() => setRefs(undefined), [api]);
-  const switchBranch = (branch: string) => {
-    if (!api || switching || branch === head?.branch) return;
-    setSwitching(true);
-    api.switchBranch(branch).then((list) => { setRefs({ list }); git.readHead(); }, (error: unknown) => host.notify.error(error, m.branches.switchFailed)).finally(() => setSwitching(false));
-  };
+  // Commit, push, update and the rest, over the app's status of this project (kept current while the page is in sight).
+  const vcs = useVcs({ api, projectId: project?.id, shown, enabled: Boolean(head), headBranch: head?.branch, onHeadMoved: git.readHead, messages: m });
+  const changedPaths = useMemo(() => new Set((vcs.status?.entries ?? []).map((entry) => entry.path)), [vcs.status]);
+  /** Renamed files go back with their old names. */
+  const rollback = useCallback((paths: readonly string[]) => {
+    const wanted = new Set(paths);
+    const expanded = (vcs.status?.entries ?? []).filter((entry) => wanted.has(entry.path)).flatMap(changePaths);
+    void vcs.rollback(expanded.length ? expanded : paths);
+  }, [vcs]);
+  const headMessage = useCallback(async () => {
+    if (!api || !head) return undefined;
+    const detail = await api.commit(head.head).catch(() => undefined);
+    return detail ? [detail.subject, detail.body.trim()].filter(Boolean).join('\n\n') : undefined;
+  }, [api, head]);
 
   // ── Search ────────────────────────────────────────────────────────────────
   const [searchTab, setSearchTab] = useState<SearchTab>('all');
@@ -534,37 +515,77 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     openSearch('text');
   };
 
-  // ── The bottom panel: find results, or a file against HEAD ───────────────
-  const [changes, setChanges] = useState<Changes>();
-  const [commit, setCommit] = useState<{ hash: string; from?: string }>();
+  // ── Tool windows ──────────────────────────────────────────────────────────
+  const quote = host.navigation.quote;
+  /** The Git log, of one path when `path` is set. */
+  const [gitLog, setGitLog] = useState<{ path?: string }>({});
+  /** A commit for the Git window to choose (a blame line's). */
+  const [gitSelect, setGitSelect] = useState<{ hash: string; from?: string; token: number }>();
+  const [commitFocus, setCommitFocus] = useState(0);
+  const [commitOnly, setCommitOnly] = useState<{ path: string; token: number }>();
+  const [pushOpen, setPushOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState<{ token: number; cwd?: string }>();
+  const [terminals, setTerminals] = useState<{ shells: number; running: number }>();
+  // Maximizing the editor hides every area until it is restored, as the IDE's double click on a tab does.
+  const [maximized, setMaximized] = useState(false);
+  const hasGit = Boolean(head);
+  const changeCount = vcs.status?.entries.length ?? 0;
+  const windows: ToolWindow[] = [
+    { id: 'project', title: m.tools.project, icon: ui.icon('folder'), area: 'left' },
+    ...(hasGit ? [{ id: 'changes', title: m.tools.changes, icon: ui.icon('git-commit-horizontal'), area: 'left' as const, badge: changeCount, shortcut: KEYS.commitWindow }] : []),
+    { id: 'find', title: m.tools.find, icon: ui.icon('search'), area: 'bottom' },
+    ...(hasGit ? [{ id: 'git', title: m.tools.git, icon: ui.icon('git-branch'), area: 'bottom' as const }] : []),
+    ...(ui.ProjectTerminals ? [{ id: 'terminal', title: m.tools.terminal, icon: ui.icon('square-terminal'), area: 'bottom' as const, badge: terminals?.running ?? 0, shortcut: KEYS.terminal }] : []),
+    ...(ui.Conversation ? [{ id: 'agent', title: m.tools.agent, icon: ui.icon('messages-square'), area: 'right' as const }] : []),
+    { id: 'structure', title: m.tools.structure, icon: ui.icon('list-tree'), area: 'right' },
+    ...toolViews.map((view) => ({ id: `view:${view.id}`, title: view.title, icon: view.icon, area: 'right' as const })),
+  ];
+  // Until the layout says, the left area shows what the page's earlier left pane did; the right one what its right pane did.
+  const windowDefaults = useMemo(() => ({
+    left: layout.treeHidden ? null : layout.left === 'commit' ? 'changes' : 'project',
+    right: saved.outline ? (saved.side && saved.side !== 'structure' ? `view:${saved.side}` : 'structure') : null,
+    bottom: null,
+  }), [layout.treeHidden, layout.left, saved.outline, saved.side]);
+  const tw = useToolWindows({ windows, layout, keepLayout, defaults: windowDefaults, fallback: WINDOW_FALLBACK });
+  const openWindow = (id: string) => {
+    setMaximized(false);
+    if (isNarrow) setCover(id); else tw.open(id);
+  };
+  const openWindowRef = useRef(openWindow);
+  openWindowRef.current = openWindow;
+  const toggleWindow = (id: string) => {
+    if (isNarrow) setCover((previous) => (previous === id ? undefined : id));
+    else if (maximized) { setMaximized(false); tw.open(id); } else tw.toggle(id);
+  };
   const showCommit = useCallback((hash: string, from?: string) => {
-    lookup.current?.abort();
-    rerun.current = undefined;
-    setResults(undefined);
-    setChanges(undefined);
-    setCommit({ hash, ...(from ? { from } : {}) });
+    setGitSelect((previous) => ({ hash, ...(from ? { from } : {}), token: (previous?.token ?? 0) + 1 }));
+    openWindowRef.current('git');
   }, []);
-  const compare = useCallback((path: string) => {
-    if (!api) return;
-    lookup.current?.abort();
-    rerun.current = undefined;
-    setResults(undefined);
-    setCommit(undefined);
-    const controller = lookup.current = new AbortController();
-    setChanges({ path, loading: true });
-    Promise.all([api.fileAtHead(path, controller.signal), api.file(path, controller.signal)]).then(([before, after]) => {
-      if (controller.signal.aborted) return;
-      if (before.binary || after.binary || before.truncated || after.truncated) { setChanges({ path, loading: false, error: m.tooLargeToCompare }); return; }
-      setChanges({ path, loading: false, before: before.missing ? undefined : before.text ?? '', after: after.content });
-    }, (error: unknown) => { if (!controller.signal.aborted) setChanges({ path, loading: false, error: host.notify.errorText(error, m.loadFailed) }); });
-  }, [api, host.notify, m]);
-  // One of them shows; a new find takes the place of a comparison or a commit.
-  useEffect(() => { if (results) { setChanges(undefined); setCommit(undefined); } }, [results]);
+  const showLog = useCallback((path?: string) => {
+    setGitLog(path ? { path } : {});
+    openWindowRef.current('git');
+  }, []);
+  const openDiff = useCallback((tab: DiffTab, how: Opening = 'keep') => go({ path: diffKey(tab) }, how), [go]);
+  const showDiff = useCallback((path: string, how: Opening = 'keep') => openDiff({ kind: 'local', path }, how), [openDiff]);
+  const showCommitWindow = (focusMessage = false) => {
+    openWindow('changes');
+    if (focusMessage) setCommitFocus((value) => value + 1);
+  };
+  const openInTerminal = (path: string) => {
+    setTerminalOpen((previous) => ({ token: (previous?.token ?? 0) + 1, ...(path ? { cwd: path } : {}) }));
+    openWindow('terminal');
+  };
+  // The conversation the Agent window shows; a quote goes to it, else to a new conversation as before.
+  const agentId = saved.agent;
+  const quoteRef = (reference: { path: string; line?: number; text?: string }) => {
+    if (!quote || !project) return;
+    if (agentId && ui.Conversation && quote(project.id, reference, { sessionId: agentId })) { openWindow('agent'); return; }
+    quote(project.id, reference);
+  };
 
   // ── Menus & editor commands ───────────────────────────────────────────────
   const [menu, setMenu] = useState<Menu>();
   const openMenu = (point: { x: number; y: number }, entries: MenuEntry[]) => { if (entries.length) setMenu({ at: point, entries }); };
-  const quote = host.navigation.quote;
   const icon = (name: Parameters<typeof ui.icon>[0]): ReactNode => { const Icon = ui.icon(name); return <Icon />; };
   const [command, setCommand] = useState<{ name: EditorCommand; token: number }>();
   const [splitCommand, setSplitCommand] = useState<{ name: EditorCommand; token: number }>();
@@ -594,10 +615,15 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     findInFolder: (path) => findInFolder(path),
     copy: (text) => { void ui.copy(text); },
     showCommit,
+    changed: (path) => changedPaths.has(path),
+    showDiff: (path) => showDiff(path),
+    showHistory: (path) => showLog(path),
+    rollback,
+    commitFile: (path) => { setCommitOnly((previous) => ({ path, token: (previous?.token ?? 0) + 1 })); showCommitWindow(true); },
+    ...(ui.ProjectTerminals ? { openInTerminal } : {}),
     closeAnnotations: () => setAnnotate(false),
-    quote: (path, line) => { if (quote && project) quote(project.id, { path, ...(line !== undefined ? { line } : {}) }); },
+    quote: (path, line) => quoteRef({ path, ...(line !== undefined ? { line } : {}) }),
     annotate: (path) => { if (path === active) setAnnotate(true); else { annotateNext.current = path; go({ path }); } },
-    compare,
     editor: (name) => sendCommand(name),
     newFile: (folder) => { void createEntry('file', folder); },
     newFolder: (folder) => { void createEntry('directory', folder); },
@@ -608,11 +634,6 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     if (intent === 'definition') goToDeclaration(path, at);
     else if (intent === 'usages') findUsages(path, at.word, 'project');
   }, [goToDeclaration, findUsages]);
-  // Maximizing the editor hides the side panes and the bottom panel until it is restored, as the IDE's double click on a tab does.
-  const [maximized, setMaximized] = useState(false);
-  // A new find or comparison is shown even in a maximized editor: it is what the reader just asked for.
-  const bottomKey = changes ? `c:${changes.path}` : commit ? `g:${commit.hash}` : results ? `r:${results.title}` : '';
-  useEffect(() => { if (bottomKey) setMaximized(false); }, [bottomKey]);
   const tabMenu = (path: string | undefined, point: { x: number; y: number }) => {
     const reopen = closedTabs.current.find((item) => !saved.tabs.includes(item));
     const layoutEntries: MenuEntry[] = [
@@ -630,8 +651,19 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       { kind: 'separator' },
       ...layoutEntries,
       { kind: 'separator' },
-      ...fileMenu(menuActions, path),
+      ...diffTabMenu(path),
     ]));
+  };
+  /** A file's own commands, or for a diff tab those of the file it compares. */
+  const diffTabMenu = (key: string): MenuEntry[] => {
+    const diff = parseDiff(key);
+    if (!diff) return fileMenu(menuActions, key);
+    return tidy([
+      { kind: 'item', label: m.diff.jumpToSource, icon: icon('file-code'), shortcut: 'F4', onSelect: () => go({ path: diff.path }) },
+      ...(diff.kind === 'commit' ? [{ kind: 'item' as const, label: m.menu.copyRevision, icon: icon('copy'), onSelect: () => { void ui.copy(diff.hash); } }] : []),
+      { kind: 'item', label: m.git.showHistory, icon: icon('history'), onSelect: () => showLog(diff.path) },
+      ...(diff.kind === 'local' && changedPaths.has(diff.path) && canWrite ? [{ kind: 'separator' as const }, { kind: 'item' as const, label: m.git.rollback, icon: icon('undo-2'), danger: true, onSelect: () => rollback([diff.path]) }] : []),
+    ]);
   };
   const treeMenu = (node: TreeNode | undefined, point: { x: number; y: number }) => {
     if (!node) {
@@ -671,8 +703,16 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     if (splitFile) closeSplit();
     else if (active) openToSide(active);
   }, [splitFile, active, closeSplit, openToSide]);
-  const keyActions = useRef({ back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit });
-  keyActions.current = { back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit };
+  const toggleCommitWindow = () => { if (hasGit) toggleWindow('changes'); };
+  const openPush = () => { if (!head) return; showCommitWindow(); setPushOpen(true); };
+  const keyActions = useRef({ back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit, toggleCommitWindow, openPush, toggleTerminal: () => toggleWindow('terminal') });
+  keyActions.current = { back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit, toggleCommitWindow, openPush, toggleTerminal: () => toggleWindow('terminal') };
+  // The workbench's Toggle Terminal opens this page's Terminal window while the page is in sight, not the workbench's terminal area.
+  const hasTerminals = Boolean(ui.ProjectTerminals);
+  useEffect(() => {
+    if (!shown || !hasTerminals || !host.commands) return;
+    return host.commands.take('toggleTerminal', () => keyActions.current.toggleTerminal());
+  }, [shown, hasTerminals, host.commands]);
   useEffect(() => {
     // Only while the page has focus or the pointer's last press was in it: the workbench keeps its own keys elsewhere.
     const inPage = () => visible.current && (page.current?.contains(document.activeElement) || document.activeElement === document.body);
@@ -687,6 +727,8 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       if (backKey || forwardKey) { event.preventDefault(); keyActions.current[backKey ? 'back' : 'forward'](); return; }
       // Alt+Z toggles word wrap (VS Code convention).
       if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === 'KeyZ') { event.preventDefault(); keyActions.current.toggleWrap(); return; }
+      // Alt+0 is the IDE's Commit tool window (Changes here).
+      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === 'Digit0') { event.preventDefault(); keyActions.current.toggleCommitWindow(); return; }
       if (!(isApple ? event.metaKey : event.ctrlKey)) return;
       // By physical key, so ⌥ on a Mac (which changes `key`) still reads as O.
       const key = event.code;
@@ -696,6 +738,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
         if (event.shiftKey) keyActions.current.saveAll(); else keyActions.current.save();
         return;
       }
+      if (key === 'KeyK' && event.shiftKey && !event.altKey) { event.preventDefault(); keyActions.current.openPush(); return; }
       if (key === 'KeyE' && !event.shiftKey && !event.altKey) { event.preventDefault(); openSearch('files', ''); return; }
       if (key === 'KeyL' && !event.shiftKey && !event.altKey) { event.preventDefault(); openSearch('all', ':'); return; }
       const pick: SearchTab | undefined = key === 'KeyO' ? (event.altKey ? 'symbols' : event.shiftKey ? 'files' : 'classes')
@@ -721,7 +764,6 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   useEffect(() => { const bar = crumbs.current; if (bar) bar.scrollLeft = bar.scrollWidth; }, [active, symbolChain.length]);
 
   // The page's commands, for the search dialog's Actions tab.
-  const hasGit = Boolean(head);
   const actions: StudioAction[] = [];
   if (api && project) {
     if (active) {
@@ -736,9 +778,10 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       actions.push({ id: 'wrap', label: layout.wordWrap ? m.actions.disableWrap : m.actions.enableWrap, icon: icon('wrap-text'), shortcut: KEYS.wrap, run: toggleWrap });
       if (canWrite) actions.push({ id: 'readonly', label: readOnly ? m.actions.unlockEditing : m.actions.lockReadOnly, icon: icon(readOnly ? 'pencil-line' : 'lock'), run: () => setReadOnly((value) => !value) });
       actions.push({ id: 'locate', label: m.actions.locate, icon: icon('target'), run: () => locate(active) });
-      if (quote) actions.push({ id: 'quote', label: m.actions.quote, icon: icon('text-quote'), run: () => quote(project.id, { path: active }) });
+      if (quote) actions.push({ id: 'quote', label: m.actions.quote, icon: icon('text-quote'), run: () => quoteRef({ path: active }) });
       if (hasGit) actions.push({ id: 'annotate', label: annotate ? m.actions.closeAnnotate : m.actions.annotate, icon: icon('git-commit-horizontal'), run: () => setAnnotate((value) => !value) });
-      if (hasGit) actions.push({ id: 'compare', label: m.git.compare, icon: icon('git-compare'), run: () => compare(active) });
+      if (hasGit) actions.push({ id: 'diff', label: m.git.showDiff, icon: icon('git-compare'), run: () => showDiff(active) });
+      if (hasGit) actions.push({ id: 'history', label: m.git.showHistory, icon: icon('history'), run: () => showLog(active) });
       actions.push({ id: 'line', label: m.actions.goToLine, icon: icon('hash'), shortcut: KEYS.line, run: () => openSearch('all', ':') });
       if (canWrite && host.workspace) {
         actions.push({ id: 'rename-file', label: m.actions.renameFile, icon: icon('pencil-line'), run: () => { void renameEntry(active); } });
@@ -757,18 +800,63 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       { id: 'forward', label: m.actions.forward, icon: icon('arrow-right'), shortcut: KEYS.forward, run: forward },
       { id: 'recent', label: m.actions.recent, icon: icon('history'), shortcut: KEYS.recent, run: () => openSearch('files', '') },
       { id: 'maximize', label: maximized ? m.menu.restore : m.menu.maximize, icon: icon(maximized ? 'minimize' : 'maximize'), run: () => setMaximized((value) => !value) },
-      { id: 'tree', label: layout.treeHidden ? m.actions.showTree : m.actions.hideTree, icon: icon('panel-left'), run: toggleTree },
-      { id: 'outline', label: showOutline ? m.actions.hideOutline : m.actions.showOutline, icon: icon('panel-right'), run: () => update({ outline: !showOutline }) },
       { id: 'modules', label: m.actions.modules, icon: icon('package'), run: () => update({ mode: 'modules' }) },
       { id: 'files', label: m.actions.files, icon: icon('folder'), run: () => update({ mode: 'project' }) },
       { id: 'collapse', label: m.actions.collapse, icon: icon('chevrons-down-up'), run: tree.collapse },
       { id: 'rebuild', label: m.actions.rebuild, icon: icon('refresh-cw'), run: rebuild },
     );
-    for (const view of toolViews) { const Icon = view.icon; actions.push({ id: `tool:${view.id}`, label: m.showTool(view.title), icon: <Icon />, run: () => showSide(view.id) }); }
+    if (hasGit) {
+      actions.push(
+        { id: 'vcs-commit', label: m.vcs.commit, icon: icon('check'), shortcut: KEYS.commitWindow, run: () => showCommitWindow(true) },
+        { id: 'vcs-push', label: m.vcs.push, icon: icon('arrow-up'), shortcut: KEYS.push, run: openPush },
+        { id: 'vcs-update', label: m.vcs.update, icon: icon('arrow-down'), run: () => { void vcs.pull(); } },
+        { id: 'vcs-fetch', label: m.vcs.fetch, icon: icon('download'), run: () => { void vcs.fetchAll(); } },
+        { id: 'vcs-branch', label: m.vcs.newBranch, icon: icon('git-branch'), run: () => { void vcs.newBranch(); } },
+        { id: 'vcs-log', label: m.changes.showLog, icon: icon('history'), run: () => showLog() },
+      );
+    }
+    for (const window of windows) { const Icon = window.icon; actions.push({ id: `window:${window.id}`, label: m.showTool(window.title), icon: <Icon />, ...(window.shortcut ? { shortcut: window.shortcut } : {}), run: () => openWindow(window.id) }); }
     if (host.sessions.openDirectory) actions.push({ id: 'open-folder', label: m.openFolder, icon: icon('folder-open'), run: () => openFolder() });
     if (saved.tabs.length) actions.push({ id: 'close-tabs', label: m.actions.closeTabs, icon: icon('square-x'), run: () => { void closeTabs(saved.tabs); } });
   }
 
+  const ServerIcon = ui.icon('server');
+  const FolderIcon = ui.icon('folder');
+  const FolderOpenIcon = ui.icon('folder-open');
+  const ChevronDown = ui.icon('chevron-down');
+  const ChevronRight = ui.icon('chevron-right');
+  const scopeBar = Header && ui.Menu ? (
+    <Header>
+      {servers.length > 1 && (
+        <>
+          <ChevronRight className="size-3.5 shrink-0 text-fg-4" />
+          <ui.Menu
+            tip={m.server}
+            trigger={<ui.Button size="xs" variant="quiet" className="min-w-0 max-w-56 text-fg-2"><ServerIcon /><span className="truncate">{serverName(serverId)}</span><ChevronDown className="text-fg-4" /></ui.Button>}
+            entries={servers.map((item) => ({ kind: 'radio' as const, icon: <ServerIcon />, label: item.online || item.self ? item.name : `${item.name} · ${m.offline}`, checked: item.id === serverId, disabled: !item.online && !item.self, onSelect: () => chooseServer(item.id) }))}
+          />
+        </>
+      )}
+      <ChevronRight className="size-3.5 shrink-0 text-fg-4" />
+      <ui.Menu
+        tip={m.project}
+        trigger={<ui.Button size="xs" variant="quiet" className="min-w-0 max-w-64 text-fg-2"><FolderIcon /><span className="truncate">{project?.name ?? m.noProjects}</span><ChevronDown className="text-fg-4" /></ui.Button>}
+        entries={[
+          ...(onServer.length ? onServer.map((item) => ({ kind: 'radio' as const, icon: <FolderIcon />, label: item.worktree ? `${item.name} · ${item.worktree.branch}` : item.name, checked: item.id === project?.id, onSelect: () => chooseProject(item.id) })) : [{ kind: 'label' as const, label: m.noProjectsOn }]),
+          ...(host.sessions.openDirectory ? [{ kind: 'separator' as const }, { kind: 'item' as const, label: m.openFolder, icon: <FolderOpenIcon />, onSelect: () => openFolder() }] : []),
+        ]}
+      />
+      {head && api && (
+        <>
+          <ChevronRight className="size-3.5 shrink-0 text-fg-4" />
+          <BranchWidget
+            api={api} head={head} vcs={vcs} messages={m} keys={{ commit: KEYS.commitWindow, push: KEYS.push }}
+            onCommit={() => showCommitWindow(true)} onPush={openPush} onShowLog={() => showLog()} onSwitched={git.readHead}
+          />
+        </>
+      )}
+    </Header>
+  ) : null;
   if (!project || !api) {
     return (
       <>
@@ -778,23 +866,13 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     );
   }
   const PanelLeft = ui.icon('panel-left');
-  const PanelRight = ui.icon('panel-right');
   const ArrowLeft = ui.icon('arrow-left');
   const ArrowRight = ui.icon('arrow-right');
   const Chevron = ui.icon('chevron-right');
-  const Target = ui.icon('target');
   const Quote = ui.icon('text-quote');
   const Search = ui.icon('search');
-  const Branch = ui.icon('git-branch');
-  const Filter = ui.icon('list-filter');
-  const Collapse = ui.icon('chevrons-down-up');
-  const Plus = ui.icon('plus');
-  const Lock = ui.icon('lock');
-  const Pencil = ui.icon('pencil-line');
-  const Wrap = ui.icon('wrap-text');
   const CloseIcon = ui.icon('x');
   const shownTarget = target && target.path === active ? target : undefined;
-  const treeVisible = !layout.treeHidden && !maximized;
   const point = (event: { preventDefault(): void; clientX: number; clientY: number }) => { event.preventDefault(); return { x: event.clientX, y: event.clientY }; };
   const start: Array<{ label: string; keys: string; run(): void }> = [
     { label: m.start.everywhere, keys: KEYS.everywhere, run: () => openSearch('all') },
@@ -812,6 +890,128 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     setIndentByPath((previous) => ({ ...previous, [activeEditPath]: next }));
   };
 
+
+  // ── The tool windows' contents ────────────────────────────────────────────
+  const frameOf = (id: string) => (isNarrow ? { ...tw.frame(id), hide: () => setCover(undefined) } : tw.frame(id));
+  const shownView = Object.values(tw.shown).find((id) => id?.startsWith('view:'));
+  const renderWindow = (id: string, visible: boolean): ReactNode => {
+    const frame = frameOf(id);
+    switch (id) {
+      case 'project': return (
+        <>
+          {/* A host before 2026-11 has no header slot: the choosers sit atop the tree there. */}
+          {!scopeBar && ui.Select && (servers.length > 1 || onServer.length > 1) && (
+            <div className="flex shrink-0 items-center gap-1.5 edge-b px-2 py-1.5">
+              {servers.length > 1 && <ui.Select className="min-w-0 flex-1" label={m.server} value={serverId} onChange={chooseServer} options={servers.map((item) => ({ value: item.id, label: item.name }))} />}
+              {onServer.length > 1 && <ui.Select className="min-w-0 flex-[1.4]" label={m.project} value={project.id} onChange={chooseProject} options={onServer.map((item) => ({ value: item.id, label: item.name }))} />}
+            </div>
+          )}
+          <ProjectWindow
+            messages={m} frame={frame} mode={mode} onMode={(next) => update({ mode: next })} onCollapse={tree.collapse}
+            onNew={canWrite && host.workspace ? (kind) => { void createEntry(kind, active ? dirName(active) : ''); } : undefined}
+            onLocate={active ? () => locate(active) : undefined}
+            tree={roots ? {
+              rows: tree.rows, active, dirty: dirtySet, focus, label: m.views[mode], newFileLabel: m.fileOps.newFile, onToggle: tree.toggle, onMenu: treeMenu,
+              onOpen: (path) => go({ path }, 'preview'), onKeep: (path) => go({ path }),
+              ...(canWrite && host.workspace ? { onNewFile: (folder: string) => { void createEntry('file', folder); } } : {}),
+            } : undefined}
+          />
+        </>
+      );
+      case 'changes': return (
+        <CommitPane
+          key={project.id} vcs={vcs} projectId={project.id} messages={m} frame={frame} headMessage={headMessage} focusToken={commitFocus} only={commitOnly}
+          onPreview={(path) => showDiff(path, 'preview')} onKeep={(path) => showDiff(path)} onSource={(path) => go({ path })}
+          onMenu={(entry, paths, at) => openMenu(at, changeMenu(menuActions, entry.path, paths, { removed: entry.worktree === 'D' || entry.index === 'D', keepDiff: () => showDiff(entry.path) }))}
+          push={{ api, open: pushOpen, onOpenChange: setPushOpen }} onShowLog={() => toggleWindow('git')}
+        />
+      );
+      case 'find': return results ? (
+        <ResultsPanel
+          results={results} messages={m} frame={frame} current={shownTarget ? { path: shownTarget.path, line: shownTarget.line } : undefined}
+          onOpen={(place) => go(place, 'preview')} onKeep={(place) => go(place)}
+          onMenu={(targetItem, at, groups) => {
+            const fold: MenuEntry[] = [{ kind: 'item', label: m.menu.expandResults, icon: icon('chevrons-up-down'), onSelect: groups.expand }, { kind: 'item', label: m.menu.collapseResults, icon: icon('chevrons-down-up'), onSelect: groups.collapse }];
+            if (!targetItem) openMenu(at, fold);
+            else if (targetItem.location) { const { location } = targetItem; openMenu(at, lineMenu(menuActions, location.path, location.line, location.text, () => go({ path: location.path, line: location.line, column: location.column }))); }
+            else openMenu(at, tidy([{ kind: 'item', label: m.menu.open, icon: icon('file'), onSelect: () => go({ path: targetItem.path }) }, ...fold, { kind: 'separator' }, ...fileMenu(menuActions, targetItem.path)]));
+          }}
+          {...(results.scope && usageQuery.current ? { onScope: (next: 'module' | 'project') => findUsages(usageQuery.current!.path, usageQuery.current!.word, next) } : {})}
+        />
+      ) : (
+        <>
+          <WindowHeader title={m.tools.find} frame={frame} messages={m} />
+          <div className="grid w-full max-w-72 gap-0.5 p-2">
+            {start.filter((item) => item.keys === KEYS.text || item.keys === KEYS.everywhere).map((item) => (
+              <button key={item.label} type="button" onClick={item.run} className="flex h-7 items-center justify-between gap-6 rounded-md px-2 text-xs text-fg-2 hover:bg-hover hover:text-fg">
+                <span>{item.label}</span>
+                <kbd className="font-sans text-2xs text-fg-4">{item.keys}</kbd>
+              </button>
+            ))}
+          </div>
+        </>
+      );
+      case 'git': return (
+        <GitLogPanel
+          key={project.id} api={api} vcs={vcs} messages={m} frame={frame} visible={visible} head={headHash} path={gitLog.path} select={gitSelect} onPath={(path) => setGitLog(path ? { path } : {})}
+          onOpenDiff={(tab, how) => openDiff(tab, how)} onMenu={openMenu}
+        />
+      );
+      case 'terminal': return ui.ProjectTerminals ? (
+        <section aria-label={m.tools.terminal} className="flex min-h-0 flex-1 flex-col">
+          <WindowHeader title={m.tools.terminal} frame={frame} messages={m} />
+          <ui.ProjectTerminals projectId={project.id} visible={visible} {...(terminalOpen ? { open: terminalOpen } : {})} onSummary={setTerminals} className="min-h-0 flex-1" />
+        </section>
+      ) : null;
+      case 'agent': return (
+        <AgentWindow
+          projectId={project.id} sessionId={agentId} onSession={(id) => update({ agent: id })} visible={visible} frame={frame} messages={m}
+          onOpenPath={(path, line) => toolFile.current?.(path, line)}
+        />
+      );
+      case 'structure': return (
+        <>
+          <WindowHeader title={m.tools.structure} frame={frame} messages={m} />
+          {active ? (
+            <Outline
+              items={outlineItems} loading={outline?.path === active && !outline.result}
+              line={readingLine} messages={m} onJump={(line, column) => go({ path: active, line, column })}
+              onMenu={(item, chain, at) => openMenu(at, declarationMenu(menuActions, active, item, chain))}
+            />
+          ) : <p className="px-3 py-2 text-xs text-fg-3">{m.noFile}</p>}
+        </>
+      );
+      default: {
+        const view = toolViews.find((item) => `view:${item.id}` === id);
+        const ToolView = ui.ProjectView;
+        return view && ToolView ? (
+          <>
+            <WindowHeader title={view.title} frame={frame} messages={m} />
+            <ToolView projectId={project.id} viewId={view.id} visible={visible} onOpenFile={openToolFile} />
+          </>
+        ) : null;
+      }
+    }
+  };
+  /** An area's windows: the shown one, and those opened before kept mounted and hidden. */
+  const areaWindows = (area: 'left' | 'right' | 'bottom') => {
+    const current = tw.shown[area];
+    const ids = new Set([...tw.mounted, ...(current ? [current] : [])]);
+    return [...ids].filter((id) => tw.areaOf(id) === area).map((id) => (
+      <div key={id} className={cn('flex min-h-0 flex-1 flex-col', id !== current && 'hidden')}>
+        {renderWindow(id, id === current && shown && !maximized)}
+      </div>
+    ));
+  };
+  const areaOpen = (area: 'left' | 'right' | 'bottom') => Boolean(tw.shown[area]) && !maximized;
+  const stripeShown = new Set(maximized ? [] : Object.values(tw.shown).filter((id): id is string => Boolean(id)));
+  const inArea = (area: 'left' | 'right' | 'bottom') => windows.filter((window) => tw.areaOf(window.id) === area);
+  const stripeToggle = (id: string) => toggleWindow(id);
+  const stripeMenu = (id: string, at: { x: number; y: number }) => openMenu(at, windowMenu(m, tw.frame(id)));
+  // The right area is as wide as a side panel while it shows a conversation or another plugin's view.
+  const rightMin = tw.shown.right === 'structure' ? PANES.outline.min : TOOL_MIN;
+  const rightWidth = Math.max(layout.outline, rightMin);
+
   return (
     <div
       ref={page} className="flex h-full min-h-0 flex-col"
@@ -821,7 +1021,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       {scopeBar}
       {HeaderActions && ui.ProjectTaskBar && (
         <HeaderActions>
-          <ui.ProjectTaskBar projectId={project.id} visible={shown} activeViewId={showOutline && !maximized ? activeSide : undefined} onOpenView={showSide} />
+          <ui.ProjectTaskBar projectId={project.id} visible={shown} activeViewId={shownView && !maximized ? shownView.slice('view:'.length) : undefined} onOpenView={(id) => openWindow(`view:${id}`)} />
         </HeaderActions>
       )}
       <SearchDialog
@@ -832,79 +1032,48 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       {ui.ContextMenu && <ui.ContextMenu at={menu?.at} entries={menu?.entries ?? []} onClose={() => setMenu(undefined)} />}
 
       <div className="relative flex min-h-0 flex-1">
-        {/* Project tree. On a phone it covers the page until a file is chosen. */}
-        <aside
-          style={{ width: layout.tree }}
-          className={cn('relative flex min-h-0 shrink-0 flex-col edge-r bg-sidebar max-md:absolute max-md:inset-0 max-md:z-(--z-panel) max-md:w-full!', !treeVisible && 'md:hidden', !treeShown && 'max-md:hidden')}
-        >
-          {/* A host before 2026-11 has no header slot: the choosers sit atop the tree there. */}
-          {!scopeBar && ui.Select && (servers.length > 1 || onServer.length > 1) && (
-            <div className="flex shrink-0 items-center gap-1.5 edge-b px-2 py-1.5">
-              {servers.length > 1 && <ui.Select className="min-w-0 flex-1" label={m.server} value={serverId} onChange={chooseServer} options={servers.map((item) => ({ value: item.id, label: item.name }))} />}
-              {onServer.length > 1 && <ui.Select className="min-w-0 flex-[1.4]" label={m.project} value={project.id} onChange={chooseProject} options={onServer.map((item) => ({ value: item.id, label: item.name }))} />}
-            </div>
-          )}
-          <div className="flex h-9 shrink-0 items-center gap-0.5 edge-b pl-3 pr-1">
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg-2">{m.views[mode]}</span>
-            {canWrite && host.workspace && ui.Menu && (
-              <ui.Menu
-                align="end" tip={m.fileOps.new}
-                trigger={<ui.Button size="icon-xs" variant="quiet" aria-label={m.fileOps.new}><Plus /></ui.Button>}
-                entries={[
-                  { kind: 'item', label: m.fileOps.newFile, icon: icon('file-plus'), onSelect: () => { void createEntry('file', active ? dirName(active) : ''); } },
-                  { kind: 'item', label: m.fileOps.newFolder, icon: icon('folder-plus'), onSelect: () => { void createEntry('directory', active ? dirName(active) : ''); } },
-                ]}
-              />
-            )}
-            {active && <ui.Tip label={m.locate}><ui.Button size="icon-xs" variant="quiet" aria-label={m.locate} onClick={() => locate(active)}><Target /></ui.Button></ui.Tip>}
-            <ui.Tip label={m.collapseAll}><ui.Button size="icon-xs" variant="quiet" aria-label={m.collapseAll} onClick={tree.collapse}><Collapse /></ui.Button></ui.Tip>
-            {ui.Menu && (
-              <ui.Menu
-                align="end" tip={m.treeView}
-                trigger={<ui.Button size="icon-xs" variant="quiet" aria-label={m.treeView}><Filter /></ui.Button>}
-                entries={[
-                  { kind: 'radio', label: m.views.modules, icon: icon('package'), checked: mode === 'modules', onSelect: () => update({ mode: 'modules' }) },
-                  { kind: 'radio', label: m.views.project, icon: icon('folder'), checked: mode === 'project', onSelect: () => update({ mode: 'project' }) },
-                ]}
-              />
-            )}
-          </div>
-          {roots ? (
-            <TreePane
-              rows={tree.rows} active={active} dirty={dirtySet} focus={focus} label={m.views[mode]} newFileLabel={m.fileOps.newFile} onToggle={tree.toggle} onMenu={treeMenu}
-              onOpen={(path) => { go({ path }, 'preview'); setTreeShown(false); }}
-              onKeep={(path) => { go({ path }); setTreeShown(false); }}
-              {...(canWrite && host.workspace ? { onNewFile: (folder: string) => { void createEntry('file', folder); } } : {})}
-            />
-          ) : <div className="flex justify-center py-6"><ui.Spinner /></div>}
-          {ui.ResizeHandle && (
-            <ui.ResizeHandle
-              axis="x" grow={1} value={layout.tree} min={PANES.tree.min} max={PANES.tree.max} label={m.resizeTree} className="absolute inset-y-0 -right-1 w-2 max-md:hidden"
-              onPreview={(treeWidth) => resize({ tree: treeWidth })} onChange={(treeWidth) => keepLayout({ tree: treeWidth })} onReset={() => keepLayout({ tree: LAYOUT.tree })}
-            />
-          )}
-        </aside>
+        {!isNarrow && (
+          <>
+            <ToolStripe side="left" label={m.windows.leftStripe} groups={[inArea('left'), inArea('bottom')]} shown={stripeShown} onToggle={stripeToggle} onMenu={stripeMenu} />
+            <aside aria-label={windows.find((window) => window.id === tw.shown.left)?.title} style={{ width: layout.tree }} className={cn('relative flex min-h-0 shrink-0 flex-col edge-r bg-sidebar', !areaOpen('left') && 'hidden')}>
+              {areaWindows('left')}
+              {ui.ResizeHandle && (
+                <ui.ResizeHandle
+                  axis="x" grow={1} value={layout.tree} min={PANES.tree.min} max={PANES.tree.max} label={m.resizeTree} className="absolute inset-y-0 -right-1 w-2"
+                  onPreview={(treeWidth) => resize({ tree: treeWidth })} onChange={(treeWidth) => keepLayout({ tree: treeWidth })} onReset={() => keepLayout({ tree: LAYOUT.tree })}
+                />
+              )}
+            </aside>
+          </>
+        )}
+        {/* On a phone the window chosen covers the page. */}
+        {isNarrow && cover && tw.areaOf(cover) && (
+          <div className="absolute inset-0 z-(--z-panel) flex min-h-0 flex-col bg-sidebar">{renderWindow(cover, shown)}</div>
+        )}
 
         {/* Tabs, the file's place and the editor (single or split). */}
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="flex h-9 shrink-0 items-stretch edge-b">
             <div className="flex shrink-0 items-center gap-0.5 px-1.5">
-              <ui.Tip label={treeVisible ? m.actions.hideTree : m.actions.showTree}>
-                <ui.Button size="icon-sm" variant="quiet" aria-label={m.views[mode]} aria-pressed={treeVisible} onClick={toggleTree}><PanelLeft /></ui.Button>
-              </ui.Tip>
+              {isNarrow && ui.Menu && (
+                <ui.Menu
+                  align="start" tip={m.windows.menu}
+                  trigger={<ui.Button size="icon-sm" variant="quiet" aria-label={m.windows.menu}><PanelLeft /></ui.Button>}
+                  entries={windows.map((window) => { const Icon = window.icon; return { kind: 'item' as const, label: window.title, icon: <Icon />, onSelect: () => setCover(window.id) }; })}
+                />
+              )}
               <ui.Tip label={m.actions.back} kbd={KEYS.back}><ui.Button size="icon-sm" variant="quiet" aria-label={m.actions.back} disabled={!history.canBack} onClick={back}><ArrowLeft /></ui.Button></ui.Tip>
               <ui.Tip label={m.actions.forward} kbd={KEYS.forward}><ui.Button size="icon-sm" variant="quiet" aria-label={m.actions.forward} disabled={!history.canForward} onClick={forward}><ArrowRight /></ui.Button></ui.Tip>
             </div>
             <EditorTabs
-              tabs={saved.tabs} active={active} preview={preview} dirty={dirtySet} messages={m} onMenu={tabMenu}
+              tabs={saved.tabs} active={activeTab} preview={preview} dirty={dirtySet} messages={m} onMenu={tabMenu}
               // A preview tab is kept; any other maximizes the editor, or restores it, as the IDE's double click does.
               onDoubleClick={(path) => { if (path === preview && !dirtySet.has(path)) keep(path); else setMaximized((value) => !value); }}
-              onSelect={(path) => { setFocusedPane('main'); if (path !== active) go({ path }); }}
+              onSelect={(path) => { setFocusedPane('main'); if (path !== activeTab) go({ path }); }}
               onClose={(path) => { void closeTabs([path]); }}
             />
             <div className="flex shrink-0 items-center gap-0.5 px-1.5">
               <ui.Tip label={m.search} kbd={KEYS.everywhere}><ui.Button size="icon-sm" variant="quiet" aria-label={m.search} onClick={() => openSearch('all')}><Search /></ui.Button></ui.Tip>
-              <ui.Tip label={toolViews.length ? m.sidePane : m.outline}><ui.Button size="icon-sm" variant="quiet" className="max-md:hidden" aria-label={toolViews.length ? m.sidePane : m.outline} aria-pressed={showOutline && canShowSide} disabled={!canShowSide} onClick={toggleRightPane}><PanelRight /></ui.Button></ui.Tip>
             </div>
           </div>
 
@@ -966,10 +1135,16 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                       </ui.Button>
                     </ui.Tip>
                   )}
-                  {quote && <ui.Tip label={m.quoteFile}><ui.Button size="icon-xs" variant="quiet" aria-label={m.quoteFile} onClick={() => quote(project.id, { path: active })}><Quote /></ui.Button></ui.Tip>}
+                  {quote && <ui.Tip label={m.quoteFile}><ui.Button size="icon-xs" variant="quiet" aria-label={m.quoteFile} onClick={() => quoteRef({ path: active })}><Quote /></ui.Button></ui.Tip>}
                 </div>
               )}
-              {active && ui.CodeFile ? (
+              {activeDiff && activeTab ? (
+                <DiffTabView
+                  key={activeTab} api={api} tab={activeDiff} messages={m} layout={layout.diff ?? 'split'} onLayout={(diff) => keepLayout({ diff })}
+                  revision={vcs.status} shown={shown} canRevert={canWrite && !readOnly}
+                  onOpenSource={(path, line) => go({ path, ...(line !== undefined ? { line } : {}) })} onReverted={vcs.refresh}
+                />
+              ) : active && ui.CodeFile ? (
                 <ui.CodeFile
                   key={`${active}:${revision}`}
                   projectId={project.id}
@@ -994,7 +1169,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                   baseline={git.baseline}
                   blame={git.blame}
                   onBlameCommit={(hash: string) => showCommit(hash, active)}
-                  {...(quote ? { onLine: (line: { path: string; line: number; text: string }) => quote(project.id, line) } : {})}
+                  {...(quote ? { onLine: (line: { path: string; line: number; text: string }) => quoteRef(line) } : {})}
                 />
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6">
@@ -1025,7 +1200,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                           <ChevronDown className="size-3 shrink-0 text-fg-4" />
                         </button>
                       }
-                      entries={saved.tabs.map((tab) => ({
+                      entries={saved.tabs.filter((tab) => !isDiffKey(tab)).map((tab) => ({
                         kind: 'radio' as const,
                         label: `${fileName(tab)}${dirtySet.has(tab) ? ' •' : ''}`,
                         checked: tab === splitFile,
@@ -1064,94 +1239,42 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                   folding
                   command={splitCommand}
                   onMenu={(at, pt) => codeMenuAt(splitFile, 'split', at, pt)}
-                  {...(quote ? { onLine: (line: { path: string; line: number; text: string }) => quote(project.id, line) } : {})}
+                  {...(quote ? { onLine: (line: { path: string; line: number; text: string }) => quoteRef(line) } : {})}
                 />
               </div>
             )}
           </div>
 
-          {(results || changes || commit) && !maximized && (
-            <>
-              <div style={{ height: layout.results }} className="relative shrink-0 edge-t">
-                {ui.ResizeHandle && (
-                  <ui.ResizeHandle
-                    axis="y" grow={-1} value={layout.results} min={PANES.results.min} max={PANES.results.max} label={m.resizeResults} className="absolute inset-x-0 -top-1 h-2"
-                    onPreview={(value) => resize({ results: value })} onChange={(value) => keepLayout({ results: value })} onReset={() => keepLayout({ results: LAYOUT.results })}
-                  />
-                )}
-                {changes ? (
-                  <ChangesPanel changes={changes} messages={m} onOpen={(path) => go({ path })} onClose={() => { lookup.current?.abort(); setChanges(undefined); }} />
-                ) : commit ? (
-                  <CommitPanel api={api} hash={commit.hash} from={commit.from} messages={m} onOpen={(path) => go({ path })} onClose={() => setCommit(undefined)} />
-                ) : results && (
-                  <ResultsPanel
-                    results={results} messages={m} current={shownTarget ? { path: shownTarget.path, line: shownTarget.line } : undefined}
-                    onOpen={(place) => go(place, 'preview')} onKeep={(place) => go(place)}
-                    onMenu={(targetItem, at, groups) => {
-                      const fold: MenuEntry[] = [{ kind: 'item', label: m.menu.expandResults, icon: icon('chevrons-up-down'), onSelect: groups.expand }, { kind: 'item', label: m.menu.collapseResults, icon: icon('chevrons-down-up'), onSelect: groups.collapse }];
-                      if (!targetItem) openMenu(at, [...fold, { kind: 'separator' }, { kind: 'item', label: m.closePanel, icon: icon('x'), onSelect: () => { lookup.current?.abort(); rerun.current = undefined; setResults(undefined); } }]);
-                      else if (targetItem.location) { const { location } = targetItem; openMenu(at, lineMenu(menuActions, location.path, location.line, location.text, () => go({ path: location.path, line: location.line, column: location.column }))); }
-                      else openMenu(at, tidy([{ kind: 'item', label: m.menu.open, icon: icon('file'), onSelect: () => go({ path: targetItem.path }) }, ...fold, { kind: 'separator' }, ...fileMenu(menuActions, targetItem.path)]));
-                    }}
-                    onClose={() => { lookup.current?.abort(); rerun.current = undefined; setResults(undefined); }}
-                    {...(results.scope && usageQuery.current ? { onScope: (next: 'module' | 'project') => findUsages(usageQuery.current!.path, usageQuery.current!.word, next) } : {})}
-                  />
-                )}
-              </div>
-            </>
+          {!isNarrow && (
+            <div style={{ height: layout.results }} className={cn('relative flex shrink-0 flex-col edge-t', !areaOpen('bottom') && 'hidden')}>
+              {ui.ResizeHandle && (
+                <ui.ResizeHandle
+                  axis="y" grow={-1} value={layout.results} min={PANES.results.min} max={PANES.results.max} label={m.resizeResults} className="absolute inset-x-0 -top-1 z-10 h-2"
+                  onPreview={(value) => resize({ results: value })} onChange={(value) => keepLayout({ results: value })} onReset={() => keepLayout({ results: LAYOUT.results })}
+                />
+              )}
+              {areaWindows('bottom')}
+            </div>
           )}
         </main>
 
-        {showOutline && !maximized && canShowSide && (() => {
-          // Keep one steady width across Structure and tool tabs whenever the project has tool windows, so switching tabs never jumps.
-          const minWidth = toolViews.length ? TOOL_MIN : PANES.outline.min;
-          const width = Math.max(layout.outline, minWidth);
-          const tabs = [{ id: 'structure', title: m.outline }, ...toolViews];
-          const ToolView = ui.ProjectView;
-          return (
-            <aside aria-label={activeSide === 'structure' ? m.outline : toolViews.find((view) => view.id === activeSide)?.title ?? m.sidePane} style={{ width }} className="relative flex min-h-0 shrink-0 flex-col edge-l bg-sidebar max-md:hidden">
+        {!isNarrow && (
+          <>
+            <aside aria-label={windows.find((window) => window.id === tw.shown.right)?.title} style={{ width: rightWidth }} className={cn('relative flex min-h-0 shrink-0 flex-col edge-l bg-sidebar', !areaOpen('right') && 'hidden')}>
               {ui.ResizeHandle && (
                 <ui.ResizeHandle
-                  axis="x" grow={-1} value={width} min={minWidth} max={PANES.outline.max} label={m.resizeOutline} className="absolute inset-y-0 -left-1 w-2"
-                  onPreview={(value) => resize({ outline: value })} onChange={(value) => keepLayout({ outline: value })} onReset={() => keepLayout({ outline: toolViews.length ? TOOL_MIN : LAYOUT.outline })}
+                  axis="x" grow={-1} value={rightWidth} min={rightMin} max={PANES.outline.max} label={m.resizeOutline} className="absolute inset-y-0 -left-1 z-10 w-2"
+                  onPreview={(value) => resize({ outline: value })} onChange={(value) => keepLayout({ outline: value })} onReset={() => keepLayout({ outline: rightMin === TOOL_MIN ? TOOL_MIN : LAYOUT.outline })}
                 />
               )}
-              {toolViews.length ? (
-                // The structure and the project's tool windows share the pane, one at a time, as the IDE's right tool windows do.
-                <div role="tablist" aria-label={m.sidePane} className="flex h-9 shrink-0 items-stretch overflow-x-auto edge-b px-1 scrollbar-none">
-                  {tabs.map((tab) => (
-                    <button
-                      key={tab.id} type="button" role="tab" aria-selected={tab.id === activeSide} onClick={() => showSide(tab.id)}
-                      className={cn(
-                        'relative flex shrink-0 items-center px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus',
-                        'after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full',
-                        tab.id === activeSide ? 'font-medium text-fg after:bg-fg' : 'text-fg-3 hover:text-fg',
-                      )}
-                    >
-                      {tab.title}
-                    </button>
-                  ))}
-                </div>
-              ) : <div className="flex h-9 shrink-0 items-center edge-b px-3 text-xs font-medium text-fg-2">{m.outline}</div>}
-              {activeSide === 'structure' && active && (
-                <Outline
-                  items={outlineItems} loading={outline?.path === active && !outline.result}
-                  line={readingLine} messages={m} onJump={(line, column) => go({ path: active, line, column })}
-                  onMenu={(item, chain, at) => openMenu(at, declarationMenu(menuActions, active, item, chain))}
-                />
-              )}
-              {activeSide === 'structure' && !active && <p className="px-3 py-2 text-xs text-fg-3">{m.noFile}</p>}
-              {ToolView && mountedTools.filter((id) => toolViews.some((view) => view.id === id)).map((id) => (
-                <div key={id} className={cn('flex min-h-0 flex-1 flex-col', id !== activeSide && 'hidden')}>
-                  <ToolView projectId={project.id} viewId={id} visible={id === activeSide && shown} onOpenFile={openToolFile} />
-                </div>
-              ))}
+              {areaWindows('right')}
             </aside>
-          );
-        })()}
+            <ToolStripe side="right" label={m.windows.rightStripe} groups={[inArea('right')]} shown={stripeShown} onToggle={stripeToggle} onMenu={stripeMenu} />
+          </>
+        )}
       </div>
 
-      {/* Status bar: index, unsaved count, git branch, caret/selection, indent, line ending, wrap & read-only lock. */}
+      {/* Status bar: index, unsaved count, caret/selection, indent, line ending, wrap & read-only lock. The branch is in the page header. */}
       <div className="flex h-6 shrink-0 items-center gap-3 edge-t px-2 text-2xs text-fg-3">
         {index && <IndexStatus index={index} building={building} messages={m} onRebuild={rebuild} onOpenChange={setIndexDetail} />}
         {canWrite && dirtyPaths.length > 0 && (
@@ -1163,74 +1286,13 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
           </ui.Tip>
         )}
         <span className="flex-1" />
-        {head && (() => {
-          const trigger = (
-            <button type="button" title={head.head} className="flex min-w-0 items-center gap-1 rounded px-1 hover:bg-hover hover:text-fg">
-              {switching ? <ui.Spinner className="size-3" /> : <Branch className="size-3 shrink-0" />}<span className="truncate">{head.branch ?? head.short}</span>
-            </button>
-          );
-          const copies: MenuEntry[] = [
-            ...(head.branch ? [{ kind: 'item' as const, label: m.menu.copyBranch, icon: icon('copy'), onSelect: () => { void ui.copy(head.branch!); } }] : []),
-            { kind: 'item', label: m.menu.copyRevision, icon: icon('copy'), onSelect: () => { void ui.copy(head.head); } },
-          ];
-          // The local branches, the checked out one ticked, as the IDE's branch widget lists them; choosing one checks it out.
-          const branches: MenuEntry[] = !refs ? [{ kind: 'label', label: m.branches.loading }]
-            : refs.error ? [{ kind: 'label', label: refs.error }]
-              : refs.list?.branches.length ? refs.list.branches.map((branch) => ({
-                kind: 'radio' as const, icon: icon('git-branch'), checked: branch.name === head.branch, disabled: switching || (branch.elsewhere && branch.name !== head.branch),
-                label: branch.elsewhere ? `${branch.name} · ${m.branches.elsewhere}` : branch.name, onSelect: () => switchBranch(branch.name),
-              })) : [{ kind: 'label', label: m.branches.none }];
-          return ui.Menu
-            ? <ui.Menu align="end" trigger={trigger} onOpenChange={readRefs} entries={[{ kind: 'label', label: m.branches.local }, ...branches, { kind: 'separator' }, ...copies]} />
-            : trigger;
-        })()}
-        {active && (
-          <ui.Tip label={m.actions.goToLine} kbd={KEYS.line}>
-            <button
-              type="button" onClick={() => openSearch('all', ':')} className="rounded px-1 tabular-nums hover:bg-hover hover:text-fg"
-              onContextMenu={(event) => openMenu(point(event), [
-                { kind: 'item', label: m.actions.goToLine, icon: icon('hash'), shortcut: KEYS.line, onSelect: () => openSearch('all', ':') },
-                { kind: 'item', label: m.copy.withLine, icon: icon('link'), onSelect: () => { void ui.copy(`${active}:${shownCaret?.line ?? topLine}`); } },
-              ])}
-            >
-              {shownCaret ? m.lineColumn(shownCaret.line, shownCaret.column) : m.lineColumn(topLine)}
-              {activeEdit && activeEdit.selections > 1 ? ` · ${m.editor.selections(activeEdit.selections)}` : activeEdit && activeEdit.selectedChars > 0 ? ` · ${m.editor.selectedChars(activeEdit.selectedChars)}` : ''}
-            </button>
-          </ui.Tip>
-        )}
-        {activeEditPath && currentIndent && ui.Menu && (
-          <ui.Menu
-            align="end" tip={m.editor.indentation}
-            trigger={
-              <button type="button" className="rounded px-1 tabular-nums hover:bg-hover hover:text-fg max-md:hidden">
-                {currentIndent.kind === 'tabs' ? m.editor.tabs(currentIndent.size) : m.editor.spaces(currentIndent.size)}
-              </button>
-            }
-            entries={[
-              { kind: 'label', label: m.editor.indentation },
-              { kind: 'radio', label: m.editor.spaces(2), checked: currentIndent.kind === 'spaces' && currentIndent.size === 2, onSelect: () => setIndent({ kind: 'spaces', size: 2 }) },
-              { kind: 'radio', label: m.editor.spaces(4), checked: currentIndent.kind === 'spaces' && currentIndent.size === 4, onSelect: () => setIndent({ kind: 'spaces', size: 4 }) },
-              { kind: 'radio', label: m.editor.tabs(2), checked: currentIndent.kind === 'tabs' && currentIndent.size === 2, onSelect: () => setIndent({ kind: 'tabs', size: 2 }) },
-              { kind: 'radio', label: m.editor.tabs(4), checked: currentIndent.kind === 'tabs' && currentIndent.size === 4, onSelect: () => setIndent({ kind: 'tabs', size: 4 }) },
-            ]}
+        {(active || activeEdit) && (
+          <EditorStatus
+            messages={m} keys={KEYS} path={active} line={shownCaret?.line ?? topLine} column={shownCaret?.column} edit={activeEdit}
+            indent={activeEditPath ? currentIndent : undefined} onIndent={setIndent} wordWrap={Boolean(layout.wordWrap)} onToggleWrap={toggleWrap}
+            readOnly={readOnly} onToggleReadOnly={canWrite ? () => setReadOnly((value) => !value) : undefined}
+            onGoToLine={() => openSearch('all', ':')} onMenu={openMenu}
           />
-        )}
-        {activeEdit && <span className="px-1 max-md:hidden">{activeEdit.lineEnding}</span>}
-        {active && (
-          <ui.Tip label={layout.wordWrap ? m.actions.disableWrap : m.actions.enableWrap} kbd={KEYS.wrap}>
-            <button type="button" onClick={toggleWrap} aria-pressed={Boolean(layout.wordWrap)} className={cn('flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-fg max-md:hidden', layout.wordWrap && 'text-fg')}>
-              <Wrap className="size-3" />
-              <span>{m.editor.wordWrap}</span>
-            </button>
-          </ui.Tip>
-        )}
-        {canWrite && activeEdit?.editable && (
-          <ui.Tip label={readOnly ? m.actions.unlockEditing : m.actions.lockReadOnly}>
-            <button type="button" onClick={() => setReadOnly((value) => !value)} aria-pressed={!readOnly} className="flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-fg">
-              {readOnly ? <Lock className="size-3" /> : <Pencil className="size-3" />}
-              <span>{readOnly ? m.editor.readOnly : m.editor.editable}</span>
-            </button>
-          </ui.Tip>
         )}
       </div>
     </div>

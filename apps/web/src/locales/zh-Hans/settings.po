@@ -4211,6 +4211,10 @@ msgstr "工作台的默认尺寸读自 interface-styles.ts；页面和设置有�
 msgid "工作台里是应用菜单，设置里是系统弹出菜单"
 msgstr "工作台里是应用菜单，设置里是系统弹出菜单"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "工作室"
+msgstr "工作室"
+
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
@@ -5273,6 +5277,10 @@ msgstr "指针能做的，键盘都能做。"
 msgid "按 Esc 关闭时也回到这个按钮吗"
 msgstr "按 Esc 关闭时也回到这个按钮吗"
 
+#: src/app/design/components/NavigationChapter.tsx
+msgid "按 IDE 的窗口布局打开项目。"
+msgstr "按 IDE 的窗口布局打开项目。"
+
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "按下"
@@ -5298,10 +5306,6 @@ msgstr "按文档类型分：长文本与列表用 CRDT，结构化记录由服�
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "按标题或内容找会话"
 msgstr "按标题或内容找会话"
-
-#: src/app/design/components/NavigationChapter.tsx
-msgid "按模块浏览与编辑项目代码。"
-msgstr "按模块浏览与编辑项目代码。"
 
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "按模板写规范"

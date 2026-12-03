@@ -3,8 +3,8 @@ import type { MessageCatalogs } from '@riffet/plugin-web';
 /*
  * The page's own text. It is in English in every language, as the Git panel and the trace are: it is an
  * IDE's surface whose words (module, outline, usages, go to class) are the ones Android Studio and the
- * build use, and a page that mixes them with translated labels reads worse than either. Its name, Code
- * Studio, is a tool's name and stays the same in every language too (`index.ts`).
+ * build use, and a page that mixes them with translated labels reads worse than either. Only the page's
+ * name (in the app's navigation and header) follows the app's language (`index.ts`).
  */
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -32,10 +32,10 @@ const en = {
   blameFailed: 'Could not annotate',
   collapseAll: 'Collapse all',
   actions: {
-    locate: 'Select opened file in tree', quote: 'Quote file in conversation', showOutline: 'Show structure', hideOutline: 'Hide structure',
+    locate: 'Select opened file in tree', quote: 'Quote file in conversation',
     annotate: 'Annotate with Git Blame', closeAnnotate: 'Close Annotations',
     modules: 'Show modules', files: 'Show files', collapse: 'Collapse tree', rebuild: 'Rebuild index', closeTabs: 'Close all tabs',
-    showTree: 'Show project tree', hideTree: 'Hide project tree', back: 'Back', forward: 'Forward', goToLine: 'Go to line', recent: 'Recent files',
+    back: 'Back', forward: 'Forward', goToLine: 'Go to line', recent: 'Recent files',
     foldAll: 'Collapse all blocks', unfoldAll: 'Expand all blocks',
     save: 'Save file', saveAll: 'Save all files', revert: 'Revert unsaved changes',
     lockReadOnly: 'Switch to read-only', unlockEditing: 'Enable editing',
@@ -81,31 +81,64 @@ const en = {
     menu: 'Copy Path/Reference', relative: 'Path From Project Root', absolute: 'Absolute Path', name: 'File Name', withLine: 'Path with Line Number',
     reference: (name: string) => `Reference ${name.length > 48 ? `…${name.slice(-48)}` : name}`,
   },
-  git: { annotate: 'Annotate with Git Blame', closeAnnotate: 'Close Annotations', compare: 'Compare with HEAD', showCommit: 'Show Commit' },
+  git: {
+    annotate: 'Annotate with Git Blame', closeAnnotate: 'Close Annotations', showDiff: 'Show Diff', showCommit: 'Show Commit', showHistory: 'Show History',
+    rollback: 'Rollback…', rollbackFiles: (n: number) => `Rollback ${count(n, 'file')}…`, commitFile: 'Commit File…',
+  },
+  tools: { project: 'Project', changes: 'Changes', structure: 'Structure', find: 'Find', git: 'Git', terminal: 'Terminal', agent: 'Agent', log: 'Log' },
+  windows: {
+    moveTo: 'Move to', hide: 'Hide', options: 'Options', areas: { left: 'Left', right: 'Right', bottom: 'Bottom' },
+    leftStripe: 'Left tool windows', rightStripe: 'Right tool windows', menu: 'Tool windows', openInTerminal: 'Open in Terminal',
+  },
+  changes: {
+    changes: 'Changes', unversioned: 'Unversioned Files', none: 'No changes', more: (n: number) => `${n.toLocaleString('en-US')} more not listed`,
+    refresh: 'Refresh', rollbackChecked: 'Rollback…', showLog: 'Show Git Log', message: 'Commit Message', amend: 'Amend',
+    commit: 'Commit', commitAndPush: 'Commit and Push', include: (name: string) => `Include ${name}`, includeAll: (name: string) => `Include all ${name}`,
+    status: { M: 'Modified', A: 'Added', D: 'Deleted', R: 'Renamed', C: 'Copied', U: 'Unversioned', T: 'Type changed' } as Record<string, string>,
+    notRepository: 'Not a Git repository',
+  },
+  diff: {
+    head: 'HEAD', local: 'Local', previous: 'Previous Difference', next: 'Next Difference', sideBySide: 'Side-by-side viewer', unified: 'Unified viewer',
+    jumpToSource: 'Jump to Source', rollbackBlock: 'Rollback', rollbackFailed: 'Could not roll back', differences: (n: number) => count(n, 'difference'),
+    same: 'No differences', binary: 'Binary file; nothing to compare as text', truncated: 'Too large to compare here',
+  },
+  vcs: {
+    update: 'Update Project', commit: 'Commit…', push: 'Push…', fetch: 'Fetch', newBranch: 'New Branch…', newBranchHere: 'New Branch from Here…',
+    remoteBranches: 'Remote Branches', moreRemotes: (n: number) => `${n.toLocaleString('en-US')} more`,
+    pushed: (branch: string) => `Pushed ${branch}`, pushFailed: 'Could not push', committed: (n: number, hash: string) => `Committed ${count(n, 'file')} as ${hash}`, amended: (hash: string) => `Amended as ${hash}`,
+    commitFailed: 'Could not commit', updated: 'Project updated', pullFailed: 'Could not update', fetched: 'Fetched', fetchFailed: 'Could not fetch',
+    rollback: 'Rollback', rollbackTitle: (n: number) => (n === 1 ? 'Roll back changes?' : `Roll back changes to ${count(n, 'file')}?`), rollbackFailed: 'Could not roll back',
+    newBranchTitle: 'New Branch', newBranchFrom: (from: string) => `From ${from}`, branchName: 'Branch name', create: 'Create', branchFailed: 'Could not create the branch',
+    ahead: (n: number) => `${n} to push`, behind: (n: number) => `${n} to pull`,
+  },
+  agent: { newConversation: 'New conversation', conversations: 'Conversations', untitled: 'Untitled', openInWorkbench: 'Open in workbench' },
+  push: {
+    title: (branch: string, target: string) => `${branch} → ${target}`, newTarget: (remote: string, branch: string) => `${remote}/${branch} (new)`,
+    nothing: 'Nothing to push', commits: (n: number) => count(n, 'commit'), push: 'Push', loading: 'Loading…',
+  },
+  log: {
+    all: 'All', head: 'HEAD', filter: 'Filter by text, author or hash', branches: 'Branches', local: 'Local', remote: 'Remote', refresh: 'Refresh',
+    history: (path: string) => `History of ${path}`, clearPath: 'Show all paths', more: 'Loading more…', none: 'No commits', checkout: 'Checkout', select: 'Choose a commit',
+  },
   branches: { local: 'Local Branches', loading: 'Loading…', elsewhere: 'checked out in another worktree', switchFailed: 'Could not switch branches', none: 'No local branches' },
   commit: {
-    title: (short: string) => `Commit ${short}`, files: (n: number) => count(n, 'file'), filesOf: (shown: number, total: number) => `${shown.toLocaleString('en-US')} of ${count(total, 'file')}`,
-    copyHash: 'Copy revision number', noFile: 'Choose a file', binary: 'Not text, or too large to show', status: { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed' } as Record<string, string>,
+    files: (n: number) => count(n, 'file'), filesOf: (shown: number, total: number) => `${shown.toLocaleString('en-US')} of ${count(total, 'file')}`,
+    copyHash: 'Copy revision number', status: { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed' } as Record<string, string>,
   },
   folding: { menu: 'Folding', fold: 'Collapse', unfold: 'Expand', foldAll: 'Collapse All', unfoldAll: 'Expand All' },
-  changes: (name: string) => `${name} vs HEAD`,
-  noChanges: 'No changes since HEAD',
-  newFile: 'Not in HEAD: the whole file is new',
   openFolder: 'Open Folder…',
   offline: 'offline',
-  tooLargeToCompare: 'Too large or not text; compare it in the Git panel',
   noProjectsOn: 'No projects on this server',
   start: { everywhere: 'Search Everywhere', classes: 'Go to Class', files: 'Go to File', recent: 'Recent Files', text: 'Find in Files', back: 'Back' },
   openFiles: 'Open files',
   collapse: 'Collapse',
   expand: 'Expand',
-  resizeTree: 'Resize project tree',
-  resizeOutline: 'Resize structure',
-  resizeResults: 'Resize find results',
+  resizeTree: 'Resize left area',
+  resizeOutline: 'Resize right area',
+  resizeResults: 'Resize bottom area',
   folder: (path: string) => `Folder ${path}`,
   noResults: 'No results',
   outline: 'Structure',
-  sidePane: 'Right pane',
   showTool: (title: string) => `Show ${title}`,
   outsideProject: (path: string) => `${path} is outside this project`,
   locate: 'Select in tree',
@@ -121,7 +154,6 @@ const en = {
   resultsIn: (n: number, files: number) => `${count(n, 'result')} in ${count(files, 'file')}`,
   incomplete: 'Stopped at the limit; there may be more',
   noDefinition: (word: string) => `No declaration of ${word} found`,
-  closePanel: 'Close',
   scope: { module: 'Module', project: 'Project' },
   index: {
     idle: 'Not indexed',

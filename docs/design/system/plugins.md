@@ -38,7 +38,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 - 视图按容器宽度排版，不假定 380：悬浮或全屏时宽度会变，手机上侧栏与设置是全屏。
 - 视图的内边距、标题、关闭按钮由宿主绘制，视图内容从容器边缘开始。声明式页面的内边距由宿主给出。
-- `main` 视图的页头由宿主画（标题、返回、最右侧的「管理插件」图标按钮）。视图读的是哪台服务器、哪个项目这类页面范围，用 `ViewProps.header` 放进页头标题之后，不在内容里另起一行工具栏；选项是菜单（[DropdownMenu](components/overlays.md)），只有一个取值的维度不显示。页面级的顶栏右侧操作（如 IDE 的项目任务快捷栏）用 `ViewProps.headerActions` 放在「管理插件」图标左侧。
+- `main` 视图的页头由宿主画（标题、返回、最右侧的「管理插件」图标按钮）。视图读的是哪台服务器、哪个项目这类页面范围，用 `ViewProps.header` 放进页头标题之后，不在内容里另起一行工具栏；选项是菜单（[DropdownMenu](components/overlays.md)），只有一个取值的维度不显示。页面级的顶栏右侧操作（如 IDE 的项目任务快捷栏）用 `ViewProps.headerActions` 放在「管理插件」图标左侧。有多个工具窗口的页面（工作室）可以用左右两条图标栏开关区域，这是唯一的例外（DECISIONS 2026-12-03）。
 - Web 隔离视图可出现在 `session-view`、`sidebar`、`file` 与单实例 `main`。顶层页面出现在侧栏「更多」中，可在侧栏设置里固定和排序；`settings` 位置只能由内置入口绘制（PLUGIN_ARCHITECTURE「自定义视图」）。
 - 视图实例按 `serviceId`、`projectId`、`sessionId`、`instanceId` 定 key；`ViewContext.visible` 为 false 时暂停轮询和动画。
 
@@ -112,10 +112,16 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 | `ProjectView` | 别的插件给一个项目的侧栏视图（构建、Logcat），画在请求它的页面里当工具窗口；列表由 `useProjectViews(projectId)` 给出，按侧栏的条件判断、不含请求者自己的。`onOpenFile` 接住视图打开的文件（构建错误的文件与行），否则去侧栏的文件预览；宽度至少按侧栏的 320 给 | `plugins/ProjectViews.tsx`，文件去向经 `ProjectFileOpener` 交给 `TasksView`、`DeclarativeView`、`navigation.openPath` 与隔离视图 |
 | `ProjectTaskBar` | IDE 风格的项目任务快捷栏，用于 `main` 视图的 `headerActions`：按 `useProjectViews` 选出主任务提供方，渲染共享参数选择、顶层图标动作、运行态停止按钮与分组溢出菜单，以及伴生工具视图快捷图标，与 `TasksView` 共享参数选择和任务确认；启动或点击伴生图标时经 `onOpenView` 通知页面展开对应工具窗口 | `plugins/ProjectTaskBar.tsx`，共享控件在 `plugins/taskControls.tsx` |
 | `QuickPanel` | ⌘P、⌘K 那一种搜索弹窗（内容档 768，列表高 `min(480px, 56dvh)`）：查询行、范围页签与右侧工具、固定高度的列表区，可选的下方预览占列表区的一部分；选项由插件画，焦点留在查询行 | `plugins/PluginOverlays.tsx`，查询行是 `QuickInput` |
+| `Textarea`、`Checkbox` | 多行文本（提交信息）；多选中的一项，`indeterminate` 表示部分选中的全选 | `controls.tsx`、`components/ui/checkbox.tsx` |
+| `CodeDiff` | 一个文件的两个版本：左右对照或单栏，与代码区同样着色，未改的段落收起；`command` 跳到上一处或下一处差异，`onRevert` 给每块一个回滚控件，只报告这一块的行范围，写文件由视图做 | `app/panels/CodeDiff.tsx`（CodeMirror 的 `MergeView`、`unifiedMergeView`） |
+| `GitGraph` | 一列提交的泳道图，按行高叠在视图自己的行旁边 | `plugins/GitGraph.tsx`，泳道与 Git 面板的历史相同 |
+| `ProjectTerminals` | 一个项目的 shell 终端：标签、新建、关闭，与工作台终端区是同一批；`open` 换一个新请求就开一个（可给项目内目录），`onSummary` 报终端数与正在跑命令的数量，供视图画角标 | `plugins/ProjectTerminals.tsx`，画面是 `TerminalView`，新建与关闭走 `use-terminal-actions.ts` |
+| `Conversation` | 一个项目的一个会话，窄栏形态：与工作台窗格同一套会话视图；不给 `sessionId` 时是新会话的输入框，`onCreated` 给出新会话；`visible` 为假时卸载 | `plugins/Conversation.tsx`，经 `ConversationHostContext` 用 `Workbench.tsx` 的会话渲染 |
 | `icon(name)`、`toolIcon(kind)`、`copy(text)` | 图标、工具图标、复制并提示 | |
 
 - `Select`、`Segmented`、`Field`、`Notice`、`EmptyState`、`CodeFile`、`FileIcon`、`Menu`（及其 `onOpenChange`）、`ContextMenu`、`ResizeHandle`、`QuickPanel`、`Popover`、`Progress`、`ProjectView`、`PluginHost.useProjectViews` 与 `Button` 的 `busy` 是 web API 1 之后加的，没有升版本号（升号会让声明 `^1` 的现有插件全部不兼容）。2026-11 之前的宿主没有这些成员：`UiKit` 里它们是可选的，SDK 的同名包装在旧宿主上退回成无样式的文字或不渲染，插件直接用 `ui.*` 时先判断是否存在。
-- 选用规则同[组件](components/TEMPLATE.md)与[模式](patterns.md)：几个并列的值用 `Segmented`、更多用选择菜单。`UiKit` 没有 `Dialog`，视图需要弹窗时先看能否改成声明式页面。
+- 选用规则同[组件](components/TEMPLATE.md)与[模式](patterns.md)：几个并列的值用 `Segmented`、更多用选择菜单。`UiKit` 没有 `Dialog`，视图需要弹窗时先看能否改成声明式页面；确认与单行输入用宿主画的 `PluginHost.dialogs`（`confirm`、`prompt`）。
+- 2026-12 起：`Textarea`、`Checkbox`、`CodeDiff`、`GitGraph`、`ProjectTerminals`、`Conversation`、`Popover` 的受控 `open`、`PluginHost.dialogs`、`PluginHost.commands`（页面在可见时接管工作台的全局命令，目前只有 `toggleTerminal`，返回值是交还），`NavigationService.quote` 的 `{ sessionId }`（写进那个会话的输入框，页面不动），以及给声明了 `/api/projects/*/git/` 下 `status` 路由的插件的 `PluginHost.git`（应用的 Git 状态流，SDK 的 `useGitStatus`）。同样是可选成员。
 - 隔离视图没有组件。用原生元素，靠基础样式获得宿主外观；需要弹窗、确认、通知时，经桥调 `notify.info`、`notify.error` 或 `commands.execute`，由宿主绘制。
 
 ### 4.1 现状

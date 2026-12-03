@@ -19,7 +19,7 @@ import { useServerAvailability } from '../state/serverAvailability';
 const LANE = 12;
 const ROW = 28;
 /** Lanes drawn before the graph is cut off, so a wide history still leaves room for the message. */
-const MAX_LANES = 9;
+export const MAX_LANES = 9;
 const LANE_COLORS = 6;
 const REMOTES_IN_MENU = 30;
 /** Files of one commit drawn in its detail; a merge can bring in tens of thousands. */
@@ -28,16 +28,16 @@ const laneX = (column: number) => column * LANE + LANE / 2 + 2;
 const laneColor = (color: number) => `var(--lane-${color % LANE_COLORS})`;
 
 /** One row of the graph: the lanes passing by, the lines meeting at the commit, and its dot. */
-function GraphCell({ row, head, lanes }: { row: GraphRow; head: boolean; lanes: number }) {
-  const mid = ROW / 2;
+export function GraphCell({ row, head, lanes, height = ROW }: { row: GraphRow; head: boolean; lanes: number; height?: number }) {
+  const mid = height / 2;
   const x = laneX(row.column);
   const bend = (fromX: number, fromY: number, toX: number, toY: number) =>
     fromX === toX ? `M${fromX} ${fromY}V${toY}` : `M${fromX} ${fromY}C${fromX} ${fromY + (toY - fromY) * 0.7} ${toX} ${fromY + (toY - fromY) * 0.3} ${toX} ${toY}`;
   return (
-    <svg width={lanes * LANE + 4} height={ROW} className="shrink-0 overflow-hidden" fill="none" strokeWidth={1.5} aria-hidden>
-      {row.through.map((lane) => <path key={`t${lane.column}`} d={`M${laneX(lane.column)} 0V${ROW}`} stroke={laneColor(lane.color)} />)}
+    <svg width={lanes * LANE + 4} height={height} className="shrink-0 overflow-hidden" fill="none" strokeWidth={1.5} aria-hidden>
+      {row.through.map((lane) => <path key={`t${lane.column}`} d={`M${laneX(lane.column)} 0V${height}`} stroke={laneColor(lane.color)} />)}
       {row.from.map((lane) => <path key={`f${lane.column}`} d={bend(laneX(lane.column), 0, x, mid)} stroke={laneColor(lane.color)} />)}
-      {row.to.map((lane, index) => <path key={`p${index}`} d={bend(x, mid, laneX(lane.column), ROW)} stroke={laneColor(lane.color)} />)}
+      {row.to.map((lane, index) => <path key={`p${index}`} d={bend(x, mid, laneX(lane.column), height)} stroke={laneColor(lane.color)} />)}
       <circle cx={x} cy={mid} r={head ? 4 : 3.5} fill={head ? 'var(--bg)' : laneColor(row.color)} stroke={head ? laneColor(row.color) : 'var(--bg)'} strokeWidth={head ? 2 : 1} />
     </svg>
   );

@@ -173,3 +173,12 @@ export function useHasGit(project: { id: string; system?: string } | undefined):
 export function useGitStatus(projectId: string | undefined): GitStatusEntry | undefined {
   return useStore(store, (state) => (projectId ? state.entries.get(projectId) : undefined));
 }
+
+/** [projectId]'s last answer, outside React (the plugin host's `git` service). */
+export function gitStatusEntry(projectId: string): GitStatusEntry | undefined {
+  return store.get().entries.get(projectId);
+}
+
+export function subscribeGitStatus(listener: () => void): () => void {
+  return store.subscribe(listener);
+}

@@ -57,10 +57,10 @@ export function PluginMenu({ trigger, tip, entries, align = 'start', mobileSheet
 }
 
 /** `UiKit.Popover`: the app's popover on a trigger; the plugin sizes and pads the panel. */
-export function PluginPopover({ trigger, tip, children, align = 'start', side = 'bottom', className, onOpenChange }: PopoverProps) {
+export function PluginPopover({ trigger, tip, children, align = 'start', side = 'bottom', className, open, onOpenChange }: PopoverProps) {
   const opener = <PopoverTrigger asChild>{trigger}</PopoverTrigger>;
   return (
-    <Popover {...(onOpenChange ? { onOpenChange } : {})}>
+    <Popover {...(open !== undefined ? { open } : {})} {...(onOpenChange ? { onOpenChange } : {})}>
       {tip ? <Tip label={tip}>{opener}</Tip> : opener}
       <PopoverContent align={align} side={side} className={className}>{children}</PopoverContent>
     </Popover>

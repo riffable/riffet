@@ -2,10 +2,11 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { createElement } from 'react';
 import type { AppSettings, Run, Session, SyncLane, TimelinePage, TurnOutlineV3 } from '@contracts';
-import type { ButtonProps as PluginButtonProps, PluginAccess, PluginHost, SegmentedProps, SelectProps, SettingsPageService, ToolCall, WorkspaceService } from '@riffet/plugin-web';
+import type { ButtonProps as PluginButtonProps, CheckboxProps, GitStatusService, PluginAccess, PluginHost, SegmentedProps, SelectProps, SettingsPageService, ToolCall, WorkspaceService } from '@riffet/plugin-web';
 import { IconWrench } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Badge, EmptyState, Field, Input, Segmented, Select, Spinner, StatusDot, Switch } from '@/components/ui/controls';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Badge, EmptyState, Field, Input, Segmented, Select, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
 import { Progress } from '@/components/ui/progress';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -18,6 +19,7 @@ import { copyWithToast } from '@/lib/files';
 import { serverOfObject } from '@/lib/server-routing';
 import { toast } from '@/lib/toast';
 import { errorMessage, newId } from '@/lib/utils';
+import { CodeDiff } from '../app/panels/CodeDiff';
 import { editorSessions } from '../app/panels/editorSessions';
 import { fileDrafts } from '../app/panels/fileDrafts';
 import { Markdown } from '../app/session/Markdown';
@@ -25,14 +27,19 @@ import { lineDiff } from '../app/session/lineDiff';
 import { SettingsGroup, SettingsRow } from '../app/settings/SettingsLayout';
 import { DiffView, toolIcons } from '../app/session/Timeline';
 import { stripRoot, toolDiffStats, toolView } from '../app/session/toolView';
+import { gitStatusEntry, refreshGitStatus, subscribeGitStatus, watchGitStatus } from '../app/state/gitStatusStore';
 import type { WorkbenchStores } from '../app/state/stores';
 import { timelineItem } from '../sync/rows';
 import { allowedRequestPath, assertDeclaredSettings, declaredSettings } from './access';
 import { pluginIcon } from './icons';
 import { ModelField } from './ModelField';
 import { CodeFile, FileIcon } from './CodeFile';
+import { GitGraph } from './GitGraph';
+import { takeHostCommand } from './hostCommands';
 import { PluginContextMenu, PluginMenu, PluginPopover, PluginQuickPanel } from './PluginOverlays';
 import { PluginProjectView, projectViewsHook } from './ProjectViews';
+import { ProjectTerminals } from './ProjectTerminals';
+import { Conversation, quoteIntoSession } from './Conversation';
 import { projectTaskBarFor } from './ProjectTaskBar';
 import { openDirectory } from './DirectoryRequest';
 
@@ -53,6 +60,10 @@ function PluginSelect({ options, ...props }: SelectProps) {
   return createElement(Select, { ...props, options: [...options] });
 }
 
+function PluginCheckbox({ onCheckedChange, ...props }: CheckboxProps) {
+  return createElement(Checkbox, { ...props, onCheckedChange: (checked: boolean | 'indeterminate') => onCheckedChange(checked === true) });
+}
+
 function PluginSegmented({ options, ...props }: SegmentedProps) {
   return createElement(Segmented, { ...props, options: [...options] });
 }
@@ -64,6 +75,13 @@ const reportWorkspaceError = (error: unknown, fallback: string) => {
   const translated = error instanceof HttpError && error.code ? textOf({ code: error.code, ...(error.params ? { params: error.params } : {}) }, error.message) : undefined;
   toast.error(translated ?? errorMessage(error, fallback));
 };
+
+/** The app's Git status store, for a plugin whose declared requests reach the status route (`PluginHost.git`). */
+function gitStatusService(access: PluginAccess | undefined): GitStatusService | undefined {
+  // servers-rules: allow an access check against the plugin's declared prefixes, not a request; the store routes its own reads.
+  try { allowedRequestPath('/api/projects/-/git/status', access); } catch { return undefined; }
+  return { watch: watchGitStatus, get: gitStatusEntry, subscribe: subscribeGitStatus, refresh: refreshGitStatus };
+}
 
 function createWorkspaceService(lists: WorkbenchStores['lists']): WorkspaceService {
   // Stable per-project array snapshots for `useSyncExternalStore`.
@@ -248,7 +266,10 @@ export function createPluginHost({ stores, pluginId, sessionId, locale, access, 
         if (target) handlers.selectSession(target);
       },
       ...(pluginId ? { openPluginPage: () => { void nav.navigate(() => nav.openPlugins(pluginId, '', 'page')); } } : {}),
-      quote: (projectId, reference) => handlers.quoteInProject(projectId, { path: reference.path, ...(reference.line !== undefined ? { line: reference.line } : {}), ...(reference.text !== undefined ? { text: reference.text } : {}) }),
+      quote: (projectId, reference, options) => {
+        const quoted = { path: reference.path, ...(reference.line !== undefined ? { line: reference.line } : {}), ...(reference.text !== undefined ? { text: reference.text } : {}) };
+        return options?.sessionId ? quoteIntoSession(stores, projectId, options.sessionId, quoted) : handlers.quoteInProject(projectId, quoted);
+      },
     },
     notify: { error: (error, fallback) => toast.error(errorMessage(error, fallback)), errorText: errorMessage, success: (message) => toast.success(message) },
     request: {
@@ -287,12 +308,18 @@ export function createPluginHost({ stores, pluginId, sessionId, locale, access, 
       lineDiff: (before, after, context) => lineDiff(before, after, context),
     },
     ui: {
-      Button: PluginButton, Spinner, Tip, Markdown, DiffView, SettingsGroup, SettingsRow, Input, Switch, StatusDot, Badge, Select: PluginSelect, Segmented: PluginSegmented, Field, Notice, EmptyState, ModelField, CodeFile, FileIcon, Menu: PluginMenu, QuickPanel: PluginQuickPanel, ContextMenu: PluginContextMenu, ResizeHandle, Popover: PluginPopover, Progress, ProjectView: PluginProjectView, ProjectTaskBar: projectTaskBarFor(pluginId),
+      Button: PluginButton, Spinner, Tip, Markdown, DiffView, SettingsGroup, SettingsRow, Input, Switch, StatusDot, Badge, Select: PluginSelect, Segmented: PluginSegmented, Field, Notice, EmptyState, ModelField, CodeFile, FileIcon, Menu: PluginMenu, QuickPanel: PluginQuickPanel, ContextMenu: PluginContextMenu, ResizeHandle, Popover: PluginPopover, Progress, ProjectView: PluginProjectView, ProjectTaskBar: projectTaskBarFor(pluginId), Textarea, Checkbox: PluginCheckbox, CodeDiff, GitGraph, ProjectTerminals, Conversation,
       icon: pluginIcon,
       toolIcon: (kind) => toolIcons[kind] ?? IconWrench,
       copy: copyWithToast,
     },
     workspace: createWorkspaceService(lists),
     useProjectViews: projectViewsHook(pluginId),
+    git: gitStatusService(access),
+    dialogs: {
+      confirm: (options) => confirmDialog(options),
+      prompt: (options) => promptDialog(options),
+    },
+    commands: { take: takeHostCommand },
   };
 }

@@ -158,7 +158,7 @@ Mac：插件设置属于 M 类，原生插件页按单行显示文本字段，�
 - 方法：`status(projectId)`、`search(projectId, q, { types?, limit? })`、`definition(projectId, { path, line, column?, word })`、`references(projectId, { path, word, scope })`、`outline(projectId, path)`；类型取自 `@riffet/contracts`。
 - 只读。`projectId` 是本服务器的项目（工具取自 `AgentToolContext.projectId`），路径与项目路由同样限在项目内，项目相对路径、行列从 1 起；`column` 缺省取该行第一个 `word`。
 - 索引没好时 `search` 返回空 `items` 加索引状态，`references` 的 `complete: false` 表示没查全：调用方必须把它们告诉 Agent，不能当作「没有」。
-- 在会话所在的服务器上执行；参考实现 `plugins/riffet/code-studio/tools.ts`，见 [Code Studio](CODE-STUDIO.md) §5。
+- 在会话所在的服务器上执行；参考实现 `plugins/riffet/code-studio/tools.ts`，见 [工作室](CODE-STUDIO.md) §5。
 
 ## 能力与授权
 

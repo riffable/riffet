@@ -13,6 +13,10 @@ export interface CreateShellOptions {
   cwd?: string;
   /** When true, return the newly created terminal without replacing the active tab selection. */
   keepSelection?: boolean;
+  /** The project to start in; the workbench's own when absent. */
+  projectId?: string;
+  /** Started from a page's terminal view: leave the dock's selection and visibility alone. */
+  embedded?: boolean;
 }
 
 /** Opening and closing the dock's shell terminals. */
@@ -22,12 +26,12 @@ export function useTerminalActions() {
   const upsertTerminal = lists.upsertTerminal;
 
   const createShell = useCallback(async (options?: CreateShellOptions): Promise<TerminalInfo | undefined> => {
-    const current = lists.get().projects.find((item) => item.id === nav.get().projectId);
+    const current = lists.get().projects.find((item) => item.id === (options?.projectId ?? nav.get().projectId));
     if (!current) return undefined;
     try {
       const shells = lists.get().terminals.filter((terminal) => !terminal.sessionId && isShellTerminal(terminal) && terminal.projectId === current.id);
       const selected = shells.find((terminal) => terminal.id === ui.get().selectedTerminalId);
-      const inheritedCwd = options?.profileId ? options.cwd : (options?.cwd ?? selected?.cwd);
+      const inheritedCwd = options?.profileId ? options.cwd : (options?.cwd ?? (options?.embedded ? undefined : selected?.cwd));
       const terminal = await api.createTerminal({
         projectId: current.id,
         kind: 'shell',
@@ -35,8 +39,10 @@ export function useTerminalActions() {
         ...(inheritedCwd ? { cwd: inheritedCwd } : {}),
       });
       upsertTerminal(terminal);
-      if (!options?.keepSelection) ui.set({ selectedTerminalId: terminal.id });
-      ui.setDockOpen(true);
+      if (!options?.embedded) {
+        if (!options?.keepSelection) ui.set({ selectedTerminalId: terminal.id });
+        ui.setDockOpen(true);
+      }
       return terminal;
     } catch (error) {
       toast.error(errorMessage(error, t`无法启动终端`));
@@ -57,7 +63,7 @@ export function useTerminalActions() {
    * never reported its prompt (no shell integration), asks first. The server's copy is read because a
    * tab not on screen gets no live updates.
    */
-  const closeTerminal = useCallback(async (terminal: TerminalInfo) => {
+  const closeTerminal = useCallback(async (terminal: TerminalInfo, options?: { embedded?: boolean }) => {
     const current = await api.getTerminal(terminal.id).catch(() => terminal);
     if (current.commandRunning !== false) {
       const ok = await confirmDialog({ title: t`关闭终端？`, description: t`正在运行的命令会被结束。`, confirmLabel: t`关闭`, destructive: true });
@@ -68,7 +74,7 @@ export function useTerminalActions() {
       // Closing the last shell hides the dock here, before the list empties, so the dock never reads
       // it as a stale tab to replace with a fresh shell.
       const others = lists.get().terminals.some((item) => item.id !== terminal.id && !item.sessionId && isShellTerminal(item) && item.projectId === terminal.projectId && item.state !== 'exited');
-      if (!others) ui.setDockOpen(false);
+      if (!others && !options?.embedded) ui.setDockOpen(false);
       lists.removeTerminal(terminal.id);
     } catch (error) { toast.error(errorMessage(error, t`无法关闭终端`)); }
   }, [lists, t, ui]);
