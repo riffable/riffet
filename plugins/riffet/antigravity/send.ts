@@ -6,7 +6,7 @@ import { required } from './lifecycle.js';
 import { COMMANDS } from './metadata.js';
 import { resync } from './poll.js';
 import { mcpReady } from './mcp-scope.js';
-import { changed, detach, foregroundIdle, nativeStatus, owned, userBoundary, type Hub, type Runtime } from './runtime.js';
+import { cascadeIdle, changed, detach, foregroundIdle, nativeStatus, owned, userBoundary, type Hub, type Runtime } from './runtime.js';
 
 const SUPPORTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
 const BLOCKED_TERMINAL_COMMANDS = new Set(COMMANDS);
@@ -72,8 +72,25 @@ async function pasteText(host: AgentHost, control: Control, text: string): Promi
   if (!observed) throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity has not confirmed the pasted input', 409);
 }
 
-/** Press Enter and re-press within a bounded window if the composer still holds our unsubmitted prompt. */
-async function submitComposer(host: AgentHost, control: Control, text: string, hasImages: boolean): Promise<void> {
+/**
+ * Whether agy has taken the submitted input: the live trajectory gained a user step or left idle (a dialog is
+ * waiting, too), or the status line reports work or a pending tool confirmation. Once it has, a re-press lands on
+ * whatever agy shows next: with a fast model agy 1.5.22 and 1.5.23 surfaced a tool confirmation 180 ms after the first
+ * Enter, the screen still read as our prompt in the composer, and the re-press approved the tool.
+ */
+async function inputTaken(runtime: Runtime, users: number): Promise<boolean> {
+  const snapshot = runtime.snapshot;
+  if (snapshot && (userBoundary(snapshot).length > users || !cascadeIdle(snapshot))) return true;
+  const status = await nativeStatus(runtime).catch(() => undefined);
+  return Boolean(status && (status.agent_state !== 'idle' || status.tool_confirmation_pending || Number(status.pending_input_count ?? 0) > 0));
+}
+
+/**
+ * Press Enter and re-press within a bounded window if the composer still holds our unsubmitted prompt and agy shows
+ * no sign of having taken it.
+ */
+async function submitComposer(host: AgentHost, control: Control, runtime: Runtime, text: string, hasImages: boolean): Promise<void> {
+  const users = userBoundary(runtime.snapshot).length;
   await control.keys(['Enter']);
   const stillHeld = (screen: string): boolean => {
     if (text) return !emptyComposer(screen) && composerHolds(composerText(screen), text);
@@ -86,6 +103,7 @@ async function submitComposer(host: AgentHost, control: Control, text: string, h
     await delay(wait);
     wait = SUBMIT_RESEND_POLL_MS;
     const final = Date.now() >= deadline;
+    if (await inputTaken(runtime, users)) return;
     const screen = await control.screen().catch(() => undefined);
     if (screen !== undefined) {
       if (stillHeld(screen)) {
@@ -241,5 +259,5 @@ async function dispatch(
   // No fallback send: any error after the fence is reconciled from native USER_INPUT records.
   await pasteImages(host, control, images);
   await pasteText(host, control, text);
-  await submitComposer(host, control, text, images.length > 0);
+  await submitComposer(host, control, runtime, text, images.length > 0);
 }
