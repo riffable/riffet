@@ -8,8 +8,8 @@ describe('redactOutbound', () => {
       `export GITHUB_TOKEN=${github}`,
       'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345" https://user:hunter22@example.com/x?token=abcdefgh1234',
       '"api_key": "qwertyuiopasdf"',
-      '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----',
-      'AKIAABCDEFGHIJKLMNOP',
+      '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----', // privacy: allow fake key the redaction must catch
+      'AKIAABCDEFGHIJKLMNOP', // privacy: allow fake key the redaction must catch
     ].join('\n');
     const { text, hits } = redactOutbound(input);
     expect(text).not.toContain(github);
