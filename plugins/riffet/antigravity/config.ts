@@ -5,8 +5,8 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseSelection } from '@contracts';
 import type { AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
-import { AppError, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
-import { agyRecord } from './protocol.js';
+import { AppError, isVerifiedCliVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
+import { AGY_TESTED_VERSION, agyRecord } from './protocol.js';
 
 export interface AgyProfile {
   readonly executable: string;
@@ -217,8 +217,9 @@ async function write(path: string, value: unknown): Promise<void> {
 }
 
 const ONBOARDING_FIELDS = ['onboardingComplete', 'consumerOnboardingComplete', 'enterpriseOnboardingComplete'] as const;
-// The CLI compatibility range also covers versions whose onboarding was not recorded.
-const ONBOARDING_CACHE_VERSION = '1.5.18';
+// agy records onboarding in this cache from 1.5.18. Copying it is inferred setup state, so it runs only on versions
+// the compatibility suite verified (`cliCapabilityMode`); an untested agy keeps its own onboarding screens.
+const ONBOARDING_CACHE_RANGE = { minimum: '1.5.18', testedThrough: AGY_TESTED_VERSION };
 
 function knownOnboarding(value: Record<string, unknown> | undefined): value is Record<(typeof ONBOARDING_FIELDS)[number], boolean> {
   return Boolean(value && Object.keys(value).length === ONBOARDING_FIELDS.length
@@ -254,7 +255,7 @@ async function inheritOnboarding(profile: AgyProfile, geminiDir: string, cwd: st
     process.env.AGY_ADC_AUTH === 'true' || !await usesLocalKeyring(profile.sourceDir) || !await usesLocalKeyring(geminiDir)
   )) return;
   const result = await runProcess(profile.executable, ['--version'], { cwd, timeoutMs: 5000, maxOutputBytes: 4096 });
-  if (result.code !== 0 || parseVersion(result.stdout)?.text !== ONBOARDING_CACHE_VERSION) return;
+  if (result.code !== 0 || !isVerifiedCliVersion(ONBOARDING_CACHE_RANGE, result.stdout)) return;
   // Another launch or agy itself can have finished setup while the version check was running.
   const current = await json(target);
   if (current && (!knownOnboarding(current) || ONBOARDING_FIELDS.some(key => current[key]))) return;

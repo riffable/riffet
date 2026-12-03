@@ -22,6 +22,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 ## 外部行为
 
 - 解析 Antigravity CLI 外部转录与检查点格式，经 `AgentLaneWriter` 交付服务端时间线。
+- 成员用独立的配置目录时，从用户自己的目录复制 agy 缓存里的引导完成记录，免得 agy 停在首次引导页。只在 1.5.18 起、已验证范围内的版本复制（`config.ts#ONBOARDING_CACHE_RANGE`）；原先只认 1.5.18 一个版本，agy 升级后成员会话都停在引导页。
 
 ## 排障
 
