@@ -1,0 +1,39 @@
+---
+module: plugins
+verify:
+  - pnpm check:plugins
+  - npx vitest run plugins/riffet/avatars plugins/riffet/channel-feishu plugins/riffet/translate
+---
+
+## 职责
+
+内置插件的注册清单与未单独成模块的内置插件：avatars、canvas、trace、translate、channel-feishu；browser 在 `plugins.browser`，cursor、antigravity、code-studio 各有模块文档。
+
+## 入口
+
+- 新增内置插件的服务端部分 → `plugins/index.ts#builtinPlugins`（数组顺序即优先级），包放在 `plugins/<vendor>/<name>/`，`index.ts` 导出带 `manifest` 与 `activate` 的 `Plugin`。
+- 新增客户端视图 → `plugins/web.ts#builtinWebPlugins`，`id` 与服务端清单一致，入口是各包 web 子目录 index.ts 的默认导出。
+- 新增 IM 渠道实现 → `plugins/riffet/channel-feishu/index.ts#channelFeishu` 是参考；平台长连接在 `plugins/riffet/channel-feishu/connection.ts`，卡片在 `plugins/riffet/channel-feishu/cards.ts`，提供方在 `plugins/riffet/channel-feishu/provider.ts#feishuProvider`。
+- 新增消息菜单命令 → `plugins/riffet/translate/index.ts#translate`；译文生成在 `plugins/riffet/translate/translator.ts`。
+- 新增头像风格 → `plugins/riffet/avatars/index.ts#avatars`，绘制在 `plugins/riffet/avatars/seal.ts`。
+- 新增只有视图的插件 → `plugins/riffet/canvas/index.ts#canvas`、`plugins/riffet/trace/index.ts#trace`，绘制代码在各自包的 web 子目录。
+
+## 不变量
+
+- 核心只经 `apps/server/src/plugins/registry.ts` 读 `plugins/index.ts`，只经 `apps/web/src/plugins/registry.ts` 读 `plugins/web.ts`；其他位置不得导入（`pnpm check:plugins`）。
+- 服务端文件只导入 `@riffet/plugin-api`、`@contracts`、Node 内置模块、npm 依赖和本包文件，不导入 `apps/` 或同厂商的其他包；web 子目录只导入 `@riffet/plugin-web`、`@contracts`、npm 依赖和本包文件，不用 Node 与服务端模块。
+- 重依赖在 `activate` 里动态导入（如 `plugins/riffet/channel-feishu/index.ts#channelFeishu` 的 provider），关闭插件时不付出加载成本；视图同理放在 `plugins/web.ts` 的动态导入之后。
+- 状态所有者是核心：账号、绑定与会话归渠道层，模型选择归辅助模型设置，已保存的头像在关闭插件后保留。插件只持有 `activate` 返回对象的生命周期，释放放在 `dispose`（如 `plugins/riffet/translate/index.ts#translate`）。
+- 声明 ID 带插件 ID 前缀（`riffet.<name>/<part>`）；同一个 ID 在服务端清单、web 子目录与 macOS 原生实现里必须一致。
+- `trace` 只读核心的 `/api/sessions/:id/trace`，不存原始 HTTP，且只面向 Web（`clients: ['web']`）；`canvas` 的布局同时被 `apps/macos/scripts/canvas-layout/` 引用，改 `plugins/riffet/canvas/web/flow.ts` 要核对 Mac 画布。
+
+## 外部行为
+
+- `channel-feishu` 依赖飞书/Lark 开放平台的长连接事件、卡片与消息接口（`plugins/riffet/channel-feishu/openapi.ts`）；平台字段变化先在 `plugins/riffet/channel-feishu/normalize.test.ts` 补样例。
+- `translate` 经 `host.models` 调用辅助模型，不持有密钥。
+
+## 排障
+
+- 插件没出现在列表或视图缺失：先核对 `plugins/index.ts` 与 `plugins/web.ts` 两处是否都登记，再跑 `pnpm check:plugins`。
+- 飞书机器人断线或不回复：看 `plugins/riffet/channel-feishu/connection.ts` 的连接状态与 `plugins/riffet/channel-feishu/onboarding.ts` 的凭据状态。同一应用只能有一个 Riffet 实例持有长连接，第二个实例表现为丢消息；关闭插件会断开机器人但保留账号。
+- 翻译卡片停在加载或失败：`plugins/riffet/translate/translator.ts` 的中止与重试路径，`npx vitest run plugins/riffet/translate`。

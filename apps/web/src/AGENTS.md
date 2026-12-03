@@ -29,7 +29,6 @@ Web 工作台根模块：承载壳层装配、多服务器请求层、全局状�
 - 底层目录（`components/ui/`、`sync/`、`lib/`）严禁反向导入 `app/`；`app/workspace/workspaceStore.ts` 严禁回引壳层与面板组件（`pnpm check:layers` 拦截）。
 - 业务请求一律走 `lib/api.ts` 多服务器请求层，禁止在组件里手拼 `/api/`（`pnpm check:servers` 拦截）。
 - `app/Workbench.tsx` 外层 `useWorkspaceCanvas` 与内层 `workspaceMultiPane` 语义独立，不得合并为单一布尔值；`SessionFrame` 组件身份与挂载生命周期保持稳定。
-- 涉及双模式呈现、第二写入者、跨服务器目标或新异步生命周期时，按 `docs/guide/aif.md` §5.1.1 完成三句落点核对再编码。
 
 ## 外部行为
 

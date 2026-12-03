@@ -1,0 +1,40 @@
+---
+module: mobile.shared
+verify:
+  - apps/mobile/gradlew -p apps/mobile :shared:jvmTest
+  - pnpm check:compose
+  - pnpm check:mobile-strings
+  - pnpm check:perf
+  - pnpm gen:theme:check
+  - pnpm gen:icons:check
+---
+
+## 职责
+
+Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控件、会话、输入框、文件、Git、设置、统计、终端等各页，以及各平台的 `expect/actual` 适配。iPhone 与 macOS 不使用这里的界面。
+
+## 入口
+
+- 新增页面或导航路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetApp.kt#RiffetNavigation`，页面进出栈走 `src/commonMain/kotlin/riffet/ui/app/PageStack.kt#PageStack`。
+- 新增返回手势处理 → `src/commonMain/kotlin/riffet/ui/app/PageBackDispatcher.kt#PageBackDispatcher`，不在页面里各自拦截返回。
+- 新增控件、间距、圆角或动效取值 → `src/commonMain/kotlin/riffet/ui/design/DesignTokens.kt#DesignMetrics` 与 `src/commonMain/kotlin/riffet/ui/design/Controls.kt`，`src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt` 由脚本生成。
+- 新增主题配色 → `src/commonMain/kotlin/riffet/theme/RiffetTheme.kt#riffetTheme`，数据由 `pnpm gen:theme` 生成。
+- 新增只在某平台可用的能力 → 在 commonMain 声明 `expect`，各平台源集写 `actual`，不在 commonMain 里判断平台。
+
+## 不变量
+
+- 界面是 `:client` 状态的只读投影；排序、重试、命令 ID 与时间线投影不在这里重算。
+- 页面结构、重组与帧预算受 `pnpm check:compose` 与 `pnpm check:perf` 约束；新页面按页面类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 的控件，不写一次性控件。
+- 用户可见文字走 `composeResources` 与各源集的 `res`，中英文同步，`pnpm check:mobile-strings` 校验。
+- 图标与主题表是生成物，不手改。
+
+## 外部行为
+
+- 依赖 `:client` 的同步、缓存与 API，`:terminal` 的终端模拟，`:contracts` 的数据结构。
+- Android 宿主（`apps/mobile/androidApp`）提供通知、前台服务与设备能力，本模块经接口使用。
+
+## 排障
+
+- 子树被意外重建或行高在稳定后变化：按 `apps/mobile/AGENTS.md` 的排查方法打开 `RiffetLifecycle` 日志。
+- 新增字符串在英文界面显示中文：检查两个语言目录是否都补了键。
+- 设计取值与 Web 不一致：先看 `pnpm gen:theme:check` 与 `pnpm gen:icons:check`，再看是否绕过了 `DesignMetrics`。

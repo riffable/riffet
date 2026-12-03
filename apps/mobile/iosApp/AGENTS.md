@@ -1,0 +1,38 @@
+---
+module: mobile.ios
+verify:
+  - pnpm check:design
+  - pnpm check:perf
+  - pnpm check:a11y
+---
+
+## 职责
+
+iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推送、小组件、快捷指令、Bonjour、配对扫描）与 Swift 侧状态镜像。业务逻辑来自 `RiffetKit`（`:client`）。
+
+## 入口
+
+- 新增应用级状态或命令 → `Riffet/App/Workbench.swift#Workbench`，连接与服务器切换在 `Riffet/App/AppModel.swift#AppModel`。
+- 新增快捷指令 → `Riffet/App/RiffetApp.swift#RiffetShortcuts`。
+- 新增页面类型或控件 → `Riffet/Design/RiffetPages.swift`、`Riffet/Design/RiffetControls.swift`、`Riffet/Design/RiffetGroups.swift`，功能页放 `Riffet/Features/`。
+- 新增系统能力适配 → `Riffet/Platform/` 下单独一个文件。
+- 新增小组件或实时活动 → `RiffetWidgets/`。
+
+## 不变量
+
+- `Workbench` 只镜像 `SessionStore` 的状态；排序、投影、重试与命令 ID 留在 Kotlin，Swift 不重算。
+- 一个 `Workbench` 绑定一个服务器的 `api`，挂起的操作不得用到另一台服务器。
+- 用户可见字符串用 `bundle: .riffet`；导航标题与搜索提示用 `String`，应用内切换语言才能生效。
+- 取值只用 `Riffet/Theme/` 与 `Riffet/Design/` 的变量，工程由 XcodeGen 的 `project.yml` 生成，不手改 `.xcodeproj` 的目标设置。
+
+## 外部行为
+
+- 最低 iOS 18.0；设备令牌存 Keychain，只发给签发源。
+- 后台通知由服务端直接经 APNs 发送，不经中继；未配置密钥时只有前台提醒。
+- 构建、真机安装与验收见 `README.md` 与 `docs/IOS.md`。
+
+## 排障
+
+- 会话列表或长转录卡顿：用 `pnpm perf:ios` 量，不在挂着 XCTest 时量；诊断入口在 `Riffet/Platform/PerfProbe.swift`。
+- 切换服务器后出现旧数据：检查是否有操作持有了旧的 `Workbench.api`。
+- 推送不到：确认 `Riffet/Platform/RiffetPush.swift` 的注册与服务端密钥配置。

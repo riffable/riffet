@@ -17,6 +17,8 @@
 // handed in by the root.
 //
 // Also: apps/server and apps/web do not import each other; what both need lives in packages/.
+// Web and packages: packages/ never imports apps/; web's low-level directories never import app/; a module that
+// has been given a public entry (SEAMS) is reached only through it (docs/guide/aif.md §5.1.1).
 //
 // What breaks these rules today is counted per module pair in scripts/layers-baseline.json: the number of
 // files of the other module the pair reaches into. A pair may not grow and a new pair may not appear.
@@ -76,6 +78,27 @@ const WEB_FORBIDDEN_DESC = {
   'web/workspaceStore -> web/shell-ui': 'workspaceStore owns pane state and may not import Workbench/Sidebar/PaneTabBar/WorkspaceCanvas',
 };
 
+/**
+ * Modules that have been given one public entry (docs/guide/aif.md §5.1.1): code outside `entry` does not import
+ * `internal`. A path ending in `/` is a directory prefix; a file is written without its extension.
+ */
+const SEAMS = [
+  {
+    pair: 'web -> web/lib/api internals',
+    internal: [`${WEB}lib/api/`],
+    entry: [`${WEB}lib/api`, `${WEB}lib/api/`],
+    why: 'transport, reachability and the outbox are reached through lib/api.ts, so an endpoint never re-implements auth, server routing or retries',
+  },
+  {
+    pair: 'web -> web/NativeSession',
+    internal: [`${WEB}app/terminal/NativeSession`],
+    entry: [`${WEB}app/workbenchSession`, `${WEB}app/terminal/`],
+    why: 'NativeSession is assembled once, in app/workbenchSession.tsx#renderWorkbenchSession, for both the single-pane and the multi-pane layout',
+  },
+];
+const matches = (path, prefixes) => prefixes.some(prefix => (prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix));
+const withoutExtension = path => path.replace(/\.(?:[cm]?[jt]s|tsx)$/, '');
+
 const posix = path => path.split(sep).join('/');
 /** The module a server-relative path belongs to. */
 function moduleOf(path) {
@@ -133,6 +156,10 @@ for (const file of files) {
     if (inWeb) {
       if (target.startsWith('apps/server/')) { count('apps/web -> apps/server', target, site); continue; }
       if (!target.startsWith(WEB)) continue;
+      const bare = withoutExtension(target);
+      for (const seam of SEAMS) {
+        if (matches(bare, seam.internal) && !matches(withoutExtension(file), seam.entry)) count(seam.pair, target, site);
+      }
       if (file.startsWith(`${WEB}components/ui/`) && target.startsWith(`${WEB}app/`)) {
         count('web/components/ui -> web/app', target, site);
       } else if (file.startsWith(`${WEB}sync/`) && target.startsWith(`${WEB}app/`)) {
@@ -162,6 +189,8 @@ const sitesOf = targets => [...targets].sort(([a], [b]) => a.localeCompare(b)).m
 const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : {};
 const describe = pair => {
   if (pair in WEB_FORBIDDEN_DESC) return WEB_FORBIDDEN_DESC[pair];
+  const seam = SEAMS.find(seam => seam.pair === pair);
+  if (seam) return seam.why;
   if (pair.startsWith('apps/')) return 'the server and the web app share code through packages/';
   const [from, to] = pair.split(' -> ');
   const [a, b] = [layerOfModule(from), layerOfModule(to)];

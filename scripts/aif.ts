@@ -10,6 +10,7 @@
  *   pnpm aif hooks                      install the commit-msg hook that refuses a fix commit without `Missed:`
  *   pnpm aif coupling [--days 90]       file pairs in different modules that change together without importing each other
  *   pnpm aif sizes [--days 90]          fix share by file size per language, the hotspots, and the size exemptions
+ *   pnpm aif report [--days 30]         weekly report: rework, attribution, review signals, role-host growth (written outside the repo)
  *
  * A module is a directory whose AGENTS.md starts with front matter carrying `module:`. Its files are the
  * directory minus deeper modules. The scope is the paths given, else the working tree's changes (which
@@ -26,7 +27,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, normalize, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -58,7 +59,11 @@ const COVERED = [
   'apps/web/src/',
   'packages/contracts/src/',
   'packages/plugin-api/src/',
+  'packages/plugin-web/src/',
   'packages/timeline/src/',
+  'plugins/',
+  'apps/macos/Riffet/',
+  'apps/mobile/',
 ];
 
 /**
@@ -81,7 +86,6 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
   { when: /^(packages\/plugin|plugins\/|apps\/server\/src\/plugins)/, run: 'pnpm check:plugins' },
   { when: /\.md$/, run: 'pnpm check:docs' },
   { when: /(^|\/)AGENTS\.md$|^scripts\/aif/, run: 'pnpm check:modules' },
-  { when: /^(?:apps\/server\/src\/backends\/|plugins\/riffet\/(?:antigravity|cursor)\/|scripts\/cli-compat\/)/, run: 'pnpm cli:compat check-manifest' },
 ];
 
 type CoChange = { when: string; with: string[]; reason: string };
@@ -328,16 +332,19 @@ function context(paths: string[]) {
   for (const [module] of touched) guides.delete(module.doc);
   if (guides.size) out.push(`目录规则与上级模块（开工前读）：${[...guides].join('、')}`, '');
   const full = [...touched].map(([module, own]) => [`# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`, module.body.trim(), recordingSummary(module), module.verify.length ? `验证：${module.verify.join('；')}` : null].filter(Boolean).join('\n\n'));
-  const brief = [...touched].map(([module, own]) => {
-    // Under token pressure, keep 入口 (extension landing spots) and 不变量 (state ownership) in full before compressing other sections.
+  // Under token pressure, shrink in steps and keep 入口 (landing spots) and 不变量 (state ownership) longest:
+  // those two in full with the rest as bullet leads; every bullet as a lead; only those two as leads; headings.
+  const PRIORITY = new Set(['入口', '不变量']);
+  const lead = (line: string) => line.replace(/^(\s*-\s[^：:。]{0,60}).*$/, '$1…');
+  const shrink = (module: Module, own: string[], keep: (section: string) => 'full' | 'lead' | 'drop') => {
     let section = '';
     const kept: string[] = [];
     for (const line of module.body.split('\n')) {
       const heading = /^##\s+(.+?)\s*$/.exec(line);
       if (heading) { section = heading[1]!; kept.push(line); continue; }
       if (!/^\s*-\s/.test(line)) continue;
-      if (section === '入口' || section === '不变量') kept.push(line);
-      else kept.push(line.replace(/^(\s*-\s[^：:。]{0,60}).*$/, '$1…'));
+      const mode = keep(section);
+      if (mode !== 'drop') kept.push(mode === 'full' ? line : lead(line));
     }
     return [
       `# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`,
@@ -345,16 +352,23 @@ function context(paths: string[]) {
       recordingSummary(module),
       module.verify.length ? `验证：${module.verify.join('；')}` : null,
     ].filter(Boolean).join('\n');
-  });
+  };
+  const levels: ((section: string) => 'full' | 'lead' | 'drop')[] = [
+    (section) => (PRIORITY.has(section) ? 'full' : 'lead'),
+    () => 'lead',
+    (section) => (PRIORITY.has(section) ? 'lead' : 'drop'),
+    () => 'drop',
+  ];
+  const shrunk = levels.map((keep) => [...touched].map(([module, own]) => shrink(module, own, keep)));
   const tail: string[] = [];
   for (const { module, rule, missing } of hits) tail.push(`同改：改了 \`${rule.when}\`（${module.id}），还没动 ${missing.map((path) => `\`${path}\``).join('、')}。${rule.reason}`);
   const unowned = files.filter((file) => SOURCE.test(file) && !moduleOf(modules, file));
   if (unowned.length) tail.push(`未归属模块的源文件 ${unowned.length} 个（模块尚未覆盖，按目录规则处理）。`);
   // The cap covers everything printed; the co-change and coverage lines are kept, the module text shrinks.
   const budget = CONTEXT_TOKENS - tokens([...out, ...tail].join('\n'));
-  const headings = [...touched].map(([module, own]) => [`# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`, ...module.body.split('\n').filter((line) => /^##\s/.test(line)), module.verify.length ? `验证：${module.verify.join('；')}` : null].filter(Boolean).join('\n'));
-  const bodyText = [full, brief, headings].map((parts) => parts.join('\n\n')).find((text) => tokens(text) <= budget);
-  out.push(bodyText ?? headings.join('\n\n'));
+  const candidates = [full, ...shrunk].map((parts) => parts.join('\n\n'));
+  const bodyText = candidates.find((text) => tokens(text) <= budget);
+  out.push(bodyText ?? candidates.at(-1)!);
   if (bodyText !== full.join('\n\n')) out.push('', `（模块说明超过 ${CONTEXT_TOKENS} token，已缩短；全文见模块文档。）`);
   if (tail.length) out.push('', ...tail);
   console.log(out.join('\n').trim());
@@ -605,8 +619,7 @@ function importsOf(file: string): Set<string> {
  * modules) changed by the same commits while neither imports the other. Commits touching more than
  * 30 source files are left out: a sweep says nothing about a pair.
  */
-function coupling(args: string[]) {
-  const days = Number(args[args.indexOf('--days') + 1]) || 90;
+function couplingRows(days: number) {
   const { modules } = loadModules();
   const ownerOf = (file: string) => moduleOf(modules, file)?.id ?? file.split('/').slice(0, file.startsWith('apps/') ? 2 : 1).join('/');
   const log = git('log', `--since=${days}.days`, '--no-merges', '--format=@@%h', '--name-only');
@@ -622,17 +635,25 @@ function coupling(args: string[]) {
       pairs.set(key, (pairs.get(key) ?? 0) + 1);
     }
   }
-  const rows = [...pairs].map(([key, together]) => {
+  return [...pairs].map(([key, together]) => {
     const [a, b] = key.split('\0') as [string, string];
     const strength = together / Math.min(changes.get(a)!, changes.get(b)!);
-    return { a, b, together, strength };
+    return { a, b, together, strength, ownerA: ownerOf(a), ownerB: ownerOf(b) };
   }).filter((row) => row.together >= 3 && row.strength >= 0.5)
     .filter((row) => !importsOf(row.a).has(row.b.replace(/\.(ts|tsx|mts|mjs)$/, '')) && !importsOf(row.b).has(row.a.replace(/\.(ts|tsx|mts|mjs)$/, '')))
     .sort((x, y) => y.together * y.strength - x.together * x.strength).slice(0, 25);
-  console.log(`变更耦合（近 ${days} 天，跨模块，互不导入，共同修改 ≥ 3 次且占较少一方的一半以上）：`);
-  for (const row of rows) console.log(`${String(row.together).padStart(3)}× ${(row.strength * 100).toFixed(0).padStart(3)}%  ${row.a} [${ownerOf(row.a)}]  ↔  ${row.b} [${ownerOf(row.b)}]`);
+}
+const COUPLING_TITLE = (days: number) => `变更耦合（近 ${days} 天，跨模块，互不导入，共同修改 ≥ 3 次且占较少一方的一半以上）`;
+const COUPLING_HINT = '跨端契约（服务端 ↔ 客户端）的耦合是预期的；其余每一对先找原因：能从结构上消除就消除，消除不了写成同改规则，找不到原因就复核模块边界。';
+const couplingLine = (row: ReturnType<typeof couplingRows>[number]) => `${String(row.together).padStart(3)}× ${(row.strength * 100).toFixed(0).padStart(3)}%  ${row.a} [${row.ownerA}]  ↔  ${row.b} [${row.ownerB}]`;
+
+function coupling(args: string[]) {
+  const days = Number(args[args.indexOf('--days') + 1]) || 90;
+  const rows = couplingRows(days);
+  console.log(`${COUPLING_TITLE(days)}：`);
+  for (const row of rows) console.log(couplingLine(row));
   if (!rows.length) console.log('（无）');
-  console.log('\n跨端契约（服务端 ↔ 客户端）的耦合是预期的；其余每一对先找原因：能从结构上消除就消除，消除不了写成同改规则，找不到原因就复核模块边界。');
+  console.log(`\n${COUPLING_HINT}`);
 }
 
 interface Baseline { lines: Record<string, number>; exempt: Record<string, { limit: number; reason: string }> }
@@ -647,8 +668,8 @@ function readBaseline(): Baseline {
  * It is a correlation (the large files are also the central ones), read as a trend. Then the hotspots,
  * changes × lines, which decide what to split, and the exemptions with their reasons.
  */
-function sizes(args: string[]) {
-  const days = Number(args[args.indexOf('--days') + 1]) || 90;
+/** Non-test source files changed at least three times in the window, with their size and fix count. */
+function churn(days: number) {
   const log = git('log', `--since=${days}.days`, '--no-merges', '--format=@@%s', '--name-only');
   const touched = new Map<string, { changes: number; fixes: number }>();
   for (const block of log.split('@@').slice(1)) {
@@ -661,11 +682,16 @@ function sizes(args: string[]) {
       touched.set(file, entry);
     }
   }
-  const rows = [...touched].filter(([, entry]) => entry.changes >= 3).flatMap(([file, entry]) => {
+  return [...touched].filter(([, entry]) => entry.changes >= 3).flatMap(([file, entry]) => {
     const text = readFileSync(join(root, file), 'utf8');
     if (isGeneratedSource(file, text)) return [];
     return [{ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), ...entry, language: /\.swift$/.test(file) ? 'Swift' : /\.kt$/.test(file) ? 'Kotlin' : 'TypeScript' }];
   });
+}
+
+function sizes(args: string[]) {
+  const days = Number(args[args.indexOf('--days') + 1]) || 90;
+  const rows = churn(days);
   const buckets: Array<[string, number, number]> = [['< 300', 0, 300], [`300–${LINE_LIMIT}`, 300, LINE_LIMIT], [`${LINE_LIMIT}–1500`, LINE_LIMIT, 1500], ['≥ 1500', 1500, Infinity]];
   console.log(`文件大小与修复比例（近 ${days} 天，改动 ≥ 3 次的非测试文件；相关不等于因果）：`);
   for (const language of ['TypeScript', 'Swift', 'Kotlin']) {
@@ -689,6 +715,128 @@ function sizes(args: string[]) {
   if (!Object.keys(exempt).length) console.log('  （无）');
 }
 
+/** The role hosts of docs/guide/aif.md §5.1.1: composition hosts, feature coordinators and the web transport. */
+const ROLE_HOSTS = [
+  { file: 'apps/server/src/app.ts', client: 'server' },
+  { file: 'apps/web/src/app/Workbench.tsx', client: 'web' },
+  { file: 'apps/web/src/app/terminal/NativeSession.tsx', client: 'web' },
+  { file: 'apps/web/src/lib/api.ts', client: 'web' },
+  { file: 'apps/macos/Riffet/App/Workbench.swift', client: 'mac' },
+  { file: 'apps/macos/Riffet/Features/Transcript/TranscriptController.swift', client: 'mac' },
+  { file: 'apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/RiffetApp.kt', client: 'mobile' },
+  { file: 'apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionStore.kt', client: 'mobile' },
+];
+
+/**
+ * The weekly report (docs/guide/aif.md §5.8): rework and fix attribution per module, the review signals of
+ * §5.1.1, role-host growth, hotspots, change coupling, recordings and exemptions. Written outside the
+ * repository (it is public; the report is the reader's own trend data).
+ */
+function report(args: string[]) {
+  const days = Number(args[args.indexOf('--days') + 1]) || 30;
+  const outArg = args.includes('--out') ? args[args.indexOf('--out') + 1] : undefined;
+  const { modules, problems } = loadModules();
+  if (problems.length) fail(problems);
+  const since = `--since=${days}.days`;
+  type Commit = { sha: string; subject: string; body: string; files: { file: string; added: number; removed: number }[] };
+  const commitsIn: Commit[] = git('log', since, '--no-merges', '--numstat', '--format=%x1e%h%x1f%s%x1f%B%x1f').split('\x1e').slice(1).map((record) => {
+    const [sha = '', subject = '', body = '', stats = ''] = record.split('\x1f');
+    const files = stats.split('\n').flatMap((line) => {
+      const [added, removed, path] = line.split('\t');
+      // A rename prints as `dir/{old => new}/file` or `old => new`; count it under the new path.
+      const file = path?.replace(/\{[^{}]*? => ([^{}]*)\}/g, '$1').replace(/^.* => /, '').replace(/\/{2,}/g, '/');
+      return file ? [{ file, added: Number(added) || 0, removed: Number(removed) || 0 }] : [];
+    });
+    return { sha, subject, body, files };
+  });
+  const isFix = (commit: Commit) => /^fix[(!:]/.test(commit.subject);
+  const isFeat = (commit: Commit) => /^feat[(!:]/.test(commit.subject);
+  const out: string[] = [`# AIF 报告（近 ${days} 天，${new Date().toISOString().slice(0, 10)}）`, '', `${commitsIn.length} 个提交，fix ${commitsIn.filter(isFix).length} 个。指标只看趋势，不设门槛（§2）。`];
+
+  // Rework and attribution per module.
+  const perModule = new Map<string, { commits: number; fixes: number; missed: Map<string, string[]> }>();
+  for (const commit of commitsIn) {
+    const owners = new Set(commit.files.filter(({ file }) => SOURCE.test(file) && !TEST.test(file)).map(({ file }) => moduleOf(modules, file)?.id).filter((id): id is string => !!id));
+    const missed = isFix(commit) ? missedOf(`${commit.subject}\n${commit.body}`)?.missed : undefined;
+    for (const id of owners) {
+      const entry = perModule.get(id) ?? { commits: 0, fixes: 0, missed: new Map() };
+      entry.commits += 1;
+      if (isFix(commit)) {
+        entry.fixes += 1;
+        for (const kind of (missed ?? '未标注').split(/[,\s]+/).filter(Boolean)) entry.missed.set(kind, [...(entry.missed.get(kind) ?? []), commit.sha]);
+      }
+      perModule.set(id, entry);
+    }
+  }
+  out.push('', '## 模块返工与修复归因', '', '| 模块 | 提交 | fix | 返工率 | 归因 |', '|---|---:|---:|---:|---|');
+  for (const [id, entry] of [...perModule].sort(([, a], [, b]) => b.fixes - a.fixes || b.commits - a.commits)) {
+    const missed = [...entry.missed].map(([kind, shas]) => `${kind} ${shas.length}`).join('，') || '—';
+    out.push(`| ${id} | ${entry.commits} | ${entry.fixes} | ${((entry.fixes / entry.commits) * 100).toFixed(0)}% | ${missed} |`);
+  }
+
+  // Review signals (§5.1.1): what a reviewer should open, not a gate. A module's three latest attributed fixes
+  // sharing one kind is a streak; the kinds' remedies are in §5.6.
+  const signals: string[] = [];
+  for (const [id, entry] of perModule) {
+    const position = (sha: string) => commitsIn.findIndex((commit) => commit.sha === sha);
+    const kindsOf = new Map<string, Set<string>>();
+    for (const [kind, shas] of entry.missed) if (kind !== '未标注') for (const sha of shas) kindsOf.set(sha, (kindsOf.get(sha) ?? new Set()).add(kind));
+    const latest = [...kindsOf.keys()].sort((a, b) => position(a) - position(b)).slice(0, 3);
+    const shared = latest.length === 3 ? [...kindsOf.get(latest[0]!)!].filter((kind) => kind !== 'logic' && latest.every((sha) => kindsOf.get(sha)!.has(kind))) : [];
+    if (shared.length) signals.push(`${id}：最近 3 个 fix 都归因为 \`${shared.join('、')}\`（${latest.join(' ')}），按 §5.6 加强对应环节。`);
+  }
+  const baseline = readBaseline();
+  for (const [file, recorded] of Object.entries(baseline.lines)) {
+    if (!existsSync(join(root, file))) continue;
+    const text = readFileSync(join(root, file), 'utf8');
+    const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+    if (lines > recorded) signals.push(`基线文件增长：${file} ${recorded} → ${lines} 行，核对新增内容的所有者（§5.1.1 所有权五问）。`);
+  }
+  const hostGrowth = ROLE_HOSTS.flatMap(({ file, client }) => {
+    if (!existsSync(join(root, file))) return [];
+    const changes = commitsIn.flatMap((commit) => commit.files.filter((entry) => entry.file === file));
+    return [{ file, client, commits: changes.length, added: changes.reduce((n, e) => n + e.added, 0), removed: changes.reduce((n, e) => n + e.removed, 0) }];
+  });
+  for (const host of hostGrowth) if (host.added - host.removed >= 300) signals.push(`宿主净增长：${host.file} +${host.added - host.removed} 行（${host.commits} 个提交），核对是否有新状态或生命周期应移出宿主。`);
+  // Hosts of one client touched by one feature: the shape of "the same action written once per layout".
+  const feats = commitsIn.filter(isFeat);
+  const hostsOf = (commit: Commit) => ROLE_HOSTS.filter(({ file }) => commit.files.some((entry) => entry.file === file));
+  const sameClient = feats.filter((commit) => {
+    const clients = hostsOf(commit).map(({ client }) => client).filter((client) => client !== 'server');
+    return clients.length !== new Set(clients).size;
+  });
+  for (const commit of sameClient.slice(0, 8)) signals.push(`同一端的多个宿主在一个 feat 里一起改：${commit.sha} ${commit.subject}（${hostsOf(commit).map(({ file }) => file.split('/').pop()).join('、')}），核对同一动作是否写了两份。`);
+  if (sameClient.length > 8) signals.push(`……另有 ${sameClient.length - 8} 个同类 feat。`);
+  out.push('', '## Review 信号', '', ...(signals.length ? signals.map((line) => `- ${line}`) : ['（无）']));
+  const untagged = commitsIn.filter((commit) => isFix(commit) && !missedOf(`${commit.subject}\n${commit.body}`)?.missed).length;
+  if (untagged) out.push('', `${untagged} 个 fix 没有 \`Missed:\` 尾注（${MISSED_REQUIRED_FROM} 之前的提交不要求），不计入归因信号。`);
+  out.push('', '「两种模式新增相似 JSX」「同一副作用出现两处」「增长集中在转发壳」需要读代码判断，从上面的宿主增长和同端多宿主 feat 入手。');
+
+  // Role-host growth and the 2.0 effect measure: role hosts touched per feature commit.
+  out.push('', '## 宿主与入口数', '', '| 宿主 | 提交 | 增 | 删 |', '|---|---:|---:|---:|');
+  for (const host of hostGrowth) out.push(`| ${host.file} | ${host.commits} | ${host.added} | ${host.removed} |`);
+  const mean = feats.length ? feats.reduce((sum, commit) => sum + hostsOf(commit).length, 0) / feats.length : 0;
+  out.push('', `feat 提交 ${feats.length} 个，平均每个改动 ${mean.toFixed(2)} 个宿主；同一端改动多个宿主的 ${sameClient.length} 个（§5.1.1「同类改动修改入口数」，看趋势，越低越好）。`);
+
+  // Hotspots, coupling, recordings, exemptions.
+  out.push('', '## 热点（改动次数 × 行数，前 20）', '', '| 改动 | fix | 行数 | 文件 |', '|---:|---:|---:|---|');
+  for (const row of churn(days).sort((a, b) => b.changes * b.lines - a.changes * a.lines).slice(0, 20)) out.push(`| ${row.changes} | ${row.fixes} | ${row.lines} | ${row.file} |`);
+  const couplings = couplingRows(days);
+  out.push('', `## ${COUPLING_TITLE(days)}`, '', ...(couplings.length ? ['```', ...couplings.map(couplingLine), '```'] : ['（无）']), '', COUPLING_HINT);
+  out.push('', '## 录制数据', '');
+  for (const module of modules.filter((m) => m.recordings)) out.push(`- ${module.id}：${recordingSummary(module) ?? '（无）'}`);
+  out.push('', '## 豁免（复核原因是否仍成立）', '');
+  for (const [file, entry] of Object.entries(baseline.exempt)) out.push(`- ${file}（上限 ${entry.limit}）：${entry.reason}`);
+  if (!Object.keys(baseline.exempt).length) out.push('（无）');
+  out.push('', '首次编辑前调用数与验证失败数要等 `tool_calls` 记录目标路径（§2、阶段 2），本报告暂不含。');
+
+  const dir = outArg ? resolve(outArg) : join(homedir(), '.local/share/riffet/aif');
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, `report-${new Date().toISOString().slice(0, 10)}.md`);
+  writeFileSync(target, `${out.join('\n')}\n`);
+  console.log(`${target}\n${signals.length} 条 Review 信号；feat 平均改动 ${mean.toFixed(2)} 个宿主，同一端多宿主 ${sameClient.length} 个。`);
+}
+
 const isMain = Boolean(process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url));
 if (isMain) {
   const [command, ...rest] = process.argv.slice(2);
@@ -708,8 +856,9 @@ if (isMain) {
   else if (command === 'hooks') installHooks();
   else if (command === 'coupling') coupling(rest);
   else if (command === 'sizes') sizes(rest);
+  else if (command === 'report') report(rest);
   else {
-    console.error('usage: tsx scripts/aif.ts modules | context [path...] | verify [path...] [--dry-run] | check [--update [--add <path>]] | commits <base>..<head> | hooks | coupling [--days N] | sizes [--days N]');
+    console.error('usage: tsx scripts/aif.ts modules | context [path...] | verify [path...] [--dry-run] | check [--update [--add <path>]] | commits <base>..<head> | hooks | coupling [--days N] | sizes [--days N] | report [--days N] [--out dir]');
     process.exit(2);
   }
 }

@@ -2,6 +2,8 @@
 
 For a workbench feature, note the owner question it answers, the existing or new assistant capability, and which conversations may use it.
 
+If the change adds a second writer to existing state, a second layout or presentation mode, cross-server target selection, a new persisted or async lifecycle, or a new assumption about a CLI, hook or SQLite schema, answer in three lines ([AIF §5.1.1](../docs/guide/aif.md)): the `file#symbol` it reuses; who owns the new state and when it is released; the existing scenario or replay that verifies it.
+
 ## Checks
 
 - [ ] `pnpm typecheck` and `pnpm test` pass

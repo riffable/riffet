@@ -1,0 +1,40 @@
+---
+module: mobile.client
+verify:
+  - apps/mobile/gradlew -p apps/mobile :client:jvmTest
+  - pnpm check:perf
+  - pnpm check:compose
+  - pnpm gen:timeline-fixtures:check
+---
+
+## 职责
+
+KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`mobile.timeline.core`）之外的部分：HTTP/SSE 客户端与 API 方法、连接与配对、传输信任、本地缓存、本地化文案、统计与各平台宿主适配。Android、iOS 与 macOS 共用。
+
+## 入口
+
+- 新增服务端接口方法 → `src/commonMain/kotlin/riffet/shared/RiffetApi.kt` 同目录下按领域分文件的 `RiffetApi*.kt`，路径登记在 `src/commonMain/kotlin/riffet/shared/ServerRoutes.kt#ServerRoutes`。
+- 新增连接或重连行为 → `src/commonMain/kotlin/riffet/shared/RiffetConnection.kt#RiffetConnection`。
+- 新增 SSE 同步帧 → `src/commonMain/kotlin/riffet/shared/SyncStream.kt#decodeSyncFrame`。
+- 新增本地缓存 → `src/commonMain/kotlin/riffet/cache/ListCache.kt#ListCache` 或 `src/commonMain/kotlin/riffet/cache/TimelineCache.kt#TimelineCache` 的同类写法，大小受 `:contracts` 的预算约束。
+- 新增平台差异 → `src/commonMain/kotlin/riffet/shared/Platform.kt` 声明接口，各源集（`androidMain`、`appleMain`、`iosMain`、`macosMain`、`jvmMain`）提供实现。
+- 新增面向原生 UI 的展示模型 → `src/commonMain/kotlin/riffet/ui/` 下对应子目录。
+
+## 不变量
+
+- 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定；设备令牌只发给签发它的源，401 后停止订阅与轮询。
+- 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
+- 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
+- 本模块不依赖任何 UI 框架；Compose 与 SwiftUI 只消费这里的状态。
+- 新增数据结构放 `:contracts`，不在这里重复定义线上格式。
+
+## 外部行为
+
+- 与服务端经 HTTP 与 SSE 通信，契约与服务端 `packages/contracts` 同步。
+- iOS 与 macOS 以 `RiffetKit.framework` 嵌入使用，Android 作为 Gradle 依赖使用。
+
+## 排障
+
+- 切换网络或服务器后停在旧连接：看 `RiffetConnection` 的重连与 `TransportPins` 的主机比对。
+- 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
+- 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。

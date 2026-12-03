@@ -1,0 +1,35 @@
+---
+module: mobile.android
+verify:
+  - pnpm check:perf
+  - pnpm check:mobile-strings
+---
+
+## 职责
+
+Android 应用壳：进程与前台服务、通知、系统入口、无障碍与设备能力执行。界面在 `:shared`，同步与 API 在 `:client`。
+
+## 入口
+
+- 新增后台监听或通知触发 → `src/main/kotlin/riffet/android/RiffetHost.kt#RiffetHost`，通知构造在 `src/main/kotlin/riffet/android/RiffetNotifier.kt#RiffetNotifier`。
+- 新增前台服务行为 → `src/main/kotlin/riffet/android/RiffetSyncService.kt#RiffetSyncService`。
+- 新增设备能力 → `src/main/kotlin/riffet/android/RiffetDevice.kt#RiffetDevice`，需要本人确认的动作经 `src/main/kotlin/riffet/android/ScreenActionGate.kt#ScreenActionGate`。
+- 新增预约唤醒 → `src/main/kotlin/riffet/android/DeviceLeases.kt#AndroidLeaseScheduler`。
+- 新增启动入口或快捷方式 → `src/main/kotlin/riffet/android/RiffetActivity.kt` 与 `src/main/kotlin/riffet/android/RiffetShortcuts.kt`。
+
+## 不变量
+
+- 会话仓库与列表轮询归 `RiffetHost` 持有，页面销毁不关闭；前台服务（`src/main/kotlin/riffet/android/RiffetHost.kt#syncKeepAlive`）在三种情况下保留：有回合进行、Agent 可能调用这台设备、App 在前台且会话流打开；三者都不成立后再留 `STOP_GRACE_MILLIS`（15 秒）让回合结束的通知读完回复。
+- 设备能力只在服务端授权且本人确认之后执行；无障碍服务只处理这类动作，不读取其他内容。
+- 不依赖 FCM 等公网推送中继，通知来自应用自己观察到的变化。
+- 用户可见文字走 `res`，中英文同步。
+
+## 外部行为
+
+- 需要通知、前台服务与按需开启的无障碍权限；签名只用仓库 debug keystore。
+- 设计见 `docs/MOBILE.md` 与 `docs/DEVICES.md`。
+
+## 排障
+
+- 后台收不到完成通知：看 `RiffetSyncService` 是否因无进行中回合而停止，以及系统电池限制。
+- 切网络后连接停在旧状态：看 `RiffetHost` 的网络回调与 `:client` 的重连。

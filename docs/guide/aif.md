@@ -154,8 +154,8 @@ co-change:
 - 声明合法：`module` 唯一，正文恰好是上述五节且不超过 80 行，`verify` 引用的脚本和路径存在；
 - 锚点存在：正文和 `co-change` 中的 `文件#符号` 指向的文件存在、符号出现在文件里；正文里反引号括起的源文件路径和以 `/` 结尾的目录也必须存在；
 - 单文件行数：不在基线里的手写源文件不超过 1000 行（不含测试、录制数据与由 `gen:*` 生成的文件），超过就拦下（error）。现存超限记在 `scripts/aif-baseline.json`：历史基线文件继续增长时由 `check:modules` 与 `verify` 给出警告（warning），不直接阻塞提交，避免在无关功能里被迫手调基线；拆分按 `pnpm aif sizes` 热点排期推进，基线仍只减不增（`--update` 降低基线、删掉回到 1000 行以下的项，`--update --add <路径>` 登记存量超限文件）。有意保持较大的文件（内聚的状态机、协议定义、预算声明表）记在同一文件的 `exempt`，写明上限与原因，超过上限直接拦下（error）。生成文件由文件名前缀/后缀（`.generated.`）或文件头声明自动排除，改由对应 `gen:*:check` 校验。拆分只沿真实边界：状态归属、无状态计算、对外协议，不为凑数新建模块。1000 来自经验，`aif sizes` 按语言重算文件大小与修复比例的关系，用来复核这条线（见 §10）。Swift 与 Kotlin 目前看不出大小与修复比例的关系，1000 对它们只拦新增的大文件、不作拆分依据；某种语言的曲线若出现稳定的拐点，再给它单独的线；
-- 覆盖：`apps/server/src` 下每个源文件都属于某个模块（阶段 1 起）。服务端根模块 `apps/server/src/AGENTS.md` 承接没有自己文档的目录；修复集中的目录各有模块文档。Web、插件、公共包与原生客户端按 Wave 1–3 逐块加入覆盖范围（`scripts/aif.ts` 的 `COVERED`）；
-- 依赖边界：服务端六层继续由 `scripts/check-layers.mjs` 的 `LAYERS` 约束；2.0 起 `check:layers` 同时解析 Web 的 `@/` 与工作区别名，并守住首批三类边界：`packages/` 不反向引用 `apps/`、Web 底层（`components/ui`、`sync`、`lib`、`workspaceStore`）不回引页面与壳层，以及已开缝模块的公开入口。
+- 覆盖：`scripts/aif.ts` 的 `COVERED` 列出的目录里，每个手写源文件都属于某个模块：服务端（阶段 1）、Web 与 `packages/*/src`（2026-12-02）、内置插件、Mac 的 `apps/macos/Riffet/` 与 `apps/mobile/`（2026-12-03）。各端的根模块（如 `apps/server/src/AGENTS.md`、`apps/macos/Riffet/AGENTS.md`、`plugins/AGENTS.md`）承接没有自己文档的目录；修复集中的目录各有模块文档。`apps/macos/AGENTS.md`、`apps/mobile/AGENTS.md` 是目录规则，不是模块，`aif context` 把它们列为上级规则；
+- 依赖边界：服务端六层继续由 `scripts/check-layers.mjs` 的 `LAYERS` 约束；2.0 起 `check:layers` 同时解析 Web 的 `@/` 与工作区别名，并守住首批三类边界：`packages/` 不反向引用 `apps/`；Web 底层（`components/ui`、`sync`、`lib`、`workspaceStore`）不回引页面与壳层；已开缝模块只经公开入口使用（`check-layers.mjs` 的 `SEAMS`：`lib/api/*` 只经 `lib/api.ts`，`app/terminal/` 以外只有 `app/workbenchSession.tsx#renderWorkbenchSession` 能装配 `NativeSession`）。新开一条缝时，在同一改动里把它登记进 `SEAMS`。
 
 ### 5.1.1 AIF 2.0：架构角色、落点与设计前置
 
@@ -186,7 +186,7 @@ co-change:
 |---|---|
 | Error（拦截） | 已覆盖目录的手写源文件无模块归属；锚点或 `verify` 失效；`check:layers` 新增越界依赖；`gen:*:check` 失败；未登记基线的新文件超过 1000 行；`exempt` 超过声明上限 |
 | Warning（提示） | 历史基线文件继续增长；`co-change` 命中；`verify` 提示基线大文件本次增长行数 |
-| Review 信号 | 两种模式新增相似 JSX、同一副作用出现两处、增长集中在转发壳、单模块 `Missed:` 连续聚集 |
+| Review 信号（`pnpm aif report`） | 单模块最近 3 个已归因的 fix 属同一类（`logic` 除外）；基线文件增长；角色宿主在窗口内净增 ≥ 300 行；同一端的多个角色宿主在一个 feat 里一起改。两种模式新增相似 JSX、同一副作用出现两处、增长集中在转发壳要读代码判断，从后两项入手 |
 
 ### 5.2 依赖与变更耦合
 
@@ -235,7 +235,7 @@ co-change:
 
 rollout 通道：同一次录制里 CLI 写下的 rollout 文件，按解析器实际读取的记录类型白名单保留（`ROLLOUT_KEEP`），去掉 base 与 developer 指令、注入用户消息的环境与指令段落、world state 和名称含 instructions 的字段；回放测试把它交给用量、上下文、计划、压缩与分享的解析函数，比对规整后的输出。
 
-当前覆盖：Codex 在 0.167.2 上有 App Server 与 rollout 两个通道、三个场景（单回合回答、执行命令、两回合）；Claude Code 在 2.1.322 上有转写与 hook 录制（9 个场景：`answer`、`tool`、`approval`、`interrupt`、`subagent`、`compact`、`resume`、`clear`、`stop-failure`，回放同时校验 `interrupt` 实际发出 `C-c`），屏幕录制覆盖 2.1.302 与 2.1.322 两个版本。Codex 的 hook、审批与中断场景、Claude 首字前中断场景以及其余后端待补录。
+当前覆盖：Codex 在 0.167.2 与 0.172.0 上有 App Server（含 hook 载荷）与 rollout 两个通道、8 个场景（`answer`、`command`、`two-turns`、`approval`、`interrupt`、`resume`、`reconnect`、`profile-switch`），TRAE 在 0.213.1 与 0.217.0 上另有一套；Claude Code 在 2.1.322 与 2.1.332 上有转写与 hook 录制（10 个场景：`answer`、`tool`、`approval`、`approval-stop`、`interrupt`、`subagent`、`compact`、`resume`、`clear`、`stop-failure`，回放同时校验 `interrupt` 实际发出 `C-c`），屏幕录制覆盖 2.1.302、2.1.322 与 2.1.332。Claude 首字前中断场景以及其余后端待补录。
 
 **同步协议**。`gen:timeline-fixtures` 已为 Kotlin 解码器提供共享测试数据，扩展到 Web 的 TypeScript 消费方，使两套客户端逻辑用同一份数据测试。
 
@@ -298,7 +298,7 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 
 ### 5.8 演进报告
 
-`pnpm aif report` 汇总 §2 的指标、热点、变更耦合、CLI 漂移、待复核项与待删除项。输出写在本地数据目录，不进仓库，因为仓库公开、会话数据属于个人。由一个 Riffet 自动化任务每周运行一次并通知。报告用于两件事：决定改造优先级；对比改造前后同一模块的变化。
+`pnpm aif report [--days 30] [--out 目录]` 汇总按模块的返工率与修复归因、§5.1.1 的 Review 信号、角色宿主的增长与「每个 feat 改动的宿主数」、热点、变更耦合、录制覆盖与豁免。输出写在 `~/.local/share/riffet/aif/`，不进仓库，因为仓库公开、会话数据属于个人。由团队成员「AIF 维护」每周运行并分诊（见 §7 的 2.0 进展）。报告用于两件事：决定改造优先级；对比改造前后同一模块的变化。尚未包含：CLI 漂移（仍由 `pnpm record <后端> all --check` 单独运行）、首次编辑前调用数与验证失败数（要等 `tool_calls` 记录目标路径）、锚点复核与规则触发计数（§5.3、§5.7）。
 
 ## 6. 优先改造的模块
 
@@ -340,6 +340,12 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 - Claude runtime 拆分六步完成（[进展](claude-runtime-split.md#7-进展)）：`runtime.ts` 2756 → 665 行，拆出 7 个各自持有状态的类；每一步 325 个测试（含录制回放）不改断言通过。
 - 未完成：Codex `index.ts`（1470 行）与 `transcript-source.ts`（1068 行）仍超限；拆分后 30 天的返工率对比；Claude `/clear` 后首条发送得不到确认的疑似问题，待另一会话提交 `index.ts` 的改动后复查。
 
+AIF 2.0 进展（2026-12-03）：
+- 已完成：§5.1.1 的角色、所有权五问与检查分级；单窗格与双窗格共用 `app/workbenchSession.tsx#renderWorkbenchSession`；`check:layers` 的三类 Web 与公共包边界，其中公开入口由 `SEAMS` 登记；覆盖扩到全部 `packages/*/src`、内置插件、Mac 与移动端（40 个模块，新纳入的 20 个超限文件进基线）；`aif context` 超预算时按「入口与不变量全文 → 全部条目缩为开头 → 只留入口与不变量开头 → 只留标题」逐级缩短，修正了 12-02 版本把 `server.native`、`server.backends.claude`、`server.workspace` 缩成只剩标题的问题；`aif report` 输出 Review 信号与宿主入口数；根 `AGENTS.md` 与 PR 模板写入三句核对。
+- 首份报告（2026-12-03，近 30 天）：`server.routes`、`web.session`、`server.backends.codex` 最近 3 个 fix 都是 `invariant`；`Workbench.tsx`、`app.ts`、`RiffetApp.kt` 净增 857、613、490 行；340 个 feat 平均改动 0.99 个角色宿主，同一端改动多个宿主的 55 个。以此作为 2.0 的起点，按周看趋势。
+- 每周检查交给团队成员「AIF 维护」（Riffet 本机配置，不在仓库里）：运行 `aif report`、漂移检测与耦合挖掘，分诊 Review 信号，只产出建议。
+- 未完成：成员的每周定时委托待设置，原自动化「AIF 每周检查」待停用；Review 信号里需要读代码的三项仍靠人工分诊。
+
 阶段 0 顺延的两项：rollout 文件里有完整的系统指令和用户自己的全局指令，入库前要按解析器实际读取的记录类型做白名单，不能只做文本替换；hook 通道由 `observation.ts` 在启动 CLI 时挂载，录制需要同时运行它的 hook 服务。两项都放到阶段 1。
 
 ## 8. 参考的开源实践
@@ -378,6 +384,7 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 | 2026-11-21 | 行数线由 800 改为 1000，只拦不在基线里的文件；基线文件变大改为警告 | 基线建立两天内，基线文件的增长被事后调高了 7 次（65ed335），之后 HEAD 上又有 5 个文件超出：碰到核心大文件的功能只能当场拆或手调基线，实际都选了后者，规则只留下红的检查，也和「拆分按热点决定」相反。拦截留给能当场处理的情形：新文件越线、豁免超过上限 |
 | 2026-11-19 | 先在 Codex 后端完整落地，再推广 | 机制本身需要先验证有效，避免先铺基础设施再发现方向不对 |
 | 2026-12-02 | AIF 2.0：不强推 Web 五层互禁、不设宿主硬行数/5 行接线，改为「所有权五问 + 行为触发式设计前置 + 首批三类 Web/公共包禁边 + 共享装配开缝」 | Web 的 `lib/`、`app/workspace/` 与协调器 `NativeSession` 存在合法组合，硬切五层互禁会把胶水反推回 `Workbench`；低硬上限会奖励转发壳。2.0 以“同类改动修改入口数”与“跨窗格/跨服务器不串态”检验效果；同日对齐 `scripts/aif.ts` 与 2026-11-21 基线警告决定 |
+| 2026-12-03 | 公开入口登记在 `check-layers.mjs` 的 `SEAMS`，首批两条；Review 信号由 `aif report` 产出，`Missed:` 聚集按「最近 3 个已归因 fix 同类」判定，多宿主只看同一端 | 与 `LAYERS` 一样，边界只声明一处；按累计次数判定时，早期大模块的每一类都会超过阈值，信号失去区分度；服务端与客户端在一个 feat 里一起改是正常的跨端功能 |
 
 ## 11. 对现有文件的改动
 
@@ -390,5 +397,6 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 | `.github/workflows/verify.yml` | 已加 `check:modules` |
 | `.github/workflows/ci.yml` | 已加：新提交的 fix 尾注与录制数据警告 |
 | `package.json` | 已加 `check:modules`、`aif`、`verify`、`record` 脚本 |
-| `scripts/check-layers.mjs` | 待改（阶段 1）：从模块声明读取层级 |
+| `scripts/check-layers.mjs` | 层级只在 `LAYERS` 声明（见 §10）；2.0 起加 Web 与公共包边界和 `SEAMS` |
+| `.github/pull_request_template.md` | 已加：触发设计前置时的三句核对 |
 | `docs/guide/architecture.md` | 已改：开发视图与分层一节链接到本文，同步 Web 与公共包边界 |
