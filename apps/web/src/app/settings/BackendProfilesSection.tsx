@@ -525,7 +525,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       ) : (
         <section className="flex flex-col">
           <div className="mb-1 flex h-7 items-center justify-between">
-            <h3 className="text-xs font-medium text-fg-3"><Trans>模型提供商</Trans></h3>
+            <h3 className="text-sm font-semibold text-fg"><Trans>模型提供商</Trans></h3>
             {!adding && !detail && extra.endpoint !== false && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: 'custom', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
           </div>
           <div className="flex flex-col gap-2">

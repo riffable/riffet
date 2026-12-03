@@ -1368,3 +1368,11 @@
 - **否决**：所有插件都改成全屏的对象页、弹窗只留安装前的介绍（大多数插件只有几项设置，全屏页太空；Mac 和手机的插件页要跟着重做）；有全屏页时去掉详情里的插件页（连接、默认设置这类配置又回到全屏页上，和日常使用混在一起）；由插件在两处各写一份页面（两份描述会漂移）。
 - **范围**：Web。Mac 与手机读顶层，不画全屏页；`root` 指向的内容在它们那里只剩详情里的汇总行。
 - **规则**：[插件界面](system/plugins.md) §1、§2、§6.2、§6.5。代码见 `packages/contracts/src/plugins.ts`（`DeclarativeViewRenderer`）、`packages/plugin-api/src/manifest.ts`、`apps/web/src/app/plugins/PluginPageView.tsx`、`apps/web/src/app/plugins/PluginsPage.tsx`、`apps/web/src/plugins/PluginPageMainView.tsx`。
+
+## 2026-12-03 · 层级靠字阶：页面标题一档，分组标题压过行，对象页有身份头
+
+- **决定**：桌面加一档页面标题（18 / 26，600，取已有的 `text-xl`），一页一次，用在对象页的身份头和页内子页的标题。设置卡片上方的分组标题从 12 / 500 次要色改为 13 / 600 正文色，设置行的名称从 500 改为 400：层级至少看得出三级，分组标题不能比行弱。600 从「只给品牌名」放开到页面标题和这类分组标题，正文和界面仍只用 400、500。关于一个对象的页面在顶部放 `ObjectHeader`（标志、名称、一句介绍、状态，至多一个操作），它在屏幕上时页头栏不重复标题。颜色规则不变。
+- **原因**：「太素」已经出现过五次：模型协作（11-19）、研发工作台（11-21）、Trace（11-21）、金融看板（11-22），以及插件页、插件管理、收藏这一轮。前四次都按概览面开例外处理，没有动阅读面的底线。查下来问题在层级而不在颜色：桌面字阶相邻档只差 1px、只有两种字重、没有页面标题档，页头标题、子页标题、行名称都是 13 / 500，分组标题 12 / 500 次要色反而比行弱，全页一个音量。对照 Shopify Polaris（正文 13 / 450，卡片标题 13 / 650，页面标题 20 / 700）、GitHub Primer（页面标题 20 / 600）和 macOS 系统字阶（正文 13 Regular，Headline 13 Bold），密集的桌面界面都用同号不同字重分出分组，另有一档页面标题；它们用色同样克制。对比稿里 20 / 600 与 18 / 500 两版都可接受，取 18 是为了复用已有档位，不在 16 和 22 之间再插一档。
+- **否决**：给设置页、插件页加颜色、底板或渐变（颜色规则没错，错在层级）；只在 400 和 500 里调（同号时 400 对 500 几乎看不出）；新增 20 这一档（与 22 只差 2，档位变密）；页头栏和身份头同时显示名称（同一屏两个一样的标题）。
+- **范围**：Web。Mac 与手机待迁移，记在[模式](system/patterns.md) §7 的现状。
+- **规则**：[基础](system/foundations.md) §2；[Riffet 风格](riffet-style.md) §2；[模式](system/patterns.md) §1.4、§7.1；[展示](system/components/display.md)「ObjectHeader」；[插件界面](system/plugins.md) §6.2。代码见 `apps/web/src/components/ui/object-header.tsx`、`apps/web/src/app/PageScaffold.tsx`、`apps/web/src/app/settings/SettingsLayout.tsx`、`apps/web/src/plugins/PluginPageMainView.tsx`。

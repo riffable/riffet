@@ -3,6 +3,8 @@ import { IconSlash, IconSparkles, IconX } from '@/components/icons';
 import { AgentMark } from '@/components/agent-marks';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Badge, Kbd, StatusDot } from '@/components/ui/controls';
+import { ObjectHeader } from '@/components/ui/object-header';
+import { NameMark } from '@/app/plugins/PluginMark';
 import { CodeBlock } from '@/app/session/Timeline';
 import { Markdown } from '@/app/session/Markdown';
 import { Chapter, Family, Frame, Matrix, Plate, Specimen } from '../specimen';
@@ -57,6 +59,17 @@ export function DisplayChapter() {
           <OwnerAvatar owner={{ name: 'Febers' }} size={28} />
           <OwnerAvatar owner={{ name: 'Febers' }} size={40} />
           <OwnerAvatar owner={undefined} size={28} />
+        </Specimen>
+      </Family>
+      <Family title="ObjectHeader">
+        <Specimen name={t`对象页的头`} prop="media · title · description · status · actions" note={t`标题用页面标题档；在屏幕上时，页头不再重复标题。`} wide>
+          <ObjectHeader
+            className="w-full"
+            media={<NameMark name={t`飞书替身`} />}
+            title={t`飞书替身`}
+            description={t`在飞书聊天里以本人身份回复或生成待审草稿`}
+            status={<><StatusDot tone="success" className="shrink-0" /><span>{t`已连接`}</span></>}
+          />
         </Specimen>
       </Family>
       <Family title={t`标记`}>

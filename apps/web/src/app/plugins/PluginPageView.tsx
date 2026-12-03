@@ -31,7 +31,7 @@ const MAX_SUBPAGE_DEPTH = 2;
  * is opened by `elsewhere.open` instead, such as the full-screen page's root from the details. When the top of the page
  * links to none of them, `elsewhere.entry` is shown under `header` so the way there is never missing.
  */
-export function PluginPageView({ pluginId, root, elsewhere, refreshKey = 0, disabled, onChanged, header, footer }: { pluginId: string; root?: string; elsewhere?: PageElsewhere; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
+export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey = 0, disabled, onChanged, header, footer }: { pluginId: string; root?: string; elsewhere?: PageElsewhere; surface?: 'page'; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const { lists, handlers } = useStores();
@@ -132,7 +132,7 @@ export function PluginPageView({ pluginId, root, elsewhere, refreshKey = 0, disa
 
   const back = !atRoot && <div className="-mb-2 flex min-w-0 items-center gap-2">
     <Button type="button" size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={() => setTrail(trail.slice(0, -1))}><IconArrowLeft /></Button>
-    {page?.title && <h3 className="min-w-0 truncate text-sm font-medium text-fg">{page.title}</h3>}
+    {page?.title && <h3 className={cn('min-w-0 truncate text-fg', surface === 'page' ? 'text-xl font-semibold' : 'text-sm font-semibold')}>{page.title}</h3>}
   </div>;
   if (!page) return <div className="flex min-w-0 flex-col gap-6">
     {atRoot ? header : back}
@@ -191,7 +191,7 @@ export function PageItem({ item, heading, locked, set, press, reveal, navigation
     case 'choice': {
       if (item.options.some(option => option.button)) {
         return <div className="flex flex-col py-2">
-          {item.label !== heading && <span className="py-1.5 text-sm font-medium text-fg">{item.label}</span>}
+          {item.label !== heading && <span className="py-1.5 text-sm text-fg">{item.label}</span>}
           <RadioGroup<string>
             ariaLabel={item.label}
             value={item.value}
@@ -356,7 +356,7 @@ function MeterItem({ item, locked, press }: { item: Extract<PluginPageItem, { ki
   return <div className="flex flex-col gap-2 py-3.5">
     <div className="flex items-center justify-between gap-6 max-md:flex-col max-md:items-stretch max-md:gap-2">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-fg">{item.label}</span>
+        <span className="text-sm text-fg">{item.label}</span>
         {item.detail && <span className="text-xs text-fg-3">{item.detail}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-3">
@@ -375,7 +375,7 @@ function SessionRow({ sessionId, title, detail, value, buttons, plain, navigatio
   return <div className="-mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
     <button type="button" onClick={() => navigation.openSession(sessionId)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:pl-3">
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm font-medium text-fg">{title}</span>
+        <span className="text-sm text-fg">{title}</span>
         {detail && <span className="line-clamp-2 text-xs text-fg-3">{detail}</span>}
       </span>
       {value}
@@ -402,7 +402,7 @@ export function TextItem({ item, locked, set, reveal }: { item: Extract<PluginPa
   };
   if (multiline) return <div className="flex min-w-0 flex-col gap-2 py-3.5 max-md:py-3">
     <div className="flex items-center justify-between gap-3">
-      <label htmlFor={fieldId} className="min-w-0 break-words text-sm font-medium text-fg">{item.label}</label>
+      <label htmlFor={fieldId} className="min-w-0 break-words text-sm text-fg">{item.label}</label>
       <Button size="xs" variant="quiet" className="no-hover:min-h-11" aria-expanded={expanded} aria-controls={fieldId} onClick={() => setExpanded(open => !open)}>
         {expanded ? <Trans>收起</Trans> : <Trans>展开</Trans>}
       </Button>

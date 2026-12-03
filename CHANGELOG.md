@@ -21,6 +21,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - A plugin's full-screen page can now be drawn as its plugin page: it opens subpages, filters long lists and links to related conversations, with the same dropdowns and Agent picker as Settings.
 - For a plugin with a full-screen page, its details keep the connection and settings while day-to-day work lives on the full-screen page; the entry in the details opens that page, so the two no longer show the same content.
+- Settings and plugin pages on the web read with clearer hierarchy: group titles are bold in the body colour and setting names use the regular weight; a plugin's full-screen page opens with its mark, name, description and status.
 
 - Saved API keys and secrets on the web (providers, voice input, plugins, channel bots) show their last four characters, and can be shown or copied on demand. Reading one is refused over an unencrypted remote connection and through a server link, and each read is listed in the security record.
 

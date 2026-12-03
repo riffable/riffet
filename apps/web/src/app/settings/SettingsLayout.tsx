@@ -7,7 +7,7 @@ export function SettingsRow({ title, description, children }: { title: ReactNode
   return (
     <div className="flex items-center justify-between gap-6 py-3.5 max-md:flex-col max-md:items-stretch max-md:gap-2 max-md:py-3">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-fg">{title}</span>
+        <span className="text-sm text-fg">{title}</span>
         {description && <span className="text-xs text-fg-3">{description}</span>}
       </div>
       <div className="flex shrink-0 items-center max-md:min-h-11 max-md:w-full max-md:justify-start max-md:[&_button:not([role=switch])]:min-h-11">{children}</div>
@@ -24,7 +24,7 @@ export function SettingsLinkRow({ title, value, description, meta, onClick }: { 
     <button type="button" onClick={onClick} className={cn('-mx-4 flex min-h-12 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3', description && 'py-2.5')}>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 truncate text-sm font-medium text-fg">{title}</span>
+          <span className="min-w-0 truncate text-sm text-fg">{title}</span>
           {meta}
         </span>
         {description && <span className="truncate text-xs text-fg-3">{description}</span>}
@@ -39,7 +39,7 @@ export function SettingsLinkRow({ title, value, description, meta, onClick }: { 
 export function SettingsExternalLinkRow({ title, value, href }: { title: ReactNode; value?: ReactNode; href: string }) {
   return (
     <a href={href} target="_blank" rel="noreferrer" className="-mx-4 flex min-h-12 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3">
-      <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-sm text-fg">{title}</span>
       {value && <span className="shrink-0 text-sm text-fg-3">{value}</span>}
       <IconExternalLink className="size-4 shrink-0 text-fg-4" />
     </a>
@@ -65,7 +65,7 @@ export function SettingsGroup({ title, action, note, children, loading }: { titl
   return (
     <section className="flex min-w-0 flex-col">
       {(title || action) && <div className="mb-1 flex h-7 items-center justify-between">
-        {title && <h3 className="text-xs font-medium text-fg-3">{title}</h3>}
+        {title && <h3 className="text-sm font-semibold text-fg">{title}</h3>}
         {action}
       </div>}
       <div ref={body} aria-busy={loading || undefined} style={loading && settledHeight.current ? { minHeight: settledHeight.current } : undefined} className="flex flex-col overflow-hidden [&>*+*]:edge-t rounded-xl border border-line bg-elevated px-4 max-md:px-3">

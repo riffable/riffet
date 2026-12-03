@@ -1,7 +1,8 @@
-import type { ComponentProps, ReactNode, Ref, UIEventHandler } from 'react';
+import { useState, type ComponentProps, type ReactNode, type Ref, type UIEventHandler } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconArrowLeft, IconMenu } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { PageTitleContext } from '@/components/ui/object-header';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { cn } from '@/lib/utils';
 import { ExpandSidebarButton } from './ExpandSidebarButton';
@@ -43,7 +44,7 @@ interface HeaderProps {
 }
 
 /** A page header: 48 / 52 tall, the sidebar button (phones, or a collapsed sidebar), the title, then the page's actions. */
-export function PageHeader({ title, meta, actions, divided, mobileBack, sidebarCollapsed, onOpenSidebar, onExpandSidebar, className }: HeaderProps & { className?: string }) {
+export function PageHeader({ title, meta, actions, divided, mobileBack, sidebarCollapsed, onOpenSidebar, onExpandSidebar, className, titleHidden }: HeaderProps & { className?: string; titleHidden?: boolean }) {
   const { t } = useLingui();
   return (
     // A phone's bar matches the conversation header: 44 buttons 6 from the edges, the title 16 after the menu glyph (mobile.md §10.2).
@@ -54,7 +55,7 @@ export function PageHeader({ title, meta, actions, divided, mobileBack, sidebarC
         <Button size="icon-sm" variant="quiet" className="-mr-2 size-11 md:hidden" aria-label={t`打开侧边栏`} onClick={onOpenSidebar}><IconMenu /></Button>
       )}
       {sidebarCollapsed && <ExpandSidebarButton onClick={onExpandSidebar} />}
-      <h1 className="min-w-0 truncate text-sm font-medium text-fg">{title}</h1>
+      <h1 className={cn('min-w-0 truncate text-sm font-medium text-fg transition-opacity duration-[var(--duration-fast)]', titleHidden && 'opacity-0')}>{title}</h1>
       {meta}
       <div className="ml-auto flex min-w-0 items-center gap-1">
         <ServerOfflinePill className={sidebarCollapsed ? undefined : 'md:hidden'} />
@@ -85,10 +86,13 @@ export function PageScaffold({ title, meta, actions, column = 'document', divide
   children: ReactNode;
 }) {
   const overlay = useOverlayState({ open: true, escapeOnly: true, onOpenChange: (next) => { if (!next) onClose(); } });
+  // An object page's header carries the title while it is on screen (components/display.md「ObjectHeader」).
+  const [titleInContent, setTitleInContent] = useState(false);
   return (
+    <PageTitleContext.Provider value={setTitleInContent}>
     <OverlayScopeContext.Provider value={overlay.scope}>
       <div className="relative flex h-full min-h-0 flex-col max-md:bg-bg md:bg-transparent">
-        <PageHeader title={title} meta={meta} actions={actions} divided={divided} mobileBack={mobileBack} sidebarCollapsed={sidebarCollapsed} onOpenSidebar={onOpenSidebar} onExpandSidebar={onExpandSidebar} />
+        <PageHeader title={title} meta={meta} actions={actions} divided={divided && !titleInContent} titleHidden={titleInContent} mobileBack={mobileBack} sidebarCollapsed={sidebarCollapsed} onOpenSidebar={onOpenSidebar} onExpandSidebar={onExpandSidebar} />
         <div className="flex min-h-0 flex-1">
           {aside}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -103,5 +107,6 @@ export function PageScaffold({ title, meta, actions, column = 'document', divide
         {pinned}
       </div>
     </OverlayScopeContext.Provider>
+    </PageTitleContext.Provider>
   );
 }

@@ -3481,6 +3481,10 @@ msgstr "在终端中运行"
 msgid "在聊天里列出这些命令"
 msgstr "在聊天里列出这些命令"
 
+#: src/app/design/components/DisplayChapter.tsx
+msgid "在飞书聊天里以本人身份回复或生成待审草稿"
+msgstr "在飞书聊天里以本人身份回复或生成待审草稿"
+
 #: src/app/settings/PairingDialogs.tsx
 #: src/app/settings/PreferencesSections.tsx
 msgid "地址"
@@ -3932,6 +3936,10 @@ msgstr "对象列表，每行进入二级页"
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "对象名作为下方各组的标题，点开切换；对象再多也放得下。"
 msgstr "对象名作为下方各组的标题，点开切换；对象再多也放得下。"
+
+#: src/app/design/components/DisplayChapter.tsx
+msgid "对象页的头"
+msgstr "对象页的头"
 
 #: src/app/settings/ThemeEditor.tsx
 msgid "导入 VS Code 主题…"
@@ -4399,6 +4407,7 @@ msgstr "已运行"
 msgid "已运行 2 个命令"
 msgstr "已运行 2 个命令"
 
+#: src/app/design/components/DisplayChapter.tsx
 #: src/app/settings/ChannelsSection.tsx
 msgid "已连接"
 msgstr "已连接"
@@ -6834,6 +6843,10 @@ msgstr "标题栏与页签"
 #: src/app/settings/ViewsSection.tsx
 msgid "标题栏图标"
 msgstr "标题栏图标"
+
+#: src/app/design/components/DisplayChapter.tsx
+msgid "标题用页面标题档；在屏幕上时，页头不再重复标题。"
+msgstr "标题用页面标题档；在屏幕上时，页头不再重复标题。"
 
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "标题规则"
@@ -10668,6 +10681,10 @@ msgstr "风格各有一节，尺寸与动效读自同一份定义。"
 #: src/app/design/android/PlatformChapter.tsx
 msgid "风格是配方"
 msgstr "风格是配方"
+
+#: src/app/design/components/DisplayChapter.tsx
+msgid "飞书替身"
+msgstr "飞书替身"
 
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "首条消息开始时生成"

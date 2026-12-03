@@ -3481,6 +3481,10 @@ msgstr "Run in terminal"
 msgid "在聊天里列出这些命令"
 msgstr "List these commands in chat"
 
+#: src/app/design/components/DisplayChapter.tsx
+msgid "在飞书聊天里以本人身份回复或生成待审草稿"
+msgstr "Replies as you in Lark chats, or drafts a reply for review"
+
 #: src/app/settings/PairingDialogs.tsx
 #: src/app/settings/PreferencesSections.tsx
 msgid "地址"
@@ -3932,6 +3936,10 @@ msgstr "List of objects, each row opens a second-level page"
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "对象名作为下方各组的标题，点开切换；对象再多也放得下。"
 msgstr "The object's name heads the sections below and switches them; it holds any number of objects."
+
+#: src/app/design/components/DisplayChapter.tsx
+msgid "对象页的头"
+msgstr "Object page header"
 
 #: src/app/settings/ThemeEditor.tsx
 msgid "导入 VS Code 主题…"
@@ -4399,6 +4407,7 @@ msgstr "Uptime"
 msgid "已运行 2 个命令"
 msgstr "Ran 2 commands"
 
+#: src/app/design/components/DisplayChapter.tsx
 #: src/app/settings/ChannelsSection.tsx
 msgid "已连接"
 msgstr "Connected"
@@ -6834,6 +6843,10 @@ msgstr "Title bar and tabs"
 #: src/app/settings/ViewsSection.tsx
 msgid "标题栏图标"
 msgstr "Header icons"
+
+#: src/app/design/components/DisplayChapter.tsx
+msgid "标题用页面标题档；在屏幕上时，页头不再重复标题。"
+msgstr "The title uses the page title tier; while it is on screen, the page bar does not repeat it."
 
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "标题规则"
@@ -10668,6 +10681,10 @@ msgstr "Each style has a section; sizes and motion are read from one definition.
 #: src/app/design/android/PlatformChapter.tsx
 msgid "风格是配方"
 msgstr "Styles are recipes"
+
+#: src/app/design/components/DisplayChapter.tsx
+msgid "飞书替身"
+msgstr "Lark Twin"
 
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "首条消息开始时生成"
