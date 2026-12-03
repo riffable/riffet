@@ -73,7 +73,7 @@ export const codexFlavor: CodexFlavor = {
   executableEnv: 'CODEX_CLI',
   command: 'codex',
   // The help probe gates the capabilities. Newest recording: fixtures/app-server/0.172.0.
-  cliVersions: { testedThrough: '0.172.0' },
+  cliVersions: { testedThrough: '0.173.0' },
   messageTag: { request: 'clientUserMessageId', echo: 'clientId' },
   modes: [],
   contextUsage: false,
@@ -144,7 +144,7 @@ export const traexFlavor: CodexFlavor = {
   executableEnv: 'TRAEX_CLI',
   command: 'traex',
   // The help probe gates the capabilities. Newest recording: fixtures/traex/app-server/0.217.0.
-  cliVersions: { testedThrough: '0.217.0' },
+  cliVersions: { testedThrough: '0.218.0' },
   messageTag: { request: 'userMessageId', echo: 'id' },
   contextUsage: true,
   backgroundTerminalStop: 'thread/backgroundTerminals/stop',

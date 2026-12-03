@@ -276,9 +276,20 @@ describe('checkUpstreamVersions', () => {
       cursor: '2026.11.22-e9042b2',
     };
 
+    // Fixed declarations: the real ones advance with every verified release.
+    const declared = {
+      claude: { minimum: '2.1.200', testedThrough: '2.1.332' },
+      codex: { testedThrough: '0.172.0' },
+      traex: { testedThrough: '0.217.0' },
+      pi: { minimum: '1.4.0', testedThrough: '1.7.0' },
+      dsh: { minimum: '0.2.0-rc.2', testedThrough: '0.2.2-rc.5' },
+      droid: { testedThrough: '1.21.1' },
+      antigravity: { minimum: '1.5.6', testedThrough: '1.5.18' },
+      cursor: { testedThrough: '2026.11.22-e9042b2' },
+    };
     const results = await checkUpstreamVersions({
       fetchImpl: mockFetch,
-      declared: readDeclaredCliVersions(),
+      declared,
       probeLocalVersion: async id => installed[id],
       timeoutMs: 1_000,
     });
