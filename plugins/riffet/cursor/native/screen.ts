@@ -232,3 +232,19 @@ export function turnControls(text: string): TurnControls {
   const queue = followUps(lines.slice(-40));
   return { stoppable: !exitArmed && bar >= 0 && CURSOR_AGENT_BUSY_PATTERN.test(tail[bar]!), exitArmed, ...(queue ? { followUps: queue } : {}) };
 }
+
+/**
+ * Skipping a shell approval (the option "Skip & tell the agent what to do instead", or Esc on the
+ * approval) swaps the dialog for a one-line feedback box in the prompt bar's place, with no footer:
+ *
+ *     → Tell the agent what to do instead (Enter to send, empty to skip, Esc to       ctrl+c to stop
+ *       cancel)
+ *
+ * Enter on it sends the feedback (empty skips), Esc cancels back out.
+ */
+const FEEDBACK_PROMPT = /^\s*→\s*Tell the agent what to do instead\b/;
+
+export function cursorFeedbackPrompt(text: string): boolean {
+  const lines = text.split('\n').map((line) => line.replace(/\s+$/, '')).filter((line) => line.trim());
+  return lines.slice(-3).some(line => FEEDBACK_PROMPT.test(line));
+}

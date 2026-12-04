@@ -12,6 +12,8 @@ export type DialogTerminal = Pick<TerminalService, 'get' | 'screen' | 'withInter
 /** Re-evaluated at the mutation boundary; protocol/policy changes do not take the terminal lock. */
 export type NativeInteractionGuard = (interaction: NativeInteraction) => boolean | Promise<boolean>;
 export type ScreenAnswerFollowup = (screen: string, terminal: TerminalInfo) => NativeInteractionResult | undefined;
+/** The feedback box Cursor opens after "Skip & tell the agent what to do instead"; Enter with nothing typed skips. */
+const CURSOR_FEEDBACK_PROMPT = /^\s*→\s*Tell the agent what to do instead\b/m;
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 40));
 const stale = () => new AppError('NATIVE_INTERACTION_STALE', 'The CLI prompt changed; sync and try again', 409);
 
@@ -200,7 +202,7 @@ export class NativeInteractions {
           await write(() => control.keys([key]));
           // A driver can recognize its own next page and require a real prompt to close the dialog.
           // Allow a few redraws: a wizard can briefly draw the composer between its pages.
-          let gone = 0;
+          let gone = 0, feedbackSent = false;
           for (let attempt = 0; attempt < 50; attempt++) {
             await pause();
             const screen = await control.screen();
@@ -218,6 +220,11 @@ export class NativeInteractions {
                 continue;
               }
               if (cursorApproval) {
+                if (!feedbackSent && CURSOR_FEEDBACK_PROMPT.test(screen)) {
+                  feedbackSent = true;
+                  await write(() => control.keys(['Enter']));
+                  continue;
+                }
                 if (!hasCursorApprovalTitle(screen) && this.options.settledScreen?.(screen)) return { status: 'completed' };
                 continue;
               }

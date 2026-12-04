@@ -4,7 +4,7 @@ import type { AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import type { CursorPort } from '../host-port.js';
 import { clearComposerInput, leaveSubview } from './input-delivery.js';
 import type { CursorLiveStep } from './live.js';
-import { parseScreen, turnControls } from './screen.js';
+import { cursorFeedbackPrompt, parseScreen, turnControls } from './screen.js';
 
 /**
  * How long a stop may take to confirm. It covers the moment after a submit in which Ctrl+C cannot
@@ -62,7 +62,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
     }
   };
   let sentInterrupt = false, dismissed = false, idleSamples = 0, clearingPrompt = false, confirmed = false;
-  let presses = 0, pressedAt = 0;
+  let presses = 0, pressedAt = 0, feedbackSent = false;
   let idleOpenSince: number | undefined;
   const retryable = new Set(['TERMINAL_INTERACTION_BUSY', 'TERMINAL_INTERACTION_STALE', 'TERMINAL_DETACHED']);
   for (;;) {
@@ -119,6 +119,15 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
               pressedAt = Date.now();
               await checkBeforeWrite();
               await control.keys(['C-c']);
+            } else if (screen && parsed?.phase === 'attention' && cursorFeedbackPrompt(screen)) {
+              // Esc on an approval opens the CLI's feedback box, and a second Esc backs out into
+              // the approval again. Enter with nothing typed skips the command and frees the CLI.
+              if (!feedbackSent) {
+                feedbackSent = true;
+                dismissed = true;
+                await checkBeforeWrite();
+                await control.keys(['Enter']);
+              }
             } else if (screen && parsed?.phase === 'attention' && !dismissed && await port.dialogs.current(session.id)) {
               dismissed = true;
               await checkBeforeWrite();

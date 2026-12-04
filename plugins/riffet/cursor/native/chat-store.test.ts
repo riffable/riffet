@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveSteerToolCall } from '../backend/shell-observation.js';
 import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage, type ChatPart } from './chat-store.js';
-import { parseScreen, turnControls } from './screen.js';
+import { cursorFeedbackPrompt, parseScreen, turnControls } from './screen.js';
 import { readCompleteTranscript, Transcript } from './transcript.js';
 
 function varint(value: number): number[] {
@@ -759,6 +759,11 @@ describe('screen status', () => {
     expect(parseScreen(footer('  → Add a follow-up'))).toEqual({ phase: 'idle', footer: true, model: 'Claude Opus 5.5 300K High Fast · MAX', permission: 'Run Everything' });
     const picker = ['    Auto                     Balance', ' →  Composer 2.5             (Tab to modify)', '    Claude Opus 5.5          300K High Fast', ' 1-10 of 40', ' Type to filter • Enter to select • Tab to edit'].join('\n');
     expect(parseScreen(picker)).toEqual({ phase: 'attention', footer: false });
+    // The box a skipped shell approval opens has the prompt bar's arrow and busy hint but no footer.
+    const feedback = ' ┌──────┐\n │ $ printf hi │\n └──────┘\n  → Tell the agent what to do instead (Enter to send, empty to skip, Esc to         ctrl+c to stop\n    cancel)\n';
+    expect(parseScreen(feedback).phase).toBe('attention');
+    expect(cursorFeedbackPrompt(feedback)).toBe(true);
+    expect(cursorFeedbackPrompt(picker)).toBe(false);
     expect(parseScreen(footer('  → Add a follow-up                           ctrl+c to stop')).phase).toBe('busy');
     expect(parseScreen(' ┌──────┐\n │ Question 1 of 1 │\n │ ↑/↓ option · Esc to skip │\n └──────┘\n').phase).toBe('attention');
   });
