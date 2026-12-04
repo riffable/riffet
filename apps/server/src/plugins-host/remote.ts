@@ -286,7 +286,7 @@ class RemoteModelSource implements ModelSourceProvider {
     if (description.overridable) this.overridable = description.overridable;
     if (description.loginAction) this.loginAction = description.loginAction;
     if (description.hint) this.hint = description.hint;
-    if (description.usage) this.usage = async overrides => usageFromChild(await this.addresses.during(overrides, () => this.call('modelSource.usage', { id: this.id, overrides }, TIMEOUTS.catalog)));
+    if (description.usage) this.usage = async overrides => usageFromChild(await this.addresses.duringLocal(overrides, () => this.addresses.during(overrides, () => this.call('modelSource.usage', { id: this.id, overrides }, TIMEOUTS.catalog))));
   }
 
   /** Synchronous, so it answers from the last `prepare` for these overrides; a miss starts one and says the source is not ready. */

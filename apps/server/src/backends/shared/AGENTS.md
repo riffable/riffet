@@ -39,7 +39,7 @@ verify:
 - App Server 的启动器可能先于原生进程退出。只有确认整个进程组已退出，才向会话报告进程死亡。
 - 重新连接已验证的 Unix App Server 只借用 socket。`processGroup` 用于巡检，`processId` 仍表示 `dispose()` 会停止的进程。
 - Claude 和 DSH 的版本、帮助探测经 `cli-check.ts#runCliProbe` 执行。到期后先向进程组发 SIGTERM，500 ms 后仍未退出就发 SIGKILL；启动器退出也要回收仍占着输出管道的子进程。
-- 隔离插件的 `host.gateway.fetchModels` 复用模型目录解析和同源重定向。每次请求都由宿主校验 DNS 结果并连接校验过的公网 IP。声明 `standardCatalog` 的适配器读取用户明确填写的回环地址时，由宿主按共同协议读取固定目录，凭据取自这次表单或同一已保存档案。`localhost` 只连接数值回环 IP，拒绝 Riffet 监听端口和所有重定向。
+- 隔离插件的 `host.gateway.fetchModels` 复用模型目录解析和同源重定向。每次请求都由宿主校验 DNS 结果并连接校验过的公网 IP。声明 `standardCatalog` 的适配器读取用户明确填写的回环地址时，由宿主按共同协议读取固定目录，凭据取自这次表单或同一已保存档案。`localhost` 只连接数值回环 IP，拒绝 Riffet 监听端口和所有重定向。读取额度时，隔离插件经 `host.gateway.fetchText` 发起只读 GET；公网地址走同一出口校验，仅在 `sourceUsage` 校验过已保存档案（或无覆盖时插件自身的 `text` 设置）的回环根路径期间允许连接数值回环 IP，同样拒绝 Riffet 监听端口与所有重定向。`BackendCatalog.usage` 将失败原因脱敏后以 `MODEL_USAGE_UNAVAILABLE` 透传给客户端。
 
 - 终端屏幕（启动信任、hook 审核、计划审批等对话框）由 `terminal-dialogs.ts#TerminalDialogObserver` 读 `tmux capture-pane`；Claude 的对话框录制见 `apps/server/src/backends/claude/fixtures/screens/`，其余尚无录制。
 - Claude 的 `PermissionRequest` 在状态描述文件暂不可用或回环端口拒绝连接时，最多等 8 秒重读文件。连上后按原 hook 时限等它的回应，连接中断就把决定交回 CLI。日常 hook 只尝试当前可用的地址。

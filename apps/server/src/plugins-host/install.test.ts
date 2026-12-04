@@ -477,6 +477,60 @@ describe('running an installed package', () => {
     }
   });
 
+  it('reads loopback gateway usage through host.gateway.fetchText only for the active configured root, refusing redirects, own ports and ungranted calls', async () => {
+    const gateway = createHttpServer((request, response) => {
+      if (request.url === '/prefix/redirect') return response.writeHead(302, { location: '/elsewhere' }).end();
+      if (request.url === '/prefix/me/usage') {
+        return response.end(JSON.stringify({ auth: request.headers.authorization, models: {}, fetchedAt: '2026-11-12T15:36:00.000Z' }));
+      }
+      return response.writeHead(404).end('missing');
+    });
+    await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
+    const port = (gateway.address() as { port: number }).port;
+    const own = createHttpServer((_request, response) => response.end('own'));
+    await new Promise<void>(resolve => own.listen(0, '127.0.0.1', resolve));
+    const ownPort = (own.address() as { port: number }).port;
+    try {
+      const { registry: reg } = await registry([], { serverPorts: () => [ownPort] });
+      const root = `http://127.0.0.1:${port}`;
+      const served = entry()
+        .replace('catalog: async () =>', `usage: async overrides => {
+          const base = host.gateway.rootUrl(overrides.apiEndpoint);
+          if (overrides.apiKey === 'outside') return await host.gateway.fetchText({ url: '${root}/other/me/usage' });
+          if (overrides.apiKey === 'redirect') return await host.gateway.fetchText({ url: base + '/redirect' });
+          if (overrides.apiKey === 'own') return await host.gateway.fetchText({ url: 'http://127.0.0.1:${ownPort}/prefix/me/usage' });
+          if (overrides.apiKey === 'userinfo') return await host.gateway.fetchText({ url: 'http://user:pass@127.0.0.1:${port}/prefix/me/usage' });
+          if (overrides.apiKey === 'fragment') return await host.gateway.fetchText({ url: base + '/me/usage#frag' });
+          const res = await host.gateway.fetchText({ url: base + '/me/usage', headers: { authorization: 'Bearer ' + overrides.apiKey } });
+          const body = JSON.parse(res.text);
+          return { account: { plan: body.auth, windows: [] }, models: body.models, fetchedAt: body.fetchedAt };
+        }, catalog: async () =>`)
+        .replace('pid: {', `ungranted: { label: 'Ungranted', kind: 'run', run: async () => { try { await host.gateway.fetchText({ url: '${root}/prefix/me/usage' }); return { kind: 'hint', text: 'allowed' }; } catch (error) { return { kind: 'hint', text: error.code ?? error.message }; } } },\n        pid: {`);
+      await install(reg, pack({
+        'riffet-plugin.json': manifest('acme.localusage', '1.0.0', { capabilities: ['models.provide', 'network'] }),
+        'server/index.mjs': served,
+      }), ['models.provide', 'network']);
+      const [source] = reg.modelSources();
+      expect(await source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'secret-k' })).toEqual({
+        account: { plan: 'Bearer secret-k', windows: [] },
+        models: {},
+        fetchedAt: '2026-11-12T15:36:00.000Z',
+      });
+      await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'outside' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
+      await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'redirect' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
+      await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'own' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
+      await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'userinfo' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
+      await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'fragment' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
+      const ungranted = (await reg.runAction('acme.localusage', 'ungranted')) as { text: string };
+      expect(ungranted.text).toBe('PLUGIN_ADDRESS_REFUSED');
+    } finally {
+      await Promise.all([
+        new Promise<void>(resolve => gateway.close(() => resolve())),
+        new Promise<void>(resolve => own.close(() => resolve())),
+      ]);
+    }
+  });
+
   it('refuses a host call outside the grant, and a project handle that is not the call\'s own', async () => {
     // The package skips the shim's proxy and speaks the protocol itself, on the descriptors the shim uses.
     const body = `

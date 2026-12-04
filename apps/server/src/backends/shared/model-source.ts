@@ -162,7 +162,18 @@ export async function sourceCatalog(source: NativeModelSource, consumes: readonl
 }
 
 /** Quota belongs to the selected source's credentials, independently of the CLI's own login. */
-export async function sourceUsage(source: NativeModelSource, config: Record<string, unknown>): Promise<NativeBackendUsage | undefined> {
+export async function sourceUsage(source: NativeModelSource, input: CatalogProfile | Record<string, unknown>): Promise<NativeBackendUsage | undefined> {
+  const isProfile = 'backendId' in input && 'id' in input && 'config' in input
+    && typeof input.backendId === 'string' && typeof input.id === 'string'
+    && input.config !== null && typeof input.config === 'object' && !Array.isArray(input.config);
+  const config = isProfile ? (input as CatalogProfile).config : (input as Record<string, unknown>);
+  if (typeof config.apiEndpoint === 'string' && localGatewayUrl(config.apiEndpoint)) {
+    const profile = isProfile ? input as CatalogProfile : undefined;
+    const entered = profile && localCatalog ? localCatalog.savedConfig(profile.backendId, profile.id) : undefined;
+    if (localCatalog && (!entered || entered.modelSource !== source || entered.apiEndpoint !== config.apiEndpoint)) {
+      throw new Error('Local model usage address rejected. Enter the gateway address in the profile.');
+    }
+  }
   await prepareSource({ ...config, modelSource: source });
   const provider = modelSourceProvider(source);
   if (!provider) throw new Error(unavailable(source));

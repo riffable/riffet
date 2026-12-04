@@ -4,6 +4,9 @@ import { addAbortListener } from 'node:events';
 import { BlockList, isIP } from 'node:net';
 import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
 import type { PluginManifest, SourceOverrides } from '@riffet/plugin-api';
+import { gatewayRootUrl } from '../backends/shared/gateway-models.js';
+import { localGatewayUrl, loopbackHosts } from '../backends/shared/local-gateway-catalog.js';
+import { normalizeConnectionHost } from '../connection-addresses.js';
 import { hostMatchesDeclared } from '../plugins/declarations.js';
 
 // Where an installed package's model traffic may go. A source that declares `contributes.modelSources[].hosts`
@@ -95,6 +98,9 @@ async function lookupHost(name: string, signal: AbortSignal): Promise<LookupAddr
 export class SourceAddresses {
   /** Endpoints of the profile overrides of the calls now running: the user's choice, which a catalog fetch made for that call may follow. */
   private readonly active = new Map<string, { holders: number; connections?: AbortController }>();
+  /** Loopback gateway roots authorized only for host-mediated read-only calls (`host.gateway.fetchText`) during `duringLocal`. */
+  private readonly localActive = new Map<string, number>();
+  private localSettingsGrants = 0;
 
   constructor(
     private readonly manifest: Pick<PluginManifest, 'contributes' | 'settings'>,
@@ -152,6 +158,63 @@ export class SourceAddresses {
         }
       }
     }
+  }
+
+  /** Runs a host-controlled `usage` call, authorizing only the user-configured loopback gateway root (never `egress`). */
+  async duringLocal<T>(overrides: SourceOverrides, run: () => Promise<T>): Promise<T> {
+    const raw = overrides.apiEndpoint?.trim();
+    if (!raw) {
+      this.localSettingsGrants++;
+      try { return await run(); } finally { this.localSettingsGrants--; }
+    }
+    const url = localGatewayUrl(raw);
+    if (!url || url.username || url.password || url.href.includes('?') || url.href.includes('#')) return run();
+    const root = gatewayRootUrl(url.href);
+    this.localActive.set(root, (this.localActive.get(root) ?? 0) + 1);
+    try { return await run(); } finally {
+      const remaining = (this.localActive.get(root) ?? 1) - 1;
+      if (remaining <= 0) this.localActive.delete(root);
+      else this.localActive.set(root, remaining);
+    }
+  }
+
+  /**
+   * Returns numeric loopback targets when `url` is a loopback address authorized for `host.gateway.fetchText`,
+   * throws `AddressRefused` if it is a loopback address without a grant or targets this server, or returns `undefined`
+   * when `url` is not a loopback address (so callers fall through to `resolveEgress`).
+   */
+  resolveLocalFetch(url: URL): readonly string[] | undefined {
+    const local = localGatewayUrl(url.href);
+    if (!local) return undefined;
+    const port = Number(url.port || DEFAULT_PORT[url.protocol]);
+    if (!port || !DEFAULT_PORT[url.protocol]) throw new AddressRefused('the address must use HTTP or HTTPS and a nonzero port');
+    if (url.username || url.password || url.hash) throw new AddressRefused('a gateway URL cannot contain credentials or fragment');
+    if (this.serverPorts().includes(port)) throw new AddressRefused('the port belongs to this server');
+
+    const candidates = [...this.localActive.keys()];
+    if (this.localSettingsGrants > 0) {
+      const values = this.settings();
+      for (const field of this.manifest.settings ?? []) {
+        if (field.kind !== 'text') continue;
+        const settingUrl = localGatewayUrl((values[field.key] ?? '').trim());
+        if (settingUrl && !settingUrl.username && !settingUrl.password && !settingUrl.href.includes('?') && !settingUrl.href.includes('#')) {
+          candidates.push(gatewayRootUrl(settingUrl.href));
+        }
+      }
+    }
+    const targetHost = normalizeConnectionHost(url.hostname);
+    const allowed = candidates.some(root => {
+      const granted = URL.parse(root);
+      if (!granted) return false;
+      const grantedPort = Number(granted.port || DEFAULT_PORT[granted.protocol]);
+      const rootPath = granted.pathname.replace(/\/+$/, '');
+      return url.protocol === granted.protocol
+        && targetHost === normalizeConnectionHost(granted.hostname)
+        && port === grantedPort
+        && (url.pathname === rootPath || url.pathname.startsWith(`${rootPath}/`));
+    });
+    if (!allowed) throw new AddressRefused('the address is not public');
+    return loopbackHosts(url);
   }
 
   /** Connections opened under a profile grant stop when its last caller leaves, unless a persistent grant covers the endpoint. */

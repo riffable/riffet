@@ -170,7 +170,8 @@ export class PluginRegistry {
     });
     this.invalidate = options.invalidateModelCatalogs ?? (() => undefined);
     this.agentBackendProvided = options.agentBackendProvided ?? (() => false);
-    this.hostOptions = { stateDir: options.stateDir, store: this.store, invalidateModelCatalogs: this.invalidate, savedModelSources: options.savedModelSources ?? (() => []), ...(options.agentProfiles ? { agentProfiles: options.agentProfiles } : {}), ...(options.startTask ? { startTask: options.startTask } : {}), ...(options.sessions ? { sessions: options.sessions } : {}), ...(options.code ? { code: options.code } : {}), ...(options.completeModel ? { completeModel: options.completeModel } : {}), ...(options.streamModel ? { streamModel: options.streamModel } : {}) };
+    this.serverPorts = options.serverPorts ?? (() => []);
+    this.hostOptions = { stateDir: options.stateDir, store: this.store, invalidateModelCatalogs: this.invalidate, savedModelSources: options.savedModelSources ?? (() => []), serverPorts: this.serverPorts, ...(options.agentProfiles ? { agentProfiles: options.agentProfiles } : {}), ...(options.startTask ? { startTask: options.startTask } : {}), ...(options.sessions ? { sessions: options.sessions } : {}), ...(options.code ? { code: options.code } : {}), ...(options.completeModel ? { completeModel: options.completeModel } : {}), ...(options.streamModel ? { streamModel: options.streamModel } : {}) };
     if (options.emitAssistantEvent) this.emitAssistantEvent = options.emitAssistantEvent;
     if (options.approvals) this.approvals = options.approvals;
     if (options.agents) this.agents = options.agents;
@@ -179,7 +180,6 @@ export class PluginRegistry {
     this.packages = new PackageStore(options.stateDir);
     this.activationTimeoutMs = options.activationTimeoutMs ?? ACTIVATION_TIMEOUT_MS;
     this.versionInUse = options.versionInUse ?? (() => false);
-    this.serverPorts = options.serverPorts ?? (() => []);
 
     const self = this;
     this.ctx = {

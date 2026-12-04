@@ -56,9 +56,7 @@ export async function getPinnedCatalog(
       try {
         const responseHeaders = message.headers.location ? { location: message.headers.location } : undefined;
         const empty = status === 204 || status === 205 || status === 304;
-        const stream = empty ? null : Readable.toWeb(message, {
-          type: 'bytes', strategy: { highWaterMark: message.readableHighWaterMark },
-        }) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>;
+        const stream = empty ? null : Readable.toWeb(message) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>;
         if (empty) message.destroy();
         resolve(new Response(stream, { status, headers: responseHeaders }));
       } catch (error) {

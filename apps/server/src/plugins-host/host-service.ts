@@ -6,6 +6,7 @@ import type { PluginHost, ProjectContext } from '@riffet/plugin-api';
 import { AppError } from '../errors.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
 import { INSTALLED_ENV_VALUE_BYTES, installedEnvNameAllowed } from '../backends/shared/installed-env.js';
+import { readBoundedResponseText } from '../backends/shared/local-gateway-catalog.js';
 import { getPinnedCatalog } from '../backends/shared/network-dial.js';
 import { AddressLookupBusy, AddressRefused, type SourceAddresses } from './addresses.js';
 import type { ProjectCall } from '../../../../packages/plugin-api/src/runtime/protocol.js';
@@ -59,6 +60,28 @@ function gatewayRequest(value: unknown): GatewayModelsRequest {
     ...(sent ? { headers: sent } : {}),
     ...(protocol ? { protocol: protocol as string } : {}),
   } as GatewayModelsRequest;
+}
+
+function gatewayTextRequest(value: unknown): { url: URL; headers: Record<string, string>; timeoutMs: number; maxBytes: number } {
+  if (!isRecord(value)) throw new AppError('INVALID_INPUT', 'request must be an object');
+  const { url: rawUrl, headers, timeoutMs, maxBytes } = value;
+  let url: URL | undefined;
+  if (typeof rawUrl === 'string' && rawUrl.length <= 2048) try { url = new URL(rawUrl); } catch { /* rejected below */ }
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) throw new AppError('INVALID_INPUT', 'url must be an http or https address');
+  if (url.username || url.password || url.hash) throw new AppError('PLUGIN_ADDRESS_REFUSED', 'a gateway URL cannot contain credentials or fragment', 403);
+  let sent: Record<string, string> = {};
+  if (headers !== undefined) {
+    if (!isRecord(headers) || Object.keys(headers).length > MAX_HEADERS || Object.values(headers).some(item => typeof item !== 'string' || item.length > 4096)) throw new AppError('INVALID_INPUT', 'headers must map names to text');
+    if (Object.keys(headers).some(name => MANAGED_HEADERS.has(name.toLowerCase()))) throw new AppError('INVALID_INPUT', 'headers cannot override the gateway connection');
+    sent = headers as Record<string, string>;
+  }
+  const boundedTimeout = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.min(Math.floor(timeoutMs), budget.textMaxTimeoutMs)
+    : budget.textDefaultTimeoutMs;
+  const boundedBytes = typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0
+    ? Math.min(Math.floor(maxBytes), budget.textMaxBytes)
+    : budget.textDefaultBytes;
+  return { url, headers: sent, timeoutMs: boundedTimeout, maxBytes: boundedBytes };
 }
 
 async function fetchCatalog(addresses: SourceAddresses, url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
@@ -205,6 +228,31 @@ export class HostService {
         try {
           return await fetchGatewayModels({ ...request, signal: this.closed.signal },
             (url, { headers, signal }) => fetchCatalog(this.addresses, url, headers, signal));
+        } catch (error) {
+          if (error instanceof AddressRefused) throw new AppError('PLUGIN_ADDRESS_REFUSED', error.message, 403);
+          if (error instanceof AddressLookupBusy) throw new AppError('PLUGIN_HOST_BUSY', error.message, 429);
+          throw error;
+        } finally { this.fetching--; }
+      }
+      case 'host.gateway.fetchText': {
+        this.need('network');
+        const request = gatewayTextRequest(params.request);
+        if (this.fetching >= MAX_FETCHES) throw new AppError('PLUGIN_HOST_BUSY', 'Too many model catalog requests at once', 429);
+        this.fetching++;
+        try {
+          const requestSignal = AbortSignal.any([this.closed.signal, AbortSignal.timeout(request.timeoutMs)]);
+          const connectSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(budget.connectMs)]);
+          const localHosts = this.addresses.resolveLocalFetch(request.url);
+          const grant = localHosts ? undefined : this.addresses.temporaryGrant(request.url);
+          const effectiveSignal = grant ? AbortSignal.any([requestSignal, grant]) : requestSignal;
+          const hosts = localHosts ?? await this.addresses.resolveEgress(request.url, connectSignal);
+          const response = await getPinnedCatalog(request.url, hosts, request.headers, effectiveSignal, connectSignal);
+          if (response.status >= 300 && response.status < 400) {
+            await response.body?.cancel().catch(() => undefined);
+            throw new AddressRefused('Gateway redirects are not allowed');
+          }
+          const text = await readBoundedResponseText(response, request.maxBytes);
+          return { status: response.status, text };
         } catch (error) {
           if (error instanceof AddressRefused) throw new AppError('PLUGIN_ADDRESS_REFUSED', error.message, 403);
           if (error instanceof AddressLookupBusy) throw new AppError('PLUGIN_HOST_BUSY', error.message, 429);

@@ -654,8 +654,13 @@ export class BackendCatalog {
       if (this.usageReads.size > MAX_MODEL_LISTINGS) this.usageReads.delete(this.usageReads.keys().next().value!);
     }
     const entry = read;
-    entry.request ??= (source ? sourceUsage(source, profile.config) : driver.usage!(this.host, project, profile, session))
+    entry.request ??= (source ? sourceUsage(source, profile) : driver.usage!(this.host, project, profile, session))
       .then(value => { entry.value = value; entry.freshUntil = value ? Date.now() + USAGE_FRESH_MS : 0; return value; })
+      .catch(error => {
+        if (error instanceof AppError && error.statusCode < 500) throw error;
+        const raw = error instanceof Error ? error.message : 'Could not read usage';
+        throw new AppError('MODEL_USAGE_UNAVAILABLE', safeBackendReason(raw, profile), error instanceof AppError && error.statusCode >= 500 ? error.statusCode : 502);
+      })
       .finally(() => { entry.request = undefined; });
     if (stale) { entry.request.catch(() => undefined); return stale; }
     return await entry.request;

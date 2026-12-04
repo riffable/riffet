@@ -1628,6 +1628,50 @@ describe('app route surface after ACP removal', () => {
     ]);
   });
 
+  it('reads loopback model-source usage for a saved profile and surfaces redacted usage failures', async () => {
+    let failMode: string | undefined;
+    const gateway = createServer((request, response) => {
+      if (request.url === '/prefix/me/usage') {
+        if (failMode === '401') return response.writeHead(401).end('unauthorized');
+        return response.end(JSON.stringify({ plan: 'Max', authorization: request.headers.authorization }));
+      }
+      return response.writeHead(404).end();
+    });
+    await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise<void>(resolve => gateway.close(() => resolve())));
+    const address = gateway.address();
+    if (!address || typeof address === 'string') throw new Error('Missing fixture port');
+    const root = `http://127.0.0.1:${address.port}`;
+    const modelSource = 'fixture.usage.models';
+    const plugin: Plugin = {
+      manifest: { id: 'fixture.usage', vendor: 'Fixture', name: 'Usage', apiVersion: 1, defaultEnabled: true,
+        contributes: { modelSources: [{ id: modelSource, title: { en: 'Usage' }, role: 'adapter', protocols: ['openai-responses'], usage: true }] } },
+      activate: host => ({ modelSources: [{ id: modelSource, role: 'adapter', label: 'Usage', protocols: ['openai-responses'],
+        resolve: () => ({}),
+        catalog: async () => [],
+        usage: async overrides => {
+          const reply = await host.gateway.fetchText!({ url: `${host.gateway.rootUrl(overrides.apiEndpoint!)}/me/usage`, headers: { authorization: `Bearer ${overrides.apiKey}` } });
+          if (reply.status !== 200) throw new Error(`Gateway usage failed (HTTP ${reply.status}) for ${overrides.apiKey}`);
+          const parsed = JSON.parse(reply.text) as { plan: string; authorization: string };
+          return { account: { plan: `${parsed.plan}:${parsed.authorization}`, windows: [] }, models: {}, fetchedAt: '2026-11-12T15:36:00.000Z' };
+        },
+      }] }),
+    };
+    const { call, projectDir, store } = await boot(undefined, undefined, [plugin]);
+    const project = store.createProject(projectDir, 'Local usage');
+    expect((await call('POST', '/api/backends/codex/profiles', { id: 'fixture', name: 'Fixture', modelSource, apiEndpoint: `${root}/prefix/v1`, apiKey: 'usage-secret-key' })).statusCode).toBe(200);
+    const ok = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture`);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ account: { plan: 'Max:Bearer usage-secret-key' } });
+
+    failMode = '401';
+    const failed = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture&refresh=1`);
+    expect(failed.statusCode).toBe(502);
+    expect(failed.json().error.code).toBe('MODEL_USAGE_UNAVAILABLE');
+    expect(failed.json().error.message).toContain('Gateway usage failed (HTTP 401)');
+    expect(failed.json().error.message).not.toContain('usage-secret-key');
+  });
+
   it('persists model sources and probes their declared catalog without reusing another source credential', async () => {
     // A gateway honouring the profile's overrides, and a second source with no credential of its own.
     const acme: Plugin = {

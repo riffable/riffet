@@ -3,7 +3,7 @@
 // `child.mjs`, which imports nothing of this package (it is the only file the child may read besides
 // the package), so the shapes below are the contract both sides are written against.
 
-import type { ActionOutcome, AvatarStyleRequest, GatewayProtocol, ModelSourceBackend, ResolvedSource, SourceOverrides, TaskActionSpec, TaskDiagnostic, TaskPlan } from '../index.js';
+import type { ActionOutcome, AvatarStyleRequest, GatewayProtocol, GatewayTextRequest, GatewayTextResponse, ModelSourceBackend, ResolvedSource, SourceOverrides, TaskActionSpec, TaskDiagnostic, TaskPlan } from '../index.js';
 import type { DoctorCheck, GatewayModelsRequest, PluginStatus } from '../index.js';
 import type { CommandMessage, CommandSelection, ModelInfo, NativeBackendUsage, PluginCommandResult, Task, TaskParams } from '@riffet/contracts';
 
@@ -20,6 +20,7 @@ export type ChildToHost = {
   'host.secrets.set': { params: { name: string; value: string | null }; result: null };
   'host.invalidateModelCatalogs': { params: Record<string, never>; result: null };
   'host.gateway.fetchModels': { params: { request: Omit<GatewayModelsRequest, 'signal' | 'select'> }; result: ModelInfo[] };
+  'host.gateway.fetchText': { params: { request: Omit<GatewayTextRequest, 'signal'> }; result: GatewayTextResponse };
   /** `handle` names the project the call being served was made for; it is valid until that call ends. */
   'project.exists': { params: { handle: string; path: string }; result: boolean };
   'project.readText': { params: { handle: string; path: string; maxBytes: number }; result: string | null };

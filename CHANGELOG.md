@@ -35,6 +35,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Fixed Antigravity team members stopping at agy's first-run setup screens after agy updated past 1.5.18.
 - Fixed Antigravity approving a tool on its own when the model asked for it right after a message was sent: Riffet pressed Enter again while the approval prompt was already showing.
 - Fixed running spinners inside tool and subagent rows wobbling off-center.
+- Gateway adapters can now read quota for configured local SSH tunnel gateways through the host (`host.gateway.fetchText`) and show sanitized usage errors instead of a generic failure message.
 - Gateway adapters that declare standard model catalogs can list models through a configured local SSH tunnel, both before and after saving a provider. Changing the gateway address clears the previous API key.
 
 - Isolated plugins can now run on Linux with bubblewrap. On Linux and macOS their network grant allows proxied public destinations within their declared hosts and configured endpoints, and blocks local services and private networks.

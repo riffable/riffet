@@ -4,11 +4,38 @@ import { isLoopbackHost, normalizeConnectionHost } from '../../connection-addres
 import { fetchGatewayModels, GatewayCatalogHttpError, gatewayRootUrl } from './gateway-models.js';
 import { getPinnedCatalog } from './network-dial.js';
 
-function loopbackHosts(url: URL): readonly string[] {
+export function loopbackHosts(url: URL): readonly string[] {
   if (!isLoopbackHost(url.hostname)) return [];
   const host = normalizeConnectionHost(url.hostname);
   // Use only numeric loopback addresses, independent of DNS or hosts files.
   return host === 'localhost' ? ['127.0.0.1', '::1'] : [host];
+}
+
+export async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null && /^\d+$/.test(declared) && Number(declared) > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`Gateway response exceeds ${maxBytes} bytes`);
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return response.text();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`Gateway response exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /** Select the local catalog path only for a loopback endpoint explicitly supplied by the user. */

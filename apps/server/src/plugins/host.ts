@@ -1,15 +1,22 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { PluginHost, PluginManifest } from '@riffet/plugin-api';
+import { PLUGIN_EGRESS_BUDGET } from '@riffet/contracts';
+import type { GatewayTextRequest, GatewayTextResponse, PluginHost, PluginManifest } from '@riffet/plugin-api';
 import type { ModelUseDeclaration, Task, TaskParams } from '../../../../packages/contracts/src/index.js';
 import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';
 import { effortOption, fetchGatewayModels, gatewayBaseUrl, gatewayRootUrl } from '../backends/shared/gateway-models.js';
+import { localGatewayUrl, loopbackHosts, readBoundedResponseText } from '../backends/shared/local-gateway-catalog.js';
+import { getPinnedCatalog } from '../backends/shared/network-dial.js';
 import { AppError } from '../errors.js';
 import { runProcess } from '../git/exec.js';
 import type { PluginStore } from './store.js';
 
 const SECRET_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const MANAGED_HEADERS = new Set([
+  'accept-encoding', 'connection', 'content-length', 'expect', 'host', 'keep-alive',
+  'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
 
 /** The core as one plugin sees it: existing utilities, plus state scoped to its id. */
 export function createPluginHost(id: PluginManifest['id'], options: {
@@ -46,8 +53,43 @@ export function createPluginHost(id: PluginManifest['id'], options: {
   approvals?: { request(pluginId: string, request: Parameters<NonNullable<PluginHost['approvals']>['request']>[0]): void; withdraw(pluginId: string, id: string): void };
   /** Agent & team member runner (`host.agents`), bound to the calling plugin's id. Absent for isolated installed packages. */
   agents?: (pluginId: PluginManifest['id']) => NonNullable<PluginHost['agents']>;
+  /** Loopback ports owned by this Riffet server; refused by `gateway.fetchText`. */
+  serverPorts?: () => readonly number[];
 }): PluginHost {
   const directory = join(options.stateDir, 'plugin-data', id);
+  const fetchText = async (request: GatewayTextRequest): Promise<GatewayTextResponse> => {
+    let url: URL | undefined;
+    if (typeof request?.url === 'string' && request.url.length <= 2048) try { url = new URL(request.url); } catch { /* rejected below */ }
+    if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) throw new AppError('INVALID_INPUT', 'url must be an http or https address');
+    if (url.username || url.password || url.hash) throw new AppError('PLUGIN_ADDRESS_REFUSED', 'a gateway URL cannot contain credentials or fragment', 403);
+    const timeoutMs = typeof request.timeoutMs === 'number' && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0
+      ? Math.min(Math.floor(request.timeoutMs), PLUGIN_EGRESS_BUDGET.textMaxTimeoutMs)
+      : PLUGIN_EGRESS_BUDGET.textDefaultTimeoutMs;
+    const maxBytes = typeof request.maxBytes === 'number' && Number.isFinite(request.maxBytes) && request.maxBytes > 0
+      ? Math.min(Math.floor(request.maxBytes), PLUGIN_EGRESS_BUDGET.textMaxBytes)
+      : PLUGIN_EGRESS_BUDGET.textDefaultBytes;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+    const headers = request.headers ?? {};
+    if (Object.keys(headers).some(name => MANAGED_HEADERS.has(name.toLowerCase()))) {
+      throw new AppError('INVALID_INPUT', 'headers cannot override the gateway connection');
+    }
+    let response: Response;
+    if (localGatewayUrl(url.href)) {
+      const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+      if (!port || options.serverPorts?.().includes(port)) throw new AppError('PLUGIN_ADDRESS_REFUSED', 'the port belongs to this server', 403);
+      const connectSignal = AbortSignal.any([signal, AbortSignal.timeout(PLUGIN_EGRESS_BUDGET.connectMs)]);
+      response = await getPinnedCatalog(url, loopbackHosts(url), headers, signal, connectSignal);
+    } else {
+      response = await fetch(url, { method: 'GET', headers, redirect: 'manual', signal });
+    }
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new AppError('PLUGIN_ADDRESS_REFUSED', 'Gateway redirects are not allowed', 403);
+    }
+    const text = await readBoundedResponseText(response, maxBytes);
+    return { status: response.status, text };
+  };
   return {
     id,
     async stateDir() { await mkdir(directory, { recursive: true, mode: 0o700 }); return directory; },
@@ -64,7 +106,7 @@ export function createPluginHost(id: PluginManifest['id'], options: {
       const resolution = resolveCliExecutable({ command, ...(env ? { env } : {}) });
       return resolution.resolved ? resolution.executable : undefined;
     },
-    gateway: { fetchModels: fetchGatewayModels, baseUrl: gatewayBaseUrl, rootUrl: gatewayRootUrl, effortOption },
+    gateway: { fetchModels: fetchGatewayModels, fetchText, baseUrl: gatewayBaseUrl, rootUrl: gatewayRootUrl, effortOption },
     invalidateModelCatalogs: () => options.invalidateModelCatalogs(),
     modelSourceInUse(source) {
       for (const saved of options.savedModelSources()) if (saved === source) return true;

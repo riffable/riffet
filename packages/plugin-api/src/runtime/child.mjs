@@ -123,6 +123,11 @@ const host = {
       const { signal: _signal, select: _select, ...plain } = request ?? {};
       return call('host.gateway.fetchModels', { request: plain });
     },
+    fetchText(request) {
+      if (request?.signal?.aborted) return Promise.reject(request.signal.reason ?? new DOMException('The operation was aborted', 'AbortError'));
+      const { signal: _signal, ...plain } = request ?? {};
+      return call('host.gateway.fetchText', { request: plain });
+    },
     baseUrl: gatewayBaseUrl,
     rootUrl: gatewayRootUrl,
     effortOption,

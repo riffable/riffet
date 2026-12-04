@@ -540,7 +540,7 @@ export async function createApp(options: AppOptions = {}) {
   app.setErrorHandler((error,_request,reply)=>{
     const typed=error as AppError;
     const status=typed.statusCode??500;
-    reply.code(status).send({error:{code:typed.code??'INTERNAL_ERROR',message:status<500||(error instanceof AppError&&typed.code==='MODEL_CATALOG_UNAVAILABLE')?typed.message:'The local service could not complete this operation',...(error instanceof AppError&&typed.params?{params:typed.params}:{}),...(typed.details?{details:typed.details}:{})}});
+    reply.code(status).send({error:{code:typed.code??'INTERNAL_ERROR',message:status<500||(error instanceof AppError&&(typed.code==='MODEL_CATALOG_UNAVAILABLE'||typed.code==='MODEL_USAGE_UNAVAILABLE'))?typed.message:'The local service could not complete this operation',...(error instanceof AppError&&typed.params?{params:typed.params}:{}),...(typed.details?{details:typed.details}:{})}});
     if (status>=500) app.log.error(error);
   });
   const readNativeInput=createNativeInputReader(workspace);

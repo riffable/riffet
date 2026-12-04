@@ -544,6 +544,10 @@ export const PLUGIN_EGRESS_BUDGET = {
   /** Shared by all plugins in the host. Leave room in the default libuv thread pool for other work. */
   dnsLookups: 2,
   dnsQueue: 32,
+  textDefaultBytes: 1024 * 1024,
+  textMaxBytes: 4 * 1024 * 1024,
+  textDefaultTimeoutMs: 15_000,
+  textMaxTimeoutMs: 30_000,
 } as const;
 
 /** Approvals plugins put in the inbox (`host.approvals`, docs/TASK-BOARD.md §7). */
