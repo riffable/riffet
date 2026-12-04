@@ -69,10 +69,12 @@ export class CursorTurnEvidence {
     if (this.deps.observer()?.recordedOutcome?.(session.id, { nativeSessionId: chat.chatId, turnId })) return false;
     // The hook bridge loses its in-memory outcomes on restart, and a gateway may never send the stop hook. Only the
     // projection of a named provider end or a stop confirmed on the pane counts here; a delivery failure or an
-    // unknown outcome leaves the turn unresolved. A turn stopped mid-tool leaves the store on that tool's result.
+    // unknown outcome leaves the turn unresolved. A turn stopped mid-tool leaves the store on that tool's result,
+    // and so does one whose CLI died (`runtime_exit`, delivery observed): a --resume relaunch does not continue it, and
+    // a continuation that does would reopen the Run (T7), which takes it out of this list.
     const owner = this.deps.port.runsOfTurn(session.id, chat.chatId, turnId).find(run => run.intent !== 'steer');
     return !(owner?.state === 'failed' && owner.stage === 'provider_failed'
-      || owner?.state === 'interrupted' && (owner.stage === 'provider_cancelled' || owner.stage === 'interrupted')
+      || owner?.state === 'interrupted' && (owner.stage === 'provider_cancelled' || owner.stage === 'interrupted' || owner.stage === 'runtime_exit')
       || owner?.state === 'completed' && owner.stage === 'completed');
   }
 

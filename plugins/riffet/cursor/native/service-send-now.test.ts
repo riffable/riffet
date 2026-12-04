@@ -148,6 +148,8 @@ describe('NativeService.deliver', () => {
     { name: 'a failed delivery without a turn outcome', state: 'failed', stage: 'prepare', continued: false, sends: false },
     { name: 'an open continuation after a recorded provider failure', state: 'failed', stage: 'provider_failed', continued: true, sends: false },
     { name: 'a confirmed stop', state: 'interrupted', stage: 'interrupted', continued: false, sends: true },
+    { name: 'a CLI that exited mid-turn', state: 'interrupted', stage: 'runtime_exit', continued: false, sends: true },
+    { name: 'an unknown turn outcome', state: 'interrupted', stage: 'turn_outcome_unknown', continued: false, sends: false },
   ] as const)('handles a chat ending in a tool result with $name', async ({ state, stage, continued, sends }) => {
     const configDir = mkdtempSync(join(tmpdir(), 'cursor-deliver-test-'));
     const chatId = 'chat-1', turnId = 'original';
