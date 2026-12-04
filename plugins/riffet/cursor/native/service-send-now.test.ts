@@ -144,10 +144,11 @@ async function settlePhase(service: NativeService, phase: string): Promise<void>
 
 describe('NativeService.deliver', () => {
   it.each([
-    { name: 'a recorded provider failure', stage: 'provider_failed', continued: false, sends: true },
-    { name: 'a failed delivery without a turn outcome', stage: 'prepare', continued: false, sends: false },
-    { name: 'an open continuation after a recorded provider failure', stage: 'provider_failed', continued: true, sends: false },
-  ])('handles a chat ending in a tool result with $name', async ({ stage, continued, sends }) => {
+    { name: 'a recorded provider failure', state: 'failed', stage: 'provider_failed', continued: false, sends: true },
+    { name: 'a failed delivery without a turn outcome', state: 'failed', stage: 'prepare', continued: false, sends: false },
+    { name: 'an open continuation after a recorded provider failure', state: 'failed', stage: 'provider_failed', continued: true, sends: false },
+    { name: 'a confirmed stop', state: 'interrupted', stage: 'interrupted', continued: false, sends: true },
+  ] as const)('handles a chat ending in a tool result with $name', async ({ state, stage, continued, sends }) => {
     const configDir = mkdtempSync(join(tmpdir(), 'cursor-deliver-test-'));
     const chatId = 'chat-1', turnId = 'original';
     const cli = new FakeCursorCli();
@@ -160,7 +161,7 @@ describe('NativeService.deliver', () => {
     const { service, session, host } = harness(cli, { configDir, live });
     session.nativeSessionId = chatId;
     host.runRefs.push({
-      id: 'run-1', sessionId: session.id, commandId: 'command-1', state: 'failed', delivery: 'failed',
+      id: 'run-1', sessionId: session.id, commandId: 'command-1', state, delivery: state === 'failed' ? 'failed' : 'cancelled',
       stage, nativeSessionId: chatId, nativeTurnId: turnId,
     });
     const bridge = new CursorSteerBridge(host, cursorPort(host), service, configDir, {
