@@ -323,6 +323,62 @@ it('lets the protocol stream settle a turn the tap follows, whatever the pane sh
   }
 });
 
+// A background task's notification starts a turn the CLI files under no request id in the store, and it can end
+// on the acknowledging tool call. Its stream's end settles it; while the hook bridge holds it open, the list shows
+// it working as the header does.
+it('settles a turn the CLI started itself when its stream ends, with the list following the open turn', async () => {
+  const session = fakeSession({ state: 'idle' });
+  const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1')], screen: idleScreen });
+  let step: CursorLiveStep = { turn: 'notification', at: '', step: 'notification:1', sealed: true, parts: [], turnEnds: true, ended: 2000 };
+  const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', live: { read: () => step } as never });
+  services.push(service);
+  const watch = new Watch(session.id);
+  const chat = new Transcript(session.nativeSessionId!, '/tmp/riffet-test-unused/store.db', session.id);
+  chat.status = 'ok';
+  chat.rootId = 'root';
+  chat.events = [
+    { type: 'user_message_chunk', nativeId: 'prompt', nativeTurnId: 'request', sessionId: session.id, sequence: 1, data: {}, createdAt: '' },
+    { type: 'tool_call', nativeId: 'ack', sessionId: session.id, sequence: 2, data: {}, createdAt: '' },
+  ];
+  vi.spyOn(chat, 'turnId').mockReturnValue(undefined);
+  vi.spyOn(chat, 'awaitingReply').mockReturnValue(true);
+  watch.chat = chat;
+  let active: NativeStatus['activeTurn'] = { nativeSessionId: session.nativeSessionId!, turnId: 'notification' };
+  const answered = vi.fn<(_session: AgentSessionView, answer: SettledCursorTurn, stillIdle: () => boolean) => void>();
+  service.useTurnObserver({ answered, activeTurn: () => active, offline: vi.fn(), recordedOutcome: () => undefined });
+  const turns = (service as unknown as { turns: CursorTurnEvidence }).turns;
+  const poll = (clock: number) => {
+    vi.setSystemTime(new Date(clock));
+    return (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
+  };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    // Ended on a tool call: no reply is owed, and the pane is idle, but the bridge still holds the turn.
+    await poll(2100);
+    expect(turns.storeAwaitsReply(session, chat)).toBe(false);
+    expect(watch.status).toMatchObject({ phase: 'idle', activeTurn: { turnId: 'notification' } });
+    expect(host.sessions.get(session.id)?.state).toBe('running');
+    expect(answered).not.toHaveBeenCalled();
+
+    // Once the store stays quiet past the end, the stream's end settles the open turn.
+    await poll(5100);
+    expect(answered).toHaveBeenCalledTimes(1);
+    const [, answer, stillCurrent] = answered.mock.calls[0]!;
+    expect(answer).toMatchObject({ rootId: 'root', turnId: undefined });
+    expect(stillCurrent()).toBe(true);
+    active = undefined;
+    await poll(5200);
+    expect(host.sessions.get(session.id)?.state).toBe('idle');
+
+    // A stream a prompt in the store names is not the unnamed turn's.
+    step = { ...step, turn: 'request', ended: undefined };
+    expect(turns.storeAwaitsReply(session, chat)).toBe(true);
+  } finally {
+    watch.close();
+    vi.useRealTimers();
+  }
+});
+
 it('publishes a persisted startup error offline and clears it after correcting the session settings', async () => {
   const { service, session } = watchHarness(undefined);
   const error = 'Cursor 启动失败：Cannot use this model: retired-model.';

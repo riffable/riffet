@@ -64,7 +64,8 @@ export class CursorTurnEvidence {
   storeAwaitsReply(session: AgentSessionView, chat: Transcript | undefined): boolean {
     if (!chat || chat.status !== 'ok' || chat.chatId !== session.nativeSessionId || !chat.awaitingReply()) return false;
     const turnId = chat.turnId();
-    if (!turnId) return true;
+    // A turn the CLI started itself can end on a tool call; only its stream says it is over.
+    if (!turnId) return this.protocolTurn(chat, this.deps.live?.read(chat.chatId))?.ended === undefined;
     if (this.deps.observer()?.recordedOutcome?.(session.id, { nativeSessionId: chat.chatId, turnId })) return false;
     // The hook bridge loses its in-memory outcomes on restart. Only the projection of a named
     // provider end counts here; a delivery failure or an unknown outcome leaves the turn unresolved.
@@ -77,6 +78,17 @@ export class CursorTurnEvidence {
   /** Whether the hook bridge, live tap, or followed store currently shows an unfinished turn. */
   hasOpenTurn(session: AgentSessionView, live: CursorLiveStep | undefined): boolean {
     return Boolean(live || this.deps.observer()?.activeTurn(session)) || this.storeAwaitsReply(session, this.deps.watchedChat(session.id));
+  }
+
+  /**
+   * The protocol stream of the turn the store has reached. The store files a turn under its request id, except one
+   * the CLI started itself (a background task's notification): that turn's stream is the one no prompt in the store names.
+   */
+  protocolTurn(chat: Transcript | undefined, step: CursorLiveStep | undefined): CursorLiveStep | undefined {
+    if (!step?.turnEnds || !chat || chat.status !== 'ok') return undefined;
+    const turnId = chat.turnId();
+    if (turnId) return cursorLiveTurnIs(step, turnId) ? step : undefined;
+    return [step.turn, step.request].every(id => !id || chat.turnState(id) === 'open') ? step : undefined;
   }
 
   /** An open stream, unless it is the run a confirmed stop left behind: it may still be closing on the server. */
@@ -92,12 +104,12 @@ export class CursorTurnEvidence {
     const chat = watch.chat;
     const rootId = chat?.rootId;
     const turnId = chat?.turnId();
-    // Layer 1 (docs/TURN-LIFECYCLE.md §4.6): the stream of the turn the store names says whether it is over.
+    // Layer 1 (docs/TURN-LIFECYCLE.md §4.6): the stream of the turn the store has reached says whether it is over.
     const live = session.nativeSessionId ? this.deps.live?.read(session.nativeSessionId) : undefined;
-    const protocol = live?.turnEnds && cursorLiveTurnIs(live, turnId) ? live : undefined;
+    const protocol = this.protocolTurn(chat, live);
     if (protocol?.ended !== undefined) {
       watch.idleTurn = undefined;
-      this.settleEndedTurn(watch, session, protocol.ended, activeTurnId);
+      this.settleEndedTurn(watch, session, protocol, activeTurnId);
       return;
     }
     // Still streaming: an idle pane or an answered-looking store between steps says nothing. A CLI error shown for
@@ -136,15 +148,22 @@ export class CursorTurnEvidence {
   }
 
   /**
-   * The server ended the turn the store names (`ended`, field 14). Settles it as soon as the store holds its answer,
-   * without waiting for the pane: the pane can show a prompt mid-turn or a spinner after it.
+   * The server ended the turn the store has reached (`ended`, field 14). Settles it as soon as the store holds its
+   * answer, without waiting for the pane: the pane can show a prompt mid-turn or a spinner after it. A turn that ends
+   * on a tool call (a notification turn's acknowledgement), or that the CLI started itself and the store files under
+   * no request id, settles once the store has stayed quiet a moment past the end, so its last step has landed.
    */
-  private settleEndedTurn(watch: Watch, session: AgentSessionView, ended: number, activeTurnId: string | undefined): void {
+  private settleEndedTurn(watch: Watch, session: AgentSessionView, protocol: CursorLiveStep, activeTurnId: string | undefined): void {
     const answered = this.deps.observer()?.answered;
     const chat = watch.chat;
+    const ended = protocol.ended!;
     const rootId = chat?.rootId, turnId = chat?.turnId(), nativeSessionId = session.nativeSessionId, terminalId = session.terminalId;
-    if (!answered || !chat || chat.status !== 'ok' || !rootId || !turnId || !chat.events.length || chat.chatId !== nativeSessionId
-      || !terminalId || session.state === 'cancelling' || (activeTurnId && turnId !== activeTurnId) || !chat.answered()) return;
+    if (!answered || !chat || !rootId || !chat.events.length || chat.chatId !== nativeSessionId
+      || !terminalId || session.state === 'cancelling' || !chat.caughtUp()) return;
+    // The hook bridge's turn is the store's, or for an unnamed turn, the stream's.
+    if (activeTurnId && (turnId ? turnId !== activeTurnId : !cursorLiveTurnIs(protocol, activeTurnId))) return;
+    if ((!turnId || !chat.answered())
+      && (this.deps.clock ?? wallClock).elapsedSince(Math.max(ended, chat.lastActivityAt)) < ANSWERED_SETTLE_MS) return;
     answered(session, { nativeSessionId, rootId, turnId }, () => {
       if (watch.closed || watch.chat !== chat || chat.status !== 'ok' || chat.rootId !== rootId || chat.turnId() !== turnId
         || this.deps.live?.read(nativeSessionId)?.ended !== ended) return false;

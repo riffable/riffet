@@ -410,9 +410,14 @@ export class Transcript {
     return this.mapper.awaitingReply;
   }
 
+  /** Every committed message is read and no step is in flight; the last one may still be a tool call. */
+  caughtUp(): boolean {
+    return this.status === 'ok' && !this.pendingIds.length && !this.draftSource;
+  }
+
   /** The store is caught up with no pending tool or draft. The live CLI must also be idle to end the turn. */
   answered(): boolean {
-    return this.status === 'ok' && !this.pendingIds.length && !this.draftSource && !this.mapper.awaitingReply;
+    return this.caughtUp() && !this.mapper.awaitingReply;
   }
 
   /** The CLI's request id of the turn the last message belongs to; `undefined` for a turn the CLI started itself. */

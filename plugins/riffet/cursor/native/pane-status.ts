@@ -4,7 +4,7 @@ import { CURSOR_AGENT_READY_PATTERN } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval, approvalFromFooter } from './configure-gate.js';
-import { cursorLiveTurnIs, type CursorLive } from './live.js';
+import type { CursorLive } from './live.js';
 import { cursorLoginPrompt, parseScreen } from './screen.js';
 import type { Transcript } from './transcript.js';
 import { cursorTurns, type CursorTurnEvidence, type IdlePane } from './turn-evidence.js';
@@ -115,7 +115,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   // The protocol stream is the first word on a turn (docs/TURN-LIFECYCLE.md §4.6): open means working, whatever
   // the pane shows or which turn the store has reached. Only without it does the store's growth stand in.
   const protocolOpen = context.turns.openUnstopped(session.id, liveStep);
-  const protocolKnowsTurn = Boolean(liveStep?.turnEnds && cursorLiveTurnIs(liveStep, turnId));
+  const protocolKnowsTurn = Boolean(context.turns.protocolTurn(watch.chat, liveStep));
   const storeWorking = !protocolKnowsTurn && watch.chat !== undefined
     && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt })
     && context.turns.storeAwaitsReply(session, watch.chat);

@@ -29,6 +29,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Cursor: after a background task finished and the CLI acknowledged it on its own, the conversation no longer kept showing as working beside its title, and messages queued meanwhile are sent. The sidebar and the conversation header now always agree on whether a conversation is working.
 - Claude Code clears the compaction indicator when the timeline records completion, including during the first import of a long conversation.
 - Fixed conversations opened by calling another Agent (`agent_call`) keeping an 80-character clipped prompt instead of receiving an auto-generated title; existing unrenamed call sessions are backfilled after restarting the server.
 - Fixed expanded team member conversations in the web sidebar missing the hover action menu (rename, archive, and delete).

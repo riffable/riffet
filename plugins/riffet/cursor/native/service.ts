@@ -196,6 +196,7 @@ export class NativeService {
     const activeTurn = this.turnObserver?.activeTurn(this.port.getSession(sessionId));
     const { activeTurn: _previous, ...status } = watch.status;
     this.publish(watch, { ...status, ...(activeTurn ? { activeTurn } : {}) });
+    try { this.followState(watch, this.port.getSession(sessionId), watch.status); } catch { /* a deleted conversation */ }
     this.scheduleWatchTick(watch);
     if (!activeTurn && watch.status.phase === 'busy') void this.tick(watch);
   }
@@ -224,7 +225,7 @@ export class NativeService {
       ...(watch.transcript ? { transcript: watch.transcript } : {}),
     };
     this.publish(watch, next);
-    this.followState(watch, session, next.phase);
+    this.followState(watch, session, next);
   }
 
   subscribe(sessionId: string, listener: Listener): () => void {
@@ -681,7 +682,7 @@ export class NativeService {
       ...(startupNotice ? { notice: startupNotice, noticeLevel: startupNoticeLevel } : {}),
     };
     this.publish(watch, next);
-    this.followState(watch, session, next.phase);
+    this.followState(watch, session, next);
     if (next.phase === 'offline') await recoverOfflineWaiting(this.lifecycle, session, watch);
     if (watch.closed) return;
     // `next.approval` can be the cached fallback kept for the UI; only this tick's own footer counts.
@@ -716,8 +717,11 @@ export class NativeService {
    * CLI that finished its turn and sits at its prompt left the sidebar spinning forever. The
    * screen already says which it is. Background subagents can outlive that main turn, so the
    * session stays running until their stores settle too; the main agent's phase stays independent.
+   * A turn the hook bridge holds open counts as working on an idle pane, as it does for the conversation's
+   * header and its send queue, so the list and the open conversation never disagree.
    */
-  private followState(watch: Watch, session: AgentSessionView, phase: NativeStatus['phase']): void {
+  private followState(watch: Watch, session: AgentSessionView, status: NativeStatus): void {
+    const phase = status.phase === 'idle' && status.activeTurn ? 'busy' : status.phase;
     // An absent terminal is the terminal service's business: it already writes `idle` on exit and
     // owns `failed`/`interrupted`, so a phase we could not read must not overwrite those.
     const current = this.port.getSession(session.id);

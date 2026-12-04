@@ -136,6 +136,7 @@ P4 的实现：
 - live tap（`plugins/riffet/cursor/assets/live-tap.cjs`）在每个 run 的 live 文件里写 `turnEnds: true`，收到字段 14 时写 `ended`，流在此之前关闭（停止、网络错误、重试）时写 `broken`。旧 tap 写的文件没有 `turnEnds`：升级前启动的 CLI 照旧走第 3、4 层，直到它重启。
 - 第 1 层（`native/service.ts#observeSettledTurn`、`settleEndedTurn`）：live 文件的回合就是 store 最后的回合、并且 `ended` 已写时，store 一有答案就结束这一回合，不等画面空闲和 3 s 静默；流仍开着时，画面空闲、store 看似答完都不结束它。
 - 第 2 层：流 `broken`，或画面上出现这一回合的 CLI 错误时，交回原来的画面加 store 判断，错误文本给出失败原因。
+- CLI 自己发起的回合（后台任务完成后的通知回合）在 store 里没有 request id，hook 桥却按 generation id 记它为当前回合。store 里没有提示指名的那条流就是它的流（`turn-evidence.ts#protocolTurn`），字段 14 照样结束它。这类回合可能停在确认通知的工具调用上，没有最终答案：协议流结束、store 读完且静默 3 s 后结算，不再要求 store 看似答完；store 也不再因为最后一条是工具结果就一直算「等待回复」挡住发送。
 - 状态：流开着就是忙（`live.ts#cursorLiveOpen`），不管画面和 store 走到哪一回合；只有 tap 不跟这一回合时，才用 store 的增长推断被隐藏的回合（`transcriptWorking`）。
 - 停止：确认停下后，那个 run 的流可能还在服务端收尾（实测 9 次中断里 2 次仍收到字段 14），它不算忙，也不挡结算（`native/service.ts#openUnstopped`，按 `stoppedLiveSteps` 的 request 比较）。停止和发送前的「还有回合在跑」检查（`hasActiveLiveStep`）仍只看正在输出的步骤：画面空闲时 Ctrl+C 不会发出，若也等流结束，停止只能超时。
 - HTTP/1.1 的流请求在拿到响应之前失败或被中止，也记为 `broken`；否则文件一直显示流开着，状态卡在忙。
