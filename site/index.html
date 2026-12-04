@@ -1057,24 +1057,30 @@ function buildAct1({ C, W, DVW, DVH, put, sink, box, ent, caret, subPos, meta, t
 }
 
 /* ─────────────── Act II · more than one agent in a conversation ─────────────── */
-// Each agent writes in its own ink; the reader's words stay in page ink. Sessions sit side by side as columns.
+// Each agent writes in its own ink; the reader's words stay in page ink. It all happens in a Riffet window: a called
+// agent's session opens in the side panel, and pulled back, the three sessions sit side by side as panes.
 const TERM_MAIN = ['$ pnpm verify apps/server', '✓ 50 passed'];
 const TERM_CODEX = ["$ rg -n 'makeCode' apps/server/src", 'web-pairing.test.ts:41  makeCode(Date.now())'];
 const PEND = 'pnpm vitest run web-pairing';
 function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, setFrame }) {
   const N2 = 7;
   const head = balanced(C.h2, 'hs', 46, 0, top + 46, Bc.ink, W, 54, -.5);
-  const subTop = top + head.n * 54 + 16, Y0 = subTop + 56 + 30, H = 540, YB = Y0 + H;
+  const subTop = top + head.n * 54 + 16, Y0 = subTop + 56 + 42, H = 530, YB = Y0 + H;
   for (let i = 0; i < N2; i++) { put('h2', i, head, { fixed: 1 }); subPos[i] = { x: 0, y: subTop, w: W }; }
   meta.clipTop = Y0 - 30;
   setFrame(YB + 56);
+  const FY = Y0 - 20, FB = YB + 14, FH = FB - FY;
 
   const INK = dark ? { claude: hex('#e8916f'), codex: hex('#8eaaff'), cursor: hex('#aab2bf') } : { claude: hex('#ad5434'), codex: hex('#3a5bc7'), cursor: hex('#5b6472') };
   const who = { you: C.you, claude: 'Claude', codex: 'Codex', cursor: 'Cursor' };
   const inkOf = k => k === 'you' ? Bc.ink : INK[k], labOf = k => k === 'you' ? Bc.ink3 : INK[k];
-  const PW = Math.min(1120, Math.max(W, DVW - 112)), px = (W - PW) / 2, GAP = PW > 900 ? 72 : 36;
-  const half = (PW - GAP) / 2, bx = px + half + GAP;
-  const G3 = PW > 900 ? 44 : 20, sw = (PW - 2 * G3) / 3, xs = [0, 1, 2].map(j => px + j * (sw + G3)), K3 = .84;
+  // The window: a session list, the conversation, and a side panel or three panes as the story needs them.
+  const PW = Math.min(1120, Math.max(W, DVW - 112)), px = (W - PW) / 2;
+  const SB = PW >= 860 ? 196 : 0, MX = px + SB, MW = PW - SB;
+  const PNL = Math.round(Math.min(430, MW * .42)), PXL = px + PW - PNL;
+  const cx = MX + 28, cw = PXL - MX - 56, bx = PXL + 24, bw = PNL - 48;
+  const paneW = MW / 3, pad3 = SB ? 20 : 12, sw = paneW - 2 * pad3, xs = [0, 1, 2].map(j => MX + j * paneW + pad3), K3 = .84;
+  const HY = Y0 - 8, CLIP = Y0 + 34;
 
   const clone = r => ({ ...r, pos: r.pos.map(p => ({ ...p })) });
   const fit = (t, fk, size, w) => {
@@ -1098,7 +1104,7 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
         S.push([it.id + 'd', { x, y: y + 7 * k, w: 7 * k, h: 7 * k }, { r: 3.5 * k, fill: it.c }]);
         const nm = run(it.name, 't', 13.5 * k, x + 16 * k, y + 15 * k, it.c); R.push([it.id + 'n', nm]);
         if (it.tag) R.push([it.id + 't', run(it.tag, 'm', 11 * k, nm.endX + 9 * k, y + 15 * k, Bc.ink3)]);
-        y += 34 * k;
+        y += it.adv ?? 34 * k;
       } else if (it.t === 'label') { R.push([it.id, run(it.text, 't', 12.5 * k, x, y + 13 * k, it.c)]); y += 22 * k; }
       else if (it.t === 'fold') {
         R.push([it.id + 'c', run('›', 's', 14 * k, x + k, y + 14 * k, Bc.ink3)], [it.id, run(it.text, 'm', 12 * k, x + 16 * k, y + 14 * k, Bc.ink3, w - 16 * k)]);
@@ -1152,27 +1158,50 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     return c;
   };
   // The session's own heading; the same one heads Claude's column when the view pulls back.
-  const mainHead = (i, x, w, k) => place(i, flow(x, w, k, [{ t: 'head', id: 'hM', name: 'Claude', tag: TITLE, c: INK.claude }]), Y0 + 4);
+  const mainHead = (i, x, w, k) => place(i, flow(x, w, k, [{ t: 'head', id: 'hM', name: 'Claude', tag: TITLE, c: INK.claude }]), HY);
   // A short conversation starts under the heading; a long one keeps its newest turn above the composer.
   const mainCol = (i, x, w, o = {}) => {
-    mainHead(i, x, w, 1);
-    const c = composer(i, x, w), F = flow(x, w, 1, convo(i)), clip = Y0 + 44;
-    return place(i, F, Math.min(clip + 6, c.y - 30 - F.h), { clip, ...o });
+    mainHead(i, MX + 24, w, 1);
+    const c = composer(i, x, w), F = flow(x, w, 1, convo(i));
+    return place(i, F, Math.min(CLIP + 14, c.y - 30 - F.h), { clip: CLIP, ...o });
   };
-  // A line from the end of a turn into the next column, bending in the gap between them.
-  const wire = (id, i, x0, x1, y0, y1) => {
-    const mx = px + half + GAP / 2, o = { fill: Bc.strong };
-    box(id + 'a', i, { x: x0, y: y0, w: mx - x0, h: 1 }, o);
-    box(id + 'b', i, { x: mx, y: Math.min(y0, y1), w: 1, h: Math.abs(y1 - y0) + 1 }, o);
-    box(id + 'c', i, { x: mx, y: y1, w: x1 - mx, h: 1 }, o);
+  const fitRow = (t, w) => fit(t, 's', 13, w);
+  const others = [['0', 'cursor', C.rk], ['1', 'codex', C.rel], ['2', 'claude', C.prof]];
+  const chrome = (i, { panel = false, panes = false } = {}) => {
+    box('frame', i, { x: px, y: FY, w: PW, h: FH }, { r: 14, fill: Bc.card, sa: 1, stroke: dark ? Bc.strong : Bc.line, sh: .6 });
+    box('hsep', i, { x: MX, y: Y0 + 26, w: MW, h: 1 }, { fill: Bc.line });
+    if (panel) {
+      box('panel', i, { x: PXL, y: FY + 1, w: PNL - 1, h: FH - 2 }, { r: 13, fill: Bc.desk });
+      box('panelSq', i, { x: PXL, y: FY + 1, w: 16, h: FH - 2 }, { fill: Bc.desk });
+      box('panelL', i, { x: PXL, y: FY + 1, w: 1, h: FH - 2 }, { fill: Bc.line });
+    }
+    if (panes) for (const j of [1, 2]) box('paneL' + j, i, { x: MX + j * paneW, y: FY + 1, w: 1, h: FH - 2 }, { fill: Bc.line });
+    if (!SB) return;
+    box('frameSb', i, { x: px + 1, y: FY + 1, w: SB - 1, h: FH - 2 }, { r: 13, fill: Bc.desk });
+    box('frameSq', i, { x: px + SB - 16, y: FY + 1, w: 16, h: FH - 2 }, { fill: Bc.desk });
+    box('frameSl', i, { x: px + SB, y: FY + 1, w: 1, h: FH - 2 }, { fill: Bc.line });
+    for (let j = 0; j < 3; j++) box('tl' + j, i, { x: px + 16 + j * 18, y: FY + 16, w: 11, h: 11 }, { r: 5.5, fill: Bc.strong });
+    // The session list: the debate once it starts, this session, the sessions it called, and a few others.
+    const rows = [];
+    if (i >= 5) rows.push(['D', 'cursor', C.q, 0]);
+    rows.push(['M', 'claude', C.title, 0]);
+    if (i >= 1) rows.push(['X', 'codex', C.mention.replace(/^@Codex\s*/, ''), 1]);
+    if (i >= 2) rows.push(['C', 'cursor', C.ncReq, 1]);
+    rows.push(...others.map(([k, ag, t]) => [k, ag, t, 0]));
+    const sel = i >= 5 ? 'D' : 'M';
+    rows.forEach(([k, ag, t, nest], j) => {
+      const ry = FY + 46 + j * 30, ix = px + 12 + nest * 14;
+      if (k === sel) box('ssel', i, { x: px + 8, y: ry, w: SB - 16, h: 28 }, { r: 7, fill: mix(Bc.desk, Bc.ink, dark ? .08 : .05) });
+      box('sdot' + k, i, { x: ix + 8, y: ry + 11, w: 6, h: 6 }, { r: 3, fill: INK[ag] });
+      put('srow' + k, i, run(fitRow(t, SB - 46 - nest * 14), 's', 13, ix + 22, ry + 19, k === sel ? Bc.ink : Bc.ink2), MOVE);
+    });
   };
-  const labelTop = (F, id) => F.run(id).y - 13;
-  const lineEnd = r => { const l = r.pos.filter(p => p.ln === 0 && p.ch !== ' '), e = l[l.length - 1]; return { x: Math.min(px + half + 8, e.x + e.w + 12), y: e.y - 5 }; };
-  const codexItems = k => [{ t: 'head', id: 'hX', name: 'Codex', tag: C.consult, c: INK.codex }, { t: 'text', id: 'xreq', text: C.mention.replace(/^@Codex\s*/, ''), c: Bc.ink }, { gap: 8 }, { t: 'fold', id: 'xFold', text: C.xFold }, { gap: 8 }, { t: 'text', id: 'xansB', text: C.codexAns, c: INK.codex }];
+  const codexItems = k => [{ t: 'head', id: 'hX', name: 'Codex', tag: C.consult, c: INK.codex, adv: CLIP + 10 - HY }, { t: 'text', id: 'xreq', text: C.mention.replace(/^@Codex\s*/, ''), c: Bc.ink }, { gap: 8 }, { t: 'fold', id: 'xFold', text: C.xFold }, { gap: 8 }, { t: 'text', id: 'xansB', text: C.codexAns, c: INK.codex }];
 
   /* 0 · The reader types a mention under the conversation */
-  const MW0 = Math.min(640, W - 40), X0 = (W - MW0) / 2;
-  const F0 = mainCol(0, X0, MW0);
+  const MW0 = Math.min(620, MW - 80), X0 = MX + (MW - MW0) / 2;
+  chrome(0);
+  mainCol(0, X0, MW0);
   const c0 = { x: X0, y: YB - 52, w: MW0, h: 48 };
   const m0 = run(C.mention, 's', 15, c0.x + 18, c0.y + 30, Bc.ink, c0.w - 80, 22);
   [...'@Codex'].forEach((_, j) => { m0.pos[j].c = INK.codex; });
@@ -1183,10 +1212,10 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
   caret[0] = { x: lastM.x + lastM.w + 2, y: c0.y + 14, w: 1.6, h: 20, c: Bc.accent, a: 1 };
 
   /* 1 · Sent: a branch opens beside the conversation; Codex works there and its reply comes back */
-  const F1 = mainCol(1, px, half, { Lxans: { tmo: { d: .7, span: .2 } } });
-  const Fx1 = flow(bx, half, 1, codexItems(1));
-  const xt1 = Math.max(Y0 + 4, Math.min(lineEnd(F1.run('mention')).y - 10.5, YB - 8 - Fx1.h));
-  place(1, Fx1, xt1, {
+  chrome(1, { panel: true });
+  const F1 = mainCol(1, cx, cw, { Lxans: { tmo: { d: .7, span: .2 } } });
+  const Fx1 = flow(bx, bw, 1, codexItems(1));
+  place(1, Fx1, HY, {
     hXd: { tmo: { d: .06, span: .2 } }, hXn: { tmo: { d: .08, span: .2 } }, hXt: { tmo: { d: .1, span: .2 } },
     xreq: { tmo: { d: .1, span: .3, spread: .1, early: 1 } }, xFoldc: { tmo: { d: .36, span: .1 } }, xFold: { tmo: { d: .38, span: .12 } },
     xansB: { tmo: { d: .44, span: .04, spread: .22 } },
@@ -1195,15 +1224,16 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
   put('xreq', 0, cut(clone(m0), [...'@Codex '].length, m0.pos.length), { dim: () => 0 });
   put('xans', 0, clone(Fx1.run('xansB')), { dim: () => 0 });
   put('xans', 1, F1.run('xans'), { tmo: { d: .7, span: .24, spread: .08, early: 1 } });
-  { const e = lineEnd(F1.run('mention')); wire('wX', 1, e.x, bx - 8, e.y, xt1 + 10.5); }
 
   /* 2 · Claude calls Cursor itself: a second branch, with its own terminal */
-  const F2 = mainCol(2, px, half, { c2: { tmo: { d: .04, span: .04, spread: .22 } }, Lc2: { tmo: { d: .02, span: .2 } }, callRowc: { tmo: { d: .28, span: .12 } }, callRow: { tmo: { d: .3, span: .12 } } });
-  const Fc2 = flow(bx, half, 1, [{ t: 'head', id: 'hC', name: 'Cursor', tag: C.ncTag, c: INK.cursor }, { t: 'text', id: 'ncReq', text: C.ncReq, c: INK.claude }, { gap: 8 }, { t: 'fold', id: 'ncFold', text: C.ncFold }, { gap: 4 }, { t: 'term', id: 'nterm', lines: TL.nterm }, { t: 'text', id: 'ncAns', text: C.ncAns, c: INK.cursor }]);
-  const Fx2 = flow(bx, half, .86, codexItems(2));
-  const ct2 = Math.max(Y0 + 4, Math.min(lineEnd(F2.run('callRow')).y - 10.5, YB - 8 - Fc2.h));
-  const xt2 = Math.max(Y0 + 4, Math.min(lineEnd(F2.run('mention')).y - 10.5 * .86, ct2 - 36 - Fx2.h));
-  place(2, Fx2, xt2);
+  chrome(2, { panel: true });
+  const F2 = mainCol(2, cx, cw, { c2: { tmo: { d: .04, span: .04, spread: .22 } }, Lc2: { tmo: { d: .02, span: .2 } }, callRowc: { tmo: { d: .28, span: .12 } }, callRow: { tmo: { d: .3, span: .12 } } });
+  const Fc2 = flow(bx, bw, 1, [{ t: 'head', id: 'hC', name: 'Cursor', tag: C.ncTag, c: INK.cursor }, { t: 'text', id: 'ncReq', text: C.ncReq, c: INK.claude }, { gap: 8 }, { t: 'fold', id: 'ncFold', text: C.ncFold }, { gap: 4 }, { t: 'term', id: 'nterm', lines: TL.nterm }, { t: 'text', id: 'ncAns', text: C.ncAns, c: INK.cursor }]);
+  // The panel keeps Codex's session above and opens Cursor's under it.
+  const Fx2 = flow(bx, bw, .86, codexItems(2));
+  place(2, Fx2, HY);
+  const ct2 = Math.min(HY + Fx2.h + 30, FB - 12 - Fc2.h);
+  box('psep', 2, { x: PXL + 1, y: ct2 - 14, w: PNL - 2, h: 1 }, { fill: Bc.line });
   place(2, Fc2, ct2, {
     hCd: { tmo: { d: .3, span: .2 } }, hCn: { tmo: { d: .32, span: .2 } }, hCt: { tmo: { d: .34, span: .2 } },
     ncReq: { tmo: { d: .32, span: .3, spread: .08, early: 1 } }, ncFoldc: { tmo: { d: .5, span: .1 } }, ncFold: { tmo: { d: .52, span: .1 } },
@@ -1213,11 +1243,10 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
   // Claude's words leave its turn and become the request in Cursor's session.
   const c2r = F2.run('c2');
   sinkFrom('ncReq', 1, Fc2.run('ncReq'), { x: c2r.pos[0].x, y: c2r.y - 16, w: c2r.w, h: 20 });
-  { const e = lineEnd(F2.run('mention')); wire('wX', 2, e.x, bx - 8, e.y, xt2 + 10.5 * .86); }
-  { const e = lineEnd(F2.run('callRow')); wire('wC', 2, e.x, bx - 8, e.y, ct2 + 10.5); }
 
   /* 3 · Pulled back: three sessions in three columns, each with a terminal and its own approvals */
-  const hy = Y0 + 4, ay = YB - 10;
+  chrome(3, { panes: true });
+  const hy = HY, ay = YB - 4;
   const R3 = {}, TH = (18 + Math.max(TL.mterm.length, TL.xterm.length, TL.nterm.length) * 19) * K3;
   const strip = (j, F, term, appr) => {
     const x = xs[j], ty = ay - 28 - TH;
@@ -1232,12 +1261,12 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
   strip(0, null, { t: 'term', id: 'mterm', lines: TL.mterm }, x => allowed('ap0', x, 'pnpm verify'));
   {
     const Fm = flow(xs[0], sw, K3, convo(3)), ty = ay - 28 - TH;
-    place(3, Fm, ty - 22 - Fm.h, { clip: hy + 34 * K3, ncSum: { tmo: { d: .5, span: .03, spread: .15 } }, LncSum: { tmo: { d: .48, span: .15 } }, c3: { tmo: { d: .64, span: .03, spread: .15 } }, Lc3: { tmo: { d: .62, span: .15 } } });
+    place(3, Fm, Math.min(CLIP + 14, ty - 22 - Fm.h), { clip: CLIP, ncSum: { tmo: { d: .5, span: .03, spread: .15 } }, LncSum: { tmo: { d: .48, span: .15 } }, c3: { tmo: { d: .64, span: .03, spread: .15 } }, Lc3: { tmo: { d: .62, span: .15 } } });
     Fm.R.forEach(([id, r]) => { R3[id] = r; });
-    mainHead(3, xs[0], sw, K3);
+    place(3, flow(xs[0], sw, K3, [{ t: 'head', id: 'hM', name: 'Claude', tag: TITLE, c: INK.claude }]), hy);
   }
   strip(1, flow(xs[1], sw, K3, codexItems(3)), { t: 'term', id: 'xterm', lines: TL.xterm }, x => allowed('ap1', x, "rg -n 'makeCode'"));
-  strip(2, flow(xs[2], sw, K3, [{ t: 'head', id: 'hC', name: 'Cursor', tag: C.ncTag, c: INK.cursor }, { t: 'text', id: 'ncReq', text: C.ncReq, c: INK.claude }, { gap: 8 }, { t: 'fold', id: 'ncFold', text: C.ncFold }, { gap: 8 }, { t: 'text', id: 'ncAns', text: C.ncAns, c: INK.cursor }]),
+  strip(2, flow(xs[2], sw, K3, [{ t: 'head', id: 'hC', name: 'Cursor', tag: C.ncTag, c: INK.cursor, adv: CLIP + 10 - HY }, { t: 'text', id: 'ncReq', text: C.ncReq, c: INK.claude }, { gap: 8 }, { t: 'fold', id: 'ncFold', text: C.ncFold }, { gap: 8 }, { t: 'text', id: 'ncAns', text: C.ncAns, c: INK.cursor }]),
     { t: 'term', id: 'nterm', lines: TL.nterm }, x => {
       // One request still waits for an answer in Cursor's own session.
       let bxr = x + sw;
@@ -1248,13 +1277,11 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
       }
       put('apC', 3, run(fit(PEND, 'm', 11, bxr - x - 10), 'm', 11, x, ay, Bc.ink2), { tmo: { d: .58, span: .2 } });
     });
-  const busY = Y0 - 12, o = { fill: Bc.strong };
-  box('wBus', 3, { x: xs[0] + 3, y: busY, w: xs[2] - xs[0] + 1, h: 1 }, o);
-  xs.forEach((x, j) => box('wDrop' + j, 3, { x: x + 3, y: busY, w: 1, h: hy + 7 * K3 - busY }, o));
   caret[3] = { ...caret[2], a: 0 };
 
   /* 4 · A member made from this work: words from the sessions fly into its role and memory */
-  mainCol(4, px, half, { Lu3: { tmo: { d: .04, span: .2 } }, u3: { tmo: { d: .06, span: .03, spread: .14 } }, memberRowc: { tmo: { d: .24, span: .12 } }, memberRow: { tmo: { d: .26, span: .12 } } });
+  chrome(4, { panel: true });
+  mainCol(4, cx, cw, { Lu3: { tmo: { d: .04, span: .2 } }, u3: { tmo: { d: .06, span: .03, spread: .14 } }, memberRowc: { tmo: { d: .24, span: .12 } }, memberRow: { tmo: { d: .26, span: .12 } } });
   // Lays a value out whole, then lets the named phrases arrive from where they were last seen.
   const assemble = (pre, i, from, dst, parts, fly, rest) => {
     let a = 0, k = 0, f = 0;
@@ -1270,12 +1297,11 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     if (a < dst.pos.length) put(`${pre}r${k}`, i, cut(dst, a, dst.pos.length), { tmo: rest });
   };
   {
-    const mx = bx, mw = half, my = Y0 + 16, ix = mx + 28, iw = mw - 56;
-    let y = my + 50;
-    put('mName', 4, run('QA', 't', 24, ix, y, Bc.ink), { tmo: { d: .22, span: .2 } });
-    put('mTag', 4, run(C.mTag, 'm', 11, ix, y + 24, INK.codex), { tmo: { d: .26, span: .2 } });
-    y += 50;
-    box('msep', 4, { x: mx, y, w: mw, h: 1 }, { fill: Bc.line }); y += 36;
+    // The new member opens in the side panel.
+    const ix = bx, iw = bw;
+    put('mName', 4, run('QA', 't', 13.5, ix, HY + 15, Bc.ink), { tmo: { d: .22, span: .2 } });
+    put('mTag', 4, run(C.mTag, 'm', 11, ix + 30, HY + 15, INK.codex), { tmo: { d: .26, span: .2 } });
+    let y = Y0 + 66;
     const field = (id, label, value, parts, d) => {
       put(id + 'L', 4, run(label, 'm', 11, ix, y, Bc.ink3), { tmo: { d, span: .2 } });
       const v = run(value, 's', 15, ix, y + 25, Bc.ink, iw, 24);
@@ -1287,21 +1313,24 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     field('mMem', C.mMemL, C.mMem, C.memParts, .36);
     field('mScope', C.mScopeL, 'riffet', null, .66);
     field('mSess', C.mSessL, C.mSess, null, .7);
-    box('mcard', 4, { x: mx, y: my, w: mw, h: y - my - 12 }, { r: 16, fill: Bc.card, sa: 1 });
   }
 
   /* 5–6 · A debate: two agents face each other; the judge's verdict is made of their words */
   {
-    const mid = px + half + GAP / 2, sy = Y0 + 104;
-    const fm = run(C.fmt, 'm', 11, 0, Y0 + 12, Bc.ink3); shift(fm, (W - fm.w) / 2, 0);
-    const q = balanced(C.q, 't', 21, 0, Y0 + 50, Bc.ink, PW - 120, 30); shift(q, (W - q.w) / 2, 0);
+    chrome(5); chrome(6);
+    const GAP = SB ? 64 : 32, dW = MW - 2 * (SB ? 40 : 24), dX = MX + (MW - dW) / 2, half = (dW - GAP) / 2;
+    const fm = run(C.fmt, 't', 13.5, MX + 24, HY + 15, Bc.ink);
+    // Without the session list the columns are narrow, so the type steps down a size.
+    const T = SB ? { q: 20, s: 16, sl: 27, a: 15, al: 24, v: 18, vl: 28, g: 44 } : { q: 17, s: 14, sl: 22, a: 13.5, al: 20, v: 15.5, vl: 23, g: 30 };
+    const q = run(C.q, 't', T.q, dX, Y0 + 76, Bc.ink, dW, T.q * 1.4);
+    const px = dX, PW = dW, bx = dX + half + GAP, mid = dX + half + GAP / 2, sy = q.y + T.g + 2;
     const seat = (id, x, name, role, c) => {
       const n = run(name, 't', 13.5, x, sy, c);
       return [[id + 'n', n], [id + 'r', run(role, 'm', 11, n.endX + 9, sy, Bc.ink3)]];
     };
-    const pS = run(C.proS, 's', 16, px, sy + 32, INK.claude, half, 27), cS = run(C.conS, 's', 16, bx, sy + 32, INK.codex, half, 27);
-    const qy = Math.max(pS.y, cS.y) + 44;
-    const askL = run(C.askL, 'm', 11, bx, qy, Bc.ink3), askQ = run(C.askQ, 's', 15, bx, qy + 26, INK.codex, half, 24);
+    const pS = run(C.proS, 's', T.s, px, sy + 30, INK.claude, half, T.sl), cS = run(C.conS, 's', T.s, bx, sy + 30, INK.codex, half, T.sl);
+    const qy = Math.max(pS.y, cS.y) + T.g;
+    const askL = run(C.askL, 'm', 11, bx, qy, Bc.ink3), askQ = run(C.askQ, 's', T.a, bx, qy + 24, INK.codex, half, T.al);
     const common = [['dfmt', fm], ['dq', q], ...seat('sP', px, 'Claude', C.pro, INK.claude), ...seat('sC', bx, 'Codex', C.con, INK.codex), ['proS', pS], ['conS', cS], ['askL', askL], ['askQ', askQ]];
     const t5 = { dfmt: [.2, .2], dq: [.24, .2], sPn: [.3, .2], sPr: [.32, .2], sCn: [.3, .2], sCr: [.32, .2], proS: [.36, .03, .22], conS: [.44, .03, .22], askL: [.7, .14], askQ: [.72, .03, .16] };
     for (const [id, r] of common) {
@@ -1311,15 +1340,15 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     }
     const vline = (i, y1) => box('dvl', i, { x: mid, y: sy - 16, w: 1, h: y1 - sy + 16 }, { fill: Bc.line });
     // 6 · Con's question crosses to Pro, who answers it.
-    const inL = run(C.askIn, 'm', 11, px, qy, Bc.ink3), inQ = run(C.askQ, 's', 15, px, qy + 26, INK.codex, half, 24);
-    const pA = run(C.proA, 's', 16, px, inQ.y + 34, INK.claude, half, 27);
+    const inL = run(C.askIn, 'm', 11, px, qy, Bc.ink3), inQ = run(C.askQ, 's', T.a, px, qy + 24, INK.codex, half, T.al);
+    const pA = run(C.proA, 's', T.s, px, inQ.y + T.sl + 6, INK.claude, half, T.sl);
     put('askInL', 6, inL, { tmo: { d: .16, span: .16 } });
     put('askIn', 5, clone(askQ), { dim: () => 0 });
     put('askIn', 6, inQ, { tmo: { d: .04, span: .3, spread: .1, early: 1 } });
     put('proA', 6, pA, { tmo: { d: .3, span: .03, spread: .18 } });
     // The verdict follows the exchange, its actions under it.
-    const vT = run(C.verdict, 's', 18, px, 0, INK.cursor, PW, 28), foot = 30 + 34 + 22 + (vT.n - 1) * 28 + 34;
-    const sepY = Math.min(Math.max(pA.y, askQ.y) + 48, YB - 4 - foot), vl = sepY + 30, vy = vl + 34, by = vy + (vT.n - 1) * 28 + 22;
+    const vT = run(C.verdict, 's', T.v, px, 0, INK.cursor, PW, T.vl), foot = 30 + 30 + 20 + (vT.n - 1) * T.vl + 30;
+    const sepY = Math.min(Math.max(pA.y, askQ.y) + T.g, YB - 4 - foot), vl = sepY + 28, vy = vl + 30, by = vy + (vT.n - 1) * T.vl + 20;
     shift(vT, 0, vy);
     vline(5, sepY - 24); vline(6, sepY - 24);
     box('vsep', 6, { x: px, y: sepY, w: PW, h: 1 }, { fill: Bc.line });

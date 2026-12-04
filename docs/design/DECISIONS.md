@@ -1427,7 +1427,7 @@
 
 ## 2026-12-03 · 公开站点改版：首页讲用法，功能页由 README 生成
 
-- **决定**：`site/index.html` 改为三幕滚动演示：一个会话在终端、Web、手机等形态与多台服务器之间的样子；同一段对话里的多个 Agent（每个 Agent 用自己的颜色写字，@ 提及与 Agent 调用各开一条支线，成员和辩论裁决由会话里的原话拼成）；主题与外观。新增功能页 `site/features/`，由 `scripts/site-features.ts` 在构建时从两份 README 的「功能」到「架构」之间生成（左侧目录、筛选、条目锚点），README 里的录屏在有 ffmpeg 时转成 MP4 发布。首页、功能页、插件市场页统一用 Riffet 默认主题的颜色，默认英语，与 README 一致；切换语言后记在浏览器里，三页共用。文案只写平实的陈述句。
+- **决定**：`site/index.html` 改为三幕滚动演示：一个会话在终端、Web、手机等形态与多台服务器之间的样子；同一段对话里的多个 Agent（画在一个 Riffet 窗口里：每个 Agent 用自己的颜色写字，@ 提及与 Agent 调用的会话在侧边面板打开，拉远后三个会话并排成三栏，成员和辩论裁决由会话里的原话拼成）；主题与外观。新增功能页 `site/features/`，由 `scripts/site-features.ts` 在构建时从两份 README 的「功能」到「架构」之间生成（左侧目录、筛选、条目锚点），README 里的录屏在有 ffmpeg 时转成 MP4 发布。首页、功能页、插件市场页统一用 Riffet 默认主题的颜色，默认英语，与 README 一致；切换语言后记在浏览器里，三页共用。文案只写平实的陈述句。
 - **原因**：旧首页逐项罗列功能，和 README 重复；暖纸色只是早期站点沿用下来的，和产品界面不是一套。功能说明以 README 为唯一来源，站点不另写一份。
 - **否决**：首页继续按功能分节；功能页手写长文；按浏览器语言选默认语言（与 README 的默认语言不一致）；整页背景上的窗影、按时间变化的纸色等装饰（喧宾夺主）。
 - **规则**：[文案](system/content.md)；`site/index.html`、`site/features/template.html`、`scripts/site-features.ts`、`.github/workflows/pages.yml`。
