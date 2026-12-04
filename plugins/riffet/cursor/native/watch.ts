@@ -92,6 +92,8 @@ export class Watch {
   cliError: { text: string; paneBusyAt: number; chatId?: string; turn?: string } | undefined;
   /** The same turn's normal prompt and store root must stay idle together before they can settle it. */
   idleTurn: { nativeSessionId: string; terminalId: string; rootId: string; activeTurnId?: string; error?: string; since: number } | undefined;
+  /** When this conversation wrote `/clear` to its CLI; only then may a chat with no store yet be taken as its own. */
+  clearedAt: number | undefined;
   /** Terminal whose CLI has drawn its footer at least once; before that it is still booting. */
   booted: string | undefined;
   booting: { terminalId: string; epoch: number; since: number; login?: boolean } | undefined;

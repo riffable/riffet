@@ -1,4 +1,4 @@
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { ChatReader, type ChatMeta } from './chat-store.js';
@@ -49,6 +49,29 @@ export class WorkspaceChatScanner {
     this.scans.clear();
     this.chatMetas.clear();
   }
+}
+
+/**
+ * Chats the CLI has opened but not written to yet: `/clear` creates the new chat's `meta.json` at once and its
+ * `store.db` only with the next prompt, so neither the store scan nor the CLI's open files can name it before the
+ * prompt that needs the name. Newest first.
+ */
+export async function emptyChats(dir: string): Promise<Array<{ id: string; createdAt: number }>> {
+  const entries = await readdir(dir).catch(() => [] as string[]);
+  const found = await Promise.all(entries.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map(async (id) => {
+    if (await stat(join(dir, id, 'store.db')).then(() => true, () => false)) return undefined;
+    const createdAt = await chatCreatedAt(dir, id);
+    return createdAt === undefined ? undefined : { id, createdAt };
+  }));
+  return found.filter((item): item is { id: string; createdAt: number } => Boolean(item)).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** When the CLI created the chat (`meta.json`), if it says. */
+export async function chatCreatedAt(dir: string, id: string): Promise<number | undefined> {
+  try {
+    const value = (JSON.parse(await readFile(join(dir, id, 'meta.json'), 'utf8')) as { createdAtMs?: unknown }).createdAtMs;
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  } catch { return undefined; }
 }
 
 /**

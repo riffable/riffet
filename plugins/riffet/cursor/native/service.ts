@@ -22,7 +22,7 @@ import { openPaths } from './open-stores.js';
 import { assertNotWaitingForLogin, clearComposerInput, leaveSubview, waitForPrompt, writePrompt } from './input-delivery.js';
 import { confirmInterrupt, type InterruptOptions } from './interrupt.js';
 import { CursorModelCache } from './model-cache.js';
-import { discoverWorkingChat, openChats, WorkspaceChatScanner, type WorkspaceChat } from './chat-discovery.js';
+import { chatCreatedAt, discoverWorkingChat, emptyChats, openChats, WorkspaceChatScanner, type WorkspaceChat } from './chat-discovery.js';
 import { CursorConfigSwitch } from './config-switch.js';
 import { cursorTurns, CursorTurnEvidence, liveStoreTurn, type IdlePane } from './turn-evidence.js';
 import type { NativeTurnObserver } from './turn-observer.js';
@@ -323,7 +323,20 @@ export class NativeService {
   }
 
   status(sessionId: string): NativeStatus {
-    return this.watches.get(sessionId)?.status ?? { phase: 'offline' };
+    const watch = this.watches.get(sessionId);
+    const status = watch?.status ?? { phase: 'offline' };
+    if (!watch || watch.closed || status.activeTurn || status.phase === 'offline') return status;
+    // A gateway sends no `beforeSubmitPrompt`: the live tap is the only thing naming the turn, and a reader that
+    // saw the Run observed (the receipt is written from the same tap file) must not find the status without it.
+    try {
+      const session = this.port.getSession(sessionId);
+      const live = session.nativeSessionId ? this.turns.activeLiveTurn(session) : undefined;
+      if (live) {
+        this.turnObserver?.requestStarted?.(sessionId, session.nativeSessionId!, liveStoreTurn(live, watch.chat?.chatId === session.nativeSessionId ? watch.chat : undefined), false);
+        return watch.status;
+      }
+    } catch { /* a deleted conversation */ }
+    return status;
   }
 
   /** Passive read-only refresh of a session watch (creating a short-lived passive watch if absent) before recovery checks. */
@@ -371,7 +384,33 @@ export class NativeService {
     watch.lastBusyAt = Date.now();
     this.scheduleWatchTick(watch);
     await this.tick(watch);
+    await this.followClearedChat(watch);
     return { terminalId: info.id, epoch: info.epoch, ...(watch.chat ? { chatId: watch.chat.chatId } : {}) };
+  }
+
+  /**
+   * After `/clear` the CLI works in a new chat that has no store until its next prompt, and the run for that prompt
+   * is bound to a chat when it is written. Only after this conversation wrote `/clear`: the one chat created since,
+   * which no conversation owns, is the answer. Otherwise a CLI started by hand in the same workspace would look the
+   * same; with two candidates the later scan decides once a store exists.
+   */
+  private async followClearedChat(watch: Watch): Promise<void> {
+    try {
+      const clearedAt = watch.clearedAt;
+      if (watch.closed || clearedAt === undefined) return;
+      const session = this.port.getSession(watch.sessionId);
+      const bound = session.nativeSessionId;
+      if (!bound || watch.chat?.chatId !== bound) return;
+      const dir = workspaceChatsDir(this.configDirFor(this.port.getProject(session.projectId), session), this.port.getProject(session.projectId).cwd);
+      const since = await chatCreatedAt(dir, bound);
+      if (since === undefined) return;
+      const owned = new Set(this.port.listSessions().flatMap(item => item.nativeSessionId ? [item.nativeSessionId] : []));
+      // `createdAtMs` is the CLI's clock on this machine; a second of slack covers the write landing before our stamp.
+      const fresh = (await emptyChats(dir)).filter(chat => chat.createdAt > since && chat.createdAt >= clearedAt - 1_000 && !owned.has(chat.id));
+      if (fresh.length !== 1) return;
+      const updated = this.recordCursorChat(watch, session, fresh[0]!.id);
+      if (updated.nativeSessionId === fresh[0]!.id) await this.tick(watch);
+    } catch { /* The next scan still follows the chat once its store exists. */ }
   }
 
   /** Recheck and write under the existing terminal transaction; the callback commits the write fence, and is awaited before the write (`host.commitDispatchFence` is asynchronous). */
@@ -400,6 +439,8 @@ export class NativeService {
       await clearComposerInput(control, screen);
       await beforeWrite(await this.deliveryTarget(session.id, info));
       await writePrompt(control, text);
+      const watch = this.watches.get(session.id);
+      if (watch && /^\/clear(?:\s|$)/.test(text.trim())) watch.clearedAt = Date.now();
     });
   }
 
@@ -860,7 +901,10 @@ export class NativeService {
    */
   private recordCursorChat(watch: Watch, session: AgentSessionView, chatId: string): AgentSessionView {
     const updated = this.port.setNativeSessionId(session.id, chatId);
-    if (updated.nativeSessionId === chatId) watch.emit(sessionMessage(updated));
+    if (updated.nativeSessionId !== chatId) return updated;
+    // Whichever path moved the conversation to its new chat, a later empty chat is no longer this `/clear`'s.
+    if (session.nativeSessionId !== chatId) watch.clearedAt = undefined;
+    watch.emit(sessionMessage(updated));
     return updated;
   }
 
