@@ -36,6 +36,7 @@ import {
 import { checkUpstreamVersions, formatUpstreamTable, upstreamExitCode } from './upstream.js';
 import { parseWeeklyArgs, runWeekly } from './weekly.js';
 import { fetchCandidate } from './candidate.js';
+import { CURSOR_WIRE_USAGE, runCursorWire } from './cursor-wire/index.js';
 
 const VALID_PROTOCOLS = new Set<BackendProtocol>([
   'anthropic-messages',
@@ -57,6 +58,7 @@ function printUsage(): void {
     '  pnpm cli:compat fetch <backend> [version] --into <dir>   install a candidate CLI; prints its path last',
     '  pnpm cli:compat record <report.json>... [--summary <file.md>]   merge passing --out reports into the manifest',
     '  pnpm cli:compat weekly [--run] [--state-dir <dir>]   installed CLIs newer than testedThrough and this machine\'s compatibility signals',
+    ...CURSOR_WIRE_USAGE,
     '',
     'Run options:',
     '  --scenario <id1,id2>     Comma-separated TCK scenario IDs',
@@ -478,6 +480,9 @@ async function main(): Promise<void> {
         break;
       case 'record':
         exitCode = cmdRecord(argv.slice(1));
+        break;
+      case 'cursor-wire':
+        exitCode = await runCursorWire(argv.slice(1));
         break;
       case 'weekly':
         exitCode = (await runWeekly({ ...parseWeeklyArgs(argv.slice(1)), runSuite: cmdRun })).exitCode;
