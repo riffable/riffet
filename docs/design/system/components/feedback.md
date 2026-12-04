@@ -114,7 +114,7 @@
 
 ### 变体与尺寸
 
-继承 `Notice` 的 `tone`；`floating` 时画成带边框、`shadow-soft` 的悬浮条，正文三行截断并带「详情」；`recovered` 显示「已恢复」。
+继承 `Notice` 的 `tone`；`floating` 时画成带边框、`shadow-soft` 的悬浮条，正文三行截断并带「详情」，末尾有关闭按钮（同 toast，`aria-label="关闭通知"`）：关闭后来源仍在也不再显示，来源清空后再出现时重新显示；`recovered` 显示「已恢复」。
 
 ### 状态
 

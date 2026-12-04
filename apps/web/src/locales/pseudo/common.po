@@ -163,6 +163,7 @@ msgstr ""
 msgid "关闭"
 msgstr ""
 
+#: src/components/ui/feedback-notice.tsx
 #: src/components/ui/overlays.tsx
 msgid "关闭通知"
 msgstr ""

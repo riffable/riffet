@@ -163,6 +163,7 @@ msgstr "Keyword"
 msgid "关闭"
 msgstr "Close"
 
+#: src/components/ui/feedback-notice.tsx
 #: src/components/ui/overlays.tsx
 msgid "关闭通知"
 msgstr "Dismiss notification"
