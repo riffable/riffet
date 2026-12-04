@@ -800,6 +800,9 @@ describe('screen status', () => {
   it('reads the error a failed turn leaves under the footer', () => {
     const screen = [footer('  → Add a follow-up'), '  Error: Something went wrong. Please try again.', '  [deadline_exceeded] bidi_append_deadline_exceeded: append seqno=0 (33932 bytes) exceeded 60518ms', '  deadline'].join('\n');
     expect(parseScreen(screen)).toMatchObject({ phase: 'idle', model: 'Claude Opus 5.5 300K High Fast · MAX', error: 'Something went wrong. Please try again. [deadline_exceeded] bidi_append_deadline_exceeded: append seqno=0 (33932 bytes) exceeded 60518ms deadline' });
+    // A model outside the plan: the CLI leaks its dialog options under the reason (v2026.12.02).
+    const plan = [footer('  → Add a follow-up'), '  Error: Model unavailable on Free', '  Free includes Grok 4.7, Grok 4.6, and Auto with fixed settings. Switch to an included model to continue.', '  hideIcon: true', '  hideKeybindings: true'].join('\n');
+    expect(parseScreen(plan).error).toBe('Model unavailable on Free Free includes Grok 4.7, Grok 4.6, and Auto with fixed settings. Switch to an included model to continue.');
     const edited = footer('  → Add a follow-up').replace('· 7.4%', '· 59.5% · 14 files edited');
     expect(parseScreen(edited).model).toBe('Claude Opus 5.5 300K High Fast · MAX');
     // The same words in the transcript above the footer are not the CLI's own error.

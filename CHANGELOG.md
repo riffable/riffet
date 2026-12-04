@@ -7,6 +7,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - A notice floating over a conversation can be closed. It stays closed while the problem lasts and shows again if the problem clears and comes back.
+- When Cursor rejects a model your plan does not include, the conversation's notice no longer ends with `hideIcon: true hideKeybindings…`, and says to switch to an available model before sending Continue.
 - After you stop a turn, the conversation no longer keeps showing Stopping once the Agent has stopped. A message that is turned back while the Agent is not ready now keeps the reason, which shows in its details if sending fails.
 - A Claude Code or Pi conversation opened with Start another conversation from here shows only what follows the split, while the Agent keeps the earlier context; the part before the split is no longer counted again in usage statistics or search. Conversations split before this change stay as they are.
 - On a Claude Code version Riffet has not verified, answers stop streaming from the terminal screen once the screen and the saved answer disagree, and arrive block by block instead.

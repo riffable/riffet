@@ -18,6 +18,8 @@ import { subviewPhase, transcriptWorking, type Watch } from './watch.js';
  */
 const UNRECOGNIZED_PANE_NOTICE_POLLS = 4;
 const UNRECOGNIZED_PANE_ATTENTION_POLLS = 16;
+/** `Model unavailable on Free … Switch to an included model to continue.` */
+const MODEL_NOT_IN_PLAN = /\bmodel unavailable\b|\bswitch to an included model\b/i;
 const UNRECOGNIZED_PANE_NOTICE = '暂时无法识别 CLI 终端画面，正在等待它恢复；如长时间无变化，请打开终端查看。';
 /**
  * How long a CLI may boot without drawing its footer before the session asks for the terminal.
@@ -140,7 +142,9 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   }
   if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
   else if (currentError && phase === 'idle') {
-    startupNotice = `Cursor CLI 报错，上一轮已中断：${currentError}。发送「继续」可以让它接着做。`;
+    // A model outside the plan fails the same way again until the model changes.
+    const next = MODEL_NOT_IN_PLAN.test(currentError) ? '换一个可用的模型后，发送「继续」可以让它接着做。' : '发送「继续」可以让它接着做。';
+    startupNotice = `Cursor CLI 报错，上一轮已中断：${currentError.replace(/[.。]\s*$/, '')}。${next}`;
     startupNoticeLevel = 'error';
   }
   // A painted footer is the whole truth about the model and the approval mode; while the CLI

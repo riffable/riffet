@@ -37,3 +37,4 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - `Missed: external` 或转录漏行/乱序：先核对 `native/chat-store.ts` 解码与 `backend/transcript-source.ts` 增量位点，跑 `npx vitest run plugins/riffet/cursor`。
 - 插件加载或边界报错：运行 `pnpm check:plugins` 检查导出与清单声明。
 - 标题旁一直转圈、侧栏却不转、排队消息发不出：看 hook 桥的当前回合（`backend/steer.ts#activeTurn`）是不是 CLI 自己发起的回合（时间线上是 `task_notification`）。它在 store 里没有 request id，只能靠协议流结束（`native/turn-evidence.ts#protocolTurn`）；会话状态按「画面阶段 + 当前回合」写（`native/service.ts#followState`），与头部和发送队列同源。
+- 会话提示里的 CLI 报错末尾带着 `hideIcon: true` 之类的字样：CLI 在原因下面打出了对话框选项（v2026.12.02 的套餐外模型报错），`native/screen.ts#cliError` 在第一条 `camelCase: 值` 行前截断；新出现的同类行补进 `native/chat-store.test.ts`「reads the error a failed turn leaves under the footer」的夹具。

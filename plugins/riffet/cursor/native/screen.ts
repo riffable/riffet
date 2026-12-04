@@ -49,14 +49,20 @@ function parseSubview(tail: readonly string[]): ScreenState['subview'] {
  *     deadline
  *
  * Without it the turn just looks finished, with the answer missing.
+ *
+ * Some errors (a model outside the plan) are followed by the dialog options the CLI leaks as
+ * `hideIcon: true` / `hideKeybindings: true`; the reason ends before them.
  */
 const CLI_ERROR = /^\s*Error:\s/;
 const CLI_ERROR_LINES = 4;
+const CLI_OPTION_LINE = /^\s*[a-z]+[A-Z]\w*:\s/;
 
 function cliError(below: readonly string[]): string | undefined {
   const start = below.findIndex(line => CLI_ERROR.test(line));
   if (start < 0) return undefined;
-  const text = below.slice(start, start + CLI_ERROR_LINES).map(line => line.trim()).join(' ').replace(/^Error:\s*/, '');
+  const lines = below.slice(start, start + CLI_ERROR_LINES);
+  const end = lines.findIndex(line => CLI_OPTION_LINE.test(line));
+  const text = (end < 0 ? lines : lines.slice(0, end)).map(line => line.trim()).filter(Boolean).join(' ').replace(/^Error:\s*/, '');
   return text.length > 300 ? `${text.slice(0, 299)}…` : text;
 }
 
