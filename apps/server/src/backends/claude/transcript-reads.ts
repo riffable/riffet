@@ -1,11 +1,13 @@
 import type { NativeActivity, NativeStatus, Session } from '../../../../../packages/contracts/src/index.js';
-import { activityId, isLiveActivity } from '../../journal/activity.js';
+import { activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
 import { ClaudeStepMetering } from './metering.js';
 import { ClaudeTranscript, type ClaudeTranscriptLifecycle } from './history.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 import { reduce, type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
 import { TranscriptAdoption } from './title-adoption.js';
+import { canSettleCompaction } from './activity.js';
+import { DORMANT_POLL_MS } from '../shared/dormancy.js';
 import { ClaudeSends } from './sends.js';
 
 /** What the group takes from `ClaudeSessionRuntime`: values read on demand and callbacks, never the runtime itself. */
@@ -31,6 +33,8 @@ export interface ClaudeTranscriptReadsDeps {
 /** Reading what the CLI wrote: one read at a time, its rows taken into the state, the title and the activities that follow from them. */
 export class ClaudeTranscriptReads {
   private transcriptTask?: Promise<void>;
+  /** A failed control write is retried from the runtime's confirmed ends on the existing transcript poll. */
+  private retryCompactionsAt?: number;
   /** The read queued behind the one in flight, shared by everyone who asked meanwhile. */
   private transcriptFollow?: Promise<void>;
   /** What the conversation was last named from (see `readTranscript`). */
@@ -48,6 +52,28 @@ export class ClaudeTranscriptReads {
     this.deps.dispatchSignal({ type: 'background', agents });
   }
 
+  /**
+   * A hook can precede the journal, including its first cursor. Once the serving ledger knows its id,
+   * its end wins over a stale running report. A confirmed failure or stop also wins while its write is pending.
+   * Background stops still need the CLI's
+   * acknowledgements and screen convergence, which the control reader observes.
+   */
+  readActivities(): { live: NativeActivity[]; journalLive: NativeActivity[] } {
+    const local = this.deps.transcript.activities();
+    const live = local.filter(isLiveActivity);
+    const ledger = this.deps.host.transcript?.activities(this.deps.session().id);
+    if (!ledger) return { live, journalLive: [] };
+    const journalLive = ledger.live();
+    const confirmedStop = (id: string) => local.some(item => item.id === id && (item.status === 'failed' || item.status === 'stopped'));
+    return {
+      live: [
+        ...live.filter(activity => activity.kind !== 'compaction' || !ledger.get(activity.id)),
+        ...journalLive.filter(activity => activity.kind === 'compaction' && !confirmedStop(activity.id)),
+      ],
+      journalLive,
+    };
+  }
+
   /** Adds a state of an activity that the rows do not show to the status summary. */
   publishActivity(activity: NativeActivity, options: { restored?: boolean } = {}): void {
     this.deps.transcript.injectActivity(activity, options);
@@ -60,20 +86,53 @@ export class ClaudeTranscriptReads {
    * prompt the CLI is answering: an automatic compaction on one whose row is not on disk yet waits for that row.
    */
   async compactionHooked(trigger: 'manual' | 'auto', deliveryId: string, promptId: string | undefined): Promise<void> {
-    await this.refreshTranscript().catch(() => undefined);
-    if (this.deps.disposed()) return;
-    const id = activityId('claude', `compaction:${deliveryId}`);
     const at = new Date().toISOString();
+    await this.refreshTranscript().catch(() => undefined);
+    if (this.deps.disposed() || this.deps.state().process === 'exited') return;
+    const id = activityId('claude', `compaction:${deliveryId}`);
     if (trigger === 'manual') this.deps.sends.compactionStarted();
-    this.deps.transcript.compactionHooked(id, trigger, at, promptId);
-    this.deps.dispatchSignal({ type: 'compact_start', origin: trigger === 'manual' ? 'human' : 'other' });
-    await this.deps.host.transcript?.withSource(this.deps.session().id, (source, w) =>
-      source instanceof ClaudeTranscriptSource ? source.compactionHooked(w, id, trigger, at, promptId) : undefined).catch(() => undefined);
+    const ended = this.deps.transcript.compactionHooked(id, trigger, at, promptId) === 'ended';
+    if (!ended) this.deps.dispatchSignal({ type: 'compact_start', origin: trigger === 'manual' ? 'human' : 'other' });
+    const host = this.deps.host.transcript;
+    const sessionId = this.deps.session().id;
+    const outcome = await host?.withSource(sessionId, async (source, w) => {
+      if (!(source instanceof ClaudeTranscriptSource) || source.session().nativeSessionId !== this.deps.nativeSessionId) return;
+      const result = await source.compactionHooked(w, id, trigger, at, promptId);
+      if (w.scratch) host.wake(sessionId);
+      return result;
+    }).catch(() => undefined);
+    if (outcome === 'ended' && !ended) await this.refreshTranscript();
   }
 
   settleCompactions(status: 'failed' | 'stopped'): void {
-    for (const activity of this.deps.transcript.activities()) {
-      if (activity.kind === 'compaction' && isLiveActivity(activity)) this.publishActivity({ ...activity, status });
+    const compactions = this.deps.transcript.activities().filter(activity => activity.kind === 'compaction' && isLiveActivity(activity));
+    if (!compactions.length) return;
+    const ids = compactions.map(activity => activity.id);
+    const at = new Date().toISOString();
+    for (const activity of compactions) this.publishActivity({ ...activity, status, endedAt: at });
+    void this.writeCompactionEnds(ids, status, at);
+  }
+
+  private async writeCompactionEnds(ids: string[], status: 'failed' | 'stopped', at: string): Promise<void> {
+    const host = this.deps.host.transcript;
+    if (!host || this.deps.disposed()) return;
+    const written = await host.withSource(this.deps.session().id, async (source, writer) => {
+      if (source instanceof ClaudeTranscriptSource && source.session().nativeSessionId === this.deps.nativeSessionId) {
+        await source.settleCompactions(writer, ids, status, at);
+      }
+      return true;
+    }).catch(() => undefined);
+    if (!written) this.retryCompactionsAt = Date.now() + DORMANT_POLL_MS;
+  }
+
+  private async retryCompactionEnds(): Promise<void> {
+    this.retryCompactionsAt = undefined;
+    const ledger = this.deps.host.transcript?.activities(this.deps.session().id);
+    if (!ledger) return;
+    for (const { id, kind, status, endedAt } of this.deps.transcript.activities()) {
+      if (kind === 'compaction' && endedAt && (status === 'failed' || status === 'stopped') && canSettleCompaction(ledger.get(id))) {
+        await this.writeCompactionEnds([id], status, endedAt);
+      }
     }
   }
 
@@ -128,8 +187,20 @@ export class ClaudeTranscriptReads {
     await this.deps.applyLifecycle(result.lifecycle);
     if (result.reset || result.events.length || result.subagents.length) this.deps.changes?.emit(this.deps.session().id);
     if ((result.reset || result.events.length || result.lifecycle.replay) && this.deps.host.transcript) {
-      this.journalTurn = await this.deps.host.transcript.withSource(this.deps.session().id, (source, w) => source instanceof ClaudeTranscriptSource ? source.activeTurn(w) : undefined);
-      this.deps.setStatus(this.deps.status());
+      const compactionEnded = result.lifecycle.signals.some(signal => signal.type === 'compact_boundary' || signal.type === 'command_output') || result.events.some(event => {
+        const activity = activityOfEvent(event);
+        return activity?.kind === 'compaction' && !isLiveActivity(activity);
+      });
+      this.journalTurn = await this.deps.host.transcript.withSource(this.deps.session().id, async (source, writer) => {
+        if (!(source instanceof ClaudeTranscriptSource) || source.session().nativeSessionId !== sessionId) return undefined;
+        // Without a timeline follower the hook may have opened the activity through control alone.
+        // If the journal still has it open, let its own reader consume the end the runtime just saw.
+        if (compactionEnded && (writer.scratch ?? writer).activities.live().some(activity => activity.kind === 'compaction')) await source.drain(writer);
+        return source.activeTurn(writer);
+      });
+    }
+    if (this.retryCompactionsAt !== undefined && (result.reset || result.events.length || Date.now() >= this.retryCompactionsAt)) {
+      await this.retryCompactionEnds();
     }
     this.syncBackground();
     // A tail response stays `live` until a later row supersedes it. Once the turn is over, that
@@ -152,8 +223,8 @@ export class ClaudeTranscriptReads {
     this.deps.adoption.adoptTranscriptGoal(this.deps.transcript.goal);
     for (const frame of result.subagents) if (frame.running !== undefined) this.deps.emit({ type: 'subagent', toolCallId: frame.toolCallId, agentId: frame.agentId, running: frame.running });
     if (this.deps.transcript.state !== previousTranscriptState) this.deps.setStatus({ ...this.deps.status(), transcript: this.deps.transcript.state });
-    // Activities change with the rows (and with what the files add to them): the summary on the status follows.
-    else if (result.reset || result.events.length) this.deps.setStatus(this.deps.status());
+    // A scratch window can give way to the imported lane even when the runtime has no new rows.
+    else if (result.reset || result.events.length || this.deps.host.transcript) this.deps.setStatus(this.deps.status());
     // Tasks a CLI that is no longer running left in its transcript never report an end.
     if (this.deps.state().process === 'exited') this.abandonActivities();
   }

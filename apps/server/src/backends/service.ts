@@ -382,6 +382,7 @@ export class NativeBackendService {
   attachIngest(ingest: TranscriptIngest, feed?: JournalFeed): void {
     this.ingest = ingest;
     this.host.transcript = {
+      activities: id => ingest.activities(id),
       drain: async (sessionId, options) => {
         await ingest.drain(sessionId);
         if (options?.deliver) await feed?.delivered();

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../errors.js';
 import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { isLiveActivity, withActivity } from '../../journal/activity.js';
+import { isLiveActivity, summarizeActivities, withActivity } from '../../journal/activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { isVerifiedCliVersion, type CliVersionRange } from '../shared/cli-version.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage } from '../types.js';
@@ -55,16 +55,31 @@ export class ClaudeSessionRuntime {
    */
   private state: ClaudeSessionState = initialState();
   private current: NativeStatus = { phase: 'offline', transcript: 'unavailable' };
-  get status(): NativeStatus { return this.current; }
+  // A journal feed notification can reach WatchHub between runtime polls.
+  get status(): NativeStatus { return this.host.transcript ? this.withActivities(this.current) : this.current; }
+
+  private withActivities(status: NativeStatus): NativeStatus {
+    // WatchHub fills an absent summary from the journal. Exit is already conclusive while the
+    // source drains the CLI's last rows and settles activities in its cursor.
+    if (this.state.process === 'exited') return this.host.transcript
+      ? { ...status, activity: { compacting: false, background: 0 } }
+      : withActivity(status, [], { upgradePhase: false });
+    const { live, journalLive } = this.reads.readActivities();
+    const result = withActivity(status, live, { upgradePhase: false });
+    if (result.activity) return result;
+    const journal = summarizeActivities(journalLive);
+    // A confirmed stop also supersedes the ledger while its control write is queued or failed.
+    return journal.compacting ? { ...result, activity: { ...journal, compacting: false } } : result;
+  }
   private monitorStarted = false;
   /** A dialog the CLI drew itself is on screen. It blocks the CLI, so the phase says so; it is not turn state. */
   private screenAttention = false;
   private readonly readyGate = new ReadyGate({
-    phase: () => this.status.phase,
+    phase: () => this.current.phase,
     process: () => this.state.process,
     isDisposed: () => this.disposed,
-    onFail: () => { this.setStatus({ ...this.status, notice: STARTUP_FAILED_MESSAGE, noticeLevel: 'error', connection: { state: 'failed', message: STARTUP_FAILED_MESSAGE } }); },
-    onOpen: () => { this.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.status, notice: undefined, noticeLevel: undefined }); },
+    onFail: () => { this.setStatus({ ...this.current, notice: STARTUP_FAILED_MESSAGE, noticeLevel: 'error', connection: { state: 'failed', message: STARTUP_FAILED_MESSAGE } }); },
+    onOpen: () => { this.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.current, notice: undefined, noticeLevel: undefined }); },
   });
   private readonly launchGuard: LaunchCrashGuard;
   private readonly adoption: TranscriptAdoption;
@@ -125,7 +140,7 @@ export class ClaudeSessionRuntime {
       project,
       observer,
       session: () => this.session,
-      status: () => this.status,
+      status: () => this.current,
       mainTurn: () => this.state.mainTurn,
       isDisposed: () => this.disposed,
       transcript: () => this.transcript,
@@ -169,7 +184,7 @@ export class ClaudeSessionRuntime {
       // Transcript `model` is a display name ("Sonnet 4.5"), not the alias or id `--model` accepts, so
       // it may only be shown. Following it into the record would leave the next launch with a value
       // Claude Code cannot resolve — the opposite of what reading the CLI's own state is for.
-      onModel: model => { this.setStatus({ ...this.status, model }); },
+      onModel: model => { this.setStatus({ ...this.current, model }); },
     });
     this.sends = new ClaudeSends({
       composer: this.composer,
@@ -180,7 +195,7 @@ export class ClaudeSessionRuntime {
       session: () => this.session,
       started: () => this.binding.started,
       state: () => this.state,
-      status: () => this.status,
+      status: () => this.current,
       terminalId: () => this.binding.terminalId,
       assertExpectedStop: (...args) => this.stops.assertExpectedStop(...args),
       blocksSend: (...args) => this.watch.blocksSend(...args),
@@ -208,7 +223,7 @@ export class ClaudeSessionRuntime {
       screenAttention: () => this.screenAttention,
       session: () => this.session,
       state: () => this.state,
-      status: () => this.status,
+      status: () => this.current,
       terminalExited: () => this.binding.terminalExited,
       terminalId: () => this.binding.terminalId,
       turnSeq: () => this.turnSeq,
@@ -236,7 +251,7 @@ export class ClaudeSessionRuntime {
       disposed: () => this.disposed,
       session: () => this.session,
       state: () => this.state,
-      status: () => this.status,
+      status: () => this.current,
       dispatchSignal: (...args) => this.dispatchSignal(...args),
       emit: (...args) => this.emit(...args),
       endorsesDialog: (...args) => this.watch.endorsesDialog(...args),
@@ -258,7 +273,7 @@ export class ClaudeSessionRuntime {
       disposed: () => this.disposed,
       session: () => this.session,
       state: () => this.state,
-      status: () => this.status,
+      status: () => this.current,
       applyLifecycle: (...args) => this.applyLifecycle(...args),
       dispatchSignal: (...args) => this.dispatchSignal(...args),
       emit: (...args) => this.emit(...args),
@@ -282,7 +297,7 @@ export class ClaudeSessionRuntime {
       screenAttention: () => this.screenAttention,
       session: () => this.session,
       state: () => this.state,
-      status: () => this.status,
+      status: () => this.current,
       checkSilence: (...args) => this.checkSilence(...args),
       dispatchSignal: (...args) => this.dispatchSignal(...args),
       idleForRelaunch: (...args) => this.idleForRelaunch(...args),
@@ -311,7 +326,7 @@ export class ClaudeSessionRuntime {
       nativeTurn: () => this.nativeTurn,
       session: () => this.session,
       state: () => this.state,
-      status: () => this.status,
+      status: () => this.current,
       dispatchSignal: (...args) => this.dispatchSignal(...args),
       emit: (...args) => this.emit(...args),
       finishSteering: (...args) => this.finishSteering(...args),
@@ -390,7 +405,7 @@ export class ClaudeSessionRuntime {
       throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The new settings were already applied or can no longer be applied this way', 409);
     }
     try { await this.binding.applyPendingConfig(true); }
-    finally { this.setStatus({ ...this.status }); }
+    finally { this.setStatus({ ...this.current }); }
   }
 
   subscribe(listener: (message: NativeControlMessage) => void): () => void {
@@ -464,11 +479,10 @@ export class ClaudeSessionRuntime {
     const activeTurnId = this.activeTurnId(phase);
     const runtimeControl = this.relaunchControl();
     // Background work and compaction in progress, independent of the main turn. A CLI that has exited has none: its tasks died with it.
-    const status: NativeStatus = withActivity({ ...rest, ...(notice !== undefined ? { notice, noticeLevel: requestedLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
+    const status = this.withActivities({ ...rest, ...(notice !== undefined ? { notice, noticeLevel: requestedLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
       ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...(this.nativeTurn && (phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn } : {}),
-      ...(runtimeControl ? { runtimeControl } : {}) },
-    this.state.process === 'exited' ? [] : this.transcript.activities(), { upgradePhase: false });
-    if (!recheckDelivery && JSON.stringify(this.status) === JSON.stringify(status)) return;
+      ...(runtimeControl ? { runtimeControl } : {}) });
+    if (!recheckDelivery && JSON.stringify(this.current) === JSON.stringify(status)) return;
     this.current = status;
     this.emit({ type: 'status', status, ...(recheckDelivery ? { recheckDelivery: true } : {}) });
     this.watch.schedulePolling();
@@ -499,7 +513,7 @@ export class ClaudeSessionRuntime {
     }
     // The callbacks above publish on their own (a turn that ends clears the card it left open): the status that goes out
     // is the one they left, not the one from before them.
-    this.setStatus(status ?? this.status, queueDrained);
+    this.setStatus(status ?? this.current, queueDrained);
     for (const wake of [...this.statusWaiters]) wake();
     return transition;
   }
@@ -534,7 +548,7 @@ export class ClaudeSessionRuntime {
         this.nativeTurn = undefined;
         this.steerTools.clear();
       }
-      this.setStatus(this.status);
+      this.setStatus(this.current);
       for (const wake of [...this.statusWaiters]) wake();
       return;
     }
@@ -581,7 +595,7 @@ export class ClaudeSessionRuntime {
     const ownerRunId = this.journalOwnerOf(promptId) ?? (web && (!web.promptId || web.promptId === promptId) ? web.runId : undefined);
     this.nativeTurn = { nativeSessionId: this.nativeSessionId, turnId: promptId, ...(ownerRunId ? { ownerRunId } : {}) };
     this.replayedTurn = false;
-    this.setStatus(this.status);
+    this.setStatus(this.current);
   }
 
   /** Names the run the published turn belongs to, when it is the turn `promptId` names (or no prompt is named). */
@@ -660,7 +674,7 @@ export class ClaudeSessionRuntime {
     this.watch.wakePolling(this.lastActivityAt);
     if (!this.silenceNoticed) return;
     this.silenceNoticed = false;
-    this.setStatus(this.status);
+    this.setStatus(this.current);
   }
 
   /** A turn that neither ends nor shows life for a very long time is said out loud; its state is left alone. */
@@ -668,7 +682,7 @@ export class ClaudeSessionRuntime {
     const turn = activeTurnOf(this.state.mainTurn);
     if (!turn || this.interactions.hasPending() || this.silenceNoticed || Date.now() - this.lastActivityAt < TURN_SILENCE_MS) return;
     this.silenceNoticed = true;
-    this.setStatus({ ...this.status, notice: TURN_SILENCE_NOTICE, noticeLevel: 'warning' });
+    this.setStatus({ ...this.current, notice: TURN_SILENCE_NOTICE, noticeLevel: 'warning' });
   }
 
 
@@ -678,7 +692,7 @@ export class ClaudeSessionRuntime {
     return (this.binding.started || this.outputPromptId === this.nativeTurn?.turnId) && !this.disposed && !this.binding.terminalExited && !this.stops.interrupting
       && this.overlay.registered && current.terminalId === this.binding.terminalId
       && current.nativeSessionId === this.nativeSessionId
-      && (this.status.phase === 'busy' || this.status.phase === 'attention') ? this.nativeTurn : undefined;
+      && (this.current.phase === 'busy' || this.current.phase === 'attention') ? this.nativeTurn : undefined;
   }
 
   steer(request: NativeBackendSendRequest & { target: NativeTurnTarget }, renderedText: string): { deferred: true } {
@@ -717,7 +731,7 @@ export class ClaudeSessionRuntime {
   setConfiguring(configuring: boolean): void { this.binding.setConfiguring(configuring); }
   launchedMatches(next: Session, profile?: NativeBackendProfileConfig): boolean { return this.binding.launchedMatches(next, profile); }
   /** A pick was recorded; the status says whether its relaunch waits on background work. */
-  deferConfig(): void { this.binding.deferConfig(); this.setStatus({ ...this.status }); }
+  deferConfig(): void { this.binding.deferConfig(); this.setStatus({ ...this.current }); }
   useProfile(profile: NativeBackendProfileConfig): void { this.binding.useProfile(profile); }
   reconfigure(next: Session, profile?: NativeBackendProfileConfig): Promise<{ nativeSessionId: string; terminalId?: string }> { return this.binding.reconfigure(next, profile); }
   /** Reads the saved terminal now, as the tests ask for it. */

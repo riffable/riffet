@@ -29,7 +29,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
-- Fixed Claude Code conversations continuing to show context compaction in progress after compaction had already finished.
+- Claude Code clears the compaction indicator when the timeline records completion, including during the first import of a long conversation.
 - Fixed conversations opened by calling another Agent (`agent_call`) keeping an 80-character clipped prompt instead of receiving an auto-generated title; existing unrenamed call sessions are backfilled after restarting the server.
 - Fixed expanded team member conversations in the web sidebar missing the hover action menu (rename, archive, and delete).
 - Fixed Antigravity team members stopping at agy's first-run setup screens after agy updated past 1.5.18.

@@ -316,6 +316,7 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   const journal = new Journal(new DatabaseSync(':memory:'));
   const ingest = new TranscriptIngest({ journal, source: () => adapter.transcript(host, structuredClone(session), profile) });
   host.transcript = {
+    activities: id => ingest.activities(id),
     drain: sessionId => ingest.drain(sessionId),
     endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
     withSource: (sessionId, task) => ingest.control(sessionId, task),

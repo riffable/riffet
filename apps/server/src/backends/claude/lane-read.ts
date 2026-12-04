@@ -9,7 +9,7 @@ import { projectOversizedClaudeRow } from './context-transcript.js';
 import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
 import { type LaneWriter, type TurnEndStatus } from '../../journal/ingest.js';
-import { ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from './activity.js';
+import { canSettleCompaction, ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from './activity.js';
 import { activeTurnOf, initialState, reduce } from './session-state.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
@@ -70,7 +70,12 @@ export interface MapperSnapshot { n?: string; u?: string; q?: string; c?: Array<
 
 export interface QueueReceipt { nativeId: string; runId: string; commandId: string }
 
-export interface LaneState { m: MapperSnapshot; t?: Turn; r?: string[]; d?: 1; x?: Op[]; parents?: Array<[string, string]>; q?: Array<{ key?: string; receipt?: QueueReceipt; dequeued?: 1; consumed?: 1 }> }
+type CompactionChange = { id: string; at: string } & (
+  { trigger: 'manual' | 'auto'; promptId?: string } | { status: 'failed' | 'stopped' }
+);
+type CompactionControl = { file: number; offset: number; inode?: number; probe: string; change: CompactionChange };
+
+export interface LaneState { m: MapperSnapshot; t?: Turn; r?: string[]; d?: 1; x?: Op[]; parents?: Array<[string, string]>; q?: Array<{ key?: string; receipt?: QueueReceipt; dequeued?: 1; consumed?: 1 }>; compactions?: CompactionControl[] }
 
 /** File `f` of the conversation's transcripts, read up to byte `o`; `i` and `p` are the inode and the bytes before `o` it was read with. */
 export interface Cursor { v: 1; f: number; o: number; i?: number; p?: string; s: LaneState; lifecycle?: 1; imageSnapshots?: 1 }
@@ -185,9 +190,33 @@ export class LaneRead {
   private readonly imageSnapshots?: 1;
   private probe: Buffer;
   private queuedInputs: NonNullable<LaneState['q']>;
+  /** Controls accepted by the scratch reader, waiting to be replayed by this main reader. */
+  private readonly compactions: CompactionControl[];
   private readonly parents: Map<string, string>;
 
-  constructor(private readonly source: ClaudeTranscriptSource, private readonly w: LaneWriter, cursor: Cursor, private readonly main: boolean) {
+  /** Takes up the serving main lane after reading what is already on disk. */
+  static async afterDrain(source: ClaudeTranscriptSource, writer: LaneWriter): Promise<LaneRead | undefined> {
+    const identity = source.identity();
+    await source.drain(writer);
+    if (source.identity() !== identity) return undefined;
+    if (writer.scratch && (decode(writer.cursor)?.s.compactions?.length ?? 0) >= RETAIN_ENDED) {
+      // Usually the next followed pull has caught up before control runs again. If import has
+      // fallen behind, keep accepted controls and make room before acknowledging another one.
+      const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
+      while (writer.scratch && (decode(writer.cursor)?.s.compactions?.length ?? 0) >= RETAIN_ENDED) {
+        const previous = writer.cursor;
+        await source.pull(writer, deadline);
+        deadline.throwIfAborted();
+        if (source.identity() !== identity) return undefined;
+        if (writer.cursor === previous) throw new Error('Claude transcript import did not reach its queued compaction controls');
+      }
+    }
+    const target = writer.scratch ?? writer;
+    const cursor = decode(target.cursor);
+    return cursor ? new LaneRead(source, target, cursor, true, target === writer ? undefined : writer) : undefined;
+  }
+
+  constructor(private readonly source: ClaudeTranscriptSource, private readonly w: LaneWriter, cursor: Cursor, private readonly main: boolean, private readonly importing?: LaneWriter) {
     const { m, t, r, d, x } = cursor.s;
     const putBlob = source.hooks.putBlob;
     const activities = !main ? undefined
@@ -207,6 +236,7 @@ export class LaneRead {
     this.probe = cursor.p ? Buffer.from(cursor.p, 'base64') : EMPTY;
     this.ops = x ?? [];
     this.queuedInputs = cursor.s.q ?? [];
+    this.compactions = cursor.s.compactions ?? [];
     this.parents = new Map(cursor.s.parents ?? []);
     // A prior reader may have persisted this launch before its identity became ambiguous. Retire
     // only the activity, retaining the actual Skill call/result, and keep cursor state in sync.
@@ -237,6 +267,7 @@ export class LaneRead {
         read += file.read;
         if (!file.eof) break;
       }
+      if (this.compactions[0]?.file === this.f) this.compactionPositionChanged();
       if (last) { done = true; break; }
       this.f += 1;
       this.queuedInputs = [];
@@ -287,12 +318,73 @@ export class LaneRead {
   }
 
   /** See `ClaudeTranscriptSource.compactionHooked`. */
-  compactionHooked(id: string, trigger: 'manual' | 'auto', at: string, promptId?: string): void {
-    // A compaction held for its prompt's row changes only the cursor, which still has to be written.
-    if (this.mapper.activities?.compactionHooked(id, trigger, at, this.mapper.turnId, promptId).length) this.ops.push(['act', id, at]);
-    this.flush();
+  compactionHooked(id: string, trigger: 'manual' | 'auto', at: string, promptId?: string): 'ended' | undefined {
+    return this.compactionControl({ id, trigger, at, promptId });
+  }
+
+  /** See `ClaudeTranscriptSource.settleCompactions`. */
+  settleCompactions(ids: readonly string[], status: 'failed' | 'stopped', at: string): void {
+    for (const id of ids) this.compactionControl({ id, status, at });
+  }
+
+  private compactionControl(change: CompactionChange): 'ended' | undefined {
+    const applied = this.applyCompaction(change);
+    if (applied !== true) return applied === 'ended' ? applied : undefined;
+    const importing = this.importing;
+    if (importing) {
+      // Carry accepted controls across promotion. Checkpoint both cursors together so a restarted
+      // reader can finish the scratch activity write and replay the same control in the main lane.
+      this.w.transaction(() => {
+        const cursor = decode(importing.cursor) ?? fresh(0, 0);
+        const control = { file: this.f, offset: this.o, inode: this.ino, probe: this.probe.toString('base64'), change };
+        const pending = cursor.s.compactions ??= [];
+        if (pending.length >= RETAIN_ENDED) throw new Error('Claude transcript still has too many queued compaction controls');
+        pending.push(control);
+        importing.commit({ events: [], cursor: JSON.stringify(cursor) });
+        this.flush();
+      });
+    } else this.flush();
     this.apply();
     this.flush();
+    return undefined;
+  }
+
+  private applyCompaction(change: CompactionChange): boolean | 'ended' {
+    const activities = this.mapper.activities;
+    if (!activities) return false;
+    const { id, at } = change;
+    if ('status' in change) {
+      const activity = this.w.activities.get(id);
+      if (!canSettleCompaction(activity) || !activities.ended(id, change.status, at)) return false;
+    } else {
+      if (activities.compactionFinishedSince(id, change.trigger, at, change.promptId)) return 'ended';
+      const wasHeld = activities.heldCompactionId === id;
+      if (!activities.compactionHooked(id, change.trigger, at, this.mapper.turnId, change.promptId).length) {
+        // A hook held for its prompt changes the cursor without writing an activity yet.
+        return !wasHeld && activities.heldCompactionId === id;
+      }
+    }
+    this.ops.push(['act', id, at]);
+    return true;
+  }
+
+  private replayCompactions(): void {
+    for (;;) {
+      const control = this.compactions[0];
+      if (control?.file !== this.f || control.offset > this.o) return;
+      if (control.offset !== this.o || control.inode !== this.ino || control.probe !== this.probe.toString('base64')) this.compactionPositionChanged();
+      this.compactions.shift();
+      this.applyCompaction(control.change);
+      // Keep same-offset starts and ends ordered, and checkpoint each removal with its mapper state.
+      this.flush();
+      this.apply();
+    }
+  }
+
+  private compactionPositionChanged(): never {
+    // A queued control is fenced by the same physical transcript as the scratch cursor.
+    this.w.rebuild('identity-changed');
+    throw new AppError('NATIVE_HISTORY_CHANGED', 'The Claude Code conversation history changed before its compaction could be imported', 409);
   }
 
   private async file(path: string, budget: number, signal?: AbortSignal): Promise<{ eof: boolean; read: number }> {
@@ -314,6 +406,7 @@ export class LaneRead {
         }
       }
       this.ino = stamp.ino;
+      this.replayCompactions();
       for (;;) {
         const batch = await transcriptBatch(path, this.o, Math.min(budget - read, READ_CHUNK), scanSignal, () => true, { stamp, probeBytes: PROBE_BYTES });
         for (const line of batch.lines) {
@@ -323,6 +416,7 @@ export class LaneRead {
             : type && !MAPPED_TYPES.has(type) ? undefined : await projectOversizedClaudeRow(path, stamp, line, scanSignal);
           scanSignal.throwIfAborted();
           this.line(row, line.start, line.end, line.tail!);
+          if (this.compactions.length) this.replayCompactions();
           read += line.end - line.start;
           if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); }
         }
@@ -546,6 +640,7 @@ export class LaneRead {
       ...(this.settled ? { d: 1 as const } : {}), ...(this.ops.length ? { x: this.ops } : {}),
       ...(this.queuedInputs.length ? { q: this.queuedInputs } : {}),
       ...(this.parents.size ? { parents: [...this.parents] } : {}),
+      ...(this.compactions.length ? { compactions: this.compactions } : {}),
     };
     const cursor: Cursor = { v: 1, f: this.f, o: this.o, ...(this.ino !== undefined ? { i: this.ino } : {}), ...(this.probe.length ? { p: this.probe.toString('base64') } : {}), s: state, lifecycle: 1, imageSnapshots: this.imageSnapshots };
     return JSON.stringify(cursor);

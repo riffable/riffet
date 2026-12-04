@@ -45,6 +45,7 @@ function serverProcess(journal: Journal, log: StoredLog) {
     }),
   });
   host.transcript = {
+    activities: id => ingest.activities(id),
     drain: id => ingest.drain(id),
     endTurn: (id, turnId, status, at, error) => ingest.endTurn(id, turnId, status, at, error),
     withSource: (id, task) => ingest.control(id, task),

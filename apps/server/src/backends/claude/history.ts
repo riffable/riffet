@@ -796,6 +796,9 @@ export class ClaudeTranscript {
   injectActivity(activity: NativeActivity, options: { restored?: boolean; at?: string } = {}): NativeWorkbenchEvent {
     const { sequence: _sequence, ...event } = activityEvent(this.session.id, activity, { createdAt: options.at ?? new Date().toISOString() });
     const injected: NativeWorkbenchEvent = { ...(options.restored ? { ...event, data: { ...event.data, restored: true } } : event), sequence: this.mapped.length + 1 };
+    // A hook can end a compaction without a boundary row. Release its id for the next PreCompact
+    // in the current mapper as well as in any future remap.
+    if (activity.kind === 'compaction' && !isLiveActivity(activity)) this.progress?.state.activities?.replayInjected(activity);
     // Recorded as injected, so a rebuild of the rows from the file keeps it.
     this.injected.push({ after: this.fileEvents, event: injected });
     this.mapped.push(injected);
@@ -804,11 +807,13 @@ export class ClaudeTranscript {
   }
 
   /** A compaction its PreCompact hook announced: running under `id` until the boundary row read later completes it. */
-  compactionHooked(id: string, trigger: 'manual' | 'auto', at: string, promptId?: string): void {
+  compactionHooked(id: string, trigger: 'manual' | 'auto', at: string, promptId?: string): 'ended' | undefined {
     const state = this.progress?.state;
-    if (!state?.activities?.compactionHooked(id, trigger, at, state.turnId, promptId).length) return;
-    // Injected, so a full remap of the file keeps it.
-    this.injectActivity(state.activities.get(id)!, { at });
+    if (state?.activities?.compactionFinishedSince(id, trigger, at, promptId)) return 'ended';
+    if (state?.activities?.compactionHooked(id, trigger, at, state.turnId, promptId).length) {
+      this.injectActivity(state.activities.get(id)!, { at });
+    }
+    return undefined;
   }
 
   /**

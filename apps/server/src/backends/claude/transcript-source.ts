@@ -345,15 +345,17 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     return turn.k;
   }
 
-  /**
-   * A compaction its PreCompact hook announced before any row of it, written as the lane's own activity after what is
-   * on disk, so the boundary read later completes the same one.
-   */
-  async compactionHooked(w: LaneWriter, id: string, trigger: 'manual' | 'auto', at: string, promptId?: string): Promise<void> {
-    await this.drain(w);
-    const target = w.scratch ?? w;
-    const cursor = decode(target.cursor);
-    if (cursor) new LaneRead(this, target, cursor, true).compactionHooked(id, trigger, at, promptId);
+  /** Records the PreCompact hook after the existing rows, so the boundary can complete the same activity. */
+  async compactionHooked(w: LaneWriter, id: string, trigger: 'manual' | 'auto', at: string, promptId?: string): Promise<'ended' | undefined> {
+    const reader = await LaneRead.afterDrain(this, w);
+    return this.options.exited?.() ? undefined : reader?.compactionHooked(id, trigger, at, promptId);
+  }
+
+  /** Settles the named compactions still open after reading any boundary already on disk. */
+  async settleCompactions(w: LaneWriter, ids: readonly string[], status: 'failed' | 'stopped', at: string): Promise<void> {
+    if (!ids.length) return;
+    const reader = await LaneRead.afterDrain(this, w);
+    reader?.settleCompactions(ids, status, at);
   }
 
   /** A control-path end survives a missing JSONL marker; only that exact, already-read prompt is closed. */

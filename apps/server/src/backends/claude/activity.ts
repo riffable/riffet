@@ -301,6 +301,7 @@ export interface ClaudeActivitiesState {
   agentsOver?: string[];
   compaction?: string;
   heldCompaction?: HeldCompaction;
+  lastBoundary?: { at: string; trigger: 'manual' | 'auto'; promptId?: string };
   prompt?: string;
   awaitingSummary?: string;
   bareCommand?: { name: string; promptId?: string };
@@ -347,6 +348,7 @@ export class ClaudeActivities {
    * so it lands in the prompt's turn rather than at the end of the one before.
    */
   private heldCompaction?: HeldCompaction;
+  private lastBoundary?: ClaudeActivitiesState['lastBoundary'];
   /** The `promptId` of the last prompt row read. */
   private prompt?: string;
   /** The compaction whose summary row has not been seen yet. */
@@ -372,6 +374,7 @@ export class ClaudeActivities {
     for (const id of state.agentsOver ?? []) restored.over.add(id);
     if (state.compaction) restored.compaction = { id: state.compaction };
     restored.heldCompaction = state.heldCompaction;
+    restored.lastBoundary = state.lastBoundary;
     restored.prompt = state.prompt;
     restored.awaitingSummary = state.awaitingSummary;
     restored.bareCommand = state.bareCommand;
@@ -391,6 +394,7 @@ export class ClaudeActivities {
       ...(this.over.size ? { agentsOver: [...this.over] } : {}),
       ...(this.compaction ? { compaction: this.compaction.id } : {}),
       ...(this.heldCompaction ? { heldCompaction: this.heldCompaction } : {}),
+      ...(this.lastBoundary ? { lastBoundary: this.lastBoundary } : {}),
       ...(this.prompt ? { prompt: this.prompt } : {}),
       ...(this.awaitingSummary ? { awaitingSummary: this.awaitingSummary } : {}),
       ...(this.bareCommand ? { bareCommand: this.bareCommand } : {}),
@@ -449,14 +453,18 @@ export class ClaudeActivities {
   agentsOver(): ReadonlySet<string> { return this.over; }
 
   /**
-   * An end no row shows, learned beside the transcript (a subagent's metadata) or from the CLI being gone. Only a live
-   * activity takes it; false when there was none to end.
+   * An end no row shows, learned from a hook, a subagent's metadata or the CLI exiting.
+   * A confirmed compaction end can also refine an inferred unknown end.
    */
-  ended(id: string, status: 'completed' | 'stopped' | 'unknown', at: string): boolean {
+  ended(id: string, status: 'completed' | 'failed' | 'stopped' | 'unknown', at: string): boolean {
     const known = this.states.get(id);
-    if (!known || !isLiveActivity(known)) return false;
+    if (!known) return false;
+    // A later prompt can mark an unfinished compaction unknown before the confirmed stop is written.
+    const correctEnd = known.kind === 'compaction' && known.status === 'unknown' && (status === 'failed' || status === 'stopped');
+    if (!isLiveActivity(known) && !correctEnd) return false;
     if (this.compaction?.id === id) this.compaction = undefined;
-    this.put({ ...known, status, endedAt: at }, at, this.runs.get(id));
+    const span = Date.parse(at) - Date.parse(known.startedAt ?? '');
+    this.put({ ...known, status, endedAt: at, ...(correctEnd && Number.isFinite(span) ? { durationMs: Math.max(0, span) } : {}) }, at, this.runs.get(id));
     return true;
   }
 
@@ -676,6 +684,17 @@ export class ClaudeActivities {
     this.changed.length = 0;
   }
 
+  get heldCompactionId(): string | undefined { return this.heldCompaction?.id; }
+
+  /** A retried delivery, or an async hook whose boundary landed while its reader was catching up. */
+  compactionFinishedSince(id: string, trigger: 'manual' | 'auto', at: string, promptId?: string): boolean {
+    const known = this.states.get(id);
+    if (known && !isLiveActivity(known)) return true;
+    const boundary = this.lastBoundary;
+    return boundary?.trigger === trigger && (!promptId || !boundary.promptId || promptId === boundary.promptId)
+      && Date.parse(boundary.at) >= Date.parse(at);
+  }
+
   /**
    * The CLI's PreCompact hook, heard beside the rows: a compaction runs under `id` until its boundary. Since 2.1.322 a
    * `/compact` writes no row before that boundary, so this is the only sign of one in progress.
@@ -712,6 +731,8 @@ export class ClaudeActivities {
     const hooked = this.compaction ? this.states.get(this.compaction.id)?.compaction?.trigger : undefined;
     const trigger = metadata?.trigger === 'auto' ? 'auto' : hooked ?? (this.compaction ? 'manual' : metadata?.trigger === 'manual' ? 'manual' : 'auto');
     const id = this.compaction?.id ?? this.heldCompaction?.id ?? activityId('claude', `compaction:${uuid}`);
+    // A manual boundary can precede the /compact prompt row. The last human prompt then belongs to the previous turn.
+    this.lastBoundary = { at, trigger, ...(trigger === 'auto' ? { promptId: this.heldCompaction?.promptId ?? this.prompt } : {}) };
     this.compaction = undefined;
     this.heldCompaction = undefined;
     this.awaitingSummary = id;
@@ -846,4 +867,8 @@ export class ClaudeActivities {
 }
 
 /** Whether a state is one a person could still stop. */
+/** A confirmed stop can refine an unknown end, but leaves a recorded boundary intact. */
+export const canSettleCompaction = (activity: NativeActivity | undefined): boolean =>
+  activity?.kind === 'compaction' && (isLiveActivity(activity) || activity.status === 'unknown');
+
 export const stoppable = (activity: NativeActivity): boolean => activity.kind === 'background_task' && activity.stop !== undefined && isLiveActivity(activity);

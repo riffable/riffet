@@ -277,9 +277,11 @@ export interface NativeRiffetMcpHost {
 /**
  * The journal side of a conversation for its driver (`sync/ingest.ts`): what a provider that learns of a
  * turn's end outside the transcript (its process exited, a hook) uses to record it, after the transcript.
- * Every call runs between the conversation's reads, never during one.
+ * Control writes run between transcript reads. Status can consult the serving ledger during an import.
  */
 export interface NativeTranscriptHost {
+  /** Committed activities in the serving main lane. Reading them does not start or wait for an import. */
+  activities(sessionId: string): Pick<LaneWriter['activities'], 'get' | 'live'> | undefined;
   /** Reads what is on disk into the log (G6), optionally waiting for journal readers to observe it. */
   drain(sessionId: string, options?: { deliver?: boolean }): Promise<void>;
   /** A turn the transcript will not end: drains first, then ends it on the log that serves, unless what was read ended it. */

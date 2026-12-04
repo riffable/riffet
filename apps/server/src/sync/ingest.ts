@@ -57,6 +57,12 @@ export class TranscriptIngest {
     return writer;
   }
 
+  /** Use the same ledger as the timeline, including while a tail window serves the first import. */
+  activities(sessionId: string): Pick<JournalLaneWriter['activities'], 'get' | 'live'> | undefined {
+    const writer = this.writers.get(sessionId);
+    return writer && (writer.scratch ?? writer).activities;
+  }
+
   /** Keeps the session current until the returned release: it is read now and on every wake. */
   follow(sessionId: string): () => void {
     const entry = this.entry(sessionId);

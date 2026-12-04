@@ -1825,6 +1825,7 @@ describe('Claude sending into the composer', () => {
     };
     const drain = vi.fn((id: string) => ingest.drain(id));
     h.host.transcript = {
+      activities: id => ingest.activities(id),
       drain, endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
       wake: () => undefined, withSource: (id, task) => ingest.control(id, task),
     };
@@ -2469,6 +2470,7 @@ describe('Claude sending while background work is tracked', () => {
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     h.host.transcript = {
+      activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
       endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
       withSource: (sessionId, task) => ingest.control(sessionId, task),
@@ -2610,6 +2612,7 @@ describe('Claude sending while background work is tracked', () => {
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     h.host.transcript = {
+      activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
       endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
       withSource: (sessionId, task) => ingest.control(sessionId, task),
@@ -2804,8 +2807,13 @@ describe('Claude sending while background work is tracked', () => {
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     cleaning.push(async () => { ingest.close(); });
-    h.host.transcript = { drain: sessionId => ingest.drain(sessionId), endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
-      withSource: (sessionId, task) => ingest.control(sessionId, task), wake: sessionId => ingest.wake(sessionId) };
+    h.host.transcript = {
+      activities: sessionId => ingest.activities(sessionId),
+      drain: sessionId => ingest.drain(sessionId),
+      endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
+      withSource: (sessionId, task) => ingest.control(sessionId, task),
+      wake: sessionId => ingest.wake(sessionId),
+    };
     const messages = h.listen();
     const sending = h.adapter.send(h.host, { ...request(h, 'same input'), runId: run.id, commandId: run.commandId,
       commitDispatchFence: binding => {
@@ -3250,8 +3258,13 @@ describe('Claude prompt claiming and late confirmation', () => {
       const journal = new Journal(new DatabaseSync(':memory:'));
       const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
       cleaning.push(async () => { ingest.close(); });
-      h.host.transcript = { drain: id => ingest.drain(id), endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
-        withSource: (id, task) => ingest.control(id, task), wake: id => ingest.wake(id) };
+      h.host.transcript = {
+        activities: id => ingest.activities(id),
+        drain: id => ingest.drain(id),
+        endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
+        withSource: (id, task) => ingest.control(id, task),
+        wake: id => ingest.wake(id),
+      };
       if (reason === 'queued-input') await appendFile(h.transcriptPath, `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content: 'still queued' })}\n`);
       if (reason === 'background') await appendFile(h.transcriptPath, [
         { type: 'assistant', uuid: 'background-call', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'background-tool', name: 'Bash', input: { command: 'sleep 100', run_in_background: true } }] } },
@@ -3432,6 +3445,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
     cleaning.push(async () => { ingest.close(); });
     h.host.transcript = {
+      activities: id => ingest.activities(id),
       drain: id => ingest.drain(id),
       endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
       withSource: (id, task) => ingest.control(id, task),
@@ -3643,6 +3657,105 @@ describe('Claude crash protection', () => {
 });
 
 describe('Claude transcript reads', () => {
+  it('clears the compaction status whichever reader reaches its boundary first', async () => {
+    const h = await makeHarness();
+    const database = new DatabaseSync(':memory:');
+    const journal = new Journal(database);
+    const id = h.getSession().id;
+    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    h.host.transcript = {
+      activities: sessionId => ingest.activities(sessionId),
+      drain: sessionId => ingest.drain(sessionId),
+      endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
+      withSource: (sessionId, task) => ingest.control(sessionId, task),
+      wake: sessionId => ingest.wake(sessionId),
+    };
+    cleaning.push(async () => { ingest.close(); database.close(); });
+    await h.open();
+    await h.deliverSessionStart('default');
+    await appendRows(h, humanRow('p-before-compact'), durationRow());
+    await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, trigger: 'manual' });
+    const status = () => h.adapter.status(h.host, h.getSession());
+    const compactions = () => rowsOf(journal, id).flatMap(row => activityOfEvent(row.payload) ?? []).filter(activity => activity.kind === 'compaction');
+    expect(status().activity?.compacting).toBe(true);
+    expect(compactions().map(activity => activity.status)).toEqual(['running']);
+    const started = compactions()[0]!;
+
+    await h.read();
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { transcript: ClaudeTranscript }> }).runtimes.get(id)!;
+    const refresh = runtime.transcript.refresh.bind(runtime.transcript);
+    // Hold the runtime's next poll while the journal reads the new row.
+    let releasePoll!: () => void;
+    const poll = new Promise<void>(resolve => { releasePoll = resolve; });
+    const paused = vi.spyOn(runtime.transcript, 'refresh').mockImplementation(async () => {
+      await poll;
+      return refresh();
+    });
+    try {
+      await appendRows(h, { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } });
+      await ingest.drain(id);
+      expect(compactions().map(activity => [activity.id, activity.status])).toEqual([[started.id, 'running'], [started.id, 'completed']]);
+      expect(status().activity?.compacting ?? false).toBe(false);
+    } finally {
+      paused.mockRestore();
+      releasePoll();
+    }
+
+    // With no timeline follower, the runtime may be the only reader notified of the next boundary.
+    await h.read();
+    await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, trigger: 'manual' });
+    const second = compactions().at(-1)!;
+    expect(second.status).toBe('running');
+    expect(second.id).not.toBe(started.id);
+    await appendRows(h, { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } });
+    await h.read();
+    expect(compactions().at(-1)).toMatchObject({ id: second.id, status: 'completed' });
+    expect(status().activity?.compacting ?? false).toBe(false);
+
+    // The asynchronous hook can be catching up while the CLI writes its boundary.
+    const duringHook = vi.spyOn(runtime.transcript, 'refresh').mockImplementationOnce(async () => {
+      const writtenAt = Date.now();
+      await appendRows(h, {
+        type: 'system', subtype: 'compact_boundary', uuid: 'boundary-during-hook',
+        timestamp: new Date(writtenAt).toISOString(), compactMetadata: { trigger: 'manual' },
+      });
+      await waitFor(() => Date.now() > writtenAt ? true : undefined);
+      return refresh();
+    });
+    try {
+      await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, prompt_id: 'manual-command-prompt', trigger: 'manual' });
+      expect(duringHook).toHaveBeenCalled();
+      expect(compactions().at(-1)).toMatchObject({ id: 'claude:compaction:boundary-during-hook', status: 'completed' });
+      expect(status().phase).toBe('idle');
+      expect(status().activity?.compacting ?? false).toBe(false);
+      expect(ingest.activities(id)?.live()).toEqual([]);
+    } finally {
+      duringHook.mockRestore();
+    }
+
+    // StopFailure can be the only evidence of an end. The journal may still report the previous
+    // running state if its control write failed, so the runtime supplies an explicit false.
+    await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, trigger: 'manual' });
+    const failed = compactions().at(-1)!;
+    expect(failed.status).toBe('running');
+    const controlWrite = vi.spyOn(ClaudeTranscriptSource.prototype, 'settleCompactions')
+      .mockRejectedValueOnce(new Error('test compaction settlement write failure'));
+    try {
+      await h.deliver({ hook_event_name: 'StopFailure', session_id: h.getSession().nativeSessionId, last_assistant_message: 'compaction failed' });
+      await waitFor(() => controlWrite.mock.calls.length ? true : undefined);
+      expect(ingest.activities(id)?.get(failed.id)?.status).toBe('running');
+      expect(status().phase).toBe('idle');
+      expect(status().activity?.compacting).toBe(false);
+    } finally {
+      controlWrite.mockRestore();
+    }
+    // A new prompt can retire the old compaction before the failed control write is retried.
+    await appendRows(h, humanRow('p-after-failure'));
+    await ingest.drain(id);
+    await h.read();
+    expect(compactions().filter(activity => activity.id === failed.id).map(activity => activity.status)).toEqual(['running', 'unknown', 'failed']);
+  });
+
   it('gives a caller who needs what was written meanwhile a read that starts after the one in flight', async () => {
     const h = await makeHarness();
     await h.open();

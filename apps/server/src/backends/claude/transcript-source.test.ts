@@ -13,6 +13,7 @@ import { assertUnchanged, checkSession, rowsOf, runIngestContract, snapshot, vis
 import { Journal, laneKey } from '../../journal/journal.js';
 import { ClaudeTranscript } from './history.js';
 import { readClaudeImage } from './image-snapshots.js';
+import { RETAIN_ENDED } from './lane-read.js';
 import { activeTurnOf, initialState, phaseOf, reduce } from './session-state.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 
@@ -713,10 +714,87 @@ describe('Claude transcript source', () => {
       .write({ type: 'user', uuid: 'sum', promptId: 'p-c', isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: 'This session is being continued.' } })
       .write({ type: 'user', uuid: 'cmd', promptId: 'p-c', message: { role: 'user', content: '<command-name>/compact</command-name>\n <command-message>compact</command-message>\n <command-args></command-args>' } })
       .write({ type: 'user', uuid: 'out', promptId: 'p-c', message: { role: 'user', content: '<local-command-stdout>\u001b[2mCompacted (ctrl+o to see full summary)\u001b[22m\n\u001b[2mPreCompact [\'node\' \'hook-cli.mjs\'] completed successfully\u001b[22m</local-command-stdout>' } });
-    await importAll(source(), journal);
+    // If the failure hook arrives before a read, the boundary already on disk takes precedence.
+    await source().settleCompactions(writer, [id], 'failed', '2026-10-20T00:00:12.000Z');
     expect(new Set(compactions().map(activity => activity!.id))).toEqual(new Set([id]));
     expect(compactions().at(-1)).toMatchObject({ status: 'completed', startedAt: '2026-10-20T00:00:10.000Z', compaction: { trigger: 'manual', preTokens: 900, postTokens: 100 } });
+
+    const later = 'claude:compaction:hook-after-boundary';
+    file.write({ type: 'system', subtype: 'compact_boundary', uuid: 'before-hook-write', compactMetadata: { trigger: 'manual' } });
+    expect(await source().compactionHooked(writer, later, 'manual', '2026-10-20T00:00:07.500Z')).toBe('ended');
+    expect(writer.activities.get(later)).toBeUndefined();
+
+    const failed = 'claude:compaction:hook-failed';
+    const next = 'claude:compaction:hook-next';
+    const endedAt = '2026-10-20T00:00:14.000Z';
+    await source().compactionHooked(writer, failed, 'manual', '2026-10-20T00:00:13.000Z');
+    await source().settleCompactions(writer, [failed], 'failed', endedAt);
+    await source().compactionHooked(writer, next, 'manual', '2026-10-20T00:00:15.000Z');
+    await source().settleCompactions(writer, [failed], 'stopped', '2026-10-20T00:00:16.000Z');
+    const reopened = await importAll(source(), journal);
+    expect(reopened.activities.get(failed)).toMatchObject({ status: 'failed', endedAt });
+    expect(reopened.activities.live()).toEqual([expect.objectContaining({ id: next, status: 'running' })]);
     checkSession(journal, 'wb');
+  });
+
+  it('replays compaction controls at their original offset when a restarted import promotes the main lane', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-compaction-scratch-'));
+    dirs.push(dir);
+    const earlier = new SessionFile(dir, 'earlier').turn('old').request(5 * 1024 * 1024);
+    const file = new SessionFile(dir, 'current').turn('recent');
+    const source = () => new ClaudeTranscriptSource({
+      sessionId: 'wb', nativeSessionId: () => file.id, previousNativeSessionIds: () => [earlier.id],
+      locate: async id => id === earlier.id ? earlier.path : file.path,
+    });
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const writer = JournalLaneWriter.open(journal, 'wb');
+    const failed = 'claude:compaction:scratch-failed';
+    const completed = 'claude:compaction:scratch-completed';
+    const active = 'claude:compaction:scratch-active';
+    const status = (id: string) => (writer.scratch ?? writer).activities.get(id)?.status;
+    const preceding = Array.from({ length: RETAIN_ENDED / 2 - 1 }, (_, index) => `claude:compaction:scratch-earlier-${index}`);
+    for (const id of preceding) {
+      await source().compactionHooked(writer, id, 'manual', '2026-10-20T00:00:03.010Z');
+      await source().settleCompactions(writer, [id], 'failed', '2026-10-20T00:00:03.020Z');
+    }
+    await source().compactionHooked(writer, failed, 'manual', '2026-10-20T00:00:03.100Z');
+    expect(writer.scratch?.activities.get(failed)?.status).toBe('running');
+    await source().settleCompactions(writer, [failed], 'failed', '2026-10-20T00:00:03.200Z');
+
+    // When the queued controls reach their limit, a stalled import preserves every accepted
+    // control. A fresh source can advance the main lane and make room on retry.
+    const stalled = source();
+    vi.spyOn(stalled, 'pull').mockResolvedValueOnce({ caughtUp: false });
+    const startCompleted = (reader: ClaudeTranscriptSource) => reader.compactionHooked(writer, completed, 'manual', '2026-10-20T00:00:03.300Z');
+    await expect(startCompleted(stalled)).rejects.toThrow('did not reach its queued compaction controls');
+    expect(status(completed)).toBeUndefined();
+    await startCompleted(source());
+    file.write({ type: 'system', subtype: 'compact_boundary', uuid: 'before-promotion', compactMetadata: { trigger: 'manual' } });
+    await source().drain(writer);
+    expect(status(completed)).toBe('completed');
+    await source().compactionHooked(writer, active, 'auto', '2026-10-20T00:00:04.100Z', 'p-next');
+    expect(status(active)).toBeUndefined(); // Still waiting for the native prompt.
+    expect(writer.activities.live()).toEqual([]); // The main lane has yet to read any of these bytes.
+
+    file.prompt('next');
+    const reopened = await importAll(source(), journal);
+    expect(reopened.scratch).toBeUndefined();
+    expect(preceding.map(id => reopened.activities.get(id)?.status)).toEqual(preceding.map(() => 'failed'));
+    expect(reopened.activities.get(failed)?.status).toBe('failed');
+    expect(reopened.activities.get(completed)?.status).toBe('completed');
+    expect(reopened.activities.get(active)?.status).toBe('running');
+    expect(journal.locate('wb', active)?.turnId).toBe('p-next');
+
+    file.write({ type: 'system', subtype: 'compact_boundary', uuid: 'after-promotion', compactMetadata: { trigger: 'auto' } });
+    await source().drain(reopened);
+    const compactions = rowsOf(journal, 'wb').flatMap(row => activityOfEvent(row.payload) ?? []).filter(activity => activity.kind === 'compaction');
+    expect(compactions.map(activity => [activity.id, activity.status])).toEqual([
+      ...preceding.flatMap(id => [[id, 'running'], [id, 'failed']]),
+      [failed, 'running'], [failed, 'failed'], [completed, 'running'], [completed, 'completed'], [active, 'running'], [active, 'completed'],
+    ]);
+    const before = snapshot(journal, 'wb');
+    await importAll(source(), journal);
+    assertUnchanged(before, snapshot(journal, 'wb'), 'compaction controls after promotion');
   });
 
   it('places an automatic compaction heard before its prompt row in that prompt\'s turn, after the prompt', async () => {

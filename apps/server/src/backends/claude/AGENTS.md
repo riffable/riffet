@@ -15,7 +15,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - `runtime.ts#ClaudeSessionRuntime`：每个会话一个，状态枢纽。持有状态与发布的状态，执行转移的副作用，组装下面七组；适配器与测试只经它访问各组。
 - 审批和提问经 `interactions.ts#ClaudeInteractions`，发送与回执经 `sends.ts#ClaudeSends`，中断回合和后台任务经 `stops.ts#ClaudeStops`。
 - `binding.ts#ClaudeTerminalBinding`：启动、接管已有终端、观察退出、为配置变更重启。
-- `transcript-reads.ts#ClaudeTranscriptReads`：转录读取（同一时刻只有一次）与随之而来的标题、活动。
+- `transcript-reads.ts#ClaudeTranscriptReads`：运行时转写轮询与回执重扫，负责手打回合、未闭合工具、测速和标题。没有时间线订阅时仍需读取。
 - `screen-watch.ts#ClaudeScreenWatch`：轮询节奏、CLI 自己画的对话框、拿空闲屏幕核对记录。
 - `hook-routes.ts#ClaudeHookRoutes`：hook 按事件名分发，每个事件一个方法。
 - `session-state.ts#reduce`：会话状态的事件归约，输入是转写行与 hook，不含屏幕。
@@ -84,4 +84,4 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 消息在回合结束后还转圈约一分钟，然后显示「结果未确认」：画面空闲不结算消息，结局要么来自转写的结束行（`turn_duration`、Stop 汇总，经日志的回合结束），要么来自 hook 按 `commandId` 报的结束。后者只在转写读不到（状态的 `transcript` 不是 `ok`）时发出（`runtime.ts#onTurnEnded` 的 `marked`），读得到时等转写。先看那段时间的 `transcript` 状态和日志里这一回合有没有 `meta.turn_ended`。
 - 点停止后界面显示「已停止」但 Claude 仍在跑：查 `journal.db` 是否未发停止键就写入合成 `turn_ended(cancelled)`，并跑 `screen-fixtures.test.ts` 与 `recordings.test.ts` 核对当前 CLI 版本的忙碌屏识别与停止键发送。
 - 停止后会话顶部一直挂着「Claude was interrupted before the web interaction completed.」：审批卡上点了允许、回执还没到时又点了停止。停止由读者发起，`stops.ts#stopMainTurn` 以 `quiet` 取消待确认的回答，不再发提示；结果看工具行。其余「Claude 没确认回答」的提示经 `runtime.ts` 的 `turnNotice` 只属于那一回合，下一回合开始时收回。之前状态里的 `notice` 会一直带到 CLI 重启。
-- 压缩结束后仍长期显示「正在压缩上下文」（直至 30 分钟 `COMPACTION_STALE_MS` 超时）：`history.ts#ClaudeTranscript` 在全量重映射时只回放了 `injected` 里的 `running` 记录，未把该压缩 ID 恢复进 `ClaudeActivities`，导致 `compact_boundary` 用边界 UUID 另开一条已完成记录、旧 hook ID 永远停在 `running`（`runtime.ts#applyLifecycle` 的 `replay` 分支也不再走 `dispatchSignal` 兜底）。现全量重映射会在映射下一行前经 `activity.ts#ClaudeActivities.replayInjected` 恢复注入的压缩状态，由原 ID 接住 `compact_boundary`。
+- 排查压缩状态时，按 PreCompact 的活动 ID 核对当前服务车道。尾窗收到的 hook 和中断按文件及字节位置在主车道重放。异步 hook 等待读盘期间若已出现匹配的压缩边界，沿用完成结果。运行时已确认的失败或中断先撤下压缩提示，journal 写入失败由转写轮询重试。后台任务的停止仍核对终端回执。

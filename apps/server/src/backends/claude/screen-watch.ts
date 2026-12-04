@@ -228,7 +228,7 @@ export class ClaudeScreenWatch {
       || current.nativeSessionId !== this.deps.nativeSessionId || binding.nativeSessionId !== this.deps.nativeSessionId
       || current.terminalId !== terminalId || (!requireLaterTurn && binding.terminalId !== terminalId)
       || this.deps.transcript.state !== 'ok' || !this.deps.idleForRelaunch() || this.deps.interactions.hasPending() || this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping
-      || this.deps.transcript.activities().some(isLiveActivity)) return false;
+      || this.deps.reads.readActivities().live.length > 0) return false;
     // The epoch the send was bound to is not asked for: every reader who opens the terminal to look moves it, which is
     // what an unconfirmed send asks them to do. What is proven here is the terminal now, so it only has to hold still.
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
