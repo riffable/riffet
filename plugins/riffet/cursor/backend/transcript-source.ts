@@ -1313,7 +1313,8 @@ class LaneRead {
     });
     const turn = this.state.turn;
     if (turn) {
-      if (this.mapper.awaitingReply && message.role !== 'user') turn.owes = true;
+      // A prompt nothing answered owes too: the next prompt ending its turn finds it stopped, not completed.
+      if (this.mapper.awaitingReply) turn.owes = true;
       else delete turn.owes;
     }
     return steps;

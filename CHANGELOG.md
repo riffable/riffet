@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A Cursor turn stopped before any of its reply was saved shows as stopped instead of completed.
 - When a Cursor CLI exits in the middle of a reply, the next message goes out once Cursor is restarted instead of being turned back until it fails.
 - After you stop a Cursor turn in the middle of a tool call, the next message goes out as soon as Cursor is at its prompt instead of waiting and then failing with the terminal not ready.
 - A notice floating over a conversation can be closed. It stays closed while the problem lasts and shows again if the problem clears and comes back.
