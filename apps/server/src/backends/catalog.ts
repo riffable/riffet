@@ -457,12 +457,16 @@ export class BackendCatalog {
    * is why a backend whose executable could not be found still showed up as healthy until a
    * conversation tried to start it.
    */
-  private async backendAvailability(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, options: { staleOk?: boolean; recheckMissing?: boolean } = {}): Promise<AvailabilityEntry> {
-    const key = `${driver.id}:${profile.id}`;
+  private async backendAvailability(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, options: { staleOk?: boolean; recheckMissing?: boolean; recheckUnavailable?: boolean } = {}): Promise<AvailabilityEntry> {
+    // Hashed with the profile's config, as the model listings are: an edited provider is probed anew
+    // rather than answered from its old settings, and no secret is kept in a key.
+    const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config])).digest('hex');
     const cached = this.availability.get(key);
     if (options.recheckMissing && cached?.result.cliMissing) return this.probeAvailability(key, driver, profile);
+    // A reader that reports the reason it cannot run asks again; one that found the backend usable takes that answer while fresh.
+    if (options.recheckUnavailable && cached && !cached.result.available) return this.probeAvailability(key, driver, profile);
     if (cached && cached.checkedAt + AVAILABILITY_FRESH_MS > Date.now()) return cached;
-    // A caller that only picks a default takes the last answer and lets the refresh run behind it.
+    // A caller that can show the last answer (a default pick, the Agent list) takes it and lets the refresh run behind it.
     if (cached && options.staleOk) { void this.probeAvailability(key, driver, profile); return cached; }
     return this.probeAvailability(key, driver, profile);
   }
@@ -473,6 +477,8 @@ export class BackendCatalog {
     if (running) return running;
     const probe = this.checkAvailability(driver, profile).then(result => {
       const entry = { result, checkedAt: Date.now() };
+      // Re-inserted so the bound evicts the profiles probed longest ago, not the ones read most.
+      this.availability.delete(key);
       this.availability.set(key, entry);
       for (const oldest of this.availability.keys()) {
         if (this.availability.size <= MAX_AVAILABILITY_ENTRIES) break;
@@ -514,14 +520,18 @@ export class BackendCatalog {
     return checked.filter((id): id is NativeBackendId => id !== undefined);
   }
 
-  async listBackends(options: { onAvailability?: (id: NativeBackendId, checkedAt: number) => void; installation?: 'cached' | 'recheck-missing' } = {}): Promise<NativeBackendCatalogEntry[]> {
+  /**
+   * `staleOk` answers from the last probe once one exists and refreshes it behind the answer, as
+   * {@link availableBackendIds} does: a page reading the list should not wait on every CLI starting.
+   */
+  async listBackends(options: { onAvailability?: (id: NativeBackendId, checkedAt: number) => void; installation?: 'cached' | 'recheck-missing'; staleOk?: boolean } = {}): Promise<NativeBackendCatalogEntry[]> {
     const entries = await Promise.all(this.registry.list().map(async (driver): Promise<NativeBackendCatalogEntry | undefined> => {
       const profiles = this.profiles(driver);
       const profile = profiles.find(item => item.isDefault) ?? profiles[0];
       if (!profile) return undefined;
       const [capabilities, probe] = await Promise.all([
         this.driverCapabilities(driver, profile),
-        this.backendAvailability(driver, profile, { recheckMissing: options.installation === 'recheck-missing' }),
+        this.backendAvailability(driver, profile, { recheckMissing: options.installation === 'recheck-missing', ...(options.staleOk ? { staleOk: true } : {}) }),
       ]);
       const { result: availability, checkedAt } = probe;
       options.onAvailability?.(driver.id, checkedAt);
@@ -550,9 +560,11 @@ export class BackendCatalog {
     if (!selected || (profileId && selected.id !== profileId && !(pendingChoiceRemoved && profileId === requestedSession?.backendProfileId))) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
     const check = catalogCheckProfile(selected);
     await prepareSource(check.config);
-    const [capabilities, availability] = await Promise.all([
+    // A probe starts the CLI, and every picker and settings save reads a catalog; a usable answer
+    // from the last 30 seconds stands, while an unavailable one is probed again for its reason.
+    const [capabilities, { result: availability }] = await Promise.all([
       this.driverCapabilities(driver, check),
-      driver.available(this.host, check).catch((error): NativeBackendAvailability => ({ available: false, reason: error instanceof Error ? error.message : 'Backend is unavailable' })),
+      this.backendAvailability(driver, selected, { recheckUnavailable: true }),
     ]);
     let reason = availability.reason ? safeBackendReason(availability.reason, selected) : undefined;
     let models: ModelInfo[] = [];

@@ -163,7 +163,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
     } }));
     setModelRefresh((current) => current + 1);
     setLaunchEdit((current) => current?.scope === launchScope ? undefined : current);
-    await onRefresh();
+    void onRefresh();
   });
   const agentOptions = offered.filter((entry) => entry.backendId !== 'chat').map((entry) => ({ value: entry.backendId, label: backendLabel(entry.backendId), icon: <AgentMark backend={entry.backendId} size={14} style={agentMarkStyle(entry.backendId)} /> }));
   return <div className="flex flex-col gap-6">
@@ -193,7 +193,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
             onChange={(next) => { if (next === defaultProfileId) return; void leave().then((ok) => { if (ok) void write(async () => {
               await settingsStore.updateBackendDefaults(backendId, (current) => { const { model: _model, ...rest } = current ?? {}; return { ...rest, profileId: next }; });
               setLaunchEdit(undefined);
-              await onRefresh();
+              void onRefresh();
             }); }); }} />
         </SettingsRow>
         <SettingsRow title={t`默认模型`}>

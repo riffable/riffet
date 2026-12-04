@@ -25,7 +25,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
   };
   // Quick chat is not an agent to pick or configure; a client reaches it through its own project.
   app.get<{ Querystring: { recheckMissing?: string } }>('/api/backends', async (request) => {
-    const entries = await nativeBackends.catalog.listBackends({ installation: request.query.recheckMissing === '1' ? 'recheck-missing' : 'cached' });
+    const entries = await nativeBackends.catalog.listBackends({ installation: request.query.recheckMissing === '1' ? 'recheck-missing' : 'cached', staleOk: true });
     return visibleBackendsForClient(request.headers, entries.filter(entry => entry.backendId !== 'chat'));
   });
   /**

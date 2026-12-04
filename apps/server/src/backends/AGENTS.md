@@ -44,6 +44,7 @@ verify:
 - 侧边聊天沿用主会话的 profile。直接跑 CLI 的驱动通过 `streamDiscussion` 执行无工具的独立文本请求；同一 profile 可连接多个提供方时，用 `discussionModelScope` 约束模型切换。
 
 - Agent 列表的 `cliMissing` 表示所有提供商都已确认找不到 CLI。`GET /api/backends?recheckMissing=1` 会重新探测缓存中缺失的 CLI，已安装的仍沿用正常的缓存时限。
+- 可用性探测要启动 CLI，结果按 Agent、提供商和整份配置缓存 30 秒，改了提供商即是新键。`GET /api/backends` 过期后先回上一次结果、后台重探；模型目录（`catalog.ts#BackendCatalog.entry`）复用 30 秒内的「可用」结果，「不可用」每次重探以给出原因。
 - 模型探测和档案保存共用 `../settings/index.ts#sameNativeProfileKeyTarget`。保留旧 API Key 需要同一地址、同一模型源，或者在同一地址上切换普通 API 和网关适配器。省略 Key 表示按上述规则保留，传空字符串或 `null` 表示清空本次探测或保存所用的 Key。
 - 没有外部输入：消费的是各驱动经 `types.ts#NativeBackendHost` 回报的状态、转写批和事件，以及插件进程经 `AgentHost` 传来的普通数据。各驱动的 CLI 录制放在各自目录。
 

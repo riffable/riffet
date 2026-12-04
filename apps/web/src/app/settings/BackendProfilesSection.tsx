@@ -181,6 +181,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   project?: ProjectRecord;
   initialTarget?: ProviderSettingsTarget;
   onTargetHandled?: (token: number) => void;
+  /** Re-reads the agent list and the open conversation's catalog for the pickers. Those reads can start CLIs, so a write does not wait on them. */
   onRefresh: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
@@ -366,7 +367,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
           return saved.defaultModel ? { ...rest, model: saved.defaultModel } : rest;
         });
       }
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法保存，请检查输入后重试。`)); }
     finally { setSaving(false); }
   };
@@ -389,7 +390,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         ...(backendId === 'antigravity' && custom ? { apiProtocol: 'google-generative-ai' as const } : {}),
         ...(choice !== 'login' && !custom ? { modelSource: choice } : {}),
       });
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法添加提供商`)); }
     finally { if (!created) setSaving(false); }
     if (!created) return;
@@ -432,7 +433,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       }
       setApiKey('');
       setClearKey(false);
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法删除提供商`)); }
     finally { setSaving(false); }
   };
@@ -447,7 +448,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         const { model: _providerModel, ...shared } = previous ?? {};
         return { ...(previous?.profileId === provider.id ? previous : shared), profileId: provider.id };
       });
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法保存默认提供商`)); }
     finally { setSaving(false); }
   };
