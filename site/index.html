@@ -1085,6 +1085,7 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
   // Terminal lines are cut once, to the narrowest column they appear in, so each keeps one text everywhere.
   const tl = lines => lines.map(l => fit(l, 'm', 12 * K3, sw - 28 * K3));
   const TL = { mterm: tl(TERM_MAIN), xterm: tl(TERM_CODEX), nterm: tl(TERM) };
+  const TITLE = fit(C.title, 'm', 11 * K3, sw - 80 * K3);
   const cut = (r, a, b) => { const ch = [...r.text]; return { ...r, text: ch.slice(a, b).join(''), pos: r.pos.slice(a, b) }; };
   const at = (r, sub, from = 0) => { const ch = [...r.text], s = [...sub]; for (let a = from; a + s.length <= ch.length; a++) if (s.every((c, j) => ch[a + j] === c)) return a; return -1; };
 
@@ -1093,7 +1094,6 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     const R = [], S = []; let y = 0;
     for (const it of items) {
       if (it.gap) { y += it.gap * k; continue; }
-      const n0 = R.length;
       if (it.t === 'head') {
         S.push([it.id + 'd', { x, y: y + 7 * k, w: 7 * k, h: 7 * k }, { r: 3.5 * k, fill: it.c }]);
         const nm = run(it.name, 't', 13.5 * k, x + 16 * k, y + 15 * k, it.c); R.push([it.id + 'n', nm]);
@@ -1113,7 +1113,6 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
         if (it.at) [...it.at].forEach((_, j) => { r.pos[j].c = INK.codex; });
         R.push([it.id, r]); y += r.n * 25 * k;
       }
-      for (let j = n0; j < R.length; j++) R[j][2] = it.g;
     }
     const F = { R, S, h: y, x, w };
     F.run = id => R.find(e => e[0] === id)?.[1];
@@ -1122,10 +1121,10 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
   // What is already on the page moves as one piece when the columns rearrange.
   const MOVE = { tmo: { d: .04, span: .62, still: 1 } };
   const place = (i, F, dy, o = {}) => {
-    // A turn whose name has scrolled out of view goes with it.
-    const gone = new Set();
-    for (const [id, r, g] of F.R) { shift(r, 0, dy); if (o.clip && g === id && r.y - r.size * .8 < o.clip) gone.add(g); }
-    for (const [id, r, g] of F.R) put(id, i, r, { ...(o[id] || MOVE), ...(o.clip ? { hide: p => gone.has(g) || p.y - r.size * .8 < o.clip } : {}) });
+    for (const [id, r] of F.R) {
+      shift(r, 0, dy);
+      put(id, i, r, { ...(o[id] || MOVE), ...(o.clip ? { hide: p => p.y - r.size * .8 < o.clip } : {}) });
+    }
     for (const [id, rc, so] of F.S) { rc.y += dy; box(id, i, rc, o.clip && rc.y < o.clip ? { ...so, fa: 0 } : so); }
     F.top = dy; return F;
   };
@@ -1137,11 +1136,11 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     if (i >= 2) T.push(['claude', 'c2', C.c2], ['claude', 'callRow', C.callRow, 1]);
     if (i >= 3) T.push(['cursor', 'ncSum', C.ncSum], ['claude', 'c3', C.c3]);
     if (i >= 4) T.push(['you', 'u3', C.u3], ['claude', 'memberRow', C.memberRow, 1]);
-    const out = []; let prev = null, g = null;
+    const out = []; let prev = null;
     for (const [sp, id, text, fold] of T) {
-      if (sp !== prev) { if (prev) out.push({ gap: 22 }); g = 'L' + id; out.push({ t: 'label', id: g, g, text: who[sp], c: labOf(sp) }); prev = sp; }
+      if (sp !== prev) { if (prev) out.push({ gap: 22 }); out.push({ t: 'label', id: 'L' + id, text: who[sp], c: labOf(sp) }); prev = sp; }
       else out.push({ gap: 8 });
-      out.push(fold ? { t: 'fold', id, g, text } : { t: 'text', id, g, text, c: inkOf(sp), at: id === 'mention' ? '@Codex' : null });
+      out.push(fold ? { t: 'fold', id, text } : { t: 'text', id, text, c: inkOf(sp), at: id === 'mention' ? '@Codex' : null });
     }
     return out;
   };
@@ -1152,9 +1151,13 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     caret[i] = { x: c.x + 18, y: c.y + 14, w: 1.6, h: 20, c: Bc.accent, a: 1 };
     return c;
   };
+  // The session's own heading; the same one heads Claude's column when the view pulls back.
+  const mainHead = (i, x, w, k) => place(i, flow(x, w, k, [{ t: 'head', id: 'hM', name: 'Claude', tag: TITLE, c: INK.claude }]), Y0 + 4);
+  // A short conversation starts under the heading; a long one keeps its newest turn above the composer.
   const mainCol = (i, x, w, o = {}) => {
-    const c = composer(i, x, w), F = flow(x, w, 1, convo(i));
-    return place(i, F, c.y - 30 - F.h, { clip: Y0, ...o });
+    mainHead(i, x, w, 1);
+    const c = composer(i, x, w), F = flow(x, w, 1, convo(i)), clip = Y0 + 44;
+    return place(i, F, Math.min(clip + 6, c.y - 30 - F.h), { clip, ...o });
   };
   // A line from the end of a turn into the next column, bending in the gap between them.
   const wire = (id, i, x0, x1, y0, y1) => {
@@ -1231,8 +1234,7 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
     const Fm = flow(xs[0], sw, K3, convo(3)), ty = ay - 28 - TH;
     place(3, Fm, ty - 22 - Fm.h, { clip: hy + 34 * K3, ncSum: { tmo: { d: .5, span: .03, spread: .15 } }, LncSum: { tmo: { d: .48, span: .15 } }, c3: { tmo: { d: .64, span: .03, spread: .15 } }, Lc3: { tmo: { d: .62, span: .15 } } });
     Fm.R.forEach(([id, r]) => { R3[id] = r; });
-    const hm = flow(xs[0], sw, K3, [{ t: 'head', id: 'hM', name: 'Claude', tag: fit(C.title, 'm', 11 * K3, sw - 80), c: INK.claude }]);
-    place(3, hm, hy);
+    mainHead(3, xs[0], sw, K3);
   }
   strip(1, flow(xs[1], sw, K3, codexItems(3)), { t: 'term', id: 'xterm', lines: TL.xterm }, x => allowed('ap1', x, "rg -n 'makeCode'"));
   strip(2, flow(xs[2], sw, K3, [{ t: 'head', id: 'hC', name: 'Cursor', tag: C.ncTag, c: INK.cursor }, { t: 'text', id: 'ncReq', text: C.ncReq, c: INK.claude }, { gap: 8 }, { t: 'fold', id: 'ncFold', text: C.ncFold }, { gap: 8 }, { t: 'text', id: 'ncAns', text: C.ncAns, c: INK.cursor }]),
