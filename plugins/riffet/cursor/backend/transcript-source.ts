@@ -378,7 +378,7 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
     try {
       if (signal.aborted) return { caughtUp: false };
       const slice = new Slice(this.limits.sliceMs, signal);
-      if (!await this.importEarlierChats(w, view.chatId, slice)) return { caughtUp: false };
+      if (!await this.importEarlierChats(w, view, slice)) return { caughtUp: false };
       return { caughtUp: await this.readWithTail(w, view, 0, true, slice) };
     } finally { view.close(); }
   }
@@ -387,13 +387,26 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
    * Imports archived chats from `previousChatIds` ahead of the active chat so `/new` keeps the full
    * conversation history readable in one lane without conflicting positional ids.
    */
-  private async importEarlierChats(w: AgentLaneWriter, currentChatId: string, slice: Slice): Promise<boolean> {
-    const previous = (this.options.previousChatIds?.() ?? []).filter(id => id && id !== currentChatId && CHAT_ID.test(id));
+  private async importEarlierChats(w: AgentLaneWriter, current: ChatView, slice: Slice): Promise<boolean> {
+    const previous = (this.options.previousChatIds?.() ?? []).filter(id => id && id !== current.chatId && CHAT_ID.test(id));
     if (!previous.length) return true;
     const saved = w.cursor === null ? undefined : parseState(w.cursor);
     const alreadyDone = saved?.earlierDone ?? 0;
     if (alreadyDone >= previous.length) return true;
     let state = saved ?? emptyState(0, '');
+    // `/fork` and `/resume` start the next chat with a copy of the history so far (the same content-addressed blobs, in
+    // order), and that chat reads its copy itself: an earlier chat skips the prefix a later chat shares with it, so the
+    // same turn does not arrive from two chats. Equal messages outside that prefix are separate messages and stay.
+    const idsOf = (chatId: string): readonly string[] => {
+      const other = new ChatView(this.storePath(chatId), chatId);
+      try { return other.snapshot()?.messageIds ?? []; } catch { return []; } finally { other.close(); }
+    };
+    const later = [...previous.slice(alreadyDone + 1).map(idsOf), current.snapshot()?.messageIds ?? []];
+    const shared = (ids: readonly string[], from: number) => later.slice(from).reduce((most, next) => {
+      let n = 0;
+      while (n < ids.length && n < next.length && ids[n] === next[n]) n += 1;
+      return Math.max(most, n);
+    }, 0);
     for (let index = alreadyDone; index < previous.length; index += 1) {
       if (slice.stopped) return false;
       const prevId = previous[index]!;
@@ -401,6 +414,7 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
       try {
         const snapshot = view.snapshot();
         if (snapshot?.rootAvailable) {
+          const copiedPrefix = shared(snapshot.messageIds, index - alreadyDone);
           const mapper = new TranscriptMapper();
           mapper.observedChanges = this.options.observedChanges;
           const prefix = `prev:${prevId}:`;
@@ -413,6 +427,7 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
           };
           for (let pos = 0; pos < snapshot.messageIds.length; pos += 1) {
             const blob = snapshot.messageIds[pos]!;
+            if (pos < copiedPrefix) continue;
             const read = view.reader.readMessage(blob);
             if (read.status !== 'ok') continue;
             const mapped = expandMessage(mapper, pos, blob, read.message, undefined, this.options.additionalContext);
@@ -420,8 +435,8 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
               const opens = event.type === 'user_message_chunk' || event.type === 'task_notification';
               if (opens && event.runId !== activeTurn?.run) {
                 if (activeTurn) { flushBatch(); w.turnEnded(activeTurn.id, 'completed', activeTurn.at || new Date().toISOString()); }
-                const rawTurn = event.nativeTurnId ?? event.runId ?? `turn:${pos}:${blob}`;
-                activeTurn = { id: `${prefix}${rawTurn}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
+                // A request id is the turn id the run of that prompt is paired by, so it stays as the chat wrote it.
+                activeTurn = { id: event.nativeTurnId ?? `${prefix}${event.runId ?? `turn:${pos}:${blob}`}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
               } else if (!activeTurn) {
                 activeTurn = { id: `${prefix}turn:${pos}:${blob}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
               }

@@ -7,6 +7,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - On a Cursor gateway, Stop works from the moment a turn shows as running instead of failing in its first seconds.
+- After `/clear`, `/resume` or `/fork` in a Cursor terminal, the earlier conversation stays in the timeline with its replies.
 - In Cursor, the first message after `/clear` is confirmed and answered instead of showing that delivery could not be confirmed.
 - Skipping a Cursor command approval, or stopping while one is open, no longer leaves the conversation stuck on the CLI's feedback box.
 - A Cursor turn stopped before any of its reply was saved shows as stopped instead of completed.

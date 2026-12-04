@@ -38,6 +38,9 @@ export { workingChat } from './open-stores.js';
 export { approvalFromFooter, adoptableApproval, configureGate, type ConfigureVerdict } from './configure-gate.js';
 export type { NativeTurnObserver, SettledCursorTurn } from './turn-observer.js';
 
+/** How many left chats a conversation keeps readable (the same as a new topic's). */
+const MAX_PREVIOUS_CHATS = 8;
+
 export interface NativeServiceOptions {
   configDir: string;
   cliPath: string;
@@ -900,10 +903,16 @@ export class NativeService {
    * owner with a run in flight) shows in the record returned, which keeps the old chat.
    */
   private recordCursorChat(watch: Watch, session: AgentSessionView, chatId: string): AgentSessionView {
-    const updated = this.port.setNativeSessionId(session.id, chatId);
+    const left = session.nativeSessionId;
+    let updated = this.port.setNativeSessionId(session.id, chatId);
     if (updated.nativeSessionId !== chatId) return updated;
     // Whichever path moved the conversation to its new chat, a later empty chat is no longer this `/clear`'s.
     if (session.nativeSessionId !== chatId) watch.clearedAt = undefined;
+    // The chat left behind stays readable ahead of the new one: the lane starts over on the new identity (G8) and reads it again.
+    if (left && left !== chatId) {
+      const archived = [...(updated.previousNativeSessionIds ?? []).filter(id => id !== left && id !== chatId), left].slice(-MAX_PREVIOUS_CHATS);
+      updated = this.port.updateSession(session.id, { previousNativeSessionIds: archived });
+    }
     watch.emit(sessionMessage(updated));
     return updated;
   }
