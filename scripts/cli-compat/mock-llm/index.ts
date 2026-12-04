@@ -90,3 +90,9 @@ export {
   writeGeminiError,
   writeGeminiModels,
 } from './protocols/gemini.js';
+
+export {
+  CURSOR_AGENT_TOOL_NAMES,
+  CursorAgentServer,
+  isCursorAgentPath,
+} from './protocols/cursor-agent.js';

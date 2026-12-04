@@ -8,6 +8,7 @@ import {
   isAnthropicModelsRequest,
   writeAnthropicModels,
 } from './protocols/anthropic.js';
+import { CursorAgentServer, isCursorAgentPath } from './protocols/cursor-agent.js';
 import {
   handleGeminiGenerateContent,
   isGeminiModelsRequest,
@@ -163,6 +164,7 @@ export class MockLlmHub {
   private boundPort = 0;
   private readonly activeSockets = new Set<Socket>();
   private readonly activeWebSockets = new Set<WebSocket>();
+  private cursorAgent: CursorAgentServer | null = null;
 
   private routeOrderSeq = 0;
   private requestIdSeq = 0;
@@ -280,6 +282,7 @@ export class MockLlmHub {
     }
 
     const ctx = this.createRuntimeContext();
+    this.cursorAgent = new CursorAgentServer(ctx);
     const wss = new WebSocketServer({ noServer: true });
     this.wss = wss;
 
@@ -335,6 +338,8 @@ export class MockLlmHub {
 
   async close(): Promise<void> {
     this.gates.releaseAll();
+    await this.cursorAgent?.close();
+    this.cursorAgent = null;
 
     const closeErr = new Error('MockLlmHub closed');
     for (const waiter of this.requestWaiters) {
@@ -492,6 +497,11 @@ export class MockLlmHub {
         const body = await this.parseJsonBody(req, res);
         if (body === undefined) return;
         await handleOpenAiChatCompletions(req, res, pathname, body, ctx);
+        return;
+      }
+
+      if (this.cursorAgent && isCursorAgentPath(pathname)) {
+        await this.cursorAgent.handle(req, res, pathname);
         return;
       }
 

@@ -5,7 +5,8 @@ export type MockProtocol =
   | 'openai-responses'
   | 'openai-responses-ws'
   | 'openai-chat'
-  | 'google-generative-ai';
+  | 'google-generative-ai'
+  | 'cursor-agent';
 
 export interface NormalizedToolCall {
   id: string;
