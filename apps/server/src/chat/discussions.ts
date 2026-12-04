@@ -144,7 +144,7 @@ function fit(text: string, budget: number): string {
 
 async function capture(deps: RouteDeps, parent: Session, source: DiscussionSource): Promise<string> {
   let events: WorkbenchEvent[] = [];
-  try { events = await deps.nativeBackends.indexableTranscript(parent.id); } catch { /* a journal can outlive its provider profile */ }
+  try { events = await deps.nativeBackends.indexableTranscript(parent.id, { inherited: true }); } catch { /* a journal can outlive its provider profile */ }
   const runs = deps.store.listRuns(parent.id);
   let messages = messagesOf(events, runs);
   const quote = comparable(source.quote.exact);

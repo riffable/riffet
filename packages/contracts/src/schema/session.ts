@@ -80,6 +80,7 @@ export const SessionSchema = z.object({
   backendProfileId: z.string().optional(),
   nativeSessionId: z.string().optional(),
   previousNativeSessionIds: z.array(z.string()).optional(),
+  inheritedHistory: z.object({ nativeSessionId: z.string(), bytes: z.number().int() }).optional(),
   quickExitCount: z.number().int().optional(),
   nativeRuntime: SessionNativeRuntimeSchema.optional(),
   cursorSessionId: z.string().optional(),

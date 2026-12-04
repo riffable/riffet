@@ -331,8 +331,9 @@ export class OrchestrationService {
     const { store, nativeBackends, git } = this.deps;
     let messages: BriefSource['messages'] = [];
     try {
-      const events = await nativeBackends.indexableTranscript(session.id);
-      store.indexMessages(extractIndexable(session.id, events));
+      // A native fork's brief carries the history it inherited; its search index never does.
+      const events = await nativeBackends.indexableTranscript(session.id, { inherited: true });
+      if (!session.inheritedHistory) store.indexMessages(extractIndexable(session.id, events));
       messages = this.briefMessagesFromEvents(session.id, events);
     } catch { /* the transcript and the index are best-effort sources */ }
     if (!messages.length) {
@@ -391,6 +392,8 @@ export class OrchestrationService {
           ...input,
           projectId: project.id,
           ...(nativeFork ? { nativeSessionId: nativeFork.nativeSessionId } : {}),
+          // The copy is the source's to show: this conversation is read from after it.
+          ...(nativeFork?.inheritedBytes ? { inheritedHistory: { nativeSessionId: nativeFork.nativeSessionId, bytes: nativeFork.inheritedBytes } } : {}),
           ...(source.toolGroups?.length ? { toolGroups: source.toolGroups } : {}),
           ...sameLaunchExtensions(source, input),
         };

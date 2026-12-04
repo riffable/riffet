@@ -14,6 +14,7 @@ import { Journal, laneKey } from '../../journal/journal.js';
 import { ClaudeTranscript } from './history.js';
 import { readClaudeImage } from './image-snapshots.js';
 import { RETAIN_ENDED } from './lane-read.js';
+import { readClaudeMeasurements } from './step-meter.js';
 import { activeTurnOf, initialState, phaseOf, reduce } from './session-state.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 
@@ -298,6 +299,36 @@ describe('Claude transcript source', () => {
     const held = snapshot(journal, 'wb');
     await importAll(new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path }), journal);
     assertUnchanged(held, snapshot(journal, 'wb'), 'nested fork restart');
+  });
+
+  it('reads a forked conversation from after the history it copied, in the journal, the live view and the usage ledger', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-inherited-'));
+    dirs.push(dir);
+    const priced = (id: string) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: `m-a-${id}`, role: 'assistant', model: 'claude-test',
+      content: [{ type: 'text', text: `answer ${id}` }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } } });
+    const file = new SessionFile(dir, '22222222-3333-4444-8555-666666666666').prompt('old').write(priced('old')).duration('old');
+    // Past a pull, so a first import would open a tail window inside the copy.
+    for (let i = 0; i < 5; i += 1) file.request(1024 * 1024);
+    const session = { id: 'wb', nativeSessionId: file.id, updatedAt: '', inheritedHistory: { nativeSessionId: file.id, bytes: statSync(file.path).size } } as Session;
+    file.prompt('new').write(priced('new')).duration('new');
+    const prompts = (text: string) => [text.includes('question old'), text.includes('question new')];
+
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path,
+      inheritedBytes: id => id === file.id ? session.inheritedHistory!.bytes : 0 });
+    await importAll(source(), journal);
+    expect(prompts(JSON.stringify(rowsOf(journal, 'wb')))).toEqual([false, true]);
+    // A rebuild starts over at the same place.
+    const held = snapshot(journal, 'wb');
+    await importAll(source(), journal);
+    assertUnchanged(held, snapshot(journal, 'wb'), 'inherited restart');
+
+    const transcript = new ClaudeTranscript(session, file.id);
+    await transcript.setFile(file.path);
+    expect(prompts(JSON.stringify(transcript.allEvents()))).toEqual([false, true]);
+
+    const steps = await readClaudeMeasurements(file.path, session);
+    expect(steps.map(step => step.nativeMessageId)).toEqual([expect.stringContaining(':u-new:')]);
   });
 
   it('binds a fork to its issuing turn after a multi-pull import reaches the launch', async () => {

@@ -3,6 +3,7 @@ import { activityEvent, activityId } from '../../journal/activity.js';
 import { firstMessageTitlePatch, PROVIDER_TITLE_LIMIT } from '../../session-title.js';
 import { piRuntimeModelValue } from './models.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
+import { inheritedBytes } from '../shared/transcript-file.js';
 import { findPiTranscript, type PiEntry } from './history.js';
 import { PiTranscriptSource } from './transcript.js';
 import { isPiPrompt, piTurnEndId, projectPiTurnEnd, type PiTurnOutcome } from './projection.js';
@@ -238,6 +239,7 @@ export function piRuntimeTranscript(
       const latest = current();
       return latest ? await findPiTranscript(nativeSessionId, host.getProject(latest.projectId).cwd, str(profile.config.configDir)) : undefined;
     },
+    inheritedBytes: nativeSessionId => { const latest = current(); return latest ? inheritedBytes(latest, nativeSessionId) : 0; },
     live: {
       watch,
       streaming: () => [...getState()?.drafts.values() ?? []],

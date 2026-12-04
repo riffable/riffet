@@ -1621,6 +1621,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -1735,6 +1739,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -1849,6 +1857,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -1963,6 +1975,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2077,6 +2093,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2191,6 +2211,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2305,6 +2329,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2419,6 +2447,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2533,6 +2565,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2647,6 +2683,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2761,6 +2801,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2875,6 +2919,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2989,6 +3037,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3103,6 +3155,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3217,6 +3273,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3331,6 +3391,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3445,6 +3509,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3559,6 +3627,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3673,6 +3745,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3787,6 +3863,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3905,6 +3985,10 @@
         "previousNativeSessionIds": [
           "text"
         ],
+        "inheritedHistory": {
+          "nativeSessionId": "text",
+          "bytes": 1
+        },
         "quickExitCount": 1,
         "nativeRuntime": {
           "address": "text",
@@ -4916,6 +5000,10 @@
       "previousNativeSessionIds": [
         "text"
       ],
+      "inheritedHistory": {
+        "nativeSessionId": "text",
+        "bytes": 1
+      },
       "quickExitCount": 1,
       "nativeRuntime": {
         "address": "text",
@@ -6353,6 +6441,10 @@
       "previousNativeSessionIds": [
         "text"
       ],
+      "inheritedHistory": {
+        "nativeSessionId": "text",
+        "bytes": 1
+      },
       "quickExitCount": 1,
       "nativeRuntime": {
         "address": "text",

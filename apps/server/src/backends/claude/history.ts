@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { NativeActivity, NativeHistoryState, NativeWorkbenchEvent, Session, SessionGoal } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { captureTranscriptFile, transcriptChunks, transcriptLines as readTranscriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { captureTranscriptFile, inheritedBytes, transcriptChunks, transcriptLines as readTranscriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { projectTranscript, type Projection } from '../shared/context-transcript.js';
 import { claudeContextProjection, projectOversizedClaudeRow } from './context-transcript.js';
 import type { NativeShareReadOptions } from '../types.js';
@@ -287,7 +287,8 @@ export class ClaudeTranscript {
         continue;
       }
       try {
-        const preceding = await this.readRows(file, await captureTranscriptFile(file), 0, bytes, count, !this.hooks.unbounded);
+        const stamp = await captureTranscriptFile(file);
+        const preceding = await this.readRows(file, stamp, inheritedBytes(this.session, id, stamp.size), bytes, count, !this.hooks.unbounded);
         bytes = preceding.bytes;
         count = preceding.count;
         for (const row of preceding.rows) rows.push(row);
@@ -412,9 +413,11 @@ export class ClaudeTranscript {
         && this.fileStamp.size === stamp.size && this.fileStamp.mtimeMs === stamp.mtimeMs && this.fileStamp.ctimeMs === stamp.ctimeMs) {
         return { ...EMPTY_PARENT, steps: this.steps };
       }
-      const from = await tailOffset(this.file, this.offset, this.probe, stamp, this.fileStamp, this.readOptions.signal);
-      const full = from === 0;
-      const changed = full && this.offset > 0;
+      // A fork's copy of its source belongs to the source: this conversation starts after it.
+      const start = inheritedBytes(this.session, this.nativeSessionId, stamp.size);
+      const from = Math.max(start, await tailOffset(this.file, this.offset, this.probe, stamp, this.fileStamp, this.readOptions.signal));
+      const full = from === start;
+      const changed = full && this.offset > start;
       const preceding = full ? await this.precedingRows() : undefined;
       if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
       const tail = await this.readRows(this.file, stamp, from, preceding?.bytes ?? this.rowBytes, preceding?.count ?? this.rowCount);

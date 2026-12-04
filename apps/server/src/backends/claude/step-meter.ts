@@ -1,5 +1,5 @@
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { captureTranscriptFile, inheritedBytes, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import type { NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
 import { ClaudeActivities } from './activity.js';
 import { projectOversizedClaudeRow } from './context-transcript.js';
@@ -284,7 +284,9 @@ export async function readClaudeMeasurements(file: string, session: Session, hoo
     const signal = abort ? AbortSignal.any([abort, timeout]) : timeout;
     signal.throwIfAborted();
     const stamp = observed ?? await captureTranscriptFile(file);
-    for await (const line of transcriptLines(file, { stamp, signal, allowAppend: true })) {
+    // A fork's copy of its source is the source's usage, counted there.
+    const start = inheritedBytes(session, session.nativeSessionId, stamp.size);
+    for await (const line of transcriptLines(file, { stamp, start, signal, allowAppend: true })) {
       if (line.text === '') continue;
       index += 1;
       const type = leadingRowType(line.prefix ?? line.text?.slice(0, SERVER_BUDGET.transcriptIdChars) ?? '');

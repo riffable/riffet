@@ -577,6 +577,9 @@ export interface NativeAppServerRuntime {
   subscribed: boolean;
 }
 
+/** A native session copied for a fork (`NativeBackendDriver.forkSession`); `cleanup` removes the copy if the fork fails. */
+export interface NativeFork { nativeSessionId: string; inheritedBytes: number; cleanup?: () => Promise<void> }
+
 export interface NativeBackendDriver {
   readonly id: NativeBackendId;
   readonly label: string;
@@ -698,6 +701,8 @@ export interface NativeBackendDriver {
   /**
    * Creates an independent native session copied from `source` (optionally truncated through a
    * specific turn/message) so same-backend forks preserve tool history and prompt cache natively.
+   * `inheritedBytes` is how much of the new transcript is that copy; the fork records it as
+   * `Session.inheritedHistory`, and every reader of the conversation starts after it.
    * Returns `undefined` when the source cannot be natively forked so the caller falls back to a brief.
    */
   forkSession?(
@@ -706,7 +711,7 @@ export interface NativeBackendDriver {
     targetProject: Project,
     profile: NativeBackendProfileConfig,
     options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string },
-  ): Promise<{ nativeSessionId: string; cleanup?: () => Promise<void> } | undefined>;
+  ): Promise<NativeFork | undefined>;
 
   listModels(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<ModelInfo[]>;
   /** Drops a model catalog the driver keeps itself (see `cachesModels`), so the next listing reads the provider again. */

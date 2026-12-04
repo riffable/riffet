@@ -176,6 +176,27 @@ describe('pi transcript source', () => {
     expect(report.lanes.main).toBeGreaterThan(0);
   });
 
+  it('reads a forked conversation from after the history it copied, across a rewind', async () => {
+    const dir = workspace();
+    const main = new SessionFile(join(dir, 's1.jsonl'), 's1');
+    main.prompt('u1').assistant('a1', [{ type: 'text', text: 'one' }], 'stop');
+    const inherited = readFileSync(main.path).length;
+    main.prompt('u2').assistant('a2', [{ type: 'text', text: 'two' }], 'stop');
+    const source = () => new PiTranscriptSource({
+      sessionId: 'wb', nativeSessionId: () => 's1', locate: async id => join(dir, `${id}.jsonl`),
+      inheritedBytes: id => id === 's1' ? inherited : 0,
+    });
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const writer = await importAll(source(), journal);
+    expect(visibleLanes(journal, 'wb').main!.map(entity => entity.nativeId)).toEqual(['msg:u2', 'msg:a2:0', 'turn:u2:end']);
+
+    // A rewind re-projects the active chain: the copied entries on it stay out.
+    main.leaf = 'a1';
+    main.prompt('u3').assistant('a3', [{ type: 'text', text: 'three' }], 'stop');
+    await pullLane(source(), writer, new AbortController().signal);
+    expect(visibleLanes(journal, 'wb').main!.map(entity => entity.nativeId)).toEqual(['msg:u3', 'msg:a3:0', 'turn:u3:end']);
+  });
+
   it('serves the active branch after a rewind and retires the branch it left, with stable native ids', async () => {
     const dir = workspace();
     const feed = new FakeFeed();

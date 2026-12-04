@@ -3,6 +3,7 @@ import { open, type FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { SYNC_BUDGET } from '../../../../../packages/contracts/src/sync.js';
 import { transcriptBatch } from '../shared/transcript-batch.js';
 import { captureTranscriptFile, transcriptChunks } from '../shared/transcript-file.js';
 import { projectOversizedClaudeRow } from './context-transcript.js';
@@ -17,6 +18,13 @@ import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals,
 import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
+/** A pull reads about this much, so a long import goes in steps that leave the event loop free. */
+export const PULL_BYTES = 4 * 1024 * 1024;
+/** A tail window holds at least what the largest snapshot a client may ask for needs (G4). */
+const TAIL_ROWS = SYNC_BUDGET.snapshot.maxRows;
+const TAIL_BYTES = SYNC_BUDGET.snapshot.maxBytes;
+/** How far back a tail window is looked for: a transcript with less conversation than that in it starts at its first prompt there. */
+const TAIL_SCAN_BYTES = 8 * PULL_BYTES;
 
 function queueKey(text: string): string {
   return createHash('sha256').update(claudePromptKey(text)).digest('hex');
@@ -271,7 +279,7 @@ export class LaneRead {
       if (last) { done = true; break; }
       this.f += 1;
       this.queuedInputs = [];
-      this.o = 0;
+      this.o = this.main ? this.source.start(this.f) : 0;
       this.ino = undefined;
       this.probe = EMPTY;
     }
@@ -645,4 +653,40 @@ export class LaneRead {
     const cursor: Cursor = { v: 1, f: this.f, o: this.o, ...(this.ino !== undefined ? { i: this.ino } : {}), ...(this.probe.length ? { p: this.probe.toString('base64') } : {}), s: state, lifecycle: 1, imageSnapshots: this.imageSnapshots };
     return JSON.stringify(cursor);
   }
+}
+
+/**
+ * Where a first import's tail window starts (G4): at a prompt, so every turn in it is whole, holding at
+ * least the rows or bytes of the largest snapshot; `floor` (where the file's own rows begin) when what
+ * follows it is that small.
+ */
+export async function tailStart(path: string, floor: number, signal?: AbortSignal): Promise<number> {
+  if (signal?.aborted) return floor;
+  const handle = await openFile(path);
+  if (!handle) return floor;
+  try {
+    const { size } = await handle.stat();
+    for (let span = PULL_BYTES; ; span *= 2) {
+      if (signal?.aborted) return floor;
+      const from = Math.max(floor, size - span);
+      const window = await readRange(handle, from, size);
+      let rows = 0, bytes = 0, earliest = 0, since = performance.now();
+      for (let end = window.lastIndexOf(0x0a); end > 0;) {
+        if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); }
+        if (signal?.aborted) return floor;
+        const begin = window.lastIndexOf(0x0a, end - 1) + 1;
+        if (begin === 0 && from > floor) break;
+        const line = window.subarray(begin, end + 1);
+        end = begin - 1;
+        const row = parseLine(line);
+        if (!row || row.isSidechain === true) continue;
+        if (row.type === 'user' || row.type === 'assistant') { rows += 1; bytes += line.length; }
+        if (!claudeRowSignals(row).some(signal => signal.type === 'prompt')) continue;
+        earliest = from + begin;
+        if (rows >= TAIL_ROWS || bytes >= TAIL_BYTES) return earliest;
+      }
+      if (from === floor) return floor;
+      if (span >= TAIL_SCAN_BYTES) return Math.max(floor, earliest);
+    }
+  } finally { await handle.close(); }
 }

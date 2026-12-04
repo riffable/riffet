@@ -433,11 +433,18 @@ export class NativeBackendService {
     return driver.stored?.image?.(this.host, session, profile, snapshot, maxBytes);
   }
 
-  async indexableTranscript(sessionId: string): Promise<WorkbenchEvent[]> {
-    const session = this.options.store.getSession(sessionId);
-    if (this.unavailable(this.backendId(session))) return [];
-    const { driver, profile } = await this.resolve(session);
+  /**
+   * The conversation's messages as its provider stored them. `inherited` keeps the history a native
+   * fork copied from its source, for material another agent reads; the conversation itself, its
+   * search index and its marks start after it.
+   */
+  async indexableTranscript(sessionId: string, options: { inherited?: boolean } = {}): Promise<WorkbenchEvent[]> {
+    const stored = this.options.store.getSession(sessionId);
+    if (this.unavailable(this.backendId(stored))) return [];
+    const { driver, profile } = await this.resolve(stored);
     if (!driver.stored?.readOnly || !driver.stored?.share) return [];
+    const { inheritedHistory: _inherited, ...whole } = stored;
+    const session = options.inherited ? whole : stored;
     return (await driver.stored.share(this.host, session, profile, { messagesOnly: true })).events;
   }
 

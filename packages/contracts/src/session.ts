@@ -88,6 +88,12 @@ export interface Session {
    * (`/new`). The old ids keep their transcripts readable; at most eight are kept.
    */
   previousNativeSessionIds?: string[];
+  /**
+   * A native fork's copy of the conversation it was forked from: the first `bytes` of the
+   * `nativeSessionId` transcript. The provider resumes with all of it; the workbench reads this
+   * conversation (timeline, usage, search) only from after it.
+   */
+  inheritedHistory?: { nativeSessionId: string; bytes: number };
   /** Consecutive Claude Code launches that exited within seconds; at two, the next launch starts fresh. */
   quickExitCount?: number;
   /**

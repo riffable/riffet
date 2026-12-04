@@ -62,7 +62,8 @@ function isClaudeHumanTurnRow(row: ClaudeRow): boolean {
  * Clones a Claude Code JSONL transcript into a new UUID session under `configDir/projects/...`,
  * optionally truncated through the turn matching `upToNativeTurnId` (`promptId` or `claude-turn:<uuid>`)
  * or `upToNativeMessageId` (`uuid` or `claude:<sid>:<uuid>:<part>`). Rewrites `sessionId` and `cwd`
- * on each copied row so Claude CLI resumes it cleanly as an independent conversation.
+ * on each copied row so Claude CLI resumes it cleanly as an independent conversation. `bytes` is the
+ * size of the copy: the CLI appends the fork's own rows after it.
  */
 export async function forkClaudeTranscript(
   configDir: string,
@@ -70,7 +71,7 @@ export async function forkClaudeTranscript(
   sourceCwd: string,
   targetCwd: string,
   options: { upToNativeTurnId?: string; upToNativeMessageId?: string; signal?: AbortSignal } = {},
-): Promise<{ nativeSessionId: string; path: string } | undefined> {
+): Promise<{ nativeSessionId: string; path: string; bytes: number } | undefined> {
   const sourcePath = await findClaudeTranscript(configDir, sourceNativeSessionId, undefined, options.signal);
   if (!sourcePath) return undefined;
   const canonicalSource = await realpath(sourceCwd).catch(() => resolve(sourceCwd));
@@ -118,7 +119,7 @@ export async function forkClaudeTranscript(
     options.signal?.throwIfAborted();
     await output.close();
     await rename(tempPath, destPath);
-    return { nativeSessionId: newSessionId, path: destPath };
+    return { nativeSessionId: newSessionId, path: destPath, bytes };
   } finally {
     if (output) {
       await output.close().catch(() => undefined);

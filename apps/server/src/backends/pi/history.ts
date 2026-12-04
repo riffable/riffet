@@ -282,18 +282,21 @@ const parsed = new Map<string, { stamp: TranscriptFileStamp; bytes: number; tran
 export async function readPiTranscript(
   path: string,
   nativeSessionId: string,
-  options: { share?: boolean; messagesOnly?: boolean; signal?: AbortSignal } = {},
+  options: { share?: boolean; messagesOnly?: boolean; signal?: AbortSignal; inheritedBytes?: number } = {},
 ): Promise<PiTranscript> {
   options.signal?.throwIfAborted();
   const stamp = await captureTranscriptFile(path);
   options.signal?.throwIfAborted();
   // One file under another native session is another conversation: the header check belongs to the cache key.
   const key = `${path}\0${nativeSessionId}`;
-  const cached = !options.share && parsed.get(key);
+  const cacheable = !options.share && !options.inheritedBytes;
+  const cached = cacheable && parsed.get(key);
   if (cached && cached.stamp.dev === stamp.dev && cached.stamp.ino === stamp.ino
     && cached.stamp.size === stamp.size && cached.stamp.mtimeMs === stamp.mtimeMs && cached.stamp.ctimeMs === stamp.ctimeMs) return cached.transcript;
   const tooLarge = () => new AppError(options.share ? 'SHARE_HISTORY_TOO_LARGE' : 'NATIVE_HISTORY_TOO_LARGE', 'The pi conversation history exceeds the read limit', 413);
   const entries: RecordValue[] = [];
+  /** Entries a fork copied from its source: read for the branch they root, left out of `chain`. */
+  const inherited = new Set<string>();
   let bytes = 0;
   for await (const line of transcriptLines(path, { stamp, signal: options.signal })) {
     let item: RecordValue | undefined;
@@ -319,9 +322,11 @@ export async function readPiTranscript(
     if (bytes > (options.share ? SERVER_BUDGET.shareTranscriptBytes : SERVER_BUDGET.parsedTranscriptBytes)
       || entries.length >= SERVER_BUDGET.transcriptIndexEntries) throw tooLarge();
     entries.push(row);
+    if (options.inheritedBytes && line.end <= options.inheritedBytes) inherited.add(item.id);
   }
-  const transcript = parsePiEntries(entries, path, nativeSessionId);
-  if (!options.share) {
+  const parsedEntries = parsePiEntries(entries, path, nativeSessionId);
+  const transcript = inherited.size ? { ...parsedEntries, chain: parsedEntries.chain.filter(entry => !inherited.has(entry.id)) } : parsedEntries;
+  if (cacheable) {
     parsed.delete(key);
     parsed.set(key, { stamp, bytes, transcript });
     let held = 0;
@@ -536,7 +541,7 @@ export async function createPiTranscript(
   entries: Iterable<PiEntry> | AsyncIterable<PiEntry> = [],
   parentSession?: string,
   signal?: AbortSignal,
-): Promise<{ nativeSessionId: string; path: string }> {
+): Promise<{ nativeSessionId: string; path: string; bytes: number }> {
   signal?.throwIfAborted();
   const nativeSessionId = randomUUID();
   const timestamp = new Date().toISOString();
@@ -550,9 +555,10 @@ export async function createPiTranscript(
   const path = join(directory, `${timestamp.replace(/[:.]/g, '-')}_${nativeSessionId}.jsonl`);
   const temporary = `${path}.${randomUUID()}.tmp`;
   const output = await open(temporary, 'wx', 0o600);
+  let bytes = 0;
   try {
     const head = JSON.stringify(header) + '\n';
-    let bytes = Buffer.byteLength(head);
+    bytes = Buffer.byteLength(head);
     await output.writeFile(head, { signal });
     for await (const entry of entries) {
       signal?.throwIfAborted();
@@ -568,7 +574,7 @@ export async function createPiTranscript(
     await output.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
   }
-  return { nativeSessionId, path };
+  return { nativeSessionId, path, bytes };
 }
 
 function normalizePiEntryId(value?: string): string | undefined {
@@ -586,7 +592,7 @@ export async function forkPiTranscript(
   sourceCwd: string,
   targetCwd: string,
   options: { sessionDir?: string; upToNativeTurnId?: string; upToNativeMessageId?: string; signal?: AbortSignal } = {},
-): Promise<{ nativeSessionId: string; path: string } | undefined> {
+): Promise<{ nativeSessionId: string; path: string; bytes: number } | undefined> {
   const sourcePath = await findPiTranscript(sourceNativeSessionId, sourceCwd, options.sessionDir, options.signal);
   if (!sourcePath) return undefined;
   const stamp = await captureTranscriptFile(sourcePath);

@@ -16,7 +16,7 @@ import { prepareSource } from './shared/model-source.js';
 import type { TerminalDialogObserver } from './shared/terminal-dialogs.js';
 import type {
   ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost,
-  NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativePtyLaunchSpec,
+  NativeBackendProfileConfig, NativeDispatchBinding, NativeFork, NativeInterruptOptions, NativePtyLaunchSpec,
 } from './types.js';
 import type { WatchHub } from './watch-hub.js';
 
@@ -334,7 +334,7 @@ export async function forkNativeSession(
   targetProject: Project,
   target: { backendId?: NativeBackendId; backendProfileId?: string },
   options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string } = {},
-): Promise<{ nativeSessionId: string; cleanup?: () => Promise<void> } | undefined> {
+): Promise<NativeFork | undefined> {
   if (source.kind !== 'native' || !source.nativeSessionId) return undefined;
   if (target.backendId && target.backendId !== source.backendId) return undefined;
   try {

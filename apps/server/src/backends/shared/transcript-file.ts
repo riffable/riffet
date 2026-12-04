@@ -1,9 +1,20 @@
 import { constants, type Stats } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import type { Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 
 export type TranscriptFileStamp = Pick<Stats, 'dev' | 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'>;
+
+/**
+ * Where the conversation's own rows begin in the transcript of `nativeSessionId`: after the copy a
+ * native fork made of its source (`Session.inheritedHistory`), else at the start. A file shorter
+ * than the copy is not the one the fork wrote, and is read whole.
+ */
+export function inheritedBytes(session: Pick<Session, 'inheritedHistory'>, nativeSessionId: string | undefined, size = Infinity): number {
+  const inherited = session.inheritedHistory;
+  return nativeSessionId && inherited?.nativeSessionId === nativeSessionId && inherited.bytes <= size ? inherited.bytes : 0;
+}
 
 interface TranscriptReadOptions {
   stamp?: TranscriptFileStamp;

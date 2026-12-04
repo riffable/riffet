@@ -2531,11 +2531,11 @@ describe('orchestration submissions', () => {
     expect(midFork.json().run.prompt).toContain('Try approach B');
 
     // 2b) Native fork without a note stays idle with cloned nativeSessionId and no auto-sent run.
-    const nativeForkSpy = vi.spyOn(nativeBackends, 'forkNativeSession').mockResolvedValue({ nativeSessionId: 'native-fork-idle' });
+    const nativeForkSpy = vi.spyOn(nativeBackends, 'forkNativeSession').mockResolvedValue({ nativeSessionId: 'native-fork-idle', inheritedBytes: 4096 });
     const nativeIdle = await call('POST', `/api/sessions/${dup.id}/fork`, { clientSessionId: 'native-idle-fork', commandId: 'native-idle-cmd', runId: r1.id });
     expect(nativeIdle.statusCode).toBe(202);
     expect(nativeIdle.json().run).toBeUndefined();
-    expect(nativeIdle.json().session).toMatchObject({ id: 'native-idle-fork', state: 'idle', nativeSessionId: 'native-fork-idle' });
+    expect(nativeIdle.json().session).toMatchObject({ id: 'native-idle-fork', state: 'idle', nativeSessionId: 'native-fork-idle', inheritedHistory: { nativeSessionId: 'native-fork-idle', bytes: 4096 } });
     expect(store.listRuns('native-idle-fork')).toHaveLength(0);
     // Sending a message on a natively forked session sends only the user's text (no deferred brief).
     const nativeMsg = await call('POST', '/api/sessions/native-idle-fork/native/send', { commandId: 'native-user-msg', text: 'Switch to approach B' });

@@ -1103,6 +1103,23 @@
               "type": "string"
             }
           },
+          "inheritedHistory": {
+            "type": "object",
+            "properties": {
+              "nativeSessionId": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "nativeSessionId",
+              "bytes"
+            ]
+          },
           "quickExitCount": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -1587,6 +1604,23 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "inheritedHistory": {
+                  "type": "object",
+                  "properties": {
+                    "nativeSessionId": {
+                      "type": "string"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "nativeSessionId",
+                    "bytes"
+                  ]
                 },
                 "quickExitCount": {
                   "type": "integer",
@@ -3264,6 +3298,23 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "inheritedHistory": {
+                    "type": "object",
+                    "properties": {
+                      "nativeSessionId": {
+                        "type": "string"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "nativeSessionId",
+                      "bytes"
+                    ]
                   },
                   "quickExitCount": {
                     "type": "integer",
@@ -11907,6 +11958,23 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "inheritedHistory": {
+                    "type": "object",
+                    "properties": {
+                      "nativeSessionId": {
+                        "type": "string"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "nativeSessionId",
+                      "bytes"
+                    ]
                   },
                   "quickExitCount": {
                     "type": "integer",

@@ -137,6 +137,10 @@ export function normalizedNativeSessionInput(input: NativeSessionInput) {
   if (input.approval !== undefined && (typeof input.approval !== 'string' || !input.approval || input.approval.length > 100 || /[\0\r\n]/.test(input.approval))) throw new AppError('INVALID_NATIVE_APPROVAL', 'Native permission setting is invalid');
   if (input.workItemId !== undefined && (typeof input.workItemId !== 'string' || !input.workItemId || input.workItemId.length > 100)) throw new AppError('INVALID_WORK_ITEM', 'workItemId must be a string of 1 to 100 characters');
   if (input.agentMemberId !== undefined && (typeof input.agentMemberId !== 'string' || !input.agentMemberId || input.agentMemberId.length > 100 || /[\0\r\n]/.test(input.agentMemberId))) throw new AppError('INVALID_AGENT_MEMBER', 'agentMemberId must be a string of 1 to 100 characters');
+  const inherited = input.inheritedHistory;
+  if (inherited !== undefined && (inherited.nativeSessionId !== nativeSessionId || !Number.isSafeInteger(inherited.bytes) || inherited.bytes <= 0)) {
+    throw new AppError('INVALID_NATIVE_SESSION_ID', 'Inherited history must name the conversation\'s own native session');
+  }
   return {
     projectId: input.projectId,
     title: input.title || 'New conversation',
@@ -146,6 +150,8 @@ export function normalizedNativeSessionInput(input: NativeSessionInput) {
     ...(input.backendProfileId ? { backendProfileId: input.backendProfileId } : {}),
     ...(nativeSessionId ? { nativeSessionId } : {}),
     ...legacyMirrorFields(backendId, nativeSessionId),
+    // Written only by a native fork (`OrchestrationService.fork`), like `origin`.
+    ...(inherited ? { inheritedHistory: { nativeSessionId: inherited.nativeSessionId, bytes: inherited.bytes } } : {}),
     ...(input.model !== undefined ? { model: input.model } : {}),
     mode: input.mode ?? 'agent',
     ...(input.approval !== undefined ? { approval: input.approval } : {}),

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A Claude Code or Pi conversation opened with Start another conversation from here shows only what follows the split, while the Agent keeps the earlier context; the part before the split is no longer counted again in usage statistics or search. Conversations split before this change stay as they are.
 - On a Claude Code version Riffet has not verified, answers stop streaming from the terminal screen once the screen and the saved answer disagree, and arrive block by block instead.
 - `riffet doctor` adds a warning under Agents when an Agent's CLI has, in the last 14 days, disagreed with its transcript on screen, had an action left to its terminal, or left a message's delivery unconfirmed, with counts and the CLI versions involved. The counts stay on this server.
 - Webhooks: Settings › Webhook creates addresses that GitHub, CI or any service can post to, checked by HMAC signature or token, with a delivery log. A team member's delegation can name one, and each accepted delivery starts its run with the event and payload; such a delegation can run until ended.

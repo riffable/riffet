@@ -1,4 +1,4 @@
-import { captureTranscriptFile } from '../shared/transcript-file.js';
+import { captureTranscriptFile, inheritedBytes } from '../shared/transcript-file.js';
 import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
@@ -17,7 +17,7 @@ import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { readClaudeShare } from '../shared/share-read.js';
 import { launchSource, modelSourceOf } from '../shared/model-source.js';
 import { materializeNativeInput } from '../attachments.js';
-import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
+import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { WarmPool } from '@riffet/plugin-api/kit';
@@ -640,6 +640,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       nativeSessionId: () => current().nativeSessionId,
       previousNativeSessionIds: () => current().previousNativeSessionIds ?? [],
       locate: nativeSessionId => findClaudeTranscript(configDir, nativeSessionId),
+      inheritedBytes: nativeSessionId => inheritedBytes(current(), nativeSessionId),
       watch: wake => this.changes.on(session.id, wake),
       exited: () => runtime()?.exitedAt,
       hooks: {
@@ -797,7 +798,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     targetProject: Project,
     profile: NativeBackendProfileConfig,
     options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string },
-  ): Promise<{ nativeSessionId: string; cleanup?: () => Promise<void> } | undefined> {
+  ): Promise<NativeFork | undefined> {
     if (!source.nativeSessionId) return undefined;
     if (options.upToRunId && !options.upToNativeTurnId && !options.upToNativeMessageId) return undefined;
     const sourceProject = host.getProject(source.projectId);
@@ -805,7 +806,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       ...(options.upToNativeTurnId ? { upToNativeTurnId: options.upToNativeTurnId } : {}),
       ...(options.upToNativeMessageId ? { upToNativeMessageId: options.upToNativeMessageId } : {}),
     });
-    return forked ? { nativeSessionId: forked.nativeSessionId, cleanup: () => rm(forked.path, { force: true }).catch(() => undefined) } : undefined;
+    return forked ? { nativeSessionId: forked.nativeSessionId, inheritedBytes: forked.bytes, cleanup: () => rm(forked.path, { force: true }).catch(() => undefined) } : undefined;
   }
 
   async close(): Promise<void> {

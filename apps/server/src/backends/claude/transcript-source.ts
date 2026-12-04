@@ -3,7 +3,6 @@ import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js'
 import { transcriptBatch } from '../shared/transcript-batch.js';
 import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
 import type { NativeActivity, NativeWorkbenchEvent, Run, Session } from '../../../../../packages/contracts/src/index.js';
-import { SYNC_BUDGET } from '../../../../../packages/contracts/src/sync.js';
 import { activityId, activityOfEvent } from '../../journal/activity.js';
 import { subagentMetaId, turnMetaId, type LaneWriter, type TranscriptSource, type TurnEndStatus } from '../../journal/ingest.js';
 import { ClaudeActivities, type ClaudeActivitiesState } from './activity.js';
@@ -14,7 +13,7 @@ import { mapRow, readImageSnapshot, type ClaudeTranscriptHooks, type MapperState
 import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, isClaudeSyntheticPlaceholder, isClearCommandRow, leadingRowType, MAPPED_TYPES, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
 import { ClaudeLiveDrafts, type LiveDrift } from './live/drafts.js';
 import type { ClaudeScreenFeed } from './live/feed.js';
-import { LaneRead, NO_TIME, OpenCalls, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLine, parseLineText, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
+import { LaneRead, NO_TIME, OpenCalls, PULL_BYTES, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLineText, tailStart, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
 
 /*
  * Claude Code's transcript as the session journal reads it (docs/SYNC-V3.md, 写入契约). The CLI only
@@ -26,13 +25,6 @@ import { LaneRead, NO_TIME, OpenCalls, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursor
  * `subagents/agent-<id>.jsonl` into a lane per spawning tool call.
  */
 
-/** A pull reads about this much, so a long import goes in steps that leave the event loop free. */
-const PULL_BYTES = 4 * 1024 * 1024;
-/** A tail window holds at least what the largest snapshot a client may ask for needs (G4). */
-const TAIL_ROWS = SYNC_BUDGET.snapshot.maxRows;
-const TAIL_BYTES = SYNC_BUDGET.snapshot.maxBytes;
-/** How far back a tail window is looked for: a transcript with less conversation than that in it starts at its first prompt there. */
-const TAIL_SCAN_BYTES = 8 * PULL_BYTES;
 export interface ClaudeTranscriptSourceOptions {
   /** The workbench session the events are stamped with. */
   sessionId: string;
@@ -42,6 +34,8 @@ export interface ClaudeTranscriptSourceOptions {
   previousNativeSessionIds?(): readonly string[];
   /** The transcript file of a Claude session, once the CLI has written one. */
   locate(nativeSessionId: string): Promise<string | undefined>;
+  /** How much of a Claude session's transcript a fork copied from its source (`Session.inheritedHistory`); it is not read. */
+  inheritedBytes?(nativeSessionId: string): number;
   /** Calls `wake` when the CLI may have written something (a hook, the runtime's transcript poll); returns how to stop. */
   watch?(wake: () => void): () => void;
   /**
@@ -156,41 +150,6 @@ function suffixPrompts(steps: readonly SuffixStep[]): SuffixPrompt[] {
 }
 
 /**
- * Where a first import's tail window starts (G4): at a prompt, so every turn in it is whole, holding at
- * least the rows or bytes of the largest snapshot; 0 when the whole file is that small.
- */
-async function tailStart(path: string, signal?: AbortSignal): Promise<number> {
-  if (signal?.aborted) return 0;
-  const handle = await openFile(path);
-  if (!handle) return 0;
-  try {
-    const { size } = await handle.stat();
-    for (let span = PULL_BYTES; ; span *= 2) {
-      if (signal?.aborted) return 0;
-      const from = Math.max(0, size - span);
-      const window = await readRange(handle, from, size);
-      let rows = 0, bytes = 0, earliest = 0, since = performance.now();
-      for (let end = window.lastIndexOf(0x0a); end > 0;) {
-        if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); }
-        if (signal?.aborted) return 0;
-        const begin = window.lastIndexOf(0x0a, end - 1) + 1;
-        if (begin === 0 && from > 0) break;
-        const line = window.subarray(begin, end + 1);
-        end = begin - 1;
-        const row = parseLine(line);
-        if (!row || row.isSidechain === true) continue;
-        if (row.type === 'user' || row.type === 'assistant') { rows += 1; bytes += line.length; }
-        if (!claudeRowSignals(row).some(signal => signal.type === 'prompt')) continue;
-        earliest = from + begin;
-        if (rows >= TAIL_ROWS || bytes >= TAIL_BYTES) return earliest;
-      }
-      if (from === 0) return 0;
-      if (span >= TAIL_SCAN_BYTES) return earliest;
-    }
-  } finally { await handle.close(); }
-}
-
-/**
  * The conversation's transcripts, read into its lanes: `main` from the session file (and, before it, the
  * files of the ids it ran under earlier), `sub:<toolCallId>` from each subagent's own file.
  */
@@ -272,7 +231,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     const metas = await this.discovery.read(current, signal);
     await this.window(w, files, metas, signal);
     if (signal.aborted) return { caughtUp: false };
-    const { done } = await this.read(w, files, decode(w.cursor) ?? fresh(0, 0), PULL_BYTES, metas, signal);
+    const { done } = await this.read(w, files, decode(w.cursor) ?? fresh(0, this.start(0)), PULL_BYTES, metas, signal);
     this.publishInputs(w, receipts);
     const children = await this.children(w, metas, PULL_BYTES, signal);
     // Drafts are a preview: one that cannot be drawn never holds up the transcript.
@@ -314,7 +273,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     const receipts = await this.recoverInputs(current);
     const metas = await this.discovery.read(current);
     // A lane never read gets its tail window like a first pull would, not a whole import in one go (G4).
-    if (!await this.window(w, files, metas)) await this.read(w, files, decode(w.cursor) ?? fresh(0, 0), Infinity, metas);
+    if (!await this.window(w, files, metas)) await this.read(w, files, decode(w.cursor) ?? fresh(0, this.start(0)), Infinity, metas);
     this.publishInputs(w, receipts);
     await this.children(w, metas, Infinity);
   }
@@ -642,8 +601,14 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     return paths.at(-1) ? paths : [];
   }
 
+  /** Where reading file `f` of `files()` begins: after the history a fork copied into it. */
+  start(f: number): number {
+    const id = [...this.options.previousNativeSessionIds?.() ?? [], this.options.nativeSessionId()][f];
+    return id ? this.options.inheritedBytes?.(id) ?? 0 : 0;
+  }
+
   private async totalSize(files: ReadonlyArray<string | undefined>): Promise<number> {
-    const sizes = await Promise.all(files.map(file => file ? stat(file).then(info => info.size, () => 0) : 0));
+    const sizes = await Promise.all(files.map((file, f) => file ? stat(file).then(info => Math.max(0, info.size - this.start(f)), () => 0) : 0));
     return sizes.reduce((sum, size) => sum + size, 0);
   }
 
@@ -654,11 +619,12 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   private async window(w: LaneWriter, files: ReadonlyArray<string | undefined>, metas: readonly SubagentMeta[], signal?: AbortSignal): Promise<boolean> {
     const current = files.at(-1)!;
     if (w.cursor === null && !w.scratch && await this.totalSize(files) > PULL_BYTES) {
-      const start = await tailStart(current, signal);
+      const first = this.start(files.length - 1);
+      const start = await tailStart(current, first, signal);
       if (signal?.aborted) return false;
-      if (start > 0 || files.length > 1) await this.read(w.openScratch(), files, fresh(files.length - 1, start), Infinity, metas, signal);
+      if (start > first || files.length > 1) await this.read(w.openScratch(), files, fresh(files.length - 1, start), Infinity, metas, signal);
     } else if (w.scratch) {
-      const cursor = decode(w.scratch.cursor) ?? fresh(files.length - 1, await tailStart(current, signal));
+      const cursor = decode(w.scratch.cursor) ?? fresh(files.length - 1, await tailStart(current, this.start(files.length - 1), signal));
       if (signal?.aborted) return false;
       await this.read(w.scratch, files, cursor, Infinity, metas, signal);
     }
