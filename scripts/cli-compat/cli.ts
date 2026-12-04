@@ -68,6 +68,7 @@ function printUsage(): void {
     '  --protocol <proto>       Protocol for external plugin (anthropic-messages|openai-responses|openai-chat|google-generative-ai|proprietary)',
     '  --model <id>             Override model ID',
     '  --live                   Run against live account/gateway instead of MockLlmHub',
+    '  --hooks <server|none>    Cursor mock: ask the CLI to run backend-driven hooks like the official server (default) or never, like a gateway',
     '  --keep                   Keep sandbox directory on disk after completion',
     '  --timeout <sec>          Per-scenario timeout in seconds (default: 120)',
     '  --write-manifest         Merge scenario verdicts back into compat-manifest.json',
@@ -157,6 +158,7 @@ interface ParsedRunOptions {
   protocol?: BackendProtocol;
   model?: string;
   live: boolean;
+  cursorHooks?: 'server' | 'none';
   keep: boolean;
   timeoutSeconds: number;
   writeManifest: boolean;
@@ -176,6 +178,7 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
   let protocol: BackendProtocol | undefined;
   let model: string | undefined;
   let live = false;
+  let cursorHooks: 'server' | 'none' | undefined;
   let keep = false;
   let timeoutSeconds = 120;
   let writeManifest = false;
@@ -223,6 +226,13 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
       case '--live':
         live = true;
         break;
+      case '--hooks': {
+        const value = nextValue(i, arg);
+        if (value !== 'server' && value !== 'none') throw new Error('--hooks must be "server" or "none"');
+        cursorHooks = value;
+        i += 1;
+        break;
+      }
       case '--keep':
         keep = true;
         break;
@@ -262,6 +272,7 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
     protocol,
     model,
     live,
+    ...(cursorHooks ? { cursorHooks } : {}),
     keep,
     timeoutSeconds,
     writeManifest,
@@ -320,6 +331,7 @@ function recordReport(report: TckSuiteReport): boolean {
     os: report.os,
     mode: report.mode,
     scenarios,
+    ...(report.notes ? { notes: report.notes } : {}),
     ...(report.observedVocabulary ? { vocabulary: report.observedVocabulary.tokens } : {}),
   });
   if (updated === current) return true;
@@ -391,6 +403,7 @@ async function cmdRun(args: string[]): Promise<number> {
       prevBin: opts.prevBin,
       model: opts.model,
       live: opts.live,
+      cursorHooks: opts.cursorHooks,
       keep: opts.keep,
       timeoutSeconds: opts.timeoutSeconds,
     });

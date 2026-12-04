@@ -8,7 +8,7 @@ import {
   isAnthropicModelsRequest,
   writeAnthropicModels,
 } from './protocols/anthropic.js';
-import { CursorAgentServer, isCursorAgentPath } from './protocols/cursor-agent.js';
+import { CursorAgentServer, isCursorAgentPath, type CursorAgentHooks } from './protocols/cursor-agent.js';
 import {
   handleGeminiGenerateContent,
   isGeminiModelsRequest,
@@ -43,6 +43,8 @@ export interface MockLlmHubOptions {
   models?: MockModelInfo[];
   strict?: boolean;
   auxiliaryDefaults?: boolean;
+  /** Whether the Cursor protocol asks the CLI to run backend-driven hooks (see `cursor-agent.ts`). */
+  cursorHooks?: CursorAgentHooks;
 }
 
 const DEFAULT_MODELS: MockModelInfo[] = [
@@ -158,6 +160,7 @@ export class MockLlmHub {
   private _models: MockModelInfo[];
   private strictMode: boolean;
   private auxiliaryDefaultsEnabled: boolean;
+  private readonly cursorHooks: CursorAgentHooks;
 
   private server: http.Server | null = null;
   private wss: WebSocketServer | null = null;
@@ -178,6 +181,7 @@ export class MockLlmHub {
     this._models = options?.models ? [...options.models] : [...DEFAULT_MODELS];
     this.strictMode = options?.strict ?? true;
     this.auxiliaryDefaultsEnabled = options?.auxiliaryDefaults ?? true;
+    this.cursorHooks = options?.cursorHooks ?? 'none';
   }
 
   get port(): number {
@@ -282,7 +286,7 @@ export class MockLlmHub {
     }
 
     const ctx = this.createRuntimeContext();
-    this.cursorAgent = new CursorAgentServer(ctx);
+    this.cursorAgent = new CursorAgentServer(ctx, { hooks: this.cursorHooks });
     const wss = new WebSocketServer({ noServer: true });
     this.wss = wss;
 

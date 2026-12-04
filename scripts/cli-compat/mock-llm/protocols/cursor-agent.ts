@@ -60,22 +60,43 @@ import {
  *   open until their results and the CLI's blob acknowledgements are in, or the CLI fails with
  *   "WritableIterable is closed".
  *
- * Not modelled: HTTP/2 `Run`, subagents (`Task`), `AskQuestion`, MCP, background shells, images.
+ * - Hooks: with `hooks: 'server'` the server asks the CLI to run the backend-driven hooks through
+ *   `ExecServerMessage.execute_hook_args` (`ExecuteHookRequest`: before_submit_prompt 7, after_agent_response 8,
+ *   stop 11) and waits for `execute_hook_result`, as the CLI's bundled schemas describe. The order (prompt hook
+ *   before the first model call, response hook after each text, stop after the turn ended) is an assumption: no
+ *   recording of the official server's hook requests exists. With `hooks: 'none'` nothing is requested, which is
+ *   what a gateway that only relays the model stream does.
+ *
+ * - `AskQuestion` is an interaction query (`AgentServerMessage.interaction_query` 7, answered by
+ *   `AgentClientMessage.interaction_response` 6), not an exec: the CLI shows its own picker and answers when the user does.
+ *
+ * - `Task` is `exec_server_message.subagent_args` 28: the CLI starts the child as a run of its own against this server
+ *   and answers with its final message.
+ *
+ * Not modelled: HTTP/2 `Run`, background subagents, MCP, background shells.
  */
+
+export type CursorAgentHooks = 'server' | 'none';
+
+export interface CursorAgentOptions {
+  hooks?: CursorAgentHooks;
+}
 
 // ---- field numbers --------------------------------------------------------------------------
 
 /** AgentServerMessage */
-const S = { update: 1, exec: 2, checkpoint: 3, kv: 4 } as const;
+const S = { update: 1, exec: 2, checkpoint: 3, kv: 4, interaction: 7 } as const;
 /** AgentClientMessage */
-const C = { run: 1, exec: 2, kv: 3, action: 4, control: 5, heartbeat: 7 } as const;
+const C = { run: 1, exec: 2, kv: 3, action: 4, control: 5, interaction: 6, heartbeat: 7 } as const;
 /** InteractionUpdate */
 const U = {
   text: 1, toolStarted: 2, toolCompleted: 3, thinking: 4, thinkingDone: 5, heartbeat: 13, turnEnded: 14,
   stepCompleted: 17, toolRequests: 27, startedAt: 25,
 } as const;
 /** ExecServerMessage / ExecClientMessage share ids and the per-tool numbers. */
-const X = { id: 1, shell: 2, write: 3, read: 7, context: 10, shellStream: 14, execId: 15, localMs: 39 } as const;
+const X = { id: 1, shell: 2, write: 3, read: 7, context: 10, shellStream: 14, execId: 15, executeHook: 27, subagent: 28, localMs: 39 } as const;
+/** ExecuteHookRequest: the oneof case numbers. */
+const HOOK = { beforeSubmitPrompt: 7, afterAgentResponse: 8, stop: 11 } as const;
 
 const CONTEXT_WINDOW = 1_000_000;
 const CONTROL_PREFIXES = ['/aiserver.v1.', '/auth/', '/agent.v1.'];
@@ -85,6 +106,8 @@ const CONTEXT_TIMEOUT_MS = 60_000;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 const SETTLE_TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 5_000;
+/** The CLI runs the user's hook commands (Riffet's own gives up after 8 s). */
+const HOOK_TIMEOUT_MS = 20_000;
 const BLOB_CACHE_LIMIT = 4096;
 /** Set to `1` for stderr, or to a file path, to trace the message sequence while developing against the CLI. */
 const DEBUG = process.env.CURSOR_AGENT_MOCK_DEBUG ?? '';
@@ -220,13 +243,14 @@ function normalizeHistory(conversation: Conversation): { system: string; message
       });
       messages.push({ role: 'assistant', text: parts.filter((p) => p.type === 'text').map((p) => asString(p.text)).join(''), hasImage: false, ...(toolCalls.length ? { toolCalls } : {}) });
     } else if (message.role === 'tool') {
+      const imageResult = parts.some((p) => Array.isArray(p.experimental_content) && p.experimental_content.some((c) => isRecord(c) && c.type === 'image'));
       const toolResults: NormalizedToolResult[] = parts.filter((p) => p.type === 'tool-result').map((p) => {
         const toolCallId = asString(p.toolCallId);
         const high = isRecord(message.providerOptions) && isRecord(message.providerOptions.cursor) ? message.providerOptions.cursor.highLevelToolCallResult : undefined;
         return { toolCallId, toolName: asString(p.toolName) || toolNames.get(toolCallId), content: resultText(p.result), isError: isRecord(high) && high.isError === true };
       });
       allResults.push(...toolResults);
-      messages.push({ role: 'tool', text: toolResults.map((r) => r.content).join('\n'), hasImage: false, toolResults });
+      messages.push({ role: 'tool', text: toolResults.map((r) => r.content).join('\n'), hasImage: imageResult, toolResults });
     }
   }
   return { system: system.join('\n'), messages, toolResults: allResults, assistantTurns };
@@ -238,13 +262,15 @@ interface ToolOutcome {
   /** What the model sees. */
   text: string;
   isError: boolean;
+  /** A file read that returned an image: the model gets it as an image block. */
+  image?: Buffer;
   /** Stored as `providerOptions.cursor.highLevelToolCallResult`; the transcript reader renders from it. */
   high: Record<string, unknown>;
   /** The call as shown to a UI (`ToolCall`), completed with its result when there is one. */
   toolCall: (withResult: boolean) => Buffer;
 }
 
-type ToolKind = 'read' | 'write' | 'shell' | 'str_replace';
+type ToolKind = 'read' | 'write' | 'shell' | 'str_replace' | 'ask' | 'subagent';
 
 function toolKindOf(name: string): ToolKind | undefined {
   switch (name.toLowerCase()) {
@@ -252,6 +278,8 @@ function toolKindOf(name: string): ToolKind | undefined {
     case 'write': case 'write_file': return 'write';
     case 'shell': case 'bash': case 'run_shell': return 'shell';
     case 'strreplace': case 'str_replace': case 'edit': return 'str_replace';
+    case 'askquestion': case 'ask_question': return 'ask';
+    case 'task': case 'subagent': return 'subagent';
     default: return undefined;
   }
 }
@@ -333,6 +361,7 @@ class TurnRun {
   private context: RunContext = { workspace: process.cwd(), terminalsFolder: '' };
   private request!: RunRequest;
   private step = 0;
+  private readonly generationId = randomUUID();
   private modelCallSeq = 0;
   private execSeq = 0;
   private finalGate: string | undefined;
@@ -347,6 +376,7 @@ class TurnRun {
     private readonly signal: AbortSignal,
     private readonly ctx: ProtocolRuntimeContext,
     private readonly requestHeaders: IncomingMessage['headers'],
+    private readonly hooks: CursorAgentHooks,
   ) {}
 
   // ---- output ----
@@ -423,11 +453,15 @@ class TurnRun {
   // ---- exec ----
 
   private async exec(kind: number, args: Buffer): Promise<{ fields: PbField[]; messages: PbField[][] }> {
+    return this.execWithTimeout(kind, args, EXEC_TIMEOUT_MS);
+  }
+
+  private async execWithTimeout(kind: number, args: Buffer, timeoutMs: number): Promise<{ fields: PbField[]; messages: PbField[][] }> {
     const id = ++this.execSeq;
     this.send(pb.msg(S.exec, pb.varint(X.id, id), pb.msg(kind, args), pb.bytes(X.execId, randomUUID()),
       pb.msg(19, pb.bytes(1, randomUUID().replaceAll('-', '')), pb.bytes(2, randomUUID().slice(0, 16).replaceAll('-', '')), pb.varint(3, 1)), pb.bool(55, true), pb.bool(58, true)));
     const matches = (m: PbField[]) => m[0]?.no === C.exec && pbNumber(pbMessage(m, C.exec) ?? [], X.id) === id;
-    const first = await this.channel.waitFor(matches, this.signal, EXEC_TIMEOUT_MS);
+    const first = await this.channel.waitFor(matches, this.signal, timeoutMs);
     const messages = [pbMessage(first, C.exec) ?? []];
     // A shell streams start / stdout / stderr / exit as separate client messages; exit (or a refusal) ends it.
     if (kind === X.shellStream) {
@@ -439,11 +473,25 @@ class TurnRun {
     return { fields: messages[0] ?? [], messages };
   }
 
-  private async runRead(path: string, callId: string): Promise<{ ok: boolean; content: string; lines: number; size: number; error?: string }> {
+  /** Asks the CLI to run a backend-driven hook; the answer is not acted on, and a CLI that does not answer is not an error. */
+  private async runHook(caseNo: number, fields: Buffer[]): Promise<void> {
+    if (this.hooks !== 'server' || !this.open) return;
+    try {
+      await this.execWithTimeout(X.executeHook, pb.msg(1, pb.msg(caseNo, ...fields)), HOOK_TIMEOUT_MS);
+    } catch (err) {
+      if (isAbortError(err)) throw err;
+      debug('hook', caseNo, 'not answered', String(err));
+    }
+  }
+
+  private async runRead(path: string, callId: string): Promise<{ ok: boolean; content: string; lines: number; size: number; error?: string; image?: Buffer }> {
     const { fields } = await this.exec(X.read, pb.concat(pb.bytes(1, path), pb.bytes(2, callId), pb.varint(8, 100_000)));
     const result = pbMessage(fields, X.read) ?? [];
     const success = pbMessage(result, 1);
     if (success) {
+      // A binary file (an image) comes back as bytes in `data` rather than text.
+      const data = pbBytes(success, 5);
+      if (data?.length && !pbString(success, 2)) return { ok: true, content: '', lines: 0, size: pbNumber(success, 4) ?? data.length, image: data };
       return { ok: true, content: pbString(success, 2) ?? '', lines: pbNumber(success, 3) ?? 0, size: pbNumber(success, 4) ?? 0 };
     }
     const failure = pbMessage(result, 2) ?? pbMessage(result, 3) ?? pbMessage(result, 5) ?? pbMessage(result, 6);
@@ -469,6 +517,9 @@ class TurnRun {
         pb.bytes(57, callId), pb.varint(59, now()), done && pb.varint(60, now()),
       );
       if (!read.ok) return { text: read.error ?? 'Read failed', isError: true, high: { output: { error: { path, error: read.error } }, isError: true }, toolCall };
+      if (read.image) {
+        return { text: `Image file ${path} (${read.size} bytes)`, isError: false, image: read.image, high: { output: { success: { path, fileSize: read.size } }, isError: false }, toolCall };
+      }
       return {
         text: read.content,
         isError: false,
@@ -513,6 +564,22 @@ class TurnRun {
         },
         toolCall,
       };
+    }
+
+    if (kind === 'ask') return this.runAsk(args, callId);
+
+    if (kind === 'subagent') {
+      // The CLI runs the child itself: it opens a run of its own against this server, then answers with the child's last message.
+      const prompt = firstString(args, 'prompt') ?? '';
+      const { fields } = await this.exec(X.subagent, pb.concat(pb.bytes(1, callId), pb.bytes(2, firstString(args, 'subagent_type') ?? 'generalPurpose'), pb.bytes(4, prompt)));
+      const result = pbMessage(fields, X.subagent) ?? [];
+      const success = pbMessage(result, 1);
+      if (!success) {
+        const text = pbString(pbMessage(result, 2) ?? [], 2) ?? 'The subagent failed';
+        return { text, isError: true, high: { output: { error: { error: text } }, isError: true }, toolCall: () => Buffer.alloc(0) };
+      }
+      const text = pbString(success, 2) ?? '';
+      return { text, isError: false, high: { output: { success: { agentId: pbString(success, 1) ?? '', finalMessage: text } }, isError: false }, toolCall: () => Buffer.alloc(0) };
     }
 
     if (kind === 'shell') {
@@ -586,7 +653,7 @@ class TurnRun {
       lastUserText: extractLastUserText(history.messages),
       toolNames: [...CURSOR_AGENT_TOOL_NAMES],
       toolResults: history.toolResults,
-      hasImage: false,
+      hasImage: history.messages.some((message) => message.hasImage),
       assistantTurns: history.assistantTurns,
       headers: this.requestHeaders,
       raw: { conversationId: this.request.conversationId, runId: this.request.runId, requestId: this.channel.id },
@@ -669,6 +736,12 @@ class TurnRun {
     this.usage.reasoning += usage.reasoningTokens;
 
     if (!(await this.streamContent(reply))) throw createAbortError('Stream ended by fault');
+    if (reply.text) {
+      await this.runHook(HOOK.afterAgentResponse, [
+        pb.bytes(1, reply.text), pb.bytes(2, this.request.conversationId), pb.bytes(3, this.generationId), pb.bytes(4, this.request.model),
+        pb.varint(7, usage.inputTokens), pb.varint(8, usage.outputTokens),
+      ]);
+    }
 
     const calls = reply.toolCalls ?? [];
     const callIds = calls.map((call, index) => call.id ?? `${index}_tool_${randomUUID()}`);
@@ -704,20 +777,56 @@ class TurnRun {
       const shown = outcome.toolCall(true);
       if (shown.length) this.update(pb.msg(U.toolCompleted, pb.bytes(1, callId), pb.msg(2, shown), pb.bytes(3, modelCallId)), pb.varint(U.startedAt, now()));
     }
+    this.storeStep(assistant, calls, callIds, outcomes);
+    this.sendCheckpoint();
+    this.update(pb.msg(U.stepCompleted, pb.varint(1, this.step), pb.varint(2, now() - stepStart)));
+    return true;
+  }
+
+  private storeStep(assistant: JsonMessage, calls: MockToolCallSpec[], callIds: string[], outcomes: ToolOutcome[]): void {
     this.appendMessage(assistant);
     for (const [index, call] of calls.entries()) {
-      const outcome = outcomes[index]!;
       const callId = callIds[index]!;
+      const outcome = outcomes[index]!;
       this.appendMessage({
         role: 'tool',
-        content: [{ type: 'tool-result', toolCallId: callId, toolName: call.name, result: outcome.text, experimental_content: [{ type: 'text', text: outcome.text }] }],
+        content: [{ type: 'tool-result', toolCallId: callId, toolName: call.name, result: outcome.text, experimental_content: [{ type: 'text', text: outcome.text }, ...(outcome.image ? [{ type: 'image', data: outcome.image.toString('base64'), mimeType: 'image/png' }] : [])] }],
         id: callId,
         providerOptions: { cursor: { highLevelToolCallResult: outcome.high } },
       });
     }
-    this.sendCheckpoint();
-    this.update(pb.msg(U.stepCompleted, pb.varint(1, this.step), pb.varint(2, now() - stepStart)));
-    return true;
+  }
+
+  /** `AskQuestion`: args are `{ title, questions: [{ id, prompt, options: [{ id, label }], allowMultiple }] }`. */
+  private async runAsk(args: Record<string, unknown>, callId: string): Promise<ToolOutcome> {
+    const questions = (Array.isArray(args.questions) ? args.questions : []).filter(isRecord);
+    const labels = new Map<string, string>();
+    const encoded = questions.map((question) => {
+      const options = (Array.isArray(question.options) ? question.options : []).filter(isRecord);
+      for (const option of options) labels.set(`${asString(question.id)}/${asString(option.id)}`, asString(option.label));
+      return pb.msg(2,
+        pb.bytes(1, asString(question.id)), pb.bytes(2, asString(question.prompt)),
+        ...options.map((option) => pb.msg(3, pb.bytes(1, asString(option.id)), pb.bytes(2, asString(option.label)))),
+        question.allowMultiple === true && pb.bool(4, true));
+    });
+    const queryId = ++this.execSeq;
+    this.send(pb.msg(S.interaction, pb.varint(1, queryId), pb.msg(3, pb.msg(1, pb.bytes(1, asString(args.title)), ...encoded), pb.bytes(2, callId))));
+    const reply = await this.channel.waitFor((m) => m[0]?.no === C.interaction && pbNumber(pbMessage(m, C.interaction) ?? [], 1) === queryId, this.signal, EXEC_TIMEOUT_MS);
+    const result = pbPath(reply, C.interaction, 3, 1) ?? [];
+    const success = pbMessage(result, 1);
+    const rejected = pbMessage(result, 3);
+    const error = pbMessage(result, 2);
+    if (!success) {
+      const text = rejected ? 'The user skipped the questions' : (pbString(error ?? [], 1) ?? 'AskQuestion failed');
+      return { text, isError: true, high: { output: { error: { error: text } }, isError: true }, toolCall: () => Buffer.alloc(0) };
+    }
+    const answers = pbAllBytes(success, 1).map((raw) => pbTryDecode(raw)).map((fields) => {
+      const questionId = pbString(fields, 1) ?? '';
+      const picked = fields.filter((field) => field.no === 2 && Buffer.isBuffer(field.value)).map((field) => (field.value as Buffer).toString('utf8'));
+      return `${questionId}: ${[...picked.map((id) => labels.get(`${questionId}/${id}`) ?? id), pbString(fields, 3) ?? ''].filter(Boolean).join(', ')}`;
+    });
+    const text = `User answered: ${answers.join('; ')}`;
+    return { text, isError: false, high: { output: { success: { answers: answers.map((answer) => ({ answer })) } }, isError: false }, toolCall: () => Buffer.alloc(0) };
   }
 
   private previewCall(call: MockToolCallSpec, callId: string, modelCallId: string): void {
@@ -780,12 +889,22 @@ class TurnRun {
     }
     this.sendCheckpoint();
 
+    if (this.request.text !== undefined) {
+      await this.runHook(HOOK.beforeSubmitPrompt, [
+        pb.bytes(1, this.request.text), pb.bytes(4, this.request.conversationId), pb.bytes(5, this.generationId), pb.bytes(6, this.request.model),
+      ]);
+    }
+
     for (let guard = 0; guard < 64; guard++) {
       if (!(await this.runStep())) break;
     }
 
     // The turn is over: end it the way the server does, then wait for what the client still owes.
     this.send(this.turnEnded());
+    await this.runHook(HOOK.stop, [
+      pb.bytes(1, 'completed'), pb.varint(2, 0), pb.bytes(3, this.request.conversationId), pb.bytes(4, this.generationId), pb.bytes(5, this.request.model),
+      pb.varint(8, this.usage.input), pb.varint(9, this.usage.output), pb.varint(10, this.usage.cacheRead), pb.varint(11, this.usage.cacheWrite),
+    ]);
     if (this.finalGate) await this.ctx.arriveGate(this.finalGate, this.signal);
     await settleWithin(this.acks, SETTLE_TIMEOUT_MS);
     this.endStream();
@@ -831,7 +950,7 @@ export class CursorAgentServer {
   private readonly blobs = new Map<string, Buffer>();
   private readonly active = new Set<AbortController>();
 
-  constructor(private readonly ctx: ProtocolRuntimeContext) {}
+  constructor(private readonly ctx: ProtocolRuntimeContext, private readonly options: CursorAgentOptions = {}) {}
 
   rememberBlob(id: Buffer, data: Buffer): void {
     const key = id.toString('hex');
@@ -916,7 +1035,7 @@ export class CursorAgentServer {
     const link = () => controller.abort();
     channel.onCancel = link;
     signal.addEventListener('abort', link, { once: true });
-    const run = new TurnRun(this, channel, res, controller.signal, this.ctx, req.headers);
+    const run = new TurnRun(this, channel, res, controller.signal, this.ctx, req.headers, this.options.hooks ?? 'none');
     try {
       await run.execute();
     } catch (err) {

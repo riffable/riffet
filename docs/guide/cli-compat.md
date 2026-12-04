@@ -122,7 +122,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 |---|---|---|
 | **A 档（全量假 LLM）** | Claude Code、Codex、TRAE CLI（macOS）、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；不做真实网关抽检（§6 2026-12-03） |
 | **B 档（混合模式）** | 当前无内置后端 | 本地验证探测与握手，真实回合需账号抽检 |
-| **C 档（存储 + 预加载 + 最小抽检）** | Cursor Agent（迁往 A 档，见 §5.5） | 离线校验启动参数、预加载与 SQLite 读写，升级时配合 `--live` 跑最小真实账号抽检 |
+| **C 档（私有协议）** | Cursor Agent（假后端已可跑全部场景，A 档待失败项清零，见 §5.5） | `pnpm cli:compat run cursor` 默认连 MockLlmHub 的 Cursor 协议模块离线运行；`--live` 仍跑真实账号 |
 
 仓外插件无需在主仓注册任何代码：运行 `pnpm cli:compat run <plugin.agentId> --plugin-dir <插件目录>` 即可复用同一套 `MockLlmHub` 与 TCK 场景集。
 
@@ -194,7 +194,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | P1 | 发现与定时验证 | `upstream`、`fetch`、`record`、`weekly` 与 CI 工作流已落地；定时触发等 Linux 首跑 |
 | P2 | 统一的版本档位与 L2 降级 | Claude、Antigravity 已落地；Cursor 推迟到 P4 |
 | P3 | 运行时兼容信号 | 已落地（`riffet doctor`） |
-| P4 | Cursor 离线假后端 | 待做 |
+| P4 | Cursor 离线假后端 | C1–C3 已落地；两种钩子变体各跑 40 个场景，失败项见 §5.5 |
 
 ### 5.1 P0：版本声明与清单一致
 
@@ -223,7 +223,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | Claude Code | 读屏流式草稿 | 本进程第一次报告漂移后不再读屏起草，回答按块从转录到达（`transcript-source.ts#stopLive`） | 已落地 |
 | Antigravity | 给成员独立配置目录复制引导完成记录 | 不复制，agy 显示自己的引导页，队列报告待操作（`config.ts#ONBOARDING_CACHE_RANGE`） | 已落地 |
 | Antigravity | 读屏判断输入框为空 | 发送前置条件（[DELIVERY.md](../DELIVERY.md) S2），不降级 | — |
-| Cursor | 输入框写坏后清空重写（`input-delivery.ts`）、读屏答复对话框（`turnControls`） | 不清空重写，交给回执阶段；对话框报告 `attention` | 推迟到 P4：没有离线 TCK 验证，不改 |
+| Cursor | 输入框写坏后清空重写（`input-delivery.ts`）、读屏答复对话框（`turnControls`） | 不清空重写，交给回执阶段；对话框报告 `attention` | 可用 `pnpm cli:compat run cursor` 验证；是否改动待 §5.5 的失败项清零 |
 | Codex、TRAE CLI、Pi、DSH、Droid | 无，走协议 | 只显示未验证；引导仍按协议握手与 `minimum` 门控 | — |
 
 - 新增的读屏推断或多步按键要按版本档位写明降级去向（`apps/server/src/backends/AGENTS.md`）。
@@ -247,11 +247,24 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 
 Cursor 的后端协议是 Connect + protobuf（`/agent.v1.AgentService/Run`；开启 `network.useHttp1ForAgent` 后为 `RunSSE` 加 `/aiserver.v1.BidiService/BidiAppend`），CLI 的 `--endpoint` 与 `--agent-endpoint` 可以指向本地服务，`backend/api-cache.ts`、`native/model-tap.ts` 已是这种前置服务。在 `mock-llm/protocols/` 增加 Cursor 协议模块，共用剧本、栅栏与 TCK；未知 RPC 或字段返回 Connect `unimplemented`，作用同 417。
 
-| 步骤 | 内容 | 完成条件 |
+| 步骤 | 内容 | 状态 |
 |---|---|---|
-| C1 前置验证 | 真实 cursor-agent 指向本地端点并使用假 key，不登录启动，抓取启动阶段的 RPC 清单 | 确认能否离线启动，以及需要应答的 RPC |
-| C2 文本场景 | 启动、对话、多行、思考、打断、重启接管、排队 | 这些场景以 mock 模式通过，Cursor 升到 B 档 |
-| C3 工具场景 | 经本地录制代理录一轮含工具、审批、提问、子代理的真实流，解出字段并写入剧本 | 适用场景全部以 mock 模式通过，Cursor 升到 A 档 |
+| C1 前置验证 | 真实 cursor-agent 指向本地端点并使用假 key，不登录启动 | 已完成 |
+| C2 文本场景 | 启动、对话、多行、思考、打断、重启接管、排队 | 已落地 |
+| C3 工具场景 | 读、写、改、Shell、AskQuestion、Task（子代理）、读图 | 已落地；后台任务、MCP、HTTP/2 `Run` 未建模 |
+
+运行方式：
+
+```bash
+pnpm cli:compat run cursor --hooks server    # 默认：像官方服务器那样要求 CLI 执行 beforeSubmitPrompt / afterAgentResponse / stop 钩子
+pnpm cli:compat run cursor --hooks none      # 像网关那样从不请求钩子，回合结束只能靠聊天库与实时抓取
+pnpm cli:compat run cursor --live            # 真实账号，沿用原行为
+```
+
+- Riffet 自己拉起 CLI（tmux、TUI），profile 带 `apiEndpoint`、`agentEndpoint`、`apiKey`，所以 `backend/api-cache.ts` 的前置服务照常插在 CLI 与 hub 之间。CLI 经沙箱内的启动脚本运行：空 HOME、`SHELL=/bin/sh`（否则登录 shell 快照在首次执行前要 7–10 s），并追加一个拒绝非回环连接的预加载，追加在 `NODE_OPTIONS` 末尾，不影响 Riffet 的实时抓取预加载。
+- 钩子请求来自 CLI 随附的 schema：`ExecServerMessage.execute_hook_args`（27）里的 `ExecuteHookRequest`。顺序（提示钩子在首次模型调用前、回复钩子在每段文本后、stop 在回合结束后）是假设，没有官方服务器的录制可对照；用户停止时 mock 不发 stop。
+- 离线模式无法表达的场景在适配器的 `mockNotApplicable` 里写明原因，报告为 `not-applicable`：目前只有 `prewarm-hit-miss`（Cursor 只预热运行时自己的启动 profile）。`subagent-bg-unblocked`、`bg-stop-single-and-multi`、`bg-shell-stop`、`configure-while-bg` 随适配器声明 `supportsBackgroundTasks: false`；`cross-version-resume` 需要 `--prev-bin`。
+- `record` 只合入没有失败场景的报告。Cursor 的报告带 `notes: Offline mock hub …, hooks=<变体>`，两个变体都通过后各记一次。
 
 - 仓库公开：夹具只存字段结构与合成值，不存真实响应；账号信息类 RPC（如 GetMe）一律合成。
 - 录制需要真实账号，由账号持有人发起。之后的版本升级只在出现未知字段时补录。
@@ -268,3 +281,4 @@ Cursor 的后端协议是 Connect + protobuf（`/agent.v1.AgentService/Run`；�
 | 2026-12-03 | 推翻上一条中关于 Cursor 的部分：为 Cursor 做离线假 Connect 后端（§5.5） | CLI 端点可配置，仓库里已有本地前置服务与 Run 流的编解码；只靠真实账号抽检时 Cursor 只有 5 个场景有证据，风险高于维护假后端的成本 |
 | 2026-12-03 | A 档后端不做真实网关抽检，以 MockLlmHub 结果为准 | 真实网关需要凭据与额度，且结果不可复现；协议形态的变化已由 417 严格错配与词汇表漂移检测覆盖 |
 | 2026-12-03 | 新版的发现与验证由 CI 定时执行，失败开 issue、通过开 PR；修复由人或团队成员在 issue 出现后处理 | 确定性的部分不需要模型；成员只在有失败时被唤醒，避免定时空转 |
+| 2026-12-05 | Cursor 的 TCK 默认走假后端，两种钩子变体（`server`、`none`）各跑一遍 | 官方服务器会要求 CLI 执行 stop 等钩子，网关不会；Riffet 两种环境都要工作，只测一种会漏掉另一种的回合结束判定 |

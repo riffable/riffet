@@ -18,7 +18,7 @@ import {
   type NormalizedToolResult,
 } from './types.js';
 
-export type ToolArgProfile = 'claude' | 'codex' | 'traex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'generic';
+export type ToolArgProfile = 'claude' | 'codex' | 'traex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'cursor' | 'generic';
 
 export interface TckToolMap {
   read: string;
@@ -197,6 +197,10 @@ function buildWriteToolCall(
       },
     };
   }
+  if (profile === 'cursor') {
+    // Cursor applies workspace edits without asking; a shell command is what needs approval.
+    return buildBashToolCall(req, tools, profile, id, `printf 'hi\\n' > '${targetFile.replaceAll("'", "'\\''")}'`, { description: 'Write the approval fixture' });
+  }
   if (profile === 'antigravity' || profile === 'traex') {
     const command = `printf 'hi\\n' > '${targetFile.replaceAll("'", "'\\''")}'`;
     const description = 'Write the approval fixture';
@@ -295,7 +299,7 @@ export function registerTckScripts(
   const approvalFile = options?.approvalFile ?? 'tck-approval-output.txt';
   const fixturePath = (request: NormalizedRequest, fallback: string) => {
     const file = extractArg(request.lastUserText, 'file', fallback);
-    return options?.projectDir && (argProfile === 'droid' || argProfile === 'dsh' || argProfile === 'antigravity' || argProfile === 'claude' || argProfile === 'traex')
+    return options?.projectDir && (argProfile === 'droid' || argProfile === 'dsh' || argProfile === 'antigravity' || argProfile === 'claude' || argProfile === 'traex' || argProfile === 'cursor')
       ? resolve(options.projectDir, file) : file;
   };
   const gate = (name: string) => (options?.gatePrefix ? `${options.gatePrefix}:${name}` : name);
@@ -356,7 +360,7 @@ export function registerTckScripts(
 
     // 4. Image attachment audit
     routeByTag('[TCK:image-attachment]', (req) => {
-      if (!req.hasImage && argProfile === 'claude' && !hasToolResultForCurrentTurn(req)) {
+      if (!req.hasImage && (argProfile === 'claude' || argProfile === 'cursor') && !hasToolResultForCurrentTurn(req)) {
         const path = req.lastUserText.split(/\r?\n/).find(line => /^\/.*\/red-square\.png$/.test(line));
         if (path) return replyToolCall(buildReadToolCall(req, tools, argProfile, `tck_image_${req.id}`, path));
       }
@@ -448,7 +452,7 @@ export function registerTckScripts(
         : resolveToolName(req, tools.read);
       const rawArguments = argProfile === 'codex'
         ? '{"cmd": "unterminated-json'
-        : argProfile === 'pi' || argProfile === 'generic'
+        : argProfile === 'pi' || argProfile === 'generic' || argProfile === 'cursor'
           ? '{"path": "unterminated-json'
           : '{"file_path": "unterminated-json';
       return replyToolCall({
@@ -489,6 +493,21 @@ export function registerTckScripts(
         return replyText(`TCK_QUESTION_ANSWERED: ${summarizeToolResults(req)}`);
       }
       if (!tools.askUser) return replyError(417, 'No question tool advertised');
+      if (argProfile === 'cursor') {
+        return replyToolCall({
+          id: `tck_ask_${req.id}`,
+          name: resolveToolName(req, tools.askUser),
+          arguments: {
+            title: 'Environment',
+            questions: [{
+              id: 'environment',
+              prompt: 'Which target environment should TCK deploy to?',
+              options: [{ id: 'staging', label: 'staging' }, { id: 'canary', label: 'canary' }],
+              allowMultiple: false,
+            }],
+          },
+        });
+      }
       return replyToolCall({
         id: `tck_ask_${req.id}`,
         name: resolveToolName(req, tools.askUser),
@@ -729,7 +748,8 @@ export function registerTckScripts(
         chunkSize: 12,
         ...(useGate ? { gates: { afterChunk: { index: 1, gate: gate('side-chat:mid') } } } : {}),
       });
-    }),
+      // A CLI that puts the quoted conversation into the same user message also carries earlier turns' tags.
+    }, { priority: 15 }),
   ];
 
   const unregisters = routes.map(route => hub.addRoute({

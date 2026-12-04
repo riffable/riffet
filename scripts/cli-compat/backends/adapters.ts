@@ -1,4 +1,5 @@
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { runtimeSettings as dshRuntimeSettings } from '../../../apps/server/src/backends/dsh/settings.js';
 import type { BackendTier, BuiltinCliBackendId } from '../manifest.js';
@@ -66,6 +67,8 @@ export interface BackendCompatSpec {
   readonly supportsBackgroundTasks: boolean;
   /** Whether the backend supports subagent invocation / child lanes. */
   readonly supportsSubagents: boolean;
+  /** Scenarios the offline mode cannot express for this backend, with the reason; they are reported `not-applicable`. */
+  readonly mockNotApplicable?: Readonly<Record<string, string>>;
   /** Backend-specific approval mode identifiers for approval vs auto-run scenarios. */
   readonly approvalModes?: {
     readonly ask?: string;
@@ -149,7 +152,7 @@ const CURSOR_TCK_TOOLS: BackendToolMap = {
   bash: 'Shell',
   subagent: 'Task',
   askUser: 'AskQuestion',
-  argProfile: 'generic',
+  argProfile: 'cursor',
 };
 
 function resolvedExecutable(spec: { defaultCommand: string; executableEnvVar?: string }, override?: string): string {
@@ -601,35 +604,96 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     protocol: 'proprietary',
     defaultCommand: 'cursor-agent',
     executableEnvVar: 'CURSOR_AGENT_CLI',
-    defaultModel: 'auto',
+    // The first model the mock hub lists; Cursor's own `auto` is not one of them.
+    defaultModel: 'claude-mock-4',
     toolMap: CURSOR_TCK_TOOLS,
     requiresPlugin: 'riffet.cursor',
     supportsRestartTakeover: true,
     supportsBackgroundTasks: false,
     supportsSubagents: true,
     approvalModes: { ask: 'allowlist', auto: 'unrestricted' },
-    async prepareCliHome({ sandbox }) {
-      await mkdir(join(sandbox.cliHome, 'cursor'), { recursive: true, mode: 0o700 });
+    mockNotApplicable: {
+      'prewarm-hit-miss': 'Cursor prewarms only the runtime\'s own launch profile (`backend.ts#prewarm`), and the compat profile sets its own endpoints and key',
     },
-    buildProfilePayload({ sandbox, executable, model, profileId, live }) {
+    async prepareCliHome({ sandbox, executable }) {
+      const configDir = join(sandbox.cliHome, 'cursor');
+      await mkdir(configDir, { recursive: true, mode: 0o700 });
+      // The CLI reads its HTTP/1 switch here; Riffet itself writes it only for Byte Relay keys.
+      await writeFile(join(configDir, 'cli-config.json'), JSON.stringify({ network: { useHttp1ForAgent: true } }), { mode: 0o600 });
+      await prepareCursorOfflineLauncher(sandbox, resolvedExecutable({ defaultCommand: 'cursor-agent', executableEnvVar: 'CURSOR_AGENT_CLI' }, executable));
+    },
+    buildProfilePayload({ mockHub, sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-cursor';
       const execPath = resolvedExecutable({ defaultCommand: 'cursor-agent', executableEnvVar: 'CURSOR_AGENT_CLI' }, executable);
+      if (live) {
+        return {
+          profileId: id,
+          model,
+          liveOnly: true,
+          payload: { id, name: 'Compat Cursor (live)', executable: execPath, disableAutoUpdate: true },
+        };
+      }
+      // The endpoints are non-Cursor hosts, so Riffet puts its own startup-query front between the CLI and the hub.
       return {
         profileId: id,
-        model,
-        liveOnly: !live,
-        note: 'Cursor Agent uses a proprietary protocol; full turns require --live mode.',
+        model: model ?? 'claude-mock-4',
         payload: {
           id,
-          name: live ? 'Compat Cursor (live)' : 'Compat Cursor (offline)',
-          executable: execPath,
-          ...(live ? {} : { configDir: join(sandbox.cliHome, 'cursor') }),
+          name: 'Compat Cursor (mock)',
+          executable: cursorOfflineLauncherPath(sandbox),
+          configDir: join(sandbox.cliHome, 'cursor'),
+          apiEndpoint: mockHub.url,
+          agentEndpoint: mockHub.url,
+          apiKey: 'tck-mock-cursor-key',
           disableAutoUpdate: true,
         },
       };
     },
   },
 };
+
+/**
+ * The CLI dials api2.cursor.sh and the npm registry at startup and a login shell snapshot costs 7-10 s
+ * before the first command, so the launcher gives it an empty HOME, `/bin/sh`, and a preload that refuses
+ * every non-loopback socket. It appends to NODE_OPTIONS because Riffet's live tap arrives the same way.
+ */
+const CURSOR_NET_GUARD = `'use strict';
+const net = require('node:net');
+const original = net.Socket.prototype.connect;
+const local = (host) => !host || host === 'localhost' || host === '127.0.0.1' || host === '::1';
+net.Socket.prototype.connect = function (...args) {
+  const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const host = typeof options === 'object' && options ? options.host : typeof args[1] === 'string' ? args[1] : undefined;
+  const path = typeof options === 'object' && options ? options.path : typeof options === 'string' ? options : undefined;
+  if (!path && !local(host)) { process.nextTick(() => this.destroy(new Error('offline: ' + host))); return this; }
+  return original.apply(this, args);
+};
+`;
+
+function cursorOfflineLauncherPath(sandbox: CompatSandbox): string {
+  return join(sandbox.stubsDir, 'cursor-agent-offline');
+}
+
+async function prepareCursorOfflineLauncher(sandbox: CompatSandbox, command: string): Promise<void> {
+  // The pane's PATH is not the shell's, so a bare name is resolved here.
+  const cli = command.includes('/') ? command : execFileSync('which', [command], { encoding: 'utf8' }).trim();
+  await mkdir(sandbox.stubsDir, { recursive: true, mode: 0o700 });
+  const home = join(sandbox.stubsDir, 'cursor-home');
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  const guard = join(sandbox.stubsDir, 'cursor-net-guard.cjs');
+  await writeFile(guard, CURSOR_NET_GUARD, { mode: 0o600 });
+  const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  const launcher = cursorOfflineLauncherPath(sandbox);
+  await writeFile(launcher, [
+    '#!/bin/sh',
+    `export HOME=${quote(home)}`,
+    'export SHELL=/bin/sh',
+    'export CURSOR_DATA_DIR="${CURSOR_DATA_DIR:-$CURSOR_CONFIG_DIR}"',
+    `export NODE_OPTIONS="\${NODE_OPTIONS:+\$NODE_OPTIONS }--require \\"${guard}\\""`,
+    `exec ${quote(cli)} "$@"`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+}
 
 function defaultModelForProtocol(protocol: BackendProtocol): string {
   switch (protocol) {

@@ -118,6 +118,8 @@ export interface TckScenarioDefinition {
 export interface TckApplicabilityInput {
   tier: BackendTier;
   live: boolean;
+  /** The backend's profile can run against the mock hub (a tier B/C backend with an offline protocol module). */
+  offlineMock?: boolean;
   prevBin?: string;
   capabilities: Partial<NativeBackendCapabilities>;
   traits: Partial<NativeBackendTraits>;
@@ -181,6 +183,11 @@ export interface TckContext {
   ): Promise<Run>;
   /** Waits for a specific run to reach a terminal state. */
   waitForRun(runId: string, timeoutMs?: number): Promise<Run>;
+  /**
+   * Waits (best effort, 20 s) until the run shows as running (`observed`): the earliest moment a user can press Stop on it. It does not wait for
+   * the backend to name an active turn; a stop rejected in between is a defect the scenario must surface.
+   */
+  waitForObserved(runId: string): Promise<void>;
   /** Waits until session phase reaches one of the target phases. */
   waitForPhase(sessionId: string, phases: readonly NativeStatus['phase'][], timeoutMs?: number): Promise<NativeStatus>;
   /** Waits until an interaction card appears (preferring `protocol` transport when backend uses `both`). */
@@ -209,6 +216,8 @@ export interface TckSuiteOptions {
   live?: boolean;
   keep?: boolean;
   timeoutSeconds?: number;
+  /** Cursor only: whether the mock server asks the CLI to run backend-driven hooks (`server`) or never does (`none`, a gateway). */
+  cursorHooks?: 'server' | 'none';
   onScenarioDone?: (result: ScenarioExecutionResult) => void;
 }
 
@@ -224,6 +233,8 @@ export interface TckSuiteReport {
   summary: Record<ScenarioStatus, number>;
   observedVocabulary: VocabularySnapshot;
   leakedTmux: boolean;
+  /** What the run was, beyond mode and version (the Cursor mock's hook variant); recorded into the manifest. */
+  notes?: string;
 }
 
 const ALL_CLIENT_FEATURES = 'pi-agent,antigravity-agent,plugin-agents,quick-chat,projectless-tasks';
@@ -384,7 +395,7 @@ export function evaluateScenarioApplicability(
     };
   }
 
-  if ((env.tier === 'B' || env.tier === 'C') && !env.live && req.mockLlm) {
+  if ((env.tier === 'B' || env.tier === 'C') && !env.live && !env.offlineMock && req.mockLlm) {
     return {
       run: false,
       verdict: {
@@ -1315,6 +1326,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       let done1: Run;
       try {
         await ctx.mockHub.gates.waitUntilReached('interrupt-before-first-token', ctx.timeoutMs);
+        await ctx.waitForObserved(run1.id);
         await ctx.server.call(
           'POST',
           `/api/sessions/${encodeURIComponent(session.id)}/cancel`,
@@ -1358,6 +1370,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       let done1: Run;
       try {
         await ctx.mockHub.gates.waitUntilReached('interrupt-mid-stream', ctx.timeoutMs);
+        await ctx.waitForObserved(run1.id);
         await ctx.server.call(
           'POST',
           `/api/sessions/${encodeURIComponent(session.id)}/cancel`,
@@ -1396,6 +1409,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       } finally {
         ctx.mockHub.gates.release('interrupt-during-tool');
       }
+      await ctx.waitForObserved(run1.id);
       const shellMarker = ctx.spec.id === 'claude' || ctx.spec.id === 'traex';
       if (shellMarker) {
         await until(() => existsSync(join(ctx.sandbox.projectDir, 'tck-tool-ready')), {
@@ -1438,6 +1452,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       let done1: Run;
       try {
         await ctx.mockHub.gates.waitUntilReached('interrupt-and-send', ctx.timeoutMs);
+        await ctx.waitForObserved(run1.id);
         replacement = await ctx.server.call<Run>(
           'POST',
           `/api/sessions/${encodeURIComponent(session.id)}/native/interrupt-and-send`,
@@ -2573,6 +2588,16 @@ function buildTckContext(params: {
       return run;
     },
 
+    async waitForObserved(runId) {
+      await until(
+        () => {
+          const run = ctx.server.services.store.getRun(runId);
+          return run.native?.delivery === 'observed' ? true : undefined;
+        },
+        { timeoutMs: Math.min(20_000, ctx.timeoutMs), intervalMs: 150, describe: () => `run ${runId} to be observed` },
+      ).catch(() => undefined);
+    },
+
     async waitForRun(runId, timeoutMs = ctx.timeoutMs) {
       return await until(
         () => {
@@ -2692,8 +2717,18 @@ async function runGlobalInvariants(ctx: TckContext): Promise<Check[]> {
         const commandTurns = new Set(final.rows.filter(row => row.kind === 'user' && localCommands.has(row.text)).map(row => row.turn));
         // A local slash command may produce only an activity. If it has an answer, still verify delivery.
         for (const row of final.rows) if (row.kind === 'assistant') commandTurns.delete(row.turn);
-        checks.push(...answerChecks('main', stream, final, outline.turns.filter(t =>
-          !commandTurns.has(t.turn) && (t.runId || !noticeTurns.has(t.turn)))));
+        const answered = answerChecks('main', stream, final, outline.turns.filter(t =>
+          !commandTurns.has(t.turn) && (t.runId || !noticeTurns.has(t.turn))));
+        // A miss names the turns and what the timeline holds for them, so the report shows where the answer went.
+        for (const check of answered) {
+          if (!check.ok) {
+            check.detail = {
+              missing: check.detail,
+              turns: outline.turns.map(t => ({ turn: t.turn, status: t.status, runId: t.runId, rows: final.rows.filter(row => row.turn === t.turn).map(row => row.kind) })),
+            };
+          }
+        }
+        checks.push(...answered);
       }
     } catch (error) {
       checks.push({
@@ -2763,7 +2798,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
     keep,
   });
 
-  const mockHub = new MockLlmHub({ strict: !live, auxiliaryDefaults: true });
+  const mockHub = new MockLlmHub({ strict: !live, auxiliaryDefaults: true, cursorHooks: options.cursorHooks ?? 'server' });
   await mockHub.start();
   sandbox.registerCleanup(async () => {
     await mockHub.close().catch(() => undefined);
@@ -2831,6 +2866,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
     const applicabilityEnv: TckApplicabilityInput = {
       tier: spec.tier,
       live,
+      offlineMock: !builtProfile.liveOnly,
       prevBin: options.prevBin,
       capabilities: catalog.capabilities,
       traits,
@@ -2841,7 +2877,10 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
 
     for (const scenario of scenarios) {
       const t0 = Date.now();
-      const decision = evaluateScenarioApplicability(scenario, applicabilityEnv);
+      const mockReason = live ? undefined : spec.mockNotApplicable?.[scenario.id];
+      const decision: TckApplicabilityDecision = mockReason
+        ? { run: false, verdict: { status: 'not-applicable', note: mockReason } }
+        : evaluateScenarioApplicability(scenario, applicabilityEnv);
 
       if (!decision.run) {
         const entry: ScenarioExecutionResult = {
@@ -2968,5 +3007,6 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
     summary,
     observedVocabulary,
     leakedTmux,
+    ...(!live && spec.id === 'cursor' ? { notes: `Offline mock hub (RunSSE + BidiAppend over HTTP/1), hooks=${options.cursorHooks ?? 'server'}` } : {}),
   };
 }

@@ -95,4 +95,6 @@ export {
   CURSOR_AGENT_TOOL_NAMES,
   CursorAgentServer,
   isCursorAgentPath,
+  type CursorAgentHooks,
+  type CursorAgentOptions,
 } from './protocols/cursor-agent.js';
