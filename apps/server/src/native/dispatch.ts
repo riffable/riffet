@@ -87,6 +87,7 @@ export interface RestartAssessment { restartable: boolean; draining: boolean; bl
  */
 export class NativeDispatcher {
   private readonly actors = new Map<string, SessionActor>();
+  private readonly phaseListeners = new Map<string, Set<() => void>>();
   /** Destructive file operations exclude native work in the directory and its nested projects. */
   private readonly workspaceReservations = new Map<symbol, string[]>();
   /** Workspaces a warm CLI is being set up in, by how many calls (`holdWorkspaceForPrewarm`). */
@@ -110,6 +111,13 @@ export class NativeDispatcher {
       workspaceBusy: () => dispatcher.workspaceBusy(),
       onIdle: (sessionId, actor) => dispatcher.evict(sessionId, actor),
       current: sessionId => dispatcher.actors.get(sessionId),
+      // After the actor's handler returns: readers send frames, which has no place inside the mailbox.
+      phaseChanged: sessionId => queueMicrotask(() => {
+        if (dispatcher.closed) return;
+        for (const listener of dispatcher.phaseListeners.get(sessionId) ?? []) {
+          try { listener(); } catch { /* each reader is independent */ }
+        }
+      }),
     };
     // Journal corrections keep arriving after a conversation's own observer has been released.
     this.offCorrections = native.subscribeCorrections?.((sessionId, message) => {
@@ -219,6 +227,17 @@ export class NativeDispatcher {
   /** The queued run a worker of the conversation has taken up and not moved on from `queued` yet. */
   taken(sessionId: string): string | undefined {
     return this.actors.get(sessionId)?.taken();
+  }
+
+  /** Called whenever the conversation's phase changes, so a reader of `queue` can read it again. */
+  watchPhase(sessionId: string, listener: () => void): () => void {
+    let listeners = this.phaseListeners.get(sessionId);
+    if (!listeners) this.phaseListeners.set(sessionId, listeners = new Set());
+    listeners.add(listener);
+    return () => {
+      listeners!.delete(listener);
+      if (!listeners!.size && this.phaseListeners.get(sessionId) === listeners) this.phaseListeners.delete(sessionId);
+    };
   }
 
   /** Where the conversation's queue stands, for clients (`NativeStatus.queue`), read against the status it goes out with. */

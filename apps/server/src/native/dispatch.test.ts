@@ -2129,6 +2129,22 @@ describe('message recovery and targeted stop', () => {
     } finally { await dispatcher.close(); store.close(); }
   });
 
+  it('tells queue readers when a stop is over, though no run or provider status changes with it', async () => {
+    const { store, createSession, workspace, makeRuntime } = setup();
+    const session = createSession();
+    const backend = new FakeNative(store);
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: session.cursorSessionId!, turnId: 'running' } };
+    const dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
+    const held: (string | undefined)[] = [];
+    const off = dispatcher.watchPhase(session.id, () => { held.push(dispatcher.queue(session.id, backend.currentStatus).held?.reason); });
+    backend.interruptOperation = async () => { backend.currentStatus = { phase: 'idle' }; };
+    try {
+      await dispatcher.interrupt(session.id, { requestId: 'stop-read', nativeSessionId: session.cursorSessionId!, turnId: 'running' });
+      await until(() => held.length > 0 && held.at(-1) === undefined, 'the end of the stop reaches queue readers');
+      expect(held).toContain('stopping');
+    } finally { off(); await dispatcher.close(); store.close(); }
+  });
+
   it('interrupts the provider turn for a specific run once, including a retry after that run ends', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession(), backend = new FakeNative(store);

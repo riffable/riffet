@@ -86,6 +86,8 @@ export interface SessionActorHost {
   workspaceBusy(): AppError;
   onIdle(sessionId: string, actor: SessionActor): void;
   current(sessionId: string): SessionActor | undefined;
+  /** The conversation's phase (`trace.ts#SessionPhase`) changed, and with it what `queue` reports. */
+  phaseChanged?(sessionId: string): void;
 }
 
 /**
@@ -125,6 +127,8 @@ export class SessionActor {
   private lastReleaseProbe: { key: string; checkedAt: number; attempts: number } | undefined;
   private lastStatusIdle = false;
   private readonly traced: DispatchTrace | undefined;
+  /** The phase last announced through `host.phaseChanged`. */
+  private announcedPhase: SessionPhase = 'idle';
   private readonly adapter: ExecutionAdapter;
   private readonly obsDeps: ActorObservationDeps;
   private readonly ctrlDeps: ActorControlDeps;
@@ -313,7 +317,14 @@ export class SessionActor {
     const dispatch = !this.mailbox.pending && this.shouldDispatch(runs);
     const releaseAt = !this.mailbox.pending && !dispatch ? this.maybeReleaseAfterLaterTurn(runs) : undefined;
     this.scheduleTimer(runs, checkedAt, releaseAt);
-    this.traced?.record(runs, this.phase(runs), cause, id => { try { return this.store.getRun(id); } catch { return undefined; } });
+    const phase = this.phase(runs);
+    this.traced?.record(runs, phase, cause, id => { try { return this.store.getRun(id); } catch { return undefined; } });
+    // An operation ending (a stop, a recovery, a send) can change the queue clients see with no run or provider
+    // status changing alongside it, so nothing else would push it to them.
+    if (phase !== this.announcedPhase) {
+      this.announcedPhase = phase;
+      this.host.phaseChanged?.(this.sessionId);
+    }
     if (this.mailbox.pending) return;
     if (dispatch) this.wakeSoon();
     else if (this.isIdle(runs)) {
@@ -511,6 +522,8 @@ export class SessionActor {
     const prepareAt = now();
     if (!this.store.transitionNativeRun(run.id, ['queued'], {
       delivery: 'preparing', stage: 'runtime', attempt: initial.attempt + 1,
+      // The reason the previous attempt waited belongs to that attempt.
+      ...(initial.diagnostic?.stage === 'waiting' ? { diagnostic: undefined } : {}),
       ...(checkpoint ? { checkpointAttempted: true } : {}),
       timings: { ...initial.timings, prepareAt },
     })) return undefined;
@@ -587,17 +600,21 @@ export class SessionActor {
         const { blockedAt: since, ...timings } = run.native?.timings ?? {};
         const blockedAt = code === 'CLI_BUSY' && !this.runningTurn(run.sessionId) ? since ?? now() : undefined;
         const limit = this.options.busyLimitMs ?? CLI_BUSY_LIMIT_MS;
+        // Why the backend turned the message back. Without it a run that waited for minutes leaves no trace of which check held it.
+        const diagnostic = { code, message: redactSensitiveText(message).slice(0, 1000), stage: 'waiting', at: new Date().toISOString() };
         if (blockedAt !== undefined && this.clock.elapsedSince(blockedAt) >= limit) {
-          this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare', timings }, {
+          this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare', timings, diagnostic }, {
             state: 'failed',
             error: '终端未就绪，请检查后重试。',
           });
           return;
         }
         this.nextAttempt.set(run.id, now() + 1500);
-        this.store.transitionNativeRun(run.id, ['preparing'], { delivery: 'queued', stage: initial.stage === 'interrupt_followup' ? 'interrupt_followup' : code === 'CLI_INTERACTION_REQUIRED' ? 'interaction' : 'waiting', timings: blockedAt === undefined ? timings : { ...timings, blockedAt } }, { state: 'queued', error: undefined });
+        this.store.transitionNativeRun(run.id, ['preparing'], { delivery: 'queued', stage: initial.stage === 'interrupt_followup' ? 'interrupt_followup' : code === 'CLI_INTERACTION_REQUIRED' ? 'interaction' : 'waiting', timings: blockedAt === undefined ? timings : { ...timings, blockedAt }, diagnostic }, { state: 'queued', error: undefined });
       } else {
-        this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare' }, { state: 'failed', error: message });
+        this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare',
+          diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() } },
+        { state: 'failed', error: message });
       }
     }
   }
