@@ -509,7 +509,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         <Button className="self-start" size="sm" variant="secondary" disabled={working || unavailable || !reachable} onClick={() => void run(async () => { setDiagnostics(await api.pluginDiagnostics(selected.id)); })}><Trans>运行诊断</Trans></Button>
         <Button className="self-start" size="sm" variant="secondary" disabled={working || unavailable || !reachable} onClick={() => void run(async () => { setLogs((await api.pluginLogs(selected.id)).logs); })}><Trans>日志</Trans></Button>
         {logs.length > 0 && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-fg-3">{logs.map(log => `${log.at} ${log.version ?? ''} #${log.generation} ${log.level} ${log.phase} ${log.message}`).join('\n')}</pre>}
-        {diagnostics.map((check, index) => <div key={check.id + index} className="rounded-lg border border-line p-3"><p className="font-medium">{check.label}</p><p className="break-words text-fg-3">{check.detail}</p>{check.fix && <p className="mt-1 break-words text-fg-3">{check.fix}</p>}</div>)}
+        {diagnostics.length > 0 && <SettingsGroup>{diagnostics.map((check, index) => <div key={check.id + index} className="py-3"><p className="font-medium">{check.label}</p><p className="break-words text-fg-3">{check.detail}</p>{check.fix && <p className="mt-1 break-words text-fg-3">{check.fix}</p>}</div>)}</SettingsGroup>}
         {selected.compatibility?.server?.ok === false && <p><Trans>服务器版本不兼容</Trans></p>}
         {selected.compatibility?.web && !satisfiesHostApi(PLUGIN_WEB_API_VERSION, selected.compatibility.web.range) && <p><Trans>当前客户端版本不兼容</Trans></p>}
         {selected.requires?.map(dependency => <Button key={dependency.id} size="sm" className="self-start" variant="quiet" onClick={() => { const target = list?.find(p => p.id === dependency.id); if (target) void select(target); }}>{dependency.id}</Button>)}
@@ -602,10 +602,13 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       </>}
       <p className="text-xs text-fg-3"><Trans>安装和启停影响连接这台服务器的所有客户端</Trans></p>
       <Dialog open={Boolean(selected)} routeManaged onOpenChange={open => { if (!open) closeDetail(); }}>
-        <DialogContent mobileFullscreen size="workspace" className="h-[min(52rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
+        <DialogContent mobileFullscreen size="workspace" className="overflow-hidden h-[min(52rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
+      {/* The details are a settings surface: the grouped floor under their cards, as in Settings. */}
+      <div className="flex min-h-0 flex-1 flex-col bg-grouped">
       <DialogHeader><div className="flex min-w-0 items-center gap-3">{selected && <PluginMark plugin={selected} name={label(selected)} />}<div className="min-w-0"><DialogTitle>{selected && label(selected)}</DialogTitle>{selected && <p className="mt-1 text-xs text-fg-3">{[selected.version && 'v' + selected.version, source(selected), status(selected)].filter(Boolean).join(' · ')}</p>}</div></div></DialogHeader>
       <UnderlineTabs className="mx-5 h-10 shrink-0 overflow-x-auto border-b border-line" value={shownTab} onChange={value => { if (value !== shownTab) void nav.navigate(() => { nav.set({ pluginDetailTab: value }); nav.setPluginSubpage(undefined); }, { history: 'replace', state: listState }); }} ariaLabel={t({ message: '插件' })} options={detailTabs.map(tab => ({ ...tab, panelId: 'plugin-detail-panel', disabled: working }))} />
       <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-label={detailTabs.find(tab => tab.value === shownTab)?.label}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
+      </div>
         </DialogContent>
         <PluginVersionsDialog plugin={versions ? selected : undefined} onClose={() => setVersions(false)} onChanged={() => { void changed(); }} />
         <PluginFlowDialog pluginId={flow?.pluginId} action={flow?.action} open={Boolean(flow)} onOpenChange={open => { if (!open) { setFlow(undefined); void changed(); setPageRevision(value => value + 1); } }} onDone={() => { invalidateModelUsage({ serverId: '' }); setPageRevision(value => value + 1); }} />

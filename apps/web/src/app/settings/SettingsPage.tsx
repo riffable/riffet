@@ -271,6 +271,9 @@ export function SettingsDialog({
           the overlay, never on <html>, so only that target is ignored. */}
       <DialogContent
         size="workspace"
+        // Opening settings is not a search: the dialog takes the focus itself, so nothing is ringed and the first Tab
+        // reaches the search field (DialogContent would otherwise hand a leading text field the focus).
+        onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true }); }}
         onEscapeKeyDown={(event) => { if (shortcutsSuspended()) event.preventDefault(); }}
         onInteractOutside={(event) => { if (event.target === document.documentElement) event.preventDefault(); }}
         className={SETTINGS_DIALOG_CLASS}
@@ -284,7 +287,7 @@ export function SettingsDialog({
         />
         <div
           style={open ? { viewTransitionName: 'settings-panel' } : undefined}
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          className="flex min-h-0 min-w-0 flex-1 flex-col bg-grouped"
         >
           <header className="flex h-13 shrink-0 items-center gap-2 px-6 pr-12 edge-b">
             {parent && (
@@ -440,7 +443,7 @@ export function SettingsPage({
   if (!desktop) {
     return (
       <OverlayScopeContext.Provider value={mobileOverlay.scope}>
-        <div className="flex h-full min-h-0 flex-col bg-bg">
+        <div className="flex h-full min-h-0 flex-col bg-grouped">
           {!mobileDetail ? (
             <div style={{ viewTransitionName: 'settings-list' }} className="flex min-h-0 flex-1 flex-col">
               <header className="flex h-12 shrink-0 items-center gap-2 px-1.5 edge-b">
@@ -460,7 +463,7 @@ export function SettingsPage({
                   mobileGrouped.map(({ group, title, items }) => (
                     <section key={group} className="flex flex-col gap-1">
                       {title && <h2 className="px-1 pb-1 text-xs font-medium text-fg-3">{title}</h2>}
-                      <div className="flex flex-col overflow-hidden rounded-xl border border-line bg-elevated [&>*+*]:edge-t">
+                      <div className="group-card flex flex-col overflow-hidden rounded-xl bg-elevated [&>*+*]:edge-t">
                         {items.map((item) => (
                           <button
                             key={item.id}
@@ -498,6 +501,7 @@ export function SettingsPage({
   }
 
   return (
+    <div className="flex h-full min-h-0 flex-col bg-grouped">
     <PageScaffold
       title={
         parent ? (
@@ -525,5 +529,6 @@ export function SettingsPage({
         {body}
       </div>
     </PageScaffold>
+    </div>
   );
 }

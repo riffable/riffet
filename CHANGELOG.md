@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Settings, member configuration, and plugin settings put white cards on a light grey floor, so the cards stand apart without a frame around every one. Model providers are one list instead of a card each, with the model count beside the arrow and the host on the second line. A row lights up on an inset rounded plate on hover, as in the sidebar (Web).
+- Opening settings no longer focuses the search box; Escape still closes it, and the first Tab reaches the box (Web).
 - On Web, quota for the same provider now stays in sync across plugin management, provider settings, and model menus.
 - A Cursor conversation that has started can move from the model menu to another Cursor provider's model of the same line (such as from the CLI login to a gateway) and carry on. Every provider shares the conversations in `~/.cursor/chats`; a gateway's own conversations move there on the first start after upgrading, and `cursor-agent --resume` in a terminal lists them too.
 - Changing Skills & Tools in a conversation that has started (such as ticking a linked machine) now reaches Codex, Cursor and the other Agents: they restart once idle with the new selection instead of keeping their old tools and saying they cannot find that machine. The menu notes that the change applies when the Agent restarts after it goes idle.

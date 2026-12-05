@@ -304,11 +304,11 @@ export function readFill(element: HTMLElement): string | undefined {
 
 /** One component on its own stage, named underneath with the prop that selects it. */
 /** `wide` spans two columns; `full` the whole row, for a table of variants. */
-export function Specimen({ name, prop, note, wide, full, children }: { name: string; prop?: string; note?: string; wide?: boolean; full?: boolean; children: ReactNode }) {
+export function Specimen({ name, prop, note, wide, full, className, children }: { name: string; prop?: string; note?: string; wide?: boolean; full?: boolean; className?: string; children: ReactNode }) {
   const tone = useContext(ChapterTone);
   return (
     <Reveal className={cn('flex min-w-0 flex-col gap-3', wide && 'md:col-span-2', full && 'md:col-span-2 lg:col-span-3')}>
-      <div className={cn('flex min-h-52 flex-wrap items-center justify-center gap-3 rounded-2xl p-8 max-md:min-h-40 max-md:p-5', tone === 'canvas' ? 'bg-bg shadow-[0_0_0_1px_var(--line)]' : 'bg-sidebar')}>{children}</div>
+      <div className={cn('flex min-h-52 flex-wrap items-center justify-center gap-3 rounded-2xl p-8 max-md:min-h-40 max-md:p-5', tone === 'canvas' ? 'bg-bg shadow-[0_0_0_1px_var(--line)]' : 'bg-sidebar', className)}>{children}</div>
       <div className="flex flex-col gap-0.5 px-1">
         <span className="flex items-baseline justify-between gap-3">
           <span className="shrink-0 text-sm font-medium text-fg">{name}</span>

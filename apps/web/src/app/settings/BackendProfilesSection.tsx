@@ -7,14 +7,14 @@
  * and keeps it, which is why removing one that sessions still use is refused rather than
  * silently redirected.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AppSettings, PluginAction, ModelContextWindows, ModelInfo, ModelInputModalities, ModelSourceDescriptor, NativeBackendId, NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, NativeModelApiProtocol, NativeModelSource, PluginDescriptor } from '@contracts';
 import { AgentMark } from '@/components/agent-marks';
-import { IconArrowLeft, IconChevronRight, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
+import { IconArrowLeft, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
 import { SecretInput } from '@/components/ui/secret-input';
@@ -26,7 +26,7 @@ import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { catalogParams, catalogSelection, parseSelection } from '@/lib/models';
 import { toast } from '@/lib/toast';
 import { compareText } from '@/lib/i18n/format';
-import { cleanLabel, cn, errorMessage } from '@/lib/utils';
+import { cleanLabel, errorMessage } from '@/lib/utils';
 import { settingsPagesOf } from '@/plugins/catalog';
 import { useSettingsPages } from '@/plugins/registry';
 import { invalidateModelUsage } from '@/lib/usage-store';
@@ -37,7 +37,6 @@ import { PluginFlowDialog } from '../plugins/PluginFlowDialog';
 import { ProviderModelList } from './ProviderModelList';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from './SettingsLayout';
 import { ProviderUsage } from './ProviderUsage';
-import { ListRow } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
 
 /** Scalar fields the editor writes. `enabledModels` is an array and is compared separately. */
@@ -153,17 +152,25 @@ function runsAsApi(profile: Pick<NativeBackendProfileSettings, 'modelSource' | '
   return !declared || declared.role === 'adapter';
 }
 
+/** A gateway named by its host and port, which is what tells two of them apart; the rest of the address is in its editor. */
+function endpointHost(endpoint: string): string {
+  try { return new URL(endpoint).host || endpoint; } catch { return endpoint.replace(/^https?:\/\//i, '').replace(/\/+$/, ''); }
+}
+
 /**
- * `sources` is undefined until the plugins load; only then can a saved source be called
- * unavailable, which happens when the plugin providing it is off or not on this server.
+ * Where a provider's models come from, the line under its name. `sources` is undefined until the plugins load; only then
+ * can a saved source be called unavailable, which happens when the plugin providing it is off or not on this server.
  */
-function summarize(profile: NativeBackendProfileSettings, sources: ModelSourceEntry[] | undefined, plugins: PluginDescriptor[] | undefined): string {
+function providerSource(profile: NativeBackendProfileSettings, sources: ModelSourceEntry[] | undefined, plugins: PluginDescriptor[] | undefined): string {
   const source = profile.modelSource ? sources?.find((entry) => entry.source.id === profile.modelSource) : undefined;
-  const where = profile.modelSource && !(!source && runsAsApi(profile, plugins))
+  return profile.modelSource && !(!source && runsAsApi(profile, plugins))
     ? source?.source.label ?? (sources ? `${profile.modelSource} · ${i18n._(msg`不可用`)}` : profile.modelSource)
-    : profile.apiEndpoint || i18n._(msg`${shortLabel(profile.backendId)} CLI 自带登录`);
-  const models = profile.enabledModels ? i18n._(msg`${profile.enabledModels.length} 个模型`) : i18n._(msg`全部模型`);
-  return `${where} · ${models}`;
+    : profile.apiEndpoint ? endpointHost(profile.apiEndpoint) : i18n._(msg`${shortLabel(profile.backendId)} CLI 自带登录`);
+}
+
+/** The row's value: how many models the provider offers in session pickers. */
+function providerModels(profile: NativeBackendProfileSettings): string {
+  return profile.enabledModels ? i18n._(msg`${profile.enabledModels.length} 个模型`) : i18n._(msg`全部模型`);
 }
 
 function StatusLine({ status }: { status: Status }) {
@@ -527,43 +534,40 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
           {settingsPages.map((page) => <SettingsLinkRow key={page.id} title={page.title} onClick={() => onOpenPage(page.id)} />)}
         </SettingsGroup>
       ) : (
-        <section className="flex flex-col">
-          <div className="mb-1 flex h-7 items-center justify-between">
-            <h3 className="text-sm font-semibold text-fg"><Trans>模型提供商</Trans></h3>
-            {!adding && !detail && extra.endpoint !== false && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: 'custom', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
-          </div>
-          <div className="flex flex-col gap-2">
-            {loading && <div className="flex justify-center rounded-xl border border-line bg-elevated py-6"><Spinner /></div>}
-            {!loading && loadError && <div role="alert" className="flex items-center gap-3 rounded-xl border border-line bg-elevated px-4 py-4"><p className="flex-1 text-sm text-danger">{loadError}</p><Button size="sm" variant="secondary" onClick={() => setProfilesRequest((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></div>}
-            {!loading && !loadError && detail?.kind === 'provider' && !open && (
-              <SettingsGroup title={t`提供商不可用`}>
-                <Button className="my-3 self-start" size="sm" variant="secondary" onClick={returnToProviders}><Trans>返回</Trans></Button>
-              </SettingsGroup>
+        <SettingsGroup
+          title={t`模型提供商`}
+          action={!adding && !detail && extra.endpoint !== false && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: 'custom', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
+          loading={loading}
+        >
+            {loadError && <div role="alert" className="flex items-center gap-3 py-3.5"><p className="flex-1 text-sm text-danger">{loadError}</p><Button size="sm" variant="secondary" onClick={() => setProfilesRequest((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></div>}
+            {!loadError && detail?.kind === 'provider' && !open && (
+              <SettingsRow title={t`提供商不可用`}>
+                <Button size="sm" variant="secondary" onClick={returnToProviders}><Trans>返回</Trans></Button>
+              </SettingsRow>
             )}
-            {!loading && !loadError && !detail && providers.length === 0 && !adding && (
-              <p className="rounded-xl border border-line bg-elevated px-4 py-6 text-center text-sm text-fg-3"><Trans>还没有提供商。</Trans></p>
+            {!loadError && !detail && providers.length === 0 && !adding && (
+              <p className="py-6 text-center text-sm text-fg-3"><Trans>还没有提供商。</Trans></p>
             )}
 
-            {providers.filter((provider) => !adding && (!detail || provider.id === openId)).map((provider) => {
-              const isOpen = provider.id === openId;
-              return (
-                <div key={provider.id} className={cn('overflow-hidden rounded-xl border bg-elevated', isOpen ? 'border-line-strong' : 'border-line')}>
-                  {!isOpen && <ListRow disabled={busy} className="min-h-16 rounded-none py-3 focus-visible:ring-inset" onClick={() => void openProvider(provider.id)} trailing={<IconChevronRight className="size-4 text-fg-3" />}>
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="flex items-center gap-2 text-fg">
-                        <span className="truncate">{provider.name}</span>
-                        {provider.id === defaultProviderId && <span className="text-xs text-fg-3"><Trans>默认</Trans></span>}
-                      </span>
-                      <span className="truncate text-xs text-fg-3">{summarize(provider, sources, plugins)}</span>
-                    </span>
-                  </ListRow>}
-                  {isOpen && <div className="flex items-center gap-2 px-4 py-3">
+            {!loadError && !adding && !detail && providers.map((provider) => (
+              <SettingsLinkRow
+                key={provider.id}
+                disabled={busy}
+                title={provider.name}
+                meta={provider.id === defaultProviderId && <span className="shrink-0 text-xs text-fg-3"><Trans>默认</Trans></span>}
+                description={providerSource(provider, sources, plugins)}
+                value={providerModels(provider)}
+                onClick={() => void openProvider(provider.id)}
+              />
+            ))}
+
+            {!loadError && !adding && detail && providers.filter((provider) => provider.id === openId).map((provider) => (
+                <Fragment key={provider.id}>
+                  <div className="flex items-center gap-2 py-3">
                     <Button size="icon-xs" variant="quiet" aria-label={t`返回模型提供商`} disabled={busy} onClick={returnToProviders}><IconArrowLeft /></Button>
                     <span className="truncate text-sm font-medium">{provider.name}</span>
-                  </div>}
-
-                  {isOpen && (
-                    <div className="flex flex-col edge-t [&>*+*]:edge-t px-4 max-md:px-3">
+                  </div>
+                    <div className="flex flex-col [&>*+*]:edge-t">
                       <SettingsRow title={t`名称`}>
                         <Input aria-label={t`名称`} className="h-8 w-64 max-md:h-11 max-md:w-full" value={draft.name ?? ''} disabled={busy || cursorBuiltin(provider)} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
                       </SettingsRow>
@@ -674,13 +678,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         <Button size="sm" variant="primary" className="ml-auto" disabled={loading || !dirty || !draft.name?.trim() || needsEndpoint} onClick={() => void save()} busy={saving}><IconSave /><Trans>保存</Trans></Button>
                       </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                </Fragment>
+            ))}
 
             {adding && (
-              <div className="flex flex-col overflow-hidden [&>*+*]:edge-t rounded-xl border border-line-strong bg-elevated px-4 max-md:px-3">
+              <div className="flex flex-col [&>*+*]:edge-t">
                 <SettingsRow title={t`接入方式`}>
                   <Select label={t`接入方式`} value={isApi(adding.source) ? 'custom' : adding.source} options={choices()} disabled={busy || !plugins} className="w-64 max-md:w-full"
                     onChange={(value) => setAdding((current) => current && value !== (isApi(current.source) ? 'custom' : current.source) ? { ...current, source: value, apiEndpoint: '', apiKey: '' } : current)} />
@@ -716,8 +718,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                 </div>
               </div>
             )}
-          </div>
-        </section>
+        </SettingsGroup>
       )}
 
       </div>

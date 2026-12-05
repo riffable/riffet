@@ -245,7 +245,7 @@ function Tile({ icon, label, value, format, unit, tone = 'accent', spark, badge,
   const reduced = useReducedMotion();
   const shown = useAnimatedNumber(value, reduced) ?? value;
   return (
-    <article className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-line bg-elevated p-3.5">
+    <article className="group-card flex min-w-0 flex-col gap-2.5 rounded-xl bg-elevated p-3.5">
       <div className="flex min-h-5 items-center gap-2">
         <span className={cn('grid size-6 shrink-0 place-items-center rounded-sm [&_svg]:size-3.5', TONE_CHIP[tone])}>{icon}</span>
         <h3 className="truncate text-xs text-fg-3">{label}</h3>

@@ -182,7 +182,7 @@ function Page() {
     { kind: 'link', id: 'all', label: t`全部群聊`, value: '33', page: 'chats' },
   ];
   return (
-    <Frame className="flex justify-center p-8 max-md:p-4">
+    <Frame className="flex justify-center bg-grouped p-8 max-md:p-4">
       <div className="flex w-full max-w-xl flex-col gap-6">
         <SettingsGroup title={t`浏览器`} note={t`仅保存在这台服务器`}>
           <div role="radiogroup" aria-label={t`浏览器`} className="flex flex-col py-2">

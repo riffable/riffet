@@ -132,11 +132,11 @@ export function NavigationChapter() {
         </Specimen>
       </Family>
       <Family title="Tile · row">
-        <Specimen name={t`行`} prop={'layout="row" · inactive'} note={t`分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。`} wide>
+        <Specimen name={t`行`} prop={'layout="row" · inactive'} note={t`分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。`} wide className="bg-grouped">
           <div className="w-full max-w-md">
             <SettingsGroup title={t`插件`}>
               <Tile layout="row" media={<RowMark><AgentMark backend="cursor" size={18} /></RowMark>} title="Cursor" description={t`运行 Cursor Agent 会话，管理提供商与 CLI。`} actions={<span className={cn('flex', rowReveal)}><Switch checked aria-label="Cursor" onCheckedChange={() => {}} /></span>} onOpen={() => {}} />
-              <Tile layout="row" className="bg-hover" media={<RowMark><IconLayers /></RowMark>} title={t`工作室`} description={t`按 IDE 的窗口布局打开项目。`} actions={<Switch checked aria-label={t`工作室`} onCheckedChange={() => {}} />} onOpen={() => {}} />
+              <Tile layout="row" className="card-row-hover" media={<RowMark><IconLayers /></RowMark>} title={t`工作室`} description={t`按 IDE 的窗口布局打开项目。`} actions={<Switch checked aria-label={t`工作室`} onCheckedChange={() => {}} />} onOpen={() => {}} />
               <Tile layout="row" inactive media={<RowMark><IconPanelRight /></RowMark>} title={t`浏览器`} description={t`让 Agent 操作一个由 Riffet 托管的浏览器。`} actions={<Switch checked={false} aria-label={t`浏览器`} onCheckedChange={() => {}} />} onOpen={() => {}} />
               <Tile layout="row" media={<RowMark><IconCpu /></RowMark>} title={t`网关模型`} description={<span className="text-warning">{t`额度剩余 8%`}</span>} actions={<><Button size="sm" variant="secondary">{t`更新`}</Button><span className={cn('flex', rowReveal)}><Switch checked aria-label={t`网关模型`} onCheckedChange={() => {}} /></span></>} onOpen={() => {}} />
             </SettingsGroup>

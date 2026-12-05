@@ -19,22 +19,33 @@ function Anatomy() {
   const [wrap, setWrap] = useState(true);
   const [mode, setMode] = useState('system');
   return (
-    <Frame className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 p-8 max-md:grid-cols-1 max-md:p-4">
-      <div className="mx-auto w-full max-w-md">
-        <SettingsGroup title={t`编辑器`} note={t`仅保存在这台设备`}>
-          <SettingsRow title={t`长行自动换行`}><Switch checked={wrap} onCheckedChange={setWrap} aria-label={t`长行自动换行`} /></SettingsRow>
-          <SettingsRow title={t`明暗`} description={t`切换后立即生效`}><Segmented size="xs" value={mode} onChange={setMode} ariaLabel={t`明暗`} options={[{ value: 'system', label: t`跟随系统` }, { value: 'light', label: t`浅色` }, { value: 'dark', label: t`深色` }]} /></SettingsRow>
-          <SettingsLinkRow title={t`快捷键`} onClick={() => undefined} />
-        </SettingsGroup>
-      </div>
-      <div className="flex flex-col justify-between gap-2 py-6 max-md:hidden">
-        <Mark>SettingsGroup title · text-xs fg-3</Mark>
-        <Mark>SettingsRow title · text-sm medium</Mark>
-        <Mark>SettingsRow description · text-xs fg-3</Mark>
-        <Mark>SettingsLinkRow · min-h 48</Mark>
-        <Mark>SettingsGroup note · text-xs fg-3</Mark>
-      </div>
-    </Frame>
+    <div className="flex flex-col gap-4">
+      <Frame className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 bg-grouped p-8 max-md:grid-cols-1 max-md:p-4">
+        <div className="mx-auto w-full max-w-md">
+          <SettingsGroup title={t`编辑器`} note={t`仅保存在这台设备`}>
+            <SettingsRow title={t`长行自动换行`}><Switch checked={wrap} onCheckedChange={setWrap} aria-label={t`长行自动换行`} /></SettingsRow>
+            <SettingsRow title={t`明暗`} description={t`切换后立即生效`}><Segmented size="xs" value={mode} onChange={setMode} ariaLabel={t`明暗`} options={[{ value: 'system', label: t`跟随系统` }, { value: 'light', label: t`浅色` }, { value: 'dark', label: t`深色` }]} /></SettingsRow>
+            <SettingsLinkRow title={t`快捷键`} onClick={() => undefined} />
+          </SettingsGroup>
+        </div>
+        <div className="flex flex-col justify-between gap-2 py-6 max-md:hidden">
+          <Mark>SettingsGroup title · text-xs fg-3</Mark>
+          <Mark>SettingsRow title · text-sm medium</Mark>
+          <Mark>SettingsRow description · text-xs fg-3</Mark>
+          <Mark>SettingsLinkRow · min-h 48</Mark>
+          <Mark>SettingsGroup note · text-xs fg-3</Mark>
+        </div>
+      </Frame>
+      {/* The same card off the grouped floor keeps its hairline. */}
+      <Frame className="bg-bg p-8 shadow-[0_0_0_1px_var(--line)] max-md:p-4">
+        <div className="mx-auto w-full max-w-md">
+          <SettingsGroup>
+            <SettingsRow title={t`长行自动换行`}><Switch checked={wrap} onCheckedChange={setWrap} aria-label={t`长行自动换行`} /></SettingsRow>
+            <SettingsLinkRow title={t`快捷键`} onClick={() => undefined} />
+          </SettingsGroup>
+        </div>
+      </Frame>
+    </div>
   );
 }
 
@@ -135,7 +146,7 @@ function LaunchSettings() {
   const [effort, setEffort] = useState('high');
   const [fast, setFast] = useState('true');
   const [context, setContext] = useState('default');
-  return <Frame className="p-8 max-md:p-4">
+  return <Frame className="bg-grouped p-8 max-md:p-4">
     <SettingsGroup title={t`启动设置`}>
       <SettingsRow title={t`默认提供商`}><Select label={t`默认提供商`} value="gateway" options={[{ value: 'gateway', label: t`示例网关` }]} onChange={() => undefined} className="w-64 max-md:w-full" /></SettingsRow>
       <SettingsRow title={t`默认模型`}><Select label={t`默认模型`} value={model} options={[{ value: '', label: t`自动选择` }, { value: 'model-a', label: 'Model A' }, { value: 'model-b', label: 'Model B' }]} onChange={setModel} className="w-64 max-md:w-full" /></SettingsRow>
@@ -149,7 +160,7 @@ function LaunchSettings() {
 function LoadingSettings() {
   const { t } = useLingui();
   const [loading, setLoading] = useState(false);
-  return <Frame className="flex flex-col gap-4 p-8 max-md:p-4">
+  return <Frame className="flex flex-col gap-4 bg-grouped p-8 max-md:p-4">
     <div className="flex justify-end"><Switch aria-label={t`加载`} checked={loading} onCheckedChange={setLoading} /></div>
     <SettingsGroup title={t`启动设置`} loading={loading}>
       <SettingsRow title={t`默认提供商`}><Select label={t`默认提供商`} value="gateway" options={[{ value: 'gateway', label: t`示例网关` }]} onChange={() => undefined} className="w-64 max-md:w-full" /></SettingsRow>
@@ -162,7 +173,7 @@ function LoadingSettings() {
 function ProviderSettings() {
   const { t } = useLingui();
   const [type, setType] = useState('generic');
-  return <Frame className="p-8 max-md:p-4">
+  return <Frame className="bg-grouped p-8 max-md:p-4">
     <div className="flex flex-col gap-5">
       <UnderlineTabs scrollable className="h-11" ariaLabel={t`配置的 Agent`} value="codex" options={AGENTS} onChange={() => undefined} />
       <SettingsGroup title={t`模型提供商`}>

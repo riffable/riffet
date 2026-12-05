@@ -26,9 +26,9 @@ export function SettingsRow({ title, description, children }: { title: ReactNode
  * A row that opens a subpage. `value` is the state behind it, before the chevron, as a phone's settings show it;
  * `description` is a line under the title and `meta` sits right after the title (a badge).
  */
-export function SettingsLinkRow({ title, value, description, meta, onClick }: { title: ReactNode; value?: ReactNode; description?: ReactNode; meta?: ReactNode; onClick: () => void }) {
+export function SettingsLinkRow({ title, value, description, meta, disabled, onClick }: { title: ReactNode; value?: ReactNode; description?: ReactNode; meta?: ReactNode; disabled?: boolean; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className={cn('-mx-4 flex min-h-12 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3', description && 'py-2.5')}>
+    <button type="button" disabled={disabled} onClick={onClick} className={cn('card-row -mx-4 flex min-h-12 items-center gap-3 px-4 text-left outline-none disabled:pointer-events-none disabled:opacity-50 max-md:-mx-3 max-md:px-3', description && 'py-2.5')}>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate text-sm text-fg">{title}</span>
@@ -45,13 +45,16 @@ export function SettingsLinkRow({ title, value, description, meta, onClick }: { 
 /** A row that opens an external address in a new tab. */
 export function SettingsExternalLinkRow({ title, value, href }: { title: ReactNode; value?: ReactNode; href: string }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="-mx-4 flex min-h-12 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3">
+    <a href={href} target="_blank" rel="noreferrer" className="card-row -mx-4 flex min-h-12 items-center gap-3 px-4 text-left outline-none max-md:-mx-3 max-md:px-3">
       <span className="min-w-0 flex-1 truncate text-sm text-fg">{title}</span>
       {value && <span className="shrink-0 text-sm text-fg-3">{value}</span>}
       <IconExternalLink className="size-4 shrink-0 text-fg-4" />
     </a>
   );
 }
+
+/** The card a group's rows sit in: white, with a hairline that `group-card` drops on the grouped floor (`bg-grouped`). */
+export const settingsCardClass = 'group-card flex flex-col overflow-hidden [&>*+*]:edge-t rounded-xl bg-elevated px-4 max-md:px-3';
 
 /**
  * Without a title (one that would only repeat the section's) the card starts the section. `note`
@@ -75,7 +78,7 @@ export function SettingsGroup({ title, action, note, children, loading }: { titl
         {title && <h3 className="text-sm font-semibold text-fg">{title}</h3>}
         {action}
       </div>}
-      <div ref={body} aria-busy={loading || undefined} style={loading && settledHeight.current ? { minHeight: settledHeight.current } : undefined} className="flex flex-col overflow-hidden [&>*+*]:edge-t rounded-xl border border-line bg-elevated px-4 max-md:px-3">
+      <div ref={body} aria-busy={loading || undefined} style={loading && settledHeight.current ? { minHeight: settledHeight.current } : undefined} className={settingsCardClass}>
         {loading ? <div className="flex flex-1 items-center justify-center py-6"><Spinner /></div> : children}
       </div>
       {note && <p className="mt-2 text-xs text-fg-3">{note}</p>}

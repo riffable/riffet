@@ -314,7 +314,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
       >
         <DialogTitle className="sr-only">{displayName}</DialogTitle>
 
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col bg-grouped md:flex-row">
           {/* Desktop left rail: follows patterns.md §1.4 aside spec (w-56, bg-sidebar, edge-r). */}
           <aside className="hidden w-56 shrink-0 flex-col bg-sidebar edge-r md:flex">
             <div className="flex items-center gap-3 px-4 pb-4 pt-5">

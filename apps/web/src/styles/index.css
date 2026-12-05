@@ -1547,6 +1547,60 @@ html:root {
 .bg-card {
   background-color: var(--bg-card);
 }
+/* The floor of a grouped page (settings) under its white cards: a step below `bg-elevated` in every
+   theme. Light themes have that step in `bg-subtle`; dark ones keep `bg-subtle` next to `bg-elevated`,
+   so the floor sinks to `bg` (as the conversation canvas's desk does). */
+html:root {
+  --bg-grouped: var(--bg-subtle);
+}
+html.dark {
+  --bg-grouped: var(--bg);
+}
+.bg-grouped {
+  background-color: var(--bg-grouped);
+  --group-card-edge: transparent;
+}
+/* A card of grouped rows (`SettingsGroup`, also offered to plugins). On the grouped floor it is set
+   apart by the step between the floor and `bg-elevated`; anywhere else (a white dialog, a plain page,
+   a plugin's own view) it keeps a hairline, so a card never vanishes into its ground. A card inside
+   such a card is on white again. */
+.group-card {
+  border: 1px solid var(--group-card-edge, var(--line-soft));
+}
+.group-card > * {
+  --group-card-edge: var(--line-soft);
+}
+/* A row that opens something inside a group card (`SettingsLinkRow`, `Tile` rows). The row spans the
+   card, but hover, press and keyboard focus draw an inset rounded plate, like a sidebar row, rather
+   than a full-width band that reads as a hole through the card; the hairlines either side step
+   aside while it shows. */
+.card-row {
+  position: relative;
+  isolation: isolate;
+}
+.card-row::before {
+  content: "";
+  position: absolute;
+  inset: 4px 6px;
+  z-index: -1;
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+/* `card-row-hover` draws the hover state still, for the design specimens. */
+.card-row:is(:hover, .card-row-hover)::before {
+  background-color: var(--bg-hover);
+}
+.card-row:active:not(:has(button:active))::before,
+.card-row:has([data-tile-open]:active)::before {
+  background-color: var(--bg-active);
+}
+.card-row:is(:focus-visible, :has([data-tile-open]:focus-visible))::before {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+.card-row:is(:hover, .card-row-hover, :focus-visible, :has([data-tile-open]:focus-visible)),
+.card-row:is(:hover, .card-row-hover, :focus-visible, :has([data-tile-open]:focus-visible)) + * {
+  box-shadow: none;
+}
 html[data-appearance-underlay] body,
 [data-appearance-underlay]:not(html) {
   --bg-card: color-mix(in srgb, var(--bg) var(--appearance-surface-opacity, 86%), transparent);
@@ -1574,6 +1628,18 @@ html[data-appearance-underlay] body,
   -webkit-backdrop-filter: blur(18px) saturate(1.5);
   backdrop-filter: blur(18px) saturate(1.5);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), var(--shadow-pop);
+}
+/* Over a wallpaper the grouped floor lets it through like the page it replaces. In a light dialog the
+   glass already sits a step below the white cards, so it is the floor; dark glass is mixed from
+   `bg-elevated` and would swallow the cards, so the floor darkens it by half towards `bg`. */
+html[data-appearance-underlay] .bg-grouped {
+  background-color: color-mix(in srgb, var(--bg-grouped) var(--appearance-surface-opacity, 86%), transparent);
+}
+html[data-appearance-underlay] .ui-dialog-content .bg-grouped {
+  background-color: transparent;
+}
+html.dark[data-appearance-underlay] .ui-dialog-content .bg-grouped {
+  background-color: color-mix(in srgb, var(--bg-grouped) 50%, transparent);
 }
 html[data-appearance-underlay] .ui-dialog-content .mobile-sidebar,
 html[data-appearance-underlay] .shadow-peek {
