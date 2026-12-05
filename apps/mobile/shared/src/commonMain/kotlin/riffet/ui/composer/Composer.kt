@@ -226,7 +226,10 @@ fun Composer(
     supportsSessionReferences: Boolean = false,
     supportsTargetedStop: Boolean = false,
     supportsInterrupt: Boolean = true,
+    /** False while the conversation cannot take a message, e.g. its CLI waits to be resumed: sending is off, the prompt stays. */
     acceptsMessages: Boolean = true,
+    /** The conversation's linked server is offline; with this device's own connection down, the prompt says offline. */
+    serverOffline: Boolean = false,
     /** Background subagents running while the main agent is idle ([riffet.ui.timeline.TimelinePresentation.backgroundSubagents]). */
     background: Int = 0,
     /** A message is on its way: the transcript resumes following its tail. */
@@ -254,6 +257,8 @@ fun Composer(
     val connectionView by store.connectionView.collectAsState()
     // Catching up still sends (an uncertain result is the outbox's); only a server known to be gone does not.
     val connected = acceptsMessages && connectionView.canSend
+    // A conversation waiting to be resumed is not offline: the header offers 恢复, as on iOS.
+    val offline = serverOffline || !connectionView.canSend
 
     val drafts = LocalComposerDrafts.current
     val draft = remember(drafts, session.id) { drafts?.draftFor(session.id) ?: ComposerDraft() }
@@ -433,7 +438,7 @@ fun Composer(
             modifier = Modifier.besideTabDock(),
             text = text,
             onTextChange = { text = it },
-            placeholder = stringResource(if (!connected) Res.string.composer_placeholder_offline else if (store.prefersSteerWhileRunning()) Res.string.composer_placeholder_steer else if (working) Res.string.composer_placeholder_queued else Res.string.composer_placeholder_online),
+            placeholder = stringResource(if (offline) Res.string.composer_placeholder_offline else if (store.prefersSteerWhileRunning()) Res.string.composer_placeholder_steer else if (working) Res.string.composer_placeholder_queued else Res.string.composer_placeholder_online),
             attachments = attachments,
             thumbnails = thumbnails,
             uploading = uploading,

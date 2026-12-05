@@ -837,6 +837,7 @@ fun SessionScreen(
                             supportsInterrupt = detail?.capabilities?.supportsInterrupt != false,
                             supportsTargetedStop = detail?.capabilities?.supportsTargetedStop == true,
                             acceptsMessages = !remoteOffline && (detail?.capabilities?.requiresLiveTerminal != true || conversation.live),
+                            serverOffline = remoteOffline,
                             settings = ComposerSettings(
                                 label = currentModelLabel.ifEmpty { stringResource(Res.string.session_select_model) },
                                 icon = null,
