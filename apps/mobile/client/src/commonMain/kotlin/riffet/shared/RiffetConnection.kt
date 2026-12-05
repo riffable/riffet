@@ -191,7 +191,8 @@ class RiffetConnection(
      * Whether the active server answers, moving its route when it answers somewhere else, e.g. its
      * Mac joined another network or a `.local` name resolved to an address this network cannot reach.
      * The current route, the paired address and the QR's alternates are asked at once, and only when
-     * none answers are [candidates] (discovered `scheme://host:port` addresses) looked for and asked.
+     * none answers, or only a `.local` name does, are [candidates] (discovered `scheme://host:port`
+     * addresses) looked for and asked.
      * Each must prove it holds this device's record before any request with the token goes there; see
      * [firstProven] for which of several that do is kept. False when none proved.
      */
@@ -207,9 +208,13 @@ class RiffetConnection(
             .filter { runCatching { Url(it).protocol.name == scheme }.getOrDefault(false) }
         val known = usable(listOf(reached, current.baseUrl) + current.alternates)
         val prove: suspend (String) -> Boolean = { http.provesDevice(it, current.token) }
-        val found = firstProven(known, prove)
-            ?: firstProven(usable(candidates()) - known.toSet(), prove)
-            ?: return false
+        val discovered: suspend () -> String? = { firstProven(usable(candidates()) - known.toSet(), prove) }
+        val found = when (val first = firstProven(known, prove)) {
+            null -> discovered() ?: return false
+            // A `.local` name answers only while it resolves to an address the server listens on, and mDNS often
+            // returns just IPv6 to a server on IPv4: a concrete address found on this network does not flip.
+            else -> if (isMdnsHost(first)) discovered() ?: first else first
+        }
         if (found == reached) return true
         val route = found.takeUnless { serverOrigin(it) == current.origin }
         pairingChanges.withLock {
