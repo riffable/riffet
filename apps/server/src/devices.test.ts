@@ -194,10 +194,10 @@ describe('device channel',()=>{
     const headers=(token:string)=>({host:`127.0.0.1:${port}`,authorization:`Bearer ${token}`});
     const opened:Array<{close:()=>void}>=[];
     /** A device's stream, collecting its events. */
-    const stream=async(token:string)=>{
+    const stream=async(token:string,path='/api/devices/me/stream')=>{
       const events:Event[]=[];
       const response=await new Promise<import('node:http').IncomingMessage>((resolve,reject)=>{
-        const req=httpRequest({host:'127.0.0.1',port,path:'/api/devices/me/stream',headers:headers(token)},resolve);req.on('error',reject);req.end();
+        const req=httpRequest({host:'127.0.0.1',port,path,headers:headers(token)},resolve);req.on('error',reject);req.end();
       });
       let buffer='';
       response.setEncoding('utf8');
@@ -354,6 +354,14 @@ describe('device channel',()=>{
       expect(listed.find(tool=>tool.name==='device_clipboard_read')!.inputSchema.properties.device.enum).toEqual([a.device.id]);
       // Not this conversation's device.
       expect((await rpc('tools/call',{name:'device_notify',arguments:{device:b.device.id,body:'hi'}})).content[0].text).toContain('DEVICE_NOT_ALLOWED');
+
+      // An app with control off holds only its lists open: online in the list, but calls do not reach it.
+      const shownOnline=()=>booted.devices.list().find(item=>item.id===a.device.id)!.online;
+      const lists=await booted.stream(a.token,'/api/lists/stream');
+      await until(shownOnline);
+      expect(booted.devices.online(a.device.id)).toBe(false);
+      lists.close();
+      await until(()=>!shownOnline());
 
       // Connected once, then gone: the call waits for the reconnect.
       const first=await booted.stream(a.token);

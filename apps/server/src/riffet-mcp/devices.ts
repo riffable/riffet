@@ -58,6 +58,8 @@ export function deviceGroupIds(session: Pick<Session, 'toolGroups'>): string[] {
  */
 export class DeviceChannel {
   private readonly streams = new Map<string, Set<Writer>>();
+  /** Open list streams per device: the app is running and connected, whether or not it takes calls. */
+  private readonly presence = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private readonly waiters = new Map<string, Set<(call: StoredDeviceCall) => void>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
@@ -109,14 +111,35 @@ export class DeviceChannel {
 
   // ---- Devices -----------------------------------------------------------------------------
 
+  /** The device stream is open, so calls reach the device now. */
   online(deviceId: string): boolean { return Boolean(this.streams.get(deviceId)?.size); }
+
+  /**
+   * A list stream authenticated as [deviceId] opened: the device reads as online until the last one
+   * closes, even with control off. Returns the release.
+   */
+  attend(deviceId: string): () => void {
+    const count = this.presence.get(deviceId) ?? 0;
+    this.presence.set(deviceId, count + 1);
+    const visible = !count && !this.online(deviceId);
+    if (visible) this.changed();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.presence.get(deviceId) ?? 1) - 1;
+      if (left > 0) { this.presence.set(deviceId, left); return; }
+      this.presence.delete(deviceId);
+      if (!this.online(deviceId)) this.changed();
+    };
+  }
 
   info(device: PublicDevice): DeviceInfo {
     const push = this.pushRoute(device.id, device.platform);
     return {
       id: device.id, name: device.name, ...(device.platform ? { platform: device.platform } : {}), ...(device.appVersion ? { appVersion: device.appVersion } : {}),
       createdAt: device.createdAt, ...(device.lastSeenAt ? { lastSeenAt: device.lastSeenAt } : {}),
-      online: this.online(device.id), capabilities: device.capabilities ?? [], allowControl: device.allowControl === true,
+      online: this.online(device.id) || this.presence.has(device.id), capabilities: device.capabilities ?? [], allowControl: device.allowControl === true,
       ...(push ? { push } : {}),
       ...(device.certFingerprint && this.deps.tlsFingerprint ? { verificationCode: verificationCode(DEVICE_SAS_LABEL, this.deps.tlsFingerprint, device.certFingerprint) } : {}),
     };

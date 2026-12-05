@@ -131,11 +131,11 @@ Codex 的两条实测结论：
 
 服务端与设备两侧按此实现；字段名以 `packages/contracts` 为准，Kotlin DTO 与之对齐。
 
-**设备自报**：`PUT /api/devices/me`（只认设备令牌，`Authorization: Bearer wkn_…`）`DeviceReport {platform: 'android'|'ios'|'mac', appVersion, capabilities: DeviceCapability[], allowControl: boolean}`，返回本机的 `DeviceInfo`。每次连上设备流前发送一次，能力或开关变化时再发。服务端合并进 `DeviceRecord`（存 `devices.json`），不认识的能力 id 丢弃。`GET /api/devices` 返回 `{devices: DeviceInfo[]}`，`DeviceInfo {id, name, platform?, appVersion?, createdAt, lastSeenAt?, online, capabilities, allowControl}`；从未自报的设备（含配对的浏览器）`capabilities: []`、`allowControl: false`。
+**设备自报**：`PUT /api/devices/me`（只认设备令牌，`Authorization: Bearer wkn_…`）`DeviceReport {platform: 'android'|'ios'|'mac', appVersion, capabilities: DeviceCapability[], allowControl: boolean}`，返回本机的 `DeviceInfo`。每次连上设备流前发送一次，能力或开关变化时再发；Android 关着「允许 Agent 操作这台设备」时不连设备流，每次连上服务器仍以 `allowControl: false` 发一次，带上 `installationId`，重新配对留下的旧记录照样合并。服务端合并进 `DeviceRecord`（存 `devices.json`），不认识的能力 id 丢弃。`GET /api/devices` 返回 `{devices: DeviceInfo[]}`，`DeviceInfo {id, name, platform?, appVersion?, createdAt, lastSeenAt?, online, capabilities, allowControl}`；从未自报的设备（含配对的浏览器）`capabilities: []`、`allowControl: false`。
 
 **能力 id**（`DeviceCapability`）：T0 为 `notify`、`clipboard.read`、`clipboard.write`、`location`、`photo`、`open_url`、`alarm`，Mac 另有 `window.capture`；T1 起追加 `screen.observe`、`screen.act`、`app.launch`。设备只上报本机当前真正可用的能力（权限已授予、系统支持）。
 
-**设备流**：`GET /api/devices/me/stream`（SSE，只认设备令牌）。连接即在线，断开即离线；撤销设备时立即断开。每个事件都带 `data`（JSON）：
+**设备流**：`GET /api/devices/me/stream`（SSE，只认设备令牌）。连接期间调用可以送达，断开后调用等待重连；撤销设备时立即断开。`DeviceInfo.online` 另外也算该设备身份开着的 `/api/lists/stream`（SSE 或 WebSocket），所以没开操作权限的手机、iPhone 和配对的浏览器开着 Riffet 时也显示在线；推送是否跳过仍只看设备流。每个事件都带 `data`（JSON）：
 
 | 事件 | data | 说明 |
 | --- | --- | --- |

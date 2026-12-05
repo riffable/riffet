@@ -84,19 +84,18 @@ internal object RiffetDevice {
         viewing: (String) -> Boolean,
     ): Unit = coroutineScope {
         launch { showNotices(store, api, origin, marks, reading, viewing) }
-        var wasOn = false
         DeviceControl.allowed.collectLatest { on ->
             if (on) {
-                wasOn = true
                 // A service already up for an open stream takes on the location type now.
                 RiffetSyncService.refreshTypes(context)
                 // Its own scope, so turning the switch off also stops the calls in progress.
                 coroutineScope { serve(api, this) }
             } else {
                 leases.clear()
-                // Tell the server once, so its tools fail early with DEVICE_NOT_ALLOWED.
-                if (wasOn) reportOff(api)
-                wasOn = false
+                // Report with control off too: the server learns the platform and version, folds an
+                // earlier pairing of this installation into this record, and fails its tools early
+                // with DEVICE_NOT_ALLOWED.
+                reportOff(api)
             }
         }
     }
@@ -130,7 +129,9 @@ internal object RiffetDevice {
 
     private suspend fun reportOff(api: RiffetApi) {
         try {
-            api.reportDevice(DeviceReport("android", appVersion(), executor.capabilities(), allowControl = false))
+            val id = DeviceControl.installationId
+            api.reportDevice(DeviceReport("android", appVersion(), executor.capabilities(), allowControl = false, installationId = id))
+            leaveInstallationId(id)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {

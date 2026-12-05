@@ -284,7 +284,7 @@ const LIST_CHANGE_DEBOUNCE_MS = 250;
 type ListEvent = 'changed' | 'notice' | 'inbox' | 'task' | 'integrations' | 'plugin-data' | 'owner' | 'devices' | 'channels' | 'plugin-approvals' | 'servers' | 'council' | 'team' | 'security';
 
 /** Both transports notify clients of the same revisions and changes. */
-function subscribeLists({ store, notices, questions, tasks, plugins, owner, devices, channels, pluginApprovals, links, council, team, securityAudit }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
+function subscribeLists({ auth, store, notices, questions, tasks, plugins, owner, devices, channels, pluginApprovals, links, council, team, securityAudit }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
   const emit = (event: ListEvent, data: unknown) => write(event, JSON.stringify(data));
   // A connected client compares these revisions with its own and reads only what moved.
   const changed = () => emit('changed', {
@@ -293,8 +293,11 @@ function subscribeLists({ store, notices, questions, tasks, plugins, owner, devi
   });
   changed();
   let pending: NodeJS.Timeout | undefined;
+  // A paired app or browser holding its lists open is online, whether or not it takes device calls.
+  const deviceId = auth.authenticate(request).deviceId;
   const unsubscribe = [
     unwatch,
+    ...(deviceId ? [devices.attend(deviceId)] : []),
     store.onListsChanged(() => {
       if (pending) return;
       pending = setTimeout(() => { pending = undefined; changed(); }, LIST_CHANGE_DEBOUNCE_MS);
