@@ -5,7 +5,7 @@ import { stripTerminalSequences, type CliVersionRange } from '@riffet/plugin-api
 import { approvalArgs } from './cli-driver.js';
 
 /** Verified with the native login, a gateway, shell approval, same-turn steering and history recovery. */
-export const CURSOR_CLI_VERSIONS: CliVersionRange = { testedThrough: '2026.11.22-e9042b2' };
+export const CURSOR_CLI_VERSIONS: CliVersionRange = { testedThrough: '2026.12.02-5c6ebdc' };
 
 /** How the terminal driver launches cursor-agent and finds the file an accepted turn is appended to. */
 export interface CursorAgentAdapter {
