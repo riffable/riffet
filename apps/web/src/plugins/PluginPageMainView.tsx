@@ -2,6 +2,7 @@ import { useLingui } from '@lingui/react/macro';
 import { StatusDot } from '@/components/ui/controls';
 import { ObjectHeader } from '@/components/ui/object-header';
 import { localizedText, usePlugins } from '@/lib/plugins';
+import { invalidateModelUsage } from '@/lib/usage-store';
 import { PluginMark } from '../app/plugins/PluginMark';
 import { PluginPageView } from '../app/plugins/PluginPageView';
 import type { DeclarativeViewProps } from './catalog';
@@ -17,6 +18,7 @@ export function PluginPageMainView({ declaration }: DeclarativeViewProps) {
   const { i18n } = useLingui();
   const pluginId = declaration.id.slice(0, declaration.id.indexOf('/'));
   const plugin = usePlugins()?.find(item => item.id === pluginId);
+  const hasModelSources = plugin?.declared?.modelSources?.length || plugin?.contributes.modelSources?.length;
   const root = declaration.renderer?.kind === 'page' ? declaration.renderer.root : undefined;
   const name = (plugin && localizedText(plugin.title, [i18n.locale])) ?? plugin?.name ?? localizedText(declaration.title, [i18n.locale]) ?? pluginId;
   const status = plugin?.status;
@@ -33,7 +35,8 @@ export function PluginPageMainView({ declaration }: DeclarativeViewProps) {
   return (
     <div className="h-full min-h-0 overflow-y-auto">
       <div className="mx-auto box-content max-w-3xl px-4 pb-16 pt-6 md:px-8 md:pt-10">
-        <PluginPageView key={pluginId} pluginId={pluginId} surface="page" {...(root ? { root } : {})} header={header} />
+        <PluginPageView key={pluginId} pluginId={pluginId} surface="page" {...(root ? { root } : {})} header={header}
+          onChanged={() => { if (hasModelSources) invalidateModelUsage({ serverId: '' }); }} />
       </div>
     </div>
   );

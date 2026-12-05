@@ -97,9 +97,9 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
     const seq = ++requestSeqRef.current;
     try {
       const answer = await api.changePluginPage(pluginId, { ...body, locale, ...(path ? { path } : {}) });
+      onChanged?.();
       if (!alive.current || seq !== requestSeqRef.current) return;
       setPage(answer.page); setMessage(answer.message ?? '');
-      onChanged?.();
     } catch (e) { if (alive.current && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '操作失败' }))); }
     finally {
       busyRef.current = false;

@@ -57,6 +57,7 @@ co-change:
 - 同一回合内若某条 `final_answer` 之后还有非 `activity` / 非 `task_notification` / 非未收件 steer 的后续工作，`transcriptRows.ts#transcriptTurns` 将回合的 `held`/`shown` 页脚归属移交到后续工作末尾，避免 `WorkingIndicator` 夹在中间回复和尾部过程块之间。
 - 「等待本轮结束」和「正在重试」取各会话自己的 `control.activeTurn.progress`，在前台转录末尾显示，两种进度都隐藏输出速度。重试的原始诊断跟随该行，主会话抑制重复的浮动警告。断线清掉细进度，等新连接的控制快照再显示。待操作与交互优先显示。
 - 新建会话的 Agent 菜单打开时重新读取目标服务器的 Agent 列表；即使没有候选项或当前模型目录读取失败，仍能打开并重新检测。
+- 模型菜单和草稿里的 `@Agent` 菜单订阅提供商最新额度。菜单打开且页面可见时轮询，读取失败保留最近一次成功的读数。
 - 真实浏览器回放验证入口为 `scripts/replay-transcript.ts`（页面 `apps/web/src/replay/ReplayView.tsx`），可录制并检测非动画位移。
 
 ## 排障

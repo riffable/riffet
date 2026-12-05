@@ -13,7 +13,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api } from '@/lib/api';
 import { syncAppearance } from '@/lib/appearance';
-import { invalidateModelUsage } from '@/lib/catalog-cache';
+import { invalidateModelUsage } from '@/lib/usage-store';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { HttpError } from '@/lib/errors';
 import { localizedText, loadPlugins, refreshPlugins, reloadPlugins, replacePlugin, replacePlugins, usePlugins, usePluginRecovery } from '@/lib/plugins';
@@ -163,6 +163,10 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const settingsViews = selected?.declared?.views?.filter(view => view.locations.includes('settings') && view.clients.includes('web')) ?? [];
   const pageTitle = (p: PluginDescriptor) => localizedText(p.declared?.page?.title, [i18n.locale]) ?? t({ message: '设置', context: 'plugin-detail-tab' });
   const selectedHasModelSources = Boolean(selected && pluginModelSources(selected).length > 0);
+  const onPluginPageChanged = () => {
+    if (selectedHasModelSources) invalidateModelUsage({ serverId: '' });
+    void reloadPlugins().catch(() => undefined);
+  };
   const selectedHasStatus = Boolean(selected && hasPluginStatus(selected));
   // Host-drawn blocks for the plugin's extension points (docs/design/system/plugins.md §6.3).
   const selectedHasHostBlock = Boolean(selected && hasHostBlock(selected));
@@ -193,12 +197,18 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     catch (e) { failed(e); }
     finally { operation.current = false; if (alive.current) setBusy(false); }
   };
+  const updatePlugin = async (plugin: PluginDescriptor, patch: PluginUpdate) => {
+    const saved = await api.updatePlugin(plugin.id, patch);
+    replacePlugin(saved);
+    if (pluginModelSources(plugin).length || pluginModelSources(saved).length) invalidateModelUsage({ serverId: '' });
+    return saved;
+  };
   // A row's switch is that plugin's own change: it waits on its row alone, not on the page (the server orders changes per plugin).
   const [switching, setSwitching] = useState<ReadonlyMap<string, boolean>>(new Map());
   const switchPlugin = async (plugin: PluginDescriptor, enabled: boolean) => {
     const key = keyOf(plugin);
     setSwitching(current => new Map(current).set(key, enabled)); setError('');
-    try { replacePlugin(await api.updatePlugin(plugin.id, { enablement: enabled ? 'on' : 'off' })); await changed(); }
+    try { await updatePlugin(plugin, { enablement: enabled ? 'on' : 'off' }); await changed(); }
     catch (e) { failed(e); }
     finally { if (alive.current) setSwitching(current => { const next = new Map(current); next.delete(key); return next; }); }
   };
@@ -217,7 +227,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     nav.setPluginSubpage(modelSourceSubpage?.kind === 'models' && modelSourceSubpage.from === 'all-providers'
       ? { kind: 'all-providers' } : undefined);
   });
-  const update = (patch: PluginUpdate, target = selected) => target && list?.some(plugin => keyOf(plugin) === keyOf(target) && !plugin.rejected) && run(async () => { replacePlugin(await api.updatePlugin(target.id, patch)); });
+  const update = (patch: PluginUpdate, target = selected) => target && list?.some(plugin => keyOf(plugin) === keyOf(target) && !plugin.rejected) && run(() => updatePlugin(target, patch));
   const install = async (source: InstallSource, capabilities?: string[], trusted = false) => {
     if (operation.current || customBusy) return;
     const intent = nav.beginNavigationIntent();
@@ -284,9 +294,8 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     });
   };
   const save = () => selected && baseline && !unavailable && run(async () => {
-    const saved = await api.updatePlugin(selected.id, { settings: draft, ...(baseline.configRevision ? { configRevision: baseline.configRevision } : {}) });
-    replacePlugin(saved); setBaseline(saved); setDraft({});
-    if (pluginModelSources(saved).length > 0) invalidateModelUsage();
+    const saved = await updatePlugin(selected, { settings: draft, ...(baseline.configRevision ? { configRevision: baseline.configRevision } : {}) });
+    setBaseline(saved); setDraft({});
   });
   const [logs, setLogs] = useState<PluginLogEntry[]>([]);
   useEffect(() => setLogs([]), [selected?.id]);
@@ -405,7 +414,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         )}
 
         {!modelSourceSubpage && selected.declared?.page && (showPluginPage
-          ? <PluginPageView key={selected.id} pluginId={selected.id} {...(pageElsewhere ? { elsewhere: pageElsewhere } : {})} refreshKey={pageRevision} disabled={working || !reachable} onChanged={() => { void reloadPlugins().catch(() => undefined); }} footer={remainingFlowActions} />
+          ? <PluginPageView key={selected.id} pluginId={selected.id} {...(pageElsewhere ? { elsewhere: pageElsewhere } : {})} refreshKey={pageRevision} disabled={working || !reachable} onChanged={onPluginPageChanged} footer={remainingFlowActions} />
           : <div className="flex flex-col items-start gap-3 text-sm text-fg-3"><p><Trans>启用插件后可用</Trans></p>{!missing && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable || selected.rejected || Boolean(selected.stopping)} onClick={() => void update({ enablement: 'on' })}><Trans>启用插件</Trans></Button>}</div>)}
 
         {!modelSourceSubpage && !selected.declared?.page && selected.settings.length > 0 && (
@@ -599,7 +608,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-label={detailTabs.find(tab => tab.value === shownTab)?.label}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
         </DialogContent>
         <PluginVersionsDialog plugin={versions ? selected : undefined} onClose={() => setVersions(false)} onChanged={() => { void changed(); }} />
-        <PluginFlowDialog pluginId={flow?.pluginId} action={flow?.action} open={Boolean(flow)} onOpenChange={open => { if (!open) { setFlow(undefined); void changed(); setPageRevision(value => value + 1); } }} onDone={() => { invalidateModelUsage(); setPageRevision(value => value + 1); }} />
+        <PluginFlowDialog pluginId={flow?.pluginId} action={flow?.action} open={Boolean(flow)} onOpenChange={open => { if (!open) { setFlow(undefined); void changed(); setPageRevision(value => value + 1); } }} onDone={() => { invalidateModelUsage({ serverId: '' }); setPageRevision(value => value + 1); }} />
       </Dialog>
       <input ref={fileInput} className="sr-only" type="file" accept=".tgz,.tar.gz,.tar,.zip,application/gzip,application/x-tar,application/zip" tabIndex={-1} aria-hidden onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void install({ file }); }} />
       <AddPluginSourceDialog open={addingSource} knownIds={(sources ?? []).map(value => value.id)} onOpenChange={setAddingSource} onAdded={(next, added) => { applyMarket(next); if (added) chooseScope(sourceScope(added.id)); }} />

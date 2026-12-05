@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { isStandingMemberBackend, type AgentMember, type AgentMention, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
-import { api, isAgentReference, isFileReference, isSessionReference, type AgentContextReference, type PromptContextReference } from '@/lib/api';
+import { isAgentReference, isFileReference, isSessionReference, type AgentContextReference, type PromptContextReference } from '@/lib/api';
 import { backendLabel } from '@/lib/backends';
 import { useAgentModelChoice, type AgentModelValue } from './agentModelChoice';
 import { splitBareUrls } from './bareUrls';
@@ -19,6 +19,7 @@ export interface AgentMentionCandidate { backendId: NativeBackendId; label: stri
 /** What the composer needs to offer team members and Agents: the available backends, team members, and where. */
 export interface AgentMentionSource {
   projectId: string;
+  serverId?: string;
   backends: readonly NativeBackendCatalogEntry[];
   members?: readonly AgentMember[];
   currentMemberId?: string;
@@ -190,7 +191,7 @@ export function AgentMentionPicker({ reference, source, open, onOpenChange, onCh
     ...(reference.backendProfileId ? { profileId: reference.backendProfileId } : {}),
     ...(reference.model ? { model: reference.model } : {}),
   };
-  const { picker, pick, params, withParam } = useAgentModelChoice({ projectId: source.projectId, backends: source.backends, choice });
+  const { picker, pick, params, withParam } = useAgentModelChoice({ projectId: source.projectId, serverId: source.serverId, backends: source.backends, choice });
   const profiles = source.backends.find(entry => entry.backendId === reference.backendId)?.profiles ?? [];
   const profileId = reference.backendProfileId ?? profiles.find(profile => profile.isDefault)?.id ?? profiles[0]?.id;
   const apply = (next: AgentModelValue | undefined) => {
@@ -215,8 +216,7 @@ export function AgentMentionPicker({ reference, source, open, onOpenChange, onCh
       className="pointer-events-none size-full p-0 opacity-0"
       onChange={id => apply(pick(id))}
       onParamChange={(id, value) => apply(withParam(id, value))}
-      loadUsage={signal => api.backendUsage(reference.backendId, { ...(source.projectId ? { projectId: source.projectId } : {}), ...(profileId ? { profileId } : {}) }, signal)}
-      usageScopeKey={`agent-mention|${reference.backendId}|${profileId ?? ''}|${source.projectId}`}
+      usageTarget={{ serverId: source.serverId, backendId: reference.backendId, profileId }}
     />
   );
 }

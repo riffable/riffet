@@ -1,8 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { ModelStatus, NativeBackendUsage } from '@contracts';
-import { invalidateModelUsage, readLiveUsage, usageRevision, writeLiveUsage } from '@/lib/catalog-cache';
-export { invalidateModelUsage };
 import { IconCheck, IconChevronDown, IconRotateCw, IconSearch, IconServer } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -12,7 +10,8 @@ import { Tip } from '@/components/ui/tooltip';
 import { contextChoices, isOn, optionLabel, paramHint, paramKind, paramTitle, selectionTags, toggledValue, type ModelParam, type ParamKind } from '@/lib/models';
 export { selectionTags };
 import { cn } from '@/lib/utils';
-import { useStore } from '@/lib/store';
+import { useUsage, type UsageTarget } from '@/lib/usage-store';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { accountFigures, loadHint, loadTone, statusQuotaTags } from '@/lib/usage';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import type { Choice } from './model';
@@ -302,7 +301,7 @@ function PickerScrollSync({ listRef, agentsRef, runnersRef, providersRef, active
   return null;
 }
 
-export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, loadUsage, refreshCatalog, usageScopeKey, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel }: {
+export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel }: {
   models: Choice[];
   placeholder?: string;
   value?: string;
@@ -330,17 +329,10 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   className?: string;
   /** Show parameters below the trigger in a settings sheet, outside the model list. */
   inlineParams?: boolean;
-  /** Reads account quota and per-model load, keyed by choice id, before opening and while the list is open. */
-  loadUsage?: (signal: AbortSignal) => Promise<NativeBackendUsage>;
+  /** Account quota and per-model load for the provider currently in force. */
+  usageTarget?: UsageTarget;
   /** Re-reads the catalog as the list opens; a failed read leaves the last known list in place. */
   refreshCatalog?: (signal: AbortSignal) => Promise<void> | void;
-  /**
-   * The agent, provider and session the figures belong to. Two backends can share a profile id,
-   * so `activeProviderId` alone cannot tell a switch; this stable key drops the old read instead
-   * of mislabelling it. The callbacks stay out of the dependency list: they are recreated each
-   * render and would otherwise re-read on every paint.
-   */
-  usageScopeKey?: string;
   /**
    * Every provider of the agent being started, for a provider→models menu. Absent — an open
    * conversation, whose provider cannot change — keeps the flat list.
@@ -395,19 +387,8 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const agentsRef = useRef<HTMLDivElement>(null);
   const runnersRef = useRef<HTMLDivElement>(null);
   const providersRef = useRef<HTMLDivElement>(null);
-  const connectionRevision = useStore(usageRevision, (state) => state.value);
-  const usageScope = `${connectionRevision}|${usageScopeKey ?? ''}|${activeProviderId ?? ''}`;
-  const usageCacheKey = usageScopeKey ?? '';
-  const [usageRead, setUsageRead] = useState<{ scope: string; usage?: NativeBackendUsage; loading: boolean }>();
-  // A scope read before keeps its figures while this open re-reads them, so the account row is
-  // there from the first frame rather than pushing the search and the list down when it lands.
-  const usage = !loadUsage ? undefined : usageRead?.scope === usageScope ? usageRead.usage : usageCacheKey ? readLiveUsage(usageCacheKey) : undefined;
-  const usageLoading = Boolean(loadUsage) && usageRead?.scope === usageScope && usageRead.loading;
+  const { usage, loading: usageLoading, reload: reloadUsage } = useUsage(usageTarget);
   const usageFigures = usage?.account ? accountFigures(usage.account) : [];
-  const hasUsageLoader = Boolean(loadUsage);
-  const loadUsageRef = useRef(loadUsage);
-  loadUsageRef.current = loadUsage;
-  const refreshUsageRef = useRef<() => void>(() => undefined);
   const refreshCatalogRef = useRef(refreshCatalog);
   // Opening a failed catalog reveals its diagnostic; retry is an explicit action inside it.
   refreshCatalogRef.current = error?.trim() ? undefined : refreshCatalog;
@@ -457,52 +438,15 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     const alternateHeight = alternateOptions?.length ? modelListHeight(alternateOptions, alternateLabel) : 0;
     return Math.min(MODEL_LIST_MAX, Math.max(column, Math.max(...lists) + alternateHeight));
   }, [providerColumn, providers, providerLabel, agentColumn, groups, runners, providerTier, runnerTier, alternateOptions, alternateLabel]);
-  // Prefetch independently of the catalog. One scope owns its request, and opening during that
-  // read reuses it; a switch aborts it before another scope can receive its answer.
-  useEffect(() => {
-    let active = true;
-    let pending: AbortController | undefined;
-    const refreshUsage = () => {
-      const load = loadUsageRef.current;
-      if (!active || pending || !load) return;
-      const controller = new AbortController();
-      pending = controller;
-      setUsageRead(previous => ({
-        scope: usageScope,
-        usage: previous?.scope === usageScope ? previous.usage : usageCacheKey ? readLiveUsage(usageCacheKey) : undefined,
-        loading: true,
-      }));
-      void load(AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])).then(next => {
-        if (!active || controller.signal.aborted) return;
-        if (usageCacheKey) {
-          writeLiveUsage(usageCacheKey, next);
-        }
-        setUsageRead({ scope: usageScope, usage: next, loading: false });
-      }, () => {
-        if (!active || controller.signal.aborted) return;
-        setUsageRead(previous => previous?.scope === usageScope ? { ...previous, loading: false } : previous);
-      }).finally(() => { if (pending === controller) pending = undefined; });
-    };
-    refreshUsageRef.current = refreshUsage;
-    refreshUsage();
-    return () => {
-      active = false;
-      pending?.abort();
-      if (refreshUsageRef.current === refreshUsage) refreshUsageRef.current = () => undefined;
-    };
-  }, [usageScope, usageScopeKey, hasUsageLoader]);
   // Catalog and quota reads start together on open; only quota polls while the list stays open.
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    // Catalog membership changes less often than quota, but the same open refreshes both.
-    // Closing or switching scope aborts the catalog; quota keeps its own scope lifetime.
     void refreshCatalogRef.current?.(controller.signal);
-    if (!hasUsageLoader) return () => controller.abort();
-    refreshUsageRef.current();
-    const interval = window.setInterval(() => refreshUsageRef.current(), 30_000);
-    return () => { controller.abort(); window.clearInterval(interval); };
-  }, [open, usageScope, hasUsageLoader]);
+    return () => controller.abort();
+  }, [open, usageTarget?.serverId, usageTarget?.backendId, usageTarget?.profileId, usageTarget?.sessionId]);
+  useEffect(() => { if (open) reloadUsage(); }, [open, reloadUsage]);
+  useVisibleInterval(() => reloadUsage(), 30_000, open && Boolean(usageTarget));
   /** What every opening starts from: no search, the provider in force, the highlight on the current model. */
   const startOpen = () => { setQuery(''); setPreviewProviderId(activeProviderId); setOpenCycle((cycle) => cycle + 1); };
   // A host that opens the menu itself starts it the same way.
@@ -910,7 +854,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
           contentRef.current?.focus({ preventScroll: true });
         }}
         style={lockedHeight ? (side === 'bottom' ? { minHeight: `min(${lockedHeight}px, 64dvh, var(--radix-popover-content-available-height, 64dvh))` } : { height: `min(${lockedHeight}px, var(--radix-popover-content-available-height, ${lockedHeight}px))` }) : undefined}
-        className={cn('flex max-h-[min(64dvh,420px,var(--radix-popover-content-available-height,420px))] flex-col', agentColumn ? runnerTier && previewRunners.length ? 'w-[min(820px,calc(100vw-24px))]' : providerTier ? 'w-[min(660px,calc(100vw-24px))]' : 'w-[min(500px,calc(100vw-24px))]' : providerColumn ? 'w-[min(440px,calc(100vw-24px))]' : loadUsage ? 'w-[min(360px,calc(100vw-24px))]' : 'w-[min(300px,calc(100vw-24px))]')}
+        className={cn('flex max-h-[min(64dvh,420px,var(--radix-popover-content-available-height,420px))] flex-col', agentColumn ? runnerTier && previewRunners.length ? 'w-[min(820px,calc(100vw-24px))]' : providerTier ? 'w-[min(660px,calc(100vw-24px))]' : 'w-[min(500px,calc(100vw-24px))]' : providerColumn ? 'w-[min(440px,calc(100vw-24px))]' : usageTarget ? 'w-[min(360px,calc(100vw-24px))]' : 'w-[min(300px,calc(100vw-24px))]')}
       >
         {sourceLabel && (
           <div className="flex shrink-0 items-center gap-1.5 edge-b bg-subtle/40 px-3 py-1.5 text-2xs text-fg-3">

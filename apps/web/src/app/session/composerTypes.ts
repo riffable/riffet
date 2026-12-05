@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import type { Attachment, NativeBackendUsage, Session } from '@contracts';
+import type { Attachment, Session } from '@contracts';
 import type { ProjectRecord, PromptContextReference } from '@/lib/api';
 import type { ModelParam } from '@/lib/models';
+import type { UsageTarget } from '@/lib/usage-store';
 import type { AgentMentionSource } from './agentMentions';
 import type { PendingUpload } from './composerAttachmentIntake';
 import type { Choice, ContextUsage, SlashCommand } from './model';
@@ -49,12 +50,9 @@ export interface ComposerProps {
   /** Why the model catalog could not be read; the picker carries it and its retry. */
   modelsError?: string;
   onRetryModels?: () => void;
-  /** Reads account quota and per-model load for the model list, keyed by choice id. */
-  loadModelUsage?: (signal: AbortSignal) => Promise<NativeBackendUsage>;
+  modelUsageTarget?: UsageTarget;
   /** Re-reads the model catalog as the list opens, so membership cannot stay stale all day. */
   refreshCatalog?: (signal: AbortSignal) => Promise<void> | void;
-  /** The agent, provider and session behind [loadModelUsage], so a same-id provider switch drops the old figures. */
-  usageScopeKey?: string;
   model?: string;
   onModelChange?: (id: string) => void;
   /** Every provider the new session may draw models from; absent for an open session, whose provider is fixed. */

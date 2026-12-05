@@ -635,8 +635,9 @@ export class BackendCatalog {
    * Account quota and per-model load for one backend profile, from its selected model source or
    * its CLI. A named source never inherits the CLI login's quota. Reused for a short while; profiles
    * pointing to the same model source with the same address and key share one cached read.
+   * Clients with their own last reading can wait for revalidation once the fresh period ends.
    */
-  async usage(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: { refresh?: boolean } = {}): Promise<NativeBackendUsage | undefined> {
+  async usage(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: { refresh?: boolean; wait?: boolean } = {}): Promise<NativeBackendUsage | undefined> {
     if (!isNativeBackendId(backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const driver = this.registry.require(backendId);
     const profiles = this.profiles(driver);
@@ -659,7 +660,7 @@ export class BackendCatalog {
     let read = this.usageReads.get(key);
     const refresh = options.refresh === true;
     if (!refresh && read?.value && read.freshUntil > Date.now()) return read.value;
-    const stale = !refresh && read?.value && read.freshUntil - USAGE_FRESH_MS + USAGE_STALE_MS > Date.now() ? read.value : undefined;
+    const stale = !refresh && !options.wait && read?.value && read.freshUntil - USAGE_FRESH_MS + USAGE_STALE_MS > Date.now() ? read.value : undefined;
     if (!read) {
       read = { freshUntil: 0 };
       this.usageReads.set(key, read);

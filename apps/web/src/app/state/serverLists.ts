@@ -3,6 +3,7 @@ import { api, isUnreachable, type Bootstrap, type ProjectRecord } from '@/lib/ap
 import { entryListCache, linkedListCache, type ListCache } from '@/lib/list-cache';
 import { forgetServer, locate, serverOfObject } from '@/lib/server-routing';
 import { createStore, type Store } from '@/lib/store';
+import { invalidateModelUsage } from '@/lib/usage-store';
 import { errorMessage } from '@/lib/utils';
 import { createListsStore, type ListsDeps, type ListsState, type ListsStore } from './listsStore';
 
@@ -111,6 +112,9 @@ export function createServerLists(deps: ListsDeps) {
   const adopt = (servers: ServerInfo[]) => {
     const wanted = new Set(servers.filter((item) => !item.self && item.outbound && item.compatible).map((item) => item.id));
     const listed = new Set(servers.map((item) => item.id));
+    for (const item of store.get().servers) {
+      if (!item.self && !listed.has(item.id)) invalidateModelUsage({ serverId: item.id }, { revalidate: false });
+    }
     for (const id of [...linked.keys()]) if (!wanted.has(id)) close(id, !listed.has(id));
     for (const id of wanted) if (!linked.has(id)) open(id);
     store.set({ servers });

@@ -125,7 +125,7 @@ function ProviderQuotaRow({ item, plugin, expanded, disabled, onToggle, onOpenMo
 }) {
   const { t } = useLingui();
   const canReadUsage = plugin.enabled && item.source.usage;
-  const { usage, loading, error, refresh } = useProviderUsage(item.backendId, item.profile.id, { enabled: canReadUsage });
+  const { usage, loading, error, refresh } = useProviderUsage(canReadUsage ? { backendId: item.backendId, profileId: item.profile.id } : undefined);
   const summary = canReadUsage ? summarizeUsage(usage) : undefined;
   const fetched = formatFetchedLabel(usage?.fetchedAt);
   const host = hostOf(item.profile, plugin, item.source);
@@ -253,7 +253,7 @@ function ProviderModelsSubpage({ provider, pluginEnabled, onBack }: {
   const [error, setError] = useState('');
   const query = usePageVisit('plugins').state.pluginModelQuery ?? '';
   const [tick, setTick] = useState(0);
-  const { usage } = useProviderUsage(backendId, profile.id, { enabled: pluginEnabled && source.usage });
+  const { usage } = useProviderUsage(pluginEnabled && source.usage ? { backendId, profileId: profile.id } : undefined);
 
   useEffect(() => {
     const controller = new AbortController();

@@ -54,8 +54,9 @@ function splitAgent(id: string): { backendId: NativeBackendId; profileId?: strin
  * model); without, it lists the providers of the choice's own agent. `quickChat` lists quick chat among the agents.
  * `members` (with `agents`) lists team members after the agents, each opening on the Agents that can run a member.
  */
-export function useAgentModelChoice({ projectId, backends, choice, agents = false, quickChat = false, allowDefault = false, members, memberId }: {
+export function useAgentModelChoice({ projectId, serverId, backends, choice, agents = false, quickChat = false, allowDefault = false, members, memberId }: {
   projectId: string;
+  serverId?: string;
   backends: readonly NativeBackendCatalogEntry[];
   choice: AgentModelValue | undefined;
   agents?: boolean;
@@ -68,7 +69,7 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
 }) {
   const { t } = useLingui();
   const label = useBackendLabel();
-  const agentModels = useAgentModels(projectId);
+  const agentModels = useAgentModels(projectId, serverId);
   const backendId = choice?.backendId;
   const backend = backends.find((entry) => entry.backendId === backendId);
   const profiles = backend?.profiles ?? [];

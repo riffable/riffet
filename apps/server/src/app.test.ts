@@ -1630,10 +1630,11 @@ describe('app route surface after ACP removal', () => {
 
   it('reads loopback model-source usage for a saved profile and surfaces redacted usage failures', async () => {
     let failMode: string | undefined;
+    let plan = 'Max';
     const gateway = createServer((request, response) => {
       if (request.url === '/prefix/me/usage') {
         if (failMode === '401') return response.writeHead(401).end('unauthorized');
-        return response.end(JSON.stringify({ plan: 'Max', authorization: request.headers.authorization }));
+        return response.end(JSON.stringify({ plan, authorization: request.headers.authorization }));
       }
       return response.writeHead(404).end();
     });
@@ -1645,8 +1646,10 @@ describe('app route surface after ACP removal', () => {
     const modelSource = 'fixture.usage.models';
     const plugin: Plugin = {
       manifest: { id: 'fixture.usage', vendor: 'Fixture', name: 'Usage', apiVersion: 1, defaultEnabled: true,
-        contributes: { modelSources: [{ id: modelSource, title: { en: 'Usage' }, role: 'adapter', protocols: ['openai-responses'], usage: true }] } },
-      activate: host => ({ modelSources: [{ id: modelSource, role: 'adapter', label: 'Usage', protocols: ['openai-responses'],
+        contributes: { page: {}, modelSources: [{ id: modelSource, title: { en: 'Usage' }, role: 'adapter', protocols: ['openai-responses'], usage: true }] } },
+      activate: host => ({
+        page: { read: () => ({ sections: [] }), run: async () => { plan = 'Updated'; } },
+        modelSources: [{ id: modelSource, role: 'adapter', label: 'Usage', protocols: ['openai-responses'],
         resolve: () => ({}),
         catalog: async () => [],
         usage: async overrides => {
@@ -1663,6 +1666,11 @@ describe('app route surface after ACP removal', () => {
     const ok = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture`);
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({ account: { plan: 'Max:Bearer usage-secret-key' } });
+
+    const changed = await call('POST', '/api/integrations/fixture.usage/page', { run: { action: 'change-plan' } });
+    expect(changed.statusCode).toBe(200);
+    const updated = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture&wait=1`);
+    expect(updated.json()).toMatchObject({ account: { plan: 'Updated:Bearer usage-secret-key' } });
 
     failMode = '401';
     const failed = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture&refresh=1`);

@@ -515,6 +515,39 @@ it('reads quota from the selected model source with isolated credentials and no 
   expect(await service.catalog.usage('dsh', undefined, 'first')).toBeUndefined();
 });
 
+it('serves fresh quota immediately and lets waiting callers join a stale revalidation', async () => {
+  const { service, driver } = harness();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000);
+  const first = { models: {}, fetchedAt: 'first' };
+  const second = { models: {}, fetchedAt: 'second' };
+  const third = { models: {}, fetchedAt: 'third' };
+  let finishRead!: (usage: typeof second) => void;
+  const pending = new Promise<typeof second>((resolve) => { finishRead = resolve; });
+  const upstream = vi.fn<NonNullable<NativeBackendDriver['usage']>>()
+    .mockResolvedValueOnce(first).mockReturnValueOnce(pending).mockResolvedValueOnce(third);
+  driver.usage = upstream;
+  const read = (options?: { wait?: boolean; refresh?: boolean }) => service.catalog.usage('dsh', undefined, 'local', undefined, options);
+  try {
+    expect(await read({ wait: true })).toEqual(first);
+    clock.mockReturnValue(129_999);
+    expect(await read({ wait: true })).toEqual(first);
+    expect(upstream).toHaveBeenCalledOnce();
+
+    clock.mockReturnValue(130_000);
+    expect(await read()).toEqual(first);
+    const waiting = read({ wait: true });
+    const refreshing = read({ refresh: true });
+    expect(upstream).toHaveBeenCalledTimes(2);
+    finishRead(second);
+    expect(await Promise.all([waiting, refreshing])).toEqual([second, second]);
+    expect(await read({ wait: true })).toEqual(second);
+    expect(await read({ refresh: true })).toEqual(third);
+    expect(upstream).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('reads current quota settings for a session bound to an older launch snapshot and never falls back after deletion', async () => {
   const { service, driver } = harness();
   const launchConfig = Object.freeze({ apiEndpoint: 'https://old-gateway.example', apiKey: 'old-key' });

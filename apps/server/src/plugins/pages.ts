@@ -13,6 +13,7 @@ export interface PagesPort {
   ensureEntry(entry: Entry, trigger: string): Promise<void>;
   guarded<T>(entry: Entry, run: () => Promise<T>, failureCode?: string): Promise<T>;
   update(id: string, input: unknown, multilineKey?: string): Promise<unknown>;
+  invalidateModelCatalogs(): void;
   redact(id: string, text: string): string;
   item(id: string): { secrets: Record<string, string> };
 }
@@ -52,6 +53,7 @@ export class Pages {
         const page = await this.readPage(entry, provider, context.locale, path);
         if (!page.sections.some(section => section.items.some(item => 'key' in item && item.key === key))) throw new AppError('INVALID_INPUT', `This page does not show "${key}"`);
         const outcome = await this.port.guarded(entry, async () => provider.set!(context, key, saved));
+        this.invalidateModelCatalogs(entry);
         if (outcome && typeof outcome.message === 'string' && outcome.message.trim()) message = this.port.redact(id, outcome.message.slice(0, 400));
         return this.answer(entry, context, kinds, message);
       }
@@ -72,9 +74,14 @@ export class Pages {
       if (typeof action !== 'string' || !action || action.length > 64 || (item !== undefined && (typeof item !== 'string' || item.length > 512))) throw new AppError('INVALID_INPUT', 'run needs an action');
       if (!provider.run) throw new AppError('INTEGRATION_ACTION_NOT_FOUND', 'This page has no buttons', 404);
       const outcome = await this.port.guarded(entry, async () => provider.run!(context, action, item as string | undefined));
+      this.invalidateModelCatalogs(entry);
       if (outcome && typeof outcome.message === 'string' && outcome.message.trim()) message = this.port.redact(id, outcome.message.slice(0, 400));
     }
     return this.answer(entry, context, kinds, message);
+  }
+
+  private invalidateModelCatalogs(entry: Entry): void {
+    if (entry.plugin.manifest.contributes?.modelSources?.length || entry.active?.contributions?.modelSources?.length) this.port.invalidateModelCatalogs();
   }
 
   private async answer(entry: Entry, context: { locale: string; path?: string }, kinds: ReadonlySet<PluginPageExtraKind>, message: string | undefined): Promise<PluginPageResponse> {

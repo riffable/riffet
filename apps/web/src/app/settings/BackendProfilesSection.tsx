@@ -29,7 +29,8 @@ import { compareText } from '@/lib/i18n/format';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
 import { settingsPagesOf } from '@/plugins/catalog';
 import { useSettingsPages } from '@/plugins/registry';
-import { invalidateModelUsage, ModelPicker } from '../session/ModelPicker';
+import { invalidateModelUsage } from '@/lib/usage-store';
+import { ModelPicker } from '../session/ModelPicker';
 import { useCatalog, useNav, useStores } from '../state/stores';
 import type { ProviderSettingsTarget } from '../state/uiStore';
 import { PluginFlowDialog } from '../plugins/PluginFlowDialog';
@@ -354,7 +355,9 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       setProviders((current) => current.map((item) => item.id === saved.id ? { ...saved, isDefault: saved.isDefault ?? item.isDefault } : item));
       setDraft(editable(saved));
       setConnectionRevision((value) => value + 1);
-      if (['apiEndpoint', 'apiKey', 'modelSource', 'apiProtocol'].some((field) => field in patch)) invalidateModelUsage();
+      if (['apiEndpoint', 'apiKey', 'modelSource', 'apiProtocol', 'configDir', 'executable', 'sourceDir'].some((field) => field in patch)) {
+        invalidateModelUsage({ serverId: '', backendId, profileId: saved.id });
+      }
       setSource(saved.modelSource ?? (saved.apiEndpoint ? 'custom' : 'login'));
       setApiKey('');
       setClearKey(false);
@@ -606,7 +609,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                       )}
 
                       {(sourceEntry(source)?.source.usage || source === 'login') && (draft.modelSource === baseline?.modelSource && draft.apiEndpoint === baseline?.apiEndpoint && !apiKey && !(clearKey && provider.hasApiKey)
-                        ? <ProviderUsage key={`${connectionRevision}:${JSON.stringify(provider)}`} backendId={backendId} profileId={provider.id} projectId={provider.modelSource ? undefined : project?.id} hideWhenEmpty={source === 'login'} />
+                        ? <ProviderUsage key={connectionRevision} target={{ backendId, profileId: provider.id }} hideWhenEmpty={source === 'login'} />
                         : sourceEntry(source)?.source.usage ? <SettingsRow title={t`额度`}><span className="text-xs text-fg-3"><Trans>保存后读取额度</Trans></span></SettingsRow> : null)}
 
                       <div className="flex flex-col gap-2 py-3.5">
@@ -724,7 +727,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         action={login?.action}
         open={loginOpen}
         onOpenChange={setLoginOpen}
-        onDone={() => { toast.success(t`已登录`); invalidateModelUsage(); setReload((value) => value + 1); void loadPlugins().catch(() => undefined); }}
+        onDone={() => { toast.success(t`已登录`); invalidateModelUsage({ serverId: '' }); setReload((value) => value + 1); void loadPlugins().catch(() => undefined); }}
       />
     </div>
   );

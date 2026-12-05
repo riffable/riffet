@@ -12,7 +12,7 @@ import { OfflineActionTip } from '@/components/ui/server-state';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
-import { api, apiFor, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
+import { api, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { catalogEntry, catalogParams, catalogSelection, parseSelection, pickedSelection } from '@/lib/models';
 import { agentMarkStyle, backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
@@ -232,8 +232,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const toolsOffered = callsOffered || (!quickChat && offersRiffetTools(capabilities) && (phones.length > 0 || pluginTools.available.length > 0 || linkedServerTools.offered));
   const teamMembers = useLists((state) => state.teamMembers);
   const agentMentions = useMemo<AgentMentionSource | undefined>(
-    () => callsOffered ? { projectId: project?.id ?? '', backends, members: teamMembers, ...(member ? { currentMemberId: member.id } : {}) } : undefined,
-    [callsOffered, project?.id, backends, teamMembers, member],
+    () => callsOffered ? { projectId: project?.id ?? '', serverId: activeServerId, backends, members: teamMembers, ...(member ? { currentMemberId: member.id } : {}) } : undefined,
+    [callsOffered, project?.id, activeServerId, backends, teamMembers, member],
   );
   const [selection, setSelection] = useState(defaultModel);
   const [selectionEdited, setSelectionEdited] = useState(false);
@@ -315,8 +315,6 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
       };
     });
   }, [grouped, backend, backendId, settings.nativeBackendDefaults, settings.defaultModel, assistant, label, t]);
-  // Usage is read for the active provider only, stored raw so ModelPicker, settings and plugin pages share one cache.
-  const loadModelUsage = useCallback((signal: AbortSignal) => apiFor(activeServerId || undefined).backendUsage(backendId, { ...(project?.id ? { projectId: project.id } : { scope: 'global' as const }), ...(activeProfileId ? { profileId: activeProfileId } : {}) }, signal), [activeServerId, backendId, project?.id, activeProfileId]);
   const slash = useSlashCatalog(quickChat || backend?.available === false ? undefined : backendId, { ...(project?.id ? { projectId: project.id } : { scope: 'global' as const }), ...(activeProfileId ? { profileId: activeProfileId } : {}), ...(activeServerId ? { serverId: activeServerId } : {}) });
   const selected = backendSelection(backendId, activeCatalog, selection);
   const effectiveSelection = launchSelection(activeCatalog, selected);
@@ -704,9 +702,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         onPreviewModelProvider={(id) => { const other = splitOther(`${id}${OTHER_AGENT}`); if (other && id !== activeSourceId) agentModels.load(other.backendId, other.profileId); }}
         onSelectModelProvider={selectModelProvider}
         onModelPickerOpenChange={agentChoices ? (open) => { setAgentPickerOpen(open); if (open) onAgentPickerOpen(); } : undefined}
-        loadModelUsage={activeAgentMissing ? undefined : loadModelUsage}
+        modelUsageTarget={activeAgentMissing ? undefined : { serverId: activeServerId, backendId, profileId: activeProfileId }}
         refreshCatalog={quickChat ? onRetryCatalog : agentChoices && activeAgentMissing ? undefined : onRefreshCatalog}
-        usageScopeKey={`${activeServerId}|${backendId}|${project?.id ?? 'global'}|${activeProfileId ?? ''}`}
         model={model ? modelChoice : undefined}
         onModelChange={(id) => {
           // A model picked again on a provider comes back as last used there; another one keeps the

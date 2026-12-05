@@ -237,6 +237,7 @@ export class PluginRegistry {
     this.pages = new Pages({
       loading: () => this.loading, require: id => this.require(id), events: entry => this.events(entry), ensureEntry: (entry, trigger) => lifecycle.ensureEntry(this.ctx, entry, trigger),
       guarded: (entry, run, failureCode) => this.guarded(entry, run, failureCode), update: (id, input, multilineKey) => this.update(id, input, multilineKey),
+      invalidateModelCatalogs: this.invalidate,
       redact: (id, text) => this.journal.redact(id, text), item: id => this.store.item(id),
     });
     this.loading = packagesApi.loadPackages(this.ctx, options.developmentPackages ?? developmentDirectories(), options.developmentPackages === undefined);
