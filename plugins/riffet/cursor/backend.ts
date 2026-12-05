@@ -459,7 +459,7 @@ export class CursorBackend implements AgentBackend {
     this.stopUsageChanges = host.stats.subscribeObservations?.(() => {
       for (const listener of this.usageListeners) { try { listener(); } catch { /* consumers are independent */ } }
     });
-    const usage = new CursorUsageIngest(host, live, launch.configDir, configDirFor);
+    const usage = new CursorUsageIngest(host, live, launch.configDir, configDirFor, (sessionId, runId, turn) => native.noteProviderTurn(sessionId, runId, turn));
     steering.onPreCompact = (sessionId, info) => {
       this.markStandingReseed(sessionId);
       this.activityEntry(host, sessionId, native).tracker.compactionStarted(info);

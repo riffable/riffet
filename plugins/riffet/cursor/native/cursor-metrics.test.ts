@@ -73,6 +73,17 @@ describe('CursorTranscriptMeter', () => {
     expect(saved[0]!.runId).toBe('run-1');
   });
 
+  it('replaces the estimated run total with the provider count and keeps it when later steps settle', () => {
+    const { instance, saved } = meter();
+    const answer = (id: string, ms: number) => event({ nativeId: `${id}:answer:0`, type: 'agent_message_chunk', createdAt: at(ms), data: { content: { type: 'text', text: 'a'.repeat(400) } } });
+    instance.observe([event({ nativeId: '1:prompt:0', type: 'user_message_chunk', createdAt: at(0) }), answer('2', 4_000)]);
+    instance.observeProviderTurn('run-1', { outputTokens: 5_000 });
+    expect(saved.at(-1)!.metrics).toMatchObject({ outputTokens: 5_000, tokens: 'provider', steps: 1 });
+    instance.observe([answer('3', 8_000)]);
+    // The later step adds duration only; the provider total is not added to its estimate.
+    expect(saved.at(-1)!.metrics).toMatchObject({ outputTokens: 5_000, tokens: 'provider', steps: 2, durationMs: 8_000 });
+  });
+
   it('measures each response of a turn, not the whole turn', () => {
     const { instance, steps } = meter();
     instance.observe([

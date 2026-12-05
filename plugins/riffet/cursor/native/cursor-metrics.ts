@@ -1,4 +1,4 @@
-import type { MetricsWindow, NativeStreamMessage, NativeWorkbenchEvent, RunMetrics } from '@contracts';
+import type { MetricsWindow, NativeStreamMessage, NativeWorkbenchEvent, RunMetrics, StepMetrics } from '@contracts';
 import { estimateTokens, isPlausibleSpeed, measuredWindow, rememberTracker, RunMetricsTracker, type StatsSink } from '@riffet/plugin-api/kit';
 import { cursorPromptAlias, type CursorLiveStep } from './live.js';
 
@@ -91,6 +91,10 @@ interface CursorTurn {
   draft?: CursorDraft;
   /** The workbench run this turn belongs to, resolved once the receipt has been recognised. */
   runId?: string;
+  /** The provider's count for the whole turn. Once known it replaces the estimated sum of the steps. */
+  provider?: { outputTokens: number };
+  /** Newest step the tracker reported, re-sent when the provider count changes the run total. */
+  lastStep?: StepMetrics;
   /** Blob key to the text length already published, so a re-read does not republish. */
   readonly published: Map<string, number>;
   /** Unclaimed streaming steps observed from `CursorLive` for this turn. */
@@ -556,12 +560,32 @@ export class CursorTranscriptMeter {
   private metricsFor(turnKey: string, turn: CursorTurn): RunMetricsTracker {
     const existing = this.trackers.get(turnKey);
     if (existing) return existing;
-    const tracker = new RunMetricsTracker((step, run) => {
-      const runId = turn.runId;
-      const nativeMessageId = this.turnNativeMessageId(turn);
-      this.emit({ type: 'metrics', metrics: step, run, ...(runId ? { runId } : {}), ...(nativeMessageId ? { nativeMessageId } : {}) });
-      if (runId) this.persist(runId, run);
-    });
+    const tracker = new RunMetricsTracker((step, run) => this.report(turn, step, run));
     return rememberTracker(this.trackers, turnKey, tracker);
+  }
+
+  /**
+   * The provider's output count for a whole turn (Cursor's `output_tokens` already contains
+   * reasoning, which never appears as visible text). It replaces the estimated sum rather than
+   * joining it, so a request is never counted twice; steps measured after it only add duration.
+   * It arrives once, when the turn ends, so only the final number improves, not the live one.
+   */
+  observeProviderTurn(runId: string, usage: { outputTokens: number }): void {
+    for (const [turnKey, turn] of this.turns) {
+      if (turn.runId !== runId) continue;
+      turn.provider = { outputTokens: usage.outputTokens };
+      const run = this.trackers.get(turnKey)?.aggregate();
+      if (run && turn.lastStep) this.report(turn, turn.lastStep, run);
+      return;
+    }
+  }
+
+  private report(turn: CursorTurn, step: StepMetrics, estimated: RunMetrics): void {
+    turn.lastStep = step;
+    const run: RunMetrics = turn.provider ? { ...estimated, outputTokens: turn.provider.outputTokens, tokens: 'provider' } : estimated;
+    const runId = turn.runId;
+    const nativeMessageId = this.turnNativeMessageId(turn);
+    this.emit({ type: 'metrics', metrics: step, run, ...(runId ? { runId } : {}), ...(nativeMessageId ? { nativeMessageId } : {}) });
+    if (runId) this.persist(runId, run);
   }
 }

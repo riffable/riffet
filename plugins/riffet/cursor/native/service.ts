@@ -205,6 +205,13 @@ export class NativeService {
     if (!activeTurn && watch.status.phase === 'busy') void this.tick(watch);
   }
 
+  /** The provider's count for a finished turn, routed to the meter that owns the run's metrics. */
+  noteProviderTurn(sessionId: string, runId: string, usage: { outputTokens: number }): void {
+    const watch = this.watches.get(sessionId);
+    if (!watch || watch.closed) return;
+    watch.metrics.observeProviderTurn(runId, usage);
+  }
+
   /** The live tap saw the CLI send a prompt to the agent server; announce `busy` immediately. */
   notePromptReceived(sessionId: string): void {
     this.configs.endBoot(sessionId);
