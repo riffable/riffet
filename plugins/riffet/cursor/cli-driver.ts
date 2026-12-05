@@ -275,6 +275,12 @@ export function redactCursorOutput(input:string|CursorLaunchProfile,output:strin
 }
 
 /** The OS account is used only when the launch has no explicit key or token. */
+/** A digest of the API key a profile launches with, so a process started with an older key is not reused; never the key itself. */
+export function cursorLaunchSecretDigest(profile: CursorLaunchProfile): string | undefined {
+  const secret = profileSecrets.get(profile);
+  return secret === undefined ? undefined : createHash('sha256').update(secret).digest('hex').slice(0, 16);
+}
+
 export function cursorUsesAccountLogin(profile: CursorLaunchProfile): boolean {
   return !(profileSecrets.has(profile) || process.env.CURSOR_API_KEY || process.env.CURSOR_AUTH_TOKEN || process.env.CURSOR_AUTH_TOKEN_FILE);
 }

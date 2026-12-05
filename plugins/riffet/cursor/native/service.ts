@@ -482,10 +482,10 @@ export class NativeService {
   }
 
   /** `model` as the catalog of `session`'s profile (the service's own without one) names it. */
-  async prepareModel(model: string | undefined, project: Pick<AgentProjectView, 'cwd'>, session?: AgentSessionView): Promise<string | undefined> {
+  async prepareModel(model: string | undefined, project: Pick<AgentProjectView, 'cwd'>, session?: AgentSessionView, ownLaunch?: CursorLaunchProfile): Promise<string | undefined> {
     if (!model) return undefined;
     if (!MODEL_ID.test(model)) throw new AppError('INVALID_MODEL', 'Model id is invalid');
-    const launch = session ? this.options.profileFor?.(session) : undefined;
+    const launch = session ? this.options.profileFor?.(session) : ownLaunch;
     const models = await this.models(project, launch);
     return normalizeNativeModelSelection(model, models, this.modelParameters(project, launch));
   }

@@ -391,15 +391,15 @@ export class CursorBackend implements AgentBackend {
     const ownLaunch = async (session: AgentSessionView) => {
       try { return this.launchFor(await host.profile(session.id)); } catch { return launchOf(session); }
     };
-    const frontFor = async (session: AgentSessionView | undefined) => {
-      await fronts.serve(session ? await ownLaunch(session) : launch);
+    const frontFor = async (session: AgentSessionView | undefined, own?: CursorLaunchProfile) => {
+      await fronts.serve(session ? await ownLaunch(session) : own ?? launch);
     };
-    // A conversation on another profile than the warm CLIs' starts cold, as a standing one does.
+    // A conversation on another profile launches with its own, and takes a warm CLI only one with the same launch identity; a standing one starts cold.
     const sessionExtras = async (session: AgentSessionView, project: AgentProjectView): Promise<NativeLaunchExtras | undefined> => {
       const own = await ownLaunch(session);
       await fronts.serve(own);
       const standing = host.standing?.launch(project, session);
-      if (!standing) return own === launch ? undefined : { profile: own, skipWarm: true as const };
+      if (!standing) return own === launch ? undefined : { profile: own };
       const prepared = prepareStandingLaunch({
         baseProfile: own,
         stateDir: this.options.stateDir,
@@ -435,7 +435,7 @@ export class CursorBackend implements AgentBackend {
         };
       },
     });
-    const runtime = new NativeRuntimeManager({ port, cliPath: launch.executable, configDir: launch.configDir, profile: launch, live, tools, launchExtras: sessionExtras, prepareModel: (model, project, session) => native.prepareModel(model, project, session) });
+    const runtime = new NativeRuntimeManager({ port, cliPath: launch.executable, configDir: launch.configDir, profile: launch, live, tools, launchExtras: sessionExtras, prepareModel: (model, project, session, own) => native.prepareModel(model, project, session, own) });
     steering = new CursorSteerBridge(host, port, native, this.options.stateDir, launch, launchOf);
     this.usageHost = host;
     this.stopUsageChanges = host.stats.subscribeObservations?.(() => {
@@ -451,7 +451,7 @@ export class CursorBackend implements AgentBackend {
       this.activities.get(sessionId)?.tracker.settleLiveCompaction();
       for (const listener of this.transcriptSignals.get(sessionId) ?? []) listener.changed();
     };
-    runtime.useLaunchPlugin(async session => { await frontFor(session); return steering.launchArgs(session); });
+    runtime.useLaunchPlugin(async (session, own) => { await frontFor(session, own); return steering.launchArgs(session); });
     this.built = { profile: launch, port, native, runtime, steering, titles: new ResumeTitleWatcher({ port }), live, receipts: new CursorLiveReceipts(live, sessionId => native.notePromptReceived(sessionId)), usage };
     this.ensureLiveUsageWatch();
     return this.built;
@@ -511,13 +511,13 @@ export class CursorBackend implements AgentBackend {
   extensionLayout() { return CURSOR_EXTENSION_LAYOUT; }
 
   async prewarm(host: AgentHost, project: AgentProjectView, profile: AgentProfile, request: AgentPrewarmRequest): Promise<AgentPrewarmResult> {
-    // The warm CLI is launched from the runtime's own launch profile only, and standing conversations launch isolated.
+    // The warm CLI launches with the requesting profile's own launch, keyed by its identity; standing conversations launch isolated.
     const parts = this.parts(host, profile);
-    if (this.launchFor(profile) !== parts.profile) return { state: 'skipped', reason: 'profile_unsupported' };
+    const launch = this.launchFor(profile);
     if (isStandingProject(project)) return { state: 'skipped', reason: 'standing_unsupported' };
     if (request.approval !== undefined && !CURSOR_PERMISSIONS.some(item => item.id === request.approval)) throw new AppError('INVALID_APPROVAL_MODE', 'Choose a known approval mode');
     const { claimId, renewOnly, ...config } = request;
-    return parts.runtime.prewarm(project.id, config, { ...(claimId ? { claimId } : {}), ...(renewOnly ? { renewOnly } : {}) });
+    return parts.runtime.prewarm(project.id, { ...config, launch }, { ...(claimId ? { claimId } : {}), ...(renewOnly ? { renewOnly } : {}) });
   }
 
   async releasePrewarm(_host: AgentHost, claimId: string): Promise<void> {

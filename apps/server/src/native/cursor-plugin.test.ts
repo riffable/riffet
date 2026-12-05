@@ -156,6 +156,24 @@ describe('Cursor as the official plugin', () => {
     expect(store.findRunByCommand(sessionId, 'first')?.native).toMatchObject({ renderedText: 'hello warm', nativeSessionId: chatId });
   }, 60_000);
 
+  it.skipIf(!tmux)('warms a CLI on any profile and hands it only to a conversation on that profile', async () => {
+    const { call, store, directory, projectDir, project } = await boot();
+    expect((await call('POST', '/api/backends/cursor/profiles', { id: 'other', name: 'Other', configDir: join(directory, 'other-home') })).statusCode).toBe(200);
+    const config = { projectId: project.id, backendId: 'cursor', model: 'auto', mode: 'agent' };
+    await vi.waitFor(async () => expect((await call('POST', '/api/native/prewarm', { ...config, backendProfileId: 'other' })).json().state).toBe('ready'), { timeout: 15_000, interval: 250 });
+    // A conversation on the default profile does not take it and starts its own CLI.
+    const plain = await call('POST', '/api/sessions', { ...config, kind: 'native', clientSessionId: '55555555-5555-4555-8555-555555555555' });
+    expect((await call('POST', `/api/sessions/${plain.json().id}/start`)).statusCode).toBe(200);
+    expect((await call('GET', '/api/native/runtime/stats')).json()).toMatchObject({ warmHits: 0 });
+    // One on the warmed profile does.
+    const own = await call('POST', '/api/sessions', { ...config, backendProfileId: 'other', kind: 'native', clientSessionId: '66666666-6666-4666-8666-666666666666' });
+    expect((await call('POST', `/api/sessions/${own.json().id}/start`)).statusCode).toBe(200);
+    expect((await call('GET', '/api/native/runtime/stats')).json()).toMatchObject({ warmHits: 1 });
+    const launches = readFileSync(join(projectDir, 'argv.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[]);
+    expect(launches).toHaveLength(2);
+    expect(launches[0]).toEqual(expect.arrayContaining(['--resume', store.getSession(own.json().id).nativeSessionId]));
+  }, 60_000);
+
   it.skipIf(!tmux)('stops a released warm CLI, and keeps one a conversation has claimed', async () => {
     const { call, store, terminal, project } = await boot();
     const config = { projectId: project.id, model: 'auto', mode: 'agent' };
