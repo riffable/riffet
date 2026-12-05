@@ -414,7 +414,8 @@ class TurnRun {
   private context: RunContext = { workspace: process.cwd(), terminalsFolder: '' };
   private request!: RunRequest;
   private step = 0;
-  private readonly generationId = randomUUID();
+  /** The server names a turn's generation by the id of the request that started it, and a re-sent request keeps the original's. */
+  private readonly generationId: string;
   private modelCallSeq = 0;
   private execSeq = 0;
   private finalGate: string | undefined;
@@ -430,7 +431,10 @@ class TurnRun {
     private readonly ctx: ProtocolRuntimeContext,
     private readonly requestHeaders: IncomingMessage['headers'],
     private readonly hooks: CursorAgentHooks,
-  ) {}
+  ) {
+    const original = requestHeaders['x-original-request-id'];
+    this.generationId = (Array.isArray(original) ? original[0] : original) || channel.id;
+  }
 
   // ---- output ----
 
