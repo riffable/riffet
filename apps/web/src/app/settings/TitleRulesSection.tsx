@@ -101,8 +101,8 @@ export function TitleRulesSection({ settings, onSaved, onError }: SaveProps) {
           action={rules.length < TITLE_RULES_MAX && <Button size="xs" variant="ghost" disabled={busy} onClick={add}><IconPlus /><Trans>添加</Trans></Button>}
         >
           {rules.map((rule, index) => (
-            <div key={rule.id} className="-mx-4 flex min-h-14 items-center gap-1 pr-2 hover:bg-hover max-md:-mx-3 max-md:pr-1">
-              <button type="button" disabled={busy} onClick={() => setEditing({ rule, key: Date.now() })} className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-0.5 px-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:px-3">
+            <div key={rule.id} className="card-row -mx-4 flex min-h-14 items-center gap-1 pr-2 max-md:-mx-3 max-md:pr-1">
+              <button type="button" data-tile-open disabled={busy} onClick={() => setEditing({ rule, key: Date.now() })} className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-0.5 px-4 text-left outline-none max-md:px-3">
                 <span className="truncate font-mono text-sm text-fg">{rule.template}</span>
                 <RuleSummary rule={rule} />
               </button>

@@ -145,7 +145,7 @@ function ProviderQuotaRow({ item, plugin, expanded, disabled, onToggle, onOpenMo
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="-mx-4 flex min-h-14 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3"
+        className="card-row -mx-4 flex min-h-14 items-center gap-3 px-4 py-3 text-left outline-none max-md:-mx-3 max-md:px-3"
       >
         <AgentMark backend={item.backendId} size={16} style={agentMarkStyle(item.backendId)} className="shrink-0" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -202,7 +202,7 @@ function ProviderQuotaRow({ item, plugin, expanded, disabled, onToggle, onOpenMo
             type="button"
             onClick={onOpenModels}
             className={cn(
-              '-mx-3.5 flex min-h-10 items-center justify-between gap-3 px-3.5 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:min-h-11',
+              'card-row -mx-3.5 flex min-h-10 items-center justify-between gap-3 px-3.5 text-left outline-none max-md:min-h-11',
               canReadUsage && 'edge-t',
             )}
           >

@@ -78,7 +78,7 @@ export function PluginTasksBlock({ plugin, onOpenTask }: {
               key={task.id}
               type="button"
               onClick={() => onOpenTask(task)}
-              className="-mx-4 flex min-h-12 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:min-h-11 max-md:px-3"
+              className="card-row -mx-4 flex min-h-12 items-center gap-3 px-4 text-left outline-none max-md:-mx-3 max-md:min-h-11 max-md:px-3"
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-fg">{projectName(task.projectId)}</span>

@@ -1597,8 +1597,12 @@ html.dark {
 .card-row:is(:focus-visible, :has([data-tile-open]:focus-visible))::before {
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
+/* A row wrapped together with what it expands leaves the card's hairlines to the wrapper: the one
+   above steps aside when the row leads the wrapper, the one below when it ends it. */
 .card-row:is(:hover, .card-row-hover, :focus-visible, :has([data-tile-open]:focus-visible)),
-.card-row:is(:hover, .card-row-hover, :focus-visible, :has([data-tile-open]:focus-visible)) + * {
+.card-row:is(:hover, .card-row-hover, :focus-visible, :has([data-tile-open]:focus-visible)) + *,
+.group-card :has(> .card-row:first-child:is(:hover, .card-row-hover, :focus-visible, :has([data-tile-open]:focus-visible))),
+.group-card :has(> .card-row:last-child:is(:hover, .card-row-hover, :focus-visible, :has([data-tile-open]:focus-visible))) + * {
   box-shadow: none;
 }
 html[data-appearance-underlay] body,

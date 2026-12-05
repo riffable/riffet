@@ -112,7 +112,7 @@ export function PluginChannelsBlock({ plugin, disabled, onOpenChannels, onAddBot
                 type="button"
                 disabled={disabled}
                 onClick={() => onOpenChannels(account.id)}
-                className="-mx-4 flex min-h-14 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3"
+                className="card-row -mx-4 flex min-h-14 items-center gap-3 px-4 text-left outline-none max-md:-mx-3 max-md:px-3"
               >
                 <BotAvatar account={account} size="sm" />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{botName(account)}</span>

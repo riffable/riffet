@@ -469,7 +469,7 @@ export function SettingsPage({
                             key={item.id}
                             type="button"
                             onClick={() => void selectMobileSection(item.id)}
-                            className="flex min-h-12 items-center gap-3 px-3 text-left text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+                            className="card-row flex min-h-12 items-center gap-3 px-3 text-left text-fg outline-none"
                           >
                             <item.icon className="size-4 shrink-0 text-fg-3" />
                             <span className="min-w-0 flex-1 text-sm">{item.label}</span>

@@ -114,7 +114,7 @@ export function ChannelsSection() {
             const platform = providerName(providerOf(state, account.kind), i18n.locale, account.kind);
             const displayName = botName(account, platform);
             const tag = account.badge || (multiPlatform && displayName !== platform ? platform : undefined);
-            return <button key={account.id} type="button" onClick={() => openChannel(account.id)} className="-mx-4 flex min-h-14 items-center gap-3 px-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3">
+            return <button key={account.id} type="button" onClick={() => openChannel(account.id)} className="card-row -mx-4 flex min-h-14 items-center gap-3 px-4 text-left outline-none max-md:-mx-3 max-md:px-3">
               <BotAvatar account={account} size="sm" />
               <span className="flex min-w-0 flex-1 items-center gap-2">
                 <span className="truncate text-sm font-medium text-fg">{displayName}</span>

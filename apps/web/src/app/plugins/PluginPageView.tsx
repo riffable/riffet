@@ -348,8 +348,8 @@ function MeterItem({ item, locked, press }: { item: Extract<PluginPageItem, { ki
 function SessionRow({ sessionId, title, detail, value, buttons, plain, navigation }: { sessionId: string; title: ReactNode; detail?: string; value: ReactNode; buttons?: ReactNode; plain: ReactNode; navigation: PageNavigation }) {
   const known = useLists(state => state.sessions.some(session => session.id === sessionId));
   if (!known) return plain;
-  return <div className="-mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
-    <button type="button" onClick={() => navigation.openSession(sessionId)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:pl-3">
+  return <div className="card-row -mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
+    <button type="button" data-tile-open onClick={() => navigation.openSession(sessionId)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left outline-none max-md:pl-3">
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-sm text-fg">{title}</span>
         {detail && <span className="line-clamp-2 text-xs text-fg-3">{detail}</span>}

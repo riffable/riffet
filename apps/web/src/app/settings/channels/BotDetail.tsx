@@ -151,8 +151,8 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onOpe
         const Icon = chat.chatType === 'group' ? IconMessagesSquare : IconUser;
         const name = chat.name || chat.chatId;
         const summary = summarize(chat);
-        return <div key={chat.key} className="-mx-4 flex items-center pr-2 hover:bg-hover max-md:-mx-3 max-md:pr-1">
-          <button type="button" onClick={() => onOpenChat(chat.key)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:px-3">
+        return <div key={chat.key} className="card-row -mx-4 flex items-center pr-2 max-md:-mx-3 max-md:pr-1">
+          <button type="button" data-tile-open onClick={() => onOpenChat(chat.key)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left outline-none max-md:px-3">
             <Icon className="size-4 shrink-0 text-fg-3" />
             <span className="min-w-0 flex-1 truncate text-sm text-fg">{name}</span>
             {summary && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-fg-3">{summary}</span>}

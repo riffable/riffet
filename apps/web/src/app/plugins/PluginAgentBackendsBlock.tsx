@@ -73,7 +73,7 @@ function ProfileRow({ backendId, item, onOpen }: { backendId: NativeBackendId; i
     <button
       type="button"
       onClick={onOpen}
-      className="-mx-4 flex min-h-14 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3"
+      className="card-row -mx-4 flex min-h-14 items-center gap-3 px-4 py-3 text-left outline-none max-md:-mx-3 max-md:px-3"
     >
       <AgentMark backend={backendId} size={16} style={agentMarkStyle(backendId)} className="shrink-0" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
