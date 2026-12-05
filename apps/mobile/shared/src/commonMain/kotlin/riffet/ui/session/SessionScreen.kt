@@ -235,6 +235,8 @@ fun SessionScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     project: Project? = null,
+    /** Remembers the linked servers picked here for the conversation's project; null where nothing is kept. */
+    preferences: riffet.shared.AppPreferences? = null,
     /**
      * Null when the host has no working connection to hand over. Every control that needs to write
      * to the server then renders **dimmed with the reason showing**, never as a button that looks
@@ -1141,9 +1143,20 @@ fun SessionScreen(
                         linkedStatus = linkedStatus,
                         agents = callsOffered,
                         allowServers = allowServers,
-                        onChange = { controller.setToolGroups(it) },
+                        onChange = { next ->
+                            // Only a change of the machines is remembered: switching a plugin here says nothing about them.
+                            val servers = { groups: List<String> -> groups.filter { it.startsWith(riffet.shared.ToolGroups.SERVER_PREFIX) } }
+                            if (!remoteSession && servers(next) != servers(toolGroups)) preferences?.let { saved ->
+                                val scope = if (project?.system == "task-workspace") riffet.shared.ToolGroups.PROJECTLESS_SCOPE else current.projectId
+                                saved.setString(
+                                    riffet.shared.PreferenceKeys.TOOL_SERVERS,
+                                    riffet.shared.ToolGroups.encodeServers(saved.string(riffet.shared.PreferenceKeys.TOOL_SERVERS), scope, next),
+                                )
+                            }
+                            controller.setToolGroups(next)
+                        },
                         extensions = extensions,
-                        footnote = stringResource(Res.string.pickers_tools_next_launch),
+                        footnote = stringResource(Res.string.pickers_tools_next_launch).takeIf { current.terminalId != null },
                         error = detail?.error,
                         enabled = writeBlocked == null,
                         onBack = { sheet = SessionSheet.Settings },

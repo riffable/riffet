@@ -11229,6 +11229,16 @@
         }
       }
     },
+    "Agent 空闲时重启后生效" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies when the agent restarts after it goes idle"
+          }
+        }
+      }
+    },
     "无法读取技能与工具" : {
       "localizations" : {
         "en" : {

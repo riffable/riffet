@@ -625,6 +625,9 @@ export const MODEL_PICKER_BUDGET = {
   storedMaxAgeMs: 24 * 60 * 60_000,
 } as const;
 
+/** Projects whose last linked-server pick a client remembers for its next conversation there; the oldest goes first. */
+export const TOOL_PICKER_BUDGET = { rememberedProjects: 32 } as const;
+
 /** One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md). */
 export const SESSION_MESSAGE_BUDGET = {
   /** Longest message. */

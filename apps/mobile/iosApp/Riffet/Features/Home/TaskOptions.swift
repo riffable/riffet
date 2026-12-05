@@ -329,7 +329,7 @@ struct SessionOptionsView: View {
                             agents: callsOffered(catalog),
                             allowServers: local,
                             extensions: extensionsPick(catalog),
-                            footnote: String(localized: "下次启动时生效", bundle: .riffet),
+                            footnote: current.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效", bundle: .riffet),
                             error: toolsError
                         )
                     }.disabled(pending || current.archivedAt != nil)
@@ -374,12 +374,22 @@ struct SessionOptionsView: View {
         catch { self.error = error.riffetMessage; catalog = nil }
         loading = false
     }
+    private func rememberServers(_ groups: [String]) {
+        let scope = workbench.project(current.projectId)?.system == "task-workspace" ? ToolGroups.shared.PROJECTLESS_SCOPE : current.projectId
+        let key = "riffet.ios.\(workbench.baseURL.absoluteString).tool-groups.servers"
+        AppStateDefaults.store.set(ToolGroups.shared.encodeServers(raw: AppStateDefaults.store.string(forKey: key), scope: scope, groups: groups), forKey: key)
+    }
     private func setTools(_ groups: [String]) { writeLaunchSettings(tools: groups, off: nil) }
     private func setExtensionsOff(_ items: [String]) { writeLaunchSettings(tools: nil, off: items) }
     /// Both lists apply at the next launch and share one writer: the newest pick shows at once, writes go
     /// one at a time, and what is unsent when one answers goes out together in the next request.
     private func writeLaunchSettings(tools: [String]?, off: [String]?) {
-        if let tools { unsentTools = tools; pendingTools = tools }
+        if let tools {
+            // Only a change of the machines is remembered: switching a plugin here says nothing about them.
+            let servers = { (groups: [String]) in groups.filter { $0.hasPrefix(ToolGroups.shared.SERVER_PREFIX) } }
+            if !remoteSession && servers(tools) != servers(self.tools) { rememberServers(tools) }
+            unsentTools = tools; pendingTools = tools
+        }
         if let off { unsentOff = off; pendingOff = off }
         toolsError = nil
         guard !writingTools else { return }

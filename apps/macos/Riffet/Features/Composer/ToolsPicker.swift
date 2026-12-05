@@ -6,6 +6,11 @@ import RiffetKit
 @MainActor @Observable
 final class ToolsPickerModel {
     private static let lastKey = "riffet.tool-groups.last"
+    private static let serverKey = "riffet.tool-groups.servers"
+    /// Mirrors `TOOL_PICKER_BUDGET.rememberedProjects` in packages/contracts/src/budgets.ts.
+    private static let rememberedProjects = 32
+    /// The scope of conversations without a project.
+    static let projectlessScope = "(projectless)"
     private static let loadedFresh: TimeInterval = 60
 
     static let devicePrefix = "device:"
@@ -21,6 +26,8 @@ final class ToolsPickerModel {
     private var loadedKey: String?
     private var loadedAt = Date.distantPast
     private let remembersLastPick: Bool
+    /// Where the linked servers picked here are remembered: the project id, or `projectlessScope`.
+    private var scope: String?
 
     /// The new-conversation page's pick; an open conversation keeps its own on the session.
     private(set) var groups: [String]
@@ -46,9 +53,44 @@ final class ToolsPickerModel {
             || id == sessionMessageGroup
     }
 
-    /// Deliberately excludes `server:*` grants so remote machine access stays opt-in per conversation.
+    /// `server:*` grants are remembered per project (`rememberServers`), not in the general last pick.
     static func isRememberable(_ id: String) -> Bool {
         isPickable(id) && !id.hasPrefix(serverPrefix)
+    }
+
+    private static func serverPicks() -> [(scope: String, groups: [String])] {
+        guard let data = UserDefaults.standard.data(forKey: serverKey),
+              let parsed = try? JSONDecoder().decode([String: [String]].self, from: data) else { return [] }
+        let order = UserDefaults.standard.stringArray(forKey: serverKey + ".order") ?? []
+        let ranked = order.filter { parsed[$0] != nil } + parsed.keys.filter { !order.contains($0) }.sorted()
+        return ranked.map { ($0, (parsed[$0] ?? []).filter { $0.hasPrefix(serverPrefix) }) }
+    }
+
+    /// Keeps the linked servers last picked in `scope`; the scopes picked longest ago are forgotten first.
+    static func rememberServers(_ groups: [String], scope: String) {
+        var picks = serverPicks().filter { $0.scope != scope }
+        let servers = groups.filter { $0.hasPrefix(serverPrefix) }
+        if !servers.isEmpty { picks.append((scope, servers)) }
+        picks = Array(picks.suffix(rememberedProjects))
+        let defaults = UserDefaults.standard
+        if picks.isEmpty {
+            defaults.removeObject(forKey: serverKey)
+            defaults.removeObject(forKey: serverKey + ".order")
+        } else if let data = try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: picks.map { ($0.scope, $0.groups) })) {
+            defaults.set(data, forKey: serverKey)
+            defaults.set(picks.map(\.scope), forKey: serverKey + ".order")
+        }
+    }
+
+    private static func rememberedServers(scope: String) -> [String] {
+        serverPicks().first { $0.scope == scope }?.groups ?? []
+    }
+
+    /// The new-conversation page's project changed: it starts with that project's last servers.
+    func useScope(_ next: String?) {
+        guard remembersLastPick, next != scope else { return }
+        scope = next
+        groups = groups.filter { !$0.hasPrefix(Self.serverPrefix) } + (next.map(Self.rememberedServers) ?? [])
     }
 
     static func isPluginGroup(_ id: String) -> Bool {
@@ -59,12 +101,8 @@ final class ToolsPickerModel {
         groups = next
         if remembersLastPick {
             UserDefaults.standard.set(next.filter(Self.isRememberable), forKey: Self.lastKey)
+            if let scope { Self.rememberServers(next, scope: scope) }
         }
-    }
-
-    /// Drops ephemeral per-conversation `server:*` grants after a conversation is created.
-    func clearServers() {
-        groups = groups.filter { !$0.hasPrefix(Self.serverPrefix) }
     }
 
     /// The tool groups of the plugins that are on, plus any `value` names whose plugin is off now (so the pick can be cleared).
@@ -580,7 +618,7 @@ private struct ToolsRow: View {
     }
 }
 
-/// The open conversation's pick, saved with the session and applied at its next launch.
+/// The open conversation's pick, saved with the session; the server restarts an idle CLI to apply it.
 struct SessionToolsPicker: View {
     let workbench: Workbench
     let session: Session
@@ -588,6 +626,11 @@ struct SessionToolsPicker: View {
     @State private var model = ToolsPickerModel(remember: false)
     @State private var pendingGroups: [String]?
     @State private var pendingOff: [String]?
+
+    private static func scope(_ workbench: Workbench, _ session: Session) -> String? {
+        if workbench.project(session.projectId)?.isTaskWorkspace == true { return ToolsPickerModel.projectlessScope }
+        return session.projectId
+    }
 
     var body: some View {
         let local = !workbench.isRemoteSession(session)
@@ -599,8 +642,13 @@ struct SessionToolsPicker: View {
             allowLocalTools: local,
             allowServers: local,
             groups: pendingGroups ?? session.toolGroups ?? [], off: pendingOff ?? session.extensionsOff ?? [],
-            note: String(localized: "下次启动时生效"),
+            note: session.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效"),
             setGroups: { next in
+                // Only a change of the machines is remembered: switching a plugin here says nothing about them.
+                let servers = { (groups: [String]) in groups.filter { $0.hasPrefix(ToolsPickerModel.serverPrefix) } }
+                if local, servers(next) != servers(pendingGroups ?? session.toolGroups ?? []), let scope = Self.scope(workbench, session) {
+                    ToolsPickerModel.rememberServers(next, scope: scope)
+                }
                 pendingGroups = next
                 Task { await workbench.update(session, toolGroups: next); pendingGroups = nil }
             },

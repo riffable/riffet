@@ -49,6 +49,10 @@ msgstr "Agent startup is taking longer than usual."
 msgid "Agent 正在运行，等它停下后再回退代码"
 msgstr "The agent is running; wait for it to stop before rewinding the code"
 
+#: src/app/terminal/nativeComposerControls.tsx
+msgid "Agent 空闲时重启后生效"
+msgstr "Applies when the Agent restarts after it goes idle"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "Agent 设置"
 msgstr "Agent settings"
@@ -80,10 +84,6 @@ msgstr "Down"
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "下一个匹配"
 msgstr "Next match"
-
-#: src/app/terminal/nativeComposerControls.tsx
-msgid "下次启动时生效"
-msgstr "Applies on next launch"
 
 #: src/app/terminal/TerminalView.tsx
 msgctxt "terminal-interrupt-action"

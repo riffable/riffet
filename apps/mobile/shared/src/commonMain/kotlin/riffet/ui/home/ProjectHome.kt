@@ -334,6 +334,11 @@ fun ProjectHome(
 
     // The configuration follows the server's settings while the page is up; an unchanged key reads
     // nothing, so coming back to the tab costs no request.
+    LaunchedEffect(configs, activeProject?.id, activeProject?.system) {
+        configs.task.useServerScope(
+            activeProject?.let { if (it.system == "task-workspace") ToolGroups.PROJECTLESS_SCOPE else it.id },
+        )
+    }
     LaunchedEffect(configs, activeProject?.id, list.settings, list.backendRevision, activeServerId) {
         if (activeProject != null || activeServerId.isNotEmpty()) {
             configs.task.sync(activeProject?.id, list.settings, list.backendRevision, activeServerId)
@@ -852,7 +857,6 @@ private fun HomeContent(
                 references = emptyList()
                 thumbnails = emptyMap()
                 drafts?.save(draftId, draft)
-                if (!isMemberComposer) config.clearServerToolGroups()
                 assistant?.onStarted?.invoke(config.backendId, config.profileId, config.model)
                 onOpenSession(session)
             } catch (cancellation: CancellationException) {
@@ -1271,19 +1275,28 @@ internal class HomeConfig(
     /** Saves a pick as the agent's default so the next conversation starts on it; only the task composer does. */
     private val remembersPicks: Boolean = false,
 ) {
+    private var serverScope: String? = null
+
     /** The phones the next session may control: what the last one on this device was given, read before the first frame. */
     var toolGroups by mutableStateOf(ToolGroups.decode(preferences?.string(PreferenceKeys.TOOL_GROUPS)))
         private set
 
+    /** The composer's project changed: the linked servers last picked there replace the previous project's. */
+    fun useServerScope(next: String?) {
+        if (preferences == null || next == serverScope) return
+        serverScope = next
+        toolGroups = ToolGroups.picks(
+            toolGroups.filterNot { it.startsWith(ToolGroups.SERVER_PREFIX) } +
+                ToolGroups.decodeServers(preferences.string(PreferenceKeys.TOOL_SERVERS), next),
+        )
+    }
+
     fun pickToolGroups(groups: List<String>) {
         toolGroups = ToolGroups.picks(groups)
         preferences?.setString(PreferenceKeys.TOOL_GROUPS, ToolGroups.encode(groups))
-    }
-
-    /** Clears one-shot `server:*` grants kept in memory after a regular conversation is created. */
-    fun clearServerToolGroups() {
-        val next = toolGroups.filterNot { it.startsWith(ToolGroups.SERVER_PREFIX) }
-        if (next.size != toolGroups.size) toolGroups = next
+        serverScope?.let { scope ->
+            preferences?.setString(PreferenceKeys.TOOL_SERVERS, ToolGroups.encodeServers(preferences.string(PreferenceKeys.TOOL_SERVERS), scope, groups))
+        }
     }
 
     var backends by mutableStateOf<List<NativeBackendCatalogEntry>>(emptyList())

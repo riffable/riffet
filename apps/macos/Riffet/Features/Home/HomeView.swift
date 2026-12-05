@@ -52,6 +52,12 @@ struct HomeView: View {
     @State private var prewarm = PrewarmLease()
 
     private var quickChat: Bool { workbench.homeIsQuickChat }
+    /// Where this page's linked servers are remembered; quick chat offers none.
+    private var pickScope: String? {
+        if quickChat { return nil }
+        if projectless || project?.isTaskWorkspace == true { return ToolsPickerModel.projectlessScope }
+        return project?.id
+    }
     private var toolsScope: String { "\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")" }
     private var taskProject: Project? { workbench.project(workbench.homeTaskProjectId) }
     private var taskGit: GitStatusModel? { taskProject.map { GitStatusModel.model(for: $0.id) } }
@@ -136,6 +142,7 @@ struct HomeView: View {
                 applyPrefill()
                 restorePendingCreation()
             }
+            .onChange(of: pickScope, initial: true) { _, scope in tools.useScope(scope) }
             .onChange(of: workbench.settings) { previous, _ in
                 let hadDefaults = defaultsApplied
                 applyDefaults(previous: previous)
@@ -771,7 +778,6 @@ struct HomeView: View {
                 guard UserDefaults.standard.synchronize() else { throw SettingsFailure(String(localized: "无法保存任务草稿")) }
                 try workbench.store.acknowledgePreparedCreation(id: request.id)
                 pendingCreation = nil
-                tools.clearServers()
             } catch {
                 if ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.creationRejectedBeforeAcceptance == true,
                    let request = pendingCreation {

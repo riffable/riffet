@@ -2,6 +2,11 @@ package riffet.shared
 
 import riffet.contracts.LinkedServerStatus
 import riffet.contracts.ServerInfo
+import riffet.contracts.TOOL_PICKER_BUDGET_REMEMBERED_PROJECTS
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 
 /*
  * The tool groups a conversation's agent is launched with (docs/DEVICES.md §2, docs/AGENT-CALLS.md,
@@ -117,13 +122,36 @@ object ToolGroups {
     }
 
     /**
-     * The last pick, as kept in the local preferences. Deliberately excludes `server:*` grants so remote
-     * machine access stays opt-in per conversation (same as web's `lastToolGroups`).
+     * The last pick, as kept in the local preferences. `server:*` grants are left out: they are remembered per
+     * project (see [decodeServers]), so another project's conversations do not inherit a machine.
      */
     fun decode(raw: String?): List<String> = picks(raw?.split(',')).filterNot { it.startsWith(SERVER_PREFIX) }
 
     fun encode(groups: List<String>): String? =
         picks(groups).filterNot { it.startsWith(SERVER_PREFIX) }.joinToString(",").ifEmpty { null }
+
+    /** The scope of conversations without a project (the `task-workspace` system project). */
+    const val PROJECTLESS_SCOPE = "(projectless)"
+
+    private val serverPicksSerializer = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
+
+    private fun readServerPicks(raw: String?): Map<String, List<String>> =
+        runCatching { Json.decodeFromString(serverPicksSerializer, raw ?: "{}") }.getOrDefault(emptyMap())
+
+    /** The linked servers last picked in [scope] (a project id or [PROJECTLESS_SCOPE]), from the stored [raw] map. */
+    fun decodeServers(raw: String?, scope: String?): List<String> =
+        scope?.let { servers(readServerPicks(raw)[it]) }.orEmpty()
+
+    /**
+     * The stored map after [groups]' linked servers were picked in [scope]: that scope moves to the end, an empty pick
+     * removes it, and the scopes picked longest ago are dropped beyond the cap. Null when nothing is left to keep.
+     */
+    fun encodeServers(raw: String?, scope: String, groups: List<String>): String? {
+        val picks = readServerPicks(raw).filterKeys { it != scope }.toMutableMap()
+        servers(groups).takeIf { it.isNotEmpty() }?.let { picks[scope] = it }
+        val kept = picks.entries.toList().takeLast(TOOL_PICKER_BUDGET_REMEMBERED_PROJECTS).associate { it.key to it.value }
+        return if (kept.isEmpty()) null else Json.encodeToString(serverPicksSerializer, kept)
+    }
 }
 
 /** One plugin's agent tools as the picker lists them; [enabled] is false for a picked group whose plugin is off. */

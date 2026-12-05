@@ -47,6 +47,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 - 令牌模式下被拒、反向代理后无法登录：`apps/server/src/auth.ts#proxiedRequest` 与 `apps/server/src/routes/auth.ts` 里的 Host 校验，错误码在响应体的 `code` 上。
 - 手机换地址后找不到服务：`POST /api/devices/prove`（`apps/server/src/routes/devices.ts`），以及配对二维码里的 `hosts`（`apps/server/src/routes/auth.ts`）。
 - 文件面板的 HTML 预览里样式、脚本或链接返回 401：令牌已过期（约 13 小时，页面导航时面板会自动换新）或签发它的登录已退出，重新打开文件即重新签发（`apps/server/src/auth.ts#issueFileSite`）；返回 404 先看路径是否以 `.` 开头或跳出了页面所在文件夹（`apps/server/src/workspace/index.ts#siteFile`）。
+- 对话里改了「技能与工具」，Agent 仍说没有那个工具或找不到那台机器：工具列表只在 CLI 启动时读一次（Riffet MCP 声明 `listChanged: false`）。`sessions.ts#patchSession` 对带 `relaunchesForPendingConfig` 的后端置 `configPending`，其余调 `restartWhenRested` 等空闲停掉 CLI；查 CLI 是否真的重启过，Codex 看 rollout 里最近一次 `additional_tools` 是否含新工具。
 - 自动化页「最近运行」出现找不到名字的记录：`/api/automation-runs` 与 `/api/automations` 共用 `orchestration.ts` 里的 `listedAutomations` 过滤；已执行的唤醒和稍后发送不在列表里，它们的运行记录也不能返回。
 - 浏览器崩溃报告：服务日志 `[riffet] browser crash report received`（`browser-diagnostics.ts`）。
 - 终端交互归因：服务日志 `[riffet] native interaction` / `[riffet] native interaction failed` 记录会话、交互 id、动作、来源与设备（`native.ts`）。

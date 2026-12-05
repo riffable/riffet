@@ -197,7 +197,7 @@
     <string name="pickers_tools_default">Default</string>
     <string name="pickers_tools_count">%1$d on</string>
     <string name="pickers_tools_off">Off</string>
-    <string name="pickers_tools_next_launch">Takes effect on next launch</string>
+    <string name="pickers_tools_next_launch">Applies when the agent restarts after it goes idle</string>
     <string name="pickers_tools_closed">%1$d off</string>
     <string name="pickers_tools_count_closed">%1$d on · %2$d off</string>
     <string name="pickers_tools_mcp">MCP</string>

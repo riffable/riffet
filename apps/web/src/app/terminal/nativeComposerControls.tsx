@@ -10,7 +10,7 @@ import { backendSelection, launchSelection, sessionBackend } from '@/lib/backend
 import { modelUsageAliases, type Choice } from '../session/model';
 import { ModelPicker, type ModelProviderChoices } from '../session/ModelPicker';
 import { ApprovalPicker, ApprovalSummary } from '../session/ApprovalPicker';
-import { ToolsPicker, offersExtensionToggles, offersRiffetTools, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
+import { PROJECTLESS_PICK_SCOPE, ToolsPicker, offersExtensionToggles, offersRiffetTools, rememberServerGroups, serverGroups, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
 import type { AgentMentionSource } from '../session/agentMentions';
 import { useCatalog, useLists } from '../state/stores';
 
@@ -203,7 +203,19 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
       note={paneAnswers && busy ? t`本轮结束后生效` : undefined}
     />
   ) : undefined), [backendCapabilities, mobileViewport, approval, changeApproval, mode, changeMode, pickersBlocked, paneAnswers, busy, t]);
-  const [toolGroupsValue, changeToolGroups] = useSessionPick(session, 'toolGroups', NO_TOOL_GROUPS, onSessionChanged, onError);
+  const [toolGroupsValue, changeSessionToolGroups] = useSessionPick(session, 'toolGroups', NO_TOOL_GROUPS, onSessionChanged, onError);
+  // A linked server picked here is what the project's next conversation starts with too; a conversation opened
+  // without a project sits in a system project of its own, so it shares the scope of those.
+  const projectSystem = useLists((state) => state.projects.find((item) => item.id === session.projectId)?.system);
+  const pickScope = projectSystem === 'task-workspace' ? PROJECTLESS_PICK_SCOPE : session.projectId;
+  const changeToolGroups = useCallback((next: ToolGroupId[]) => {
+    // Only a change of the machines is remembered: switching a plugin here says nothing about them.
+    const servers = (groups: readonly string[]) => serverGroups(groups).join(',');
+    if (!remoteSession && servers(next) !== servers(toolGroupsValue)) rememberServerGroups(pickScope, next);
+    changeSessionToolGroups(next);
+  }, [changeSessionToolGroups, remoteSession, pickScope, toolGroupsValue]);
+  // A running CLI is restarted once it rests to take the change; one not running yet starts with it.
+  const toolsFootnote = session.terminalId ? t`Agent 空闲时重启后生效` : undefined;
   const [extensionsOffValue, changeExtensionsOff] = useSessionPick(session, 'extensionsOff', NO_EXTENSIONS_OFF, onSessionChanged, onError);
   const pluginToolRows = usePluginToolGroups(toolGroupsValue).rows.length;
   const linkableServersOffered = useLinkableServers(toolGroupsValue, !archived && !remoteSession).offered;
@@ -222,8 +234,8 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     [callsOffered, session.projectId, catalogBackends, teamMembers, session.agentMemberId],
   );
   const toolsPicker = useMemo(() => (!archived && (phonesOffered || extensionsOffered || callsOffered)
-    ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} agents={callsOffered} servers={!remoteSession} onError={onError} footnote={t`下次启动时生效`} />
-    : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, extensionPick, remoteSession, toolGroupsValue, changeToolGroups, onError, t]);
+    ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} agents={callsOffered} servers={!remoteSession} onError={onError} footnote={toolsFootnote} />
+    : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, extensionPick, remoteSession, toolGroupsValue, changeToolGroups, onError, toolsFootnote]);
   const modelPicker = useMemo(() => (backendCapabilities?.supportsModelSelection
     ? <NativeModelPicker session={session} catalog={catalog} continuations={continuations} profiles={profiles} providerLabel={providerLabel} loading={catalogLoading && !catalog.length} refreshing={catalogLoading} catalogError={catalogError} disabled={pickersBlocked} {...(pickerBlocked ? { blockedReason: pickerBlocked } : {})} onError={onError} onSessionChanged={onSessionChanged} onSwitchingChange={onSwitchingModel} onRememberModel={onRememberModel} refreshCatalog={onRetryCatalog} />
     : undefined), [backendCapabilities?.supportsModelSelection, session, catalog, continuations, profiles, providerLabel, catalogLoading, catalogError, pickersBlocked, pickerBlocked, onError, onSessionChanged, onSwitchingModel, onRememberModel, onRetryCatalog]);

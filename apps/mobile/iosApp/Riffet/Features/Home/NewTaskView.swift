@@ -34,7 +34,7 @@ struct NewTaskView: View {
     @State private var sending = false
     @State private var discardPending = false
     @State private var toolDevices = ToolDevices()
-    @State private var remembered: [String]?
+    @State private var remembered: (scope: String?, groups: [String])?
     /// Per-member tool-group override; kept separate from the regular conversation preference.
     @State private var memberToolPick: (key: String, groups: [String])?
     /// MCP servers and Skills switched off for this task only; a new one starts with everything on.
@@ -129,7 +129,17 @@ struct NewTaskView: View {
     }
     private var memberToolsEdited: Bool { isMemberComposer && memberToolPick?.key == memberToolsKey }
     /// The last pick on this device; only the phones/plugins available now are shown and sent.
-    private var rememberedTools: [String] { remembered ?? ToolGroups.shared.decode(raw: UserDefaults.standard.string(forKey: toolsKey)) }
+    private var serversKey: String { toolsKey + ".servers" }
+    /// Where linked servers are remembered: the project, or one shared scope for conversations without a project.
+    private var serverScope: String? {
+        guard let project else { return nil }
+        return project.system == "task-workspace" ? ToolGroups.shared.PROJECTLESS_SCOPE : project.id
+    }
+    private var rememberedTools: [String] {
+        if let remembered, remembered.scope == serverScope { return remembered.groups }
+        return ToolGroups.shared.picks(groups: ToolGroups.shared.decode(raw: UserDefaults.standard.string(forKey: toolsKey))
+            + ToolGroups.shared.decodeServers(raw: AppStateDefaults.store.string(forKey: serversKey), scope: serverScope))
+    }
     private var rawTools: [String] {
         if isMemberComposer {
             if let pick = memberToolPick, pick.key == memberToolsKey { return pick.groups }
@@ -176,8 +186,11 @@ struct NewTaskView: View {
             memberToolPick = (key: memberToolsKey, groups: cleaned)
             return
         }
-        remembered = cleaned
+        remembered = (serverScope, cleaned)
         UserDefaults.standard.set(ToolGroups.shared.encode(groups: groups), forKey: toolsKey)
+        if let scope = serverScope {
+            AppStateDefaults.store.set(ToolGroups.shared.encodeServers(raw: AppStateDefaults.store.string(forKey: serversKey), scope: scope, groups: groups), forKey: serversKey)
+        }
     }
     private var contextKey: String { "\(activeServerID)|\(backend.name)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
     var body: some View {
@@ -708,12 +721,6 @@ struct NewTaskView: View {
             draft.save()
             try workbench.store.acknowledgePreparedCreation(id: request.id)
             draft.pendingCreationID = nil
-            // Clear one-shot `server:*` grants kept in memory so the next regular conversation starts clean.
-            if !isMemberComposer, let current = remembered {
-                let prefix = ToolGroups.shared.SERVER_PREFIX
-                let trimmed = current.filter { !$0.hasPrefix(prefix) }
-                if trimmed.count != current.count { remembered = trimmed }
-            }
             writing = false
             // Every device opens the assistant's composer on what this one started with.
             if let member, let api = workbench.api {

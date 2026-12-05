@@ -1070,6 +1070,7 @@ internal fun Workbench(
                     writeScope = scope,
                     onBack = back,
                     project = list.projects.firstOrNull { it.id == open.projectId },
+                    preferences = preferences,
                     api = api,
                     controller = controller,
                     context = store.context.collectAsState().value,
@@ -1520,7 +1521,7 @@ internal sealed interface TeamPage {
 }
 
 /** Navigation and unsent content belong to the server; appearance remains device-wide. */
-private val serverScopedKeys = setOf(PreferenceKeys.SESSION, PreferenceKeys.PROJECT, PreferenceKeys.TOOL_GROUPS)
+private val serverScopedKeys = setOf(PreferenceKeys.SESSION, PreferenceKeys.PROJECT, PreferenceKeys.TOOL_GROUPS, PreferenceKeys.TOOL_SERVERS)
 
 private fun serverPreferences(preferences: AppPreferences, origin: String?): AppPreferences {
     val prefix = "server:${origin.orEmpty()}:"

@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Changing Skills & Tools in a conversation that has started (such as ticking a linked machine) now reaches Codex, Cursor and the other Agents: they restart once idle with the new selection instead of keeping their old tools and saying they cannot find that machine. The menu notes that the change applies when the Agent restarts after it goes idle.
+- Linked machines ticked in Skills & Tools carry over to new conversations in the same project. The menu is grouped into collaboration, plugins, devices, linked machines, MCP and Skills, with an icon on every row (Web, Mac, Android, iPhone).
 - An Agent @-mentioned in a draft stays marked after switching conversations and back, and is still called when sent, instead of turning into plain text that calls nothing (Web).
 - Background tasks in a conversation's side column take one line each, with the state beside the time; details show on hover or when opened (Web).
 - On a Cursor gateway, Stop works from the moment a turn shows as running instead of failing in its first seconds.

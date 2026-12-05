@@ -197,7 +197,7 @@
     <string name="pickers_tools_default">默认</string>
     <string name="pickers_tools_count">%1$d 项</string>
     <string name="pickers_tools_off">未开启</string>
-    <string name="pickers_tools_next_launch">下次启动时生效</string>
+    <string name="pickers_tools_next_launch">Agent 空闲时重启后生效</string>
     <string name="pickers_tools_closed">已关 %1$d</string>
     <string name="pickers_tools_count_closed">%1$d 项 · 已关 %2$d</string>
     <string name="pickers_tools_mcp">MCP</string>

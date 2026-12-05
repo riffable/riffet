@@ -1985,12 +1985,12 @@
         }
       }
     },
-    "下次启动时生效": {
+    "Agent 空闲时重启后生效": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Applies at next launch"
+            "value": "Applies when the agent restarts after it goes idle"
           }
         }
       }

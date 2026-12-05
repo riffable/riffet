@@ -761,6 +761,10 @@ msgstr "Assistant"
 msgid "匹配 {0}"
 msgstr "Matched {0}"
 
+#: src/app/session/ToolsPicker.tsx
+msgid "协作"
+msgstr "Collaboration"
+
 #. placeholder {0}: formatBytes(MAX_ATTACHMENT_BYTES)
 #. placeholder {1}: file.name
 #: src/app/session/composerAttachmentIntake.ts
@@ -1559,10 +1563,6 @@ msgstr "Member"
 msgid "成员与模型"
 msgstr "Members and models"
 
-#: src/app/session/ToolsPicker.tsx
-msgid "手机"
-msgstr "Phones"
-
 #: src/app/session/Attempts.tsx
 msgid "打开"
 msgstr "Open"
@@ -1657,6 +1657,7 @@ msgstr "Request excerpt: {0}"
 msgid "提问节选：{content}"
 msgstr "Request excerpt: {content}"
 
+#: src/app/session/ToolsPicker.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "插件"
 msgstr "Plugins"
@@ -2669,6 +2670,10 @@ msgstr "Rules"
 #: src/app/session/SessionAside.tsx
 msgid "计划"
 msgstr "Plan"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "设备"
+msgstr "Devices"
 
 #: src/app/session/useSessionReturn.ts
 msgid "设置"

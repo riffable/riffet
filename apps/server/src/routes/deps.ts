@@ -55,6 +55,8 @@ export interface RouteDeps {
   assistantRuns?: () => AssistantRuns | undefined;
   /** Restarts the 助理's main conversation's CLI once it rests, so it loads what its launch gained (a pack). */
   restartAssistant?: () => void;
+  /** Stops a conversation's CLI once it rests, so its next message starts it with what changed in its launch. */
+  restartWhenRested?: (sessionId: string) => void;
   /** IM channels: accounts, bound users and chats (docs/design/channels.md). */
   channels: ChannelService;
   /** Links to other servers (docs/SERVER-LINKS.md); made after the routes' dependencies. */

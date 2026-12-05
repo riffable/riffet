@@ -390,7 +390,11 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   // pending launch change (as for a model switch) is told there is one; a running turn is never interrupted.
   const launched=store.getSession(id) as unknown as Record<string,unknown>;
   const launchChanged=['toolGroups','extensionsOff'].some(key=>key in patch&&JSON.stringify(patch[key]??[])!==JSON.stringify(launched[key]??[]));
-  if(launchChanged&&launched.terminalId&&nativeBackends.registry.require(store.getSession(id).backendId??'cursor').traits?.relaunchesForPendingConfig)patch.configPending=true;
+  const relaunchesItself=Boolean(nativeBackends.registry.require(store.getSession(id).backendId??'cursor').traits?.relaunchesForPendingConfig);
+  if(launchChanged&&launched.terminalId&&relaunchesItself)patch.configPending=true;
+  // Any other backend keeps its running CLI, and an app-server keeps the thread loaded with the tools it was
+  // given, so the CLI is stopped once it rests and the next message starts it again with the new pick.
+  const restartAfterPatch=launchChanged&&Boolean(launched.terminalId)&&!relaunchesItself;
   // Fence new submissions and cancel uncommitted inputs before waiting for a startup worker.
   const archived=body.archived?sessionCommands.beginArchive(id):undefined;
   try{
@@ -423,6 +427,7 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     // An archived conversation keeps no Riffet MCP credential.
     if(session.archivedAt)deps.riffetMcp.revoke(id);
     if(body.title!==undefined&&!session.archivedAt)renameNative(session);
+    if(restartAfterPatch&&!session.archivedAt)deps.restartWhenRested?.(id);
     return session;
   });}finally{archived?.();}
 }

@@ -80,6 +80,8 @@ object PreferenceKeys {
     const val THEME_ID = "theme-id"
     /** The phones the last new conversation was given; device ids belong to one server, so this key is per server. */
     const val TOOL_GROUPS = "tool-groups-last"
+    /** The linked servers last picked per project (`ToolGroups.encodeServers`); project ids belong to one server too. */
+    const val TOOL_SERVERS = "tool-groups-servers"
     /** `voice` while the composer is in voice mode on this device; see [riffet.ui.composer.ComposerVoiceMode]. */
     const val COMPOSER_INPUT_MODE = "composer-input-mode"
 }

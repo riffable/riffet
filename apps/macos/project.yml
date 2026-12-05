@@ -49,6 +49,8 @@ targets:
       - path: Riffet
         excludes:
           - "Resources/LaunchAgents/**"
+          # Module notes for people and agents, not app resources; two with one name break the copy step.
+          - "**/AGENTS.md"
           # Copied as a folder so the texts keep Contents/Resources/Licenses/ in the bundle.
           - "Resources/Licenses/**"
       - path: Riffet/Resources/Licenses

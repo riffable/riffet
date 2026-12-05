@@ -1,19 +1,26 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AGENT_CALL_TOOL_GROUP, SESSION_MESSAGE_TOOL_GROUP, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type ServerInfo, type ToolGroupId } from '@contracts';
-import { IconPuzzle } from '@/components/icons';
+import { AGENT_CALL_TOOL_GROUP, SESSION_MESSAGE_TOOL_GROUP, TOOL_PICKER_BUDGET, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type PluginDescriptor, type ServerInfo, type ToolGroupId } from '@contracts';
+import type { IconComponent } from '@riffet/plugin-web';
+import { IconBot, IconCircleAlert, IconLaptop, IconMessagesSquare, IconPuzzle, IconRotateCw, IconServer, IconSmartphone, IconSparkle, IconWrench } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { localizedText, usePlugins } from '@/lib/plugins';
+import { knownViewIcon } from '@/plugins/registry';
+import { viewIcon } from '@/plugins/viewIcons';
 import { useLists, useStores } from '../state/stores';
 import { whenIdle } from './useEarlierHistory';
-import { cn, errorMessage } from '@/lib/utils';
+import { cn, errorMessage, readStored, writeStored } from '@/lib/utils';
 import { boundedCache } from '@/lib/bounded-cache';
 import { registerBounded } from '@/lib/cache-registry';
 
 const LAST_PICK_KEY = 'riffet.tool-groups.last';
+/** `{ [projectId]: server:* groups }`, in the order the projects were last picked in. */
+const SERVER_PICK_KEY = 'riffet.tool-groups.servers';
+/** Where the linked servers of conversations without a project are remembered; no project id has this form. */
+export const PROJECTLESS_PICK_SCOPE = '(projectless)';
 const DEVICE_PREFIX = 'device:';
 const SERVER_PREFIX = 'server:';
 
@@ -57,31 +64,64 @@ export function useLinkableServers(value: readonly string[], enabled = true): { 
  * The tool groups of the plugins that are on, plus any the value already names whose plugin is off now
  * (so the pick can be cleared). `available` lists only the usable ones.
  */
-export function usePluginToolGroups(value: readonly string[]): { rows: Array<{ id: ToolGroupId; name: string; off: boolean }>; available: ToolGroupId[] } {
+export function usePluginToolGroups(value: readonly string[]): { rows: Array<{ id: ToolGroupId; name: string; off: boolean; icon: IconComponent }>; available: ToolGroupId[] } {
   const plugins = usePlugins();
-  const rows: Array<{ id: ToolGroupId; name: string; off: boolean }> = [];
+  const rows: Array<{ id: ToolGroupId; name: string; off: boolean; icon: IconComponent }> = [];
   for (const plugin of plugins ?? []) {
     for (const group of plugin.declared?.agentTools ?? []) {
       const id = group.id as ToolGroupId;
-      if (plugin.enabled || value.includes(id)) rows.push({ id, name: localizedText(group.title) ?? group.id, off: !plugin.enabled });
+      if (plugin.enabled || value.includes(id)) rows.push({ id, name: localizedText(group.title) ?? group.id, off: !plugin.enabled, icon: pluginGlyph(plugin) });
     }
   }
   return { rows, available: rows.filter((row) => !row.off).map((row) => row.id) };
 }
 
-/**
- * A new conversation starts with what the last one on this browser was given, deliberately excluding
- * `server:*` grants so remote machine access is always opt-in per conversation.
- */
-export function lastToolGroups(): ToolGroupId[] {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(LAST_PICK_KEY) ?? '[]') as unknown;
-    return Array.isArray(parsed) ? pickedGroups(parsed.filter((item): item is string => typeof item === 'string')).filter((id) => !id.startsWith(SERVER_PREFIX)) : [];
-  } catch { return []; }
+/** A tool group has no glyph of its own on the web; its plugin's first view with one stands for it. */
+function pluginGlyph(plugin: PluginDescriptor): IconComponent {
+  for (const view of plugin.declared?.views ?? []) {
+    const known = knownViewIcon(view.id);
+    if (known || view.icon?.svg) return viewIcon({ id: view.id, icon: known ?? 'wrench', iconSvg: !known && Boolean(view.icon?.svg) });
+  }
+  return IconPuzzle;
 }
 
-export function rememberToolGroups(groups: readonly ToolGroupId[]): void {
-  try { window.localStorage.setItem(LAST_PICK_KEY, JSON.stringify(pickedGroups(groups).filter((id) => !id.startsWith(SERVER_PREFIX)))); } catch { /* Storage may be unavailable. */ }
+type ServerPicks = Record<string, ToolGroupId[]>;
+
+function readServerPicks(): ServerPicks {
+  try {
+    const parsed = JSON.parse(readStored(SERVER_PICK_KEY) || '{}') as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).flatMap(([projectId, groups]) => Array.isArray(groups)
+      ? [[projectId, serverGroups(groups.filter((item): item is string => typeof item === 'string'))]] : []));
+  } catch { return {}; }
+}
+
+/**
+ * A new conversation starts with what the last one on this browser was given. Linked servers are remembered per
+ * project only (docs/SERVER-LINKS.md §8): another project's conversations do not inherit a machine.
+ */
+export function lastToolGroups(projectId?: string): ToolGroupId[] {
+  let general: ToolGroupId[] = [];
+  try {
+    const parsed = JSON.parse(readStored(LAST_PICK_KEY) || '[]') as unknown;
+    if (Array.isArray(parsed)) general = pickedGroups(parsed.filter((item): item is string => typeof item === 'string')).filter((id) => !id.startsWith(SERVER_PREFIX));
+  } catch { /* Storage may be unavailable. */ }
+  return projectId ? [...general, ...(readServerPicks()[projectId] ?? [])] : general;
+}
+
+/** Keeps the linked servers last picked in [projectId] (or `PROJECTLESS_PICK_SCOPE`); the projects picked longest ago are forgotten first. */
+export function rememberServerGroups(projectId: string, groups: readonly string[]): void {
+  const picks = readServerPicks();
+  delete picks[projectId];
+  const servers = serverGroups(groups);
+  if (servers.length) picks[projectId] = servers;
+  const kept = Object.entries(picks).slice(-TOOL_PICKER_BUDGET.rememberedProjects);
+  writeStored(SERVER_PICK_KEY, kept.length ? JSON.stringify(Object.fromEntries(kept)) : undefined);
+}
+
+export function rememberToolGroups(groups: readonly ToolGroupId[], projectId?: string): void {
+  writeStored(LAST_PICK_KEY, JSON.stringify(pickedGroups(groups).filter((id) => !id.startsWith(SERVER_PREFIX))));
+  if (projectId) rememberServerGroups(projectId, groups);
 }
 
 /*
@@ -244,13 +284,15 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
   /** Absent when the backend cannot switch extensions or the conversation has no project to read them from. */
   extensions?: ExtensionPick;
   disabled?: boolean;
-  /** Shown under the rows, for a selection that does not apply to the running CLI. */
+  /** Shown under the rows once something is switched, for a change the running CLI does not have yet. */
   footnote?: string;
   onError?: (message: string) => void;
 }) {
   const { t } = useLingui();
   const inMenu = useContext(ToolsPickerInMenu);
   const [open, setOpen] = useState(false);
+  // Whether something was switched since the menu opened; the footnote is about that change.
+  const [changed, setChanged] = useState(false);
   const picked = pickedGroups(value);
   const { phones } = useControllablePhones(value);
   const pluginGroups = usePluginToolGroups(value);
@@ -286,7 +328,7 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
   const offCount = off.filter((item) => (extensions?.toggles.mcp && item.startsWith(MCP_PREFIX)) || (extensions?.toggles.skills && item.startsWith(SKILL_PREFIX))).length;
 
   const label = t`技能与工具`;
-  const rows = phones.map((device) => ({ id: phoneGroup(device.id), name: t`控制 ${device.name}`, offline: !device.online }));
+  const rows = phones.map((device) => ({ id: phoneGroup(device.id), name: t`控制 ${device.name}`, offline: !device.online, icon: device.platform === 'mac' ? IconLaptop : IconSmartphone }));
   const serverRows = linkedServers.servers.map((server) => {
     const online = server.online && linkedStatus[server.id] !== 'offline';
     const status = !online ? t`离线` : !server.compatible ? t`版本不兼容` : !server.outbound ? t`未允许` : undefined;
@@ -301,76 +343,79 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
   const n = offCount;
   // With switches and nothing changed, everything installed is on: 默认, not 未开启.
   const summary = [count ? t`${count} 项` : '', offCount ? t`已关 ${n}` : ''].filter(Boolean).join(' · ') || (extensions ? t`默认` : t`未开启`);
-  const checkboxRow = (key: string, checked: boolean, name: string, onCheckedChange: (on: boolean) => void, trailing?: ReactNode) => (
-    <DropdownMenuCheckboxItem key={key} checked={checked} textValue={name} onCheckedChange={onCheckedChange} onSelect={(event) => event.preventDefault()}>
+  const checkboxRow = (key: string, Icon: IconComponent, checked: boolean, name: string, onCheckedChange: (on: boolean) => void, trailing?: ReactNode) => (
+    <DropdownMenuCheckboxItem key={key} checked={checked} textValue={name} onCheckedChange={(on) => { setChanged(true); onCheckedChange(on); }} onSelect={(event) => event.preventDefault()}>
+      <Icon />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       {trailing}
     </DropdownMenuCheckboxItem>
   );
+  const note = (text: string) => <span className="max-w-28 shrink-0 truncate text-xs text-fg-3">{text}</span>;
+  // Each kind is a section of its own, separated by a rule; a section with nothing to pick is left out.
+  const sections: Array<{ key: string; title: string; rows: ReactNode[] }> = [
+    {
+      key: 'riffet', title: t`协作`, rows: agents ? [
+        checkboxRow(AGENT_CALL_TOOL_GROUP, IconBot, picked.includes(AGENT_CALL_TOOL_GROUP), t`调用其他 Agent`, (on) => toggle(AGENT_CALL_TOOL_GROUP, on)),
+        checkboxRow(SESSION_MESSAGE_TOOL_GROUP, IconMessagesSquare, picked.includes(SESSION_MESSAGE_TOOL_GROUP), t`给其他会话发消息`, (on) => toggle(SESSION_MESSAGE_TOOL_GROUP, on)),
+      ] : [],
+    },
+    { key: 'plugins', title: t`插件`, rows: pluginGroups.rows.map((row) => checkboxRow(row.id, row.icon, picked.includes(row.id), row.name, (on) => toggle(row.id, on), row.off && note(t`已停用`))) },
+    { key: 'devices', title: t`设备`, rows: rows.map((row) => checkboxRow(row.id, row.icon, picked.includes(row.id), row.name, (on) => toggle(row.id, on), row.offline && note(t`离线`))) },
+    {
+      key: 'servers', title: t`互联机器`, rows: serverRows.map((row) => checkboxRow(
+        row.id, IconServer, picked.includes(row.id), row.name, (on) => toggle(row.id, on),
+        row.status ? note(row.status) : row.alias && row.alias !== row.name && <span className="max-w-28 shrink-0 truncate font-mono text-2xs text-fg-4">{row.alias}</span>,
+      )),
+    },
+    {
+      key: 'mcp', title: t`MCP`, rows: mcpRows.map((name) => {
+        const tools = toolCount.get(name);
+        return checkboxRow(`${MCP_PREFIX}${name}`, IconWrench, !off.includes(`${MCP_PREFIX}${name}`), name, (on) => toggleExtension(`${MCP_PREFIX}${name}`, !on),
+          tools !== undefined && <span className="shrink-0 text-xs tabular-nums text-fg-3">{tools}</span>);
+      }),
+    },
+    { key: 'skills', title: t`Skills`, rows: skillRows.map((name) => checkboxRow(`${SKILL_PREFIX}${name}`, IconSparkle, !off.includes(`${SKILL_PREFIX}${name}`), name, (on) => toggleExtension(`${SKILL_PREFIX}${name}`, !on))) },
+  ].filter((section) => section.rows.length > 0);
   const items = (
     <>
-      {agents && checkboxRow(AGENT_CALL_TOOL_GROUP, picked.includes(AGENT_CALL_TOOL_GROUP), t`调用其他 Agent`, (on) => toggle(AGENT_CALL_TOOL_GROUP, on))}
-      {agents && checkboxRow(SESSION_MESSAGE_TOOL_GROUP, picked.includes(SESSION_MESSAGE_TOOL_GROUP), t`给其他会话发消息`, (on) => toggle(SESSION_MESSAGE_TOOL_GROUP, on))}
-      {pluginGroups.rows.map((row) => checkboxRow(
-        row.id,
-        picked.includes(row.id),
-        row.name,
-        (on) => toggle(row.id, on),
-        row.off && <span className="shrink-0 text-xs text-fg-3">{t`已停用`}</span>,
+      {sections.map((section, index) => (
+        <DropdownMenuGroup key={section.key}>
+          {index > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuLabel>{section.title}</DropdownMenuLabel>
+          {section.rows}
+        </DropdownMenuGroup>
       ))}
-      {rows.length > 0 && <DropdownMenuLabel>{t`手机`}</DropdownMenuLabel>}
-      {rows.map((row) => checkboxRow(
-        row.id,
-        picked.includes(row.id),
-        row.name,
-        (on) => toggle(row.id, on),
-        row.offline && <span className="shrink-0 text-xs text-fg-3">{t`离线`}</span>,
-      ))}
-      {serverRows.length > 0 && <DropdownMenuLabel>{t`互联机器`}</DropdownMenuLabel>}
-      {serverRows.map((row) => checkboxRow(
-        row.id,
-        picked.includes(row.id),
-        row.name,
-        (on) => toggle(row.id, on),
-        row.status
-          ? <span className="shrink-0 text-xs text-fg-3">{row.status}</span>
-          : row.alias && row.alias !== row.name && <span className="shrink-0 font-mono text-2xs text-fg-4">{row.alias}</span>,
-      ))}
-      {mcpRows.length > 0 && <DropdownMenuLabel>{t`MCP`}</DropdownMenuLabel>}
-      {mcpRows.map((name) => {
-        const tools = toolCount.get(name);
-        return checkboxRow(
-          `${MCP_PREFIX}${name}`,
-          !off.includes(`${MCP_PREFIX}${name}`),
-          name,
-          (on) => toggleExtension(`${MCP_PREFIX}${name}`, !on),
-          tools !== undefined && <span className="shrink-0 text-xs tabular-nums text-fg-3">{tools}</span>,
-        );
-      })}
-      {skillRows.length > 0 && <DropdownMenuLabel>{t`Skills`}</DropdownMenuLabel>}
-      {skillRows.map((name) => checkboxRow(`${SKILL_PREFIX}${name}`, !off.includes(`${SKILL_PREFIX}${name}`), name, (on) => toggleExtension(`${SKILL_PREFIX}${name}`, !on)))}
       {extensions && open && loaded.loading && (
         <div className="flex min-h-11 items-center px-3 md:min-h-8 md:px-2"><Spinner /></div>
       )}
       {extensions && open && loaded.failed && (
         <DropdownMenuItem onSelect={(event) => { event.preventDefault(); loaded.retry(); }}>
+          <IconCircleAlert />
           <span className="min-w-0 flex-1 truncate text-fg-3">{t`无法读取技能与工具`}</span>
           <span className="shrink-0 text-xs">{t`重试`}</span>
         </DropdownMenuItem>
       )}
-      {footnote && (rows.length > 0 || serverRows.length > 0 || pluginGroups.rows.length > 0 || mcpRows.length > 0 || skillRows.length > 0) && <div className="px-2 pb-1.5 pt-1 text-xs text-fg-3">{footnote}</div>}
+      {footnote && changed && (
+        <>
+          <DropdownMenuSeparator />
+          <div className="flex items-start gap-2 px-3 py-2 text-xs text-fg-3 md:px-2 md:py-1.5 [&_svg]:mt-px [&_svg]:size-3.5 [&_svg]:shrink-0">
+            <IconRotateCw />
+            <span>{footnote}</span>
+          </div>
+        </>
+      )}
     </>
   );
   if (inMenu) {
     // Says what is on only when something differs from the default.
     return (
-      <MenuSub icon={<IconPuzzle />} label={label} value={count || offCount ? summary : undefined} disabled={disabled} onOpenChange={(next) => { setOpen(next); if (next) load(); }} className="w-[min(22rem,calc(100vw-24px))]">
+      <MenuSub icon={<IconPuzzle />} label={label} value={count || offCount ? summary : undefined} disabled={disabled} onOpenChange={(next) => { setOpen(next); if (next) { setChanged(false); load(); } }} className="w-[min(22rem,calc(100vw-24px))]">
         {items}
       </MenuSub>
     );
   }
   return (
-    <DropdownMenu open={open} onOpenChange={(next) => { setOpen(next); if (next) load(); }}>
+    <DropdownMenu open={open} onOpenChange={(next) => { setOpen(next); if (next) { setChanged(false); load(); } }}>
       <Tip label={label}>
         <DropdownMenuTrigger
           aria-label={label}
