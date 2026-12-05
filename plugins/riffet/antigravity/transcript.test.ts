@@ -489,6 +489,43 @@ it('does not rebuild when plannerResponse streams thinking/toolCalls before late
   expect(mapped.usage[0]?.usage).toMatchObject({ inputTokens: 120, cacheReadTokens: 80, outputTokens: 30 });
 });
 
+it('publishes run metrics once per settled step and not for turns already ended when first read', async () => {
+  const step = (run: string, index: number, output: number) => ({
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { ...md(run, index), startedAt: '2026-11-13T00:00:00Z', finishedGeneratingAt: '2026-11-13T00:00:02Z', modelUsage: { inputTokens: 10, outputTokens: output } },
+    plannerResponse: { response: `answer ${index}` },
+  });
+  const s: AgySnapshot = {
+    conversationId: cid,
+    trajectoryId: tid,
+    steps: [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: md('old', 0), userInput: { userResponse: 'Old' } },
+      step('old', 1, 500),
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: md('run-b', 2), userInput: { userResponse: 'New' } },
+      step('run-b', 3, 40),
+    ],
+    executors: [],
+  } as AgySnapshot;
+  const sent: any[] = [];
+  const saved: any[] = [];
+  const host = {
+    stats: { observeEvents: () => {}, recordUsage: () => {}, saveRunMetrics: (id: string, m: unknown) => saved.push([id, m]) },
+    emit: (_id: string, m: any) => sent.push(m),
+    view: { runsOfTurn: (_s: string, _n: string, turn: string) => (turn === 'run-b' ? [{ id: 'riffet-run-b', intent: 'steer' }, { id: 'riffet-run-b0' }] : []) },
+  } as unknown as AgentHost;
+  const reader = new AntigravityTranscriptSource({ sessionId: 'session', nativeId: () => cid, geminiDir: () => '/tmp/riffet-agy-nonexistent-unit-root', live: () => s, watch: () => () => {}, host });
+  const f = writer();
+  const signal = new AbortController().signal;
+  await reader.pull(f.w, signal);
+  // The first read of a turn that already ended is history; the open turn publishes its settled step.
+  const metrics = sent.filter(m => m.type === 'metrics');
+  expect(metrics.map(m => [m.runId, m.run.outputTokens, m.metrics.live])).toEqual([['riffet-run-b0', 40, false]]);
+  expect(saved.map(x => x[0])).toEqual(['riffet-run-b0']);
+  await reader.pull(f.w, signal);
+  expect(sent.filter(m => m.type === 'metrics')).toHaveLength(1);
+});
+
 it('settles open drafts atomically before turnEnded via settleTurnEnd and does not falsely reopen on subsequent pull', async () => {
   const s = snapshot();
   const txOps: string[] = [];

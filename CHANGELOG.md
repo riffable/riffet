@@ -58,6 +58,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Antigravity sessions show output tokens while working, updated as each step finishes, and its usage statistics are attributed to the run that used them.
 - After a Cursor turn ends, its token count uses the provider's count, reasoning included; it used to stay an estimate from the visible text, usually too low.
 - A finished Codex turn's token count no longer turns into a smaller ~ estimate when the next message is sent.
 - The "↓ tokens" count in a session no longer stalls low while an Agent runs a long command: the newest response's tokens used to wait for the next response before being counted.
