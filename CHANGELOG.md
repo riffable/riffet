@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Background tasks in a conversation's side column take one line each, with the state beside the time; details show on hover or when opened (Web).
 - On a Cursor gateway, Stop works from the moment a turn shows as running instead of failing in its first seconds.
 - New Cursor conversations start on a prewarmed CLI whichever Cursor provider they use, not only the first one.
 - After `/clear`, `/resume` or `/fork` in a Cursor terminal, the earlier conversation stays in the timeline with its replies.
