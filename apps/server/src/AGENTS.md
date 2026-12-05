@@ -41,6 +41,7 @@ verify:
 - 首次启动生成服务器链接证书时报 OpenSSL `illegal padding`：检查 `links/identity.ts` 的证书序列号。DER 要求正整数采用最短编码，随机首字节清除符号位后可能为零。
 - 服务器链接服务端因 `ERR_HTTP2_INVALID_STREAM` 崩溃：当对端以 `NGHTTP2_NO_ERROR`（如正常关闭连接或浏览器取消预连接）关闭流且 `HEADERS` 与 `RST_STREAM` 合并到达时，Node HTTP/2 派发 `'stream'` 时 `stream.closed` 已为 `true` 而 `stream.destroyed` 仍为 `false`。`links/service.ts` 对流回复必须同时检查 `stream.destroyed || stream.closed || stream.headersSent`（经 `links/wire.ts#respond` 辅助函数）。
 - 服务端异常退出无上下文或重启后脱离托管：`cli/launch.ts` 通过 `crash-diagnostics.ts` 的 `uncaughtExceptionMonitor` 在退出前同步写入 `<stateDir>/diagnostics/crash-*.json`（含插件堆栈归因，`riffet status` / `riffet doctor` 自动展示 24h 内的最近崩溃）；2 分钟内同插件崩溃 ≥ 2 次时启动前自动停用该插件，总崩溃 ≥ 3 次时自动启用插件 `recovery` 模式并记入 `<stateDir>/diagnostics/crash-guard.json`；已安装且匹配当前目录的登录服务（launchd/systemd）由 `cli/service.ts` 统一接管 `start` / `stop` / `restart`，systemd unit 默认带 `KillMode=process` 保住 Agent 子进程；无登录服务环境可用 `riffet start --supervise` 启用轻量重启守护（`cli/supervise.ts`）。
+- 手机能读列表却一直显示离线，日志里会话流和列表流反复报 `TLSV1_ALERT_INTERNAL_ERROR`：服务端在会话恢复时报 `ERR_SSL_SESSION_ID_CONTEXT_UNINITIALIZED`。`access/tls.ts#acceptTlsOnSamePort` 要求客户端证书，自己建的 `createSecureContext` 必须带 `sessionIdContext`（`tls.createServer` 会自动设，裸 context 不会），否则第一次握手成功、之后每次重连恢复会话都被拒。
 - 主端口在 HTTP 或 TLS 接手前就持有原始 TCP 连接。`access/tls.ts#acceptTlsOnSamePort` 从接入时起处理原始 socket 的错误，读失败只关闭这条连接。
 
 - 新会话没有用上预热的进程：服务日志里出现 `prewarm: a new session did not match the warm one`（`packages/plugin-api/src/kit/warm-pool.ts`），日志里带着持有的键和想要的键，对比二者即可知道哪个字段不同。

@@ -3050,11 +3050,12 @@ describe('API authentication boundary', () => {
     const { request: httpsRequest } = await import('node:https');
     const { createIdentity, verificationCode } = await import('./links/identity.js');
     const phone = createIdentity('phone', 'p256');
-    const call = (path: string, options: { method?: string; body?: unknown; bearer?: string; cert?: boolean }) => new Promise<{ status: number; json: Record<string, any>; server: string }>((resolve, reject) => {
-      const request = httpsRequest({ host: '127.0.0.1', port, path, method: options.method ?? 'GET', rejectUnauthorized: false, ...(options.cert ? { key: phone.key, cert: phone.cert } : {}),
+    const call = (path: string, options: { method?: string; body?: unknown; bearer?: string; cert?: boolean; agent?: import('node:https').Agent }) => new Promise<{ status: number; json: Record<string, any>; server: string; resumed: boolean }>((resolve, reject) => {
+      const request = httpsRequest({ host: '127.0.0.1', port, path, method: options.method ?? 'GET', rejectUnauthorized: false, ...(options.cert ? { key: phone.key, cert: phone.cert } : {}), ...(options.agent ? { agent: options.agent } : {}),
         headers: { host: `127.0.0.1:${port}`, ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.bearer ? { authorization: `Bearer ${options.bearer}` } : {}) } }, response => {
-        const server = (response.socket as import('node:tls').TLSSocket).getPeerCertificate().fingerprint256;
-        let text = ''; response.on('data', chunk => { text += chunk; }); response.on('end', () => resolve({ status: response.statusCode!, json: JSON.parse(text || '{}'), server }));
+        const socket = response.socket as import('node:tls').TLSSocket;
+        const server = socket.getPeerCertificate().fingerprint256, resumed = socket.isSessionReused();
+        let text = ''; response.on('data', chunk => { text += chunk; }); response.on('end', () => resolve({ status: response.statusCode!, json: JSON.parse(text || '{}'), server, resumed }));
       });
       request.on('error', reject);
       request.end(options.body ? JSON.stringify(options.body) : undefined);
@@ -3071,6 +3072,11 @@ describe('API authentication boundary', () => {
     // Its token works over TLS with its certificate, and nowhere else.
     expect((await call('/api/sessions', { bearer: token, cert: true })).status).toBe(200);
     expect((await call('/api/sessions', { bearer: token })).json.error.code).toBe('DEVICE_CERTIFICATE_REQUIRED');
+    // A new connection resumes the TLS session, as phones do, and still carries the device's certificate.
+    const { Agent } = await import('node:https');
+    const fresh = new Agent({ keepAlive: false });
+    expect((await call('/api/sessions', { bearer: token, cert: true, agent: fresh })).status).toBe(200);
+    expect(await call('/api/sessions', { bearer: token, cert: true, agent: fresh })).toMatchObject({ status: 200, resumed: true });
     const plain = await app.inject({ method: 'GET', url: '/api/sessions', headers: { host: '127.0.0.1', authorization: `Bearer ${token}` } });
     expect(plain.json().error.code).toBe('DEVICE_CERTIFICATE_REQUIRED');
     // Both ends show the same comparison code.

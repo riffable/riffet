@@ -40,7 +40,9 @@ export function acceptTlsOnSamePort(server: Server, identity: Pick<LinkIdentity,
   const handlers = server.listeners('connection') as Array<(socket: unknown) => void>;
   server.removeAllListeners('connection');
   const deliver = (socket: unknown) => { for (const handler of handlers) handler.call(server, socket); };
-  const context: SecureContext = createSecureContext({ key: identity.key, cert: identity.cert, minVersion: 'TLSv1.2' });
+  // Asking for a client certificate needs a session id context, which `tls.createServer` sets and a bare context does not:
+  // without it OpenSSL answers every resumed session (each reconnect of a phone) with an `internal_error` alert.
+  const context: SecureContext = createSecureContext({ key: identity.key, cert: identity.cert, minVersion: 'TLSv1.2', sessionIdContext: 'riffet' });
   server.on('connection', guardCallback('tls-multiplex', (socket: unknown) => {
     if (!(socket instanceof Socket) || socket instanceof TLSSocket) { deliver(socket); return; }
     // This socket belongs to us before HTTP or TLS takes over, and again during an HTTP upgrade.
