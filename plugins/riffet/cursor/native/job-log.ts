@@ -92,7 +92,8 @@ export function parseJobLog(text: string, truncated = false): JobLog {
   return {
     ...(title ? { title: unquote(title) } : {}),
     ...(command ? { command: unquote(command) } : {}),
-    ...(status === 'running' || status === 'succeeded' || status === 'failed' ? { status } : {}),
+    // A job the CLI aborted (the task list's kill) is not a success; it ends the way a failed one does.
+    ...(status === 'running' || status === 'succeeded' || status === 'failed' ? { status } : status === 'aborted' ? { status: 'failed' as const } : {}),
     ...(Number.isFinite(runningMs) && runningMs > 0 ? { runningMs } : {}),
     ...(Number.isFinite(exitCode) ? { exitCode } : {}),
     ...(output ? { output } : {}),

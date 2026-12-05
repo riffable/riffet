@@ -21,6 +21,7 @@ import {
 import { openPaths } from './open-stores.js';
 import { assertNotWaitingForLogin, clearComposerInput, leaveSubview, waitForPrompt, writePrompt } from './input-delivery.js';
 import { confirmInterrupt, type InterruptOptions } from './interrupt.js';
+import { stopTask, type TaskTarget } from './task-stop.js';
 import { CursorModelCache } from './model-cache.js';
 import { chatCreatedAt, discoverWorkingChat, emptyChats, openChats, WorkspaceChatScanner, type WorkspaceChat } from './chat-discovery.js';
 import { CursorConfigSwitch } from './config-switch.js';
@@ -464,6 +465,12 @@ export class NativeService {
     // That is the fallback without a live tap; with one, the stopped run is fenced by its request (`stoppedLiveSteps`).
     if (watch) watch.paneBusyAt = Date.now();
     if (watch && !watch.closed) await this.updateStatus(watch, current);
+  }
+
+  /** Ends one background shell or subagent through the CLI's own task list (`task-stop.ts`). */
+  async stopTask(session: AgentSessionView, target: TaskTarget): Promise<void> {
+    if (!session.terminalId) throw new AppError('CLI_NOT_RUNNING', 'The CLI is not running', 409);
+    await stopTask(this.port, session.id, session.terminalId, target);
   }
 
   /** Why the latest model list for this project came back empty, if it did. */

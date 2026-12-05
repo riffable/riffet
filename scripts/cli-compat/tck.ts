@@ -1690,20 +1690,6 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         ...(ctx.spec.approvalModes?.auto ? { approval: ctx.spec.approvalModes.auto } : {}),
       });
       const run = await ctx.sendAndWait(session.id, '[TCK:bg-shell-stop]');
-      if (ctx.spec.stoppableActivities === false) {
-        // The backend cannot stop a job: it must still report it as running, and the foreground must stay usable.
-        const background = await until(() => {
-          const count = ctx.server.services.nativeBackends.status(session.id).activity?.background ?? 0;
-          return count >= 1 ? count : undefined;
-        }, { timeoutMs: Math.min(ctx.timeoutMs, 15_000), describe: () => 'status.activity.background >= 1' }).catch(() => 0);
-        const foreground = await ctx.sendAndWait(session.id, '[TCK:basic-turn] foreground-while-shell');
-        const checks: Check[] = [
-          { name: 'bg shell launch completed', ok: run.state === 'completed', detail: run.state },
-          { name: 'status counts the detached shell as a running background task', ok: background >= 1, detail: background },
-          { name: 'foreground message completed while the shell runs', ok: foreground.state === 'completed', detail: foreground.state },
-        ];
-        return { ok: checks.every(c => c.ok), note: 'stop not offered by this backend: checked status.activity.background instead', checks };
-      }
       const acts = await waitForStoppableActivities(ctx, session.id, 1, Math.min(ctx.timeoutMs, 15_000));
       const checks: Check[] = [
         { name: 'bg shell launch completed', ok: run.state === 'completed', detail: run.state },

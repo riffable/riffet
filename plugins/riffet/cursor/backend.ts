@@ -2,10 +2,10 @@ import { addAbortListener } from 'node:events';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { samePromptText, type NativeInteractionResponse, type NativeSlashItem, type NativeTurnTarget } from '@contracts';
+import { samePromptText, type NativeActivity, type NativeInteractionResponse, type NativeSlashItem, type NativeTurnTarget } from '@contracts';
 import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
-  AGENT_PROTOCOL_VERSION, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
+  AGENT_PROTOCOL_VERSION, type AgentActivityLedger, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
   type AgentControlMessage, type AgentDelivery, type AgentDiscussionRequest, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
   type AgentPrewarmResult, type AgentProfile, type AgentProjectConfigs, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
   type AgentTerminalBehaviour, type AgentTraits, type AgentTranscriptSource,
@@ -83,6 +83,8 @@ const CURSOR_COMMANDS = [
   { name: 'help', description: '帮助', hint: '[command]' },
 ];
 /** Mirrors `apps/server/src/terminal/launch-args.ts#LAUNCH_ARG_MAX_BYTES`; longer prompts go through `native.deliver` (tmux paste-buffer). */
+/** How long the CLI has to carry out a stop of a background task before it counts as not done and the task is running again. */
+const TASK_STOP_DEADLINE_MS = 30_000;
 const LAUNCH_ARG_MAX_BYTES = 8 * 1024;
 const fitsLaunchArg = (text: string): boolean => !text.includes('\0') && Buffer.byteLength(text, 'utf8') <= LAUNCH_ARG_MAX_BYTES;
 
@@ -247,6 +249,8 @@ export class CursorBackend implements AgentBackend {
   private readonly configs = new Map<string, CursorProjectConfigs>();
   /** One per conversation somebody is subscribed to; its jobs also reach clients as background-task activities. */
   private readonly activities = new Map<string, { tracker: CursorActivities; listeners: Set<AgentReport> }>();
+  /** The last write of a background task's state to each conversation's lane (`fileTask`). */
+  private readonly filing = new Map<string, Promise<unknown>>();
   /** Readers of a conversation's transcript into the journal (`transcriptSource`), told what the hooks report. */
   private readonly transcriptSignals = new Map<string, Set<CursorTranscriptSignals>>();
   /** Standing chat ids that already received their `<riffet-member>` seed prompt; bounded LRU. */
@@ -458,7 +462,7 @@ export class CursorBackend implements AgentBackend {
     const usage = new CursorUsageIngest(host, live, launch.configDir, configDirFor);
     steering.onPreCompact = (sessionId, info) => {
       this.markStandingReseed(sessionId);
-      this.activityEntry(sessionId, native).tracker.compactionStarted(info);
+      this.activityEntry(host, sessionId, native).tracker.compactionStarted(info);
       for (const listener of this.transcriptSignals.get(sessionId) ?? []) listener.preCompact(info);
     };
     steering.onTurnEnded = (sessionId) => {
@@ -776,6 +780,56 @@ export class CursorBackend implements AgentBackend {
     }
   }
 
+  /**
+   * Stops a background shell or subagent the way the CLI's own task list does (`native/task-stop.ts`). The lane's ledger
+   * is the authority: a repeated request joins the stop in flight, and one the CLI never carries out puts the task back
+   * to running after {@link TASK_STOP_DEADLINE_MS}.
+   */
+  async stopActivity(host: AgentHost, context: AgentContext, activityId: string): Promise<NativeActivity> {
+    const { native, port } = this.parts(host, context.profile);
+    const sessionId = context.session.id;
+    return await port.withSessionLock(sessionId, async () => {
+      const begun = await this.onLedger(host, sessionId, ledger => ledger.beginStop(activityId));
+      const { activity, token } = begun;
+      if (token === undefined) return activity;
+      const undo = () => this.onLedger(host, sessionId, ledger => ledger.stopFailed(activityId, token)).catch(() => undefined);
+      try {
+        const kind = activity.task?.kind === 'agent' ? 'agent' : 'shell';
+        const tracker = this.activities.get(sessionId)?.tracker;
+        const titlesOf = (item: NativeActivity) => tracker?.listedTitles(item) ?? [item.title];
+        const peers = await this.onLedger(host, sessionId, ledger => ledger.live().filter(item => item.kind === 'background_task' && (item.task?.kind === 'agent' ? 'agent' : 'shell') === kind)
+          .map(item => ({ titles: titlesOf(item), ...(item.startedAt ? { startedAt: item.startedAt } : {}) })));
+        await native.stopTask(port.getSession(sessionId), { kind, titles: titlesOf(activity), ...(activity.startedAt ? { startedAt: activity.startedAt } : {}), peers });
+      } catch (error) {
+        await undo();
+        throw error;
+      }
+      setTimeout(() => { void undo(); }, TASK_STOP_DEADLINE_MS).unref();
+      return await this.onLedger(host, sessionId, ledger => ledger.get(activityId)) ?? activity;
+    });
+  }
+
+  /** Runs `task` on the activity ledger of the conversation's main lane, between its reads. */
+  private async onLedger<T>(host: AgentHost, sessionId: string, task: (ledger: AgentActivityLedger) => T): Promise<T> {
+    const outcome = await host.transcript.withSource(sessionId, (_source, w) => {
+      try { return { value: task((w.scratch ?? w).activities) }; } catch (error) { return { error }; }
+    });
+    if (!outcome) throw new AppError('ACTIVITY_NOT_FOUND', 'This activity is not known to the conversation', 404);
+    if ('error' in outcome) throw outcome.error;
+    return outcome.value;
+  }
+
+  /** Files a background task's state on the lane, one at a time per conversation so states land in the order they were seen. */
+  private fileTask(host: AgentHost, sessionId: string, activity: NativeActivity): void {
+    const previous = this.filing.get(sessionId) ?? Promise.resolve();
+    const next: Promise<unknown> = previous.then(() => this.onLedger(host, sessionId, ledger => {
+      // A task the CLI ended while its stop was asked for was stopped; whatever exit status the abort left says nothing more.
+      const ended = activity.status !== 'running' && activity.status !== 'stopping';
+      ledger.apply(ended && ledger.get(activity.id)?.status === 'stopping' ? { ...activity, status: 'stopped' } : activity);
+    })).catch(() => undefined).finally(() => { if (this.filing.get(sessionId) === next) this.filing.delete(sessionId); });
+    this.filing.set(sessionId, next);
+  }
+
   respond(host: AgentHost, context: AgentContext, response: NativeInteractionResponse) {
     const { native, port } = this.parts(host, context.profile);
     return native.respondInteraction(port.getSession(context.session.id), response);
@@ -936,10 +990,11 @@ export class CursorBackend implements AgentBackend {
   }
 
   /** One conversation's activity tracker and its live listeners, shared by subscribers and the compaction hook. */
-  private activityEntry(sessionId: string, native: NativeService) {
+  private activityEntry(host: AgentHost, sessionId: string, native: NativeService) {
     let entry = this.activities.get(sessionId);
     if (!entry) {
       const tracker = new CursorActivities();
+      tracker.onTask = activity => this.fileTask(host, sessionId, activity);
       const listeners = new Set<AgentReport>();
       tracker.onChange = () => {
         const status = tracker.status(native.status(sessionId));
@@ -959,7 +1014,7 @@ export class CursorBackend implements AgentBackend {
     // A CLI taken over after a restart may have run such a prompt while nothing here was looking.
     void this.expectExitedReceipts(host, receipts, port, sessionId).catch(() => undefined);
     void steering.launchArgs().catch(() => undefined);
-    const { tracker, listeners } = this.activityEntry(sessionId, native);
+    const { tracker, listeners } = this.activityEntry(host, sessionId, native);
     listeners.add(report);
     // Every subscriber sees the same tracker, so a job frame is taken in once and announced to all of them.
     const stop = native.subscribe(sessionId, message => {
@@ -1037,6 +1092,7 @@ export class CursorBackend implements AgentBackend {
 
   /** The conversation is closed or no longer watched here: its observation state goes; the CLI is the terminal service's. */
   stop(_host: AgentHost, sessionId: string): void {
+    this.activities.get(sessionId)?.tracker.settleTasks();
     this.activities.delete(sessionId);
     this.built?.steering.dispose(sessionId);
     this.built?.native.dispose?.(sessionId);

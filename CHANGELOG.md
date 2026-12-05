@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - An Agent @-mentioned in a draft stays marked after switching conversations and back, and is still called when sent, instead of turning into plain text that calls nothing (Web).
 - Background tasks in a conversation's side column take one line each, with the state beside the time; details show on hover or when opened (Web).
 - On a Cursor gateway, Stop works from the moment a turn shows as running instead of failing in its first seconds.
+- Cursor background commands and background subagents show as background tasks and can be stopped from the conversation, as with Claude Code and Codex.
 - New Cursor conversations start on a prewarmed CLI whichever Cursor provider they use, not only the first one.
 - After `/clear`, `/resume` or `/fork` in a Cursor terminal, the earlier conversation stays in the timeline with its replies.
 - In Cursor, the first message after `/clear` is confirmed and answered instead of showing that delivery could not be confirmed.
