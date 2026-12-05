@@ -8,6 +8,7 @@ import {
   routeByTag,
   type MockLlmHub,
 } from './hub.js';
+import { CURSOR_NOTIFICATION_QUERY } from './protocols/cursor-agent.js';
 import {
   isRecord,
   type MockReplySpec,
@@ -256,6 +257,10 @@ function buildBashToolCall(
         ...(extra.runInBackground ? { run_in_background: true } : {}),
       },
     };
+  }
+  if (profile === 'cursor') {
+    // Cursor's Shell has no background flag: `block_until_ms: 0` says "do not wait".
+    return { id, name, arguments: { command: cmd, description: extra.description, ...(extra.runInBackground ? { block_until_ms: 0 } : {}) } };
   }
   return {
     id,
@@ -656,6 +661,14 @@ export function registerTckScripts(
       return replyToolCall(subagentCall(req, tools, argProfile, `tck_sub_bg_${req.id}`, 'background_worker',
         '[TCK:subagent-worker] bg=1 run background task', true));
     }),
+
+    // 14c. A turn the Cursor CLI starts itself when a background task ends: it asks the model to report the result.
+    {
+      id: 'tck:cursor-task-notification',
+      priority: 26,
+      match: (req) => argProfile === 'cursor' && req.lastUserText.startsWith(CURSOR_NOTIFICATION_QUERY),
+      handle: (): MockReplySpec => replyText('TCK_BG_TASK_REPORTED'),
+    },
 
     // 15. Background stop (1 vs 2 parallel background tasks & bg shell stop)
     {

@@ -1577,6 +1577,21 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           },
           { name: 'foreground message dispatched and completed while bg running', ok: fgRun.state === 'completed', detail: fgRun.state },
         ];
+        if (ctx.spec.completionStartsTurn) {
+          // The child ends and the CLI answers with a turn nobody typed: it must be reported and must not block the next message.
+          ctx.mockHub.gates.release('subagent-bg:worker');
+          const reported = await until(async () => {
+            const { rows } = await laneRows(ctx.server, session.id);
+            return rows.some(row => row.kind === 'task_notification') && rows.some(row => row.kind === 'assistant' && row.text.includes('TCK_BG_TASK_REPORTED')) ? true : undefined;
+          }, { timeoutMs: Math.min(ctx.timeoutMs, 30_000), describe: () => 'a task notification and the answer to it' }).catch(() => false);
+          const settled = reported ? await ctx.waitForPhase(session.id, ['idle']).then(() => true, () => false) : false;
+          const next = settled ? await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-bg-completion') : undefined;
+          checks.push(
+            { name: 'the turn the CLI starts when the background task ends is reported', ok: reported },
+            { name: 'session settles to idle after that turn', ok: settled },
+            { name: 'next message dispatched and completed after it', ok: next?.state === 'completed', detail: next?.state },
+          );
+        }
         return { ok: checks.every(c => c.ok), checks };
       } finally {
         ctx.mockHub.gates.release('subagent-bg:worker');
@@ -1604,7 +1619,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         checks.push({
           name: 'at least 1 stoppable single bg activity surfaced',
           ok: singleActs.length >= 1,
-          detail: { count: singleActs.length, ids: singleActs.map(a => a.id) },
+          detail: { count: singleActs.length, ids: singleActs.map(a => a.id), live: await describeLiveActivities(ctx, session.id) },
         });
         for (const act of singleActs) {
           const res = await ctx.server.callRaw(
@@ -1634,7 +1649,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         checks.push({
           name: 'at least 2 stoppable parallel bg activities surfaced',
           ok: multiActs.length >= 2,
-          detail: { count: multiActs.length, ids: multiActs.map(a => a.id) },
+          detail: { count: multiActs.length, ids: multiActs.map(a => a.id), live: await describeLiveActivities(ctx, session.id) },
         });
         const sessionStop = multiActs.find(activity => activity.stop?.via === 'session');
         for (const act of sessionStop ? [sessionStop] : multiActs) {
@@ -1675,13 +1690,27 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         ...(ctx.spec.approvalModes?.auto ? { approval: ctx.spec.approvalModes.auto } : {}),
       });
       const run = await ctx.sendAndWait(session.id, '[TCK:bg-shell-stop]');
+      if (ctx.spec.stoppableActivities === false) {
+        // The backend cannot stop a job: it must still report it as running, and the foreground must stay usable.
+        const background = await until(() => {
+          const count = ctx.server.services.nativeBackends.status(session.id).activity?.background ?? 0;
+          return count >= 1 ? count : undefined;
+        }, { timeoutMs: Math.min(ctx.timeoutMs, 15_000), describe: () => 'status.activity.background >= 1' }).catch(() => 0);
+        const foreground = await ctx.sendAndWait(session.id, '[TCK:basic-turn] foreground-while-shell');
+        const checks: Check[] = [
+          { name: 'bg shell launch completed', ok: run.state === 'completed', detail: run.state },
+          { name: 'status counts the detached shell as a running background task', ok: background >= 1, detail: background },
+          { name: 'foreground message completed while the shell runs', ok: foreground.state === 'completed', detail: foreground.state },
+        ];
+        return { ok: checks.every(c => c.ok), note: 'stop not offered by this backend: checked status.activity.background instead', checks };
+      }
       const acts = await waitForStoppableActivities(ctx, session.id, 1, Math.min(ctx.timeoutMs, 15_000));
       const checks: Check[] = [
         { name: 'bg shell launch completed', ok: run.state === 'completed', detail: run.state },
         {
           name: 'at least 1 stoppable bg shell activity surfaced',
           ok: acts.length >= 1,
-          detail: { count: acts.length, ids: acts.map(a => a.id) },
+          detail: { count: acts.length, ids: acts.map(a => a.id), live: await describeLiveActivities(ctx, session.id) },
         },
       ];
       for (const act of acts) {
@@ -2397,6 +2426,12 @@ async function waitForRunningWorkers(ctx: TckContext, sessionId: string): Promis
     const ids = [...lanes, ...activities.map(activity => activity.id)];
     return ids.length ? ids : undefined;
   }, { timeoutMs: Math.min(ctx.timeoutMs, 15_000), describe: () => 'a running child lane or background activity' });
+}
+
+/** What the timeline holds as live activities, for the detail of a check that found none stoppable. */
+async function describeLiveActivities(ctx: TckContext, sessionId: string): Promise<Array<{ id: string; kind: string; status: string; stop?: string }>> {
+  const { rows } = await laneRows(ctx.server, sessionId);
+  return liveActivities(rows).map(activity => ({ id: activity.id, kind: activity.kind, status: activity.status, ...(activity.stop ? { stop: activity.stop.via } : {}) }));
 }
 
 async function waitForStoppableActivities(

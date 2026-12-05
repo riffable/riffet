@@ -251,7 +251,7 @@ Cursor 的后端协议是 Connect + protobuf（`/agent.v1.AgentService/Run`；�
 |---|---|---|
 | C1 前置验证 | 真实 cursor-agent 指向本地端点并使用假 key，不登录启动 | 已完成 |
 | C2 文本场景 | 启动、对话、多行、思考、打断、重启接管、排队 | 已落地 |
-| C3 工具场景 | 读、写、改、Shell、AskQuestion、Task（子代理）、读图 | 已落地；后台任务、MCP、HTTP/2 `Run` 未建模 |
+| C3 工具场景 | 读、写、改、Shell、AskQuestion、Task（子代理）、读图、后台 Shell 与后台子代理（含 CLI 自起的完成回合） | 已落地；MCP、HTTP/2 `Run` 未建模 |
 
 运行方式：
 
@@ -263,7 +263,8 @@ pnpm cli:compat run cursor --live            # 真实账号，沿用原行为
 
 - Riffet 自己拉起 CLI（tmux、TUI），profile 带 `apiEndpoint`、`agentEndpoint`、`apiKey`，所以 `backend/api-cache.ts` 的前置服务照常插在 CLI 与 hub 之间。CLI 经沙箱内的启动脚本运行：空 HOME、`SHELL=/bin/sh`（否则登录 shell 快照在首次执行前要 7–10 s），并追加一个拒绝非回环连接的预加载，追加在 `NODE_OPTIONS` 末尾，不影响 Riffet 的实时抓取预加载。
 - 钩子请求来自 CLI 随附的 schema：`ExecServerMessage.execute_hook_args`（27）里的 `ExecuteHookRequest`。顺序（提示钩子在首次模型调用前、回复钩子在每段文本后、stop 在回合结束后）是假设，没有官方服务器的录制可对照；用户停止时 mock 不发 stop。
-- 离线模式无法表达的场景在适配器的 `mockNotApplicable` 里写明原因，报告为 `not-applicable`：目前只有 `prewarm-hit-miss`（Cursor 只预热运行时自己的启动 profile）。`subagent-bg-unblocked`、`bg-stop-single-and-multi`、`bg-shell-stop`、`configure-while-bg` 随适配器声明 `supportsBackgroundTasks: false`；`cross-version-resume` 需要 `--prev-bin`。
+- 离线模式无法表达的场景在适配器的 `mockNotApplicable` 里写明原因，报告为 `not-applicable`：目前只有 `bg-stop-single-and-multi`（Riffet 还没有停止 Cursor 后台子代理的入口，这是待补的能力缺口，不是协议限制）；`cross-version-resume` 需要 `--prev-bin`。
+- 后台任务：`Shell` 带 `block_until_ms: 0` 时 mock 发 `is_background` 的 `ShellArgs`，CLI 回 `ShellStream.backgrounded`（shell id、pid），日志写在 terminals 目录；`Task` 带 `run_in_background` 时 `SubagentArgs.run_in_background` 置位，CLI 立即回 `SubagentSuccess` 并另起子运行。任务结束后 CLI 自己开一个以 `background_task_completion_action` 为动作的运行，mock 把它存成 `<system_notification>` 消息并按剧本回答（`TCK_BG_TASK_REPORTED`）。适配器声明 `stoppableActivities: false`：Cursor 的后台 Shell 只计入 `status.activity.background`，`bg-shell-stop` 改查这个计数和前台可继续发送；`completionStartsTurn: true` 让 `subagent-bg-unblocked` 在放行子代理后检查完成回合被记为任务通知、会话回到 idle、下一条消息照常派发。完成通知的文本是对转录读取器所解析格式的重建，没有官方服务器的录制可对照。
 - `record` 只合入没有失败场景的报告。Cursor 的报告带 `notes: Offline mock hub …, hooks=<变体>`，两个变体都通过后各记一次。
 
 - 仓库公开：夹具只存字段结构与合成值，不存真实响应；账号信息类 RPC（如 GetMe）一律合成。

@@ -67,6 +67,14 @@ export interface BackendCompatSpec {
   readonly supportsBackgroundTasks: boolean;
   /** Whether the backend supports subagent invocation / child lanes. */
   readonly supportsSubagents: boolean;
+  /**
+   * Whether a running background task reaches the timeline as an activity that carries `stop`. False for a
+   * backend that only reports how many tasks run (`status.activity.background`); the stop scenarios then
+   * check that count instead, or are listed in `mockNotApplicable`.
+   */
+  readonly stoppableActivities?: boolean;
+  /** Whether the CLI opens a turn of its own when a background task ends (`subagent-bg-unblocked` then checks that turn settles). */
+  readonly completionStartsTurn?: boolean;
   /** Scenarios the offline mode cannot express for this backend, with the reason; they are reported `not-applicable`. */
   readonly mockNotApplicable?: Readonly<Record<string, string>>;
   /** Backend-specific approval mode identifiers for approval vs auto-run scenarios. */
@@ -609,11 +617,15 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     toolMap: CURSOR_TCK_TOOLS,
     requiresPlugin: 'riffet.cursor',
     supportsRestartTakeover: true,
-    supportsBackgroundTasks: false,
+    supportsBackgroundTasks: true,
     supportsSubagents: true,
+    // Cursor has no way to stop a job or background subagent from outside (`backend/activity.ts#cursorJobActivity`); a job
+    // only counts in `status.activity.background`, and a background subagent is a running child lane.
+    stoppableActivities: false,
+    completionStartsTurn: true,
     approvalModes: { ask: 'allowlist', auto: 'unrestricted' },
     mockNotApplicable: {
-      'prewarm-hit-miss': 'Cursor prewarms only the runtime\'s own launch profile (`backend.ts#prewarm`), and the compat profile sets its own endpoints and key',
+      'bg-stop-single-and-multi': 'Cursor offers no stop for a background subagent: it is a running child lane, not an activity that carries `stop`, and the CLI\'s own cancel action is not wired',
     },
     async prepareCliHome({ sandbox, executable }) {
       const configDir = join(sandbox.cliHome, 'cursor');

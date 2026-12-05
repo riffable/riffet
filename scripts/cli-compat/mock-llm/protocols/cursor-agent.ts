@@ -73,7 +73,17 @@ import {
  * - `Task` is `exec_server_message.subagent_args` 28: the CLI starts the child as a run of its own against this server
  *   and answers with its final message.
  *
- * Not modelled: HTTP/2 `Run`, background subagents, MCP, background shells.
+ * - Background work, from the bundled schemas: a `Shell` call with `block_until_ms: 0` is a `ShellArgs` with `is_background` 11
+ *   set; the CLI answers the stream with `ShellStream.backgrounded` 7 (1 shell_id, 2 command, 3 working_directory, 4 pid,
+ *   6 reason) instead of an exit, and keeps the job's log at `<terminals folder>/<shell id>.txt`. A `Task` call with
+ *   `run_in_background` is a `SubagentArgs` with run_in_background 7 set; the CLI answers at once with a `SubagentSuccess`
+ *   (1 agent_id, 4 background_reason) and runs the child in the background. When a background task ends the CLI opens a run of
+ *   its own whose action is `ConversationAction.background_task_completion_action` 12 (`BackgroundTaskCompletion`: 1 task_id,
+ *   2 kind 1 shell / 2 subagent, 3 status 1 success / 2 error / 3 aborted, 4 title, 5 detail, 6 output_path, 9 subagent_id).
+ *   The server stores it as a `<system_notification>` user message followed by an internal `<user_query>` and answers it like
+ *   any turn; the text of that message is this mock's reconstruction of what the transcript reader parses.
+ *
+ * Not modelled: HTTP/2 `Run`, MCP.
  */
 
 export type CursorAgentHooks = 'server' | 'none';
@@ -95,9 +105,18 @@ const U = {
 } as const;
 /** ExecServerMessage / ExecClientMessage share ids and the per-tool numbers. */
 const X = { id: 1, shell: 2, write: 3, read: 7, context: 10, shellStream: 14, execId: 15, executeHook: 27, subagent: 28, localMs: 39 } as const;
+/** ShellStream event cases. */
+const SHELL_EVENT = { stdout: 1, stderr: 2, exit: 3, start: 4, rejected: 5, denied: 6, backgrounded: 7 } as const;
+/** ConversationAction.background_task_completion_action and the task kinds / statuses it carries. */
+const COMPLETION_ACTION = 12;
+const TASK_KIND: Record<number, string> = { 1: 'shell', 2: 'subagent' };
+const TASK_STATUS: Record<number, string> = { 1: 'success', 2: 'error', 3: 'aborted' };
 /** ExecuteHookRequest: the oneof case numbers. */
 const HOOK = { beforeSubmitPrompt: 7, afterAgentResponse: 8, stop: 11 } as const;
 
+/** The instruction the CLI appends to a task notification; routes match on it. */
+export const CURSOR_NOTIFICATION_QUERY = 'Briefly inform the user about the task result and perform any follow-up actions (if needed).';
+const NOTIFICATION_QUERY = CURSOR_NOTIFICATION_QUERY;
 const CONTEXT_WINDOW = 1_000_000;
 const CONTROL_PREFIXES = ['/aiserver.v1.', '/auth/', '/agent.v1.'];
 const EXEC_TIMEOUT_MS = 120_000;
@@ -300,19 +319,49 @@ const now = () => Date.now();
 
 // ---- per-run state --------------------------------------------------------------------------
 
-interface RunRequest { conversationId: string; runId: string; text: string | undefined; model: string; state: PbField[] | undefined }
+interface TaskCompletion { taskId: string; kind: string; status: string; title: string; detail?: string; outputPath?: string }
+
+interface RunRequest {
+  conversationId: string; runId: string; text: string | undefined; model: string; state: PbField[] | undefined;
+  /** Set when the CLI opened this run itself because background tasks ended. */
+  completions: TaskCompletion[] | undefined;
+}
 
 function parseRunRequest(fields: PbField[]): RunRequest {
   const run = pbMessage(fields, C.run) ?? [];
   const user = pbPath(run, 2, 1, 1);
   const model = pbMessage(run, 9);
+  const completionAction = pbPath(run, 2, COMPLETION_ACTION);
+  debug('run action', pbMessage(run, 2)?.map((f) => f.no + (Buffer.isBuffer(f.value) ? `{${pbTryDecode(f.value).map((g) => g.no).join(',')}}` : '')).join(' ') ?? '-', completionAction ? `completion=${JSON.stringify(pbAllBytes(completionAction, 1).map((raw) => pbTryDecode(raw).map((f) => `${f.no}:${Buffer.isBuffer(f.value) ? f.value.toString('utf8').slice(0, 60) : f.value}`)))}` : '');
   return {
     conversationId: pbString(run, 5) ?? '',
     runId: pbString(run, 25) ?? '',
     text: user ? (pbString(user, 1) ?? '') : undefined,
     model: model ? (pbString(model, 1) ?? '') : '',
     state: pbMessage(run, 1),
+    completions: completionAction ? pbAllBytes(completionAction, 1).map((raw) => {
+      const task = pbTryDecode(raw);
+      return {
+        taskId: pbString(task, 1) ?? '', kind: TASK_KIND[pbNumber(task, 2) ?? 0] ?? 'unknown', status: TASK_STATUS[pbNumber(task, 3) ?? 0] ?? 'unknown',
+        title: pbString(task, 4) ?? '', detail: pbString(task, 5), outputPath: pbString(task, 6),
+      };
+    }) : undefined,
   };
+}
+
+const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The user message the server stores for a finished background task: what the transcript reader maps to a task notification. */
+function notificationMessage(completions: TaskCompletion[], at: number): string {
+  const tasks = completions.map((task) => [
+    '<task>', `kind: ${task.kind}`, `status: ${task.status}`, `task_id: ${task.taskId}`, `title: ${escapeXml(task.title)}`,
+    ...(task.detail ? [`detail: ${escapeXml(task.detail)}`] : []), ...(task.outputPath ? [`output_path: ${task.outputPath}`] : []), '</task>',
+  ].join('\n')).join('\n');
+  return [
+    `<timestamp>${timestampText(at)}</timestamp>`,
+    `<system_notification>The following task has finished. If you were already aware, ignore this notification and do not restate prior responses. ${tasks}</system_notification>`,
+    `<user_query>${NOTIFICATION_QUERY}</user_query>`,
+  ].join('\n');
 }
 
 function connectErrorCode(status: number): string {
@@ -465,7 +514,7 @@ class TurnRun {
     const messages = [pbMessage(first, C.exec) ?? []];
     // A shell streams start / stdout / stderr / exit as separate client messages; exit (or a refusal) ends it.
     if (kind === X.shellStream) {
-      const terminal = (m: PbField[]) => { const stream = pbMessage(m, X.shellStream) ?? []; return [3, 5, 6].some((no) => pbBytes(stream, no) !== undefined); };
+      const terminal = (m: PbField[]) => { const stream = pbMessage(m, X.shellStream) ?? []; return [SHELL_EVENT.exit, SHELL_EVENT.rejected, SHELL_EVENT.denied, SHELL_EVENT.backgrounded].some((no) => pbBytes(stream, no) !== undefined); };
       while (!messages.some(terminal)) {
         messages.push(pbMessage(await this.channel.waitFor(matches, this.signal, EXEC_TIMEOUT_MS), C.exec) ?? []);
       }
@@ -571,25 +620,32 @@ class TurnRun {
     if (kind === 'subagent') {
       // The CLI runs the child itself: it opens a run of its own against this server, then answers with the child's last message.
       const prompt = firstString(args, 'prompt') ?? '';
-      const { fields } = await this.exec(X.subagent, pb.concat(pb.bytes(1, callId), pb.bytes(2, firstString(args, 'subagent_type') ?? 'generalPurpose'), pb.bytes(4, prompt)));
+      const background = args.run_in_background === true;
+      const { fields } = await this.exec(X.subagent, pb.concat(pb.bytes(1, callId), pb.bytes(2, firstString(args, 'subagent_type') ?? 'generalPurpose'), pb.bytes(4, prompt), background ? pb.bool(7, true) : undefined));
       const result = pbMessage(fields, X.subagent) ?? [];
       const success = pbMessage(result, 1);
       if (!success) {
         const text = pbString(pbMessage(result, 2) ?? [], 2) ?? 'The subagent failed';
         return { text, isError: true, high: { output: { error: { error: text } }, isError: true }, toolCall: () => Buffer.alloc(0) };
       }
-      const text = pbString(success, 2) ?? '';
-      return { text, isError: false, high: { output: { success: { agentId: pbString(success, 1) ?? '', finalMessage: text } }, isError: false }, toolCall: () => Buffer.alloc(0) };
+      const agentId = pbString(success, 1) ?? '';
+      // A background child has no final message yet: the CLI answers as soon as it has started it.
+      const started = background || pbNumber(success, 4) !== undefined && pbNumber(success, 4) !== 0;
+      const text = started ? `Started background subagent ${agentId}. Its result arrives in a later message.` : (pbString(success, 2) ?? '');
+      return { text, isError: false, high: { output: { success: { agentId, finalMessage: text, ...(started ? { isBackground: true } : {}) } }, isError: false }, toolCall: () => Buffer.alloc(0) };
     }
 
     if (kind === 'shell') {
       const command = firstString(args, 'command', 'cmd') ?? '';
       const description = firstString(args, 'description');
       const cwd = firstString(args, 'working_directory');
+      // `block_until_ms: 0` is how the model says "do not wait".
+      const detached = args.block_until_ms === 0 || args.run_in_background === true;
+      const blockMs = typeof args.block_until_ms === 'number' ? args.block_until_ms : 30_000;
       const shellArgs = pb.concat(
-        pb.bytes(1, command), cwd ? pb.bytes(2, cwd) : undefined, pb.varint(3, 30_000), pb.bytes(4, callId),
+        pb.bytes(1, command), cwd ? pb.bytes(2, cwd) : undefined, pb.varint(3, blockMs), pb.bytes(4, callId),
         ...simpleCommands(command).map((word) => pb.bytes(5, word)),
-        pb.varint(10, 40_000), pb.varint(13, 2), pb.varint(14, 86_400_000), description ? pb.bytes(15, description) : undefined, pb.bool(17, true),
+        pb.varint(10, 40_000), detached ? pb.bool(11, true) : undefined, pb.varint(13, 2), pb.varint(14, 86_400_000), description ? pb.bytes(15, description) : undefined, pb.bool(17, true),
         pb.bytes(21, this.request.conversationId), pb.bytes(23, this.channel.id),
       );
       const startedAt = now();
@@ -599,24 +655,46 @@ class TurnRun {
       let code = 0;
       let localMs: number | undefined;
       let rejected: string | undefined;
+      let backgrounded: PbField[] | undefined;
       for (const message of messages) {
         const stream = pbMessage(message, X.shellStream) ?? [];
         stdout += pbString(pbMessage(stream, 1) ?? [], 1) ?? '';
         stderr += pbString(pbMessage(stream, 2) ?? [], 1) ?? '';
         const exit = pbMessage(stream, 3);
         if (exit) { code = pbNumber(exit, 1) ?? 0; localMs = pbNumber(exit, 6); }
-        const denied = pbMessage(stream, 5) ?? pbMessage(stream, 6);
+        backgrounded ??= pbMessage(stream, SHELL_EVENT.backgrounded);
+        const denied = pbMessage(stream, SHELL_EVENT.rejected) ?? pbMessage(stream, SHELL_EVENT.denied);
         if (denied) rejected = pbString(denied, 2) ?? pbString(denied, 1) ?? 'Command was not run';
       }
       const elapsed = localMs ?? now() - startedAt;
       const output = stdout + stderr;
+      const shellId = backgrounded ? pbNumber(backgrounded, 1) : undefined;
+      const pid = backgrounded ? pbNumber(backgrounded, 4) : undefined;
+      const reason = backgrounded ? pbNumber(backgrounded, 6) : undefined;
       const toolCall = (done: boolean) => pb.concat(
         pb.msg(1, pb.msg(1, shellArgs), done && pb.msg(2, code === 0 && !rejected
-          ? pb.msg(1, pb.bytes(1, command), pb.bytes(5, stdout), pb.varint(7, elapsed), pb.bytes(10, output), pb.varint(13, elapsed))
+          ? pb.msg(1, pb.bytes(1, command), pb.bytes(5, stdout), pb.varint(7, elapsed), shellId !== undefined ? pb.varint(9, shellId) : undefined, pb.bytes(10, output), pb.varint(13, elapsed), reason ? pb.varint(14, reason) : undefined)
           : pb.msg(2, pb.bytes(1, command), pb.varint(3, code), pb.bytes(5, stdout), pb.bytes(6, stderr), pb.varint(7, elapsed), pb.bytes(9, output), pb.varint(12, elapsed))), description ? pb.bytes(3, description) : undefined),
         pb.bytes(57, callId), pb.varint(59, startedAt), done && pb.varint(60, now()),
       );
       if (rejected) return { text: rejected, isError: true, high: { output: { error: { error: rejected } }, isError: true }, toolCall };
+      if (backgrounded) {
+        // The CLI keeps the job's log in the terminals folder; the server's result only names the job.
+        const log = `${this.context.terminalsFolder.replace(/\/$/, '')}/${shellId}.txt`;
+        const text = `${detached ? 'The command is running in the background.' : `The command did not complete in ${blockMs}ms and was sent to the background.`}\nShell ID: ${shellId}\nThe output is being written to ${log}. Don't mention Shell ID to the user.`;
+        return {
+          text,
+          isError: false,
+          high: {
+            output: {
+              success: { command, shellId, ...(pid ? { pid } : {}), backgroundReason: detached ? 'SHELL_BACKGROUND_REASON_USER_REQUEST' : 'SHELL_BACKGROUND_REASON_TIMEOUT', executionTime: elapsed },
+              sandboxPolicy: { type: 'TYPE_INSECURE_NONE' }, isBackground: true, terminalsFolder: this.context.terminalsFolder,
+            },
+            isError: false,
+          },
+          toolCall,
+        };
+      }
       const text = `Exit code: ${code}\n\nCommand output:\n\n\`\`\`\n${output}\n\`\`\`\n\nCommand completed in ${elapsed} ms.\n\nShell state (cwd, env vars) persists for subsequent calls.`;
       const detail = { command, stdout, stderr, executionTime: elapsed, interleavedOutput: output, localExecutionTimeMs: elapsed };
       return {
@@ -886,6 +964,9 @@ class TurnRun {
         content: [{ type: 'text', text: `<timestamp>${timestampText(now())}</timestamp>\n<user_query>\n${this.request.text}\n</user_query>` }],
         providerOptions: { cursor: { requestId: this.channel.id } },
       });
+    }
+    if (this.request.completions?.length) {
+      this.appendMessage({ role: 'user', content: notificationMessage(this.request.completions, now()) });
     }
     this.sendCheckpoint();
 
