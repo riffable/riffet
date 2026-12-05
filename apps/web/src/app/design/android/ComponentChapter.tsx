@@ -37,6 +37,7 @@ export function ComponentChapter() {
         { web: 'EmptyState', native: 'EmptyState' },
         { web: 'Skeleton', native: 'SkeletonBlock · SkeletonRows' },
         { web: 'Avatar', native: 'OwnerAvatar · AgentAvatar' },
+        { web: 'StatusIcon', native: 'TaskStatusIcon' },
       ],
     },
     {

@@ -455,7 +455,7 @@ internal fun Timeline(
             }
             val flashModifier = if (entry.key == flashed) {
                 val flash by animateColorAsState(
-                    targetValue = if (flashLit) LocalRiffetSurfaces.current.selected else Color.Transparent,
+                    targetValue = LocalRiffetSurfaces.current.selected.let { if (flashLit) it else it.copy(alpha = 0f) },
                     animationSpec = tween(if (flashLit) fadeMillis else focusFadeMillis, easing = motion.Standard),
                     label = "focus",
                 )

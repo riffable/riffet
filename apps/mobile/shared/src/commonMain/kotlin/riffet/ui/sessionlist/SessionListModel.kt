@@ -37,16 +37,17 @@ fun projectGroupSummary(sessions: List<Session>, openSessionId: String? = null):
     return ProjectGroupSummary(running, unread)
 }
 
-/** What the list page draws: 待处理 and 置顶 above the layout's own groups or bands. */
+/** What the list page draws: the live card (waiting, then running) and 置顶 above the layout's own groups or bands. */
 data class SessionListContent(
-    val waiting: List<Session>,
+    /** Waiting sessions first, then running ones: the card at the top of the page. Pinned or not, they live here. */
+    val live: List<Session>,
     val pinned: List<Session>,
     /** [SidebarLayout.PROJECT]: the remaining sessions by project. */
     val groups: List<ProjectGroup>,
     /** [SidebarLayout.TIME]: the remaining sessions in time bands. */
     val buckets: List<TimeBucket>,
 ) {
-    val isEmpty: Boolean get() = waiting.isEmpty() && pinned.isEmpty() && groups.isEmpty() && buckets.isEmpty()
+    val isEmpty: Boolean get() = live.isEmpty() && pinned.isEmpty() && groups.isEmpty() && buckets.isEmpty()
 }
 
 /**
@@ -57,7 +58,7 @@ data class SessionListContent(
  *  - [filter] keeps running / waiting / unread sessions (and [openSessionId] under unread), or
  *    only what the live list hides;
  *  - [scope] keeps one sidebar group — a worktree's sessions count for their original project;
- *  - waiting sessions, then pinned ones, are lifted out into their own sections, and a project
+ *  - waiting and running sessions are lifted into the live card, then pinned ones into 置顶, and a project
  *    whose sessions all moved up leaves no empty group behind. Only a project that has no session
  *    at all (and only under 全部 without a query) keeps its 暂无会话 row, the way to start one there.
  */
@@ -88,29 +89,30 @@ fun sessionListContent(
             }
     fun lifted(matched: List<Session>): Pair<List<Session>, List<Session>> {
         val waiting = matched.filter { it.state == SessionState.WAITING }.sortedWith(::compareSessions)
-        val pinned = matched.filter { it.pinnedAt != null && it.state != SessionState.WAITING }.sortedWith(::compareSessions)
-        return waiting to pinned
+        val running = matched.filter { isActiveSession(it) && it.state != SessionState.WAITING }.sortedWith(::compareSessions)
+        val pinned = matched.filter { it.pinnedAt != null && !isActiveSession(it) }.sortedWith(::compareSessions)
+        return (waiting + running) to pinned
     }
 
     return when (layout) {
         SidebarLayout.PROJECT -> {
             val groups = visibleGroups(projects, sessions, query, archived)
                 .filter { scope == null || it.project.id == scope }
-            val (waiting, pinned) = lifted(groups.flatMap { group -> group.sessions.filter(::keep) })
-            val moved = (waiting + pinned).mapTo(mutableSetOf()) { it.id }
+            val (live, pinned) = lifted(groups.flatMap { group -> group.sessions.filter(::keep) })
+            val moved = (live + pinned).mapTo(mutableSetOf()) { it.id }
             val rest = groups.mapNotNull { group ->
                 val remaining = group.sessions.filter { keep(it) && it.id !in moved }
                 val keepEmpty = group.sessions.isEmpty() && filter == SessionFilter.ALL
                 if (remaining.isEmpty() && !keepEmpty) null else group.copy(sessions = remaining)
             }
-            SessionListContent(waiting, pinned, rest, emptyList())
+            SessionListContent(live, pinned, rest, emptyList())
         }
         SidebarLayout.TIME -> {
             val matched = timeBuckets(projects, sessions, query, archived, dayStartMillis).flatMap { it.sessions }.filter(::keep)
                 .sortedWith(::compareSessions)
-            val (waiting, pinned) = lifted(matched)
-            val moved = (waiting + pinned).mapTo(mutableSetOf()) { it.id }
-            SessionListContent(waiting, pinned, emptyList(), timeBands(matched.filter { it.id !in moved }, dayStartMillis))
+            val (live, pinned) = lifted(matched)
+            val moved = (live + pinned).mapTo(mutableSetOf()) { it.id }
+            SessionListContent(live, pinned, emptyList(), timeBands(matched.filter { it.id !in moved }, dayStartMillis))
         }
     }
 }

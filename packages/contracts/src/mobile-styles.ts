@@ -28,14 +28,14 @@ export const MOBILE_BASE_DIMENSIONS: Dimensions = {
 /** The Android styles' changes to the base; material3 has none. */
 export const MOBILE_STYLE_DIMENSIONS = {
   // Riffet (docs/design/system/android.md §10): the web's four radius tiers scaled for touch, lighter
-  // icons beside regular-weight rows, and one wide soft shadow under the things that float.
+  // icons beside regular-weight rows, and one wide soft downward shadow (no spread) under the things that float.
   riffet: {
     iconSize: 22, smallIconSize: 16, buttonIconSize: 18, iconSlot: 28, sectionGap: 24, pageTitleGap: 8,
-    groupRadius: 16, menuRadius: 14, controlRadius: 12, rowRadius: 10, selectionRadius: 8, composerRadius: 24,
+    groupRadius: 16, menuRadius: 14, controlRadius: 8, rowRadius: 10, selectionRadius: 8, composerRadius: 24,
     barHeight: 56, tabBarHeight: 56, tabBarInset: 16, tabBarBottomInset: 8, dialogInset: 20, menuGroupGap: 6,
     segmentedHeight: 36, sendButtonSize: 36,
     switchWidth: 46, switchHeight: 28, switchThumbSize: 24, sliderTrackHeight: 4, sliderThumbSize: 22,
-    floatingShadowRadius: 18, floatingShadowLiftedRadius: 28, floatingShadowOffset: 6, floatingShadowSpread: -6,
+    floatingShadowRadius: 24, floatingShadowLiftedRadius: 32, floatingShadowOffset: 8, floatingShadowSpread: 0,
   },
 } as const satisfies Record<string, Partial<Dimensions>>;
 
@@ -51,7 +51,7 @@ export const MOBILE_IPHONE_DIMENSIONS = {
 /** Material motion: material3. */
 export const MOBILE_MOTION: Motion = {
   pageEnter: 300, pageExit: 200, coveredPageShift: 0.08, coveredPageDim: 0.16, pressOpacity: 0.8, disabledOpacity: 0.38,
-  floatingShadowOpacity: 0.12, popScale: 0.8, sharedAxisFraction: 1 / 6,
+  floatingShadowOpacity: 0.12, floatingShadowDarkOpacity: 0.36, popScale: 0.8, sharedAxisFraction: 1 / 6,
   short: 150, medium: 250, long: 350, exit: 220,
   settleDamping: 1, settleStiffness: 550, spatialDamping: 0.9, spatialStiffness: 700, effectsStiffness: 1600,
 };
@@ -70,7 +70,7 @@ export const MOBILE_SHARED_MOTION = {
  */
 export const MOBILE_RIFFET_MOTION = {
   pageEnter: 320, pageExit: 220, coveredPageShift: 0.12, coveredPageDim: 0.1, pressOpacity: 0.6, popScale: 0.92,
-  sharedAxisFraction: 0.12, floatingShadowOpacity: 0.1, short: 160, medium: 260, long: 360, exit: 200,
+  sharedAxisFraction: 0.12, floatingShadowOpacity: 0.1, floatingShadowDarkOpacity: 0.4, short: 160, medium: 260, long: 360, exit: 200,
   settleStiffness: 500, spatialDamping: 0.82, spatialStiffness: 520, effectsStiffness: 1400,
 } as const satisfies Partial<Motion>;
 

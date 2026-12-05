@@ -1,5 +1,7 @@
 package riffet.ui.app
 
+import riffet.ui.theme.EmphasisWeight
+
 import riffet.ui.design.riffetMaterial
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.RiffetMaterialContent
@@ -40,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -80,14 +83,18 @@ internal fun TabTopBar(
     modifier: Modifier = Modifier,
     largeTitle: LargeTitleState? = null,
     background: Color? = null,
+    /** An overview root (mobile.md §1.1): the page title in the bar at 600, beside the menu. */
+    prominent: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
     LargeTitleBar(
         title = title,
         state = largeTitle ?: AlwaysCollapsed,
         background = background ?: colors.bg,
         modifier = modifier,
+        titleStyle = if (prominent) typography.barTitle.copy(fontWeight = EmphasisWeight) else null,
         navigation = {
             PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu, tint = colors.fg)
         },

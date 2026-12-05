@@ -306,6 +306,7 @@ private fun MemberRow(
             // The default member is neither archived nor deleted (the server refuses both).
             if (!member.isDefault) {
                 RiffetMenuItem(text = stringResource(Res.string.team_archive), icon = RiffetIcons.Archive, onClick = { menuOpen = false; onArchive() })
+                RiffetMenuSeparator()
                 RiffetMenuItem(text = stringResource(Res.string.team_delete), icon = RiffetIcons.Trash, danger = true, onClick = { menuOpen = false; onDelete() })
             }
         }

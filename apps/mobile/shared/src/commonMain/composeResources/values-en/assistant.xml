@@ -39,6 +39,7 @@
     <string name="assistant_daily_runs_count">%1$d runs</string>
     <string name="assistant_daily_started">%1$d started</string>
     <string name="assistant_daily_started_waiting">%1$d started, %2$d waiting</string>
+    <string name="assistant_tasks_group">Tasks</string>
     <string name="assistant_dispatch">Before starting a task</string>
     <string name="assistant_dispatch_edits">Ask before code changes</string>
     <string name="assistant_dispatch_all">Always ask</string>

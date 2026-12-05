@@ -18,8 +18,6 @@
     <string name="session_relative_months">%1$d mo</string>
     <string name="session_relative_years">%1$d yr</string>
     <string name="session_relative_ago">%1$s ago</string>
-    <string name="session_activity_just_now">Active just now</string>
-    <string name="session_activity_ago">Active %1$s ago</string>
 
     <!-- Session screen -->
     <string name="session_connection_failed">Connection failed</string>
@@ -109,6 +107,9 @@
     <string name="session_state_cancelling">Stopping</string>
     <string name="session_state_interrupted">Interrupted</string>
     <string name="session_state_idle">Idle</string>
+    <string name="task_status_done">Done</string>
+    <string name="session_running_for">Running %1$s</string>
+    <string name="session_running_just_started">Just started</string>
 
     <!-- Session list -->
     <string name="session_theme_system">Follow system</string>
@@ -144,6 +145,7 @@
     <string name="session_new_session_in">New session in %1$s</string>
     <string name="session_band_pinned">Pinned</string>
     <string name="session_band_active">In progress</string>
+    <string name="session_band_running">Running</string>
     <string name="session_band_today">Today</string>
     <string name="session_band_yesterday">Yesterday</string>
     <string name="session_band_last_7_days">Last 7 days</string>
@@ -157,6 +159,9 @@
     <string name="session_search_placeholder">Search sessions, projects and messages</string>
     <string name="session_clear_search">Clear search</string>
     <string name="session_search_projects">Search projects</string>
+    <string name="session_projects_recent">Recent</string>
+    <string name="session_projects_every">All</string>
+    <string name="session_projects_running">%1$d running</string>
     <string name="session_messages_count">Messages · %1$s</string>
     <string name="session_hit_user">You</string>
     <string name="session_hit_tool">Tool</string>
@@ -164,7 +169,7 @@
     <string name="session_no_match">No matching sessions</string>
     <string name="session_list_empty">No sessions</string>
     <string name="session_tab_new">New</string>
-    <string name="session_tab_tasks">Tasks</string>
+    <string name="session_tab_sessions">Sessions</string>
 
     <!-- Home and directory picker -->
     <string name="session_no_directory">No directories yet</string>

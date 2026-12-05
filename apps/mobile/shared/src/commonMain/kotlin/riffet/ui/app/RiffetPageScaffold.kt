@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import riffet.ui.design.MaterialRole
+import riffet.ui.focus.blurOnTap
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.RiffetMaterialRecordedContent
 import riffet.ui.design.RiffetMaterialWindow
@@ -76,6 +78,11 @@ internal fun RiffetPageScaffold(
     floatingBottomBar: Boolean = false,
     /** Hold the body back during the page's slide (see [PageBody]). Off for a body that defers its own parts. */
     deferBody: Boolean = true,
+    /**
+     * The top bar is the page's own colour and covers what scrolls under it, with no material: a
+     * flat overview root (mobile.md §1.1) reads as one sheet, not glass over a list.
+     */
+    solidTopBar: Boolean = false,
     topBar: @Composable () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null,
     /** Floating controls above the body. Outside the recorded body, their material samples it as chrome does. */
@@ -88,7 +95,8 @@ internal fun RiffetPageScaffold(
     val bottomInset = if (extendSystemBars) WindowInsets.navigationBars.getBottom(density) else 0
     // Placement never depends on the material: SOLID only swaps the blur for a plain fill.
     val topSurface = Modifier.extendChromeInset(topInset, above = true)
-        .riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, pageColor()).padding(top = bars.calculateTopPadding())
+        .then(if (solidTopBar) Modifier.background(pageColor()) else Modifier.riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, pageColor()))
+        .padding(top = bars.calculateTopPadding())
     val bottomSurface = Modifier.extendChromeInset(bottomInset, above = false)
         .then(if (floatingBottomBar) Modifier else Modifier.riffetMaterial(MaterialRole.BOTTOM_BAR, RectangleShape, pageColor()))
         .padding(bottom = bars.calculateBottomPadding())
@@ -99,6 +107,8 @@ internal fun RiffetPageScaffold(
         .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
         .riffetMaterialSource(zIndex = 1f, capture = capture, enabled = active)
         .appearancePageBackground(pageColor())
+        // A tap on the page body ends a field's focus; chrome (top and bottom bar) keeps its own taps.
+        .blurOnTap()
     SubcomposeLayout(modifier.fillMaxSize()) { constraints ->
         val chromeConstraints = constraints.copy(minWidth = constraints.maxWidth, minHeight = 0)
         val top = subcompose("top") {

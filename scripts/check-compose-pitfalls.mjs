@@ -28,6 +28,14 @@ const staticLocals = new Set([
 
 const rules = [
   {
+    // ColorOS draws a requested 600 in the system sans as 400: section titles and emphasised actions
+    // came out as body text on a real phone (docs/design/DECISIONS.md 2026-12-05).
+    name: 'semibold font weight',
+    files: /\/apps\/mobile\/shared\/(?!.*\/ui\/theme\/RiffetTheme\.kt$)/,
+    test: line => /\bFontWeight\.(SemiBold|W600)\b|\bFontWeight\(\s*600\s*\)/.test(line),
+    hint: 'use riffet.ui.theme.EmphasisWeight',
+  },
+  {
     name: 'ungated Material progress indicator',
     files: /\/apps\/mobile\/shared\/(?!.*\/ui\/design\/Progress\.kt$)/,
     test: line => /\bandroidx\.compose\.material3?\.CircularProgressIndicator\b/.test(line),

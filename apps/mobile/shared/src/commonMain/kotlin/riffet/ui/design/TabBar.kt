@@ -31,11 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.core.animateFloatAsState
@@ -48,7 +46,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -131,20 +128,18 @@ internal fun RiffetTabBar(
     val face = animateColorAsState(if (folded) faceBase.copy(alpha = 0f) else faceBase, motion.effects(), label = "tabFace")
     // What the folded disc hides: the other destinations' counts.
     val elsewhere = items.sumOf { it.badge } - (items.getOrNull(selected)?.badge ?: 0)
-    val shadowAlpha = (motion.floatingShadowOpacity * if (s.dark) 3.2f else 1.7f).coerceIn(0f, 0.36f)
     Layout(
         content = {
             Box(Modifier
-                // One tighter, less-inset drop shadow keeps the light capsule distinct without a second blur pass while folding.
-                .dropShadow(panelShape, Shadow(
-                    radius = (metrics.floatingShadowRadius * 0.78f).coerceAtLeast(10.dp),
-                    color = s.shadow,
-                    spread = metrics.floatingShadowSpread / 3,
-                    offset = DpOffset(0.dp, (metrics.floatingShadowOffset * 0.67f).coerceAtLeast(2.dp)),
-                    alpha = shadowAlpha,
-                ))
+                // The shared floating shadow and edge, as every floating surface has.
+                .floatingShadow(panelShape)
                 .clip(panelShape)
-                .riffetMaterial(MaterialRole.NAVIGATION, panelShape, if (recipe.cardSurface) s.card else s.navigation)
+                // Without a backdrop material the island is solid: a translucent fill would only grey what is under it.
+                .riffetMaterial(MaterialRole.NAVIGATION, panelShape, when {
+                    recipe.cardSurface -> s.card
+                    !backdropEnabled -> s.floating
+                    else -> s.navigation
+                })
                 // One face for the whole bar: it travels to the chosen destination on the spatial spring.
                 .drawBehind {
                     val full = geometry.full.toFloat()
@@ -235,7 +230,8 @@ internal fun RiffetTabBar(
                 val rectTopLeft = Offset(0f, top)
                 val rectSize = Size(size.width, bottom - top)
                 onDrawBehind {
-                    if (hasWallpaper || refractive) return@onDrawBehind
+                    // Only a blurred bar fades the page into itself; a solid one sits on crisp content.
+                    if (hasWallpaper || refractive || !backdropEnabled) return@onDrawBehind
                     val scrimAlpha = (1f - fold()).coerceIn(0f, 1f)
                     if (scrimAlpha <= 0.01f) return@onDrawBehind
                     drawRect(brush = scrimBrush, topLeft = rectTopLeft, size = rectSize, alpha = scrimAlpha)

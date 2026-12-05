@@ -132,6 +132,7 @@ import riffet.shared.sessionReference
 import riffet.ui.focus.keepsFocusOnTap
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.state.SessionStore
 import riffet.ui.state.canSend
@@ -1124,7 +1125,7 @@ internal fun RoundAction(
     val focused by source.collectIsFocusedAsState()
     val plainStop = !recipe.tonal && icon == RiffetIcons.Stop
     // Enabled and disabled controls share the active style state layers.
-    val fill = animateColorAsState(if (plainStop) Color.Transparent else if (enabled) background else LocalRiffetSurfaces.current.press, motion.effects(), label = "actionFill")
+    val fill = animateColorAsState(if (plainStop) background.copy(alpha = 0f) else if (enabled) background else LocalRiffetSurfaces.current.press, motion.effects(), label = "actionFill")
     val iconTint by animateColorAsState(if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (plainStop) colors.danger else tint, motion.effects(), label = "actionTint")
     Box(
         modifier = Modifier
@@ -1390,6 +1391,7 @@ private fun QueueDock(
                                     enabled = !blocked,
                                     onClick = { menuOpen = false; onEdit(run) },
                                 )
+                                if (showCancel && (showEdit || menuSend || menuSteer && onSteer != null)) RiffetMenuSeparator()
                                 if (showCancel) RiffetMenuItem(
                                     text = stringResource(Res.string.composer_remove_queued),
                                     icon = RiffetIcons.Trash,

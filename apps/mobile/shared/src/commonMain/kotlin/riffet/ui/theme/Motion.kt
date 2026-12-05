@@ -52,6 +52,8 @@ internal class RiffetMotion(
     val pressOpacity = number("pressOpacity", min = 0.1f)
     val disabledOpacity = number("disabledOpacity")
     val floatingShadowOpacity = number("floatingShadowOpacity")
+    /** A dark page needs a deeper shadow for a floating surface to read as raised. */
+    val floatingShadowDarkOpacity = number("floatingShadowDarkOpacity")
     val popScale = number("popScale")
     val sharedAxisFraction = number("sharedAxisFraction")
 

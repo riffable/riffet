@@ -1,5 +1,7 @@
 package riffet.ui.pickers
 
+import riffet.ui.theme.EmphasisWeight
+
 import androidx.compose.animation.EnterExitState
 import riffet.ui.gesture.swipeSurface
 import riffet.ui.gesture.SwipeVerdict
@@ -16,6 +18,12 @@ import androidx.compose.material3.LocalContentColor
 import riffet.ui.settings.SettingsNoticeKind
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import riffet.ui.focus.blurOnTap
 import riffet.ui.focus.keyboardPadding
 import riffet.ui.focus.rememberKeyboardHandoff
 import androidx.compose.animation.AnimatedContent
@@ -109,6 +117,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.foundation.layout.ime
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -160,6 +174,30 @@ internal class PickerHost(var dismiss: () -> Unit) {
 @Composable
 internal fun rememberPickerHost(dismiss: () -> Unit): PickerHost =
     remember { PickerHost(dismiss) }.also { it.dismiss = dismiss }
+
+/** The keyboard as the sheet's own window sees it, and the means to put it away from there. */
+private class SheetKeyboard {
+    var shown = false
+    var focus: FocusManager? = null
+    var controller: SoftwareKeyboardController? = null
+
+    fun put() {
+        controller?.hide()
+        focus?.clearFocus(force = true)
+    }
+}
+
+@Composable
+private fun SheetKeyboardProbe(state: SheetKeyboard) {
+    val bottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    val focus = LocalFocusManager.current
+    val controller = LocalSoftwareKeyboardController.current
+    SideEffect {
+        state.shown = bottom > 0
+        state.focus = focus
+        state.controller = controller
+    }
+}
 
 /** Once the sheet has started leaving, its dismissal is delivered exactly once, wherever the exit ends. */
 private class SheetExit {
@@ -237,7 +275,15 @@ internal fun PickerSheetFrame(
             }
         }
     }
-    PageBackHandler(onBack = host::requestBack)
+    // Back while the keyboard is up only puts it away (and ends the field's focus); the next back
+    // is the sheet's. The system hands this back to the app, not to the keyboard.
+    val pageIme = WindowInsets.ime
+    val sheetKeyboard = remember { SheetKeyboard() }
+    val back: () -> Unit = {
+        if (sheetKeyboard.shown || Snapshot.withoutReadObservation { pageIme.getBottom(density) } > 0) sheetKeyboard.put()
+        else host.requestBack()
+    }
+    PageBackHandler(onBack = back)
     // Starts once the height is known, so the first frame is already off-screen and the slide
     // covers the sheet's whole height rather than a nudge.
     LaunchedEffect(sheetHeight > 0) {
@@ -304,10 +350,11 @@ internal fun PickerSheetFrame(
         popupPositionProvider = remember { object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
         } },
-        onDismissRequest = host::requestBack,
+        onDismissRequest = back,
         properties = PopupProperties(focusable = !handoff.value, dismissOnClickOutside = false, clippingEnabled = false),
     ) {
         RiffetMaterialWindow {
+            SheetKeyboardProbe(sheetKeyboard)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -315,7 +362,9 @@ internal fun PickerSheetFrame(
                     .horizontalSwipeArbiter()
                     // While the sheet leaves, nothing under it may react: consumed in the initial pass, the
                     // sheet's own rows and the scrim never see the touch.
-                    .swallowTouches { closing },
+                    .swallowTouches { closing }
+                    // A tap on the sheet or the scrim ends a field's focus (the field itself keeps its taps).
+                    .blurOnTap(),
             ) {
                 Box(
                     modifier = Modifier
@@ -351,9 +400,9 @@ internal fun PickerSheetFrame(
                                 alpha = if (sheetHeight > 0) 1f else 0f
                                 translationY = (1f - shown.value) * sheetHeight + dragOffset
                             }
-                            .then(if (floatingPanel && !actionSheet) Modifier.floatingShadow(sheetShape) else Modifier)
+                            // Docked or floating, a sheet floats over the page: the shared shadow and edge, no Material elevation.
+                            .then(if (!actionSheet) Modifier.floatingShadow(sheetShape) else Modifier)
                             .clip(sheetShape)
-                            .then(if (recipe.border && !actionSheet) Modifier.border(metrics.hairlineWidth, surfaces.hairline, sheetShape) else Modifier)
                             .then(if (actionSheet) Modifier else Modifier.riffetMaterial(MaterialRole.SHEET, sheetShape,
                                 if (recipe.tonalSurface) surfaces.floating else surfaces.navigation))
                             // Swallows taps on the sheet's padding so they do not fall through to the scrim.
@@ -599,20 +648,42 @@ internal val SheetRowShape: RoundedCornerShape
 internal val SheetRowText: TextStyle
     @Composable get() = LocalRiffetTypography.current.body
 
-/** A section caption inside a sheet. */
+/**
+ * A section caption inside a sheet. [strong] is the session list's section title (13 / 600 `fg`), for
+ * a sheet whose sections order the same objects that list shows (the project picker's 最近 and 全部).
+ */
 @Composable
-internal fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String, strong: Boolean = false) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     Text(
         text = text,
         style = typography.footnote,
-        color = if (LocalInterfaceStyle.current.components.lists.accentSections) colors.accent else colors.fg3,
+        color = if (strong) colors.fg else if (LocalInterfaceStyle.current.components.lists.accentSections) colors.accent else colors.fg3,
+        fontWeight = if (strong) EmphasisWeight else null,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth()
             .then(if (LocalInterfaceStyle.current.components.lists.sectionBackground) Modifier.background(materialContentBackground(LocalRiffetSurfaces.current.groupedPage)) else Modifier)
-            .padding(start = SheetInset, end = SheetInset, top = metrics.rowPadding, bottom = (metrics.controlInset / 2)),
+            .padding(start = SheetInset, end = SheetInset, top = if (strong) metrics.controlInset else metrics.rowPadding,
+                bottom = if (strong) metrics.controlInset / 3 else metrics.controlInset / 2),
     )
+}
+
+/**
+ * [label] with the first case-insensitive occurrence of [match] in 500; no colour, the weight is the mark.
+ * Not 600: rows stay within 400 and 500 (android.md §10), and the system sans on some phones draws 600 as 400.
+ */
+internal fun matchHighlight(label: String, match: String?): AnnotatedString {
+    val needle = match?.trim().orEmpty()
+    val at = if (needle.isEmpty()) -1 else label.indexOf(needle, ignoreCase = true)
+    if (at < 0) return AnnotatedString(label)
+    return buildAnnotatedString {
+        append(label, 0, at)
+        withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(label, at, at + needle.length) }
+        append(label, at + needle.length, label.length)
+    }
 }
 
 @Composable
@@ -666,6 +737,16 @@ internal fun OptionRow(
     annotation: (@Composable () -> Unit)? = null,
     /** One of several choices that can all be on: a check box instead of a radio. */
     multiple: Boolean = false,
+    /**
+     * A short figure at the row's end (a count, a time, a state), in the meta size: the selected row
+     * shows its check there instead. [valueTone] colours a state that needs the reader.
+     */
+    value: String? = null,
+    valueTone: Color? = null,
+    /** An object list's row (mobile.md §1.1): label and description one line each, cut at the end. */
+    singleLine: Boolean = false,
+    /** Part of [label] a search matched, set in 500 without colour. */
+    match: String? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -714,10 +795,11 @@ internal fun OptionRow(
             Spacer(Modifier.width(metrics.rowPadding))
         }
         Column(modifier = Modifier.weight(1f)) {
-            if (annotation == null) Text(text = label, style = SheetRowText, color = if (action && enabled && tone == null) colors.accent else labelColor,
+            val shownLabel = remember(label, match) { matchHighlight(label, match) }
+            if (annotation == null) Text(text = shownLabel, style = SheetRowText, color = if (action && enabled && tone == null) colors.accent else labelColor,
                 textAlign = if (action) TextAlign.Center else TextAlign.Start,
                 modifier = if (action) Modifier.fillMaxWidth() else Modifier,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                maxLines = if (singleLine) 1 else 2, overflow = TextOverflow.Ellipsis)
             else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
                 Text(text = label, style = SheetRowText, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
@@ -729,7 +811,7 @@ internal fun OptionRow(
                     text = detail,
                     style = typography.bodySmall,
                     color = if (!enabled) surfaces.disabledContent else colors.fg3,
-                    maxLines = 3,
+                    maxLines = if (singleLine) 1 else 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -741,13 +823,62 @@ internal fun OptionRow(
             }
         }
         Spacer(Modifier.width(metrics.controlInset))
-        // A check on what is chosen and nothing on the rest, single or multiple: a column of empty
-        // circles or boxes is noise. The empty slot keeps every row's trailing edge in line.
-        Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
-            // A style that marks the current row with a bar (Fluent) marks it with that alone.
-            if (selected && !style.components.lists.selectionMarker) Icon(RiffetIcons.Check, contentDescription = null,
-                tint = if (enabled) colors.accent else surfaces.disabledContent, modifier = Modifier.size(metrics.iconSize))
+        // A style that marks the current row with a bar (Fluent) marks it with that alone.
+        val checked = selected && !style.components.lists.selectionMarker
+        if (value != null && !checked) {
+            // The figure ends where the check would: the check takes its place, never a second column.
+            Text(value, style = typography.caption.copy(fontFeatureSettings = "tnum"),
+                color = if (!enabled) surfaces.disabledContent else valueTone ?: colors.fg3,
+                fontWeight = if (valueTone != null) FontWeight.Medium else null, maxLines = 1)
+        } else {
+            // A check on what is chosen and nothing on the rest, single or multiple: a column of empty
+            // circles or boxes is noise. The empty slot keeps every row's trailing edge in line.
+            Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
+                if (checked) Icon(RiffetIcons.Check, contentDescription = null,
+                    tint = if (enabled) surfaces.primaryAction else surfaces.disabledContent, modifier = Modifier.size(metrics.iconSize))
+            }
         }
+    }
+}
+
+/**
+ * One action in an action sheet (mobile.md §1.1「菜单与操作面板」): its glyph leading at icon size, then
+ * the label; a destructive one in the danger colour, last, in its own group. The row closes nothing
+ * itself: the caller acts, then asks the sheet to leave.
+ */
+@Composable
+internal fun SheetActionRow(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
+    val source = remember { MutableInteractionSource() }
+    val tint = when {
+        !enabled -> surfaces.disabledContent
+        danger -> colors.danger
+        else -> colors.fg
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = SheetGutter)
+            .clip(SheetRowShape)
+            .then(if (sheetRowsFilled) Modifier.background(materialContentBackground(surfaces.card)) else Modifier)
+            .pickerFocus(source)
+            .clickable(enabled = enabled, role = Role.Button, interactionSource = source, indication = LocalIndication.current, onClick = onClick)
+            .heightIn(min = maxOf(metrics.controlHeight, metrics.rowHeight))
+            .pickerRowDivider(SheetInset + metrics.iconSize + metrics.rowPadding)
+            .padding(horizontal = (SheetInset - SheetGutter).coerceAtLeast(0.dp), vertical = metrics.rowPadding / 2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(metrics.iconSize))
+        Spacer(Modifier.width(metrics.rowPadding))
+        Text(text = label, style = SheetRowText, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }
 

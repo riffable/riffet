@@ -165,7 +165,7 @@ internal fun AssistantSettingsSection(api: RiffetApi, controller: SettingsContro
         )
     }
     SettingsFootnote(stringResource(Res.string.assistant_background_note))
-    SettingsGroup(stringResource(Res.string.session_tab_tasks)) {
+    SettingsGroup(stringResource(Res.string.assistant_tasks_group)) {
         SettingsChoiceRow(
             title = stringResource(Res.string.assistant_dispatch),
             options = listOf(

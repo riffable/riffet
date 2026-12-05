@@ -1,7 +1,8 @@
 package riffet.ui.design
 
+import riffet.ui.theme.EmphasisWeight
+
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -144,8 +145,8 @@ internal fun RiffetDialogContent(
         BoxWithConstraints(modifier) {
             Surface(Modifier.width(if (wideContent) minOf(metrics.sheetMaxWidth, 640.dp) else maxOf(metrics.alertWidth, 320.dp))
                 .heightIn(max = minOf(maxHeight * 0.7f, 640.dp))
-                .riffetMaterial(MaterialRole.DIALOG, shape, containerColor)
-                .then(if (style.components.dialogs.border) Modifier.border(hairline, surfaces.hairline, shape) else Modifier),
+                .floatingShadow(shape)
+                .riffetMaterial(MaterialRole.DIALOG, shape, containerColor),
                 shape = shape, color = Color.Transparent, tonalElevation = 0.dp) {
                 RiffetMaterialContent {
                     Column(Modifier.padding(metrics.dialogInset),
@@ -160,7 +161,7 @@ internal fun RiffetDialogContent(
                             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset, Alignment.End)) {
                             CompositionLocalProvider(LocalDialogAction provides true) {
                                 dismissButton?.invoke()
-                                CompositionLocalProvider(LocalTextStyle provides type.button.copy(fontWeight = FontWeight.SemiBold), LocalDialogConfirm provides true) { confirmButton() }
+                                CompositionLocalProvider(LocalTextStyle provides type.button.copy(fontWeight = EmphasisWeight), LocalDialogConfirm provides true) { confirmButton() }
                             }
                         }
                     }
@@ -174,12 +175,13 @@ internal fun RiffetDialogContent(
     val actionStyle = type.button.copy(textAlign = TextAlign.Center)
     val action: @Composable (Boolean, @Composable () -> Unit) -> Unit = { emphasized, slot ->
         CompositionLocalProvider(LocalDialogAction provides true,
-            LocalTextStyle provides actionStyle.copy(fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal)) {
+            LocalTextStyle provides actionStyle.copy(fontWeight = if (emphasized) EmphasisWeight else FontWeight.Normal)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { slot() }
         }
     }
     BoxWithConstraints(modifier) {
         Surface(Modifier.width(if (wideContent) minOf(metrics.sheetMaxWidth, 640.dp) else metrics.alertWidth).heightIn(max = minOf(maxHeight * 0.7f, 640.dp))
+            .floatingShadow(shape)
             .riffetMaterial(MaterialRole.DIALOG, shape, containerColor),
             shape = shape, color = Color.Transparent, tonalElevation = 0.dp, shadowElevation = 0.dp) {
             RiffetMaterialContent {

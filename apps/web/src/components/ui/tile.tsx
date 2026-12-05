@@ -33,9 +33,9 @@ export function Tile({ layout = 'card', media, title, badge, meta, description, 
   const focusRing = 'has-[[data-tile-open]:focus-visible]:ring-2 has-[[data-tile-open]:focus-visible]:ring-focus';
   const open = (rounded: string) => <button type="button" data-tile-open disabled={disabled} aria-haspopup="dialog" onClick={onOpen} className={cn('min-w-0 truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 disabled:cursor-default', rounded, inactive ? 'text-fg-3' : 'text-fg')}>{title}</button>;
   if (layout === 'row') {
-    // A full-width divided row of a group card (`SettingsGroup`), reaching to the card's edges like `SettingsLinkRow`.
+    // A full-width divided row of a group card (`SettingsGroup`), reaching to the card's edges like `SettingsLinkRow`; `card-row` draws its inset hover and focus plate.
     return (
-      <article className={cn('group/row relative -mx-4 flex min-w-0 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover has-[[data-tile-open]:focus-visible]:ring-2 has-[[data-tile-open]:focus-visible]:ring-inset has-[[data-tile-open]:focus-visible]:ring-focus max-md:-mx-3 max-md:px-3', className)}>
+      <article className={cn('card-row group/row -mx-4 flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:-mx-3 max-md:px-3', className)}>
         <div className={cn('shrink-0', inactive && 'opacity-50')}>{media}</div>
         <div className="min-w-0 flex-1">
           <h4 className="flex min-w-0 items-center gap-2">{open('')}{badge}</h4>

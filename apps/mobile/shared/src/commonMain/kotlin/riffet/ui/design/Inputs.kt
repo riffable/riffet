@@ -1,5 +1,6 @@
 package riffet.ui.design
 
+import riffet.ui.focus.keepsFocusOnTap
 import riffet.ui.gesture.horizontalSwipeChild
 import riffet.ui.theme.LocalRiffetMotion
 import androidx.compose.animation.animateColorAsState
@@ -102,7 +103,8 @@ internal fun RiffetSearchField(
     DisposableEffect(Unit) { onDispose { focusChanged(false) } }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val ring by animateColorAsState(if (focused) LocalRiffetSurfaces.current.focus else Color.Transparent, motion.effects(), label = "search-ring")
+    val focusRing = LocalRiffetSurfaces.current.focus
+    val ring by animateColorAsState(if (focused) focusRing else focusRing.copy(alpha = 0f), motion.effects(), label = "search-ring")
     val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
     val text = remember(typography, colors.fg) { typography.input.copy(color = colors.fg) }
     val radius = with(LocalDensity.current) { LocalInterfaceStyle.current.controlRadius.toPx() }
@@ -118,11 +120,13 @@ internal fun RiffetSearchField(
             .onFocusChanged { focusChanged(it.hasFocus) }
             .fillMaxWidth()
             .heightIn(min = metrics.controlHeight)
+            .keepsFocusOnTap()
             .then(pill)
             .clip(shape)
             // The chips' fill rather than the card's: it reads on a page and on a sheet alike.
             .background(LocalRiffetSurfaces.current.press)
-            .border(metrics.focusWidth, ring, shape)
+            // A thin outline on the quiet fill, as on the web's inputs: the full focus ring is for controls without a fill.
+            .border(metrics.focusWidth * 3 / 4, ring, shape)
             .clickable(interactionSource = null, indication = null) { requester.requestFocus() }
             .padding(start = metrics.inputInset, end = if (query.isNotEmpty()) metrics.controlInset / 3 else metrics.inputInset),
         verticalAlignment = Alignment.CenterVertically,
@@ -187,7 +191,8 @@ internal fun RiffetTextField(
     val textStyle = if (mono) typography.input.copy(fontFamily = typography.monoFamily) else typography.input
     val hint: (@Composable () -> Unit)? = placeholder?.let { { Text(it, style = textStyle) } }
     // A single-line field scrolls its text sideways: swipes starting on it stay in it.
-    val fieldSwipes = if (singleLine) Modifier.horizontalSwipeChild() else Modifier
+    // The field's own taps are its: a blurOnTap page around it must not clear focus under the caret.
+    val fieldSwipes = (if (singleLine) Modifier.horizontalSwipeChild() else Modifier).keepsFocusOnTap()
     if (recipe.fields == ComponentBackend.MATERIAL) {
         OutlinedTextField(
             value = value, onValueChange = onValueChange, enabled = enabled, readOnly = readOnly,
@@ -285,7 +290,8 @@ internal fun GroupField(
     val s = surfaces
     val base = if (mono) typography.input.copy(fontFamily = typography.monoFamily) else typography.input
     val textStyle = base.copy(color = if (enabled) colors.fg else s.disabledContent)
-    val fieldSwipes = if (singleLine) Modifier.horizontalSwipeChild() else Modifier
+    // The field's own taps are its: a blurOnTap page around it must not clear focus under the caret.
+    val fieldSwipes = (if (singleLine) Modifier.horizontalSwipeChild() else Modifier).keepsFocusOnTap()
     BasicTextField(
         value = value, onValueChange = onValueChange, enabled = enabled, singleLine = singleLine,
         minLines = minLines, maxLines = maxLines, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,

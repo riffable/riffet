@@ -54,7 +54,7 @@ export function terminalTheme(themeId: string, dark: boolean, ansi?: readonly st
   };
   const background = token('--bg', dark ? '#141416' : '#ffffff');
   const foreground = token('--fg', dark ? '#e6e8eb' : '#1f2328', background);
-  const accent = token('--accent', dark ? '#5b8cff' : '#3867f0', background);
+  const accent = token('--accent', dark ? '#7e9ce3' : '#4968b4', background);
   return {
     background,
     foreground,

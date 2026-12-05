@@ -36,6 +36,7 @@ import riffet.shared.RiffetUnauthenticatedException
 import riffet.i18n.L10n
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
@@ -150,6 +151,7 @@ internal fun PairedServersSection(
                                     renamingOrigin = server.origin
                                 }, icon = RiffetIcons.Pencil)
                                 RiffetMenuItem(stringResource(Res.string.settings_pair_again), { menu = false; onPair(server.baseUrl) }, icon = RiffetIcons.Refresh)
+                                RiffetMenuSeparator()
                                 RiffetMenuItem(stringResource(Res.string.settings_forget_server), { menu = false; forgetting = server }, icon = RiffetIcons.Trash, danger = true)
                             }
                         }

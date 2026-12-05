@@ -1,11 +1,11 @@
 package riffet.ui.sessionlist
 
+import riffet.ui.theme.EmphasisWeight
+
 import riffet.ui.design.RiffetSearchField
 import riffet.ui.design.ChipButton
-import riffet.ui.design.IconChipButton
 import riffet.ui.design.Notice
 import riffet.ui.design.NoticeKind
-import riffet.ui.home.ProjectPickerSheet
 import riffet.ui.home.ServerBadgeInfo
 import riffet.ui.home.ServerScopeKind
 import riffet.ui.home.ServerScopeSheet
@@ -19,7 +19,6 @@ import androidx.compose.runtime.setValue
 
 import riffet.ui.design.riffetMaterialSource
 import riffet.ui.design.RiffetMaterialSourceContent
-import riffet.ui.design.materialBackdropEnabled
 import riffet.ui.app.LocalTabContentBottomPadding
 import riffet.ui.app.LocalPageActive
 
@@ -99,7 +98,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,14 +117,18 @@ import riffet.theme.RiffetColors
 import riffet.ui.app.LocalRiffetSnackbar
 import riffet.ui.app.LocalTabChrome
 import riffet.ui.app.PageBackHandler
+import androidx.compose.foundation.layout.ime
 import riffet.ui.app.PageBarAction
 import riffet.ui.app.TabTopBar
 import riffet.ui.design.AgentAvatar
 import riffet.ui.design.AvatarStatus
 import riffet.ui.design.ChipItem
 import riffet.ui.design.ChipRow
-import androidx.compose.ui.text.AnnotatedString
 import riffet.ui.design.RiffetProgressIndicator
+import riffet.ui.design.TaskStatusIcon
+import riffet.ui.design.taskStatusLabel
+import riffet.contracts.WorkItemSummary
+import androidx.compose.foundation.layout.offset
 import riffet.ui.icons.AgentMark
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.icons.RiffetIcons
@@ -188,7 +190,7 @@ private fun LazyItemScope.listItemMotion(): Modifier {
 }
 
 /*
- * The 任务 tab: the conversation list as a full page, the Android form of the iPhone's
+ * The 会话 tab: the conversation list as a full page, the Android form of the iPhone's
  * `SessionHomeView`. It used to be the workbench's left drawer (the web's `Sidebar.tsx` inside the
  * mobile `Dialog`); the rows, the two layouts and the archive rules are unchanged.
  *
@@ -313,11 +315,15 @@ fun SessionList(
         if (leftSearch && !browseChanged) listState.scrollToItem(browseAnchor[0], browseAnchor[1])
         else listState.scrollToItem(0)
     }
-    // Back leaves search before it leaves the tab. The
-    // keyboard takes the first back press itself, as everywhere else.
+    // Back leaves search before it leaves the tab. With the keyboard up the first back only puts it
+    // away: the system delivers it to the app, not to the keyboard.
     val focusManager = LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val ime = androidx.compose.foundation.layout.WindowInsets.ime
+    val imeDensity = androidx.compose.ui.platform.LocalDensity.current
     PageBackHandler(enabled = searchActive, inline = true) {
-        query = ""
+        val keyboardUp = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { ime.getBottom(imeDensity) } > 0
+        if (keyboardUp) keyboard?.hide() else query = ""
         focusManager.clearFocus()
     }
 
@@ -357,18 +363,24 @@ fun SessionList(
         }
     }
     val projectNames = remember(list.projects) { list.projects.associate { it.id to it.name } }
+    // Which server each project is on, the entry server's included: the project scope names it where two servers share a project name.
     val projectServerNames = remember(list.projects, list.objectServers, list.servers) {
         if (peerServers.isEmpty()) emptyMap()
-        else list.projects.mapNotNull { project ->
-            val badge = serverBadgeFor(project.id, list) ?: return@mapNotNull null
-            project.id to badge.label
-        }.toMap()
+        else {
+            val selfName = list.servers.firstOrNull { it.self == true }?.name
+            list.projects.mapNotNull { project ->
+                val label = serverBadgeFor(project.id, list)?.label ?: selfName ?: return@mapNotNull null
+                project.id to label
+            }.toMap()
+        }
     }
     val sessionsById = remember(list.sessions) { list.sessions.associateBy { it.id } }
+    val workItemsById = remember(list.workItems) { list.workItems?.associateBy { it.id }.orEmpty() }
     // The scope picks one sidebar group; only live ones are offered.
-    val scopes = remember(list.projects, scopedSessions, environment) {
-        visibleGroups(list.projects, scopedSessions, "", false).map { it.project }
+    val scopeGroups = remember(list.projects, scopedSessions, environment) {
+        visibleGroups(list.projects, scopedSessions, "", false)
     }
+    val scopes = remember(scopeGroups) { scopeGroups.map { it.project } }
     val scopeName = scope?.let { id -> scopes.firstOrNull { it.id == id }?.name }
     var scopeSheet by remember { mutableStateOf(false) }
     val serverScopeLabel = when (effectiveServerScope) {
@@ -388,6 +400,7 @@ fun SessionList(
                 projectName = group ?: projectNames[session.projectId],
                 showProject = group == null,
                 serverBadge = serverBadgeFor(session.id, list),
+                task = session.workItemId?.let { workItemsById[it] },
                 now = now,
                 modifier = listItemMotion(),
                 onOpen = { onSelectSession(session) },
@@ -404,14 +417,23 @@ fun SessionList(
     // narrowed by the query with the matching messages last.
     val listBody: LazyListScope.(SessionListContent, List<IndexHit>) -> Unit = { body, messageHits ->
         var firstSection = true
-        if (body.waiting.isNotEmpty()) {
+        // What needs you, then what is running: lifted out of every group and band, so neither is
+        // ever below the fold. Each keeps the one row the rest of the list uses.
+        val waiting = body.live.filter { it.state == SessionState.WAITING }
+        val running = body.live.filter { it.state != SessionState.WAITING }
+        if (waiting.isNotEmpty()) {
             val first = firstSection; firstSection = false
-            item(key = "section:waiting", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_waiting), listItemMotion(), first = first) }
-            sessionRows(body.waiting, null)
+            item(key = "section:waiting", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_waiting), listItemMotion(), first = first, count = waiting.size) }
+            sessionRows(waiting, null)
+        }
+        if (running.isNotEmpty()) {
+            val first = firstSection; firstSection = false
+            item(key = "section:active", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_running), listItemMotion(), first = first, count = running.size) }
+            sessionRows(running, null)
         }
         if (body.pinned.isNotEmpty()) {
             val first = firstSection; firstSection = false
-            item(key = "section:pinned", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_pinned), listItemMotion(), first = first) }
+            item(key = "section:pinned", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_pinned), listItemMotion(), first = first, count = body.pinned.size) }
             sessionRows(body.pinned, null)
         }
         if (layout == SidebarLayout.TIME) {
@@ -419,7 +441,7 @@ fun SessionList(
             body.buckets.forEach { bucket ->
                 val first = firstSection; firstSection = false
                 // A translated band label must not replace the lazy item's identity.
-                item(key = "bucket:${timeBucketKey(bucket.sessions.first(), dayStart)}", contentType = ITEM_SECTION) { TimeBucketLabel(bucket, dayStart, listItemMotion(), first = first) }
+                item(key = "bucket:${timeBucketKey(bucket.sessions.first(), dayStart)}", contentType = ITEM_SECTION) { TimeBucketLabel(bucket, dayStart, listItemMotion(), first = first, count = bucket.sessions.size) }
                 sessionRows(bucket.sessions, null)
             }
         } else {
@@ -535,13 +557,15 @@ fun SessionList(
         }
     }
 
-    val barTitle = scopeName ?: stringResource(Res.string.session_tab_tasks)
+    val barTitle = scopeName ?: stringResource(Res.string.session_tab_sessions)
     val chips = SessionFilter.entries.map { option -> ChipItem(option.name, filterLabel(option)) }
     val header: @Composable () -> Unit = {
         TabTopBar(
             title = barTitle,
             onOpenMenu = onOpenMenu,
-            background = if (materialBackdropEnabled) Color.Transparent else null,
+            prominent = true,
+            // The scaffold paints the solid bar; no fill here, so no divider under it either.
+            background = Color.Transparent,
             actions = {
                 SearchRevealAction(searchReveal, stringResource(Res.string.session_search_placeholder), tint = colors.fg) {
                     coroutineScope.launch {
@@ -550,6 +574,10 @@ fun SessionList(
                     }
                 }
                 ListMenu(
+                    serverScope = if (peerServers.isEmpty()) null else ServerScopeChoice(
+                        value = serverScopeLabel ?: L10n.uiText("servers.scope.relevant"),
+                        onOpen = { serverScopeSheet = true },
+                    ),
                     layout = layout,
                     onSelectLayout = { choice ->
                         preferences.setString(PreferenceKeys.SIDEBAR_LAYOUT, choice.name)
@@ -638,23 +666,11 @@ fun SessionList(
                             selected = filterName,
                             onSelect = { filterName = it },
                             leading = {
-                                if (peerServers.isNotEmpty()) {
-                                    val scopeIcon = when (effectiveServerScope) {
-                                        ServerScopeKind.LOCAL -> RiffetIcons.Monitor
-                                        ServerScopeKind.RELEVANT -> RiffetIcons.Link
-                                        ServerScopeKind.ALL, ServerScopeKind.PEER -> RiffetIcons.Globe
-                                    }
-                                    IconChipButton(
-                                        icon = scopeIcon,
-                                        contentDescription = serverScopeLabel ?: L10n.uiText("servers.scope.relevant"),
-                                        active = serverScopeLabel != null,
-                                        onClick = { serverScopeSheet = true },
-                                    )
-                                }
                                 ChipButton(label = scopeName ?: stringResource(Res.string.session_projects), active = scopeName != null,
                                     icon = RiffetIcons.Folder, onClick = { scopeSheet = true })
                             },
-                            contentPadding = PaddingValues(start = designMetrics.pageInset, end = designMetrics.pageInset,
+                            // The chips' boxes start on the marks' edge.
+                            contentPadding = PaddingValues(start = ListEdge, end = ListEdge,
                                 top = designMetrics.controlInset / 2, bottom = designMetrics.controlInset / 2),
                         )
                     }
@@ -681,6 +697,7 @@ fun SessionList(
 
     riffet.ui.app.RiffetPageScaffold(
         modifier = modifier,
+        solidTopBar = true,
         topBar = { header() },
     ) { chromeInsets -> body(chromeInsets) }
 
@@ -698,12 +715,12 @@ fun SessionList(
     }
 
     if (scopeSheet) {
-        ProjectPickerSheet(
-            projects = scopes,
+        ProjectScopeSheet(
+            groups = scopeGroups,
             selectedId = scope,
             onSelect = onScope,
             onDismiss = { scopeSheet = false },
-            allLabel = stringResource(Res.string.session_all_projects),
+            now = now,
             serverNames = projectServerNames,
         )
     }
@@ -756,9 +773,16 @@ private fun filterLabel(option: SessionFilter): String = when (option) {
     SessionFilter.ARCHIVED -> stringResource(Res.string.session_archived)
 }
 
-/** The app bar's menu: how the list is arranged, and mark all as seen. The project scope is the chip ahead of the filters. */
+/** The 服务器 entry of [ListMenu]: the current server scope, which opens the scope sheet. */
+private class ServerScopeChoice(val value: String, val onOpen: () -> Unit)
+
+/**
+ * The app bar's menu: how the list is arranged, which servers it shows (with linked servers), and
+ * mark all as seen. The project scope is the chip ahead of the filters.
+ */
 @Composable
 private fun ListMenu(
+    serverScope: ServerScopeChoice?,
     layout: SidebarLayout,
     onSelectLayout: (SidebarLayout) -> Unit,
     onMarkAllSeen: () -> Unit,
@@ -780,7 +804,12 @@ private fun ListMenu(
                 selected = layout == SidebarLayout.TIME,
                 onSelect = { onSelectLayout(SidebarLayout.TIME); menuOpen = false },
             )
+            if (serverScope != null) {
+                RiffetMenuSeparator()
+                RiffetMenuItem(stringResource(Res.string.settings_group_server), value = serverScope.value, onClick = { menuOpen = false; serverScope.onOpen() })
+            }
             RiffetMenuSeparator()
+            // The trailing column already holds the layout check and the server value; an icon there would read as a third state.
             RiffetMenuItem(stringResource(Res.string.session_mark_all_seen), onClick = { onMarkAllSeen(); menuOpen = false })
         }
     }
@@ -802,7 +831,7 @@ private fun MessageHitRow(hit: IndexHit, title: String?, now: Long, modifier: Mo
             append(hit.snippet)
             for (range in hit.highlights) {
                 if (range.first < 0 || range.last >= hit.snippet.length) continue
-                addStyle(SpanStyle(color = colors.accent, fontWeight = FontWeight.SemiBold), range.first, range.last + 1)
+                addStyle(SpanStyle(color = colors.accent, fontWeight = EmphasisWeight), range.first, range.last + 1)
             }
         }
     }
@@ -850,7 +879,7 @@ private fun LayoutChoice(label: String, selected: Boolean, onSelect: () -> Unit)
  * with `SidebarModel.timeBucketLabel`.
  */
 @Composable
-internal fun TimeBucketLabel(bucket: TimeBucket, dayStartMillis: Long, modifier: Modifier = Modifier, first: Boolean = false) {
+internal fun TimeBucketLabel(bucket: TimeBucket, dayStartMillis: Long, modifier: Modifier = Modifier, first: Boolean = false, count: Int? = null) {
     val session = bucket.sessions.firstOrNull() ?: return
     val text = when {
         session.pinnedAt != null -> stringResource(Res.string.session_band_pinned)
@@ -869,25 +898,33 @@ internal fun TimeBucketLabel(bucket: TimeBucket, dayStartMillis: Long, modifier:
             }
         }
     }
-    SectionLabel(text, modifier, first = first)
+    SectionLabel(text, modifier, first = first, count = count)
 }
 
-/** A list subheader: the time bands, 待处理, 置顶 and the message hits. */
+/**
+ * A list subheader: 待处理, 进行中, 置顶, the time bands and the message hits. A group title outranks
+ * the rows under it (DECISIONS 2026-12-03), so it is the text colour at 600; the count is the third
+ * tone at the times' edge.
+ */
 @Composable
-private fun SectionLabel(text: String, modifier: Modifier = Modifier, first: Boolean = false) {
+private fun SectionLabel(text: String, modifier: Modifier = Modifier, first: Boolean = false, count: Int? = null) {
     val metrics = LocalInterfaceStyle.current.metrics
-    val top = if (first) metrics.controlInset / 2 else (metrics.sectionGap - metrics.controlInset / 6).coerceAtLeast(0.dp)
-    Text(
-        text = text,
-        style = LocalRiffetTypography.current.footnote,
-        color = LocalRiffetColors.current.fg3,
-        maxLines = 1,
-        fontWeight = if (LocalInterfaceStyle.current.components.lists.plainObjectMarks) FontWeight.Medium else null,
-        modifier = modifier.fillMaxWidth().padding(start = if (LocalInterfaceStyle.current.components.lists.plainObjectMarks) metrics.pageInset else metrics.pageInset + metrics.controlInset / 3,
-            end = metrics.pageInset + metrics.controlInset / 3,
-            top = top, bottom = metrics.controlInset / 2),
-    )
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    val top = if (first) metrics.controlInset / 2 else metrics.sectionGap + metrics.controlInset / 3
+    Row(
+        modifier = modifier.fillMaxWidth().padding(start = ListEdge, end = ListEdge, top = top, bottom = metrics.controlInset / 3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = text, style = typography.footnote, color = colors.fg, fontWeight = EmphasisWeight, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (count != null) Text(text = count.toString(), style = typography.caption.copy(fontFeatureSettings = "tnum"), color = colors.fg3, maxLines = 1)
+    }
 }
+
+/** Where the list's marks, chips, section titles, counts and times line up, on both sides. */
+private val ListEdge
+    @Composable get() = LocalInterfaceStyle.current.metrics.let { it.pageInset + it.controlInset / 3 }
 
 /** A project's subheader: the whole row folds it, long-press pins non-system projects, + starts a session there. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -941,8 +978,8 @@ private fun ProjectHeader(
                     }) else null,
                 )
                 // Plain: the name starts on the marks' edge and + ends on the times' edge.
-                .padding(start = if (plain) designMetrics.pageInset else designMetrics.pageInset + designMetrics.controlInset / 3,
-                    end = if (plain) (designMetrics.pageInset - (designMetrics.controlHeight - designMetrics.smallIconSize) / 2).coerceAtLeast(0.dp) else designMetrics.controlInset,
+                .padding(start = if (plain) ListEdge else designMetrics.pageInset + designMetrics.controlInset / 3,
+                    end = if (plain) (ListEdge - (designMetrics.controlHeight - designMetrics.smallIconSize) / 2).coerceAtLeast(0.dp) else designMetrics.controlInset,
                     top = when {
                         first && plain && onNewSession != null -> 0.dp
                         first -> designMetrics.controlInset / 2
@@ -1084,6 +1121,8 @@ internal fun SessionRow(
     marked: Boolean = false,
     /** Linked server badge for remote sessions; null for entry server sessions. */
     serverBadge: ServerBadgeInfo? = null,
+    /** The 任务 this conversation works on (`Session.workItemId`): its status rides on the mark. */
+    task: WorkItemSummary? = null,
     modifier: Modifier = Modifier,
 ) {
     val motion = LocalRiffetMotion.current
@@ -1094,27 +1133,12 @@ internal fun SessionRow(
     val haptics = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
     val archived = session.archivedAt != null
-    // Where the finger last went down, and the row's height: the menu opens at the touch. Read only
-    // when the menu opens, so neither is state.
-    val press = remember { floatArrayOf(Float.NaN, 0f, 0f) }
-    val density = LocalDensity.current
-
-    // The row is the menu's anchor, so the menu opens over the row that was pressed.
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .onSizeChanged { press[2] = it.height.toFloat() }
-            // Watching the initial pass sees the touch without taking it from the row's own gestures.
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    press[0] = down.position.x
-                    press[1] = down.position.y
-                }
-            },
-    ) {
+    Box(modifier = modifier.fillMaxWidth()) {
+        // The long-pressed row keeps the selected fill while its action sheet is open. It fades to the
+        // same grey at zero alpha: towards `Color.Transparent` (black) the row dips darker on the way out.
+        val rowSelected = LocalRiffetSurfaces.current.rowSelected
         val container by animateColorAsState(
-            targetValue = if (selected) LocalRiffetSurfaces.current.rowSelected else Color.Transparent,
+            targetValue = if (selected || menuOpen) rowSelected else rowSelected.copy(alpha = 0f),
             animationSpec = motion.effects(),
             label = "session-row-container",
         )
@@ -1178,19 +1202,20 @@ internal fun SessionRow(
                         menuOpen = true
                     },
                 )
-                .heightIn(min = if (plain) metrics.controlHeight + metrics.controlInset * 2 / 3 else RowHeight)
-                .padding(horizontal = metrics.controlInset * 2 / 3, vertical = if (plain) metrics.rowPadding / 4 else metrics.rowPadding * 5 / 8),
+                .heightIn(min = if (plain) metrics.rowSubtitleHeight else RowHeight)
+                .padding(horizontal = if (plain) ListEdge - metrics.controlInset * 2 / 3 else metrics.controlInset * 2 / 3,
+                    vertical = if (plain) metrics.rowPadding / 4 else metrics.rowPadding * 5 / 8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
         ) {
-            if (plain) Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
-                AgentMark(backendId.name.lowercase(), size = metrics.iconSize - metrics.hairlineWidth * 2, tint = avatarTint(backendId, colors))
+            if (plain) {
+                SessionMark(session, task, running, cutout = container.compositeOver(page), runningLabel = word.orEmpty())
             } else AgentAvatar(
                 backendId = backendId.name.lowercase(),
                 tint = avatarTint(backendId, colors),
                 status = avatarStatus(session.state, failedUnseen),
                 // The colour the status dot is cut out of: the page, or the selected row's fill on it.
-                ring = if (selected) container.compositeOver(page) else page,
+                ring = container.compositeOver(page),
                 size = AvatarSize,
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -1226,91 +1251,113 @@ internal fun SessionRow(
                             )
                         }
                     }
-                    if (plain && running) {
-                        RiffetProgressIndicator(
-                            modifier = Modifier.align(Alignment.CenterVertically).size(metrics.smallIconSize * 0.875f).semantics { contentDescription = word.orEmpty() },
-                            color = colors.fg3, strokeWidth = metrics.hairlineWidth * 1.5f,
-                        )
-                    } else if (plain && word != null) {
-                        Text(text = word, style = timeStyle, fontWeight = FontWeight.Medium, color = wordColor, maxLines = 1, modifier = Modifier.alignByBaseline())
-                    } else {
-                        if (unseen) {
-                            val unread = stringResource(Res.string.session_filter_unread)
-                            Box(Modifier.align(Alignment.CenterVertically).size(6.dp).background(colors.fg, CircleShape).semantics { contentDescription = unread })
-                        }
-                        if (time != null) {
-                            Text(text = time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())
-                        }
+                    if (unseen) {
+                        val unread = stringResource(Res.string.session_filter_unread)
+                        Box(Modifier.align(Alignment.CenterVertically).size(metrics.controlInset * 2 / 3).background(if (plain) colors.accent else colors.fg, CircleShape).semantics { contentDescription = unread })
+                    }
+                    if (time != null) {
+                        Text(text = time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())
                     }
                 }
-                if (!plain || plainDetail != null) Text(
-                    text = if (plain) AnnotatedString(plainDetail.orEmpty()) else subtitle,
+                if (plain) StatusLine(rowStatus(session, task, failedUnseen, now), plainDetail ?: backend, Modifier.padding(top = metrics.hairlineWidth * 2))
+                else Text(
+                    text = subtitle,
                     style = typography.subhead,
-                    color = if (plain && failedUnseen) colors.danger else colors.fg3,
+                    color = colors.fg3,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
-        RiffetDropdownMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-            // The menu hangs below the row's bottom edge: back up by the row, then down to the touch.
-            offset = if (press[0].isNaN()) DpOffset(16.dp, (-8).dp) else with(density) {
-                DpOffset(press[0].toDp(), (press[1] - press[2]).toDp())
-            },
-            modifier = Modifier.width(248.dp),
+        if (menuOpen) SessionActionsSheet(
+            session = session,
+            task = task,
+            projectName = projectName,
+            now = now,
+            onDismiss = { menuOpen = false },
+            onRename = onRename,
+            onPin = onPin,
+            onArchive = onArchive,
+            onDelete = onDelete,
+            deleteEnabled = deleteEnabled,
+        )
+    }
+}
+
+/**
+ * What a row's second line leads with, if anything. Only what needs you takes a colour ([tone]: the
+ * word at 500 in it): waiting, an unseen failure, a task to review. The rest is grey.
+ */
+private class RowStatus(val word: String, val tone: Color? = null)
+
+/**
+ * Waiting, then an unseen failure, then the task's status, then how long it has run; a row that is
+ * none of these has no word, only where it runs.
+ */
+@Composable
+private fun rowStatus(session: Session, task: WorkItemSummary?, failedUnseen: Boolean, now: Long): RowStatus? {
+    val colors = LocalRiffetColors.current
+    val since = instantMillis(session.activeSince)
+    return when {
+        session.state == SessionState.WAITING -> RowStatus(stringResource(Res.string.session_waiting_for_you), colors.warning)
+        failedUnseen -> RowStatus(stringResource(Res.string.session_failed), colors.danger)
+        task != null -> RowStatus(stringResource(taskStatusLabel(task.status)), if (task.status == "review") colors.warning else null)
+        isActiveSession(session) -> RowStatus(when {
+            since == null -> stringResource(when (session.state) {
+                SessionState.STARTING -> Res.string.session_state_starting
+                SessionState.CANCELLING -> Res.string.session_state_cancelling
+                else -> Res.string.session_state_running
+            })
+            isJustNow(since, now) -> stringResource(Res.string.session_running_just_started)
+            else -> stringResource(Res.string.session_running_for, relativeTimeLabel(since, now))
+        })
+        else -> null
+    }
+}
+
+/** A row's second line: the status word, then where it runs (or, for an unseen failure, why). */
+@Composable
+private fun StatusLine(status: RowStatus?, detail: String?, modifier: Modifier = Modifier) {
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    val text = remember(status?.word, status?.tone, detail, colors) {
+        buildAnnotatedString {
+            if (status != null) withStyle(SpanStyle(color = status.tone ?: colors.fg3, fontWeight = if (status.tone != null) FontWeight.Medium else null)) { append(status.word) }
+            if (!detail.isNullOrEmpty()) {
+                if (status != null) withStyle(SpanStyle(color = colors.fg4)) { append(" · ") }
+                append(detail)
+            }
+        }
+    }
+    Text(text = text, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+}
+
+/**
+ * A conversation's leading visual in the plain style: the bare Agent mark (28), and on its corner
+ * what it is doing, cut out of [cutout]: the task's status (turning while [running]), else a spinner
+ * while running. The list row and the row's action sheet draw the same one.
+ */
+@Composable
+internal fun SessionMark(session: Session, task: WorkItemSummary?, running: Boolean, cutout: Color, runningLabel: String) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val backendId = session.backendId ?: NativeBackendId.CURSOR
+    val markSize = metrics.iconSize + metrics.controlInset / 2
+    Box(Modifier.size(markSize)) {
+        AgentMark(backendId.name.lowercase(), size = markSize, tint = avatarTint(backendId, colors))
+        if (task != null || running) Box(
+            Modifier.align(Alignment.BottomEnd)
+                .offset(x = metrics.controlInset / 3 + metrics.hairlineWidth, y = metrics.controlInset / 3 + metrics.hairlineWidth)
+                .size(metrics.smallIconSize + metrics.hairlineWidth * 2)
+                .background(cutout, CircleShape),
+            contentAlignment = Alignment.Center,
         ) {
-            // What the row leaves out to keep the list to titles: the whole title, who runs it,
-            // where, and when it last moved.
-            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)) {
-                Text(
-                    text = session.shownTitle,
-                    style = typography.body.copy(lineHeight = 22.sp),
-                    fontWeight = FontWeight.Medium,
-                    color = colors.fg,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = listOfNotNull(backendName(session.backendId), projectName).joinToString(" · "),
-                    style = typography.bodySmall,
-                    color = colors.fg2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                relativeTimeActivity(activityAt(session), now)?.let { time ->
-                    Text(
-                        text = time,
-                        style = typography.bodySmall,
-                        color = colors.fg3,
-                        maxLines = 1,
-                    )
-                }
-            }
-            RiffetMenuSeparator()
-            RiffetMenuItem(text = stringResource(Res.string.session_rename), icon = RiffetIcons.Pencil, onClick = { menuOpen = false; onRename() })
-            RiffetMenuItem(
-                text = if (session.pinnedAt == null) stringResource(Res.string.session_pin) else stringResource(Res.string.session_unpin),
-                icon = if (session.pinnedAt == null) RiffetIcons.Pin else RiffetIcons.PinOff,
-                onClick = { menuOpen = false; onPin(session.pinnedAt == null) },
+            if (task != null) TaskStatusIcon(task.status, running, size = metrics.smallIconSize - metrics.hairlineWidth * 2, background = cutout)
+            else RiffetProgressIndicator(
+                modifier = Modifier.size(metrics.smallIconSize * 0.7f).semantics { contentDescription = runningLabel },
+                color = colors.fg3, strokeWidth = metrics.hairlineWidth * 1.25f,
             )
-            RiffetMenuItem(
-                text = if (archived) stringResource(Res.string.session_restore) else stringResource(Res.string.session_archive),
-                icon = if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
-                onClick = { menuOpen = false; onArchive(!archived) },
-            )
-            if (onDelete != null) {
-                RiffetMenuItem(
-                    text = stringResource(Res.string.session_delete_menu),
-                    icon = RiffetIcons.Trash,
-                    danger = true,
-                    enabled = deleteEnabled,
-                    onClick = { menuOpen = false; onDelete() },
-                )
-            }
         }
     }
 }

@@ -32,8 +32,8 @@ private const val SearchThreshold = 8
 
 /**
  * Every directory a session can start in, as a sheet, each with where it lives on the line below.
- * Worktrees stay out of it unless one is the current choice, nested under its origin. Shared by the home's directory row and the
- * session list's project filter, which adds an "all projects" choice ([allLabel]).
+ * Worktrees stay out of it unless one is the current choice, nested under its origin. Shared by the home's directory row,
+ * a member's project and the first-run setup; the session list's project scope is [riffet.ui.sessionlist.ProjectScopeSheet].
  *
  * @param onChooseDirectory runs once the sheet has slid away, so the directory browser it opens does
  *   not stack on top of this one.
@@ -44,10 +44,7 @@ internal fun ProjectPickerSheet(
     selectedId: String?,
     onSelect: (Project?) -> Unit,
     onDismiss: () -> Unit,
-    allLabel: String? = null,
     onChooseDirectory: (() -> Unit)? = null,
-    /** Project id → linked server label when projects from multiple servers are listed together. */
-    serverNames: Map<String, String> = emptyMap(),
 ) {
     var browse by remember { mutableStateOf(false) }
     PickerSheetFrame(onDismiss = { onDismiss(); if (browse) onChooseDirectory?.invoke() }) {
@@ -79,16 +76,8 @@ internal fun ProjectPickerSheet(
                 modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset / 2),
             )
             Column(Modifier.fillMaxWidth().weight(1f, fill = searchable).verticalScroll(rememberScrollState()).padding(bottom = metrics.controlInset)) {
-                if (allLabel != null && query.isBlank()) OptionRow(
-                    label = allLabel,
-                    selected = selectedId == null,
-                    onClick = { pick(null) },
-                )
-                if (allLabel != null && query.isBlank()) Separator()
                 shown.forEach { (project, nested) ->
-                    val hint = if (project.worktree != null) null else directoryHint(project)
-                    val server = serverNames[project.id]
-                    val description = listOfNotNull(server, hint).joinToString(" · ").takeIf { it.isNotEmpty() }
+                    val description = if (project.worktree != null) null else directoryHint(project)
                     Box(if (nested && query.isBlank()) Modifier.padding(start = metrics.rowPadding) else Modifier) {
                         OptionRow(
                             label = project.worktree?.branch?.takeIf { nested } ?: project.name,

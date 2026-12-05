@@ -49,6 +49,8 @@ data class RiffetSurfaces(
     val hairline: Color,
     /** The ink shadows are cast in: the palette's own text tone in light, so a warm theme casts warm. */
     val shadow: Color,
+    /** The hairline round a floating surface ([floatingShadow]): a step of ink in light, of white in dark. */
+    val floatingEdge: Color,
     val dark: Boolean,
     val input: Color,
     val navigation: Color,
@@ -94,6 +96,7 @@ internal fun riffetSurfaces(colors: RiffetColors, dark: Boolean, recipe: Surface
         focus = color("focus", colors.accent),
         hairline = color("hairline", lines(card)),
         shadow = color("shadow", if (dark) Color.Black else colors.fg),
+        floatingEdge = if (dark) Color.White.copy(alpha = 0.08f) else colors.fg.copy(alpha = 0.06f),
         dark = dark,
         // Neutral fills are a step of ink over whatever they sit on: the palette's muted tone is the card's own in a dark
         // theme, where a field or a quiet button drawn in it has no edge at all.
@@ -146,9 +149,11 @@ internal fun GroupedSurfaces(content: @Composable () -> Unit) {
 internal fun Modifier.cardEdge(shape: Shape): Modifier = this
 
 /**
- * Floating chrome (the composer, a menu): a restrained shadow, so it reads as
- * resting above the page rather than printed on it. [lifted] deepens the shadow, e.g. while the
- * composer has focus.
+ * Floating chrome (menus, sheets, dialogs, the tab bar, the composer): one wide soft shadow cast
+ * downward, and a hairline edge ([RiffetSurfaces.floatingEdge]) drawn over the surface, so it reads as
+ * resting above the page rather than printed on it. Put it before the surface's clip and fill. No
+ * Material elevation under it: that drew a grey rim round the edge. [lifted] deepens the shadow, e.g.
+ * while the composer has focus.
  */
 @Composable
 internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false): Modifier {
@@ -160,6 +165,6 @@ internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false): Mod
         color = s.shadow,
         spread = metrics.floatingShadowSpread,
         offset = DpOffset(0.dp, metrics.floatingShadowOffset),
-        alpha = motion.floatingShadowOpacity,
-    ))
+        alpha = if (s.dark) motion.floatingShadowDarkOpacity else motion.floatingShadowOpacity,
+    )).border(metrics.hairlineWidth, s.floatingEdge, shape)
 }

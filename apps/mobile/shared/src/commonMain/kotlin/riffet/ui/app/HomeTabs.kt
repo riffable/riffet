@@ -122,7 +122,7 @@ import riffet_mobile.shared.generated.resources.assistant_tab
 import riffet_mobile.shared.generated.resources.team_tab
 import riffet_mobile.shared.generated.resources.session_settings
 import riffet_mobile.shared.generated.resources.session_tab_new
-import riffet_mobile.shared.generated.resources.session_tab_tasks
+import riffet_mobile.shared.generated.resources.session_tab_sessions
 
 /** The workbench's destinations, in the bar's order. [key] is the form the launch preference stores. */
 enum class HomeTab(val key: String) {
@@ -564,7 +564,7 @@ internal val LocalHasTeam = compositionLocalOf { false }
 internal fun HomeTab.title(team: Boolean): StringResource = when (this) {
     HomeTab.NEW_SESSION -> Res.string.session_tab_new
     HomeTab.ASSISTANT -> if (team) Res.string.team_tab else Res.string.assistant_tab
-    HomeTab.TASKS -> Res.string.session_tab_tasks
+    HomeTab.TASKS -> Res.string.session_tab_sessions
     HomeTab.SETTINGS -> Res.string.session_settings
 }
 
@@ -574,7 +574,7 @@ private fun tabFace(tab: HomeTab): TabFace = when (tab) {
     HomeTab.ASSISTANT -> if (LocalHasTeam.current) TabFace(RiffetIcons.Users, RiffetIcons.Users, stringResource(Res.string.team_tab))
         else TabFace(RiffetIcons.Bot, RiffetIcons.Bot, stringResource(Res.string.assistant_tab))
     // A checklist has no filled form; the indicator pill carries the selection.
-    HomeTab.TASKS -> TabFace(RiffetIcons.ListTodo, RiffetIcons.ListTodo, stringResource(Res.string.session_tab_tasks))
+    HomeTab.TASKS -> TabFace(RiffetIcons.ListTodo, RiffetIcons.ListTodo, stringResource(Res.string.session_tab_sessions))
     HomeTab.SETTINGS -> TabFace(RiffetIcons.Settings, RiffetIcons.SettingsFilled, stringResource(Res.string.session_settings))
 }
 

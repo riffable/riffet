@@ -78,6 +78,7 @@ import riffet.ui.app.LocalRiffetSnackbar
 import riffet.ui.app.SnackbarNotice
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.settings.SettingsMessageBanner
@@ -440,6 +441,7 @@ private fun DownloadMenu(
             if (saved) RiffetMenuItem(openLabel, { open = false; onOpen() }, icon = RiffetIcons.ExternalLink)
             if (!saved && canRetry) RiffetMenuItem(stringResource(Res.string.downloads_retry), { open = false; onRetry() }, icon = RiffetIcons.Refresh)
             RiffetMenuItem(stringResource(Res.string.downloads_remove), { open = false; onRemove() }, icon = RiffetIcons.Close)
+            if (saved) RiffetMenuSeparator()
             if (saved) RiffetMenuItem(stringResource(Res.string.downloads_delete_file), { open = false; onDelete() }, icon = RiffetIcons.Trash, danger = true)
         }
     }

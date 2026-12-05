@@ -39,6 +39,7 @@
     <string name="assistant_daily_runs_count">%1$d 次</string>
     <string name="assistant_daily_started">已开始 %1$d 次</string>
     <string name="assistant_daily_started_waiting">已开始 %1$d 次，%2$d 次在等</string>
+    <string name="assistant_tasks_group">任务</string>
     <string name="assistant_dispatch">开始任务前</string>
     <string name="assistant_dispatch_edits">改代码的先问我</string>
     <string name="assistant_dispatch_all">都先问我</string>

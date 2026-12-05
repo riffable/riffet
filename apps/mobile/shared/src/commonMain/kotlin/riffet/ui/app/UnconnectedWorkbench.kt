@@ -23,7 +23,7 @@ import riffet.ui.onboarding.NeedsServerState
 import riffet.ui.theme.LocalRiffetPageMotion
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.assistant_tab
-import riffet_mobile.shared.generated.resources.session_tab_tasks
+import riffet_mobile.shared.generated.resources.session_tab_sessions
 
 /**
  * The tabs while no server is connected. The same shell as [Workbench] (bar or rail, drawer, page
@@ -106,7 +106,7 @@ internal fun UnconnectedWorkbench(
                                 when (shown) {
                                     HomeTab.NEW_SESSION -> ProjectHomeUnconnected(onOpenMenu = openMenu)
                                     HomeTab.ASSISTANT -> NeedsServerTab(stringResource(Res.string.assistant_tab), openMenu)
-                                    HomeTab.TASKS -> NeedsServerTab(stringResource(Res.string.session_tab_tasks), openMenu)
+                                    HomeTab.TASKS -> NeedsServerTab(stringResource(Res.string.session_tab_sessions), openMenu)
                                     HomeTab.SETTINGS -> CompositionLocalProvider(LocalTabMenu provides openMenu) { settings() }
                                 }
                             }

@@ -1,0 +1,109 @@
+package riffet.ui.sessionlist
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import org.jetbrains.compose.resources.stringResource
+import riffet.contracts.Session
+import riffet.contracts.SessionState
+import riffet.contracts.WorkItemSummary
+import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.RiffetIconButton
+import riffet.ui.design.taskStatusLabel
+import riffet.ui.icons.Icon
+import riffet.ui.icons.RiffetIcons
+import riffet.ui.pickers.LocalPickerHost
+import riffet.ui.pickers.PickerSheetFrame
+import riffet.ui.pickers.SheetActionRow
+import riffet.ui.pickers.SheetInset
+import riffet.ui.session.backendName
+import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetTypography
+import riffet_mobile.shared.generated.resources.*
+
+/**
+ * A conversation's actions, opened by a long press on its row (mobile.md §1.1「菜单与操作面板」): a
+ * bottom sheet within one thumb's reach, not a popup anchored to the row. The header says which
+ * conversation: its mark, the whole title, who runs it, where and when it last moved, and its task.
+ * Then rename, pin, archive; delete stands apart at the end.
+ */
+@Composable
+internal fun SessionActionsSheet(
+    session: Session,
+    task: WorkItemSummary?,
+    projectName: String?,
+    now: Long,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onPin: (Boolean) -> Unit,
+    onArchive: (Boolean) -> Unit,
+    /** Opens the delete confirmation; null when the server cannot delete. */
+    onDelete: (() -> Unit)?,
+    deleteEnabled: Boolean,
+) {
+    PickerSheetFrame(onDismiss = onDismiss) {
+        val host = LocalPickerHost.current
+        val metrics = LocalInterfaceStyle.current.metrics
+        val colors = LocalRiffetColors.current
+        val typography = LocalRiffetTypography.current
+        val surfaces = LocalRiffetSurfaces.current
+        // Act first, then let the sheet slide away: the action never waits for the animation.
+        val act: (() -> Unit) -> Unit = { action -> action(); host?.dismiss?.invoke() }
+        val running = session.state == SessionState.RUNNING || session.state == SessionState.STARTING || session.state == SessionState.CANCELLING
+        val archived = session.archivedAt != null
+        val pinned = session.pinnedAt != null
+        val meta = listOfNotNull(backendName(session.backendId), projectName, relativeTimeAgo(activityAt(session), now)).joinToString(" · ")
+        Row(
+            Modifier.fillMaxWidth().padding(start = SheetInset, top = metrics.controlInset, bottom = metrics.controlInset),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.padding(top = metrics.controlInset / 3)) {
+                SessionMark(session, task, running, cutout = surfaces.floating, runningLabel = stringResource(Res.string.session_state_running))
+            }
+            Spacer(Modifier.width(metrics.controlInset))
+            Column(Modifier.weight(1f).padding(top = metrics.controlInset / 3)) {
+                Text(session.shownTitle, style = typography.headline, fontWeight = FontWeight.Medium, color = colors.fg,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(meta, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
+                // The mark's badge already draws the status; this line only names it.
+                if (task != null) Row(Modifier.padding(top = metrics.controlInset / 2), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(Res.string.timeline_task_number, task.number.toInt()) + " · " + stringResource(taskStatusLabel(task.status)),
+                        style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            RiffetIconButton(onClick = { host?.dismiss?.invoke() }, modifier = Modifier.size(metrics.controlHeight)) {
+                Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
+            }
+        }
+        SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, onClick = { act(onRename) })
+        SheetActionRow(
+            stringResource(if (pinned) Res.string.session_unpin else Res.string.session_pin),
+            if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin,
+            onClick = { act { onPin(!pinned) } },
+        )
+        SheetActionRow(
+            stringResource(if (archived) Res.string.session_restore else Res.string.session_archive),
+            if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
+            onClick = { act { onArchive(!archived) } },
+        )
+        if (onDelete != null) {
+            Spacer(Modifier.height(metrics.menuGroupGap * 2))
+            SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = deleteEnabled,
+                onClick = { act(onDelete) })
+        }
+        Spacer(Modifier.height(metrics.controlInset / 2))
+    }
+}

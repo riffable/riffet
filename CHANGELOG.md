@@ -46,8 +46,17 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - A Feishu bot can hand its messages to an Agent or a team member. A bot sets the default project, handler, when to reply in groups (@ on every message, @ to start a topic, silent when others are @-mentioned, reply to everything), session granularity and who can use it (separately for private chats and groups: bound people only, after approval, everyone), and each chat can override any of them. Requests reach you in the bot's private chat and on the web, and the original message is sent once approved. A team member answering in a group or someone else's private chat does not read your profile or its memory. `/project` and `/flat` are gone in favour of the bot settings on the web, and `/model` now changes only the current conversation.
 
+- The Tasks tab on Android is now Sessions. Conversations waiting for you and running ones are grouped at the top under a plain title bar; a conversation that belongs to a task shows the task's status on its Agent logo and in its second line, and a running one says how long it has run (Android).
+- The default theme's blue is calmer and less saturated, in light and dark (Web, Mac, Android, iPhone).
+- Long-pressing a conversation opens its actions in a bottom sheet that names the conversation, instead of a popup that could appear far from the row (Android).
+- Menus, sheets, dialogs and the tab bar float on one soft shadow with a fine edge instead of a grey rim, and with the solid material the tab bar no longer fades the content around it (Android).
+- The project filter on the Sessions tab lists recent projects first, with what is running or how long ago each was active, then every project by name with its conversation count; rows are one line (Android).
+
 ### Fixes
 
+- Search fields in the Sessions tab and its sheets lose focus when you tap elsewhere, and Back first closes the keyboard instead of the whole sheet (Android).
+- A long-pressed conversation no longer flashes darker as its action sheet closes (Android).
+- Section titles, dialog confirm buttons and other semibold text no longer render as regular weight on phones whose system font draws semibold as regular, such as OPPO (Android).
 - Saving a provider or an Agent's settings no longer waits for every Agent's CLI to be checked again; the button finishes as soon as the change is stored.
 - Cursor: after a background task finished and the CLI acknowledged it on its own, the conversation no longer kept showing as working beside its title, and messages queued meanwhile are sent. The sidebar and the conversation header now always agree on whether a conversation is working.
 - Claude Code clears the compaction indicator when the timeline records completion, including during the first import of a long conversation.

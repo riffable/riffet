@@ -50,12 +50,12 @@
   --line: rgb(15 23 42 / 0.08);
   --line-soft: rgb(15 23 42 / 0.055);
   --line-strong: rgb(15 23 42 / 0.13);
-  --primary: #2650d8;
-  --primary-hover: #183bc3;
+  --primary: #36539d;
+  --primary-hover: #27428a;
   --primary-fg: #ffffff;
-  --accent: #3867f0;
-  --accent-hover: #2d59dc;
-  --accent-soft: rgb(56 103 240 / 0.1);
+  --accent: #4968b4;
+  --accent-hover: #3d5aa3;
+  --accent-soft: rgb(73 104 180 / 0.1);
   --accent-fg: #ffffff;
   --success: #1f9d55;
   --success-soft: rgb(31 157 85 / 0.1);
@@ -80,7 +80,7 @@
   --agent-claude: #d97757;
   --agent-dsh: #4d6bfe;
   /* Theme chart palette: accent-led categories, tuned separately for light and dark. */
-  --chart-1: #3867f0;
+  --chart-1: #4968b4;
   --chart-2: #15968f;
   --chart-3: #ba733c;
   --chart-4: #8566c1;
@@ -112,12 +112,12 @@
   --line: rgb(255 255 255 / 0.075);
   --line-soft: rgb(255 255 255 / 0.05);
   --line-strong: rgb(255 255 255 / 0.12);
-  --primary: #739fff;
-  --primary-hover: #5b8cff;
+  --primary: #8dacf4;
+  --primary-hover: #7e9ce3;
   --primary-fg: #141416;
-  --accent: #5b8cff;
-  --accent-hover: #4a7cf5;
-  --accent-soft: rgb(91 140 255 / 0.15);
+  --accent: #7e9ce3;
+  --accent-hover: #6e8dd7;
+  --accent-soft: rgb(126 156 227 / 0.15);
   --accent-fg: #141416;
   --success: #3fb96f;
   --success-soft: rgb(63 185 111 / 0.14);
@@ -141,7 +141,7 @@
   --agent-codex: #2fc79b;
   --agent-claude: #e8916f;
   --agent-dsh: #7590ff;
-  --chart-1: #5b8cff;
+  --chart-1: #7e9ce3;
   --chart-2: #54bdb1;
   --chart-3: #d9a066;
   --chart-4: #b497df;

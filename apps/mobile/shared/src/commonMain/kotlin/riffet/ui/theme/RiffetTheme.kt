@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.SystemFontFamily
 import androidx.compose.ui.unit.sp
 import riffet.theme.RiffetCodeColors
 import riffet.theme.RiffetColors
@@ -112,6 +113,35 @@ data class RiffetTypography(
  */
 // Lazy: the generated mono styles and the style presets read this while their own files initialise,
 // and an eager value here closed a static-init cycle that crashed the app at launch (a null typography).
+/**
+ * The weight the design calls semibold (600), as drawn here: 500. ColorOS draws a requested 600 in the
+ * system sans as 400, so section titles and emphasised actions read as body text there; 500 holds on
+ * every system font (docs/design/DECISIONS.md 2026-12-05). Code says this, never `FontWeight.SemiBold`
+ * (`pnpm check:compose`); a 600 arriving from a preset or theme token is mapped by [systemWeights].
+ */
+internal val EmphasisWeight: FontWeight = FontWeight.Medium
+
+/** 600 in a system family becomes [EmphasisWeight]; a bundled or user-chosen font keeps its own 600. */
+private fun TextStyle.systemWeight(): TextStyle =
+    if (fontWeight == FontWeight.SemiBold && (fontFamily == null || fontFamily is SystemFontFamily)) copy(fontWeight = EmphasisWeight) else this
+
+private fun RiffetTypography.systemWeights(): RiffetTypography = copy(
+    title = title.systemWeight(), body = body.systemWeight(), bodySmall = bodySmall.systemWeight(), label = label.systemWeight(),
+    caption = caption.systemWeight(), largeTitle = largeTitle.systemWeight(), barTitle = barTitle.systemWeight(),
+    headline = headline.systemWeight(), subhead = subhead.systemWeight(), footnote = footnote.systemWeight(),
+    button = button.systemWeight(), buttonSmall = buttonSmall.systemWeight(), input = input.systemWeight(),
+    segmented = segmented.systemWeight(), menu = menu.systemWeight(), dialogTitle = dialogTitle.systemWeight(),
+    dialogBody = dialogBody.systemWeight(),
+)
+
+private fun Typography.systemWeights(): Typography = copy(
+    displayLarge = displayLarge.systemWeight(), displayMedium = displayMedium.systemWeight(), displaySmall = displaySmall.systemWeight(),
+    headlineLarge = headlineLarge.systemWeight(), headlineMedium = headlineMedium.systemWeight(), headlineSmall = headlineSmall.systemWeight(),
+    titleLarge = titleLarge.systemWeight(), titleMedium = titleMedium.systemWeight(), titleSmall = titleSmall.systemWeight(),
+    bodyLarge = bodyLarge.systemWeight(), bodyMedium = bodyMedium.systemWeight(), bodySmall = bodySmall.systemWeight(),
+    labelLarge = labelLarge.systemWeight(), labelMedium = labelMedium.systemWeight(), labelSmall = labelSmall.systemWeight(),
+)
+
 internal val RiffetDefaultTypography: RiffetTypography by lazy { RiffetTypography(
     title = TextStyle(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
     body = TextStyle(fontSize = 16.sp, lineHeight = 26.sp),
@@ -230,7 +260,7 @@ fun RiffetTheme(
     }
     val type = design.preset.typography.native.withAppearanceFont(uiFont)
     val defaults = design.preset.typography.shared
-    val riffetType = defaults.overridden(design.typography).withAppearanceFonts(uiFont, monoFont)
+    val riffetType = defaults.overridden(design.typography).withAppearanceFonts(uiFont, monoFont).systemWeights()
     // Keep the full native Material type scale. Shared aliases replace extra roles only when
     // the theme explicitly specifies them; default button labels must not enlarge badges, etc.
     fun nativeRole(role: String, value: TextStyle, fallback: TextStyle): TextStyle =
@@ -248,7 +278,7 @@ fun RiffetTheme(
         labelLarge = riffetType.label,
         labelMedium = nativeRole("buttonSmall", riffetType.buttonSmall, type.labelMedium),
         labelSmall = nativeRole("caption", riffetType.caption, type.labelSmall),
-    )
+    ).systemWeights()
     // Android only; a no-op actual on every other platform (see RiffetSystemBars.*).
     RiffetSystemBars(darkTheme = darkTheme)
     CompositionLocalProvider(

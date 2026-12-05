@@ -3,6 +3,8 @@
 
 package riffet.ui.interaction
 
+import riffet.ui.theme.EmphasisWeight
+
 import riffet.ui.design.LocalRiffetSurfaces
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -887,7 +889,7 @@ private fun ActionButton(
             Text(
                 action.label,
                 color = if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (tone == ActionTone.SAFE) colors.success else if (tone == ActionTone.DANGER) colors.danger else colors.accent,
-                fontWeight = if (tone == ActionTone.PRIMARY) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (tone == ActionTone.PRIMARY) EmphasisWeight else FontWeight.Normal,
                 modifier = Modifier.weight(1f),
             )
             if (posting) SubmittingSpinner(colors.fg3)
@@ -946,7 +948,7 @@ private fun PlainAction(label: String, tone: ActionTone, enabled: Boolean, posti
                 Text(
                     label,
                     color = if (!enabled) surfaces.disabledContent else if (neutral) colors.fg else if (tone == ActionTone.SAFE) colors.success else if (tone == ActionTone.DANGER) colors.danger else colors.accent,
-                    fontWeight = if (tone == ActionTone.PRIMARY) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (tone == ActionTone.PRIMARY) EmphasisWeight else FontWeight.Normal,
                     maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (posting) Modifier.alpha(0f) else Modifier,

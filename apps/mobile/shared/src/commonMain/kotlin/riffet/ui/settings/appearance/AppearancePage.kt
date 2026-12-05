@@ -1,5 +1,7 @@
 package riffet.ui.settings.appearance
 
+import riffet.ui.theme.EmphasisWeight
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -193,7 +195,7 @@ private fun ThemeCard(entry: ThemeEntry, selected: Boolean, onSelect: (String) -
             entry.name,
             style = LocalRiffetTypography.current.subhead,
             color = colors.fg,
-            fontWeight = if (selected) FontWeight.SemiBold else null,
+            fontWeight = if (selected) EmphasisWeight else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = ring + gap),

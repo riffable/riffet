@@ -44,6 +44,7 @@ internal data class ListRecipe(
     val dividers: Boolean = false,
     val roundedSelection: Boolean = true,
     val trailingMenuIcons: Boolean = false,
+    /** Menus keep to `menuMinWidth`…`menuMaxWidth` (their edge is [floatingShadow]'s, in every style). */
     val outlinedMenu: Boolean = false,
     val grouped: Boolean = false,
     val accentSections: Boolean = true,
@@ -90,7 +91,6 @@ internal data class NavigationRecipe(
 internal data class SheetRecipe(
     val actionSheet: Boolean = false,
     val insetFloating: Boolean = false,
-    val border: Boolean = false,
     val tonalSurface: Boolean = true,
     val prominentTitle: Boolean = false,
     val centeredTitle: Boolean = false,
@@ -120,7 +120,6 @@ internal data class DialogRecipe(
     val backend: ComponentBackend = ComponentBackend.MATERIAL,
     val stackedActions: Boolean = false,
     val centeredContent: Boolean = false,
-    val border: Boolean = false,
 )
 
 @Immutable

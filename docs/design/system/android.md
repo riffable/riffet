@@ -31,7 +31,7 @@
 | 表面 | `LocalRiffetSurfaces`（`ui/design/Surfaces.kt`） | 页面、分组、卡片、浮层、输入、导航各取各的表面，不自己混色 |
 | 文字 | `LocalRiffetTypography` 的角色（§2.1） | 调用处不写 `.sp` |
 | 尺寸、间距、圆角 | `LocalInterfaceStyle.current.metrics`（`ui/design/DesignTokens.kt` 的 `DesignMetrics`） | 页面边距 `pageInset`，卡片内 `groupInset`，控件内 `controlInset`；圆角按层级取 `groupRadius` / `controlRadius` / `rowRadius` / `selectionRadius` |
-| 阴影 | `Modifier.floatingShadow`（`ui/design/Surfaces.kt`） | 只有浮在内容上的东西有阴影：菜单、浮动底栏、输入框 |
+| 阴影 | `Modifier.floatingShadow`（`ui/design/Surfaces.kt`）：阴影加一圈细边 | 只有浮在内容上的东西有：菜单、底部面板、弹窗、浮动底栏、输入框；不用 Material 的 `shadowElevation` / `tonalElevation` |
 | 线 | `hairline` 色、`hairlineWidth`；焦点 `focus` 色、`focusWidth` | 按下靠背景反馈，不加框 |
 | 动效 | `LocalRiffetMotion`（`ui/theme/Motion.kt`） | 系统的动画时长缩放已乘进去，调用处不再乘 |
 | 按压 | `RiffetPressIndication`、`Modifier.pressScale`（`ui/design/PressIndication.kt`） | material3 用 ripple，riffet 用表面高亮 |
@@ -127,7 +127,7 @@ riffet 的字阶见 §10。
 | 需要（[模式](patterns.md) §2.1） | Android |
 |---|---|
 | 只有图标的按钮的名称 | `contentDescription`；不另画提示气泡 |
-| 对一项内容执行操作 | 长按或 ⋯ 打开 `RiffetDropdownMenu` |
+| 对一项内容执行操作 | 长按打开操作面板（`PickerSheetFrame` + `SheetActionRow`，如会话行的 `SessionActionsSheet`）；顶栏或按钮上的 ⋯ 打开 `RiffetDropdownMenu` |
 | 在一组值里选一个 | `PickerSheet`（底部面板）；选项少且就在触发点旁时用菜单 |
 | 需要集中处理、有提交和取消的任务 | 压栈的新页面；内容不多时用 `PickerSheet` |
 | 确认一次不可逆的操作 | `ConfirmDialog`（`ui/design/Dialogs.kt`） |
@@ -201,6 +201,7 @@ riffet 的字阶见 §10。
 | `UnderlineTabs` | `ViewTabs`（`design/ViewTabs.kt`） | 新会话页的 `HomeModeTabs` 手写 |
 | `RadioGroup` | 选择面板的 `OptionRow`、问答卡片的 `SelectionMark` | 当前值只打勾、不填充（[移动端页面](mobile.md) §1.1） |
 | `Avatar` | `OwnerAvatar`、`AgentAvatar`（`design/`） | |
+| `StatusIcon`（`work-items/parts.tsx`） | `TaskStatusIcon`（`design/TaskStatusIcon.kt`）：任务状态，14 单位网格同一画法；运行中外圈转弧 | |
 | `Badge` | 不用：状态写成颜色和字（[移动端页面](mobile.md) §1.1）；底栏的未读数用 Material `Badge` | `session/TurnRail.kt` 的 `HistoryPill` 私有 |
 | `Collapse` | 无 | 新增；「高级」折叠组（[移动端页面](mobile.md) §2.3）各页自己写 |
 | `DropdownMenu` | `RiffetDropdownMenu`、`RiffetMenuItem(selected, showCheck)` | 没有勾选框项和子菜单 |
@@ -214,7 +215,7 @@ riffet 的字阶见 §10。
 
 ## 7. 手势、触感与无障碍
 
-- **长按**：会话行、消息、文件和 Git 条目长按打开操作菜单；长按与单击做的事不同，单击总是打开。
+- **长按**：会话行、消息、文件和 Git 条目长按打开操作；长按与单击做的事不同，单击总是打开。会话行长按打开底部操作面板，被长按的行在面板打开期间保持选中底色；其余条目仍是锚定菜单，按 [移动端页面](mobile.md) §1.1「菜单与操作面板」逐个迁移。
 - **触感**：经 `rememberAppHaptics()`（`ui/haptics/AppHaptics.kt`），默认关闭，在设置的「手势与触觉」里打开。用于确认、拒绝、越过手势阈值和长按；不给普通点击加触感。
 - **减弱动效**：系统动画时长缩放为 0 时（`rememberReducedMotion()`），循环动画停下，位移和缩放换成淡入淡出。
 - **名称**：只有图标的按钮必须有 `contentDescription`；装饰性的图标设为 `null`。状态写在 `stateDescription`，合并成一句的行用 `clearAndSetSemantics`。
@@ -253,9 +254,10 @@ Android 的默认风格，与 Web、Mac 的 [Riffet 风格](../riffet-style.md)�
 | 次要 | 13 / 18 | 分组标题（500）、第二行 |
 | 行尾的值 | 14 / 21，`fg3` | 设置行右侧的当前取值：比行标题小一档、浅两档，两者不读成一句话 |
 | 元信息 | 12 / 16 | 时间、计数，等宽数字 |
-| 导航栏标题 | 20 / 26，500 | 顶栏 |
+| 导航栏标题 | 20 / 26，500 | 顶栏；根页「会话」用 600（`TabTopBar(prominent)`） |
 
-- 只用 400 和 500。一屏里 500 只给标题、分组标题和需要你看的那一行，其余是 400。
+- 正文和界面只用 400 和 500。一屏里 500 只给标题和需要你看的那一行，其余是 400。600 只给根页的顶栏标题和列表的分组标题（[决定](../DECISIONS.md) 2026-12-03「层级靠字阶」）。
+- 本页写的 600 在 Android 上画成 500：代码用 `EmphasisWeight`，不写 `FontWeight.SemiBold`（`pnpm check:compose` 拦）；预设和主题令牌里落到系统字体上的 600 由 `RiffetTheme` 换成 500，用户选的字体保留自己的 600（[决定](../DECISIONS.md) 2026-12-05「Android 的 600 画成 500」）。
 - 图标 22，描边 1.25；小图标 16。
 
 **面与线**
@@ -264,18 +266,23 @@ Android 的默认风格，与 Web、Mac 的 [Riffet 风格](../riffet-style.md)�
   - **平铺页**（任务列表、会话、新会话页）的底是调色板的 `bg`，浅色主题里是白色。放在它上面的卡片（代码块、计划、提示、工具输出）是 `bg` 向墨色混 3.5% 的浅灰（`CardPresentation.STEPPED`）。
   - **分组页**（设置的每一页、左右侧栏、会话详情面板）的底是 `bg` 向墨色混 3%（`surfaces.groupedPageMix`），卡片是 `bgElevated` 的白色。页面套一层 `GroupedSurfaces`，里面的 `pageColor()`、`Group`、`Notice` 自动取分组页的值，业务代码不另判断。
   - **浮层**（会话输入框、新会话页的输入框、底栏、菜单、底部面板、弹窗）是 `bgElevated` 的白色加阴影。
-  - 卡片和它所在的底永远差一步，不描边、不加阴影。卡片、胶囊、底部面板、弹窗都没有外框。深色主题不变：页面是 `bg`，卡片和浮层是抬起的 `bgElevated`。
-- 线只用来分开同一张卡片里的行，取 `lineSoft`（`surfaces.softLines`）。会话页的顶栏下面不画线（`navigation.pageBarLine`）。任务列表的行之间、菜单的项之间不画线，靠间距分开。暗色下菜单保留一条细边，因为阴影在暗底上看不见。
-- 只有浮在内容上的东西有阴影：输入框、底栏、菜单、底部面板。阴影宽而淡（半径 18，下移 6，不透明度 0.10）。
-- 圆角四档：选中 8，行 10，控件与胶囊 12，菜单 14，卡片 16，输入框 24（收起时就是胶囊）。
+  - 卡片和它所在的底永远差一步，不描边、不加阴影。卡片和胶囊没有外框；浮层只有 `floatingShadow` 画的那一圈细边。深色主题不变：页面是 `bg`，卡片和浮层是抬起的 `bgElevated`。
+- 线只用来分开同一张卡片里的行，取 `lineSoft`（`surfaces.softLines`）。会话页的顶栏下面不画线（`navigation.pageBarLine`）。会话列表的行之间、菜单的项之间不画线，靠间距分开。
+- 只有浮在内容上的东西有阴影：输入框、底栏、菜单、底部面板、弹窗，一律用 `floatingShadow`：一层宽而淡、只向下的阴影（模糊 24，下移 8，不扩散；浅色不透明度 0.10，深色 0.40，`floatingShadowOpacity` / `floatingShadowDarkOpacity`），加一圈 1px 细边（浅色墨色 6%、深色白色 8%，`surfaces.floatingEdge`），两者缺一不可：只有阴影时白浮层在白页上没有边，只有细边时像印在页上。不叠 Material 的 elevation，它在边缘画出一圈灰。
+- 界面材质为实底时，底栏是实底的浮层（`surfaces.floating`），四周的内容清楚地挨着它，不加渐隐的遮罩；只有毛玻璃底栏才让下方的内容渐隐进它。
+- 圆角：选中与控件 8（按钮、胶囊、分段、搜索框和输入框，与 Web、Mac 的控件档相同），行 10，菜单 14，卡片 16，输入框 24（收起时就是胶囊）。
 - 颜色按 [Riffet 风格](../riffet-style.md) §4 的三档：主操作、开关、勾选、确定进度、底栏当前图标和视图页签的指示条取 `primary`（`surfaces.primaryAction`）；选中的控件（筛选胶囊、分段、底栏当前项、自己的消息气泡）取主题色的淡底（`surfaces.selected`）；链接、焦点、文本选区取 `accent`。列表行的选中与高亮是中性的 `surfaces.rowSelected`（白色向墨色混 8%，暗色 16%）。
 - 对话里的行内代码用按压色做底：Markdown 也出现在分组页和卡片上，`bgSubtle` 在那里分辨不出。
 
 **组件**
 
-- **会话行**（`lists.plainObjectMarks`）：一行，高 56。行首是 Agent 的标志，不套圆盘；行尾依次是「等待你」（`warning`）或「失败」（`danger`）、运行中的小圆环、未读点、相对时间，同一时刻只出现一种状态。平铺时第二行写项目名，失败时第二行写原因。
+- **会话列表**：顶栏实底（`RiffetPageScaffold(solidTopBar)`），内容滚到下面被盖住，不模糊、不画线。从上到下：顶栏、下拉搜索、筛选胶囊、分组。分组依次是待处理、正在运行、置顶，再是按项目或按时间的分组；分组标题 13 / 600 `fg`，条数在右，与时间同一边线。标志、胶囊的框、分组标题从 `pageInset + controlInset / 3` 起，时间与条数在对侧同一距离收住。行与行、组与组之间不画线，分组标题上方 28。
+- **会话行**（`lists.plainObjectMarks`）：两行，最小高 64。行首是 Agent 的标志（28），不套圆盘；属于任务的会话在标志右下角加 18 的角标（页面色挖出的圆），里面是 `TaskStatusIcon`（14），会话运行中时外圈转弧；不属于任务、正在运行的会话，角标里是小圆环。第二行先写需要你的：「等待你」（`warning`）、未读的「失败」（`danger`，后面跟原因）、任务「待验收」（`warning`），都是 500；其次是任务状态词或运行时长（「运行 6 分钟」「刚开始」），`fg3`；再是项目名（项目分组下写 Agent 名），之间用 `fg4` 的「 · 」。完成、中断、已读的失败不写词。行尾是未读点（`accent`）和相对时间，同一位置不放运行圆环。
 - **项目标题**：名字从标志的左边缘起，折叠箭头跟在名字后面；行尾只有「＋」，与时间一列对齐。与上一组隔 12。
-- **筛选胶囊**（`controls.bareChips`）：没选中的只是文字，选中的一个有底。
+- **筛选胶囊**（`controls.bareChips`）：没选中的只是文字，选中的一个有底，圆角 8。会话列表的胶囊行前只放一个「项目」范围胶囊；互联服务器的范围在 ⋯ 菜单里。
+- **菜单**（`RiffetDropdownMenu`）：自己的弹窗，不用 Material 的 `DropdownMenu`，面板四周留出阴影的边距，点边距与点外面一样关闭。内容按 [移动端页面](mobile.md) §1.1「菜单与操作面板」：值的行不带图标，选中的行尾一个 `primaryAction` 的勾，所有行的文字起于同一竖线；打开下一层选择的行在行尾写当前值（`fg3`）；动作要么全带图标要么全不带，图标在行尾、`smallIconSize`、与文字同色；有值的行的菜单里动作不带图标（行尾留给勾和当前值）；删除类放在最后，前面一个 `RiffetMenuSeparator`。
+- **项目范围面板**（`sessionlist/ProjectScopeSheet.kt`，规则见 [移动端页面](mobile.md) §2.5「项目范围」）：数据取会话列表自己的 `visibleGroups`，不另外请求。行是 `OptionRow(singleLine, value, valueTone, match)`：一行、48 高，`value` 是行尾 12 / 16 `fg3` 等宽数字的值，选中时由 `primaryAction` 的勾替换，不另占一列；`valueTone` 只给「等待你」（`warning`，500）。分组标题是 `SectionLabel(strong = true)`，与会话列表的分组标题同一档（13 / 600 `fg`）。搜索框高 `buttonHeight`（40），放大镜与行的文字同一竖线，打开面板时不取焦点。
+- **搜索框**（`RiffetSearchField`）：中性底、控件档圆角；聚焦时一圈 1.5 的 `focus` 细线（`focusWidth` 的四分之三），不是没有底的控件用的整圈焦点环。
 - **底部面板**：面板就是一张卡片（`sheets.flatRows`）：行直接落在面板上，不另涂底色，行与行之间不画线，标题下面和底部参数栏上面也不画线（`sheets.headerLine`）。没有拖动条（`sheets.dragHandle`），标题栏高 56，标题到面板上边缘和到列表的距离相等；关闭按钮和下滑都能关。行尾的值与设置行相同（14 / 21，`fg3`）。
 - **按钮**：有底的按钮（主按钮、弹窗里的两个按钮、有底的次要按钮）高 40，文字左右各 20（`buttonInset`），最小宽 72（`buttonMinWidth`），两个字的「取消」「保存」也读成横向的按钮，宽高比约 2:1，不是方块。没有底的文字按钮左右 12。按钮只属于一个字段时放在字段下方右对齐，不挂在分组标题旁；一屏收尾的提交（Git 的 Commit）整行宽。
 - **弹窗**：两个按钮并排靠右（`controls.filledDialogActions`），不上下叠成整行宽。确认是 `primary` 实底，取消是浅底，删除这类确认是红色浅底加红字。
@@ -307,4 +314,9 @@ Android 的默认风格，与 Web、Mac 的 [Riffet 风格](../riffet-style.md)�
 - 切到个人助理时会话页整页重新组合，头一帧较重，底栏收折的动画从它之后才开始。推迟正文到转场结束试过，会多出约 0.3 秒只有顶栏和输入框的空白，没有采用；要消掉这一帧得让标签页常驻。
 - 会话页顶栏的模糊下会透出上一行文字。
 - 业务代码里手写的 `.dp` 不随风格变，Riffet 的间距在这些地方不生效（§2.2 的现状）。
+- 代码块、对话里的图片、diff、工具卡片读的是 `controlRadius`，2026-12-05 起随控件档变成 8；Web 的这些属于容器档 10，还没有对应的容器档。
+- iPhone 的根页签仍叫「任务」，会话行还没有任务状态角标；会话行的长按在 iPhone 上应是系统的上下文菜单，还没有对齐。
+- 项目标题的长按（置顶项目）、消息、文件和 Git 条目的长按仍是锚定菜单。
+- 选目录的面板（`home/ProjectPickerSheet.kt`，新会话页、成员编辑、首次设置）每行仍带文件夹图标和所在目录，长名字折成两行；`pickers/ToolsPicker.kt` 的分组标题仍是 `fg3`（[移动端页面](mobile.md) §7.2）。
+- iPhone 的项目范围还没有跟进。
 

@@ -1,5 +1,7 @@
 package riffet.ui.settings
 
+import riffet.ui.theme.EmphasisWeight
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +103,7 @@ private fun StyleCard(style: InterfaceStyle, selected: Boolean, onSelect: () -> 
             interfaceStyleLabel(style),
             style = LocalRiffetTypography.current.subhead,
             color = colors.fg,
-            fontWeight = if (selected) FontWeight.SemiBold else null,
+            fontWeight = if (selected) EmphasisWeight else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = ring + gap),
