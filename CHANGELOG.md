@@ -58,6 +58,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- A finished Codex turn's token count no longer turns into a smaller ~ estimate when the next message is sent.
 - The "↓ tokens" count in a session no longer stalls low while an Agent runs a long command: the newest response's tokens used to wait for the next response before being counted.
 - Search fields in the Sessions tab and its sheets lose focus when you tap elsewhere, and Back first closes the keyboard instead of the whole sheet (Android).
 - A long-pressed conversation no longer flashes darker as its action sheet closes (Android).

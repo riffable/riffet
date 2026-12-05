@@ -10,7 +10,7 @@ import { JournalLaneWriter, pullLane } from '../../journal/ingest.js';
 import { rowsOf } from '../../journal/ingest-contract.js';
 import { activityOfEvent } from '../../journal/activity.js';
 import type {
-  NativeBackendId, NativeInteractionResponse, NativeStatus, Project, Run, RunMetrics, Session,
+  NativeBackendId, NativeInteractionResponse, NativeStatus, NativeStreamMessage, Project, Run, RunMetrics, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import type { UsageRecord } from '../../stats/types.js';
 import type {
@@ -24,6 +24,7 @@ import type { NativeRuntimeHook, RuntimeContext } from '@riffet/plugin-api';
 import { CodexBackendAdapter } from './index.js';
 import type { CodexSessionRuntime } from './runtime.js';
 import { CodexSubagents } from './subagents.js';
+import { CodexTurnMetering } from './metering.js';
 import type { RpcTurn } from './types.js';
 import * as codexConfig from './config.js';
 import { codexFlavor, traexFlavor, type CodexFlavor } from './flavors.js';
@@ -2635,6 +2636,23 @@ describe('Codex native protocol controls', () => {
     expect(recorded.usage.startedAt).toBeTypeOf('number');
     expect(recorded.usage.endedAt).toBeTypeOf('number');
     await h.adapter.dispose(h.host, h.session.id);
+  });
+
+  it('does not meter the usage `thread/resume` repeats for a turn that already ended', () => {
+    // A fresh runtime knows the old turn's run (restored from the store) but has no meter for it.
+    const saved: RunMetrics[] = [];
+    const emitted: NativeStreamMessage[] = [];
+    const metering = new CodexTurnMetering({
+      sessionId: 'session',
+      host: { saveRunMetrics: (_id, metrics) => { saved.push(metrics); }, findRunIdByNativeMessage: () => undefined, stats: { recordUsage: () => undefined, observeEvents: () => undefined } },
+      turnRun: () => ({ runId: 'run-old', createdAt: new Date(Date.now() - 86_400_000).toISOString() }),
+      userMessageId: () => undefined,
+      model: () => undefined,
+      emit: message => { emitted.push(message); },
+    });
+    metering.noteTurnUsage('turn-old', { inputTokens: 1_200, outputTokens: 1_538, reasoningOutputTokens: 478 });
+    expect(saved).toEqual([]);
+    expect(emitted).toEqual([]);
   });
 
 });

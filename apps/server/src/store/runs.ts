@@ -210,6 +210,8 @@ export function findRunByNativeMessage(port: StorePort, sessionId: string, nativ
 export function saveRunMetrics(port: StorePort, id: string, metrics: RunMetrics): void {
   const current = getRun(port, id);
   if (!current.native || current.native.intent === 'steer' || JSON.stringify(current.native.metrics) === JSON.stringify(metrics)) return;
+  // An ended run keeps its provider count: a later estimate can only come from a replayed or late stream.
+  if (['completed', 'failed', 'cancelled', 'interrupted'].includes(current.state) && current.native.metrics?.tokens === 'provider' && metrics.tokens !== 'provider') return;
   const run = { ...current, native: { ...current.native, metrics } };
   port.replace('runs', id, run);
   port.runChanged(run);
