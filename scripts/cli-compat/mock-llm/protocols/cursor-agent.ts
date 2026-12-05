@@ -109,6 +109,7 @@ const X = { id: 1, shell: 2, write: 3, read: 7, context: 10, shellStream: 14, ex
 const SHELL_EVENT = { stdout: 1, stderr: 2, exit: 3, start: 4, rejected: 5, denied: 6, backgrounded: 7 } as const;
 /** ConversationAction.background_task_completion_action and the task kinds / statuses it carries. */
 const COMPLETION_ACTION = 12;
+const RESUME_ACTION = 2;
 const TASK_KIND: Record<number, string> = { 1: 'shell', 2: 'subagent' };
 const TASK_STATUS: Record<number, string> = { 1: 'success', 2: 'error', 3: 'aborted' };
 /** ExecuteHookRequest: the oneof case numbers. */
@@ -325,6 +326,8 @@ interface RunRequest {
   conversationId: string; runId: string; text: string | undefined; model: string; state: PbField[] | undefined;
   /** Set when the CLI opened this run itself because background tasks ended. */
   completions: TaskCompletion[] | undefined;
+  /** `ConversationAction.resume_action` 2: the CLI retries a run whose stream it lost, with the client's last checkpoint as state. */
+  resume: boolean;
 }
 
 function parseRunRequest(fields: PbField[]): RunRequest {
@@ -339,6 +342,7 @@ function parseRunRequest(fields: PbField[]): RunRequest {
     text: user ? (pbString(user, 1) ?? '') : undefined,
     model: model ? (pbString(model, 1) ?? '') : '',
     state: pbMessage(run, 1),
+    resume: pbMessage(run, 2)?.some((f) => f.no === RESUME_ACTION) ?? false,
     completions: completionAction ? pbAllBytes(completionAction, 1).map((raw) => {
       const task = pbTryDecode(raw);
       return {
@@ -976,7 +980,13 @@ class TurnRun {
       ]);
     }
 
-    for (let guard = 0; guard < 64; guard++) {
+    // The CLI resumes a run when an exec it still had in flight (a slow hook) fails to write after the stream ended. The turn
+    // it resumes is finished, so a resume that finds the model's final message answers nothing; asking the model again would
+    // store the same reply twice, which the real server does not do for a resume of a completed turn.
+    const last = this.conversation.messages.at(-1);
+    const finished = this.request.resume && last?.role === 'assistant'
+      && !(Array.isArray(last.content) && last.content.some((part) => isRecord(part) && part.type === 'tool-call'));
+    for (let guard = 0; !finished && guard < 64; guard++) {
       if (!(await this.runStep())) break;
     }
 
