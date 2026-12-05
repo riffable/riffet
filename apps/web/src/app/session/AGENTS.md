@@ -37,6 +37,7 @@ co-change:
 - 读者离底阅读过程块下方或同屏正文时（`!following` 且过程块底边在视口底边上方），无论上方 `scrollTop` 余量多少都走 `readingAnchor.ts#decideProcessFold` 的 `defer` 推迟收起，待恢复跟底（`data-transcript-following="true"`）或滚离使过程块落到视口下方（`boxTop >= viewBottom`）后再释放收起。
 - 过程块折叠触顶（目标值 < 0）时 `readingAnchor.ts#readingAnchorTop` 钳位到 `0`，不回退锚定到折叠中的过程块标题；流式草稿被正式行替换时凭 `data-row-slot` 保持锚点连续；`captureReadingAnchor` 二分查找跳过未参与布局的节点并在异常命中空结果时线性回退。
 - 读者在转录区内选中文字时由 `TranscriptView.tsx#TranscriptView` 冻结 `rowTurns` 重分组，避免流式工具/状态把选中正文卸载。
+- 草稿里的行内 `@` 引用按写入正文时存下的名字匹配（`agentMentions.tsx#referenceLabel`），不按 Agent 当前的名字：名字来自最近一次列出 Agent 的服务器，会在草稿之下变化，而正文不会。
 
 ## 外部行为
 

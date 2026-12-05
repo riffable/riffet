@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- An Agent @-mentioned in a draft stays marked after switching conversations and back, and is still called when sent, instead of turning into plain text that calls nothing (Web).
 - Background tasks in a conversation's side column take one line each, with the state beside the time; details show on hover or when opened (Web).
 - On a Cursor gateway, Stop works from the moment a turn shows as running instead of failing in its first seconds.
 - New Cursor conversations start on a prewarmed CLI whichever Cursor provider they use, not only the first one.

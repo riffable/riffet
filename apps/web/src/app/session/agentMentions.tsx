@@ -97,8 +97,12 @@ export function withMentionMarks(text: string, labels: readonly string[], mark: 
 /** The label an Agent or team member mention is written by. */
 export const mentionLabel = (mention: Pick<AgentMention, 'backendId' | 'memberId' | 'label'>) => mention.memberId ? (mention.label || mention.memberId) : backendLabel(mention.backendId);
 
-/** The label an Agent or team member reference is written by. */
-export const referenceLabel = (reference: AgentContextReference) => mentionLabel(reference);
+/**
+ * The label an Agent or team member reference is written by. A draft's reference keeps the label it
+ * was written with: an Agent's current name comes from whichever server last listed it, and can
+ * change under a draft (another server's list, a plugin's localized title) while the text cannot.
+ */
+export const referenceLabel = (reference: AgentContextReference) => reference.label || mentionLabel(reference);
 
 /** The inline `@label` a reference is written by in the draft, or `undefined` if it cannot be inline (e.g. file with line number). */
 export function inlineReferenceLabel(reference: PromptContextReference): string | undefined {
