@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 
@@ -13,6 +13,10 @@ import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
  * state directory, unless it names one. A profile on the CLI's own login keeps the login's directory
  * (`~/.cursor`), the one a terminal `cursor-agent` uses. Rules, skills, hooks and MCP servers come from
  * `CURSOR_DATA_DIR` and the home directory, which every profile keeps sharing.
+ *
+ * Conversations are not account state: a chat written through one account resumes through another (CLI
+ * 2026.12.02, login ↔ gateway both ways). Every profile's `chats/` is therefore the built-in profile's,
+ * linked in (`shareCursorChats`), and a conversation moves between profiles in place.
  */
 
 /** The profile `cursor-cli.json` stores (`apps/server/src/settings/cursor-compat.ts`). */
@@ -72,4 +76,53 @@ export function prepareCursorProfileDir(dir: string, sourceDir: string): void {
   finally {
     if (temporary) try { unlinkSync(temporary); } catch { /* already gone */ }
   }
+}
+
+/** Where `configDir` keeps its conversations, links resolved: the same for profiles that share them (`continuationKey`). */
+export function cursorChatsKey(configDir: string): string {
+  const chats = join(configDir, 'chats');
+  try { return realpathSync(chats); } catch { return resolve(chats); }
+}
+
+const present = (path: string): boolean => { try { lstatSync(path); return true; } catch { return false; } };
+
+/**
+ * Makes `dir/chats` a link to `sharedDir/chats`, moving the conversations already there into it first. Each
+ * conversation (`chats/<md5(cwd)>/<chatId>/`) moves with one rename, so a CLI holding its `store.db` open keeps
+ * writing the same file and finds it again through the link that replaces the emptied directory. A chat id on
+ * both sides, a failed move (another volume) or a chat created meanwhile leaves the directory in place: the
+ * profile keeps its own conversations and its continuation key stays its own until Riffet next starts and tries again.
+ * A `chats` that is already a link is left alone.
+ */
+export function shareCursorChats(dir: string, sharedDir: string): void {
+  const shared = join(sharedDir, 'chats');
+  const own = join(dir, 'chats');
+  if (resolve(own) === resolve(shared)) return;
+  try {
+    mkdirSync(shared, { recursive: true, mode: 0o700 });
+    if (!present(own)) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      symlinkSync(shared, own, 'dir');
+      return;
+    }
+    if (!lstatSync(own).isDirectory() || realpathSync(own) === realpathSync(shared)) return;
+    let kept = false;
+    for (const workspace of readdirSync(own)) {
+      const from = join(own, workspace);
+      if (!lstatSync(from).isDirectory()) { kept = true; continue; }
+      const to = join(shared, workspace);
+      mkdirSync(to, { recursive: true, mode: 0o700 });
+      let left = false;
+      for (const chat of readdirSync(from)) {
+        const target = join(to, chat);
+        if (present(target)) { left = true; continue; }
+        try { renameSync(join(from, chat), target); } catch { left = true; }
+      }
+      if (!left) try { rmdirSync(from); } catch { left = true; }
+      kept ||= left;
+    }
+    if (kept) return;
+    rmdirSync(own);
+    symlinkSync(shared, own, 'dir');
+  } catch { /* the profile keeps its own conversations */ }
 }

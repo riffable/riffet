@@ -157,7 +157,8 @@ describe('Cursor as the official plugin', () => {
   }, 60_000);
 
   it.skipIf(!tmux)('warms a CLI on any profile and hands it only to a conversation on that profile', async () => {
-    const { call, store, directory, projectDir, project } = await boot();
+    // The other profile links its chats into the built-in one's, which has to be the test's own directory.
+    const { call, store, directory, projectDir, project } = await boot(undefined, { chats: true });
     expect((await call('POST', '/api/backends/cursor/profiles', { id: 'other', name: 'Other', configDir: join(directory, 'other-home') })).statusCode).toBe(200);
     const config = { projectId: project.id, backendId: 'cursor', model: 'auto', mode: 'agent' };
     await vi.waitFor(async () => expect((await call('POST', '/api/native/prewarm', { ...config, backendProfileId: 'other' })).json().state).toBe('ready'), { timeout: 15_000, interval: 250 });

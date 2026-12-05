@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A Cursor conversation that has started can move from the model menu to another Cursor provider's model of the same line (such as from the CLI login to a gateway) and carry on. Every provider shares the conversations in `~/.cursor/chats`; a gateway's own conversations move there on the first start after upgrading, and `cursor-agent --resume` in a terminal lists them too.
 - Changing Skills & Tools in a conversation that has started (such as ticking a linked machine) now reaches Codex, Cursor and the other Agents: they restart once idle with the new selection instead of keeping their old tools and saying they cannot find that machine. The menu notes that the change applies when the Agent restarts after it goes idle.
 - Linked machines ticked in Skills & Tools carry over to new conversations in the same project. The menu is grouped into collaboration, plugins, devices, linked machines, MCP and Skills, with an icon on every row (Web, Mac, Android, iPhone).
 - An Agent @-mentioned in a draft stays marked after switching conversations and back, and is still called when sent, instead of turning into plain text that calls nothing (Web).

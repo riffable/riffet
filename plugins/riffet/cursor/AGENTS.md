@@ -27,6 +27,7 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 严禁反向导入 `apps/server` 内部实现，只通过 `@riffet/plugin-api` 与宿主交互（`pnpm check:plugins` 强制拦截）。
 - 涉及 Cursor CLI 版本、SQLite 表结构或 hook 载荷变化时，先补脱敏测试夹具复现，再改解析逻辑。
 - 会话预热键（`resourceKey`）须随影响启动的会话字段同步更新，避免误复用不同配置的进程。
+- 所有提供商共用内置提供商配置目录下的 chats 目录（`backend/profiles.ts#shareCursorChats`），`continuationKey` 取聊天目录的真实路径；网关目录里的 chats 是指向它的链接，不按提供商各自存一份。换提供商时插件拿到的目标在 `context.profile`，会话记录里的 `backendProfileId` 要等 `configure` 返回后才由核心写入，所以重启时读的是 `next.backendProfileId`（`backend.ts#ownLaunch`），不能读 `host.profile`。
 
 ## 外部行为
 
@@ -42,6 +43,6 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 被停止的回合在时间线上显示「已完成」且只有用户行：store 里只有提示、没有任何回复（停在模型首步之前或工具中途、CLI 未写 checkpoint）。`backend/transcript-source.ts` 映射消息时只要 `awaitingReply` 为真（含最后一条是用户提示）就给回合记 `owes`，下一条提示结束它时 `writeEnd` 写 `interrupted`。
 - 拒绝（Skip & tell the agent…）或在批准打开时停止后，会话一直 attention、停止返回 `NATIVE_STOP_UNCONFIRMED`：CLI 把批准换成没有页脚的单行输入框「→ Tell the agent what to do instead」。`native/screen.ts#cursorFeedbackPrompt` 识别它，批准后（`apps/server/src/agent-host/interactions.ts` 的 Cursor 批准分支，正则是同一句的副本）和停止时（`native/interrupt.ts`）各按一次空 Enter 跳过；在这个框里按 Esc 只会退回批准。
 - 网关下回合刚开始点停止报 `NATIVE_STOP_TARGET_CHANGED`：Run 由 live tap 的回执置为 observed，早于服务自己的 tap 监听发布 activeTurn；`native/service.ts#status` 在缓存状态没有 activeTurn 而 tap 显示未停止的回合时同步补上，读者看到 observed 就能看到当前回合。
-- `/clear` 之后第一条消息 30 s 后报 `NATIVE_RECEIPT_TIMEOUT`：新聊天在下一条提示前只有 `meta.json`，Run 写入时绑到了旧聊天，服务端按聊天 ID 不同跳过回执匹配。`native/service.ts#followClearedChat` 只在本会话写过 `/clear` 后（`Watch.clearedAt`），在 `deliveryTarget` 里按 `meta.json` 的创建时间改绑到唯一一个没人认领的新聊天；手动在同一目录起的 CLI 不会被认成自己的。
+- `/clear` 之后第一条消息 30 s 后报 `NATIVE_RECEIPT_TIMEOUT`：新聊天在下一条提示前只有 meta.json，Run 写入时绑到了旧聊天，服务端按聊天 ID 不同跳过回执匹配。`native/service.ts#followClearedChat` 只在本会话写过 `/clear` 后（`Watch.clearedAt`），在 `deliveryTarget` 里按 meta.json 的创建时间改绑到唯一一个没人认领的新聊天；手动在同一目录起的 CLI 不会被认成自己的。
 - `/clear`、`/resume`、`/fork` 之后旧回合只剩用户行：会话换聊天时车道按新身份重建（G8），离开的聊天要在 `previousNativeSessionIds` 里才会再读进来（`native/service.ts#recordCursorChat`）。`backend/transcript-source.ts#importEarlierChats` 导入时回合 ID 保持 request id，Run 才配得上；较早的聊天跳过它与后面聊天共有的前缀（fork 复制的历史，按 blob id 逐位比较），否则同一回合会来自两个聊天。
 - 换了提供商后新会话每次都冷启动（预热 skipped 或 warmHits 不增）：预热用请求的提供商自己的启动（`backend.ts#prewarm` 传 `launch`），预热键含它的 `identityKey` 和 API key 摘要（`native/runtime.ts#resourceKey`），会话取用侧用 `sessionExtras` 的 `profile`；两侧不一致就不命中。看日志 `prewarm: a new session did not match the warm one` 的 held/wanted。

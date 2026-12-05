@@ -511,7 +511,7 @@ export class NativeService {
   }
 
   /** Apply the selected Cursor settings together so a running TUI is restarted only once (`config-switch.ts`). */
-  async configure(session: AgentSessionView, patch: { model?: string; mode?: string; approval?: string }): Promise<AgentSessionView> {
+  async configure(session: AgentSessionView, patch: { model?: string; mode?: string; approval?: string; backendProfileId?: string }): Promise<AgentSessionView> {
     return this.configs.configure(session, patch);
   }
 

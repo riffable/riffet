@@ -1,7 +1,7 @@
 import { addAbortListener } from 'node:events';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { samePromptText, type NativeInteractionResponse, type NativeSlashItem, type NativeTurnTarget } from '@contracts';
 import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
@@ -21,7 +21,7 @@ import { CursorExternalSessions } from './backend/external.js';
 import { probeCursorHookSteer } from './backend/launch-plugin.js';
 import { CursorLiveReceipts } from './backend/live-receipts.js';
 import { CursorProjectConfigs } from './backend/project-configs.js';
-import { CURSOR_DEFAULT_PROFILE_ID, cursorProfileConfig, cursorProfileDir, prepareCursorProfileDir } from './backend/profiles.js';
+import { CURSOR_DEFAULT_PROFILE_ID, cursorChatsKey, cursorProfileConfig, cursorProfileDir, prepareCursorProfileDir, shareCursorChats } from './backend/profiles.js';
 import { readCursorShare } from './backend/share-read.js';
 import { cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, withoutStandingMemberContext, wrapStandingPrompt } from './backend/standing.js';
 import { CursorSteerBridge } from './backend/steer.js';
@@ -256,12 +256,18 @@ export class CursorBackend implements AgentBackend {
 
   constructor(private readonly options: CursorBackendOptions) {}
 
+  /** Where the profile's conversations live (`backend/profiles.ts#shareCursorChats`): one store for every profile that shares the built-in one's. */
   continuationKey(profile: AgentProfile): string {
-    return resolve(this.launchFor(profile).configDir);
+    return cursorChatsKey(this.launchFor(profile).configDir);
   }
 
   private builtin(): Record<string, unknown> | undefined {
     return this.builtinConfig ?? this.options.profiles?.().find(item => item.id === CURSOR_DEFAULT_PROFILE_ID)?.config;
+  }
+
+  /** The built-in profile's configuration directory, whose `chats/` every other profile shares. */
+  private builtinConfigDir(): string | undefined {
+    try { return cursorLaunchProfileOf(this.builtin() ?? {}).configDir; } catch { return undefined; }
   }
 
   /**
@@ -281,6 +287,8 @@ export class CursorBackend implements AgentBackend {
       if (profile.id !== CURSOR_DEFAULT_PROFILE_ID && launch.configDir === cursorProfileDir(this.options.stateDir, profile.id)) {
         prepareCursorProfileDir(launch.configDir, cursorConfigDirectory('cursor-agent'));
       }
+      const shared = profile.id === CURSOR_DEFAULT_PROFILE_ID ? undefined : this.builtinConfigDir();
+      if (shared) shareCursorChats(launch.configDir, shared);
       this.launches.set(profile.id, cached = { config: key, launch });
     }
     void this.fronts?.serve(cached.launch);
@@ -387,9 +395,15 @@ export class CursorBackend implements AgentBackend {
     const configDirFor = (project: AgentProjectView, session?: AgentSessionView) => cursorProjectConfigDir(launchOf(session).configDir, this.options.stateDir, project, session);
     const tools = new CursorRiffetTools(host, this.options.stateDir, () => probeCursorHookSteer(launch));
     let steering!: CursorSteerBridge;
-    /** The conversation's own launch profile, as configured when it starts: read again rather than taken from what was seen last. */
+    /**
+     * The conversation's own launch profile, as configured when it starts: read again rather than taken from what was seen last.
+     * A conversation moving to another profile names it before the core records it (`configure`), so the name it carries wins.
+     */
     const ownLaunch = async (session: AgentSessionView) => {
-      try { return this.launchFor(await host.profile(session.id)); } catch { return launchOf(session); }
+      try {
+        const named = session.backendProfileId ? this.options.profiles?.().find(item => item.id === session.backendProfileId) : undefined;
+        return this.launchFor(named ?? await host.profile(session.id));
+      } catch { return launchOf(session); }
     };
     const frontFor = async (session: AgentSessionView | undefined, own?: CursorLaunchProfile) => {
       await fronts.serve(session ? await ownLaunch(session) : own ?? launch);
@@ -772,7 +786,10 @@ export class CursorBackend implements AgentBackend {
     // Serialize with start/send/interrupt like every other backend: a configure that decides the CLI
     // is not running and only records the intent races a concurrent start that is already launching.
     return await host.withSessionLock(context.session.id, async () => {
-      const next = await native.configure(port.getSession(context.session.id), patch);
+      // The core resolves the profile the conversation moves to (`context.profile`) and records it after this returns.
+      const current = await host.profile(context.session.id).then(profile => profile.id, () => context.session.backendProfileId);
+      const moving = current !== undefined && context.profile.id !== current;
+      const next = await native.configure(port.getSession(context.session.id), moving ? { ...patch, backendProfileId: context.profile.id } : patch);
       return { model: next.model, mode: next.mode, approval: next.approval, nativeSessionId: next.nativeSessionId, terminalId: next.terminalId };
     });
   }

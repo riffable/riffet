@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalMode, NativeStatus } from '@contracts';
 import type { AgentLaunchSpec, AgentSessionView, AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
+import { resolveCursorLaunchProfile } from '../cli-driver.js';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
 import { adoptableApproval, approvalFromFooter, configureGate, NativeService, Transcript, type SettledCursorTurn } from './service.js';
@@ -447,6 +448,26 @@ describe('NativeService.configure with no watch', () => {
     expect(updates).toEqual([{ terminalId: 'terminal-2', state: 'running', approval: 'unrestricted', configPending: false }]);
     expect(next.approval).toBe('unrestricted');
     expect(next.configPending).toBe(false);
+  });
+
+  it('relaunches a conversation moving to another profile with that profile, leaving the record of it to the core', async () => {
+    const session = fakeSession({ backendProfileId: 'default' });
+    const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1')], screen: idleScreen });
+    host.onLaunch = () => ({ id: 'terminal-2' });
+    const login = resolveCursorLaunchProfile({ configDir: '/tmp/riffet-test-login' });
+    const gateway = resolveCursorLaunchProfile({ configDir: '/tmp/riffet-test-gateway', apiEndpoint: 'https://gateway.example.test' });
+    const service = new NativeService(cursorPort(host), {
+      configDir: login.configDir, cliPath: 'cursor-agent', profile: login,
+      profileFor: (item) => item.backendProfileId === 'gateway' ? gateway : login,
+    });
+    services.push(service);
+
+    await service.configure(session, { backendProfileId: 'gateway' });
+
+    expect(host.stopped).toEqual(['terminal-1']);
+    expect(host.launched[0]!.spec.env?.CURSOR_CONFIG_DIR).toBe(gateway.configDir);
+    expect(host.launched[0]!.spec.args).toEqual(expect.arrayContaining(['--resume', session.nativeSessionId!, '--endpoint', 'https://gateway.example.test']));
+    expect(host.updates).toEqual([{ terminalId: 'terminal-2', state: 'running', configPending: false }]);
   });
 });
 

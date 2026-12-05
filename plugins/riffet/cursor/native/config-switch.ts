@@ -10,7 +10,11 @@ import type { CursorLive } from './live.js';
 import { MODEL_ID } from './model-list.js';
 import { parseScreen } from './screen.js';
 
-type ConfigPatch = { model?: string; mode?: string; approval?: string };
+/**
+ * `backendProfileId` moves the conversation to another profile sharing its chats (`backend/profiles.ts#shareCursorChats`).
+ * The core records it once `configure` returns; here it only picks the launch and the model catalog.
+ */
+type ConfigPatch = { model?: string; mode?: string; approval?: string; backendProfileId?: string };
 
 /** The launch settings of the service's options (`NativeServiceOptions`) a relaunch reads. */
 export interface RelaunchOptions {
@@ -72,9 +76,11 @@ export class CursorConfigSwitch {
     if (patch.model !== undefined && !MODEL_ID.test(patch.model)) throw new AppError('INVALID_MODEL', 'Model id is invalid');
     if (patch.mode !== undefined && !['agent', 'plan', 'ask'].includes(patch.mode)) throw new AppError('INVALID_MODE', 'Choose a supported Cursor mode');
     if (patch.approval !== undefined) approvalArgs(patch.approval);
-    const preparedModel = patch.model === undefined ? undefined : await this.deps.prepareModel(patch.model, port.getProject(session.projectId), session);
-    if (patch.model !== undefined && !preparedModel) throw new AppError('INVALID_MODEL', 'Model id is invalid');
-    const normalizedPatch = { ...patch, ...(preparedModel !== undefined ? { model: preparedModel } : {}) };
+    const { backendProfileId, ...settings } = patch;
+    const target = backendProfileId === undefined ? session : { ...session, backendProfileId };
+    const preparedModel = settings.model === undefined ? undefined : await this.deps.prepareModel(settings.model, port.getProject(session.projectId), target);
+    if (settings.model !== undefined && !preparedModel) throw new AppError('INVALID_MODEL', 'Model id is invalid');
+    const normalizedPatch = { ...settings, ...(preparedModel !== undefined ? { model: preparedModel } : {}) };
     if (!session.terminalId || (await port.terminals.get(session.terminalId)).state === 'exited') {
       return port.updateSession(session.id, { ...normalizedPatch, error: undefined, state: 'idle' });
     }
@@ -87,7 +93,7 @@ export class CursorConfigSwitch {
       return port.updateSession(session.id, { ...normalizedPatch, configPending: true, error: undefined });
     }
     try {
-      return await this.restart(session, normalizedPatch);
+      return await this.restart(target, normalizedPatch);
     } catch (error) {
       // The pane can start a turn between the check above and the relaunch. Deferring is still the
       // right answer — the settings are recorded and the next idle moment applies them — so a switch

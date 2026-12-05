@@ -1,0 +1,56 @@
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cursorChatsKey, shareCursorChats } from './profiles.js';
+
+const roots: string[] = [];
+afterEach(() => { while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true }); });
+
+function dirs() {
+  const root = mkdtempSync(join(tmpdir(), 'riffet-cursor-chats-'));
+  roots.push(root);
+  return { login: join(root, 'login'), gateway: join(root, 'gateway') };
+}
+
+function chat(configDir: string, workspace: string, id: string, body = id): void {
+  mkdirSync(join(configDir, 'chats', workspace, id), { recursive: true });
+  writeFileSync(join(configDir, 'chats', workspace, id, 'store.db'), body);
+}
+
+describe('shareCursorChats', () => {
+  it('moves a gateway profile’s conversations into the login’s chats and links them back', () => {
+    const { login, gateway } = dirs();
+    chat(login, 'w1', 'a');
+    chat(gateway, 'w1', 'b');
+    chat(gateway, 'w2', 'c');
+
+    shareCursorChats(gateway, login);
+
+    expect(lstatSync(join(gateway, 'chats')).isSymbolicLink()).toBe(true);
+    expect(readdirSync(join(login, 'chats', 'w1')).sort()).toEqual(['a', 'b']);
+    expect(readFileSync(join(gateway, 'chats', 'w2', 'c', 'store.db'), 'utf8')).toBe('c');
+    expect(cursorChatsKey(gateway)).toBe(cursorChatsKey(login));
+  });
+
+  it('links a profile that has no conversations yet', () => {
+    const { login, gateway } = dirs();
+    shareCursorChats(gateway, login);
+    chat(gateway, 'w1', 'a');
+    expect(readdirSync(join(login, 'chats', 'w1'))).toEqual(['a']);
+  });
+
+  it('keeps a profile’s own directory when a conversation exists on both sides', () => {
+    const { login, gateway } = dirs();
+    chat(login, 'w1', 'same', 'login');
+    chat(gateway, 'w1', 'same', 'gateway');
+    chat(gateway, 'w1', 'other');
+
+    shareCursorChats(gateway, login);
+
+    expect(lstatSync(join(gateway, 'chats')).isDirectory()).toBe(true);
+    expect(readFileSync(join(gateway, 'chats', 'w1', 'same', 'store.db'), 'utf8')).toBe('gateway');
+    expect(readFileSync(join(login, 'chats', 'w1', 'same', 'store.db'), 'utf8')).toBe('login');
+    expect(cursorChatsKey(gateway)).not.toBe(cursorChatsKey(login));
+  });
+});
