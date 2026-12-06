@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- `/commands` and @-mentions in the composer stay marked after switching conversations and back, instead of showing as plain text (Web).
 - The Android app uses one smaller type scale: list rows, menus and sheet rows take one line, and bottom sheets reach the screen edges. The Team tab opens on the current member's conversation, with the topic under the member's name; tapping the avatars drops down a list of members, and tapping the title lists the member's topics. Offline and resume in a conversation's header are icons the size of the others.
 - The Mac share extension now says how many shared items it could not read, beneath the new-task composer, instead of handing on the rest as if it were the whole share.
 - With Cursor conversations open, Riffet no longer reopens each conversation store on every poll or waits up to two seconds on one Cursor is writing, which could stall every conversation for seconds at a time.

@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { isStandingMemberBackend, type AgentMember, type AgentMention, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { isAgentReference, isFileReference, isSessionReference, type AgentContextReference, type PromptContextReference } from '@/lib/api';
@@ -245,8 +245,13 @@ function sameBox(a: Box | undefined, b: Box): boolean {
  * mention opens. The textarea keeps the text, caret, selection, undo and input methods; this only
  * copies its layout, so each mark lies exactly under its words.
  */
-export function ComposerMentionLayer({ textareaRef, text, references, slashRanges = [], source, openIndex, onOpenIndex, onChangeReference }: {
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+export function ComposerMentionLayer({ textarea, text, references, slashRanges = [], source, openIndex, onOpenIndex, onChangeReference }: {
+  /**
+   * The textarea once it is attached. An element rather than a ref: the layer comes before the
+   * textarea, so its layout effects run before the textarea's ref is set, and a draft that has marks
+   * from its first frame (a conversation switched back to) would never be measured.
+   */
+  textarea: HTMLTextAreaElement | null;
   text: string;
   references: readonly PromptContextReference[];
   slashRanges?: readonly { start: number; end: number }[];
@@ -289,7 +294,6 @@ export function ComposerMentionLayer({ textareaRef, text, references, slashRange
   const [anchor, setAnchor] = useState<{ top: number; left: number; width: number; height: number }>();
   const hasMarks = marks.length > 0;
   useLayoutEffect(() => {
-    const textarea = textareaRef.current;
     if (!textarea || !hasMarks) { setBox(undefined); return; }
     const update = () => {
       const next = measure(textarea);
@@ -319,7 +323,7 @@ export function ComposerMentionLayer({ textareaRef, text, references, slashRange
       fonts?.removeEventListener('loadingerror', onFonts);
       textarea.removeEventListener('scroll', scrolled);
     };
-  }, [textareaRef, hasMarks]);
+  }, [textarea, hasMarks]);
   // Scrolled with the textarea, so a mark stays under its words.
   useLayoutEffect(() => { if (layer) layer.scrollTop = scrollTop; }, [layer, scrollTop, text, box]);
   // The open menu hangs from its mention's first mark.
@@ -372,7 +376,7 @@ export function ComposerMentionLayer({ textareaRef, text, references, slashRange
             reference={openAgent.reference}
             source={source}
             open
-            onOpenChange={next => { if (!next) { onOpenIndex(undefined); requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true })); } }}
+            onOpenChange={next => { if (!next) { onOpenIndex(undefined); requestAnimationFrame(() => textarea?.focus({ preventScroll: true })); } }}
             onChange={next => onChangeReference(openAgent.index, next)}
           />
         </div>

@@ -38,6 +38,7 @@ co-change:
 - 过程块折叠触顶（目标值 < 0）时 `readingAnchor.ts#readingAnchorTop` 钳位到 `0`，不回退锚定到折叠中的过程块标题；流式草稿被正式行替换时凭 `data-row-slot` 保持锚点连续；`captureReadingAnchor` 二分查找跳过未参与布局的节点并在异常命中空结果时线性回退。
 - 读者在转录区内选中文字时由 `TranscriptView.tsx#TranscriptView` 冻结 `rowTurns` 重分组，避免流式工具/状态把选中正文卸载。
 - 草稿里的行内 `@` 引用按写入正文时存下的名字匹配（`agentMentions.tsx#referenceLabel`），不按 Agent 当前的名字：名字来自最近一次列出 Agent 的服务器，会在草稿之下变化，而正文不会。
+- 输入框高亮层（`agentMentions.tsx#ComposerMentionLayer`）排在 textarea 之前，按 textarea 元素本身（`Composer.tsx#Composer` 的回调 ref 存成 state）测量，不读 ref：它的 layout effect 先于 textarea 挂 ref 执行，草稿一挂载就带标记时（切回会话）读 ref 只会拿到 `null`，之后不再测量。
 
 ## 外部行为
 

@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { memo, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconChevronDown, IconMaximize, IconMic, IconMinimize, IconPaperclip } from '@/components/icons';
 import { REMOTE_SPEECH_RECOGNIZER } from '@contracts';
@@ -95,6 +95,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const fullscreenOffered = props.onFullscreenChange !== undefined;
   const fullscreenRequested = props.fullscreen ?? fullscreenOpen;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** The textarea as state too, for the mention layer, which measures it only once it is attached (`ComposerMentionLayer`). */
+  const [textareaElement, setTextareaElement] = useState<HTMLTextAreaElement | null>(null);
+  const attachTextarea = useCallback((element: HTMLTextAreaElement | null) => { textareaRef.current = element; setTextareaElement(element); }, []);
   const transcriptWheelRef = useRef(props.onTranscriptWheel);
   transcriptWheelRef.current = props.onTranscriptWheel;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -733,9 +736,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               moves the inline mention highlight layer in lockstep instead of stranding it at top: 0. */}
           <div className={cn('relative flex flex-col', compact && 'min-w-0 flex-1', fullscreen && 'min-h-0 flex-1', voice && draftEmpty && 'hidden')}>
             {fullscreen && triggerMenu}
-            <ComposerMentionLayer textareaRef={textareaRef} text={text} references={visibleReferences} slashRanges={invokedSlashRanges} source={props.agentMentions} openIndex={mentionMenu} onOpenIndex={setMentionMenu} onChangeReference={changeReference} />
+            <ComposerMentionLayer textarea={textareaElement} text={text} references={visibleReferences} slashRanges={invokedSlashRanges} source={props.agentMentions} openIndex={mentionMenu} onOpenIndex={setMentionMenu} onChangeReference={changeReference} />
             <textarea
-              ref={textareaRef}
+              ref={attachTextarea}
               rows={1}
               value={text}
               disabled={disabled}
