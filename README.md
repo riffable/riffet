@@ -190,7 +190,7 @@ Members run on Claude Code, Codex, Cursor, or Antigravity. Every job a member do
 - **Every device in sync**: The browser, macOS, iPhone, and Android stay in sync on the same session live. Phones pair by QR code, and one client can connect to several servers.
 - **IM bots**: Talk to agents and answer permission prompts through Feishu and Telegram bots, with each chat bound to a project.
 - **Linked servers**: Once servers are linked, one web workbench shows and creates sessions on all of them, and agents can be authorized to run commands on the other servers.
-- **Connection security**: The apps reach the server over TLS end to end. Device credentials are kept in the phone's secure hardware and do not work if copied elsewhere. Linked servers show the same verification code on both ends, so you can confirm no one is in the middle, and existing devices are notified when a new one joins.
+- **Connection security**: The phone apps reach the server over TLS end to end. Device credentials are kept in the phone's secure hardware and do not work if copied elsewhere. Linked servers show the same verification code on both ends, so you can confirm no one is in the middle, and existing devices are notified when a new one joins.
 
 <p align="center">
   <picture>

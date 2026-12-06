@@ -1,6 +1,6 @@
 # 传输与身份安全
 
-日期：2026-11-25。状态：规划，未实现（§9 做过原型验证）。当前实现与已知缺口见 [SECURITY.md](SECURITY.md)，服务器互联见 [SERVER-LINKS.md](SERVER-LINKS.md)。
+日期：2026-11-25。状态：P0 已完成，P1 大部分已完成，未完成项见 §12；§9 做过原型验证，尚未实现。当前实现与已知缺口见 [SECURITY.md](SECURITY.md)，服务器互联见 [SERVER-LINKS.md](SERVER-LINKS.md)。
 
 本文给出客户端与服务器、服务器与服务器之间的加密、身份、配对和授权的整体方案。它取代 [MOBILE.md](MOBILE.md)「网络接入」里「不自建 TLS、不做证书固定」的决定：服务器互联以后，一个令牌泄露的影响从一台服务器扩大到所有对它开了入站的服务器，依赖用户自备 Tailscale 或反向代理已经不够。
 
@@ -220,8 +220,8 @@
 | P0 | 路由能力表与检查脚本（先只区分 `read`、`chat`、`exec`、`admin` 四类）；明文浏览器会话按 §4 限权；链接串只在回环或 HTTPS 下显示和接受；互联加比对码；新设备推送提醒；HTTPS 下 Cookie 改用 `__Host-` 前缀；安全审计流（已完成） |
 | P1 | 服务器 P-256 证书与同端口分流；原生客户端证书固定与 mTLS，设备私钥放进安全硬件（先做 iOS `SecIdentity` 小样）；扫码配对，手输配对加比对码（要先有设备证书才算得出）；迁移（§11）；Mac 浏览器经本机转发访问对端。已完成：服务器证书与同端口分流、iPhone 和 Android 的证书固定与设备证书、扫码配对带指纹、已配对设备自动迁移。Mac 浏览器经本机转发访问对端。未完成：iPhone Secure Enclave 的真机验证、手输配对的比对码在 App 上的显示、Mac App 改走 TLS、预览网页的 WebView |
 | P2 | 按设备、按链接授予能力，再次验证；互联入站分级；密钥轮换；各类密钥放进 Keychain |
-| P3 | 手输短码改用 PAKE；自托管中转 |
-| 待建设 | §9 手机浏览器经 WebRTC 直连：先补完「仍未验证」的三项 |
+| P3 | 手输短码改用 PAKE；自托管中转 <!-- absent: apps/server/src/cli/relay.ts --> |
+| 待建设 | §9 手机浏览器经 WebRTC 直连：先补完「仍未验证」的三项 <!-- absent: package.json#node-datachannel apps/server/package.json#node-datachannel --> |
 
 ## 参考
 
