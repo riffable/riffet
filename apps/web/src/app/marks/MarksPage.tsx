@@ -22,7 +22,7 @@ import { SearchField } from '@/components/ui/search-field';
 import { TileGrid } from '@/components/ui/tile';
 import { Tip } from '@/components/ui/tooltip';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { copyWithToast } from '@/lib/files';
 import { dismissToast, toast, useToasts, type ToastAction } from '@/lib/toast';
@@ -196,7 +196,7 @@ function MarkTile({
           <span className="truncate">{projectName}</span>
           {mark.backendId && (
             <span className="inline-flex shrink-0 items-center" aria-label={backendLabel}>
-              <AgentLogo backend={mark.backendId} size={12} style={agentMarkStyle(mark.backendId)} />
+              <AgentLogo backend={mark.backendId} size={12} />
             </span>
           )}
           <span aria-hidden className="text-fg-4">·</span>
@@ -312,7 +312,7 @@ function MarkListRow({
         <span className="hidden max-w-28 truncate sm:inline">{projectName}</span>
         {mark.backendId && (
           <span className="hidden items-center sm:inline-flex" aria-label={backendLabel}>
-            <AgentLogo backend={mark.backendId} size={13} style={agentMarkStyle(mark.backendId)} />
+            <AgentLogo backend={mark.backendId} size={13} />
           </span>
         )}
         <Tip label={formatDateTime(mark.createdAt)}><time dateTime={mark.createdAt} className="w-14 text-right tabular-nums text-fg-4 max-sm:w-auto">

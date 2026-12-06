@@ -3,7 +3,7 @@ import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { STEADY_FOOTPRINT_BYTES, type AgentProcessReport, type AgentProcessUsage, type ClientMetrics, type ServiceMonitorSnapshot, type ServiceProcess } from '@contracts';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { IconActivity, IconBot, IconCircleAlert, IconCpu, IconGauge, IconMemoryStick, IconMessagesSquare, IconOctagonX, IconRefreshCw, IconServer, IconSquareTerminal, IconTerminal, IconTimer, IconZap } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, StatusDot } from '@/components/ui/controls';
@@ -561,7 +561,7 @@ function ProcessTable({ processes, agentProcesses, terminating, onTerminate }: {
                           <Tip label={process.sessionTitle}><span className="truncate text-fg-2">{process.sessionTitle || t`未命名会话`}</span></Tip>
                           {process.backendId && (
                             <span className="inline-flex min-w-0 items-center gap-1.5 text-2xs text-fg-4">
-                              <AgentMark backend={process.backendId} size={14} className="shrink-0" />
+                              <AgentLogo backend={process.backendId} size={14} className="shrink-0" />
                               <span className="truncate">{backendLabel(process.backendId)}</span>
                             </span>
                           )}

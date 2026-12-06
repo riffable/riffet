@@ -8,7 +8,7 @@ import { IconArrowLeft, IconArrowRight, IconMaximize, IconMessageSquareText, Ico
 import { Button } from '@/components/ui/button';
 import { Badge, Spinner } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { agentMarkStyle, agentTint } from '@/lib/backends';
+import { agentTint } from '@/lib/backends';
 import { cancelAnimations } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { timelineItem } from '@/sync/rows';
@@ -21,7 +21,7 @@ import type { SpeechRowsLoadState } from './useCouncilDiscussion';
 export function SeatMark({ seat, backend = seat?.model.backendId ?? 'chat', size = 14 }: { seat?: CouncilSeat; backend?: NativeBackendId; size?: number }) {
   return backend === 'chat'
     ? <IconMessageSquareText className="shrink-0 text-fg-3" style={{ width: size, height: size }} aria-hidden />
-    : <AgentLogo backend={backend} size={size} className="shrink-0" style={agentMarkStyle(backend)} />;
+    : <AgentLogo backend={backend} size={size} className="shrink-0" />;
 }
 
 const TILE = {

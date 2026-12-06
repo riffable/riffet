@@ -5,7 +5,7 @@ import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Spinner, StatusDot, spinnerRef } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
 import { useLists } from '../state/stores';
 import type { WorkItemLive } from './model';
@@ -112,7 +112,7 @@ export function AssigneeMark({ assignee, size = 14 }: { assignee: WorkItemAssign
   return (
     <Tip label={label}>
       <span role="img" aria-label={label} className="inline-flex shrink-0">
-        {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} /> : <AgentLogo backend={assignee.backendId} size={size} style={agentMarkStyle(assignee.backendId)} />}
+        {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} /> : <AgentLogo backend={assignee.backendId} size={size} />}
       </span>
     </Tip>
   );

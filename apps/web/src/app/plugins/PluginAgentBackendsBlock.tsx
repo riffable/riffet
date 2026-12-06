@@ -9,12 +9,12 @@ import {
   type NativeBackendProfile,
   type PluginDescriptor,
 } from '@contracts';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconChevronRight, IconPlus } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/controls';
 import { api } from '@/lib/api';
-import { agentMarkStyle, backendLabel } from '@/lib/backends';
+import { backendLabel } from '@/lib/backends';
 import { formatNumber } from '@/lib/i18n/format';
 import { cn, errorMessage } from '@/lib/utils';
 import { SettingsGroup, SettingsLinkRow } from '../settings/SettingsLayout';
@@ -75,7 +75,7 @@ function ProfileRow({ backendId, item, onOpen }: { backendId: NativeBackendId; i
       onClick={onOpen}
       className="card-row -mx-4 flex min-h-14 items-center gap-3 px-4 py-3 text-left outline-none max-md:-mx-3 max-md:px-3"
     >
-      <AgentMark backend={backendId} size={16} style={agentMarkStyle(backendId)} className="shrink-0" />
+      <AgentLogo backend={backendId} size={16} className="shrink-0" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium text-fg">{profile.name}</span>

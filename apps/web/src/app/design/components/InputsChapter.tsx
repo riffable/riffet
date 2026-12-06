@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconFolder, IconInfinity, IconListTodo, IconSearch } from '@/components/icons';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, Input, Kbd, Segmented, Select, Switch, Textarea } from '@/components/ui/controls';
 import { ChoiceCards } from '@/components/ui/choice-card';
@@ -33,7 +33,7 @@ export function InputsChapter() {
   const [margin, setMargin] = useState(12);
   const modes = [{ value: 'system', label: t`跟随系统` }, { value: 'light', label: t`浅色` }, { value: 'dark', label: t`深色` }];
   const sizes = [{ value: 'small', label: t`小` }, { value: 'standard', label: t`标准` }, { value: 'large', label: t`大` }];
-  const withIcons = AGENTS.map((item) => ({ ...item, icon: <AgentMark backend={item.value} size={14} /> }));
+  const withIcons = AGENTS.map((item) => ({ ...item, icon: <AgentLogo backend={item.value} size={14} /> }));
   return (
     <Chapter title={t`输入`} lede={t`取得一个值的控件。字段共用 fieldClass 的外观，聚焦时边框与光晕换成强调色。`} source="apps/web/src/components/ui/controls.tsx">
       <Family title="Input">
@@ -168,9 +168,9 @@ export function InputsChapter() {
       <Family title="ChoiceCards">
         <Specimen name={t`单选卡片`} prop="options · tile" note={t`一整页只做这一个决定、选项带标志时用；设置里用 RadioGroup。`}>
           <ChoiceCards ariaLabel={t`默认 Agent`} value={card} onValueChange={setCard} className="w-80" options={[
-            { value: 'claude', label: 'Claude Code', tile: <AgentMark backend="claude" size={20} /> },
-            { value: 'codex', label: 'Codex', tile: <AgentMark backend="codex" size={20} /> },
-            { value: 'cursor', label: 'Cursor', description: t`未登录`, tile: <AgentMark backend="cursor" size={20} />, disabled: true },
+            { value: 'claude', label: 'Claude Code', tile: <AgentLogo backend="claude" size={20} /> },
+            { value: 'codex', label: 'Codex', tile: <AgentLogo backend="codex" size={20} /> },
+            { value: 'cursor', label: 'Cursor', description: t`未登录`, tile: <AgentLogo backend="cursor" size={20} />, disabled: true },
           ]} />
         </Specimen>
       </Family>

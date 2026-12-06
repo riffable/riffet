@@ -10,7 +10,7 @@ import { ListRow, listRowClass, rowReveal } from '@/components/ui/list-row';
 import { AgentLogo } from '@/components/AgentLogo';
 import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, backendLabel, sessionBackend } from '@/lib/backends';
+import { backendLabel, sessionBackend } from '@/lib/backends';
 import { copyText } from '@/lib/files';
 import { useFeedbackPulse } from '@/lib/feedback';
 import { displayModelLabel } from '@/lib/models';
@@ -300,7 +300,7 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
         <div className="flex gap-3 px-4 pb-3 pt-4">
           {!quickChat && (
             <span className="grid size-9 shrink-0 place-items-center rounded-md bg-subtle">
-              <AgentLogo backend={backend} size={18} style={agentMarkStyle(backend)} />
+              <AgentLogo backend={backend} size={18} />
             </span>
           )}
           <div className="min-w-0 flex-1">

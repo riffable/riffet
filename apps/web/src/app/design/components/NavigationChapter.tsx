@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconCpu, IconEllipsis, IconFileText, IconFolder, IconGitBranch, IconGlobe, IconLayers, IconMessageSquareText, IconPanelRight, IconSun, IconTerminal } from '@/components/icons';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { Button } from '@/components/ui/button';
 import { Badge, Switch, UnderlineTabs } from '@/components/ui/controls';
 import { Tile } from '@/components/ui/tile';
@@ -98,7 +98,7 @@ export function NavigationChapter() {
         <Specimen name={t`横向滚动`} prop="scrollable">
           <div className="w-full min-w-0 max-w-xs">
             <UnderlineTabs scrollable className="h-11" value={agent} onChange={setAgent} ariaLabel={t`配置的 Agent`}
-              options={['codex', 'claude', 'cursor', 'dsh', 'pi', 'droid'].map((id) => ({ value: id, label: id === 'dsh' ? 'DeepSeek' : id === 'pi' ? 'pi' : id[0]!.toUpperCase() + id.slice(1), icon: <AgentMark backend={id} size={16} />, disabled: id === 'droid' }))} />
+              options={['codex', 'claude', 'cursor', 'dsh', 'pi', 'droid'].map((id) => ({ value: id, label: id === 'dsh' ? 'DeepSeek' : id === 'pi' ? 'pi' : id[0]!.toUpperCase() + id.slice(1), icon: <AgentLogo backend={id} size={16} />, disabled: id === 'droid' }))} />
           </div>
         </Specimen>
       </Family>
@@ -135,7 +135,7 @@ export function NavigationChapter() {
         <Specimen name={t`行`} prop={'layout="row" · inactive'} note={t`分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。`} wide className="bg-grouped">
           <div className="w-full max-w-md">
             <SettingsGroup title={t`插件`}>
-              <Tile layout="row" media={<RowMark><AgentMark backend="cursor" size={18} /></RowMark>} title="Cursor" description={t`运行 Cursor Agent 会话，管理提供商与 CLI。`} actions={<span className={cn('flex', rowReveal)}><Switch checked aria-label="Cursor" onCheckedChange={() => {}} /></span>} onOpen={() => {}} />
+              <Tile layout="row" media={<RowMark><AgentLogo backend="cursor" size={18} /></RowMark>} title="Cursor" description={t`运行 Cursor Agent 会话，管理提供商与 CLI。`} actions={<span className={cn('flex', rowReveal)}><Switch checked aria-label="Cursor" onCheckedChange={() => {}} /></span>} onOpen={() => {}} />
               <Tile layout="row" className="card-row-hover" media={<RowMark><IconLayers /></RowMark>} title={t`工作室`} description={t`按 IDE 的窗口布局打开项目。`} actions={<Switch checked aria-label={t`工作室`} onCheckedChange={() => {}} />} onOpen={() => {}} />
               <Tile layout="row" inactive media={<RowMark><IconPanelRight /></RowMark>} title={t`浏览器`} description={t`让 Agent 操作一个由 Riffet 托管的浏览器。`} actions={<Switch checked={false} aria-label={t`浏览器`} onCheckedChange={() => {}} />} onOpen={() => {}} />
               <Tile layout="row" media={<RowMark><IconCpu /></RowMark>} title={t`网关模型`} description={<span className="text-warning">{t`额度剩余 8%`}</span>} actions={<><Button size="sm" variant="secondary">{t`更新`}</Button><span className={cn('flex', rowReveal)}><Switch checked aria-label={t`网关模型`} onCheckedChange={() => {}} /></span></>} onOpen={() => {}} />

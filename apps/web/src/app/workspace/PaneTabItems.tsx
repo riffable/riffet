@@ -15,7 +15,7 @@ import {
 } from '@/components/icons';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { agentMarkStyle, sessionBackend } from '@/lib/backends';
+import { sessionBackend } from '@/lib/backends';
 import { cn } from '@/lib/utils';
 import { useDraftPaths } from '../panels/fileDrafts';
 import { FileIcon, splitPath } from '../panels/fileVisuals';
@@ -35,7 +35,7 @@ export function SessionTabLead({ session }: { session: Session }) {
     );
   }
   if (backend === 'chat') return <IconMessageSquareText className="size-3.5 text-fg-3" aria-hidden />;
-  return <AgentLogo backend={backend} size={14} style={agentMarkStyle(backend)} />;
+  return <AgentLogo backend={backend} size={14} />;
 }
 
 function SessionTabDot({ session }: { session: Session }) {

@@ -5,7 +5,6 @@ import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowUp, IconCheck, IconChevronRight, IconCopy, IconEllipsis, IconFolder, IconGitBranch, IconPencilLine, IconPlus, IconSearch, IconSparkles, IconSquareTerminal, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, Segmented, Spinner, StatusDot, Switch } from '@/components/ui/controls';
-import { agentMarkStyle } from '@/lib/backends';
 import { setThemeMode, useTheme, type ThemeMode } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { Chapter, display, Frame, PAGE, reducedMotion, Reveal, useInView } from '../specimen';
@@ -50,7 +49,7 @@ function Conversation() {
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-t-2xl bg-bg shadow-pop">
       <div className="flex h-11 shrink-0 items-center gap-2 px-4 edge-b">
-        <AgentLogo backend="claude" size={14} style={agentMarkStyle('claude')} />
+        <AgentLogo backend="claude" size={14} />
         <span className="min-w-0 truncate text-sm font-medium text-fg">{t`超时改用共享的时长常量`}</span>
         <span className="ml-auto flex items-center gap-0.5 text-fg-3">
           <Button size="icon-sm" variant="quiet" tabIndex={-1} aria-hidden><IconGitBranch /></Button>

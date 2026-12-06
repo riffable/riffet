@@ -10,7 +10,7 @@ import { SecretInput } from '@/components/ui/secret-input';
 import { Progress } from '@/components/ui/progress';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { api } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { errorMessage, cn } from '@/lib/utils';
 import type { AgentModelValue } from '../session/agentModelChoice';
@@ -177,7 +177,7 @@ function PageButton({ button, locked, press }: { button: PluginPageButton; locke
 function optionIcon(option: PluginPageOption) {
   if (option.icon?.kind === 'agent') {
     const backend = option.icon.id as NativeBackendId;
-    return <AgentLogo backend={backend} size={14} style={agentMarkStyle(backend)} />;
+    return <AgentLogo backend={backend} size={14} />;
   }
   return undefined;
 }

@@ -13,13 +13,13 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AppSettings, PluginAction, ModelContextWindows, ModelInfo, ModelInputModalities, ModelSourceDescriptor, NativeBackendId, NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, NativeModelApiProtocol, NativeModelSource, PluginDescriptor } from '@contracts';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
 import { SecretInput } from '@/components/ui/secret-input';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, backendLabel, backendSelection } from '@/lib/backends';
+import { backendLabel, backendSelection } from '@/lib/backends';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { loadPlugins, modelSourcesFor, usePlugins, type ModelSourceEntry } from '@/lib/plugins';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
@@ -526,7 +526,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         ariaLabel={t`配置的 Agent`}
         value={backendId}
         onChange={(next) => void changeBackend(next)}
-        options={ids.map((id) => ({ value: id, label: backendLabel(id), icon: <AgentMark backend={id} size={16} style={agentMarkStyle(id)} />, disabled: busy, panelId: providerPanelId }))}
+        options={ids.map((id) => ({ value: id, label: backendLabel(id), icon: <AgentLogo backend={id} size={16} />, disabled: busy, panelId: providerPanelId }))}
       />
       <div id={providerPanelId} role="tabpanel" aria-label={backendLabel(backendId)}>
       {ownPages ? (

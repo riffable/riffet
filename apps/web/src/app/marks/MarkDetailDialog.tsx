@@ -14,7 +14,7 @@ import { Badge, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { api } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { copyWithToast } from '@/lib/files';
 import { cn, formatDateTime } from '@/lib/utils';
 import { ImageViewer } from '../session/ImageViewer';
@@ -89,7 +89,7 @@ export function MarkDetailDialog({
                 <span>{projectName}</span>
                 {mark.backendId && (
                   <span className="inline-flex items-center gap-1">
-                    <AgentLogo backend={mark.backendId} size={13} style={agentMarkStyle(mark.backendId)} />
+                    <AgentLogo backend={mark.backendId} size={13} />
                     <span>{labelOf(mark.backendId)}</span>
                   </span>
                 )}

@@ -1,10 +1,10 @@
 import { useLingui } from '@lingui/react/macro';
 import { workItemAgentChoice, type NativeBackendId } from '@contracts';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { Button } from '@/components/ui/button';
 import { Select, Switch } from '@/components/ui/controls';
 import { IconX } from '@/components/icons';
-import { agentMarkStyle, backendLabel } from '@/lib/backends';
+import { backendLabel } from '@/lib/backends';
 import { useAgentModelChoice } from '../session/agentModelChoice';
 import { ModelPicker } from '../session/ModelPicker';
 import { useCatalog, useSettings, useStores } from '../state/stores';
@@ -43,7 +43,7 @@ export function WorkItemSettingsSection() {
     <SettingsGroup>
       <SettingsRow title={t`默认 Agent`}>
         <Select<NativeBackendId | typeof FOLLOW> label={t`默认 Agent`} className="w-48" value={pinned ? saved!.backendId! : FOLLOW}
-          options={[{ value: FOLLOW, label: t`跟随新会话` }, ...workers.map((entry) => ({ value: entry.backendId, label: backendLabel(entry.backendId), icon: <AgentMark backend={entry.backendId} size={14} style={agentMarkStyle(entry.backendId)} /> }))]}
+          options={[{ value: FOLLOW, label: t`跟随新会话` }, ...workers.map((entry) => ({ value: entry.backendId, label: backendLabel(entry.backendId), icon: <AgentLogo backend={entry.backendId} size={14} /> }))]}
           onChange={(value) => settings.rememberWorkItems(value === FOLLOW ? { backendId: null, profileId: null, model: null } : { backendId: value, profileId: null, model: null })} />
       </SettingsRow>
       <SettingsRow title={t`默认模型`}>

@@ -14,7 +14,7 @@ import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconEllipsis, IconEye, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
 import { api } from '@/lib/api';
-import { agentMarkStyle, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
 import { toast } from '@/lib/toast';
@@ -231,7 +231,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
                 const own = liveOf([session]).live;
                 return (
                   <button key={session.id} type="button" onClick={() => onOpenSession(session.id)} className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
-                    <AgentLogo backend={sessionBackend(session)} size={14} style={agentMarkStyle(sessionBackend(session))} />
+                    <AgentLogo backend={sessionBackend(session)} size={14} />
                     <span className="min-w-0 flex-1 truncate">{session.title}</span>
                     {own === 'waiting'
                       ? <span className="shrink-0 text-2xs text-warning">{liveLabel('waiting')}</span>
@@ -780,7 +780,7 @@ function Verification({ verification, onOpenSession }: { verification: WorkItemV
     <section className="mb-5">
       <SectionHeading count={relativeTime(verification.endedAt ?? verification.at)}><Trans>核验</Trans></SectionHeading>
       <div className="flex min-h-8 items-center gap-2 px-1 text-sm">
-        {running ? <Spinner className="size-3.5 text-fg-3" /> : <AgentLogo backend={verification.backendId} size={14} style={agentMarkStyle(verification.backendId)} />}
+        {running ? <Spinner className="size-3.5 text-fg-3" /> : <AgentLogo backend={verification.backendId} size={14} />}
         <span className={cn('shrink-0 font-medium', label.against ? 'text-danger' : 'text-fg')}>{label.label}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{backendLabel(verification.backendId)}{verification.model ? ` · ${verification.model}` : ''}</span>
         {verification.sessionId && <Button size="xs" variant="ghost" onClick={() => onOpenSession(verification.sessionId!)}><Trans>打开会话</Trans></Button>}

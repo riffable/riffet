@@ -96,15 +96,15 @@
 
 - `Kbd` 本身不拆分组合键，调用方传入 `shortcutCaps` 给出的键帽数组；`lib/platform.ts` 的 `shortcutLabel` 只用于不在快捷键表里的固定键（⌘S、缩放滚轮）。
 
-## AgentMark · AgentLogo
+## AgentLogo
 
 ### 用途
 
-标识一个后端（Claude Code、Codex、Cursor、DeepSeek、Droid、pi、TRAE CLI、Antigravity）。`AgentLogo` 是入口：内置 id 画 `AgentMark`，插件 Agent 画它声明的 SVG（以 `<img>`，不内联），没有则 `IconBot`。
+标识一个后端（Claude Code、Codex、Cursor、DeepSeek、Droid、pi、TRAE CLI、Antigravity）。Web 界面统一使用 `AgentLogo`。内置 Agent 用 `AgentMark` 绘制，插件 Agent 用 `<img>` 显示声明的 SVG，缺少 SVG 时用 `IconBot`。
 
 ### 变体与尺寸
 
-`size` 为像素，常用 11（侧栏行）、14（默认）、20、28。多数标记取 `currentColor`；Codex 为渐变，pi 与 Antigravity 保留品牌色。
+`size` 为像素，常用 11（侧栏行）、14（默认）、20、28。`AgentLogo` 统一应用新建会话输入框的配色，Codex 保留渐变，pi 与 Antigravity 保留图形自带的颜色。
 
 ### 键盘与无障碍
 
@@ -112,7 +112,7 @@
 
 ### 不要
 
-- 改色或单色化品牌色标记（标签栏的 Agent 标志保留品牌色，见 DECISIONS）。
+- 在调用处给 Agent 标志设色。配色由 `AgentLogo` 应用。
 - 手改 `agent-marks.tsx`：由 `pnpm gen:marks` 从 `scripts/agent-marks/*.svg` 生成。
 
 ## OwnerAvatar

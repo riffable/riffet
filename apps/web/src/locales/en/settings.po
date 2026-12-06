@@ -396,10 +396,6 @@ msgstr "The agent made 12 changes across 3 files"
 msgid "Agent 配置对象"
 msgstr "Agent configuration target"
 
-#: src/app/design/components/DisplayChapter.tsx
-msgid "AgentLogo 在内置 id 上等同 AgentMark，插件 Agent 画它声明的 SVG。"
-msgstr "AgentLogo equals AgentMark for built-in ids; plugin agents draw the SVG they declare."
-
 #: src/app/design/android/PlatformChapter.tsx
 msgid "Android 不手写这些值：改源文件，运行生成器，再用 --check 确认生成物最新。"
 msgstr "Android does not hand-write these values: change the source, run the generator, then confirm with --check that the output is current."

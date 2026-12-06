@@ -8,7 +8,7 @@ import {
   IconTag, IconTarget,
 } from '@/components/icons';
 import { Badge, Spinner, StatusDot } from '@/components/ui/controls';
-import { agentMarkStyle, backendSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { backendSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { cachedCatalog } from '@/lib/catalog-cache';
 import { catalogEntry, catalogParams, parseSelection, selectionTags } from '@/lib/models';
 import { serverOfObject } from '@/lib/server-routing';
@@ -254,7 +254,7 @@ export function SessionHoverCard({
         <span className="flex min-w-0 items-center gap-1.5">
           {backend === 'chat'
             ? <IconMessageSquareText className="size-3.5 shrink-0 text-fg-4" />
-            : <AgentLogo backend={backend} size={13} style={agentMarkStyle(backend)} />}
+            : <AgentLogo backend={backend} size={13} />}
           <span className="min-w-0 truncate">{[agentLabel, modelSummary].filter(Boolean).join(' · ')}</span>
         </span>
 

@@ -181,6 +181,9 @@ for (const file of walk(join(root, 'apps/web/src'), ['.tsx'])) {
   const lines = read(file);
   lines.forEach((line, index) => {
     if (allowed(lines, index)) return;
+    if (rel(file) !== 'apps/web/src/components/AgentLogo.tsx' && /from ['"][^'"]*\/agent-marks['"]/.test(line)) {
+      problems.push(`${rel(file)}:${index + 1}: render backend icons with AgentLogo so they use the shared colours`);
+    }
     for (const [pattern, hint] of webLiterals) {
       if (pattern.test(line)) problems.push(`${rel(file)}:${index + 1}: ${hint}`);
     }

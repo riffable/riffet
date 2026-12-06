@@ -141,7 +141,7 @@ export function ComposerTriggerMenu({
           {backendRows.map((item, itemIndex) => {
             const index = files.length + memberRows.length + itemIndex;
             return <button key={item.backendId} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
-              <AgentLogo backend={item.backendId} size={14} className="shrink-0 text-fg-3" />
+              <AgentLogo backend={item.backendId} size={14} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate text-fg">{item.label}</span>
             </button>;
           })}
@@ -153,7 +153,7 @@ export function ComposerTriggerMenu({
             const selected = references.some(reference => isSessionReference(reference) && reference.sessionId === item.id);
             const blocked = !selected && references.filter(isSessionReference).length >= 5;
             return <button key={item.id} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} disabled={blocked} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm disabled:opacity-50 md:h-8', index === highlight && 'bg-hover')}>
-              <AgentLogo backend={sessionBackend(item)} size={14} className="shrink-0 text-fg-3" />
+              <AgentLogo backend={sessionBackend(item)} size={14} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate text-fg">{item.title}</span>
               <span className="max-w-[45%] truncate text-2xs text-fg-3">{[browsing ? '' : project, backendLabel(sessionBackend(item)), item.archivedAt ? t`已归档` : '', referenceSessions?.some(other => other.id !== item.id && other.title === item.title) ? item.id.slice(0, 8) : ''].filter(Boolean).join(' · ')}</span>
             </button>;

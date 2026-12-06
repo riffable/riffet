@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowUp, IconAtSign, IconCalendarClock, IconChevronRight, IconFile, IconMaximize, IconMic, IconPlus, IconSlash, IconSquare, IconTriangleAlert } from '@/components/icons';
 import { ContextMeter } from '@/app/session/ComposerPickers';
 import type { ContextUsage } from '@/app/session/model';
@@ -47,7 +47,7 @@ export function SplitPermissionMenu() {
 export function ModelPill({ agent = 'claude', label, tags, warning = false, className }: { agent?: string; label: string; tags?: readonly string[]; warning?: boolean; className?: string }) {
   return (
     <span className={cn('inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm', warning ? 'text-warning' : 'text-fg-3', className)}>
-      <AgentMark backend={agent} size={14} className="shrink-0" />
+      <AgentLogo backend={agent} size={14} className="shrink-0" />
       <span className="max-w-44 truncate">{label}</span>
       {tags?.length ? <span className="shrink-0 text-xs text-fg-3">· {tags.join(' · ')}</span> : null}
       {warning && <IconTriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />}

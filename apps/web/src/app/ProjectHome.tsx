@@ -15,7 +15,7 @@ import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { api, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { catalogEntry, catalogParams, catalogSelection, parseSelection, pickedSelection } from '@/lib/models';
-import { agentMarkStyle, backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { isAssistantProject } from '@/lib/project-family';
 import { cleanLabel, cn, relativeTime } from '@/lib/utils';
@@ -335,7 +335,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const agentChoices = !quickChat && !mobile;
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const pickerBackends = useMemo(() => backends.filter((entry) => entry.backendId !== 'chat' && entry.cliMissing !== true), [backends]);
-  const agentOf = (id: NativeBackendId) => ({ id, label: label(id), icon: <AgentLogo backend={id} size={14} style={agentMarkStyle(id)} /> });
+  const agentOf = (id: NativeBackendId) => ({ id, label: label(id), icon: <AgentLogo backend={id} size={14} /> });
   const listedBackend = backends.find((entry) => entry.backendId === backendId);
   const activeAgentMissing = listedBackend?.cliMissing === true;
   /** The active agent's row while its providers are not grouped: the same id it has while another agent is active, so the column keeps its place when it becomes the active one. */
@@ -697,7 +697,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         providers={agentSources ?? providerChoices}
         // Named the way the rows are: by profile while the providers come grouped, else by the column's own ids.
         activeProviderId={providerChoices ? activeProfileId : agentSources ? activeSourceId : undefined}
-        modelLeading={agentSources && <><AgentLogo backend={backendId} size={14} className="shrink-0" style={agentMarkStyle(backendId)} /><span className="sr-only">{label(backendId)}</span></>}
+        modelLeading={agentSources && <><AgentLogo backend={backendId} size={14} className="shrink-0" /><span className="sr-only">{label(backendId)}</span></>}
         modelSourceLabel={activeServerId && activeServer ? t`来自 ${activeServer.name}` : undefined}
         onPreviewModelProvider={(id) => { const other = splitOther(`${id}${OTHER_AGENT}`); if (other && id !== activeSourceId) agentModels.load(other.backendId, other.profileId); }}
         onSelectModelProvider={selectModelProvider}

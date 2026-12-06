@@ -2,12 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AppSettings, CommandObservation, ModelInfo, NativeBackendId, NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, Session } from '@contracts';
 import { Notice } from '@/components/ui/notice';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Input, Segmented, Select, Spinner, Switch, UnderlineTabs } from '@/components/ui/controls';
 import { api } from '@/lib/api';
-import { agentMarkStyle, backendLabel, backendSelection, sessionBackend } from '@/lib/backends';
+import { backendLabel, backendSelection, sessionBackend } from '@/lib/backends';
 import { useDiscardGuard } from '@/lib/dialogs';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { catalogParams, catalogSelection, contextChoices, isOn, optionLabel, paramKind, paramTitle, parseSelection, toggledValue, type ModelParam } from '@/lib/models';
@@ -165,7 +165,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
     setLaunchEdit((current) => current?.scope === launchScope ? undefined : current);
     void onRefresh();
   });
-  const agentOptions = offered.filter((entry) => entry.backendId !== 'chat').map((entry) => ({ value: entry.backendId, label: backendLabel(entry.backendId), icon: <AgentMark backend={entry.backendId} size={14} style={agentMarkStyle(entry.backendId)} /> }));
+  const agentOptions = offered.filter((entry) => entry.backendId !== 'chat').map((entry) => ({ value: entry.backendId, label: backendLabel(entry.backendId), icon: <AgentLogo backend={entry.backendId} size={14} /> }));
   return <div className="flex flex-col gap-6">
     <SettingsGroup>
       <SettingsRow title={t`默认 Agent`}>
@@ -175,7 +175,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
     </SettingsGroup>
     <UnderlineTabs<NativeBackendId>
       scrollable className="h-11 shrink-0" ariaLabel={t`配置的 Agent`} value={backendId}
-      options={agentOptions.map((option) => ({ ...option, icon: <AgentMark backend={option.value} size={16} style={agentMarkStyle(option.value)} />, disabled: saving, panelId: agentPanelId }))}
+      options={agentOptions.map((option) => ({ ...option, icon: <AgentLogo backend={option.value} size={16} />, disabled: saving, panelId: agentPanelId }))}
       onChange={(next) => { if (next !== backendId) void leave().then((ok) => { if (ok) { setLaunchEdit(undefined); setBackendId(next); } }); }} />
     <div id={agentPanelId} role="tabpanel" aria-label={backendLabel(backendId)} className="flex flex-col gap-6">
       {cliVersion?.version && <div className="flex flex-col gap-3">

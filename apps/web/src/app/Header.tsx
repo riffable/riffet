@@ -14,7 +14,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import type { ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { parseSelection } from '@/lib/models';
 import { cleanLabel, closesOverlay, cn, tildePath } from '@/lib/utils';
 import { useGitStatus, watchGitStatus } from './state/gitStatusStore';
@@ -381,7 +381,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
           {session && !mobile && <div className="flex min-w-0 shrink-0 items-center gap-1.5 pl-1 text-xs text-fg-3">
             {!quickChat && !isAssistantMain && <Tip label={label(sessionBackend(session))}>
               <span role="img" aria-label={label(sessionBackend(session))} tabIndex={0} className="inline-flex shrink-0 items-center rounded-sm focus-visible:outline-2 focus-visible:outline-focus">
-                <AgentLogo backend={sessionBackend(session)} size={14} style={agentMarkStyle(sessionBackend(session))} />
+                <AgentLogo backend={sessionBackend(session)} size={14} />
               </span>
             </Tip>}
             {/* Running is a spinner alone, its word in the tooltip; anything else keeps its label. */}

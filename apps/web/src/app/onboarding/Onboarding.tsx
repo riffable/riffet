@@ -9,7 +9,7 @@ import { ChoiceCards } from '@/components/ui/choice-card';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Spinner } from '@/components/ui/controls';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { regularProjects } from '@/lib/project-family';
 import { hostInfo } from '@/lib/platform';
 import { cn, errorMessage, tildePath } from '@/lib/utils';
@@ -316,7 +316,7 @@ export function AgentChoicePage({ agents, value, onChange, onContinue }: { agent
     label: label(entry.backendId),
     // Only what keeps a card from being picked: on every other card a line would only repeat 可用.
     ...(usable(entry) ? {} : { description: entry.needsLogin ? t`未登录` : entry.reason?.trim() || t`未安装` }),
-    tile: <AgentLogo backend={entry.backendId} size={20} style={agentMarkStyle(entry.backendId)} />,
+    tile: <AgentLogo backend={entry.backendId} size={20} />,
     disabled: !usable(entry),
   })), [agents, label, t]);
   return (
@@ -341,7 +341,7 @@ export function AgentMissingPage({ agents, rechecking, onRecheck }: { agents: Na
         {rows.map((row) => (
           <div key={row.id} className="flex h-9 items-center gap-3 pl-2 pr-1">
             <span className="flex w-31 shrink-0 items-center gap-2 text-sm text-fg">
-              <AgentLogo backend={row.id} size={14} style={agentMarkStyle(row.id)} />
+              <AgentLogo backend={row.id} size={14} />
               <span className="truncate">{label(row.id)}</span>
             </span>
             <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg-3 select-all">{row.command}</code>

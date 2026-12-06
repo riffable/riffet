@@ -3,7 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, parseSelection, type AgentMemberTarget, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconMessageSquareText } from '@/components/icons';
-import { agentMarkStyle, backendSelection, useBackendLabel } from '@/lib/backends';
+import { backendSelection, useBackendLabel } from '@/lib/backends';
 import { cleanLabel } from '@/lib/utils';
 import { useAgentModels } from './agentModels';
 import { sourceTitle, type ModelProviderChoices } from './ModelPicker';
@@ -18,7 +18,7 @@ export interface AgentModelMember { id: string; label: string; icon: ReactNode; 
 /** An agent's mark in the menu; quick chat has none of its own and is drawn as the tab bar draws it. */
 const agentIcon = (backendId: NativeBackendId, className?: string) => backendId === 'chat'
   ? <IconMessageSquareText className={['size-3.5 text-fg-3', className].filter(Boolean).join(' ')} aria-hidden />
-  : <AgentLogo backend={backendId} size={14} {...(className ? { className } : {})} style={agentMarkStyle(backendId)} />;
+  : <AgentLogo backend={backendId} size={14} {...(className ? { className } : {})} />;
 
 /** A choice names its provider too, as in the composer: two providers may offer the same model id. */
 const SEPARATOR = '\u0000';

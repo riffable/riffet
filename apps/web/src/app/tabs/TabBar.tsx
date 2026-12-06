@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
-import { agentMarkStyle, sessionBackend } from '@/lib/backends';
+import { sessionBackend } from '@/lib/backends';
 import { cn } from '@/lib/utils';
 import { useLists, useStores } from '../state/stores';
 import { SessionHoverCard } from '../SessionHoverCard';
@@ -47,7 +47,7 @@ function TabLead({ session }: { session: Session }) {
   const backend = sessionBackend(session);
   if (session.state === 'running' || session.state === 'starting') return <span className="grid size-3.5 place-items-center" role="status" aria-label={t`运行中`}><Spinner className="size-3 text-fg-3" /></span>;
   if (backend === 'chat') return <IconMessageSquareText className="size-3.5 text-fg-3" aria-hidden />;
-  return <AgentLogo backend={backend} size={14} style={agentMarkStyle(backend)} />;
+  return <AgentLogo backend={backend} size={14} />;
 }
 
 /** What needs the reader: a wait, or a failure or result they have not seen. */

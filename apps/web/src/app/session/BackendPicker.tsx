@@ -2,7 +2,7 @@ import { useLingui } from '@lingui/react/macro';
 import type { NativeBackendCatalogEntry, NativeBackendId } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
 
 /**
@@ -32,14 +32,14 @@ export function BackendPicker({ backends, backendId, disabled, onChange, onOpen,
           className,
         )}
       >
-        <AgentLogo backend={backendId} size={14} className="shrink-0" style={agentMarkStyle(backendId)} />
+        <AgentLogo backend={backendId} size={14} className="shrink-0" />
         <span className={cn('truncate', !fullWidth && 'max-w-28 sm:max-w-40')}>{label(backendId)}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
         <DropdownMenuRadioGroup value={backendId} onValueChange={(value) => onChange(value as NativeBackendId)}>
           {backends.map((entry) => (
             <DropdownMenuRadioItem key={entry.backendId} value={entry.backendId}>
-              <AgentLogo backend={entry.backendId} size={14} className="size-3.5" style={agentMarkStyle(entry.backendId)} />
+              <AgentLogo backend={entry.backendId} size={14} className="size-3.5" />
               <span className="flex min-w-0 flex-col py-1">
                 <span>{label(entry.backendId)}</span>
                 {!entry.available && entry.reason && <span className="text-xs text-fg-3">{entry.reason}</span>}

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Agent icons in @-mentions, session references and settings use the same colors as the new conversation composer (Web).
 - `/commands` and @-mentions in the composer stay marked after switching conversations and back, instead of showing as plain text (Web).
 - Team members can use TRAE CLI 0.217.0 or later for conversations, mentions and background tasks with their own instructions, skills and tools.
 - The Android app uses one smaller type scale: list rows, menus and sheet rows take one line, and bottom sheets reach the screen edges. The Team tab opens on the current member's conversation, with the topic under the member's name; tapping the avatars drops down a list of members, and tapping the title lists the member's topics. Offline and resume in a conversation's header are icons the size of the others.

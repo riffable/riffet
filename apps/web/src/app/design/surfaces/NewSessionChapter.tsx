@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconHistory, IconSquareTerminal, IconTerminal } from '@/components/icons';
 import { StatusDot } from '@/components/ui/controls';
 import { menuSurface } from '@/components/ui/dropdown-menu';
@@ -78,7 +78,7 @@ function ModelMenu({ agents, providers, models }: { agents: Array<[string, strin
       <div className="flex min-h-0 flex-row">
         <div className={cn(COLUMN, 'w-44')}>
           {agents.map(([id, label], index) => (
-            <span key={id} className={ROW(index === 0)}><AgentMark backend={id} size={14} /><span className="min-w-0 flex-1 truncate">{label}</span>{index === 0 && <IconCheck className="size-3.5 text-fg-2" />}</span>
+            <span key={id} className={ROW(index === 0)}><AgentLogo backend={id} size={14} /><span className="min-w-0 flex-1 truncate">{label}</span>{index === 0 && <IconCheck className="size-3.5 text-fg-2" />}</span>
           ))}
         </div>
         <div className={cn(COLUMN, 'w-40')}>

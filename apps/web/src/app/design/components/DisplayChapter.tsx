@@ -1,6 +1,6 @@
 import { useLingui } from '@lingui/react/macro';
 import { IconSlash, IconSparkles, IconX } from '@/components/icons';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Badge, Kbd, StatusDot } from '@/components/ui/controls';
 import { ObjectHeader } from '@/components/ui/object-header';
@@ -41,12 +41,12 @@ export function DisplayChapter() {
           <span className="flex gap-1"><Kbd>Esc</Kbd></span>
         </Specimen>
       </Family>
-      <Family title="AgentMark · AgentLogo">
-        <Specimen name={t`全部后端`} prop="backend · size" note={t`AgentLogo 在内置 id 上等同 AgentMark，插件 Agent 画它声明的 SVG。`} wide>
+      <Family title="AgentLogo">
+        <Specimen name={t`全部后端`} prop="backend · size" wide>
           <div className="grid w-full grid-cols-4 gap-x-4 gap-y-6 max-md:grid-cols-2">
             {BACKENDS.map(([id, name]) => (
               <div key={id} className="flex flex-col items-center gap-2.5">
-                <span className="flex items-end gap-3 text-fg"><AgentMark backend={id} size={14} /><AgentMark backend={id} size={20} /><AgentMark backend={id} size={28} /></span>
+                <span className="flex items-end gap-3"><AgentLogo backend={id} size={14} /><AgentLogo backend={id} size={20} /><AgentLogo backend={id} size={28} /></span>
                 <span className="text-xs text-fg-3">{name}</span>
               </div>
             ))}
