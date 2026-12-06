@@ -407,7 +407,7 @@ private fun StopButton(onClick: () -> Unit) {
 }
 
 /**
- * 子 Agent: running ones first, each opening its transcript; a running one has a stop control. With a
+ * 子 Agent: most recently activated first, each opening its transcript; a running one has a stop control. With a
  * [limit], the first few under a labelled block and a 「全部 N 个」 row ([onAll]); without, all of
  * them with their detail (the second level).
  */
@@ -420,8 +420,7 @@ private fun SubagentSection(tasks: SubTasks, store: SessionStore, onOpen: ((Suba
     val now = rememberTickingNow(active = tasks.activities.isNotEmpty())
     val all = tasks.subagents
     val running = all.count { it.state == SubagentState.RUNNING }
-    val ordered = all.sortedBy { if (it.state == SubagentState.RUNNING) 0 else 1 }
-    val shown = if (limit != null) ordered.take(limit) else ordered
+    val shown = if (limit != null) all.take(limit) else all
     PaneSection(
         title = if (limit != null) stringResource(Res.string.details_subagents) else null,
         figure = if (limit == null) null else if (running > 0) stringResource(Res.string.details_running_of, running, all.size) else all.size.toString(),

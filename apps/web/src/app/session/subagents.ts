@@ -19,6 +19,16 @@ export interface SubagentLanes {
 }
 export interface StoredSubagent { toolCallId: string; transcript: SubagentTranscript; }
 
+/** Keep the latest activations in view, along with any older children still running. */
+export function subagentList(entries: readonly StoredSubagent[], limit: number) {
+  const ordered = entries.map(entry => ({
+    entry, started: Date.parse(entry.transcript.startedAt ?? '') || 0,
+  })).sort((a, b) => b.started - a.started);
+  const running = entries.filter(entry => entry.transcript.running === true).length;
+  const shown = ordered.filter(({ entry }, index) => index < limit || entry.transcript.running === true).map(({ entry }) => entry);
+  return { shown, running, hidden: entries.length - shown.length };
+}
+
 /** TRAE's activity announces the same spawn under this prefix; the spawn's own call id is canonical. */
 const ACTIVITY_PREFIX = 'subagent-activity:';
 

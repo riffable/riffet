@@ -147,9 +147,10 @@ function writeToolSummaries(rows: readonly TimelineRow[], subagents: SubagentSto
       continue;
     }
     consumed.set(summaryKey, row.seq);
-    if (previous?.agentId === summary.agentId && previous.running === summary.running && previous.title === summary.title && previous.model === summary.model && previous.subagentType === summary.subagentType && previous.lane === summary.lane && previous.status === summary.status && previous.activeTurnId === summary.turnId && previous.startedAt === summary.startedAt && previous.endedAt === summary.endedAt) continue;
+    const startedAt = summary.startedAt ?? row.event.createdAt;
+    if (previous?.agentId === summary.agentId && previous.running === summary.running && previous.title === summary.title && previous.model === summary.model && previous.subagentType === summary.subagentType && previous.lane === summary.lane && previous.status === summary.status && previous.activeTurnId === summary.turnId && previous.startedAt === startedAt && previous.endedAt === summary.endedAt) continue;
     subagents.set(toolCallId, {
-      ...previous, events: previous?.events ?? [], agentId: summary.agentId, running: summary.running, lane: summary.lane, status: summary.status, activeTurnId: summary.turnId, startedAt: summary.startedAt, endedAt: summary.endedAt,
+      ...previous, events: previous?.events ?? [], agentId: summary.agentId, running: summary.running, lane: summary.lane, status: summary.status, activeTurnId: summary.turnId, startedAt, endedAt: summary.endedAt,
       ...(summary.title ? { title: summary.title } : {}), ...(summary.model ? { model: summary.model } : {}), ...(summary.subagentType ? { subagentType: summary.subagentType } : {}),
     });
   }

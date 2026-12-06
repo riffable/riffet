@@ -9,7 +9,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { InfoMore, InfoSection, infoRow } from '../SessionInfo';
 import { BackgroundTaskItem } from './Activities';
 import { JobRow } from './Timeline';
-import { NativeJobStore, SubagentContext, SubagentStore, subagentTitle, type StoredSubagent, type SubagentBrief, type SubagentTarget } from './subagents';
+import { NativeJobStore, SubagentContext, SubagentStore, subagentList, subagentTitle, type StoredSubagent, type SubagentBrief, type SubagentTarget } from './subagents';
 
 function orderedJobs(jobs: readonly NativeJob[]): NativeJob[] {
   return [...jobs].sort((left, right) => {
@@ -98,15 +98,12 @@ function SubagentRow({ entry, brief, onOpen }: { entry: StoredSubagent; brief?: 
 function SubagentsSection({ entries, briefs }: { entries: readonly StoredSubagent[]; briefs?: ReadonlyMap<string, SubagentBrief> }) {
   const subagents = useContext(SubagentContext);
   const [expanded, setExpanded] = useState(false);
-  const ordered = useMemo(() => [...entries].sort((left, right) => Number(right.transcript.running === true) - Number(left.transcript.running === true)), [entries]);
-  const running = ordered.filter((entry) => entry.transcript.running === true).length;
-  const done = ordered.length - running;
-  // Everything running stays in view; the finished ones fold after a few rows.
-  const shown = expanded ? ordered.length : Math.max(3, running);
+  const { shown, running, hidden } = useMemo(() => subagentList(entries, expanded ? Infinity : 3), [entries, expanded]);
+  const done = entries.length - running;
   return (
     <InfoSection title={kindLabel('subagents')} summary={running ? i18n._(msg`${running} 运行 · ${done} 完成`) : i18n._(msg`${done} 完成`)}>
-      <ul>{ordered.slice(0, shown).map((entry) => <SubagentRow key={entry.toolCallId} entry={entry} brief={briefs?.get(entry.toolCallId)} onOpen={subagents?.open} />)}</ul>
-      {ordered.length > shown && <InfoMore hidden={ordered.length - shown} onClick={() => setExpanded(true)} />}
+      <ul>{shown.map((entry) => <SubagentRow key={entry.toolCallId} entry={entry} brief={briefs?.get(entry.toolCallId)} onOpen={subagents?.open} />)}</ul>
+      {hidden > 0 && <InfoMore hidden={hidden} onClick={() => setExpanded(true)} />}
     </InfoSection>
   );
 }

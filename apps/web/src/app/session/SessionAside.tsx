@@ -18,7 +18,7 @@ import type { TimelineItem } from './model';
 import { formatDuration, subagentTitle, transcriptDuration, backgroundTaskSummary, type SubagentBrief } from './SessionWorkActions';
 import { sessionOutputs, type EditCacheEntry, type SessionOutput } from './sessionAsideModel';
 import { useSwitchedIn } from './sessionFrame';
-import { SubagentContext, type NativeJobStore, type SubagentStore } from './subagents';
+import { subagentList, SubagentContext, type NativeJobStore, type SubagentStore } from './subagents';
 import { shortFileLabels } from './toolView';
 
 /** A titled group of the right aside; the model-collaboration page shares it. */
@@ -188,16 +188,12 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
   const [expanded, setExpanded] = useState(false);
   const runningJobs = jobs.filter((job) => job.status === 'running');
   const summary = backgroundTaskSummary(reportedBackground, tasks, subagents, runningJobs);
+  const { shown, running, hidden } = useMemo(() => subagentList(subagents, expanded ? Infinity : WORK_LIMIT), [subagents, expanded]);
   if (!subagents.length && !summary.count) return null;
-  const ordered = [...subagents].sort((left, right) => Number(right.transcript.running === true) - Number(left.transcript.running === true));
-  const running = ordered.filter((entry) => entry.transcript.running === true).length;
-  // Running children always show; finished ones fill what is left of the limit.
-  const shown = expanded ? ordered : ordered.slice(0, Math.max(running, WORK_LIMIT));
-  const hidden = ordered.length - shown.length;
   const background = summary.count;
   return (
     <>
-      {ordered.length > 0 && (
+      {subagents.length > 0 && (
         <Section title={t`子 Agent`} meta={running ? t`${running} 进行中` : undefined}>
           <ul className="flex flex-col">
             {shown.map((entry) => {
@@ -220,7 +216,7 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
               );
             })}
             {hidden > 0 && <li><button type="button" onClick={() => setExpanded(true)} className={cn(foldButton, 'pl-8')}><Trans>还有 {hidden} 个已结束</Trans></button></li>}
-            {expanded && ordered.length > WORK_LIMIT && <li><button type="button" onClick={() => setExpanded(false)} className={cn(foldButton, 'pl-8')}><Trans>收起</Trans></button></li>}
+            {expanded && subagents.length > WORK_LIMIT && <li><button type="button" onClick={() => setExpanded(false)} className={cn(foldButton, 'pl-8')}><Trans>收起</Trans></button></li>}
           </ul>
         </Section>
       )}

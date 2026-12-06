@@ -25,6 +25,7 @@ co-change:
 ## 外部行为
 
 - 为 Android Compose、iOS SwiftUI 与 macOS AppKit 共同提供工具行展示模型。
+- `Subagents.kt#subagentEntries` 按最近一轮的开始时间倒序列出子 Agent。缺少开始时间时用父会话工具调用的时间，同时间保持原顺序。
 
 ## 排障
 
