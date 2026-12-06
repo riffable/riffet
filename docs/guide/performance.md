@@ -207,7 +207,7 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### 服务端
 
-- §3.7：统计分析明细表（`usage_steps`、`tool_calls`、`auxiliary_calls`）目前仍与控制面同处 `workbench.db`（L0），长期重度使用后会随历史线性累积；待统计口径稳定后可独立成分析库或按日汇总归档旧明细。
+- §3.7：统计明细表 `usage_steps`、`tool_calls` 与控制面同处 `workbench.db`（L0），随历史线性增长；`auxiliary_calls` 保留 90 天、最多 2 万行，不增长。2026-12-05 在一台使用约两个月的机器上，`usage_steps` 13 万行、`tool_calls` 47 万行，连同索引约 220 MB，占该库 353 MB 的六成。迁出之前要先解决三件事：用量由驱动直接上报，不能由 journal 重建，所以不能放进不备份的 `derived.db`；`stats/query.ts` 的查询与 `sessions`、`projects`、`run_facts` 联表；会话删除后这些表的行保留，这条规则还没有成文。体积对备份、`VACUUM` 和统计查询的影响尚未测量，同日的三份卡顿 profile 里没有这些路径；先量，再定独立成库还是按日汇总并归档旧明细。
 - §3.10：旧版本拉起的 tmux 服务没有所有者标记。socket 不在临时状态目录里的（`<临时目录>/riffet-<uid>-<hash>/tmux.sock`，状态目录路径过长时的位置）无法判断所有者，只在 socket 消失后扫除。这类服务只会越来越少，不另做迁移。
 
 ### Kotlin 共享客户端（Mac、iOS、Android）
@@ -226,4 +226,4 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### Web
 
-- §3.3：每次发布对整个窗口做 `transcriptTurns` 与 `flatMap`（`app/session/TranscriptView.tsx`、`app/session/useSessionSync.ts`）。增量做法：`timelineItems` 报告首个变化下标，转录分组从该下标续算，并只替换变化的尾部回合；同样先量再改。
+- §3.3：每次发布对整个窗口做 `transcriptTurns` 与 `flatMap`（`app/session/TranscriptView.tsx`、`app/session/useSessionSync.ts`）。2026-12-05 在生产构建上量过（`pnpm perf:web run streamingLong`，约 260 轮与约 1000 轮的会话各接收 12 轮，每档 3 次；窗口稳定在约 445 行）：`timelineItems`、`transcriptTurns`、行展平合计每次到达的 p95 不超过 0.5 ms（`--cpu 4` 下单次 `transcriptTurns` 约 1.4 ms，一轮到达触发 3 次），低于 4 ms 的判据，未达到需要增量化的程度。`transcriptTurns` 本身已从首个变化的回合续算。1000 轮档的长动画帧来自 `EventSource.onoutline` 与 `useSessionSync.ts` 的 `coalesced` flush，不在这几个函数里，记在 [Web 流畅度规范](web-performance.md) §6。

@@ -13,6 +13,7 @@
 //       worst frame, long animation frames and their blocking time, the slowest input-to-paint, layout
 //       shift. --profile adds the hottest functions by self time. --mobile emulates a 390×844 touch
 //       phone; --cpu slows the CPU by that factor (4 approximates a mid-range phone).
+//       `streamingLong [--turns 260] [--stream 24]` tops the 「进行中」 session up to that many turns before streaming.
 //   node scripts/web-perf.mjs build <dir> [--minify]   production build into <dir>/public (unminified unless --minify)
 //   node scripts/web-perf.mjs preview <dir> [--port 5273] [--server http://127.0.0.1:4417]
 //   node scripts/web-perf.mjs list
@@ -602,6 +603,20 @@ const SCENARIOS = {
     await page.goto(`/c/${id}`);
     await page.sleep(2000);
     await measure(page, 'session receiving 16 turns', () => appendTurns(live, 16, 400), { ...opts, settle: 2500 });
+  },
+  async streamingLong(page, opts) {
+    // A long session receiving turns: tops the 「进行中」 transcript up to --turns, then streams --stream more.
+    const dir = resolve(flag('dir', '/tmp/riffet-web-perf'));
+    const manifest = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'));
+    const live = manifest.sessions.find(s => s.title.startsWith('进行中'));
+    const target = Number(flag('turns', 260));
+    const streamed = Number(flag('stream', 24));
+    const have = () => (readFileSync(live.file, 'utf8').match(/\.\/gradlew test/g) ?? []).length;
+    if (have() < target) await appendTurns(live, target - have(), 0);
+    const id = await sessionByTitle(page, '进行中');
+    await page.goto(`/c/${id}`);
+    await page.sleep(6000);
+    await measure(page, `${have()} turns receiving ${streamed}`, () => appendTurns(live, streamed, 400), { ...opts, settle: 2500 });
   },
   async offline(page, opts) {
     const id = await sessionByTitle(page, '转录渲染（超长）');
