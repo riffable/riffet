@@ -111,6 +111,7 @@ internal val UNMODELLED_FIELDS = listOf(
     ".native.checkpointAttempted",
     // Server-side launch and binding bookkeeping on `Session`; neither client reads them.
     ".session.previousNativeSessionIds",
+    ".session.inheritedHistory",
     ".session.quickExitCount",
     ".session.nativeRuntime",
     ".session.configPending",

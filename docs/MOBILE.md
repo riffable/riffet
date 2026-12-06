@@ -124,7 +124,7 @@ CSRF 防的是浏览器自动携带的 ambient credential。Bearer 令牌是显�
 
 ### 契约：手写 DTO + golden fixture
 
-不使用代码生成。原因：TS 契约是手写 interface 而非 zod schema，从 TS 生成需要经过编译器 API、JSON Schema 与代码生成器，工程量真实；而「生成」只能捕捉生成来源的结构漂移，「fixture 往返」才能捕捉真实会发生的序列化不匹配（可空性、字段改名、可选字段、未知字段）。
+DTO 不由代码生成，保持手写：生成只能发现生成来源的结构漂移，发现不了真实会发生的序列化不匹配（可空性、字段改名、可选字段、未知字段），后者靠 fixture 往返。fixture 由 `scripts/gen-contracts.ts` 从 zod 契约注册表（`packages/contracts/src/schema/`）生成 `max`、`min`、`future` 三套，写入 `contracts/src/commonTest/.../ContractFixtures.kt`；`ContractFixtureTest` 把有 Kotlin DTO 的契约解码后编码回去并逐字段比对。注册表里没有 DTO 的契约必须在该测试的 `UNMODELLED_CONTRACTS` 写明理由，未表态的契约名会让测试失败。
 
 三条配套措施：
 

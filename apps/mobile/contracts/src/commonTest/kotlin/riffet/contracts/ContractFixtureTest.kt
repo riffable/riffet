@@ -12,7 +12,9 @@ import kotlin.test.assertTrue
  * decode to the hand-written DTO and encode back without losing a field, and `future` payloads must
  * decode even though they carry a field (or an enum value) this build does not know.
  *
- * The request contracts have no Kotlin DTO; they are exercised by the server and the generated JSON.
+ * Contracts without a serializer in [serializerFor] must be listed in `UNMODELLED_CONTRACTS` with a reason;
+ * a name in neither place fails the test. Frames with custom serializers are also covered by
+ * `SyncContractFixtureTest`.
  */
 class ContractFixtureTest {
 
@@ -27,22 +29,22 @@ class ContractFixtureTest {
     @Test
     fun maxAndMinDecodeEveryModelledSpaceContractWithoutLosingFields() {
         val lost = (CONTRACT_MAX_FIXTURES + CONTRACT_MIN_FIXTURES).flatMap { (name, payload) ->
-            val serializer = serializerFor(name) ?: return@flatMap emptyList()
+            val serializer = modelled(name) ?: return@flatMap emptyList()
             val wire = json.parseToJsonElement(payload)
             val value = roundTrip.decodeFromJsonElement(serializer, wire)
             lostFields(wire, roundTrip.encodeToJsonElement(serializer, value), name)
         }
-        assertEquals(emptyList(), lost.filter { path -> UNMODELLED_CONTRACT_FIELDS.none { it in path } })
+        assertEquals(emptyList(), lost.filterNot(::unmodelled))
     }
 
     @Test
     fun futureUnknownFieldsAreIgnored() {
         val lost = CONTRACT_FUTURE_FIXTURES.filterNot { it.first.endsWith("#unknown-enum") }.flatMap { (name, payload) ->
-            val serializer = serializerFor(name) ?: return@flatMap emptyList()
+            val serializer = modelled(name) ?: return@flatMap emptyList()
             val value = roundTrip.decodeFromString(serializer, payload)
             lostFields(json.parseToJsonElement(max.getValue(name)), roundTrip.encodeToJsonElement(serializer, value), name)
         }
-        assertEquals(emptyList(), lost.filter { path -> UNMODELLED_CONTRACT_FIELDS.none { it in path } })
+        assertEquals(emptyList(), lost.filterNot(::unmodelled))
     }
 
     @Test
@@ -50,10 +52,13 @@ class ContractFixtureTest {
         val checked = CONTRACT_FUTURE_FIXTURES.filter { it.first.endsWith("#unknown-enum") }
         assertTrue(checked.isNotEmpty())
         for ((name, payload) in checked) {
-            val serializer = serializerFor(name) ?: continue
+            val serializer = modelled(name) ?: continue
+            // Decoding to `UNKNOWN` is asserted, with the typed variants, by SyncContractFixtureTest.
+            if (contractOf(name) in UNKNOWN_BY_TYPE) continue
             val wire = json.parseToJsonElement(payload)
             val value = roundTrip.decodeFromJsonElement(serializer, wire)
-            assertEquals(wire, roundTrip.encodeToJsonElement(serializer, value), name)
+            val lost = lostFields(wire, roundTrip.encodeToJsonElement(serializer, value), name)
+            assertEquals(emptyList(), lost.filterNot { path -> unmodelled(path) || UNKNOWN_COLLAPSING_ENUMS.any { it in path } }, name)
         }
     }
 
@@ -100,7 +105,7 @@ class ContractFixtureTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun serializerFor(name: String): KSerializer<Any>? = when (name.substringBefore('#').substringBefore('~')) {
+    private fun serializerFor(name: String): KSerializer<Any>? = when (contractOf(name)) {
         "ShareDraftRequest" -> ShareDraftRequest.serializer()
         "ShareCapability" -> ShareCapability.serializer()
         "SessionShare" -> SessionShare.serializer()
@@ -115,9 +120,88 @@ class ContractFixtureTest {
         "DeviceLease" -> DeviceLease.serializer()
         "DeviceAdbStatus" -> DeviceAdbStatus.serializer()
         "DeviceAdbGrant" -> DeviceAdbGrant.serializer()
+        "Session" -> Session.serializer()
+        "SessionListDelta" -> SessionListDelta.serializer()
+        "SessionState" -> SessionState.serializer()
+        "Run" -> Run.serializer()
+        "RunState" -> RunState.serializer()
+        "SyncFrame" -> SyncFrame.serializer()
+        "TimelineRow" -> TimelineRow.serializer()
+        "TimelinePage" -> TimelinePage.serializer()
+        "TimelineChanges" -> TimelineChanges.serializer()
+        "LaneFind" -> LaneFind.serializer()
         else -> null
     } as KSerializer<Any>?
 
+    /** The serializer of [name], or a failure that names a contract the phone has not taken a position on. */
+    private fun modelled(name: String): KSerializer<Any>? {
+        val contract = contractOf(name)
+        val serializer = serializerFor(name)
+        if (serializer != null) return serializer
+        assertTrue(contract in UNMODELLED_CONTRACTS, "contract $contract has no Kotlin serializer in serializerFor and no reason in UNMODELLED_CONTRACTS")
+        return null
+    }
+
+    private fun contractOf(name: String) = name.substringBefore('#').substringBefore('~')
+
+    @Test
+    fun everyUnmodelledContractIsStillUnmapped() {
+        val names = (CONTRACT_MAX_FIXTURES + CONTRACT_MIN_FIXTURES + CONTRACT_FUTURE_FIXTURES).map { contractOf(it.first) }.toSet()
+        assertEquals(emptySet(), UNMODELLED_CONTRACTS.keys.filter { serializerFor(it) != null }.toSet(), "mapped contracts listed as unmodelled")
+        assertEquals(emptySet(), UNMODELLED_CONTRACTS.keys - names, "unmodelled contracts without fixtures")
+    }
+
     /** Fields of the TS contract the phone does not model. Keep this short and explained. */
-    private val UNMODELLED_CONTRACT_FIELDS = emptyList<String>()
+    private val UNMODELLED_CONTRACT_FIELDS = listOf(
+        // Server-side launch, fork and binding bookkeeping on `Session`; the phone does not read it.
+        ".previousNativeSessionIds",
+        ".inheritedHistory",
+        ".quickExitCount",
+        ".configPending",
+        // The phone keeps the sidecar's address and fingerprint; the usage profile and hook attachment are Web-only.
+        ".nativeRuntime.profileId",
+        ".nativeRuntime.attachment",
+        // Policy inputs the server evaluates on a session's origin (channel audience, supervision jobs, plugin
+        // ownership); the phone reads `kind` and the ids that link sessions.
+        ".origin.pluginId",
+        ".origin.channel",
+        ".origin.job",
+        ".origin.assistantRunId",
+        // Server-side dispatch and turn-chain bookkeeping on `NativeRunDetails`; the phone does not read it.
+        ".native.checkpointAttempted",
+        ".native.expectsTurnOutcome",
+        ".native.slashCommand",
+        ".native.previousTurnIds",
+        ".native.inputEntry",
+        // Not intent: `{ code, params }` for localised error text, which the phone does not model on `Run` or
+        // the sync `control` states (it shows the plain `error`/`message`). `ShareTextRef` has the same shape
+        // but a share-specific name; decide on a shared `TextRef` before adding the fields.
+        ".errorRef",
+    )
+
+    /** The same gap on the sync `control` states. Kept to `SyncFrame` so a share's `messageRef` is still checked. */
+    private fun unmodelled(path: String) =
+        UNMODELLED_CONTRACT_FIELDS.any { it in path } || (path.startsWith("SyncFrame") && ".messageRef" in path)
+
+    /**
+     * Enums that decode an unknown spelling to `UNKNOWN` and encode that as an empty wire value, by design
+     * (the metrics enums, see `RunMetrics`); the unknown-enum fixture cannot round-trip them as strings.
+     */
+    private val UNKNOWN_COLLAPSING_ENUMS = listOf(".metrics.tokens", ".metrics.window")
+
+    /** Frames and timeline rows whose unknown enum spellings decode to typed `UNKNOWN` values and are not written back verbatim. */
+    private val UNKNOWN_BY_TYPE = setOf("SyncFrame", "TimelineRow", "TimelinePage", "TimelineChanges")
+
+    /**
+     * Contracts in the registry that have no serializer in [serializerFor], with the reason. A contract
+     * that is in neither place fails [maxAndMinDecodeEveryModelledSpaceContractWithoutLosingFields].
+     */
+    private val UNMODELLED_CONTRACTS = mapOf(
+        "NativeRunRecovery" to "Modelled in :client (`Dtos.kt`), not in :contracts, so this module cannot decode it; no fixture test in :client covers it.",
+        "NativeStopRequest" to "Request body; the phone builds it from `:client`'s own `NativeStopRequest` (`Dtos.kt`), which :contracts does not see.",
+        "NativeRuntimeActionRequest" to "Request body; the phone sends it as an ad-hoc JSON object in `RiffetApi.nativeRuntimeAction` and has no DTO.",
+        "DeviceInfo" to "`GET /api/devices` entries; the phone reads them as `PublicDevice` in :client (`Dtos.kt`), which :contracts does not see.",
+        "DeviceCallReceipt" to "Response to the result POST of a device call; the phone discards the body (`RiffetApiDevices.kt`).",
+        "RiffetDeviceAction" to "`GET /api/sessions/:id/device-actions`, the conversation's device audit trail; no phone screen or client call reads it.",
+    )
 }
