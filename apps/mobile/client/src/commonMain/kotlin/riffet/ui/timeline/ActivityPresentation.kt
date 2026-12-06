@@ -114,7 +114,8 @@ fun activityView(activity: NativeActivity, stopping: Boolean = false, nowMillis:
             view(kindLabel, subject, listOf(state, if (running) null else exit, time))
         }
 
-        NativeActivityKind.LOCAL_COMMAND, NativeActivityKind.UNKNOWN -> {
+        // MODEL_FALLBACK has no row of its own here yet: it reads as it did while it still decoded to UNKNOWN.
+        NativeActivityKind.LOCAL_COMMAND, NativeActivityKind.MODEL_FALLBACK, NativeActivityKind.UNKNOWN -> {
             val name = activity.command?.name?.takeIf { it.isNotBlank() }
             val line = activity.title.takeIf { it.isNotBlank() }
                 ?: activity.detail?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
