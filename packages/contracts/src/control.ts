@@ -1,6 +1,7 @@
 import type { NativeInteraction, NativeQueue, NativeStatus, TurnProgress } from './native.js';
 import type { NativeRunInput, OutputRate } from './run.js';
 import type { CapturedSessionReference } from './session.js';
+import type { TextRef } from './settings.js';
 
 /**
  * The session control view (docs/DISPATCH-ARCHITECTURE.md §3.2). One snapshot is the only
@@ -29,6 +30,7 @@ export interface InboxEntry {
   createdAt: string;
   updatedAt: string;
   error?: string;
+  errorRef?: TextRef;
   diagnostic?: { code?: string; message: string; stage?: string; at: string };
   /** Actions the server allows for this entry. A client does not infer a second set. */
   actions: readonly InboxAction[];

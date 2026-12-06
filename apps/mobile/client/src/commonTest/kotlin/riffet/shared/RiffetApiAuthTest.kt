@@ -186,11 +186,10 @@ class RiffetApiAuthTest {
             // A code without a text, and a message still worded in Chinese, read as the server sent them.
             assertEquals("No such route", L10n.serverError("NOT_FOUND", emptyMap(), "No such route"))
             assertEquals("会话正在归档", L10n.serverError("ARCHIVED_SESSION", emptyMap(), "会话正在归档"))
-            // A run or control status carries the same `TextRef`; without one (an older server) its string stands.
-            val busy = TextRef("CLI_BUSY")
-            assertEquals("The CLI is still busy; try again shortly", L10n.serverError(busy, "CLI busy"))
-            assertEquals("CLI busy", L10n.serverError(null, "CLI busy"))
-            assertEquals("CLI busy", L10n.serverError(TextRef("NO_SUCH_CODE"), "CLI busy"))
+            // A stored message is worded by the ref beside it, Chinese or not; without a ref or a text for it, the message stands.
+            assertEquals("Can't confirm whether it was sent yet", L10n.storedText(TextRef("RUN_DELIVERY_UNCONFIRMED"), "暂时无法确认是否已发送"))
+            assertEquals("CLI busy", L10n.storedText(null, "CLI busy"))
+            assertEquals("CLI busy", L10n.storedText(TextRef("NO_SUCH_CODE"), "CLI busy"))
         } finally {
             L10n.locale = locale
             client.close()

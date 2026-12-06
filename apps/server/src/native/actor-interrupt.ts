@@ -3,7 +3,7 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
-import { AppError, sessionInTerminal } from '../errors.js';
+import { AppError, runFailure, sessionInTerminal } from '../errors.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter, TurnDeliveryResult } from './execution-adapter.js';
@@ -517,7 +517,7 @@ function settleInterrupted(deps: ActorControlDeps, targets: Map<string, NativeDe
         delivery: 'uncertain', stage: 'steer_stopped',
         queueReleasedAt: run.native.queueReleasedAt ?? new Date().toISOString(),
         timings: { ...run.native.timings, interruptedAt: now() },
-      }, { state: 'interrupted', error: run.error ?? '任务已停止，补充消息是否收到仍无法确认。' });
+      }, { state: 'interrupted', ...(run.error ? { error: run.error, errorRef: run.errorRef } : runFailure('RUN_STEER_UNCONFIRMED')) });
       continue;
     }
     const changed = deps.store.transitionNativeRun(run.id, allowed, {

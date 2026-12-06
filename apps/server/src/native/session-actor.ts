@@ -3,7 +3,7 @@ import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
-import { AppError } from '../errors.js';
+import { AppError, errorRefOf, runFailure } from '../errors.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, steerTurnEnded, type Admission } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
@@ -583,13 +583,13 @@ export class SessionActor {
       this.store.transitionNativeRun(runId, ['dispatching'], {
         delivery: 'failed', stage: 'prepare', timings,
         diagnostic: { code, message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() },
-      }, { state: 'failed', error: code === INPUT_NOT_TAKEN ? 'CLI 未完整收到消息，消息未发送' : 'CLI 无法启动，消息未发送' });
+      }, { state: 'failed', ...runFailure('RUN_NOT_SENT', { reason: code === INPUT_NOT_TAKEN ? 'input' : 'launch' }) });
     } else if (delivery === 'dispatching' || delivery === 'input_sent') {
       this.store.transitionNativeRun(runId, [delivery], {
         delivery: 'uncertain', stage: 'confirmation',
         diagnostic: { ...(error instanceof AppError ? { code: error.code } : {}),
           message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() },
-      }, { state: 'interrupted', error: '暂时无法确认是否已发送' });
+      }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
     } else if (delivery === 'preparing') {
       if (code === 'NATIVE_STOP_TARGET_CHANGED' && options.now && options.expectedStop) {
         const { promotedAt: _promoted, ...timings } = run.native?.timings ?? {};
@@ -604,8 +604,7 @@ export class SessionActor {
         const diagnostic = { code, message: redactSensitiveText(message).slice(0, 1000), stage: 'waiting', at: new Date().toISOString() };
         if (blockedAt !== undefined && this.clock.elapsedSince(blockedAt) >= limit) {
           this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare', timings, diagnostic }, {
-            state: 'failed',
-            error: '终端未就绪，请检查后重试。',
+            state: 'failed', ...runFailure('RUN_NOT_SENT', { reason: 'terminal' }),
           });
           return;
         }
@@ -614,7 +613,7 @@ export class SessionActor {
       } else {
         this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare',
           diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() } },
-        { state: 'failed', error: message });
+        { state: 'failed', error: message, errorRef: errorRefOf(error) });
       }
     }
   }
@@ -698,7 +697,7 @@ export class SessionActor {
               delivery: 'failed', stage: 'steer_rejected',
               diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 1000), stage: failed.native?.stage, at: new Date().toISOString() },
             }, {
-              state: 'failed', error: error instanceof Error ? error.message : '引导消息未发送',
+              state: 'failed', ...(error instanceof Error ? { error: error.message, errorRef: errorRefOf(error) } : runFailure('RUN_NOT_SENT', { reason: 'steer' })),
             });
           }
         } else if (!['observed', 'failed', 'cancelled'].includes(delivery)) {
@@ -707,7 +706,7 @@ export class SessionActor {
           this.store.transitionNativeRun(runId, [delivery], { delivery: definite ? 'failed' : 'uncertain', stage: definite ? 'steer_rejected' : 'steer_confirmation',
             diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 1000), stage: failed.native?.stage, at: new Date().toISOString() },
           }, {
-            state: definite ? 'failed' : 'interrupted', error: definite && error instanceof Error ? error.message : '暂时无法确认是否已发送',
+            state: definite ? 'failed' : 'interrupted', ...(definite && error instanceof Error ? { error: error.message, errorRef: errorRefOf(error) } : runFailure('RUN_DELIVERY_UNCONFIRMED')),
           });
         }
       }

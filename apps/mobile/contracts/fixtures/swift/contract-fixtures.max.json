@@ -5579,6 +5579,12 @@
           "createdAt": "text",
           "updatedAt": "text",
           "error": "text",
+          "errorRef": {
+            "code": "text",
+            "params": {
+              "key": "text"
+            }
+          },
           "diagnostic": {
             "code": "text",
             "message": "text",
@@ -6661,6 +6667,12 @@
           "createdAt": "text",
           "updatedAt": "text",
           "error": "text",
+          "errorRef": {
+            "code": "text",
+            "params": {
+              "key": "text"
+            }
+          },
           "diagnostic": {
             "code": "text",
             "message": "text",

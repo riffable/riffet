@@ -728,6 +728,31 @@ msgid "error.RUN_CANCELLED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CLI_EXITED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CLI_EXITED_AT_START"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CONNECTION_LOST"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_DELIVERY_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_FAILED_UNSPECIFIED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.RUN_NOT_FOUND"
 msgstr ""
@@ -735,6 +760,26 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.RUN_NOT_QUEUED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_NOT_SENT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_OUTCOME_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_SERVER_RESTARTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_STEER_UNCONFIRMED"
 msgstr ""
 
 #. js-lingui-explicit-id

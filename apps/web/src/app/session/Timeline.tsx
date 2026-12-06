@@ -13,6 +13,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
+import { textOf } from '@/lib/errors';
 import { copyWithToast } from '@/lib/files';
 import { cn, formatDateTime } from '@/lib/utils';
 import { reasoningPreview } from '../../../../../packages/timeline/src/findText';
@@ -230,7 +231,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   const sending = Boolean(delivery && run && ['submitting', 'queued', 'starting', 'sent'].includes(sendPhase(run) ?? ''));
   const recovery = run ? nativeRecoveries?.[run.id] : undefined;
   const diagnostic = run?.native?.diagnostic;
-  const deliveryError = !failureShown && run?.native && (run.native.delivery === 'failed' || run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown') ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : run.error : undefined;
+  const deliveryError = !failureShown && run?.native && (run.native.delivery === 'failed' || run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown') ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : (run.errorRef && textOf(run.errorRef, run.error)) ?? run.error : undefined;
   const needsCheck = run?.native && (run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown' || run.native.stage === 'acknowledged');
   const openTerminal = needsCheck && onOpenTerminal && <button type="button" onClick={onOpenTerminal} className={cn(statusAction, 'text-fg underline underline-offset-2')}><Trans>打开终端</Trans></button>;
   const continueAction = run && recovery?.canContinue && !run.native?.queueReleasedAt && onContinueNativeRun

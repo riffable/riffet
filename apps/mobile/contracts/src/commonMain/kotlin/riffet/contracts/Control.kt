@@ -25,6 +25,7 @@ data class InboxEntry(
     val createdAt: String,
     val updatedAt: String,
     val error: String? = null,
+    val errorRef: TextRef? = null,
     val diagnostic: NativeRunDiagnostic? = null,
     /** Actions the server allows. A client does not invent a second set. */
     val actions: List<String>,

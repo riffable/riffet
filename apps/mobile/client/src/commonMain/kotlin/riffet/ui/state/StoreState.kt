@@ -255,6 +255,7 @@ internal data class StoreState(
                 else -> RunState.QUEUED
             },
             error = entry.error,
+            errorRef = entry.errorRef,
             native = NativeRunDetails(
                 input = entry.prompt,
                 contextSnapshots = entry.contextSnapshots,

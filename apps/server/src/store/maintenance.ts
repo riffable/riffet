@@ -1,4 +1,5 @@
 import { SETTING_DEFAULTS, STORAGE_BUDGET, type Session } from '../../../../packages/contracts/src/index.js';
+import { runFailure } from '../errors.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { restartObservation } from '../session-identity.js';
 import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
@@ -314,8 +315,7 @@ export function recoverInterruptedRuns(port: StorePort): void {
               delivery: 'uncertain',
               ...(released ? { queueReleasedAt: now() } : {}),
             }, {
-              state: 'interrupted',
-              error: 'Local service restarted while native terminal delivery was in progress; the prompt was not resent.',
+              state: 'interrupted', ...runFailure('RUN_SERVER_RESTARTED', { phase: 'delivering' }),
             });
           } else if (!run.native.queueReleasedAt && (restartObservation(run.native.backendId) === 'hook'
             && (delivery === 'observed' || delivery === 'uncertain' && run.native.nativeMessageId && run.native.nativeTurnId
@@ -331,7 +331,7 @@ export function recoverInterruptedRuns(port: StorePort): void {
             port.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
           }
         } else if (run.state === 'running') {
-          port.updateRun(run.id, { state: 'interrupted', error: 'Local service restarted; prompt was not resubmitted.' });
+          port.updateRun(run.id, { state: 'interrupted', ...runFailure('RUN_SERVER_RESTARTED', { phase: 'running' }) });
         }
       }
     }

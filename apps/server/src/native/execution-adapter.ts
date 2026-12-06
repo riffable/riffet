@@ -5,7 +5,7 @@ import type { NativeDeliveryState, NativeRunInput, NativeStatus, NativeStopReque
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
-import { AppError } from '../errors.js';
+import { AppError, runFailure } from '../errors.js';
 import { launchArgAccepted } from '../terminal/launch-args.js';
 import type { DispatchSnapshot, NativeDispatcherBackend } from './dispatch.js';
 
@@ -237,7 +237,7 @@ export class ExecutionAdapter {
     if (argvPrompt !== undefined && !argvFenced) {
       this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'uncertain', stage: 'confirmation',
         diagnostic: { code: 'NATIVE_INPUT_FENCE_MISSING', message: 'The initial prompt launch returned without committing its input fence', stage: 'runtime', at: new Date().toISOString() },
-      }, { state: 'interrupted', error: '暂时无法确认是否已发送' });
+      }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
       return { settled: false };
     }
     if (argvPrompt !== undefined) {
@@ -249,7 +249,7 @@ export class ExecutionAdapter {
       // trust in a nested dir, OOM, …). Fail fast with a clear state instead of parking the
       // run on `input_sent` waiting for a transcript echo that will never arrive.
       if (info.state === 'exited') {
-        this.store.transitionNativeRun(runId, ['dispatching'], { delivery: 'failed', stage: 'prepare' }, { state: 'failed', error: latest.error ?? `${this.cliName(latest.backendId)}启动后立即退出，请检查模型/上下文配置` });
+        this.store.transitionNativeRun(runId, ['dispatching'], { delivery: 'failed', stage: 'prepare' }, { state: 'failed', ...(latest.error ? { error: latest.error } : runFailure('RUN_CLI_EXITED_AT_START', { cli: this.cliName(latest.backendId) })) });
         return { settled: false };
       }
       // The transcript echo may already have bound the run to `observed`; it still gets its terminal.

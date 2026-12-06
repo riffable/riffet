@@ -223,7 +223,7 @@ Web 界面用 [Lingui](https://lingui.dev)：源码里的中文就是消息（�
 - 迁移一个区域：包裹该区域的中文字面量，`pnpm i18n:extract`，只在 `locales/en/{area}.po` 填英文，再 `pnpm i18n:check --update-baseline` 下调基线。中文界面必须逐字不变。
 - `pnpm i18n:check`（CI 运行）检查：消息外的中文字面量不超过 `apps/web/i18n/baseline.json`（只降不升；非界面文字用 `// i18n-ignore` 标注）、模块顶层没有翻译、每个源文件恰好属于一个区域、目录与提取结果一致、英文没有缺译。
 
-服务端的错误不带界面文字：响应是 `{ error: { code, message, params?, details? } }`，`message` 是给开发者和日志的英文，客户端按 `code` 查目录、用 `params` 填空。持久化或推送的提示字段（`Run.error` 等）旁边的 `TextRef`（`{ code, params? }`）同理，原字符串字段留作英文后备，旧记录里的中文照旧显示。
+服务端的错误不带界面文字：响应是 `{ error: { code, message, params?, details? } }`，`message` 是给开发者和日志的英文，客户端按 `code` 查目录、用 `params` 填空。持久化或推送的提示字段（`Run.error` 等）旁边的 `TextRef`（`{ code, params? }`）同理：客户端有该 code 的目录文字就显示目录文字，否则显示原字符串；原字符串字段留作英文后备，旧记录里的中文照旧显示。写入原字符串而不带 `TextRef` 时，存储层清掉旧的 `TextRef`（`apps/server/src/store/runs.ts#updateRun`）。宿主自己措辞的 Run 失败原因统一由 `apps/server/src/errors.ts#runFailure` 产出；其中迁移前是中文的，`error` 保持原文不改成英文，因为聊天通道在服务端直接发送这个字段，通道的其余文字也都是中文。
 
 - 文字只写在 `i18n/errors/<领域>.json`：`"CODE": { "zh": "…", "en": "…" }`，ICU 语法限 `{name}`、`select`、`plural`（`=N`/`one`/`other`）。`pnpm gen:i18n` 生成 Web 的 `errors` 目录（消息 `error.<CODE>`）和 Kotlin 的 `riffet/i18n/ErrorText.kt`；`pnpm gen:i18n:check`（CI 运行）检查产物是最新的、每个 code 在 `apps/server/src` 或 `plugins/` 里确有抛出。
 - 一个 code 对应一段文字：同一失败的不同说法用 `select` 参数区分（如 `{ subject: 'skill' }`），原因不同就换新 code（先确认客户端没有按旧 code 分支）。把 code 写进目录前，看清它所有抛出点都配得上这段文字。

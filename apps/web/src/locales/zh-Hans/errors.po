@@ -728,6 +728,31 @@ msgid "error.RUN_CANCELLED"
 msgstr "消息已取消"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CLI_EXITED"
+msgstr "{phase, select, replying {CLI 在回复过程中退出，这条回复可能不完整。} startup {{detail} 尚未确认消息是否送达，系统不会自动重发。} other {CLI 已退出，尚未确认消息是否送达，系统不会自动重发。}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CLI_EXITED_AT_START"
+msgstr "{cli}启动后立即退出，请检查模型/上下文配置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CONNECTION_LOST"
+msgstr "与 CLI 的连接已断开，它的进程可能仍在运行；系统不会自动重发这条消息。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_DELIVERY_UNCONFIRMED"
+msgstr "暂时无法确认是否已发送"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_FAILED_UNSPECIFIED"
+msgstr "Agent 报告任务失败，没有给出原因"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.RUN_NOT_FOUND"
 msgstr "消息不存在"
@@ -736,6 +761,26 @@ msgstr "消息不存在"
 #: ../../i18n/errors/sessions.json
 msgid "error.RUN_NOT_QUEUED"
 msgstr "这条消息已离开队列，请刷新后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_NOT_SENT"
+msgstr "{reason, select, input {CLI 未完整收到消息，消息未发送} launch {CLI 无法启动，消息未发送} terminal {终端未就绪，请检查后重试。} other {引导消息未发送}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_OUTCOME_UNCONFIRMED"
+msgstr "{reason, select, idle {会话已回到空闲，但未收到该任务的完成确认，结果未确认；消息已送达，不会重发。} continued {消息已送达，CLI 换了请求继续处理，但未收到完成确认，结果未确认；不会重发。} other {会话已进入后续任务，但未收到原任务的完成确认；消息已送达，不会重发。}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_SERVER_RESTARTED"
+msgstr "{phase, select, delivering {服务器在发送这条消息时重启，消息没有重发。} other {服务器已重启，这条消息没有重新提交。}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_STEER_UNCONFIRMED"
+msgstr "任务已停止，补充消息是否收到仍无法确认。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json

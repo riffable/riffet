@@ -200,7 +200,7 @@ function inboxOf(input: ControlSnapshotInput, active: ActiveTurnState | null, fo
         ...(native.contextSnapshots ? { contextSnapshots: native.contextSnapshots } : {}),
         createdAt: run.createdAt,
         updatedAt: run.updatedAt,
-        ...(run.error ? { error: run.error } : {}),
+        ...(run.error ? { error: run.error, ...(run.errorRef ? { errorRef: run.errorRef } : {}) } : {}),
         ...(native.diagnostic ? { diagnostic: native.diagnostic } : {}),
         actions: actionsOf(run, placement, entryStatusValue, active, input),
       };

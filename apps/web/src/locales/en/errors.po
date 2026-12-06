@@ -728,6 +728,31 @@ msgid "error.RUN_CANCELLED"
 msgstr "The message was cancelled"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CLI_EXITED"
+msgstr "{phase, select, replying {The CLI exited while replying; this reply may be incomplete.} startup {{detail} Whether the message was delivered is not confirmed; it will not be resent automatically.} other {The CLI exited before delivery could be confirmed. The message will not be resent automatically.}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CLI_EXITED_AT_START"
+msgstr "{cli} exited right after starting; check the model and context settings"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_CONNECTION_LOST"
+msgstr "The connection to the CLI was lost while its process may still be running. The message will not be resent automatically."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_DELIVERY_UNCONFIRMED"
+msgstr "Can't confirm whether it was sent yet"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_FAILED_UNSPECIFIED"
+msgstr "The agent reported that this task failed, without a reason"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.RUN_NOT_FOUND"
 msgstr "The message does not exist"
@@ -736,6 +761,26 @@ msgstr "The message does not exist"
 #: ../../i18n/errors/sessions.json
 msgid "error.RUN_NOT_QUEUED"
 msgstr "This message has left the queue; refresh and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_NOT_SENT"
+msgstr "{reason, select, input {The CLI did not take the whole message; it was not sent} launch {The CLI could not start; the message was not sent} terminal {The terminal is not ready; check it and try again.} other {The follow-up message was not sent}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_OUTCOME_UNCONFIRMED"
+msgstr "{reason, select, idle {The conversation is idle again, but this task never confirmed that it finished, so its result is unknown. The message was delivered and will not be resent.} continued {The message was delivered and the CLI carried on under another request, but no completion was confirmed, so the result is unknown. It will not be resent.} other {The conversation moved on to a later task before this one confirmed that it finished. The message was delivered and will not be resent.}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_SERVER_RESTARTED"
+msgstr "{phase, select, delivering {The server restarted while this message was being delivered; it was not resent.} other {The server restarted; the message was not resubmitted.}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUN_STEER_UNCONFIRMED"
+msgstr "The task was stopped; whether the follow-up message was received is still unknown."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json

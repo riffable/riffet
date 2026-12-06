@@ -221,8 +221,11 @@ export function listRuns(port: StorePort, sessionId: string): IdentifiedRun[] {
   return (port.sql('SELECT json FROM runs WHERE session_id=? ORDER BY rowid').all(sessionId) as { json: string }[]).map(r => port.run(r.json));
 }
 
+/** `errorRef` words `error`: a patch that writes the message without naming its ref leaves no ref behind. */
+const withErrorRef = (patch: Partial<Run>): Partial<Run> => 'error' in patch && !('errorRef' in patch) ? { ...patch, errorRef: undefined } : patch;
+
 export function updateRun(port: StorePort, id: string, patch: Partial<Run>): IdentifiedRun {
-  const item = port.identified({ ...getRun(port, id), ...patch, id, updatedAt: now() });
+  const item = port.identified({ ...getRun(port, id), ...withErrorRef(patch), id, updatedAt: now() });
   port.replace('runs', id, item);
   port.runChanged(item);
   return item;
@@ -247,7 +250,7 @@ export function transitionNativeRun(port: StorePort, id: string, expectedDeliver
     if (native.delivery === 'uncertain' && isRetiredUnconfirmed(port.getSession(current.sessionId), native)) native.queueReleasedAt = now();
     const run = port.identified({
       ...current,
-      ...runPatch,
+      ...withErrorRef(runPatch),
       id: current.id,
       sessionId: current.sessionId,
       commandId: current.commandId,

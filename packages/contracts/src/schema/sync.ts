@@ -371,6 +371,7 @@ export const InboxEntrySchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   error: z.string().optional(),
+  errorRef: TextRefSchema.optional(),
   diagnostic: z.object({
     code: z.string().optional(),
     message: z.string(),

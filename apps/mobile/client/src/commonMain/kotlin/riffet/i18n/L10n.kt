@@ -106,13 +106,17 @@ object L10n {
         return code?.let { errorText(it, params, message) } ?: message
     }
 
-    /** [serverError] for a [TextRef] that may be absent (an older server sends none): [message] unchanged then. */
-    fun serverError(ref: TextRef?, message: String): String =
-        if (ref == null) message else serverError(ref.code, ref.params.orEmpty().mapValues { it.value.content }, message)
+    /**
+     * A stored message beside its [ref] (`Run.error` and `errorRef`): the text [ref] names, else
+     * [message] as stored. The server attached [ref] to this very message, so its text wins even where
+     * [message] is Chinese.
+     */
+    fun storedText(ref: TextRef?, message: String): String =
+        ref?.let { errorText(it.code, it.params.orEmpty().mapValues { param -> param.value.content }, message) } ?: message
 }
 
 /** The run's failure as shown: the text its `errorRef` names, else `error` as sent. */
-fun Run.localizedError(): String? = error?.let { L10n.serverError(errorRef, it) }
+fun Run.localizedError(): String? = error?.let { L10n.storedText(errorRef, it) }
 
 /** `zh-Hans` or `en`, from the platform's current language setting; read on every access. */
 internal expect fun platformLocale(): String

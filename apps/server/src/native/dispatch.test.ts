@@ -1191,6 +1191,9 @@ describe('NativeDispatcher durable delivery', () => {
     expect(store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'uncertain', stage: 'runtime_exit' } });
     expect(store.getRun(run.id).error).toContain(error);
     expect(store.getRun(run.id).error).toContain('不会自动重发');
+    expect(store.getRun(run.id).errorRef).toEqual({ code: 'RUN_CLI_EXITED', params: { phase: 'startup', detail: error } });
+    // The ref words that message only: a message written without one leaves none behind.
+    expect(store.updateRun(run.id, { error: 'provider text' }).errorRef).toBeUndefined();
   });
 
   it('keeps a Claude receipt observed on connection loss while its PTY lives, then completes it on its turn end, not on idle', async () => {

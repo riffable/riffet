@@ -2,7 +2,7 @@ import type { NativeStatus, NativeWorkbenchEvent, Run, TerminalInfo } from '../.
 import { samePromptText } from '../../../../packages/contracts/src/prompt-match.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
-import { UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
+import { runFailure, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import { isAgentTerminal } from '../terminal/kinds.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { steerTurnEnded } from './lane.js';
@@ -185,7 +185,7 @@ export function watchDeliveries(deps: ActorObservationDeps, runs: readonly Run[]
       if (!unacceptedSteer && (status?.phase === 'busy' || status?.phase === 'attention')) continue;
       deps.store.transitionNativeRun(run.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation',
         diagnostic: { code: 'NATIVE_RECEIPT_TIMEOUT', message: 'The provider receipt did not arrive within the confirmation window', stage: 'confirmation', at: new Date().toISOString() },
-      }, { state: 'interrupted', error: '暂时无法确认是否已发送' });
+      }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
     }
   }
 }
@@ -267,7 +267,7 @@ function reconcileIdleRun(deps: ActorObservationDeps, sessionId: string, runId: 
   deps.idleSince.delete(runId);
   const closed = deps.store.transitionNativeRun(runId, ['observed'], {
     delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...current.native.timings, interruptedAt: now() },
-  }, { state: 'interrupted', error: '会话已回到空闲，但未收到该任务的完成确认，结果未确认；消息已送达，不会重发。' });
+  }, { state: 'interrupted', ...runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'idle' }) });
   if (closed) deps.wakeSoon();
 }
 
@@ -360,7 +360,7 @@ function continueTurn(deps: ActorObservationDeps, sessionId: string, event: Nati
       deps.idleSince.delete(run.id);
       deps.store.transitionNativeRun(run.id, [native.delivery], {
         ...patch, delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...native.timings, interruptedAt: native.timings?.interruptedAt ?? now() },
-      }, { state: 'interrupted', error: '消息已送达，CLI 换了请求继续处理，但未收到完成确认，结果未确认；不会重发。' });
+      }, { state: 'interrupted', ...runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'continued' }) });
     }
     replayTurnOutcome(deps, deps.store.getRun(run.id));
   }
@@ -485,11 +485,11 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
             timings: { ...current.native.timings, observedAt: current.native.timings?.observedAt ?? now(), completedAt: now() },
           }, { state: 'completed', error: undefined });
         } else if (event.type === 'run_failed') {
-          const error = typeof event.data.error === 'string' ? event.data.error.slice(0, 1000) : UNSPECIFIED_NATIVE_RUN_FAILURE;
+          const failure = typeof event.data.error === 'string' ? { error: event.data.error.slice(0, 1000) } : runFailure('RUN_FAILED_UNSPECIFIED');
           deps.store.transitionNativeRun(current.id, [current.native.delivery], {
             delivery: 'failed', stage: 'provider_failed', ...(nativeMessageId ? { nativeMessageId } : {}),
             timings: { ...current.native.timings, completedAt: now() },
-          }, { state: 'failed', error });
+          }, { state: 'failed', ...failure });
         } else {
           const reason = typeof event.data.reason === 'string' ? event.data.reason.slice(0, 1000) : undefined;
           deps.store.transitionNativeRun(current.id, [current.native.delivery], {
@@ -578,7 +578,7 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         && target.turnId !== current.native.nativeTurnId && !earlierTurn(deps, current, target)) {
         deps.store.transitionNativeRun(run.id, ['observed'], {
           delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...current.native.timings, interruptedAt: now() },
-        }, { state: 'interrupted', error: '会话已进入后续任务，但未收到原任务的完成确认；消息已送达，不会重发。' });
+        }, { state: 'interrupted', ...runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'superseded' }) });
         deps.idleSince.delete(run.id);
         deps.wakeSoon();
         continue;
@@ -602,15 +602,15 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         const terminalExited = terminal?.state === 'exited' && !(mayBeRunning && linkedSession.nativeRuntime);
         if (terminalExited) {
           if (current.native?.delivery === 'observed') {
-            deps.store.transitionNativeRun(run.id, ['observed'], { delivery: 'cancelled', stage: 'runtime_exit', timings: { ...current.native.timings, interruptedAt: now() } }, { state: 'interrupted', error: 'CLI 在回复过程中退出，这条回复可能不完整。' });
+            deps.store.transitionNativeRun(run.id, ['observed'], { delivery: 'cancelled', stage: 'runtime_exit', timings: { ...current.native.timings, interruptedAt: now() } }, { state: 'interrupted', ...runFailure('RUN_CLI_EXITED', { phase: 'replying' }) });
           } else {
             const startupError = deps.store.getSession(sessionId).error;
-            deps.store.transitionNativeRun(run.id, ['dispatching', 'input_sent'], { delivery: 'uncertain', stage: 'runtime_exit' }, { state: 'interrupted', error: startupError ? `${startupError} 尚未确认消息是否送达，系统不会自动重发。` : 'Native backend exited before delivery could be confirmed. The message will not be resent automatically.' });
+            deps.store.transitionNativeRun(run.id, ['dispatching', 'input_sent'], { delivery: 'uncertain', stage: 'runtime_exit' }, { state: 'interrupted', ...runFailure('RUN_CLI_EXITED', startupError ? { phase: 'startup', detail: startupError } : { phase: 'unconfirmed' }) });
           }
         } else if (mayBeRunning && current.native?.delivery !== 'observed') {
           deps.store.transitionNativeRun(run.id, ['dispatching', 'input_sent', 'observed'], {
             delivery: 'uncertain', stage: 'runtime_exit',
-          }, { state: 'interrupted', error: 'Native backend connection was lost while its process may still be running. The message will not be resent automatically.' });
+          }, { state: 'interrupted', ...runFailure('RUN_CONNECTION_LOST') });
         }
       }
       reconcileIdleRun(deps, sessionId, run.id, message.status);
