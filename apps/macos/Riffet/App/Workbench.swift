@@ -261,6 +261,8 @@ final class Workbench {
     /// Text a system entry hands to the next quick chat composer, consumed once.
     var quickChatPrefill = ""
     private(set) var quickChatPrefillToken = 0
+    /// Items of a share the extension could not read; shown beside the composer until that draft is sent or cleared.
+    var sharedSkipped = 0
     /// Where the open transcript scrolls next (a search hit, a saved reply).
     var focus: TranscriptFocus?
     /// 会话内查找 of the open conversation (`SessionFind`), and a counter that moves the caret to its field.
@@ -904,11 +906,12 @@ final class Workbench {
 
     /// Opens the quick-chat tab with text supplied by a system entry, or the task composer
     /// when an older server has no quick-chat project.
-    func openQuickChat(prefill: String = "") {
+    func openQuickChat(prefill: String = "", skipped: Int = 0) {
         if role == .window {
-            showInMain { $0.openQuickChat(prefill: prefill) }
+            showInMain { $0.openQuickChat(prefill: prefill, skipped: skipped) }
             return
         }
+        sharedSkipped = skipped
         quickChatPrefill = prefill
         quickChatPrefillToken += 1
         showHome(projectId: quickChatProject?.id)

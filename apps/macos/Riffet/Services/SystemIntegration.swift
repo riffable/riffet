@@ -99,17 +99,19 @@ enum URLRouter {
             }
         case "new":
             let prompt = sharedPrompt(query)
+            let skipped = sharedSkipped(query)
             guard let name = query["project"] else {
-                QuickPrompt.show(prefill: prompt)
+                QuickPrompt.show(prefill: prompt, skipped: skipped)
                 break
             }
             AppModel.shared.whenReady { workbench in
                 if let project = workbench.projects.first(where: { $0.name == name || $0.cwd == name || $0.id == name }) {
                     WindowRouter.shared.showMain()
+                    workbench.sharedSkipped = skipped
                     workbench.showHome(projectId: project.id)
                     UserDefaults.standard.set(prompt, forKey: "riffet.draft.home")
                 } else {
-                    QuickPrompt.show(prefill: prompt)
+                    QuickPrompt.show(prefill: prompt, skipped: skipped)
                 }
             }
         default:
@@ -118,7 +120,7 @@ enum URLRouter {
     }
 
     /// Rebuilds the share extension's prompt. Its payload keeps content and structure separate
-    /// (`prompt`, `links`, `files`, `truncated`), so the labels shown around them are localized here,
+    /// (`prompt`, `links`, `files`, `truncated`, `skipped`), so the labels shown around them are localized here,
     /// in the app's own language, instead of being frozen into the link by the extension.
     static func sharedPrompt(_ query: [String: String]) -> String {
         var prompt = query["prompt"] ?? ""
@@ -132,6 +134,11 @@ enum URLRouter {
             prompt += (prompt.isEmpty ? "" : "\n\n") + String(localized: "相关文件：\n") + list
         }
         return prompt
+    }
+
+    /// How many shared items the extension could not read; absent or malformed means none.
+    static func sharedSkipped(_ query: [String: String]) -> Int {
+        max(0, Int(query["skipped"] ?? "") ?? 0)
     }
 }
 

@@ -177,6 +177,8 @@ struct HomeView: View {
             }
             .onDisappear { composer.flushDraft() }
             .onChange(of: workbench.quickChatPrefillToken) { _, _ in applyPrefill() }
+            // The notice belongs to the shared draft: once that draft is cleared it says nothing about the next one.
+            .onChange(of: composer.text.isEmpty) { _, empty in if empty { workbench.sharedSkipped = 0 } }
             .onChange(of: quickChat) { _, _ in error = nil; catalogError = nil }
             .sheet(isPresented: $browsing) {
                 DirectoryBrowser(workbench: workbench) { path in
@@ -319,6 +321,10 @@ struct HomeView: View {
                 }
             }
 
+            if workbench.sharedSkipped > 0 {
+                NoticeBar(tone: .warning, symbol: "exclamationmark.triangle", text: String(localized: "有 \(workbench.sharedSkipped) 项未能读取")) {}
+                    .padding(.top, Space.sm)
+            }
             status
                 .font(.riffet(size: S(12)))
                 .padding(.top, Space.sm)
@@ -730,6 +736,7 @@ struct HomeView: View {
         creating = true
         prewarm.sent()
         workbench.homeCreationError = nil
+        workbench.sharedSkipped = 0
         error = nil
         let intent = workbench.creationNavigationIntent
         let rememberSelection = pendingCreation == nil

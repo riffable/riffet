@@ -5976,6 +5976,28 @@
         }
       }
     },
+    "有 %lld 项未能读取": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item couldn't be read"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items couldn't be read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "…（已截断）": {
       "localizations": {
         "en": {

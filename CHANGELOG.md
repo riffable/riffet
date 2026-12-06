@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The Mac share extension now says how many shared items it could not read, beneath the new-task composer, instead of handing on the rest as if it were the whole share.
 - With Cursor conversations open, Riffet no longer reopens each conversation store on every poll or waits up to two seconds on one Cursor is writing, which could stall every conversation for seconds at a time.
 - When Claude Code falls back to another model mid-conversation (such as a safeguard fallback), the composer's model button switches to the model actually answering with a warning icon, the model menu and session details show the requested model and reason, and the transcript marks the switch point and affected replies (Web).
 - Settings, member configuration, and plugin settings put white cards on a light grey floor, so the cards stand apart without a frame around every one. Model providers are one list instead of a card each, with the model count beside the arrow and the host on the second line. A row lights up on an inset rounded plate on hover, as in the sidebar (Web).

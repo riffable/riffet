@@ -86,4 +86,14 @@ final class LocalBoundaryTests: XCTestCase {
         }
         XCTAssertEqual(URLRouter.sharedPrompt([:]), "")
     }
+
+    /// A share whose attachments were partly unreadable is not complete: the count reaches the app,
+    /// and an absent or malformed one means nothing was lost.
+    @MainActor
+    func testSharedSkippedCarriesTheUnreadCount() {
+        XCTAssertEqual(URLRouter.sharedSkipped(["prompt": "x", "skipped": "2"]), 2)
+        XCTAssertEqual(URLRouter.sharedSkipped(["prompt": "x"]), 0)
+        XCTAssertEqual(URLRouter.sharedSkipped(["skipped": "-1"]), 0)
+        XCTAssertEqual(URLRouter.sharedSkipped(["skipped": "many"]), 0)
+    }
 }
