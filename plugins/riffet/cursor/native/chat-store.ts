@@ -238,7 +238,7 @@ interface SharedChatDb {
   idleTimer: NodeJS.Timeout | undefined;
 }
 
-// perf-rules: allow ref-counted read-only SQLite handles closed on last release or CURSOR_CHAT_CACHE_BUDGET.idleDbCloseMs
+// perf-rules: allow read-only SQLite handles; unreferenced ones close on CURSOR_CHAT_CACHE_BUDGET.idleDbCloseMs or beyond maxIdleDbs (LRU)
 const sharedChatDbs = new Map<string, SharedChatDb>();
 // perf-rules: allow global LRU bounded by CURSOR_CHAT_CACHE_BUDGET.maxEntries and maxBytes
 const sharedMessageCache = new Map<string, { value: ChatMessage | null; bytes: number }>();
@@ -253,6 +253,8 @@ function dropSharedChatDb(entry: SharedChatDb): void {
 }
 
 function touchSharedChatDb(entry: SharedChatDb): void {
+  // Map order is recency: the first unreferenced entries are the least recently used.
+  if (sharedChatDbs.get(entry.path) === entry) { sharedChatDbs.delete(entry.path); sharedChatDbs.set(entry.path, entry); }
   if (entry.idleTimer) clearTimeout(entry.idleTimer);
   entry.idleTimer = setTimeout(() => dropSharedChatDb(entry), CURSOR_CHAT_CACHE_BUDGET.idleDbCloseMs);
   entry.idleTimer.unref();
@@ -267,10 +269,9 @@ function acquireSharedChatDb(path: string, reader: ChatReader): SharedChatDb | u
   }
   if (!existsSync(path)) return undefined;
   let db: DatabaseSync;
-  try { db = new DatabaseSync(path, { readOnly: true, timeout: 2000 }); }
+  try { db = new DatabaseSync(path, { readOnly: true, timeout: CURSOR_CHAT_CACHE_BUDGET.busyTimeoutMs }); }
   catch { return undefined; }
   try {
-    try { db.exec(`PRAGMA cache_size=-${CURSOR_CHAT_CACHE_BUDGET.dbCacheKiB};`); } catch { /* read-only pragma is best-effort */ }
     const entry: SharedChatDb = {
       path,
       db,
@@ -288,9 +289,26 @@ function acquireSharedChatDb(path: string, reader: ChatReader): SharedChatDb | u
   }
 }
 
+/** A busy or locked read leaves the handle sound; the caller sees "not read" and the next poll retries it. */
+function dropUnlessBusy(entry: SharedChatDb, error: unknown): void {
+  const code = (error as { errcode?: number } | undefined)?.errcode;
+  if (code !== 5 && code !== 6) dropSharedChatDb(entry);
+}
+
+/**
+ * The last reader leaving does not close the handle: pollers open a chat, read, and close it every tick,
+ * and a fresh open pays the WAL index recovery again (and waits on a busy Cursor writer). The idle timer
+ * closes it; `maxIdleDbs` bounds how many unreferenced handles wait for that.
+ */
 function releaseSharedChatDb(entry: SharedChatDb, reader: ChatReader): void {
   entry.refs.delete(reader);
-  if (entry.refs.size === 0) dropSharedChatDb(entry);
+  if (entry.refs.size > 0) return;
+  let idle = 0;
+  for (const other of sharedChatDbs.values()) if (other.refs.size === 0) idle += 1;
+  for (const other of [...sharedChatDbs.values()]) {
+    if (idle <= CURSOR_CHAT_CACHE_BUDGET.maxIdleDbs) break;
+    if (other.refs.size === 0) { dropSharedChatDb(other); idle -= 1; }
+  }
 }
 
 export class ChatReader {
@@ -328,8 +346,8 @@ export class ChatReader {
       const text = /^[0-9a-f]+$/i.test(row.value) ? Buffer.from(row.value, 'hex').toString('utf8') : row.value;
       const parsed = JSON.parse(text) as ChatMeta;
       return typeof parsed.agentId === 'string' ? parsed : undefined;
-    } catch {
-      dropSharedChatDb(entry);
+    } catch (error) {
+      dropUnlessBusy(entry, error);
       return undefined;
     }
   }
@@ -519,8 +537,8 @@ export class ChatReader {
       entry.blobStmt ??= entry.db.prepare('SELECT data FROM blobs WHERE id=?');
       const row = entry.blobStmt.get(id) as { data?: Uint8Array } | undefined;
       return row?.data;
-    } catch {
-      dropSharedChatDb(entry);
+    } catch (error) {
+      dropUnlessBusy(entry, error);
       return undefined;
     }
   }

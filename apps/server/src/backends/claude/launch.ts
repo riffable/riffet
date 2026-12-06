@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { runCliProbe } from '../shared/cli-check.js';
-import { realpathSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { NativeBackendId, NativeInteraction, NativeStatus, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
@@ -372,13 +371,28 @@ export function permissionArgs(permission?: string): string[] {
   return ['--permission-mode', permission];
 }
 
+const BINARY_KEY_TTL_MS = 5_000;
+// perf-rules: allow one entry per executable path, expires after BINARY_KEY_TTL_MS and is capped at 16
+const binaryKeys = new Map<string, { key: string; at: number }>();
+
+/** Real path and mtime of `executable`, read off the event loop and reused for a few seconds (sends call this each time). */
+async function binaryKey(executable: string): Promise<string> {
+  const known = binaryKeys.get(executable);
+  if (known && Date.now() - known.at < BINARY_KEY_TTL_MS) return known.key;
+  let key = executable;
+  try { const real = await realpath(executable); key = `${real}@${(await stat(real)).mtimeMs}`; } catch { /* a bare command name: the path is the key */ }
+  binaryKeys.delete(executable);
+  binaryKeys.set(executable, { key, at: Date.now() });
+  while (binaryKeys.size > 16) binaryKeys.delete(binaryKeys.keys().next().value!);
+  return key;
+}
+
 /**
  * `--version` and `--help` of the CLI at `executable`. Kept per installed binary (its real path and modification time),
  * not per path: Claude Code updates itself behind the same command, and its version gates what is driven on its screen.
  */
 export async function runHelp(executable: string): Promise<ClaudeCliProbe> {
-  let key = executable;
-  try { const real = realpathSync(executable); key = `${real}@${statSync(real).mtimeMs}`; } catch { /* a bare command name: the path is the key */ }
+  const key = await binaryKey(executable);
   const cached = probes.get(key);
   if (cached) return cached;
   const runStub = async (args: string[], maxBuffer: number) => {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { OUTPUT_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { FileChangeStatus, FileSnapshotRecord } from '../../../../../packages/contracts/src/sync.js';
@@ -223,8 +223,8 @@ const deadline = <T>(task: Promise<T>, ms: number): Promise<T | undefined> => ne
 });
 
 /** `root` written the way `cwd` reaches it, so paths start with the project directory the conversation knows. */
-function spelled(cwd: string, root: string): string {
-  try { return resolve(cwd, relative(realpathSync(cwd), root)); } catch { return root; }
+async function spelled(cwd: string, root: string): Promise<string> {
+  try { return resolve(cwd, relative(await realpath(cwd), root)); } catch { return root; }
 }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 24);
@@ -296,10 +296,12 @@ export class WorkspaceObserver {
       if (!repo || repo.pausedUntil > Date.now()) return undefined;
       return await this.queue(repo, async () => {
         if (gaveUp) return undefined;
+        // Resolved before the snapshot, so the `gaveUp` check below stays the last thing awaited before the window opens.
+        const shown = await spelled(cwd, repo.root);
         const tree = await this.snapshot(repo);
         if (!tree || gaveUp) return undefined;
         const taken: Window = {
-          key, repo, seq: repo.seq, shown: spelled(cwd, repo.root), cwd,
+          key, repo, seq: repo.seq, shown, cwd,
           ...(command !== undefined ? { command } : {}),
           ...(scope !== undefined ? { scope } : {}),
           startedAt: Date.now(), held: [],

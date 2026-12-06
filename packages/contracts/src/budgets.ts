@@ -463,8 +463,13 @@ export const CURSOR_CHAT_CACHE_BUDGET = {
   maxBytes: 16 * MIB,
   /** Close a shared read-only `store.db` handle after this long without reads even if a caller did not close it. */
   idleDbCloseMs: 60_000,
-  /** SQLite page cache ceiling (KiB) per shared Cursor `store.db` handle. */
-  dbCacheKiB: 2_048,
+  /** Shared handles kept open with no reader attached, so the next poll reuses them; least recently used closes first. */
+  maxIdleDbs: 16,
+  /**
+   * SQLite busy timeout for reads on the server's main thread; a read that times out is retried on the next poll.
+   * Several chats are read in one tick, so this stays well under `loop-health`'s 250 ms stall threshold.
+   */
+  busyTimeoutMs: 50,
 } as const;
 
 /** Extra tmux rows read only when a visible Cursor approval needs its preview or batch header. */
