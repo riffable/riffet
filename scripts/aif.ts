@@ -247,6 +247,30 @@ const bodyAnchors = (body: string) => [
   ...[...body.matchAll(/`([\w.-]+(?:\/[\w.-]+)*(?:\.(?:ts|tsx|mts|mjs|swift|kt|json|md)|\/))`/g)].map((match) => match[1]!),
 ];
 
+/**
+ * Negative anchors in Markdown: `<!-- absent: file#symbol -->` (one or more refs, space-separated) after a statement
+ * that something is not implemented. The check fails once a ref resolves, by the same rule as a positive anchor, so
+ * the statement is updated when the code lands.
+ */
+function absentAnchorProblems(files: string[]): string[] {
+  const problems: string[] = [];
+  for (const file of files) {
+    if (!file.endsWith('.md') || /^(ref\/|CHANGELOG(\.zh-CN)?\.md$)|(^|\/)node_modules\//.test(file) || !existsSync(join(root, file))) continue;
+    let fence: string | null = null;
+    readFileSync(join(root, file), 'utf8').split('\n').forEach((text, at) => {
+      const marker = /^\s*(```+|~~~+)/.exec(text);
+      if (marker) { fence = !fence ? marker[1]![0]! : marker[1]![0] === fence ? null : fence; return; }
+      if (fence) return;
+      for (const [, list] of text.matchAll(/<!--\s*absent:\s*([^>]*?)\s*-->/g)) {
+        const refs = list!.split(/\s+/).filter(Boolean);
+        if (!refs.length) problems.push(`${file}:${at + 1}: absent anchor names nothing`);
+        for (const ref of refs) if (anchorProblem(ref, '.') === null) problems.push(`${file}:${at + 1}: 文档称未实现，但 ${ref} 已存在，更新这条说法`);
+      }
+    });
+  }
+  return problems;
+}
+
 function scope(paths: string[]): { files: string[]; note?: string } {
   if (paths.length) {
     const all = tracked();
@@ -488,6 +512,7 @@ function check(args: string[]) {
       for (const token of command.split(/\s+/).filter((token) => /^(apps|packages|scripts)\//.test(token))) if (!existsSync(join(root, token))) problems.push(`${module.doc}: verify names ${token}, which does not exist`);
     }
   }
+  problems.push(...absentAnchorProblems(files));
   for (const file of files) {
     if (!COVERED.some((prefix) => file.startsWith(prefix)) || !SOURCE.test(file) || TEST.test(file) || !existsSync(join(root, file))) continue;
     if (isGeneratedSource(file, readFileSync(join(root, file), 'utf8'))) continue;
