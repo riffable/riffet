@@ -63,6 +63,17 @@ for (const { label, base } of catalogs) {
       if (value.duplicate) problems.push(`${label} ${locale}: ${key} is defined more than once (${value.file})`);
     }
   }
+  // Compose Resources substitutes only positional arguments (`%1$d`, `%2$s`); a bare `%d` or `%s`
+  // is shown literally. The Android host catalogs go through String.format and are not affected.
+  if (label === 'compose') {
+    for (const [locale, entries] of Object.entries(catalogsByLocale)) {
+      for (const [key, value] of entries) {
+        if (/%(?!%|\d+\$)[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z]/.test(value.text)) {
+          problems.push(`${label} ${locale}: ${key} uses a format specifier without a position; Compose Resources leaves it unreplaced, write %1$d / %1$s (${value.file})`);
+        }
+      }
+    }
+  }
   const [source, english] = locales.map(locale => catalogsByLocale[locale]);
   total += source.size;
   // A catalog without `values-en` (the app module's brand-only resources) still gets the duplicate

@@ -63,6 +63,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On Android, the line counting a conversation's running subagents and workflows shows the number instead of a literal %d.
 - With the interface in English, the reason a message was not sent or could not be confirmed now appears in English (Web, Mac, iPhone); the few such reasons that existed only in English appear in Chinese in the Chinese interface.
 - Antigravity sessions show output tokens while working, updated as each step finishes, and its usage statistics are attributed to the run that used them.
 - After a Cursor turn ends, its token count uses the provider's count, reasoning included; it used to stay an estimate from the visible text, usually too low.
