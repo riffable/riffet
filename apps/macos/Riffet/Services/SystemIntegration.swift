@@ -120,7 +120,7 @@ enum URLRouter {
     /// Rebuilds the share extension's prompt. Its payload keeps content and structure separate
     /// (`prompt`, `links`, `files`, `truncated`), so the labels shown around them are localized here,
     /// in the app's own language, instead of being frozen into the link by the extension.
-    private static func sharedPrompt(_ query: [String: String]) -> String {
+    static func sharedPrompt(_ query: [String: String]) -> String {
         var prompt = query["prompt"] ?? ""
         if query["truncated"] == "1" { prompt += String(localized: "…（已截断）") }
         if let links = query["links"], !links.isEmpty {
