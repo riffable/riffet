@@ -233,7 +233,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
   const previewLabel = preview ? t`显示源码` : t({ message: '渲染预览', context: 'session-render-preview-toggle' });
   const highlightPending = language && code.length > 0 && cached === undefined && !(rendered?.language === language && rendered.code === code);
   return (
-    <div ref={frame} data-print-pending={printing && !previewing && ((mathFence && !mathModules) || highlightPending) ? '' : undefined} className="md-code group/code my-3 overflow-hidden rounded-lg bg-subtle first:mt-0">
+    <div ref={frame} data-print-pending={printing && !previewing && ((mathFence && !mathModules) || highlightPending) ? '' : undefined} className="md-code group/code my-3 overflow-hidden rounded-container bg-subtle first:mt-0">
       {/*
         The header is its own surface (`bg-muted`), not the block's (`bg-subtle`): with one
         background the language and the buttons sat on the code itself and the 1px rule under them
@@ -251,7 +251,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
                 type="button"
                 aria-pressed={preview}
                 aria-label={previewLabel}
-                className={cn('inline-flex h-6 items-center rounded-sm px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
+                className={cn('inline-flex h-6 items-center rounded-small px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
                 onClick={() => setPreview(!preview)}
               >
                 {preview ? <IconPencilLine className="size-3.5" /> : <IconEye className="size-3.5" />}
@@ -263,7 +263,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
               type="button"
               aria-pressed={wrapped}
               aria-label={wrapped ? t`取消自动换行` : t`自动换行`}
-              className={cn('inline-flex h-6 items-center rounded-sm px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
+              className={cn('inline-flex h-6 items-center rounded-small px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
               onClick={() => setWrapped(!wrapped)}
             >
               <IconWrapText className="size-3.5" />

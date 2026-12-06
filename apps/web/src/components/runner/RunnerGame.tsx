@@ -124,7 +124,7 @@ export function RunnerGame({ className, height = 200, globalKeys, hold, finished
       data-runner
       role="application"
       aria-label={t`黑马跑酷`}
-      className={cn('relative w-full select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-focus', hold && 'opacity-40', className)}
+      className={cn('relative w-full select-none rounded-container outline-none focus-visible:ring-2 focus-visible:ring-focus', hold && 'opacity-40', className)}
       style={{ height }}
       onKeyDown={onKeyDown}
       onKeyUp={(event) => { if (isJump(event.code)) release(); }}

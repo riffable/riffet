@@ -24,15 +24,15 @@ function Thumb({ option, selected }: { option: SessionSideOption; selected: bool
   return (
     <span className={thumbFrame(selected)}>
       <ThumbSidebar />
-      <span className="relative flex flex-1 gap-[5px] rounded-md bg-bg p-[5px]">
+      <span className="relative flex flex-1 gap-[5px] rounded-control bg-bg p-[5px]">
         <span className="flex flex-1 flex-col items-center gap-1 pt-0.5">
-          {['70%', '52%', '64%', '40%'].map((width, row) => <i key={row} className="h-[3px] rounded-sm bg-active" style={{ width }} />)}
+          {['70%', '52%', '64%', '40%'].map((width, row) => <i key={row} className="h-[3px] rounded-xs bg-active" style={{ width }} />)}
         </span>
         {option === 'overview'
           ? (
             <span className="flex w-[28%] flex-col gap-[3px] pt-0.5">
-              {[0, 1, 2].map((row) => <i key={row} className={cn('h-[3px] rounded-sm', row === 2 ? 'bg-fg-4' : 'bg-active')} />)}
-              <i className="mt-1 h-[3px] w-3/4 rounded-sm bg-active" />
+              {[0, 1, 2].map((row) => <i key={row} className={cn('h-[3px] rounded-xs', row === 2 ? 'bg-fg-4' : 'bg-active')} />)}
+              <i className="mt-1 h-[3px] w-3/4 rounded-xs bg-active" />
             </span>
           )
           : (

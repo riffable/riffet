@@ -212,13 +212,13 @@ function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void
  * A member row's tools sit on a navigation row, not a list item: they take the list header's weight
  * (smaller glyph, `fg-4`, color-only hover) so three of them do not outweigh the name.
  */
-const quietRowTool = 'grid size-6 shrink-0 place-items-center rounded-sm text-fg-4 transition-colors hover:text-fg-2 data-[state=open]:text-fg-2';
+const quietRowTool = 'grid size-6 shrink-0 place-items-center rounded-small text-fg-4 transition-colors hover:text-fg-2 data-[state=open]:text-fg-2';
 
 export function RowMenu({ children, label, quiet = false }: { children: ReactNode; label: string; quiet?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} onClick={(event) => event.stopPropagation()} className={quiet ? quietRowTool : 'grid size-6 shrink-0 place-items-center rounded-sm text-fg-3 hover:bg-active hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg'}>
+        <button type="button" aria-label={label} onClick={(event) => event.stopPropagation()} className={quiet ? quietRowTool : 'grid size-6 shrink-0 place-items-center rounded-small text-fg-3 hover:bg-active hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg'}>
           <IconEllipsis className={quiet ? 'size-3.5' : 'size-4'} />
         </button>
       </DropdownMenuTrigger>
@@ -409,7 +409,7 @@ const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobi
       onClick={() => onToggle(project.id)}
       onKeyDown={(event) => activateOnKey(event, () => onToggle(project.id))}
       className={cn(
-        'group/row flex h-8 cursor-default items-center gap-2 rounded-md outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11',
+        'group/row flex h-8 cursor-default items-center gap-2 rounded-control outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11',
         mobile ? cn('px-2.5 text-sm text-fg-2', activeProject && 'bg-active text-fg') : cn('px-2 text-xs font-medium text-fg-3 hover:text-fg-2', activeProject && 'bg-active text-fg hover:text-fg'),
         project.archivedAt && 'opacity-60',
       )}
@@ -440,7 +440,7 @@ const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobi
               <DropdownMenuItem disabled={serverOffline} onSelect={() => onProjectAction(project, 'archive')}>{project.archivedAt ? <><IconArchiveRestore /><Trans>恢复项目</Trans></> : <><IconArchive /><Trans>归档项目</Trans></>}</DropdownMenuItem>
             </RowMenu>
           )}
-          <Tip label={t`在此目录新建会话`}><button type="button" aria-label={t`在“${project.name}”中新建会话`} onClick={(event) => { event.stopPropagation(); onNewSession(project); }} className="grid size-6 place-items-center rounded-sm text-fg-3 hover:bg-active hover:text-fg"><IconPlus className="size-4" /></button></Tip>
+          <Tip label={t`在此目录新建会话`}><button type="button" aria-label={t`在“${project.name}”中新建会话`} onClick={(event) => { event.stopPropagation(); onNewSession(project); }} className="grid size-6 place-items-center rounded-small text-fg-3 hover:bg-active hover:text-fg"><IconPlus className="size-4" /></button></Tip>
         </span>
       </span>
     </div>
@@ -454,7 +454,7 @@ function FoldRow({ hidden, mobile, onClick }: { hidden?: number; mobile: boolean
     <button
       type="button"
       onClick={onClick}
-      className={cn('flex h-7 w-full items-center gap-2 rounded-md text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-2', mobile ? 'px-2.5' : 'px-2')}
+      className={cn('flex h-7 w-full items-center gap-2 rounded-control text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-2', mobile ? 'px-2.5' : 'px-2')}
     >
       <span className="grid size-4 shrink-0 place-items-center text-fg-4">
         {hiddenCount ? <IconEllipsis className="size-3.5" /> : <IconChevronRight className="-rotate-90 size-3.5" />}
@@ -899,7 +899,7 @@ export function Sidebar(props: Props) {
   const offlineBanner = props.stale?.mode === 'offline' && (
     <Notice
       tone="warning"
-      className="mx-2 mb-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+      className="mx-2 mb-1 items-center gap-2 px-2.5 py-1.5 text-xs"
       action={
         <Button size="xs" variant="quiet" className="h-5 shrink-0 px-1.5 text-warning hover:bg-warning/15 hover:text-warning" onClick={() => lists.retryConnection()}>
           <Trans>重试</Trans>
@@ -916,7 +916,7 @@ export function Sidebar(props: Props) {
     <Notice
       tone="danger"
       role="alert"
-      className="mx-2 mb-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+      className="mx-2 mb-1 items-center gap-2 px-2.5 py-1.5 text-xs"
       action={
         <Button size="xs" variant="quiet" className="h-5 shrink-0 px-1.5 text-danger hover:bg-danger/15 hover:text-danger" onClick={() => lists.retryConnection()}>
           <Trans>重试</Trans>
@@ -930,7 +930,7 @@ export function Sidebar(props: Props) {
   // Over an unencrypted connection this browser's page and cookie can be read and replaced on the way (docs/TRANSPORT-SECURITY.md §4).
   const insecure = useLists((state) => state.access?.secure === false ? (state.access.capabilities.includes('chat') ? 'chat' : 'read') : undefined);
   const insecureBanner = insecure && (
-    <Notice tone="warning" className="mx-2 mb-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs">{insecure === 'read' ? t`未加密连接，只能查看` : t`未加密连接`}</Notice>
+    <Notice tone="warning" className="mx-2 mb-1 items-center gap-2 px-2.5 py-1.5 text-xs">{insecure === 'read' ? t`未加密连接，只能查看` : t`未加密连接`}</Notice>
   );
 
   const serverFiltered = hasLinkedServers && serverFilter !== 'relevant';
@@ -999,7 +999,7 @@ export function Sidebar(props: Props) {
                   <ServerAction>
                     {({ offline }) => (
                       <Tip label={t`新建成员`} disabled={offline}>
-                        <button type="button" aria-label={t`新建成员`} disabled={offline} onClick={props.onCreateMember} className="grid size-6 place-items-center rounded-sm text-fg-3 hover:bg-hover hover:text-fg disabled:opacity-50">
+                        <button type="button" aria-label={t`新建成员`} disabled={offline} onClick={props.onCreateMember} className="grid size-6 place-items-center rounded-small text-fg-3 hover:bg-hover hover:text-fg disabled:opacity-50">
                           <IconPlus className="size-3.5" />
                         </button>
                       </Tip>
@@ -1142,7 +1142,7 @@ export function Sidebar(props: Props) {
                 aria-pressed={searchVisible}
                 onClick={toggleSearch}
                 className={cn(
-                  'grid size-6 place-items-center rounded-sm transition-colors hover:bg-hover hover:text-fg',
+                  'grid size-6 place-items-center rounded-small transition-colors hover:bg-hover hover:text-fg',
                   searchVisible ? 'bg-active text-fg' : 'text-fg-4',
                 )}
               >
@@ -1156,7 +1156,7 @@ export function Sidebar(props: Props) {
                     type="button"
                     aria-label={t`显示与筛选`}
                     className={cn(
-                      'relative grid size-6 place-items-center rounded-sm transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg',
+                      'relative grid size-6 place-items-center rounded-small transition-colors hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg',
                       activeFilterCount > 0 ? 'bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent' : 'text-fg-4',
                     )}
                   >
@@ -1209,7 +1209,7 @@ export function Sidebar(props: Props) {
               </DropdownMenuContent>
             </DropdownMenu>
             {layout === 'project' && (
-              <Tip label={t`添加项目`}><button type="button" aria-label={t`添加项目`} onClick={props.onAddProject} className="grid size-6 place-items-center rounded-sm text-fg-4 transition-colors hover:bg-hover hover:text-fg"><IconFolderPlus className="size-3.5" /></button></Tip>
+              <Tip label={t`添加项目`}><button type="button" aria-label={t`添加项目`} onClick={props.onAddProject} className="grid size-6 place-items-center rounded-small text-fg-4 transition-colors hover:bg-hover hover:text-fg"><IconFolderPlus className="size-3.5" /></button></Tip>
             )}
           </div>
         </div>
@@ -1236,32 +1236,32 @@ export function Sidebar(props: Props) {
         {activeFilterCount > 0 && (
           <div className="mb-1 flex flex-wrap items-center gap-1 px-2">
             {serverFiltered && (
-              <span className="inline-flex h-6 items-center gap-1 rounded-sm bg-accent-soft pl-2 pr-1 text-xs text-accent">
+                <span className="inline-flex h-6 items-center gap-1 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-accent">
                 {serverFilter === 'all' ? <IconLink className="size-3" /> : serverFilter === 'local' ? <IconLaptop className="size-3" /> : <IconServer className="size-3" />}
                 {serverFilter === 'all' ? <Trans>全部服务器</Trans> : serverFilter === 'local' ? <Trans>仅本机</Trans> : peerServers.find((item) => item.id === serverFilter)?.name}
-                <button type="button" aria-label={t`恢复默认服务器范围`} onClick={() => setServerFilter('relevant')} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
+                <button type="button" aria-label={t`恢复默认服务器范围`} onClick={() => setServerFilter('relevant')} className="grid size-4 place-items-center rounded-piece hover:bg-accent/15"><IconX className="size-3" /></button>
               </span>
             )}
             {activeOnly && (
-              <span className="inline-flex h-6 items-center gap-1 rounded-sm bg-accent-soft pl-2 pr-1 text-xs text-accent">
+                <span className="inline-flex h-6 items-center gap-1 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-accent">
                 <Trans>仅进行中</Trans>
-                <button type="button" aria-label={t`取消仅进行中筛选`} onClick={() => setActiveOnly(false)} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
+                <button type="button" aria-label={t`取消仅进行中筛选`} onClick={() => setActiveOnly(false)} className="grid size-4 place-items-center rounded-piece hover:bg-accent/15"><IconX className="size-3" /></button>
               </span>
             )}
             {unreadOnly && (
-              <span className="inline-flex h-6 items-center gap-1 rounded-sm bg-accent-soft pl-2 pr-1 text-xs text-accent">
+                <span className="inline-flex h-6 items-center gap-1 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-accent">
                 <Trans>只看未读</Trans>
-                <button type="button" aria-label={t`取消只看未读筛选`} onClick={() => setUnreadOnly(false)} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
+                <button type="button" aria-label={t`取消只看未读筛选`} onClick={() => setUnreadOnly(false)} className="grid size-4 place-items-center rounded-piece hover:bg-accent/15"><IconX className="size-3" /></button>
               </span>
             )}
             {showArchived && (
-              <span className="inline-flex h-6 items-center gap-1 rounded-sm bg-accent-soft pl-2 pr-1 text-xs text-accent">
+                <span className="inline-flex h-6 items-center gap-1 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-accent">
                 <Trans>已归档</Trans>
-                <button type="button" aria-label={t`隐藏已归档`} onClick={() => setShowArchived(false)} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button>
+                <button type="button" aria-label={t`隐藏已归档`} onClick={() => setShowArchived(false)} className="grid size-4 place-items-center rounded-piece hover:bg-accent/15"><IconX className="size-3" /></button>
               </span>
             )}
             {filterTag && (
-              <span className="inline-flex h-6 items-center gap-1 rounded-sm bg-accent-soft pl-2 pr-1 text-xs text-accent"><IconTag className="size-3" />{filterTag}<button type="button" aria-label={t({ message: '清除筛选', context: 'workbench-clear-filter' })} onClick={() => setFilterTag('')} className="grid size-4 place-items-center rounded hover:bg-accent/15"><IconX className="size-3" /></button></span>
+                <span className="inline-flex h-6 items-center gap-1 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-accent"><IconTag className="size-3" />{filterTag}<button type="button" aria-label={t({ message: '清除筛选', context: 'workbench-clear-filter' })} onClick={() => setFilterTag('')} className="grid size-4 place-items-center rounded-piece hover:bg-accent/15"><IconX className="size-3" /></button></span>
             )}
           </div>
         )}
@@ -1288,7 +1288,7 @@ export function Sidebar(props: Props) {
             type="button"
             onClick={() => props.onOpenSearch({ query: needle, mode: 'content' })}
             className={cn(
-              'mt-1 flex w-full items-center gap-2 rounded-md text-left text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg',
+              'mt-1 flex w-full items-center gap-2 rounded-control text-left text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg',
               mobile ? 'min-h-11 px-2.5' : 'h-8 px-2',
             )}
           >

@@ -313,8 +313,8 @@ export function SortableList<T extends string>({
   };
 
   const draggingClass = variant === 'outset'
-    ? 'data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:-mx-2 data-[dragging]:rounded-md data-[dragging]:bg-elevated data-[dragging]:px-2 data-[dragging]:shadow-pop'
-    : 'data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:cursor-grabbing data-[dragging]:rounded-md data-[dragging]:bg-elevated data-[dragging]:shadow-pop data-[dragging]:[&_*]:cursor-grabbing';
+    ? 'data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:-mx-2 data-[dragging]:rounded-control data-[dragging]:bg-elevated data-[dragging]:px-2 data-[dragging]:shadow-pop'
+    : 'data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:cursor-grabbing data-[dragging]:rounded-control data-[dragging]:bg-elevated data-[dragging]:shadow-pop data-[dragging]:[&_*]:cursor-grabbing';
 
   return <>
     {ids.map((id) => (
@@ -354,7 +354,7 @@ export function SortHandle({ label, className }: { label: string; className?: st
       aria-label={label}
       onPointerDown={item.start}
       onKeyDown={onKeyDown}
-      className={cn('grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-sm text-fg-4 outline-none transition-colors hover:bg-hover hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus active:cursor-grabbing no-hover:size-11', className)}
+      className={cn('grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-small text-fg-4 outline-none transition-colors hover:bg-hover hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus active:cursor-grabbing no-hover:size-11', className)}
     >
       <IconGripVertical className="size-4" />
     </button>

@@ -179,7 +179,7 @@ export function PanelHost({ project, sessionId, desktop, wide, pageOpen, belowTa
             shown={panelOpen && expanded}
             inert={!panelOpen}
             dockedClassName={cn(
-              'absolute bottom-2 right-2 z-(--z-panel) overflow-hidden rounded-xl transition-[translate,width] duration-[var(--duration-slow)] ease-out-soft [[data-resizing]_&]:transition-none',
+              'absolute bottom-2 right-2 z-(--z-panel) overflow-hidden rounded-card transition-[translate,width] duration-[var(--duration-slow)] ease-out-soft [[data-resizing]_&]:transition-none',
               belowTabStrip ? 'top-11' : 'top-2',
               !maximized ? 'w-(--panel-w)' : sidebarCollapsed ? 'w-[calc(100%-16px)]' : 'w-[calc(100%-var(--sidebar-w)-8px)]',
               panelOpen && expanded ? 'translate-x-0' : 'translate-x-[calc(100%+8px)]',

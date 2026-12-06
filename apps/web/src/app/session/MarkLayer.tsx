@@ -452,7 +452,7 @@ export function MarkLayer({ scrollRef, onDiscuss, onQuote }: { scrollRef: RefObj
           // Pressing a button must not collapse the selection it acts on.
           onMouseDown={(event) => event.preventDefault()}
           className={cn(
-            'absolute z-(--z-menu) flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-0.5 rounded-xl bg-popover p-1 text-fg shadow-pop animate-in fade-in-0 transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+            'absolute z-(--z-menu) flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-0.5 rounded-menu bg-popover p-1 text-fg shadow-pop animate-in fade-in-0 transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
             above && '-translate-y-full',
             !toolbarShown && 'pointer-events-none opacity-0',
           )}

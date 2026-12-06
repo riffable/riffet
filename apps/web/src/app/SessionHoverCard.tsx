@@ -233,7 +233,7 @@ export function SessionHoverCard({
       ref={cardRef}
       role="tooltip"
       style={{ left: initialLeft, top: initialTop }}
-      className="ui-floating-content pointer-events-none fixed z-(--z-tooltip) flex w-68 flex-col gap-2 rounded-xl bg-popover px-3.5 py-3 text-xs text-fg-2 shadow-peek animate-in fade-in-0 duration-[var(--duration-fast)]"
+      className="ui-floating-content pointer-events-none fixed z-(--z-tooltip) flex w-68 flex-col gap-2 rounded-menu bg-popover px-3.5 py-3 text-xs text-fg-2 shadow-peek animate-in fade-in-0 duration-[var(--duration-fast)]"
     >
       <div className="flex items-start gap-1.5">
         {session.terminalHold ? (

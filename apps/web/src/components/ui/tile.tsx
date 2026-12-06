@@ -46,11 +46,11 @@ export function Tile({ layout = 'card', media, title, badge, meta, description, 
     );
   }
   return (
-    <article className={cn('relative flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-elevated p-4 transition-colors hover:border-line-strong', focusRing, className)}>
+    <article className={cn('relative flex min-w-0 flex-col gap-3 rounded-card border border-line bg-elevated p-4 transition-colors hover:border-line-strong', focusRing, className)}>
       <div className="flex min-w-0 items-start gap-3">
         <div className={cn('shrink-0', inactive && 'opacity-50')}>{media}</div>
         <div className="min-w-0 flex-1">
-          <h4 className="flex min-w-0 items-center gap-2">{open('after:rounded-xl')}{badge}</h4>
+          <h4 className="flex min-w-0 items-center gap-2">{open('after:rounded-card')}{badge}</h4>
           {meta && <p className="mt-0.5 truncate text-xs text-fg-3">{meta}</p>}
         </div>
       </div>

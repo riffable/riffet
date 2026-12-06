@@ -421,7 +421,7 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
           aria-label={label}
           disabled={disabled}
           className={cn(
-            'inline-flex h-11 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg md:h-7 md:min-w-7 md:justify-center md:px-1.5 md:text-xs [&_svg]:size-4 [&_svg]:shrink-0',
+            'inline-flex h-11 min-w-0 items-center gap-1.5 rounded-control px-2 text-sm text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg md:h-7 md:min-w-7 md:justify-center md:px-1.5 md:text-xs [&_svg]:size-4 [&_svg]:shrink-0',
             count > 0 && 'text-fg-2',
           )}
         >

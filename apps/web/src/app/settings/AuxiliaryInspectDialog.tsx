@@ -98,7 +98,7 @@ export function AuxiliaryInspectDialog({ open, onOpenChange }: {
                 <Spinner className="size-5" />
               </div>
             ) : data && tab === 'rules' ? (
-              <div className="divide-y divide-line rounded-xl border border-line bg-bg">
+              <div className="divide-y divide-line rounded-card border border-line bg-bg">
                 {data.jobs.map((job) => {
                   const expanded = Boolean(expandedPrompts[job.id]);
                   const promptId = `aux-prompt-${job.id}`;
@@ -133,7 +133,7 @@ export function AuxiliaryInspectDialog({ open, onOpenChange }: {
                         <dd className="leading-relaxed text-fg-2">{job.rules}</dd>
                       </dl>
                       <Collapse open={expanded} id={promptId}>
-                        <div className="mt-1 overflow-hidden rounded-lg border border-line bg-subtle">
+                        <div className="mt-1 overflow-hidden rounded-container border border-line bg-subtle">
                           <div className="flex h-8 items-center justify-between border-b border-line bg-muted/60 px-3">
                             <span className="font-mono text-2xs font-medium text-fg-3">System Prompt</span>
                             <CopyButton size="xs" text={job.prompt} />
@@ -151,7 +151,7 @@ export function AuxiliaryInspectDialog({ open, onOpenChange }: {
               data.recent.length === 0 ? (
                 <EmptyState className="h-full" icon={<IconInfoOutline />} title={t`还没有辅助模型调用记录`} />
               ) : (
-                <div className="divide-y divide-line rounded-xl border border-line bg-bg">
+                <div className="divide-y divide-line rounded-card border border-line bg-bg">
                   {data.recent.map((item: AuxiliaryCallLogEntry) => {
                     const status = logStatusBadge(item);
                     return (

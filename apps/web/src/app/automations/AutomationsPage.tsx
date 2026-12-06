@@ -37,7 +37,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-const listClass = 'flex flex-col overflow-hidden [&>*+*]:edge-t rounded-xl border border-line bg-elevated';
+const listClass = 'flex flex-col overflow-hidden [&>*+*]:edge-t rounded-card border border-line bg-elevated';
 
 /** A whole row opens what it stands for; the switch and menu at its end stay their own targets. */
 function Row({ lead, title, mark, sub, dim, onOpen, children }: { lead?: React.ReactNode; title: string; mark?: React.ReactNode; sub?: React.ReactNode; dim?: boolean; onOpen?: () => void; children?: React.ReactNode }) {

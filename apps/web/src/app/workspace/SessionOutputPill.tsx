@@ -75,7 +75,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-7 max-w-60 shrink-0 items-center gap-1.5 rounded-md border border-line bg-subtle px-2 text-xs text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-active data-[state=open]:text-fg"
+          className="inline-flex h-7 max-w-60 shrink-0 items-center gap-1.5 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-active data-[state=open]:text-fg"
         >
           {activeEditPath ? (
             <>
@@ -100,7 +100,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
         </button>
       </PopoverTrigger>
 
-      <PopoverContent align="end" className="w-80 rounded-xl bg-popover p-0">
+      <PopoverContent align="end" className="w-80 rounded-menu bg-popover p-0">
         <div className="flex max-h-96 flex-col overflow-y-auto p-1.5">
           {editingPaths.length > 0 && (
             <section className={cn(items.length > 0 && 'mb-1 border-b border-line pb-1.5')}>
@@ -127,7 +127,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
                               onOpenDiff(path, false, false);
                             }
                           }}
-                          className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          className="flex h-7 w-full min-w-0 items-center gap-2 rounded-menu-item px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         >
                           <span className="grid w-4 shrink-0 place-items-center">
                             <Spinner className="size-3 text-accent" />
@@ -160,7 +160,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
                   return (
                     <li
                       key={output.path}
-                      className="group/row flex h-7 min-w-0 items-center gap-1 rounded-md px-2 transition-colors hover:bg-hover"
+                      className="group/row flex h-7 min-w-0 items-center gap-1 rounded-menu-item px-2 transition-colors hover:bg-hover"
                     >
                       <Tip label={overlaps.length > 0 ? `${output.path} · ${t`与另一会话重叠`}` : output.path} side="left">
                         <button
@@ -169,7 +169,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
                             setOpen(false);
                             onOpenDiff(output.path, output.hasSnapshotDiff === true, output.outsideProject === true);
                           }}
-                          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-menu-item text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         >
                           <span className="grid w-4 shrink-0 place-items-center">
                             <FileIcon entry={{ kind: 'file', name }} className="size-3.5 text-fg-4" />
@@ -223,7 +223,7 @@ export const SessionOutputPill = memo(function SessionOutputPill({
                 <button
                   type="button"
                   onClick={() => setExpanded((value) => !value)}
-                  className="flex h-7 w-full items-center rounded-md pl-8 pr-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3"
+                  className="flex h-7 w-full items-center rounded-menu-item pl-8 pr-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3"
                 >
                   {expanded ? <Trans>收起</Trans> : <Trans>还有 {hiddenOutputs} 个文件</Trans>}
                 </button>

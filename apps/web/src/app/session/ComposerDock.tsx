@@ -104,7 +104,7 @@ export function GoalDock({ goal }: { goal: SessionGoal }) {
   const { t } = useLingui();
   const blocked = goal.status === 'blocked';
   return (
-    <div className={cn('flex flex-col gap-0.5 rounded-2xl px-3 py-2', dockSurface)}>
+    <div className={cn('flex flex-col gap-0.5 rounded-floating px-3 py-2', dockSurface)}>
       <div className="flex items-center gap-2">
         <IconTarget aria-hidden className={cn('size-4 shrink-0', blocked ? 'text-warning' : 'text-fg-3')} />
         <span className="text-xs font-medium text-fg">{t`目标`}</span>
@@ -139,7 +139,7 @@ export function TodoDock({ entries, running }: { entries: Record<string, unknown
 
   if (!todos.length) return null;
   return (
-    <section className={cn(dockSurface, 'rounded-2xl px-3 py-1.5 max-md:rounded-3xl max-md:shadow-soft')} aria-label={t`待办`}>
+    <section className={cn(dockSurface, 'rounded-floating px-3 py-1.5 max-md:shadow-soft')} aria-label={t`待办`}>
       <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="flex h-11 w-full items-center gap-2 text-left md:h-8">
         <IconListTodo className="size-4 shrink-0 text-fg-3" />
         <span className="shrink-0 text-sm font-medium text-fg">{t`待办`}</span>
@@ -235,12 +235,12 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
     const steerPrimary = steerOn && !steerDisabled;
     const hasMore = Boolean(onEdit || onRemove || (steerPrimary ? sendOn : steerOn));
     return (
-      <div className="flex min-h-11 min-w-0 shrink-0 items-center gap-1 rounded-md px-1.5 py-1 md:min-h-9 md:gap-2">
+      <div className="flex min-h-11 min-w-0 shrink-0 items-center gap-1 rounded-control px-1.5 py-1 md:min-h-9 md:gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {showLead && <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />}
           {attachments.length > 0 && <span className="flex min-w-0 max-w-[35%] items-center gap-1 overflow-hidden md:max-w-none md:gap-2">
             {attachments.map((id) => (
-              <img key={id} src={attachmentPath(id, run.sessionId)} alt="" className="size-6 min-w-0 rounded-sm border border-line object-cover" />
+              <img key={id} src={attachmentPath(id, run.sessionId)} alt="" className="size-6 min-w-0 rounded-small border border-line object-cover" />
             ))}
           </span>}
           <span className="min-w-0 flex-1 text-sm text-fg-2 max-md:line-clamp-2 max-md:break-words md:truncate">{run.prompt}</span>
@@ -269,7 +269,7 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
     );
   };
   return (
-    <section ref={section} className={cn(dockSurface, 'rounded-t-2xl px-2 py-1.5 max-md:rounded-t-3xl max-md:border-b-0')} aria-label={t`排队消息`}>
+    <section ref={section} className={cn(dockSurface, 'rounded-t-floating px-2 py-1.5 max-md:border-b-0')} aria-label={t`排队消息`}>
       <Collapse open={expandable}>
         <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className={cn('flex h-11 w-full items-center gap-2 px-1 text-left md:h-8', !expandable && queueExit)}>
           <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />

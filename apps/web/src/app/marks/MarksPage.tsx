@@ -93,7 +93,7 @@ function FileSummary({ mark }: { mark: Mark }) {
   const asset = mark.asset;
   const directory = asset?.path?.slice(0, Math.max(0, asset.path.length - asset.name.length)).replace(/\/$/, '');
   return (
-    <div className="flex min-w-0 items-center gap-2.5 rounded-lg bg-subtle px-3 py-2">
+    <div className="flex min-w-0 items-center gap-2.5 rounded-container bg-subtle px-3 py-2">
       <IconFileText aria-hidden className="size-4 shrink-0 text-fg-3" />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-mono text-xs font-medium text-fg">{asset?.name}</span>
@@ -142,7 +142,7 @@ function MarkTile({
   return (
     <article
       className={cn(
-        'group/row relative flex min-h-44 min-w-0 flex-col gap-2.5 rounded-xl border bg-elevated p-4 transition-colors',
+        'group/row relative flex min-h-44 min-w-0 flex-col gap-2.5 rounded-card border bg-elevated p-4 transition-colors',
         'hover:border-line-strong has-[[data-mark-open]:focus-visible]:ring-2 has-[[data-mark-open]:focus-visible]:ring-focus',
         chosen ? 'border-primary bg-subtle' : 'border-line',
       )}
@@ -155,7 +155,7 @@ function MarkTile({
           aria-haspopup={selecting ? undefined : 'dialog'}
           aria-pressed={selecting ? chosen : undefined}
           onClick={onActivate}
-          className="min-w-0 flex-1 truncate text-left font-medium text-fg-2 outline-none after:absolute after:inset-0 after:rounded-xl"
+          className="min-w-0 flex-1 truncate text-left font-medium text-fg-2 outline-none after:absolute after:inset-0 after:rounded-card"
         >
           <HighlightedText text={title} query={query} />
         </button>
@@ -164,7 +164,7 @@ function MarkTile({
 
       <div className="flex min-h-0 flex-1 flex-col gap-2">
         {mark.kind === 'image' ? (
-          <div className="h-28 w-full overflow-hidden rounded-lg border border-line bg-subtle">
+          <div className="h-28 w-full overflow-hidden rounded-container border border-line bg-subtle">
             <img
               src={`${API.marks}/${encodeURIComponent(mark.id)}/asset`}
               alt={mark.asset?.name ?? t({ message: '图片', context: 'marks-image-name' })}
@@ -840,7 +840,7 @@ export function MarksPage({
           ))}
         </TileGrid>
       ) : (
-        <ul className="flex flex-col overflow-hidden rounded-xl border border-line bg-elevated [&>*+*]:edge-t">
+        <ul className="flex flex-col overflow-hidden rounded-card border border-line bg-elevated [&>*+*]:edge-t">
           {shown.map((mark) => (
             <MarkListRow
               key={mark.id}

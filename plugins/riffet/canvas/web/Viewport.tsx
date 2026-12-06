@@ -292,7 +292,7 @@ export function ZoomControls({ api, onFit, children, className }: { api: CameraA
   const zoom = (factor: number) => {
     const camera = api.read(); api.userMoved(); api.animateTo({ k: clampK(camera.k * factor), x: size.w / 2 - (size.w / 2 - camera.x) * (clampK(camera.k * factor) / camera.k), y: size.h / 2 - (size.h / 2 - camera.y) * (clampK(camera.k * factor) / camera.k) }, 200); };
   return (
-    <div className={cn('absolute bottom-4 right-4 flex items-center gap-0.5 rounded-lg border border-line bg-elevated p-0.5 shadow-soft transition-[right] duration-200', className)}>
+    <div className={cn('absolute bottom-4 right-4 flex items-center gap-0.5 rounded-container border border-line bg-elevated p-0.5 shadow-soft transition-[right] duration-200', className)}>
       {children}
       <Button size="icon-sm" variant="quiet" aria-label={m.zoomOut} onClick={() => zoom(1 / 1.25)}><IconMinus className="size-3.5" /></Button>
       <button type="button" className="w-12 text-center text-xs tabular-nums text-fg-3 hover:text-fg" onClick={() => zoom(100 / percent)}>{percent}%</button>

@@ -463,7 +463,7 @@ export function SettingsPage({
                   mobileGrouped.map(({ group, title, items }) => (
                     <section key={group} className="flex flex-col gap-1">
                       {title && <h2 className="px-1 pb-1 text-xs font-medium text-fg-3">{title}</h2>}
-                      <div className="group-card flex flex-col overflow-hidden rounded-xl bg-elevated [&>*+*]:edge-t">
+                      <div className="group-card flex flex-col overflow-hidden rounded-card bg-elevated [&>*+*]:edge-t">
                         {items.map((item) => (
                           <button
                             key={item.id}

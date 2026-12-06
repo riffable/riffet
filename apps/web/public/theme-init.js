@@ -253,8 +253,10 @@
     root.setAttribute('data-theme', pluginPalette.id);
   }
   var CODE_THEMES = ['intellij', 'github', 'vitesse', 'one', 'catppuccin', 'solarized', 'rose-pine', 'everforest', 'monochrome'];
+  var CORNER_STYLES = ['square', 'sharp', 'compact', 'standard', 'soft'];
   var UI_CODE_MAP = { solarized: 'solarized', catppuccin: 'catppuccin', 'rose-pine': 'rose-pine', everforest: 'everforest', pencil: 'monochrome' };
   var codeTheme = 'intellij';
+  var cornerStyle = 'compact';
   var hasCustomSyntax = function (id) {
     for (var i = 0; i < customThemes.length; i++) {
       if (customThemes[i].id === id && customThemes[i].syntax) return true;
@@ -274,8 +276,13 @@
     } else if (!pluginPalette && theme && Object.prototype.hasOwnProperty.call(UI_CODE_MAP, theme)) {
       codeTheme = UI_CODE_MAP[theme];
     }
+    var corner = displayParsed && displayParsed.cornerStyle;
+    if (typeof corner === 'string' && CORNER_STYLES.indexOf(corner) !== -1) {
+      cornerStyle = corner;
+    }
   } catch (_) { /* unreadable display settings: default to intellij */ }
   root.setAttribute('data-code-theme', codeTheme);
+  root.setAttribute('data-corner-style', cornerStyle);
 
   /*
    * The browser chrome colour is read back from the applied `--bg` rather than carried here as a

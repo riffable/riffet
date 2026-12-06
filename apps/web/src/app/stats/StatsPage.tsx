@@ -30,14 +30,14 @@ import { PageScaffold } from '../PageScaffold';
 function StatsSkeleton() {
   return (
     <div className="flex flex-col gap-4" aria-hidden>
-      <Skeleton className="h-[76px] rounded-2xl" />
-      <Skeleton className="h-[228px] rounded-2xl sm:h-[132px]" />
-      <Skeleton className="h-[72px] rounded-lg sm:h-[48px]" />
+      <Skeleton className="h-[76px] rounded-card" />
+      <Skeleton className="h-[228px] rounded-card sm:h-[132px]" />
+      <Skeleton className="h-[72px] rounded-container sm:h-[48px]" />
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,0.8fr)]">
-        <Skeleton className="h-[392px] rounded-xl" />
-        <Skeleton className="h-[392px] rounded-xl" />
+        <Skeleton className="h-[392px] rounded-card" />
+        <Skeleton className="h-[392px] rounded-card" />
       </div>
-      <div className="grid gap-3 lg:grid-cols-2"><Skeleton className="h-[268px] rounded-xl" /><Skeleton className="h-[268px] rounded-xl" /></div>
+      <div className="grid gap-3 lg:grid-cols-2"><Skeleton className="h-[268px] rounded-card" /><Skeleton className="h-[268px] rounded-card" /></div>
     </div>
   );
 }
@@ -103,7 +103,7 @@ export const StatsPage = memo(function StatsPage({ state, sidebarCollapsed, onSt
         renderMessage={(message, current) => current ? <Trans>{message.text}，仍显示上次的数据。</Trans> : message.text} />
       {dashboard && series && (
         <HighlightProvider>
-          {empty && <p className="rounded-xl border border-line bg-subtle px-4 py-3 text-sm text-fg-3"><Trans>还没有可统计的会话。缺失的指标显示为「—」，不是 0。</Trans></p>}
+          {empty && <p className="rounded-card border border-line bg-subtle px-4 py-3 text-sm text-fg-3"><Trans>还没有可统计的会话。缺失的指标显示为「—」，不是 0。</Trans></p>}
           <NorthStar window={northWindow} timeZone={clientTimeZone()} />
           <KpiCards summary={dashboard.summary} series={series} compareLabel={compare} />
           <div className="grid items-stretch gap-3 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,0.8fr)]">

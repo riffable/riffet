@@ -25,9 +25,9 @@ export function SeatMark({ seat, backend = seat?.model.backendId ?? 'chat', size
 }
 
 const TILE = {
-  sm: { box: 'size-7 rounded-md shadow-soft', mark: 16 },
-  md: { box: 'size-11 rounded-xl shadow-soft', mark: 24 },
-  lg: { box: 'size-16 rounded-2xl shadow-pop', mark: 32 },
+  sm: { box: 'size-7 rounded-control shadow-soft', mark: 16 },
+  md: { box: 'size-11 rounded-card shadow-soft', mark: 24 },
+  lg: { box: 'size-16 rounded-floating shadow-pop', mark: 32 },
 } as const;
 
 /** A seat's mark set on a raised tile, the way the stage presents who takes part. */
@@ -106,7 +106,7 @@ export function QuestionCard({ questions, states, toward, arrow }: {
   const badge = { direct: 'success', dodged: 'danger', pending: 'neutral' } as const;
   const Arrow = arrow === 'left' ? IconArrowLeft : IconArrowRight;
   return (
-    <section aria-label={t`质询`} className="flex flex-col gap-2 rounded-xl bg-subtle px-4 py-3">
+    <section aria-label={t`质询`} className="flex flex-col gap-2 rounded-card bg-subtle px-4 py-3">
       <div className="flex items-center gap-1.5 text-xs font-medium text-fg-3">
         <span>{t`质询`}</span>
         <Arrow className="size-3.5" aria-hidden />
@@ -422,7 +422,7 @@ export const SpeechCard = memo(function SpeechCard({ expanded, onExpand, ...prop
   const toggleLabel = expanded ? t`收起` : t`展开`;
   return (
     <article ref={card} id={`council-speech-${speech.id}`} aria-label={speaker} className={cn('relative isolate flex min-w-0 scroll-mt-6 flex-col gap-3 px-5 pt-4 pb-3', expanded && 'col-span-full')}>
-      <div ref={surface} aria-hidden className="pointer-events-none absolute top-0 left-0 -z-10 size-full overflow-hidden rounded-3xl bg-subtle [contain:strict]">
+      <div ref={surface} aria-hidden className="pointer-events-none absolute top-0 left-0 -z-10 size-full overflow-hidden rounded-bubble bg-subtle [contain:strict]">
         {speech.status !== 'failed' && <Halo backend={seat.model.backendId} className="-top-24 -left-28 h-48 w-96" />}
       </div>
       <div className="flex min-w-0 items-center gap-3">

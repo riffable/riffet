@@ -78,7 +78,7 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
   rail?: ReactNode;
   parts?: { voice?: boolean; sendLater?: boolean; permission?: boolean; fullscreen?: boolean; context?: ContextUsage };
 }) {
-  const tool = 'grid size-7 shrink-0 place-items-center rounded-md text-fg-3';
+  const tool = 'grid size-7 shrink-0 place-items-center rounded-control text-fg-3';
   const compact = shape === 'compact';
   const send = running
     ? <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-fg"><IconSquare className="size-3 fill-current" /></span>
@@ -86,7 +86,7 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
   return (
     <div className={cn(
       'relative flex bg-elevated',
-      shape === 'embedded' ? 'rounded-xl border border-line bg-subtle' : 'rounded-2xl shadow-composer',
+      shape === 'embedded' ? 'rounded-card border border-line bg-subtle' : 'rounded-floating shadow-composer',
       compact ? 'flex-row items-center' : 'flex-col',
       className,
     )}>
@@ -116,7 +116,7 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
 /** A chip in the attachment rail: a file waiting to be sent, with its state. */
 export function AttachmentChip({ name, state }: { name: string; state?: 'uploading' }) {
   return (
-    <span className="inline-flex h-8 max-w-full items-center gap-2 rounded-md bg-muted pl-2 pr-3 text-xs text-fg-2">
+    <span className="inline-flex h-8 max-w-full items-center gap-2 rounded-control bg-muted pl-2 pr-3 text-xs text-fg-2">
       {state === 'uploading' ? <Spinner className="size-3.5" /> : <IconFile className="size-3.5 shrink-0 text-fg-3" />}
       <span className="min-w-0 truncate">{name}</span>
     </span>
@@ -135,7 +135,7 @@ export function TriggerMenu({ kind, heading, rows, className }: { kind: 'slash' 
       </div>
       <div className="flex max-h-64 flex-col overflow-y-auto p-1">
         {rows.map((row) => (
-          <span key={row.name} className={cn('flex min-h-8 w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm', row.active && 'bg-hover')}>
+          <span key={row.name} className={cn('flex min-h-8 w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-sm', row.active && 'bg-hover')}>
             {row.icon}
             <span className="shrink-0 font-mono text-xs text-fg">{row.name}</span>
             {row.hint && <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{row.hint}</span>}

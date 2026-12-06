@@ -52,7 +52,7 @@ export function SeatPicker({ backends, value, disabled, card, onChange }: {
       placeholder={value ? t`默认模型` : t`选择模型`}
       {...picker}
       className={card
-        ? 'h-7 max-w-full rounded-none px-0 text-sm font-semibold text-fg after:absolute after:inset-0 after:rounded-2xl hover:bg-transparent hover:after:bg-hover/40 focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus data-[state=open]:bg-transparent data-[state=open]:after:bg-hover/40 @md:text-base'
+        ? 'h-7 max-w-full rounded-none px-0 text-sm font-semibold text-fg after:absolute after:inset-0 after:rounded-card hover:bg-transparent hover:after:bg-hover/40 focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus data-[state=open]:bg-transparent data-[state=open]:after:bg-hover/40 @md:text-base'
         : 'h-7 max-w-full px-2 text-sm no-hover:min-h-11'}
       labelClassName="min-w-0 max-w-none sm:max-w-none"
       leading={<>{!card && picker.leading}<IconChevronDown aria-hidden className="order-last size-3 shrink-0 text-fg-3" /></>}

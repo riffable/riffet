@@ -257,9 +257,9 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
       className={cn(
         'inline-flex shrink-0 items-center gap-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent aria-expanded:bg-hover aria-expanded:text-fg',
         compact
-          ? 'grid size-11 place-items-center rounded-md md:size-7'
+          ? 'grid size-11 place-items-center rounded-control md:size-7'
           : size === 'xs'
-            ? 'h-11 min-w-0 rounded-md px-2 text-xs font-medium md:h-6 md:rounded-sm'
+            ? 'h-11 min-w-0 rounded-control px-2 text-xs font-medium md:h-6 md:rounded-small'
             : 'h-11 min-w-0 rounded-full px-2.5 text-sm md:h-7',
         risky && 'text-warning hover:text-warning aria-expanded:text-warning',
         className,

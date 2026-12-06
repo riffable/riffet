@@ -157,7 +157,7 @@ export function useMemberBackgroundRuns(memberId: string | undefined, enabled: b
   return runs;
 }
 
-const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
+const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-control px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 /** Member background runs shown in the wide session aside, including silent runs so none stay opaque. */
 export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSession, onInspectRun }: {
@@ -218,7 +218,7 @@ export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSessi
                       if (canOpen && run.sessionId) onOpenSession?.(run.sessionId);
                       else if (canInspect) inspect(run);
                     }}
-                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-control px-2 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   >
                     {body}
                   </button>
@@ -282,7 +282,7 @@ export const MemberRunReportsDock = memo(function MemberRunReportsDock({ runs, o
   });
 
   return (
-    <ul className="flex flex-col divide-y divide-line rounded-2xl bg-elevated px-3 py-1.5 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`后台任务汇报`}>
+    <ul className="flex flex-col divide-y divide-line rounded-floating bg-elevated px-3 py-1.5 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`后台任务汇报`}>
       {reports.map((run) => (
         <li key={run.id} className="flex flex-col gap-1.5 py-1.5">
           <div className="flex min-w-0 items-center gap-2">

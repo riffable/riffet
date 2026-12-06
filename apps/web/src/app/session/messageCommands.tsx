@@ -245,7 +245,7 @@ export function MessageCommandBlock({ icon, title, running: explicitRunning, tex
   const Icon = commandIcon(icon);
   const running = explicitRunning ?? (text === undefined && error === undefined);
   return (
-    <section ref={ref} style={style} onAnimationEnd={onAnimationEnd} aria-busy={running || undefined} aria-label={title} className={cn('flex flex-col rounded-xl bg-subtle px-4 py-3', className)}>
+    <section ref={ref} style={style} onAnimationEnd={onAnimationEnd} aria-busy={running || undefined} aria-label={title} className={cn('flex flex-col rounded-container bg-subtle px-4 py-3', className)}>
       <div className="flex items-center gap-2 text-sm">
         {running ? <Spinner className="size-4 text-fg-3" /> : <Icon className="size-4 text-fg-3" />}
         <span className="font-medium text-fg">{title}</span>

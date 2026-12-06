@@ -48,7 +48,7 @@ function Structure() {
   return (
     <div className="flex flex-col gap-8">
       <Frame className="p-4 max-md:p-2">
-        <div className="relative flex h-[27rem] flex-col overflow-hidden rounded-xl bg-bg shadow-[0_0_0_1px_var(--line)]">
+        <div className="relative flex h-[27rem] flex-col overflow-hidden rounded-card bg-bg shadow-[0_0_0_1px_var(--line)]">
           <div className="relative flex h-9 shrink-0 items-center gap-3 px-4">
             <Mark n={1} className="left-1 top-1" />
             <Line w="w-24" className="bg-fg-4" />
@@ -64,18 +64,18 @@ function Structure() {
                   <Mark n={5} className="-right-2 top-12" />
                   <span aria-hidden className="absolute -left-4 top-1/3 h-16 w-1 rounded-full bg-line-strong" />
                   <Mark n={4} className="-left-8 top-1/3" />
-                  <div className="flex justify-end"><span className="h-8 w-2/5 rounded-3xl bg-bubble" /></div>
+                  <div className="flex justify-end"><span className="h-8 w-2/5 rounded-bubble bg-bubble" /></div>
                   <div className="flex flex-col gap-2"><Line /><Line w="w-5/6" /><Line w="w-2/3" /></div>
                   <div className="flex flex-col gap-1.5">
-                    <span className="flex items-center gap-2"><span className="size-3 rounded-sm bg-line-strong" /><Line w="w-1/3" /></span>
-                    <span className="flex items-center gap-2"><span className="size-3 rounded-sm bg-line-strong" /><Line w="w-1/2" /></span>
+                    <span className="flex items-center gap-2"><span className="size-3 rounded-small bg-line-strong" /><Line w="w-1/3" /></span>
+                    <span className="flex items-center gap-2"><span className="size-3 rounded-small bg-line-strong" /><Line w="w-1/2" /></span>
                   </div>
                   <div className="flex flex-col gap-2"><Line /><Line w="w-3/4" /></div>
                 </div>
               </div>
               <div className="relative mx-auto w-full pb-4" style={{ width: `${reading}%` }}>
                 <Mark n={6} className="-left-2 -top-2" />
-                <div className="mx-[5.2%] h-16 rounded-2xl bg-elevated shadow-composer" />
+                <div className="mx-[5.2%] h-16 rounded-floating bg-elevated shadow-composer" />
               </div>
             </div>
             <div className="relative hidden w-[19%] shrink-0 flex-col gap-3 edge-l p-3 md:flex">
@@ -216,13 +216,13 @@ function Messages() {
         <UserMessage from="coordinator" text={t`Kotlin 字段已经补上，按原来的要求继续做 Mac 部分`} attachments={[]} time={ISO} />
       </Frame>
       <Matrix rows={[
-        { label: t`用户消息`, cells: [<Value key="a">rounded-3xl · px 16 · py 10 · bg-bubble</Value>, <Value key="b">max-w min(82%, 560px)</Value>] },
+        { label: t`用户消息`, cells: [<Value key="a">rounded-bubble · px 16 · py 10 · bg-bubble</Value>, <Value key="b">max-w min(82%, 560px)</Value>] },
         { label: t`用户元信息`, cells: [<Value key="a">text-2xs · text-fg-3 · {t`右对齐`}</Value>] },
         { label: t`回答`, cells: [<Value key="a">{t`无气泡，占满阅读列`}</Value>] },
         { label: t`回答脚注`, cells: [<Value key="a">h 28 · text-2xs · {t`时间 · tok/s`}</Value>, <Value key="b">{t`估算值前缀 ~，字色 fg-4`}</Value>] },
         { label: t`到下一回合`, cells: [<Value key="a">28 + timeline-gap-block</Value>] },
         { label: t`显示时机`, cells: [<Value key="a">{t`指针停留 150 ms，触屏常显`}</Value>, <Value key="b">{t`悬停区宽 ≥ 352，接到下一回合`}</Value>] },
-        { label: t`插件结果`, cells: [<Value key="a">rounded-xl · bg-subtle · px 16 · py 12</Value>, <Value key="b">{t`回答页脚下方；运行中图标换为转圈`}</Value>] },
+        { label: t`插件结果`, cells: [<Value key="a">rounded-card · bg-subtle · px 16 · py 12</Value>, <Value key="b">{t`回答页脚下方；运行中图标换为转圈`}</Value>] },
       ]} />
     </div>
   );
@@ -313,8 +313,8 @@ function Code() {
         rows={SWATCHES.map(([token, add, del]) => ({
           label: token.replace('add', '*'),
           cells: [
-            <span key="a" className="flex items-center gap-3"><span className={cn('size-6 rounded-sm shadow-[0_0_0_1px_var(--line)]', add)} /><Value>{token}</Value></span>,
-            <span key="d" className="flex items-center gap-3"><span className={cn('size-6 rounded-sm shadow-[0_0_0_1px_var(--line)]', del)} /><Value>{token.replace('add', 'del')}</Value></span>,
+            <span key="a" className="flex items-center gap-3"><span className={cn('size-6 rounded-small shadow-[0_0_0_1px_var(--line)]', add)} /><Value>{token}</Value></span>,
+            <span key="d" className="flex items-center gap-3"><span className={cn('size-6 rounded-small shadow-[0_0_0_1px_var(--line)]', del)} /><Value>{token.replace('add', 'del')}</Value></span>,
           ],
         }))}
       />
@@ -328,13 +328,13 @@ function ApprovalCard({ long = false }: { long?: boolean }) {
     ? `rm -rf ${Array.from({ length: 14 }, (_, index) => `/Users/dev/workspace/riffet/apps/web/dist/assets/chunk-${index}.js`).join(' \\\n  ')}` // privacy: allow placeholder path in a specimen command
     : 'pnpm vitest run settings';
   return (
-    <article className="rounded-xl bg-subtle/45 px-3 py-2.5">
+    <article className="rounded-card bg-subtle/45 px-3 py-2.5">
       <header className="flex min-w-0 items-center gap-2">
         <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{t`运行命令`}</h3>
         <span className="shrink-0 text-xs text-fg-3">Esc {t`拒绝`}</span>
       </header>
       <div className="mt-2 flex flex-col gap-2">
-        <div className="flex max-h-72 flex-col gap-2 overflow-y-auto overscroll-contain rounded-md bg-bg px-2 py-1.5 font-mono text-xs leading-5 text-fg-2 whitespace-pre-wrap break-words">
+        <div className="flex max-h-72 flex-col gap-2 overflow-y-auto overscroll-contain rounded-container bg-bg px-2 py-1.5 font-mono text-xs leading-5 text-fg-2 whitespace-pre-wrap break-words">
           <p>{command}</p>
         </div>
       </div>
@@ -432,9 +432,9 @@ function Composer() {
         ]}
       />
       <div className="grid gap-6 md:grid-cols-2">
-        <Specimen name="dock" prop="rounded-2xl"><div className="w-full"><ComposerCard placeholder={t`输入消息…`} /></div></Specimen>
+        <Specimen name="dock" prop="rounded-floating"><div className="w-full"><ComposerCard placeholder={t`输入消息…`} /></div></Specimen>
         <Specimen name="hero" prop="min-h 76"><div className="w-full"><ComposerCard shape="hero" placeholder={t`描述任务…`} /></div></Specimen>
-        <Specimen name="embedded" prop="rounded-xl"><div className="w-full"><ComposerCard shape="embedded" placeholder={t`输入消息…`} /></div></Specimen>
+        <Specimen name="embedded" prop="rounded-card"><div className="w-full"><ComposerCard shape="embedded" placeholder={t`输入消息…`} /></div></Specimen>
         <Specimen name="compact" prop="running"><div className="w-full"><ComposerCard shape="compact" placeholder={t`输入消息…`} running /></div></Specimen>
         <Specimen name="ApprovalPicker" prop="modes"><SplitPermissionMenu /></Specimen>
         <Specimen name={t`模型降级`} prop="ModelPicker · warning"><ModelPill label="Opus 5" warning /></Specimen>
@@ -442,7 +442,7 @@ function Composer() {
       <div className="flex flex-col gap-6">
         {DICTATION_STATES.map(({ prop, view }) => (
           <Specimen key={prop} name={t`语音输入`} prop={prop}>
-            <div className="w-full rounded-2xl bg-elevated shadow-composer">
+            <div className="w-full rounded-floating bg-elevated shadow-composer">
               <div className="min-h-[52px] px-4 pb-1 pt-3.5 text-base leading-6 text-fg">{t`把设置页的焦点顺序`}</div>
               <DictationBar view={view({ live: t`再核对一遍` })} onFinish={() => undefined} onCancel={() => undefined} onRetry={() => undefined} />
             </div>
@@ -463,7 +463,7 @@ function Composer() {
         </Specimen>
       </div>
       <Matrix rows={[
-        { label: t`卡片`, cells: [<Value key="a">bg-elevated · {t`圆角`} 16 · shadow-composer / -focus</Value>] },
+        { label: t`卡片`, cells: [<Value key="a">bg-elevated · rounded-floating · shadow-composer / -focus</Value>] },
         { label: t`文本区`, cells: [<Value key="a">px 16 · text-base / leading-6</Value>] },
         { label: t`工具行`, cells: [<Value key="a">px 8 · pt 4 · pb 8 · gap 4</Value>] },
         { label: t`左侧按钮`, cells: [<Value key="a">28 · {t`图标`} 18</Value>] },

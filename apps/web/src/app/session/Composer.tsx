@@ -611,7 +611,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         aria-pressed={fullscreen}
         disabled={disabled}
         onClick={() => setFullscreen(!fullscreen)}
-        className="grid size-7 shrink-0 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
+        className="grid size-7 shrink-0 place-items-center rounded-control text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
       >
         {fullscreen ? <IconMinimize className="size-4" /> : <IconMaximize className="size-4" />}
       </button>
@@ -715,10 +715,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             // soft shadow lands *inside* the card as a dark band under the seam — worst on the phone's
             // bordered cards and in dark, where that shadow is black at 70%. Raised, only the card's
             // hairline and the dock's top half of the shadow survive: one stack, one shadow.
-            'relative flex bg-elevated transition-[border-color,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)]',
-            'max-md:rounded-3xl max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55 max-md:focus-within:shadow-focus',
-            'md:rounded-2xl md:shadow-composer md:focus-within:shadow-composer-focus',
-            props.embedded && 'rounded-xl! border border-line bg-subtle shadow-none! focus-within:border-fg-4/55 focus-within:shadow-none!',
+            'relative flex rounded-floating bg-elevated transition-[border-color,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)]',
+            'max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55 max-md:focus-within:shadow-focus',
+            'md:shadow-composer md:focus-within:shadow-composer-focus',
+            props.embedded && 'rounded-card! border border-line bg-subtle shadow-none! focus-within:border-fg-4/55 focus-within:shadow-none!',
             compact ? 'flex-row items-center' : 'flex-col',
             fullscreen && 'min-h-0 flex-1 rounded-none! border-0! bg-transparent shadow-none!',
             props.dockAttached && 'rounded-t-none! border-t-0!',
@@ -847,7 +847,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {voiceInput && !touchVoice && !compact && <OfflineActionTip offline={server.entryOffline} reason={server.actionDisabledReason} side="top">
               <Tip label={t`语音输入`} disabled={server.entryOffline}>
                 <button type="button" aria-label={t`语音输入`} disabled={disabled || server.entryOffline} onClick={() => void dictation.start()}
-                  className={cn('grid size-11 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', toggleEntrance)}>
+                  className={cn('grid size-11 shrink-0 place-items-center rounded-control text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', toggleEntrance)}>
                   <IconMic className="size-[18px]" />
                 </button>
               </Tip>

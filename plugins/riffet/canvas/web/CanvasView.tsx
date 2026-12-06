@@ -616,7 +616,7 @@ function SessionCanvas({ sessionId, signal, composer }: { sessionId: string; sig
               />
             )}
             {replay && moments.length > 0 && (
-              <div className="absolute bottom-4 left-4 flex w-[min(520px,calc(100%-460px))] items-center gap-2 rounded-xl border border-line bg-elevated/95 px-2 py-1 shadow-soft backdrop-blur">
+              <div className="absolute bottom-4 left-4 flex w-[min(520px,calc(100%-460px))] items-center gap-2 rounded-card border border-line bg-elevated/95 px-2 py-1 shadow-soft backdrop-blur">
                 <Button size="icon-sm" variant="quiet" aria-label={replay.playing ? m.pause : m.play} onClick={() => setReplay((current) => current && ({ index: current.index >= moments.length - 1 ? 0 : current.index, playing: !current.playing }))}>
                   {replay.playing ? <IconPause className="size-3.5" /> : <IconPlay className="size-3.5" />}
                 </Button>
@@ -720,7 +720,7 @@ function ActionBar({ node, camera, run, forking, onPoint, onCopy, onOpen, onDeta
   const text = copyText(node);
   return (
     <div
-      className="canvas-pop absolute z-10 flex -translate-x-full -translate-y-full items-center gap-0.5 rounded-lg border border-line bg-elevated/95 py-0.5 pl-2.5 pr-0.5 shadow-soft backdrop-blur"
+      className="canvas-pop absolute z-10 flex -translate-x-full -translate-y-full items-center gap-0.5 rounded-menu border border-line bg-elevated/95 py-0.5 pl-2.5 pr-0.5 shadow-soft backdrop-blur"
       style={{ left, top }}
       onPointerEnter={() => onPoint(node.id)}
       onPointerLeave={() => onPoint(undefined)}
@@ -746,7 +746,7 @@ function CallTip({ track, step, x, y, camera }: { track: Track; step: Step; x: n
   const code = command && command !== label.text ? command : label.mono ? label.text : undefined;
   const tail = outputTail(step.output, track === 'ask' ? 2 : 5);
   return (
-    <div className="canvas-pop pointer-events-none absolute z-10 flex w-max max-w-[380px] -translate-x-1/2 -translate-y-full flex-col gap-1.5 rounded-lg border border-line bg-elevated/95 px-2.5 py-2 shadow-soft backdrop-blur" style={{ left, top }}>
+    <div className="canvas-pop pointer-events-none absolute z-10 flex w-max max-w-[380px] -translate-x-1/2 -translate-y-full flex-col gap-1.5 rounded-menu border border-line bg-elevated/95 px-2.5 py-2 shadow-soft backdrop-blur" style={{ left, top }}>
       <p className="flex items-center gap-1.5 text-[11px] text-fg-3">
         <ToolIcon kind={iconKind} className={cn('size-3 shrink-0', step.failed ? 'text-danger' : 'text-fg-4')} />
         <span className="font-medium text-fg-2">{step.toolName ?? step.kindName}</span>
@@ -754,7 +754,7 @@ function CallTip({ track, step, x, y, camera }: { track: Track; step: Step; x: n
       </p>
       {words && <p className="line-clamp-2 text-xs text-fg">{words}</p>}
       {code && <p className="line-clamp-3 break-all font-mono text-[11px] leading-4 text-fg-2">{code}</p>}
-      {tail.length > 0 && <pre className={cn('overflow-hidden whitespace-pre rounded-md bg-subtle px-2 py-1 font-mono text-[10.5px] leading-[15px]', step.failed ? 'text-danger/80' : 'text-fg-3')}>{tail.join('\n')}</pre>}
+      {tail.length > 0 && <pre className={cn('overflow-hidden whitespace-pre rounded-small bg-subtle px-2 py-1 font-mono text-[10.5px] leading-[15px]', step.failed ? 'text-danger/80' : 'text-fg-3')}>{tail.join('\n')}</pre>}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 取得一个值的控件：`Input` `Textarea` `Field` `Select` `Switch` `Segmented`（`apps/web/src/components/ui/controls.tsx`），以及 `SearchField` `SecretInput` `Checkbox` `RadioGroup` `Slider`（同目录各自的文件）。画面在 `/design/components/inputs`。选用规则（值、视图、对象各用哪个）在 [patterns.md](../patterns.md) 的选择一节。
 
-字段共用 `fieldClass`（`controls.tsx:9`）：`rounded-md`、`border-line-strong`、`bg-elevated`；悬停边框加深；聚焦时边框 `accent`，外加 `ring-3 accent/15`；禁用不透明度 50%。
+字段共用 `fieldClass`（`controls.tsx:9`）：`rounded-control`、`border-line-strong`、`bg-elevated`；悬停边框加深；聚焦时边框 `accent`，外加 `ring-3 accent/15`；禁用不透明度 50%。
 
 ## Input
 
@@ -296,7 +296,7 @@ Radix `role="checkbox"`；Space 切换。用 `<label>` 包住复选框与文字�
 
 ### 变体与尺寸
 
-纵向排列，间距 8；每张卡片最小高 64、圆角 12，1px `line` 描边。左侧可选 40 的方块（`bg-subtle`、圆角 10）放标志，中间是名称（`text-sm` medium）和一行说明（`text-xs fg-3`，单行截断），右侧单选圆点 16。
+纵向排列，间距 8；每张卡片最小高 64、取 `card` 圆角，1px `line` 描边。左侧可选 40 的方块（`bg-subtle`、`container` 圆角）放标志，中间是名称（`text-sm` medium）和一行说明（`text-xs fg-3`，单行截断），右侧单选圆点 16。
 
 ### 状态
 

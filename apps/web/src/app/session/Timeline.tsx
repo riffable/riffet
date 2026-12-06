@@ -86,7 +86,7 @@ export function AnswerActions({ text, runId, onTurnAction, mark, at, pluginItems
   if (!text && !mark && !turn) return null;
   return (<>
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label={t`回答操作`} title={t`更多`} className="inline-flex h-6 items-center rounded-sm px-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg no-hover:h-11 no-hover:px-3">
+      <DropdownMenuTrigger aria-label={t`回答操作`} title={t`更多`} className="inline-flex h-6 items-center rounded-small px-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg no-hover:h-11 no-hover:px-3">
         <IconEllipsis className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-48">
@@ -121,7 +121,7 @@ function MessageQuotes({ quotes }: { quotes: string[] }) {
       {quotes.map((quote, index) => (
         <Popover key={index}>
           <PopoverTrigger asChild>
-            <button type="button" className="inline-flex min-h-11 max-w-64 items-center gap-1.5 rounded-md bg-subtle px-2 text-xs text-fg-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover md:min-h-7">
+            <button type="button" className="inline-flex min-h-11 max-w-64 items-center gap-1.5 rounded-control bg-subtle px-2 text-xs text-fg-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover md:min-h-7">
               <IconTextQuote className="size-3 shrink-0 text-fg-3" /><span className="truncate">{quoteLabel(quote)}</span>
             </button>
           </PopoverTrigger>
@@ -252,7 +252,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   return (
     <div className={cn('flex flex-col items-end gap-1.5', dimmed && 'opacity-45 transition-opacity')}>
       <div className={cn(
-        'min-w-0 break-words rounded-3xl px-4 py-2.5 text-base text-fg',
+        'min-w-0 break-words rounded-bubble px-4 py-2.5 text-base text-fg',
         markdown ? 'max-w-[min(88%,640px)]' : 'max-w-[min(82%,560px)] whitespace-pre-wrap',
         peerSender ? 'bg-accent-soft ring-1 ring-inset ring-accent/15' : 'bg-bubble',
         dimmed && 'line-through decoration-fg-4',
@@ -298,7 +298,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           {text && <CopyButton text={text} label={t`复制消息`} />}
         </div>
       )}
-      {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[82%]"><FailureDetails text={deliveryError} className="rounded-lg bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
+      {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[82%]"><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
       {taskOutcome && run && (!failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
         <div className="flex flex-wrap items-center gap-3">
           {!failureShown && <span role="status">{taskOutcome === 'failed' ? <Trans>任务失败</Trans> : <Trans>暂时无法获取任务状态</Trans>}</span>}
@@ -307,7 +307,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           {continueAction}
           {deliveryError && <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg')}><Trans>查看详情</Trans></button>}
         </div>
-        {deliveryError && <Collapse open={errorOpen}><FailureDetails text={deliveryError} className="rounded-lg bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
+        {deliveryError && <Collapse open={errorOpen}><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
       </div>}
 
     </div>

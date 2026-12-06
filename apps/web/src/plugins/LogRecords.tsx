@@ -323,7 +323,7 @@ function QueryInput({ value, onChange, onCommit, history, fields, values }: {
   };
 
   return (
-    <label className="relative flex h-7 min-w-0 flex-1 items-center rounded-md bg-subtle px-2 focus-within:ring-2 focus-within:ring-focus">
+    <label className="relative flex h-7 min-w-0 flex-1 items-center rounded-control bg-subtle px-2 focus-within:ring-2 focus-within:ring-focus">
       <IconSearch className="size-3.5 shrink-0 text-fg-4" />
       <input
         ref={input} value={value} spellCheck={false} aria-label={t`筛选日志`} placeholder="tag:  level:W  -tag:  message~:"
@@ -333,13 +333,13 @@ function QueryInput({ value, onChange, onCommit, history, fields, values }: {
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKeyDown}
         className="h-full min-w-0 flex-1 bg-transparent pl-1.5 font-mono text-xs text-fg outline-none placeholder:text-fg-4"
       />
-      {value && <button type="button" aria-label={t`清除筛选`} onMouseDown={(event) => event.preventDefault()} onClick={() => { onChange(''); input.current?.focus(); }} className="grid size-5 shrink-0 place-items-center rounded text-fg-4 hover:text-fg"><IconX className="size-3" /></button>}
+      {value && <button type="button" aria-label={t`清除筛选`} onMouseDown={(event) => event.preventDefault()} onClick={() => { onChange(''); input.current?.focus(); }} className="grid size-5 shrink-0 place-items-center rounded-piece text-fg-4 hover:text-fg"><IconX className="size-3" /></button>}
       {shown && (
-        <div role="listbox" className="absolute left-0 top-full z-20 mt-1 max-h-64 w-80 max-w-full overflow-y-auto rounded-lg bg-popover p-1 shadow-pop">
+        <div role="listbox" className="absolute left-0 top-full z-20 mt-1 max-h-64 w-80 max-w-full overflow-y-auto rounded-menu bg-popover p-1 shadow-pop">
           {options.map((option, at) => (
             <div key={option.label} role="option" aria-selected={at === index}
               onMouseDown={(event) => { event.preventDefault(); accept(option); }} onPointerMove={() => { setActive(at); setPicked(true); }}
-              className={cn('flex h-7 cursor-default items-center truncate rounded-md px-2 font-mono text-xs text-fg-2', picked && at === index && 'bg-active text-fg')}>{option.label}</div>
+              className={cn('flex h-7 cursor-default items-center truncate rounded-menu-item px-2 font-mono text-xs text-fg-2', picked && at === index && 'bg-active text-fg')}>{option.label}</div>
           ))}
         </div>
       )}

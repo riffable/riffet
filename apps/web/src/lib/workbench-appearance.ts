@@ -2,7 +2,7 @@ import { ASSISTANT_QUERY_BUDGET, CODE_THEME_AUTO, isCustomCodeThemeId, isKnownCo
 import { settingsSections } from '../app/settings/settingsSections';
 import { BUILTIN_CODE_THEMES } from './code-themes.generated';
 import {
-  densities, getDisplaySettings, MAX_TERMINAL_PADDING_HORIZONTAL, MAX_TERMINAL_PADDING_VERTICAL,
+  cornerStyles, densities, getDisplaySettings, MAX_TERMINAL_PADDING_HORIZONTAL, MAX_TERMINAL_PADDING_VERTICAL,
   readWorkbenchDisplaySettings, saveWorkbenchDisplaySettings, terminalFontSizes, textScales, type DisplaySettings,
 } from './display-settings';
 import { currentPlugins, localizedText } from './plugins';
@@ -33,10 +33,11 @@ export function workbenchAppearanceConnection(): Promise<string | undefined> | u
   return requestConnection?.();
 }
 
-const displayKeys: ReadonlySet<string> = new Set<keyof DisplaySettings>(['textSize', 'density', 'terminalFontSize', 'terminalPaddingHorizontal', 'terminalPaddingVertical', 'codeTheme']);
+const displayKeys: ReadonlySet<string> = new Set<keyof DisplaySettings>(['textSize', 'density', 'cornerStyle', 'terminalFontSize', 'terminalPaddingHorizontal', 'terminalPaddingVertical', 'codeTheme']);
 const fontSizes: readonly number[] = terminalFontSizes;
 const textSizes: readonly string[] = Object.keys(textScales);
 const densityChoices: readonly string[] = densities;
+const cornerStyleChoices: readonly string[] = cornerStyles;
 const horizontal = { min: 0, max: MAX_TERMINAL_PADDING_HORIZONTAL };
 const vertical = { min: 0, max: MAX_TERMINAL_PADDING_VERTICAL };
 const padding = (value: unknown, max: number): boolean => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max;
@@ -44,9 +45,10 @@ const codeThemeAvailable = (value: unknown): boolean => typeof value === 'string
   || (isCustomCodeThemeId(value) && currentThemeLibrary().themes.some(theme => theme.id === value && Boolean(theme.syntax))));
 
 function displayPatch(change: Record<string, unknown>): Partial<DisplaySettings> | undefined {
-  const { textSize, density, terminalFontSize, terminalPaddingHorizontal, terminalPaddingVertical, codeTheme } = change;
+  const { textSize, density, cornerStyle, terminalFontSize, terminalPaddingHorizontal, terminalPaddingVertical, codeTheme } = change;
   if ((textSize !== undefined && (typeof textSize !== 'string' || !textSizes.includes(textSize)))
     || (density !== undefined && (typeof density !== 'string' || !densityChoices.includes(density)))
+    || (cornerStyle !== undefined && (typeof cornerStyle !== 'string' || !cornerStyleChoices.includes(cornerStyle)))
     || (terminalFontSize !== undefined && (typeof terminalFontSize !== 'number' || !fontSizes.includes(terminalFontSize)))
     || (terminalPaddingHorizontal !== undefined && !padding(terminalPaddingHorizontal, horizontal.max))
     || (terminalPaddingVertical !== undefined && !padding(terminalPaddingVertical, vertical.max))
@@ -74,7 +76,7 @@ function displayChoices() {
     ...currentThemeLibrary().themes.filter(theme => theme.syntax).map(({ id, name }) => ({ id, name })),
   ];
   return {
-    textSize: textSizes, density: densities, terminalFontSize: terminalFontSizes,
+    textSize: textSizes, density: densities, cornerStyle: cornerStyles, terminalFontSize: terminalFontSizes,
     terminalPaddingHorizontal: horizontal, terminalPaddingVertical: vertical,
     codeThemes: codeThemes.slice(0, WORKBENCH_APPEARANCE_BUDGET.themes),
   };

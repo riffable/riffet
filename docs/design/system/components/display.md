@@ -10,7 +10,7 @@
 
 ### 变体与尺寸
 
-`tone`：`neutral`（`bg-muted`）、`accent`、`success`、`warning`、`danger`（各自 `*-soft` 底，同色字）。高 20，`rounded`（4），`text-2xs font-medium`，图标 `size-3`。`title` 放细节。
+`tone`：`neutral`（`bg-muted`）、`accent`、`success`、`warning`、`danger`（各自 `*-soft` 底，同色字）。高 20，`rounded-piece`，`text-2xs font-medium`，图标 `size-3`。`title` 放细节。
 
 ### 状态
 
@@ -86,7 +86,7 @@
 
 ### 用途
 
-快捷键。一个键一枚；组合键并排多枚。高 20，`rounded`（4），`bg-muted`，`text-2xs`，`fg-3`。
+快捷键。一个键一枚；组合键并排多枚。高 20，`rounded-piece`，`bg-muted`，`text-2xs`，`fg-3`。
 
 ### 文案
 
@@ -133,9 +133,9 @@
 
 | | `CodeBlock` | 围栏 `.md-code` |
 |---|---|---|
-| 位置 | `app/session/Timeline.tsx:363` | `app/session/Markdown.tsx:228` |
+| 位置 | `app/session/TimelineBlocks.tsx:135` | `app/session/Markdown.tsx:236` |
 | 用于 | 工具输出、命令结果 | Agent 回答里的代码围栏 |
-| 外观 | `bg-subtle`、`rounded-lg`，无头部 | `bg-subtle`、`rounded-lg`、头部 32 高 `bg-muted` |
+| 外观 | `bg-subtle`、`rounded-container`，无头部 | `bg-subtle`、`rounded-container`、头部 32 高 `bg-muted` |
 | 操作 | 右上角复制（悬停出现，触屏常显）；过长输出省略中段并可展开 | 头部：语言名、预览（markdown / mermaid / html）、自动换行、复制 |
 | 高亮 | 无 | refractor，按需加载 |
 
@@ -150,10 +150,10 @@
 ### 现状
 
 - `CodeBlock` 与围栏仍是两个组件（头部有无、复制按钮位置不同），只共享尺寸；`CopyButton` 已移到 `components/ui/copy-button.tsx`。
-- `DiffView`（`Timeline.tsx:401`）是第三种代码表面（`bg-subtle`、头部最小 32、`--diff-*` 颜色）。
+- `DiffView`（`TimelineBlocks.tsx:173`）是第三种代码表面（`bg-subtle`、`rounded-container`、头部最小 32、`--diff-*` 颜色）。
 
 ## 标记（Token 式 chip）
 
 ### 现状
 
-没有 `Chip` / `Token` 组件。输入框里的「将调用」标记（`/技能`、`/命令`）是手写的 `<span>`：`rounded-md bg-accent/10 text-xs text-accent`，`min-h-6`（触屏 44），带移除按钮（`app/session/Composer.tsx:1534`）。它是应用里唯一用 `accent/10` 做底的标记，与 `Badge accent` 的 `accent-soft` 是两种写法。其他类似物：`DropdownMenu` 里的当前值文字、Markdown 的 `.md-file-mention`（`Markdown.tsx:367`）。建议：出现第二处需求时抽成 `Chip`（可移除），底色取 `Badge accent` 的 `accent-soft`。
+没有 `Chip` / `Token` 组件。样张（`DisplayChapter.tsx:79`）里的示例标记是手写的 `<span>`：`rounded-small bg-accent/10 text-xs text-accent`，`min-h-6`（触屏 44）；输入框里 `@` 引用改为 textarea 下一层按正文排版高亮（`agentMentions.tsx:143`，`rounded-piece bg-accent-soft`）。其他类似物：`DropdownMenu` 里的当前值文字、Markdown 的 `.md-file-mention`（`Markdown.tsx:367`）。建议：出现第二处需求时抽成 `Chip`（可移除），底色取 `Badge accent` 的 `accent-soft`。

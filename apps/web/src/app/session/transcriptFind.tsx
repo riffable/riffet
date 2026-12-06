@@ -388,7 +388,7 @@ export function TranscriptFindBar({
   return (
     <div
       role="search"
-      className="absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-xl border border-line bg-elevated/95 p-1 shadow-soft backdrop-blur max-md:left-3"
+      className="absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-menu border border-line bg-elevated/95 p-1 shadow-soft backdrop-blur max-md:left-3"
       // The field and the buttons alike: a step clicked with the mouse leaves the keyboard on its button.
       onKeyDown={(event) => { if (event.key === 'Escape' && !isComposingKey(event.nativeEvent)) { event.preventDefault(); onClose(); } }}
     >

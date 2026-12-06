@@ -182,7 +182,7 @@ export function DiscussionPanel({ parent, discussion, active, enterBehavior, onL
       <div className="flex h-12 shrink-0 items-center gap-1.5 px-3">
         <IconMessagesSquare className="size-4 shrink-0 text-fg-3" />
         {discussion.threads.length > 0 ? <DropdownMenu onOpenChange={open => { if (open) void discussion.refresh(); }}>
-          <Tip label={title}><DropdownMenuTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-sm font-medium text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"><span className="min-w-0 truncate">{title}</span><IconChevronDown className="size-3 shrink-0 text-fg-3" /></DropdownMenuTrigger></Tip>
+          <Tip label={title}><DropdownMenuTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-control px-1 py-1 text-left text-sm font-medium text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"><span className="min-w-0 truncate">{title}</span><IconChevronDown className="size-3 shrink-0 text-fg-3" /></DropdownMenuTrigger></Tip>
           <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
             {discussion.threads.map(session => <DropdownMenuItem key={session.id} onSelect={() => discussion.reopen(session)} className="min-w-0"><span className="truncate">{session.title}</span></DropdownMenuItem>)}
           </DropdownMenuContent>
@@ -197,9 +197,9 @@ export function DiscussionPanel({ parent, discussion, active, enterBehavior, onL
         <Tip label={t`关闭侧边聊天`}><Button size="icon-sm" variant="quiet" aria-label={t`关闭侧边聊天`} onClick={onClose}><IconX className="size-4" /></Button></Tip>
       </div>
       {source && <div className="shrink-0 px-3 pb-2">
-        <div className="flex items-start gap-1 rounded-lg bg-subtle p-2.5">
+        <div className="flex items-start gap-1 rounded-container bg-subtle p-2.5">
           <Tip label={t`回到原文`}>
-            <button type="button" aria-label={t`回到原文`} onClick={() => onLocateSource(source)} className="min-w-0 flex-1 rounded-sm text-left text-xs text-fg-2 outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-focus">
+            <button type="button" aria-label={t`回到原文`} onClick={() => onLocateSource(source)} className="min-w-0 flex-1 rounded-small text-left text-xs text-fg-2 outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-focus">
               <span className={cn('block whitespace-pre-wrap wrap-anywhere', expanded ? 'max-h-28 overflow-y-auto' : 'line-clamp-2')}>{source.quote.exact}</span>
             </button>
           </Tip>
@@ -257,7 +257,7 @@ export function SideDiscussionPanel({ parent, source, openRequest, active, enter
   if (!active && (!target || conversation)) return null;
   return <OverlayScopeContext.Provider value={overlay.scope}><div ref={pane}
     role="dialog" aria-label={t`侧边聊天`} tabIndex={-1} data-composer-drop="none"
-    className={cn('absolute bottom-3 right-3 z-(--z-dock) flex max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-2xl bg-elevated text-fg shadow-pop outline-none',
+    className={cn('absolute bottom-3 right-3 z-(--z-dock) flex max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-floating bg-elevated text-fg shadow-pop outline-none',
       expandedSize ? 'h-[calc(100%-24px)] w-[560px]' : conversation ? 'h-[560px] w-[400px]' : 'h-[320px] w-[400px]',
       active ? 'animate-in fade-in-0 slide-in-from-right-2 duration-[var(--duration-fast)]' : 'hidden!')}
   ><DiscussionPanel parent={parent} discussion={discussion} active={active && !switching} enterBehavior={enterBehavior} onLocateSource={onOpenSource} onBringBack={onBringBack} onClose={onClose} expandedSize={expandedSize} onToggleSize={() => setExpandedSize(value => !value)} className="flex-1" /></div></OverlayScopeContext.Provider>;
@@ -344,7 +344,7 @@ function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
         submitDisabled={sending || uncertain}
         onSubmit={async (text, _attachments, _references, onStored) => send(text, onStored)}
         onError={setError}
-        feedback={uncertain ? <div className="rounded-lg bg-subtle px-3 py-2 text-xs text-fg-3"><p className="line-clamp-2 break-words text-fg-2">{pending.current?.text}</p><div className="mt-1 flex flex-wrap items-center gap-3"><span><Trans>暂时无法确认是否已发送</Trans></span><button type="button" disabled={sending} onClick={() => void check()} className="underline underline-offset-2 disabled:opacity-50"><Trans>检查状态</Trans></button><button type="button" disabled={sending} onClick={() => void send(pending.current!.text)} className="underline underline-offset-2 disabled:opacity-50"><Trans>重试发送</Trans></button></div>{error && <p className="mt-1 text-danger">{error}</p>}</div> : undefined}
+        feedback={uncertain ? <div className="rounded-container bg-subtle px-3 py-2 text-xs text-fg-3"><p className="line-clamp-2 break-words text-fg-2">{pending.current?.text}</p><div className="mt-1 flex flex-wrap items-center gap-3"><span><Trans>暂时无法确认是否已发送</Trans></span><button type="button" disabled={sending} onClick={() => void check()} className="underline underline-offset-2 disabled:opacity-50"><Trans>检查状态</Trans></button><button type="button" disabled={sending} onClick={() => void send(pending.current!.text)} className="underline underline-offset-2 disabled:opacity-50"><Trans>重试发送</Trans></button></div>{error && <p className="mt-1 text-danger">{error}</p>}</div> : undefined}
       />
       </div>
     </div>

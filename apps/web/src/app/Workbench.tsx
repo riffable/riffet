@@ -1271,7 +1271,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
             className={cn(
               'flex w-(--sidebar-w)',
               peeking
-                ? 'fixed inset-y-2 left-2 z-(--z-panel) overflow-hidden rounded-xl bg-canvas shadow-peek animate-in fade-in-0 slide-in-from-left-3 duration-[var(--duration-base)] ease-[var(--ease-decelerate)]'
+                ? 'fixed inset-y-2 left-2 z-(--z-panel) overflow-hidden rounded-card bg-canvas shadow-peek animate-in fade-in-0 slide-in-from-left-3 duration-[var(--duration-base)] ease-[var(--ease-decelerate)]'
                 : cn('absolute inset-y-0 left-0 z-(--z-panel) transition-[translate] duration-[var(--duration-slow)] ease-out-soft', sidebarCollapsed ? '-translate-x-full bg-canvas' : 'translate-x-0', leavingPeek && 'transition-none'),
             )}
           >
@@ -1332,7 +1332,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         // Settings as a page fills the panel with the grouped floor, which several palettes share with
         // the canvas; a hairline keeps the panel's edge readable there. The ring sits outside the
         // clipped box, so the rounded corners keep it.
-        className={cn('relative flex min-w-0 flex-1 flex-col', desktop && 'mb-2 mr-2 overflow-hidden rounded-xl bg-card', desktop && !stripTabs && 'mt-2', desktop && sidebarCollapsed && 'ml-2', desktop && settingsAsPage && 'ring-1 ring-line')}
+        className={cn('relative flex min-w-0 flex-1 flex-col', desktop && 'mb-2 mr-2 overflow-hidden rounded-card bg-card', desktop && !stripTabs && 'mt-2', desktop && sidebarCollapsed && 'ml-2', desktop && settingsAsPage && 'ring-1 ring-line')}
         aria-hidden={panelMaximized || undefined}
         inert={panelMaximized}
       >

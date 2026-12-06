@@ -10,7 +10,7 @@
 
 ### 变体与尺寸
 
-`label`、`kbd`（字符串，如 `⌘K`）、`side`（默认 `bottom`，偏移 6）。表面：`bg-toast`、白字、`rounded-sm`、`text-xs`，最宽 288；`kbd` 在 `bg-white/15` 的小块里。
+`label`、`kbd`（字符串，如 `⌘K`）、`side`（默认 `bottom`，偏移 6）。表面：`bg-toast`、白字、`rounded-small`、`text-xs`，最宽 288；`kbd` 在 `bg-white/15` 的小块里（`rounded-piece`）。
 
 ### 状态
 
@@ -49,7 +49,7 @@
 | `info` | `IconInfo`，`fg-3` | 3.5 秒 | `status` |
 | `error` | `IconCircleAlert`，`text-danger` | 6.5 秒 | `alert` |
 
-带 `action` 的至少 6 秒（`ACTION_DURATION_MS`）。表面 `bg-elevated`、`rounded-xl`、`shadow-pop`，最宽 480；正文最多两行，溢出或有 `details` 时出现「详情」，打开对话框看全文。
+带 `action` 的至少 6 秒（`ACTION_DURATION_MS`）。表面 `bg-elevated`、`rounded-menu`、`shadow-pop`，最宽 480；正文最多两行，溢出或有 `details` 时出现「详情」，打开对话框看全文。
 
 ### 状态
 
@@ -83,7 +83,7 @@
 | `warning` | `warning/10` | `IconTriangleAlert` |
 | `danger` | `danger/10` | `IconCircleAlert` |
 
-`icon` 可替换，`null` 为不画图标；`action` 放在右侧，通常是 `Button size="xs"`。`rounded-xl`，内边距 14 × 10，`text-sm fg-2`，无边框无分隔线。
+`icon` 可替换，`null` 为不画图标；`action` 放在右侧，通常是 `Button size="xs"`。`rounded-container`，内边距 14 × 10，`text-sm fg-2`，无边框无分隔线。
 
 ### 状态
 
@@ -215,7 +215,7 @@
 
 ### 变体与尺寸
 
-没有变体：尺寸与圆角全由 `className` 给（`h-[132px] rounded-2xl`），写成与真实内容同高，窄屏与宽屏各写各的高。底色是 `bg-active` 到 `bg-hover` 的流光，两者半透明，放在页面上和 `bg-subtle` 面板里都看得出。
+没有变体：尺寸与圆角全由 `className` 给（`h-[132px] rounded-card`），写成与真实内容同高，窄屏与宽屏各写各的高。底色是 `bg-active` 到 `bg-hover` 的流光，两者半透明，放在页面上和 `bg-subtle` 面板里都看得出。
 
 ### 状态
 

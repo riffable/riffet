@@ -611,7 +611,7 @@ export function FollowUpList({ items, onCancel, onEdit, onReschedule }: { items:
   const editingInitialDate = useMemo(() => (editing?.nextRunAt ? new Date(editing.nextRunAt) : undefined), [editing?.nextRunAt]);
   return (
     <>
-      <ul className="flex flex-col rounded-2xl bg-elevated px-2 py-1 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`稍后发送`}>
+      <ul className="flex flex-col rounded-floating bg-elevated px-2 py-1 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`稍后发送`}>
         {items.map((item) => (
           <li key={item.id} className="flex min-h-11 min-w-0 items-center gap-2 px-1.5 md:min-h-8">
             <IconCalendarClock className="size-3.5 shrink-0 text-fg-4" />
@@ -621,7 +621,7 @@ export function FollowUpList({ items, onCancel, onEdit, onReschedule }: { items:
                   <button
                     type="button"
                     onClick={() => setEditing(item)}
-                    className="shrink-0 rounded-md px-1.5 py-0.5 tabular-nums text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
+                    className="shrink-0 rounded-control px-1.5 py-0.5 tabular-nums text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
                   >
                     {formatWhen(item.nextRunAt!)}
                   </button>

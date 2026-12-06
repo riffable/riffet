@@ -191,7 +191,7 @@ export function ModelProbeDialog({
             </div>
           </div>
 
-          <div className="max-h-96 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-subtle/40">
+          <div className="max-h-96 divide-y divide-line overflow-y-auto rounded-card border border-line bg-subtle/40">
             {sortedOptions.length === 0 && (
               <p className="px-4 py-6 text-center text-sm text-fg-3"><Trans>没有可用的辅助模型</Trans></p>
             )}

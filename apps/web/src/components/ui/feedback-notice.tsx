@@ -95,7 +95,7 @@ function FeedbackRow({ message, current, revision, onFinished, onClose, action, 
         <DialogBody>
           <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words text-sm text-fg-2">{message.text}</div>
           {message.detail && (
-            <pre className="mt-3 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-lg bg-subtle p-3 font-mono text-xs text-fg-3">{message.detail}</pre>
+            <pre className="mt-3 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-container bg-subtle p-3 font-mono text-xs text-fg-3">{message.detail}</pre>
           )}
           <Button variant="quiet" size="xs" className="mt-3" onClick={() => void copyWithToast(message.detail ?? message.text)}><Trans>复制</Trans></Button>
         </DialogBody>

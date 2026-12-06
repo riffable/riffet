@@ -513,7 +513,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     [directories, hasServerPill, activeServerId],
   );
   const needsRemoteDirectory = !quickChat && !assistant && Boolean(activeServerId) && !project;
-  const pillClass = 'flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-fg-2 transition-colors outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg focus-visible:ring-2 focus-visible:ring-focus';
+  const pillClass = 'flex h-7 max-w-full items-center gap-1.5 rounded-control px-2 text-xs text-fg-2 transition-colors outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg focus-visible:ring-2 focus-visible:ring-focus';
 
   const creationNotices: FeedbackMessage[] = [];
   if (backendIssue) creationNotices.push({ id: `backend:${backendIssue}`, text: backendIssue, tone: 'danger' });
@@ -654,7 +654,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                 <button
                   type="button"
                   onClick={() => onOpenModelChatPanel?.('params')}
-                  className="inline-flex h-6 items-center rounded-sm bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+                  className="inline-flex h-6 items-center rounded-small bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
                 >
                   System
                 </button>
@@ -663,7 +663,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                 <button
                   type="button"
                   onClick={() => onOpenModelChatPanel?.('context')}
-                  className="inline-flex h-6 items-center rounded-sm bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+                  className="inline-flex h-6 items-center rounded-small bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
                 >
                   {t`材料 ${activeDocCount}`}
                 </button>
@@ -674,7 +674,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                   type="button"
                   onClick={() => onOpenModelChatPanel?.(chip.id === 'stateless' || chip.id === 'window' || chip.id === 'full' || chip.id === 'cache' ? 'context' : 'params')}
                   className={cn(
-                    'inline-flex h-6 items-center rounded-sm px-2 text-2xs transition-colors',
+                    'inline-flex h-6 items-center rounded-small px-2 text-2xs transition-colors',
                     chip.tone === 'warning'
                       ? 'bg-warning-soft text-warning hover:opacity-90'
                       : chip.tone === 'accent'
@@ -755,7 +755,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         }}
         references={references}
         onReferencesChange={onReferencesChange}
-        feedback={pendingCreations?.length ? <div className="flex flex-col gap-2 text-xs text-fg-3" role="status">{pendingCreations.map(body => <div key={body.clientSessionId} className="rounded-lg bg-subtle px-3 py-2">
+        feedback={pendingCreations?.length ? <div className="flex flex-col gap-2 text-xs text-fg-3" role="status">{pendingCreations.map(body => <div key={body.clientSessionId} className="rounded-container bg-subtle px-3 py-2">
           <p className="line-clamp-2 break-words text-fg-2">{body.initialMessage.text}</p>
           <div className="mt-1 flex flex-wrap items-center gap-3"><span>{body.rejected ? <Trans>发送失败</Trans> : <Trans>暂时无法确认是否已发送</Trans>}</span>{body.rejected ? <button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body, 'restore')} className="underline underline-offset-2 disabled:opacity-50"><Trans>恢复到输入框</Trans></button> : <><button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body)} className="underline underline-offset-2 disabled:opacity-50"><Trans>检查状态</Trans></button><button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body, true)} className="underline underline-offset-2 disabled:opacity-50"><Trans>重试发送</Trans></button></>}{busy && <Spinner className="size-3" />}</div>
         </div>)}</div> : undefined}
@@ -791,7 +791,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         onError={onError}
       />
       <FeedbackNotices scope={`${project?.id ?? 'global'}:${backendId}:${activeProfileId ?? ''}`} messages={creationNotices}
-        className="mt-2" noticeClassName="items-start rounded-lg px-3 py-2 text-xs" icon={null}
+        className="mt-2" noticeClassName="items-start rounded-container px-3 py-2 text-xs" icon={null}
         action={message => message.id.startsWith('backend:')
           ? <Button size="xs" variant="quiet" onClick={onRetryCatalog} disabled={catalogLoading} className="-my-1 shrink-0">{t`重新检测`}</Button>
           : message.id === 'remote-directory' && onChooseDirectory
@@ -888,7 +888,7 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
                   <h2 className="mb-1 px-2 text-xs font-medium text-fg-3"><Trans>最近会话</Trans></h2>
                   <div className="flex flex-col">
                     {recent.map((session) => (
-                      <button key={session.id} type="button" onClick={() => onSelectSession(session)} className="group/recent flex h-10 items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-hover">
+                      <button key={session.id} type="button" onClick={() => onSelectSession(session)} className="group/recent flex h-10 items-center gap-3 rounded-control px-2 text-left text-sm hover:bg-hover">
                         {session.kind === 'native' ? <IconSquareTerminal className="size-4 shrink-0 text-fg-4" /> : <StatusDot className="mx-[5px]" tone={session.state === 'running' ? 'accent' : session.state === 'waiting' ? 'warning' : 'idle'} />}
                         <span className="min-w-0 flex-1 truncate text-fg">{session.title}</span>
                         <span className="shrink-0 text-xs text-fg-3">{label(sessionBackend(session))}</span>
@@ -916,7 +916,7 @@ export function NoProjects({ onAddProject, header }: { onAddProject: () => void;
     <div className="flex min-h-0 flex-1 flex-col">
       {header}
       <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-24 text-center">
-        <div className="grid size-12 place-items-center rounded-2xl bg-subtle text-fg-2"><IconFolderPlus className="size-5" /></div>
+        <div className="grid size-12 place-items-center rounded-card bg-subtle text-fg-2"><IconFolderPlus className="size-5" /></div>
         <div className="flex max-w-sm flex-col gap-1.5">
           <h1 className="text-xl font-semibold text-fg"><Trans>添加第一个项目</Trans></h1>
           <p className="text-sm text-fg-3"><Trans>选择运行服务器的电脑上的代码目录，所选 Agent 会在其中读写文件、执行命令。</Trans></p>

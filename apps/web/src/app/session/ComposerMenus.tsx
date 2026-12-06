@@ -78,18 +78,18 @@ export function ComposerTriggerMenu({
   const slashBaseOffset = unknownSlashFirst ? 1 : 0;
   const unknownSlashIndex = unknownSlashFirst ? 0 : slashItems.length;
   const unknownSlashRow = trigger.type === 'slash' && unknownSlashCommand ? (
-    <button id={optionId(unknownSlashIndex)} type="button" tabIndex={-1} role="option" aria-selected={highlight === unknownSlashIndex} onPointerMove={() => setHighlight(unknownSlashIndex)} onMouseDown={(event) => { event.preventDefault(); choose(unknownSlashIndex); }} className={cn('flex min-h-11 w-full items-center gap-3 md:min-h-8 rounded-md px-2 py-1.5 text-left text-sm', highlight === unknownSlashIndex && 'bg-hover')}>
+    <button id={optionId(unknownSlashIndex)} type="button" tabIndex={-1} role="option" aria-selected={highlight === unknownSlashIndex} onPointerMove={() => setHighlight(unknownSlashIndex)} onMouseDown={(event) => { event.preventDefault(); choose(unknownSlashIndex); }} className={cn('flex min-h-11 w-full items-center gap-3 md:min-h-8 rounded-menu-item px-2 py-1.5 text-left text-sm', highlight === unknownSlashIndex && 'bg-hover')}>
       <span className="shrink-0 font-mono text-fg">/{slashQuery}</span>
       <span className="min-w-0 truncate text-xs text-fg-3">{unknownCommandHint ?? t`将作为普通消息原样发送`}</span>
     </button>
   ) : null;
   return (
-    <div className={cn('inset-x-0 z-(--z-dock) overflow-hidden rounded-xl bg-popover shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)] ease-[var(--ease-decelerate)]', fullscreen ? 'absolute bottom-2 mx-3' : isMobile ? 'relative mb-2' : hero ? 'absolute top-full mt-2 slide-in-from-top-1' : 'absolute bottom-full mb-2 slide-in-from-bottom-1')}>
+    <div className={cn('inset-x-0 z-(--z-dock) overflow-hidden rounded-menu bg-popover shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)] ease-[var(--ease-decelerate)]', fullscreen ? 'absolute bottom-2 mx-3' : isMobile ? 'relative mb-2' : hero ? 'absolute top-full mt-2 slide-in-from-top-1' : 'absolute bottom-full mb-2 slide-in-from-bottom-1')}>
       <div className="flex h-8 items-center gap-1.5 edge-b px-3 text-xs text-fg-3">
         {trigger.type === 'slash'
           ? <><IconSlash className="size-3" />{slashGroups.length > 1 || (unknownSlashFirst && slashGroups[0]?.kind === 'skill') ? t`命令与 Skills` : slashGroups[0]?.kind === 'skill' ? t`Skills` : t({ message: '命令', context: 'session-commands-label' })}</>
           : browsing
-            ? <button type="button" tabIndex={-1} aria-label={t`返回`} onMouseDown={event => { event.preventDefault(); browseInto(undefined); }} className="-mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-hover hover:text-fg-2"><IconArrowLeft className="size-3 shrink-0" /><span className="truncate">{browsingName}</span></button>
+            ? <button type="button" tabIndex={-1} aria-label={t`返回`} onMouseDown={event => { event.preventDefault(); browseInto(undefined); }} className="-mx-1 flex min-w-0 items-center gap-1.5 rounded-menu-item px-1 py-0.5 hover:bg-hover hover:text-fg-2"><IconArrowLeft className="size-3 shrink-0" /><span className="truncate">{browsingName}</span></button>
             : <><IconAtSign className="size-3" />{sessionMentions ? t`引用` : t`引用文件`}{showSearching && <Spinner className="ml-auto size-3" />}</>}
       </div>
       {/* File results arrive per keystroke in varying counts, so their list keeps one height
@@ -105,7 +105,7 @@ export function ComposerTriggerMenu({
                 const index = offset + itemIndex;
                 return (
                   <Tip key={command.name} label={command.description}>
-                    <button id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={(event) => { event.preventDefault(); choose(index); }} className={cn('flex min-h-11 w-full items-center gap-3 md:min-h-8 rounded-md px-2 py-1.5 text-left text-sm', index === highlight && 'bg-hover')}>
+                    <button id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={(event) => { event.preventDefault(); choose(index); }} className={cn('flex min-h-11 w-full items-center gap-3 md:min-h-8 rounded-menu-item px-2 py-1.5 text-left text-sm', index === highlight && 'bg-hover')}>
                       <span className="max-w-[60%] shrink-0 truncate font-mono text-fg">/{command.name}</span>
                       <span className="min-w-0 truncate text-xs text-fg-3">{command.description ?? command.hint}</span>
                     </button>
@@ -118,7 +118,7 @@ export function ComposerTriggerMenu({
         {!unknownSlashFirst && unknownSlashRow}
         {trigger.type === 'mention' && files.length > 0 && sessionMentions && <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4"><Trans>文件</Trans></div>}
         {trigger.type === 'mention' && files.map((file, index) => (
-          <button key={file.path} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={(event) => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 md:h-8 rounded-md px-2 text-left text-sm', index === highlight && 'bg-hover')}>
+          <button key={file.path} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={(event) => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 md:h-8 rounded-menu-item px-2 text-left text-sm', index === highlight && 'bg-hover')}>
             <IconFileText className="size-3.5 shrink-0 text-fg-3" />
             <span className="max-w-[50%] shrink-0 truncate text-fg">{file.name}</span>
             <span className="min-w-0 truncate font-mono text-2xs text-fg-3">{file.path}</span>
@@ -129,7 +129,7 @@ export function ComposerTriggerMenu({
           {memberRows.map((item, itemIndex) => {
             const index = files.length + itemIndex;
             const member = item.member!;
-            return <button key={`member:${member.id}`} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
+            return <button key={`member:${member.id}`} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
               <MemberAvatar member={member} size={18} className="shrink-0" />
               <span className="shrink-0 truncate text-fg">{item.label}</span>
               {member.description && <span className="min-w-0 flex-1 truncate text-2xs text-fg-3">{member.description}</span>}
@@ -140,7 +140,7 @@ export function ComposerTriggerMenu({
           <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4">Agent</div>
           {backendRows.map((item, itemIndex) => {
             const index = files.length + memberRows.length + itemIndex;
-            return <button key={item.backendId} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
+            return <button key={item.backendId} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
               <AgentLogo backend={item.backendId} size={14} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate text-fg">{item.label}</span>
             </button>;
@@ -152,7 +152,7 @@ export function ComposerTriggerMenu({
             const index = files.length + agentRows.length + itemIndex;
             const selected = references.some(reference => isSessionReference(reference) && reference.sessionId === item.id);
             const blocked = !selected && references.filter(isSessionReference).length >= 5;
-            return <button key={item.id} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} disabled={blocked} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm disabled:opacity-50 md:h-8', index === highlight && 'bg-hover')}>
+            return <button key={item.id} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} disabled={blocked} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm disabled:opacity-50 md:h-8', index === highlight && 'bg-hover')}>
               <AgentLogo backend={sessionBackend(item)} size={14} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate text-fg">{item.title}</span>
               <span className="max-w-[45%] truncate text-2xs text-fg-3">{[browsing ? '' : project, backendLabel(sessionBackend(item)), item.archivedAt ? t`已归档` : '', referenceSessions?.some(other => other.id !== item.id && other.title === item.title) ? item.id.slice(0, 8) : ''].filter(Boolean).join(' · ')}</span>
@@ -163,7 +163,7 @@ export function ComposerTriggerMenu({
           <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4">{t({ message: '项目', context: 'mention-projects' })}</div>
           {projectRows.map((item, itemIndex) => {
             const index = files.length + agentRows.length + sessionFiles.length + itemIndex;
-            return <Tip key={item.id} label={item.cwd}><button id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
+            return <Tip key={item.id} label={item.cwd}><button id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
               <IconFolder className="size-3.5 shrink-0 text-fg-3" />
               <span className="min-w-0 flex-1 truncate text-fg">{item.name}</span>
               <IconChevronRight className="size-3.5 shrink-0 text-fg-3" />

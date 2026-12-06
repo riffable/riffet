@@ -71,7 +71,7 @@ export function Inspector({ node, detail, lanes, onToggleLane, onOpen, forking, 
                   <span className="min-w-0 flex-1 truncate font-mono text-fg-2" title={change.path}>{change.path}</span>
                   <span className="shrink-0 text-fg-4">{m.byCommand}</span>
                 </p>
-                {change.commands.map((command, index) => <pre key={index} className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-fg-2">{command}</pre>)}
+                {change.commands.map((command, index) => <pre key={index} className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-container bg-muted px-3 py-2 font-mono text-xs text-fg-2">{command}</pre>)}
               </section>
             ))}
           </div>
@@ -83,7 +83,7 @@ export function Inspector({ node, detail, lanes, onToggleLane, onOpen, forking, 
                 {item.kind === 'image'
                   ? <ArtifactImage item={item} className="max-h-64 w-full" onView={onView} onBroken={onBroken} />
                   : (
-                    <button type="button" className="flex h-16 items-center justify-center gap-2 rounded-[7px] border border-line-strong bg-subtle text-fg-4 hover:bg-hover" onClick={() => item.path && onOpenPath?.(item.path)}>
+                    <button type="button" className="flex h-16 items-center justify-center gap-2 rounded-small border border-line-strong bg-subtle text-fg-4 hover:bg-hover" onClick={() => item.path && onOpenPath?.(item.path)}>
                       <IconGlobe className="size-4" />
                     </button>
                   )}
@@ -95,14 +95,14 @@ export function Inspector({ node, detail, lanes, onToggleLane, onOpen, forking, 
         {node.kind === 'tools' && (
           <div className="flex flex-col gap-4">
             {node.steps.map((step) => (
-              <section key={step.key} ref={step.key === focus ? focused : undefined} className={cn('flex flex-col gap-1.5', step.key === focus && '-mx-2 rounded-lg bg-accent-soft/50 px-2 py-1.5')}>
+              <section key={step.key} ref={step.key === focus ? focused : undefined} className={cn('flex flex-col gap-1.5', step.key === focus && '-mx-2 rounded-control bg-accent-soft/50 px-2 py-1.5')}>
                 <p className="flex min-w-0 items-baseline gap-2 text-xs">
                   <span className={cn('shrink-0 font-medium', step.failed ? 'text-danger' : 'text-fg-2')}>{step.toolName ?? step.kindName}</span>
                   <span className="min-w-0 flex-1 truncate text-fg-3">{step.title !== step.arg ? step.title : ''}</span>
                   <span className="shrink-0 tabular-nums text-fg-4">{formatDuration(step.end - step.start)}</span>
                 </p>
-                {step.arg && <pre className="whitespace-pre-wrap break-all rounded-lg bg-muted px-3 py-2 font-mono text-xs text-fg-2">{step.arg}</pre>}
-                {step.output && <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line-soft px-3 py-2 font-mono text-[11px] leading-[16px] text-fg-3">{step.output}</pre>}
+                {step.arg && <pre className="whitespace-pre-wrap break-all rounded-container bg-muted px-3 py-2 font-mono text-xs text-fg-2">{step.arg}</pre>}
+                {step.output && <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-container border border-line-soft px-3 py-2 font-mono text-[11px] leading-[16px] text-fg-3">{step.output}</pre>}
               </section>
             ))}
           </div>

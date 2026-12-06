@@ -80,7 +80,7 @@ export function ComposerLeadingActions(props: ComposerLeadingActionsProps) {
             <DropdownMenuTrigger
               aria-label={attachable ? t`添加附件` : t`技能与工具`}
               disabled={disabled || (serverOffline && !sessionMentions) || (uploading && !toolsInMenu)}
-              className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}
+              className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-control text-fg-3 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}
             >
               <IconPlus className="size-[18px]" />
             </DropdownMenuTrigger>
@@ -109,7 +109,7 @@ export function ComposerLeadingActions(props: ComposerLeadingActionsProps) {
                 aria-label={t`添加附件`}
                 disabled={serverActionDisabled || uploading}
                 onClick={() => fileInputRef.current?.click()}
-                className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}
+                className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-control text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}
               >
                 <IconPlus className="size-[18px]" />
               </button>
@@ -123,7 +123,7 @@ export function ComposerLeadingActions(props: ComposerLeadingActionsProps) {
           aria-label={voice ? t`键盘` : t`语音输入`}
           disabled={disabled || entryOffline}
           onClick={onToggleVoice}
-          className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50', toggleEntrance)}
+          className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-control text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50', toggleEntrance)}
         >
           {voice ? <IconKeyboard className="size-[18px]" /> : <IconMic className="size-[18px]" />}
         </button>
@@ -206,7 +206,7 @@ export function ComposerActionButton(props: ComposerActionButtonProps) {
 export function ComposerWindowDropOverlay() {
   return (
     <div className="pointer-events-none fixed inset-0 z-(--z-drop) p-3">
-      <div className="flex h-full items-center justify-center rounded-2xl ring-2 ring-inset ring-accent/40">
+      <div className="flex h-full items-center justify-center rounded-floating ring-2 ring-inset ring-accent/40">
         <span className="inline-flex items-center gap-2 rounded-full bg-elevated px-3 py-1.5 text-sm text-fg-2 shadow-soft">
           <IconPaperclip className="size-4 text-fg-3" />
           <Trans>添加为附件</Trans>

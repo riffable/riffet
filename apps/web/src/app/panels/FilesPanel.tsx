@@ -750,7 +750,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     // The project's favorite folders, a jump away from wherever the listing is.
     <div className="flex shrink-0 flex-wrap gap-1 px-3 pb-2" aria-label={t`收藏的文件夹`}>
       {favorites.favorites.map((favorite) => (
-        <div key={favorite.id} className={cn('group/fav flex h-6 max-w-full items-center rounded-sm bg-subtle text-xs max-md:h-11 no-hover:h-11', favorite.path === current && 'bg-active')}>
+        <div key={favorite.id} className={cn('group/fav flex h-6 max-w-full items-center rounded-small bg-subtle text-xs max-md:h-11 no-hover:h-11', favorite.path === current && 'bg-active')}>
           <Tip label={favorite.exists ? favorite.path : t`${favorite.path}（不存在）`}>
             <span className="flex h-full min-w-0">
               <button type="button" disabled={!favorite.exists} onClick={() => pick(favorite.path)} className="flex h-full min-w-0 items-center gap-1 pl-1.5 pr-1 text-fg-2 hover:text-fg disabled:text-fg-4">
@@ -824,7 +824,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         {entries.map((entry) => {
           const full = [path, entry.name].filter(Boolean).join('/');
           return (
-            <div key={full} onContextMenu={(event) => { event.preventDefault(); setMenuPath(full); }} className={cn('group/file flex h-7 items-center gap-2 rounded-md px-2 hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11', menuPath === full && 'bg-hover')}>
+            <div key={full} onContextMenu={(event) => { event.preventDefault(); setMenuPath(full); }} className={cn('group/file flex h-7 items-center gap-2 rounded-control px-2 hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11', menuPath === full && 'bg-hover')}>
               <button type="button" onClick={() => entry.kind === 'directory' ? openDirectory(full) : void openPreview(full)} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left text-sm text-fg">
                 <FileIcon entry={entry} />
                 <span className="truncate">{entry.name}</span>
@@ -1041,7 +1041,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       <form className="flex shrink-0 flex-col gap-2 p-3" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
         <label className="relative flex items-center">
           <IconSearch className="pointer-events-none absolute left-2.5 size-3.5 text-fg-4" />
-          <input autoFocus={focusSearch.current} value={query} onChange={(event) => { searchRequest.current += 1; searchScroll.current = 0; setSearching(false); setQuery(event.target.value); if (searchMode === 'content' || !event.target.value.trim()) setFound(undefined); setHits(undefined); }} placeholder={searchMode === 'name' ? t`按文件名查找` : t`搜索文件内容`} className="h-8 w-full rounded-md border border-line-strong bg-elevated pl-8 pr-2.5 text-sm text-fg outline-none placeholder:text-fg-4 focus:border-accent focus:ring-3 focus:ring-accent/15" />
+          <input autoFocus={focusSearch.current} value={query} onChange={(event) => { searchRequest.current += 1; searchScroll.current = 0; setSearching(false); setQuery(event.target.value); if (searchMode === 'content' || !event.target.value.trim()) setFound(undefined); setHits(undefined); }} placeholder={searchMode === 'name' ? t`按文件名查找` : t`搜索文件内容`} className="h-8 w-full rounded-control border border-line-strong bg-elevated pl-8 pr-2.5 text-sm text-fg outline-none placeholder:text-fg-4 focus:border-accent focus:ring-3 focus:ring-accent/15" />
         </label>
         <Segmented size="xs" value={searchMode} onChange={(value) => { searchRequest.current += 1; searchScroll.current = 0; setSearching(false); setSearchMode(value); setFound(undefined); setHits(undefined); }} ariaLabel={t`搜索方式`} options={[{ value: 'name', label: t`文件名` }, { value: 'content', label: t`内容` }]} />
       </form>
@@ -1054,7 +1054,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
               const { name, dir } = splitPath(file);
               return (
                 <Tip key={file} label={file}>
-                  <button type="button" onClick={() => void openPreview(file)} className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover max-md:min-h-12 no-hover:min-h-12">
+                  <button type="button" onClick={() => void openPreview(file)} className="flex min-h-8 w-full items-center gap-2 rounded-control px-2 text-left hover:bg-hover max-md:min-h-12 no-hover:min-h-12">
                     <FileIcon entry={{ kind: 'file', name }} />
                     <span className="shrink-0 truncate text-sm text-fg-2">{name}</span>
                     <DirectoryHint dir={dir} />
@@ -1067,7 +1067,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         {/* Typing keeps the last names until the next ones arrive. */}
         {searchMode === 'name' && found?.map((entry) => (
           <Tip key={entry.path} label={entry.path}>
-            <button type="button" onClick={() => entry.kind === 'directory' ? showFolder(entry.path) : void openPreview(entry.path)} className={cn('flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover max-md:min-h-12 max-md:py-1.5 no-hover:min-h-12', wide && entry.path === previewFilePath && 'bg-active hover:bg-active')}>
+            <button type="button" onClick={() => entry.kind === 'directory' ? showFolder(entry.path) : void openPreview(entry.path)} className={cn('flex min-h-8 w-full items-center gap-2 rounded-control px-2 text-left hover:bg-hover max-md:min-h-12 max-md:py-1.5 no-hover:min-h-12', wide && entry.path === previewFilePath && 'bg-active hover:bg-active')}>
               <span className="shrink-0"><FileIcon entry={entry} /></span>
               <span className={cn('flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-stretch max-md:gap-0.5', wide && 'flex-col items-stretch gap-0')}>
                 <span className="min-w-0 shrink-0 truncate text-sm text-fg-2 max-md:shrink"><Matched text={entry.name} query={query} /></span>
@@ -1078,7 +1078,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
           </Tip>
         ))}
         {!searching && searchMode === 'content' && hits?.map((hit, index) => (
-          <div key={`${hit.path}:${hit.line}:${index}`} className="group/hit flex flex-col gap-0.5 rounded-md px-2 py-1.5 hover:bg-hover">
+          <div key={`${hit.path}:${hit.line}:${index}`} className="group/hit flex flex-col gap-0.5 rounded-control px-2 py-1.5 hover:bg-hover">
             <div className="flex items-center gap-1">
               <button type="button" onClick={() => void openPreview(hit.path, hit.line)} className="min-w-0 truncate text-left font-mono text-2xs text-fg-3 hover:text-accent">{hit.path}:{hit.line}</button>
               <span className="ml-auto flex shrink-0 items-center opacity-0 transition-opacity pointer-events-none group-hover/hit:opacity-100 group-hover/hit:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto no-hover:opacity-100 no-hover:pointer-events-auto">
@@ -1218,7 +1218,7 @@ function Occurrence({ location, word }: { location: CodeLocation; word: string }
   const before = found ? location.text.slice(0, at).trimStart() : location.text.trim();
   return (
     <code className="min-w-0 truncate whitespace-pre font-mono text-xs text-fg-2">
-      {before}{found && <><span className="rounded-sm bg-accent-soft text-fg">{word}</span>{location.text.slice(at + word.length)}</>}
+      {before}{found && <><span className="rounded-piece bg-accent-soft text-fg">{word}</span>{location.text.slice(at + word.length)}</>}
     </code>
   );
 }

@@ -97,7 +97,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
         ref={panel}
         tabIndex={-1}
         aria-label={t`任务详情`}
-        className="absolute inset-y-4 right-4 z-(--z-panel) flex w-[440px] max-w-[calc(100%-32px)] flex-col rounded-xl bg-bg shadow-peek outline-none animate-in fade-in-0 slide-in-from-right-3 duration-[var(--duration-medium)] ease-[var(--ease-decelerate)] max-md:inset-0 max-md:w-auto max-md:max-w-none max-md:rounded-none"
+        className="absolute inset-y-4 right-4 z-(--z-panel) flex w-[440px] max-w-[calc(100%-32px)] flex-col rounded-card bg-bg shadow-peek outline-none animate-in fade-in-0 slide-in-from-right-3 duration-[var(--duration-medium)] ease-[var(--ease-decelerate)] max-md:inset-0 max-md:w-auto max-md:max-w-none max-md:rounded-none"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-3 edge-b">
           <StatusIcon status={item.status} />
@@ -356,7 +356,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
   };
 
   return (
-    <section className="mb-4 rounded-xl bg-subtle p-3 shadow-[inset_0_0_0_1px_var(--line)]">
+    <section className="mb-4 rounded-card bg-subtle p-3 shadow-[inset_0_0_0_1px_var(--line)]">
       <div className="mb-2 flex items-center gap-2 text-xs text-fg-3">
         <IconEye className="size-3.5 shrink-0" />
         <span className="font-medium text-fg-2"><Trans>观测设置</Trans></span>
@@ -392,7 +392,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
       </div>
 
       {delegation && delegation.state === 'active' ? (
-        <div className="flex items-start gap-2 rounded-lg bg-bg px-2.5 py-2 text-xs shadow-[inset_0_0_0_1px_var(--line)]">
+        <div className="flex items-start gap-2 rounded-container bg-bg px-2.5 py-2 text-xs shadow-[inset_0_0_0_1px_var(--line)]">
           <div className="min-w-0 flex-1">
             <div className="font-medium text-fg">{describeTrigger(delegation.trigger)}</div>
             <div className="mt-0.5 truncate text-fg-3">{delegation.attention}</div>
@@ -400,7 +400,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
           <Button size="xs" variant="quiet" busy={endingTrack} onClick={() => void endTracking()}><Trans>结束追踪</Trans></Button>
         </div>
       ) : addingTrack ? (
-        <div className="flex flex-col gap-2 rounded-lg bg-bg p-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
+        <div className="flex flex-col gap-2 rounded-container bg-bg p-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
           <div className="flex items-center gap-2">
             <Select
               label={t`追踪方式`}
@@ -719,7 +719,7 @@ function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
           <span className="shrink-0 pt-px text-xs tabular-nums text-fg-4">{relativeTime(event.at)}</span>
         </div>
       ))}
-      <div className="mt-3 rounded-xl bg-subtle shadow-[inset_0_0_0_1px_var(--line)]">
+      <div className="mt-3 rounded-card bg-subtle shadow-[inset_0_0_0_1px_var(--line)]">
         <textarea
           aria-label={t`评论`}
           placeholder={t`写评论…`}

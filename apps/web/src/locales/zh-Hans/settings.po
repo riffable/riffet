@@ -305,6 +305,10 @@ msgstr "2–4 个固定的短选项"
 msgid "24 小时内最多"
 msgstr "24 小时内最多"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "24 高按钮、提示"
+msgstr "24 高按钮、提示"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "248，会话宽度 ≥ {SESSION_ASIDE_MIN_WIDTH} 时出现"
 msgstr "248，会话宽度 ≥ {SESSION_ASIDE_MIN_WIDTH} 时出现"
@@ -663,6 +667,10 @@ msgstr "Web 构建"
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "Web 的类名。"
 msgstr "Web 的类名。"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "Web 默认取紧凑；胶囊在各风格下均保持全圆角。"
+msgstr "Web 默认取紧凑；胶囊在各风格下均保持全圆角。"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "Web、Mac"
@@ -1344,8 +1352,8 @@ msgid "代码与 diff"
 msgstr "代码与 diff"
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "代码块、菜单里的行"
-msgstr "代码块、菜单里的行"
+msgid "代码块、图片、提示条"
+msgstr "代码块、图片、提示条"
 
 #: src/app/design/mac/StylesChapter.tsx
 msgid "代码字体"
@@ -2081,8 +2089,8 @@ msgid "其他以 / 开头的消息原样发给会话"
 msgstr "其他以 / 开头的消息原样发给会话"
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "内圆角 = 外圆角 − 内边距，下限 4。"
-msgstr "内圆角 = 外圆角 − 内边距，下限 4。"
+msgid "内圆角 = 外圆角 − 内边距，下限随圆角风格。"
+msgstr "内圆角 = 外圆角 − 内边距，下限随圆角风格。"
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "内存"
@@ -2116,10 +2124,6 @@ msgstr "内容列 720，输入框居中，宽度跟随输入框；页面骨架�
 #: src/app/design/foundations/ColorChapter.tsx
 msgid "内容区"
 msgstr "内容区"
-
-#: src/app/design/foundations/RadiusChapter.tsx
-msgid "内容卡、设置分组"
-msgstr "内容卡、设置分组"
 
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "内容可以选中复制；界面文字和元信息不可选，光标保持箭头。"
@@ -3430,7 +3434,7 @@ msgstr "圆环"
 #: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
-#: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "圆角"
 msgstr "圆角"
 
@@ -3444,12 +3448,17 @@ msgstr "圆角、布局、文字与窗口缩样"
 
 #. placeholder {0}: tiers.length
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "圆角分 {0} 档，胶囊另取高度的一半；嵌套时内圆角随内边距递减。"
-msgstr "圆角分 {0} 档，胶囊另取高度的一半；嵌套时内圆角随内边距递减。"
+msgid "圆角分 {0} 档语义取值，胶囊另取高度的一半；设置 › 外观 › 排版可切换 5 档风格。"
+msgstr "圆角分 {0} 档语义取值，胶囊另取高度的一半；设置 › 外观 › 排版可切换 5 档风格。"
 
 #: src/app/design/mac/PlatformChapter.tsx
 msgid "圆角档位"
 msgstr "圆角档位"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "圆角风格"
+msgstr "圆角风格"
 
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
@@ -4755,6 +4764,10 @@ msgstr "弹窗"
 msgid "弹窗、菜单、弹出层"
 msgstr "弹窗、菜单、弹出层"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "弹窗、输入框"
+msgstr "弹窗、输入框"
+
 #: src/app/design/patterns/OverlayChapter.tsx
 msgid "弹窗宽度"
 msgstr "弹窗宽度"
@@ -4865,6 +4878,14 @@ msgstr "待审核"
 #: src/app/design/components/ActionsChapter.tsx
 msgid "待恢复"
 msgstr "待恢复"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "微件"
+msgstr "微件"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "徽标、按键"
+msgstr "徽标、按键"
 
 #: src/app/design/catalog.tsx
 msgid "徽标、状态点、按键、代码"
@@ -5390,13 +5411,13 @@ msgstr "按钮"
 msgid "按钮、搜索框"
 msgstr "按钮、搜索框"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "按钮、输入框、列表行"
+msgstr "按钮、输入框、列表行"
+
 #: src/app/design/foundations/IconChapter.tsx
 msgid "按钮、页签"
 msgstr "按钮、页签"
-
-#: src/app/design/foundations/RadiusChapter.tsx
-msgid "按钮、页签、列表行"
-msgstr "按钮、页签、列表行"
 
 #: src/app/design/catalog.tsx
 msgid "按钮与图标按钮"
@@ -6915,6 +6936,11 @@ msgstr "构成"
 msgid "架构"
 msgstr "架构"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "柔和"
+msgstr "柔和"
+
 #: src/app/design/foundations/MotionChapter.tsx
 msgid "柔和减速"
 msgstr "柔和减速"
@@ -6953,6 +6979,7 @@ msgstr "标为新增的组件还没有 Mac 实现，迁移时先建组件，再�
 
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/MotionChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "标准"
 msgstr "标准"
@@ -7168,6 +7195,10 @@ msgstr "检查"
 #: src/app/settings/AppearanceSections.tsx
 msgid "检查一下当前主题和代码高亮"
 msgstr "检查一下当前主题和代码高亮"
+
+#: src/app/settings/AppearanceSections.tsx
+msgid "检查一下当前排版和圆角"
+msgstr "检查一下当前排版和圆角"
 
 #: src/app/settings/UpdateSection.tsx
 msgid "检查于{checkedAt}"
@@ -7471,6 +7502,10 @@ msgstr "比较"
 #: src/app/design/android/StylesChapter.tsx
 msgid "毫秒；弹簧为阻尼比与刚度"
 msgstr "毫秒；弹簧为阻尼比与刚度"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "气泡"
+msgstr "气泡"
 
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "水平边距"
@@ -7963,6 +7998,10 @@ msgstr "用户在 Mac 上已有的预期：窗口、sheet、右键菜单和快�
 msgid "用户消息"
 msgstr "用户消息"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "用户消息气泡"
+msgstr "用户消息气泡"
+
 #: src/app/design/android/TypeChapter.tsx
 msgid "用户的文字大小与系统字体倍率相乘，终端固定为 1"
 msgstr "用户的文字大小与系统字体倍率相乘，终端固定为 1"
@@ -8099,6 +8138,11 @@ msgstr "直接使用这台设备上的环境。"
 #: src/app/settings/TabsSection.tsx
 msgid "直接加入"
 msgstr "直接加入"
+
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "直角"
+msgstr "直角"
 
 #: src/app/design/android/StylesChapter.tsx
 msgid "相连的按钮"
@@ -8610,6 +8654,7 @@ msgstr "约束规则"
 msgid "素"
 msgstr "素"
 
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "紧凑"
 msgstr "紧凑"
@@ -9314,6 +9359,10 @@ msgstr "设置、检测结果、数据、操作"
 msgid "设置分区"
 msgstr "设置分区"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "设置分组、面板卡"
+msgstr "设置分组、面板卡"
+
 #: src/app/design/foundations/SpaceChapter.tsx
 msgid "设置分组的一行：内边距、图标、间距与行高均取自档位。"
 msgstr "设置分组的一行：内边距、图标、间距与行高均取自档位。"
@@ -9807,10 +9856,6 @@ msgstr "输入框"
 msgid "输入框、开关、分段、下拉选择"
 msgstr "输入框、开关、分段、下拉选择"
 
-#: src/app/design/foundations/RadiusChapter.tsx
-msgid "输入框、悬浮面板"
-msgstr "输入框、悬浮面板"
-
 #: src/app/design/foundations/ElevationChapter.tsx
 msgid "输入框；聚焦时加深一级"
 msgstr "输入框；聚焦时加深一级"
@@ -9836,6 +9881,7 @@ msgid "输入框里的入口；其中的条目写 Skill、MCP"
 msgstr "输入框里的入口；其中的条目写 Skill、MCP"
 
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "输入消息…"
 msgstr "输入消息…"
 
@@ -10486,6 +10532,11 @@ msgstr "铺满窗口，一页一个决定；内容列 440，主按钮高 40、�
 msgid "链接串"
 msgstr "链接串"
 
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "锐利"
+msgstr "锐利"
+
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "错误"
@@ -11004,6 +11055,7 @@ msgstr "额度读取失败"
 
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/catalog.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/design/overview/SystemChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "风格"
@@ -11050,8 +11102,8 @@ msgid "骨架：首次加载的整块内容，与真实内容同高"
 msgstr "骨架：首次加载的整块内容，与真实内容同高"
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "高 24 及以下，圆角约为高度的 1/4。"
-msgstr "高 24 及以下，圆角约为高度的 1/4。"
+msgid "高 24 及以下，按高度依次降档。"
+msgstr "高 24 及以下，按高度依次降档。"
 
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "高 26，透明底"
@@ -11096,6 +11148,7 @@ msgstr "墨色实心，每个区域最多一个"
 #: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/foundations/AccessibilityChapter.tsx
 #: src/app/design/foundations/IconChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/design/foundations/StatesChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx

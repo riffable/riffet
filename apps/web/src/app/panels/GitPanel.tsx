@@ -73,17 +73,17 @@ function ReviewComposer({ path, draft, comments, onDraft, onAdd, onRemove }: {
         <div className="flex flex-wrap gap-1.5">
           {comments.map((comment) => (
             <Tip key={`${comment.line}:${comment.body}`} label={comment.body}>
-            <span className="group/rc flex h-6 max-w-72 items-center gap-1.5 rounded-sm bg-accent-soft pl-2 pr-1 text-xs text-fg-2">
+            <span className="group/rc flex h-6 max-w-72 items-center gap-1.5 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-fg-2">
               <span className="shrink-0 font-medium tabular-nums text-accent">{comment.line ?? '—'}{comment.endLine && comment.endLine !== comment.line ? `–${comment.endLine}` : ''}</span>
               <span className="min-w-0 truncate">{comment.body}</span>
-              <button type="button" aria-label={t`Delete comment`} className="flex size-4 shrink-0 items-center justify-center rounded text-fg-4 hover:bg-hover hover:text-fg-2" onClick={() => onRemove(comment)}><IconX className="size-3" /></button>
+              <button type="button" aria-label={t`Delete comment`} className="flex size-4 shrink-0 items-center justify-center rounded-piece text-fg-4 hover:bg-hover hover:text-fg-2" onClick={() => onRemove(comment)}><IconX className="size-3" /></button>
             </span>
             </Tip>
           ))}
         </div>
       )}
       {draft ? (
-        <div className="flex flex-col gap-2 rounded-xl border border-line bg-elevated p-2.5 shadow-soft">
+        <div className="flex flex-col gap-2 rounded-card border border-line bg-elevated p-2.5 shadow-soft">
           <div className="flex items-center gap-2 text-xs text-fg-3">
             <IconMessageSquareText className="size-3.5 text-accent" />
             <span className="text-fg-2">{lineLabel({ line: draft.range.from, endLine: draft.range.to })}</span>
@@ -372,7 +372,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
               const shownPath = folder ? entry.path.slice(0, -1) : entry.path;
               const directory = shownPath.includes('/') ? shownPath.slice(0, shownPath.lastIndexOf('/')) : '';
               return (
-                <div key={`${entry.path}:${entry.index}${entry.worktree}`} className="group/git flex h-8 items-center gap-2 rounded-md px-2 hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11">
+                <div key={`${entry.path}:${entry.index}${entry.worktree}`} className="group/git flex h-8 items-center gap-2 rounded-control px-2 hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11">
                   <Tip label={entry.originalPath ? `${entry.originalPath} → ${entry.path}` : entry.path}>
                     <span className="flex min-w-0 flex-1">
                       <button type="button" disabled={folder} onClick={() => void showDiff({ path: entry.path, staged: staged(entry) && entry.worktree === ' ' })} className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm">
@@ -396,7 +396,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
             {(() => {
               const count = shownScope === 'working' ? status?.entries.length ?? 0 : scopedList?.files?.length ?? 0;
               const total = shownScope === 'working' ? count : scopedList?.total ?? count;
-              if (count > shownRows) return <button type="button" className="mx-2 my-1 h-8 rounded-md px-2 text-left text-xs text-fg-3 hover:bg-hover" onClick={() => setShownRows((value) => value + 1000)}><Plural value={total - shownRows} _1="# more file" other="# more files" /></button>;
+              if (count > shownRows) return <button type="button" className="mx-2 my-1 h-8 rounded-control px-2 text-left text-xs text-fg-3 hover:bg-hover" onClick={() => setShownRows((value) => value + 1000)}><Plural value={total - shownRows} _1="# more file" other="# more files" /></button>;
               return total > count ? <p className="px-4 py-2 text-xs text-fg-4"><Trans>Showing the first {count} of {total} files</Trans></p> : null;
             })()}
             {status && shownScope !== 'working' && !scopedList && <div className="flex justify-center py-10"><Spinner /></div>}
@@ -406,7 +406,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
               const letter = codeLetter(file.code);
               const directory = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
               return (
-                <Tip key={file.path} label={file.path}><button type="button" onClick={() => void showDiff(shownScope === 'turn' ? { path: file.path, base: `checkpoint:${turnId}` } : { path: file.path, base: scopedList.base, ...(scopedList.ref ? { ref: scopedList.ref } : {}) })} className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11">
+                <Tip key={file.path} label={file.path}><button type="button" onClick={() => void showDiff(shownScope === 'turn' ? { path: file.path, base: `checkpoint:${turnId}` } : { path: file.path, base: scopedList.base, ...(scopedList.ref ? { ref: scopedList.ref } : {}) })} className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11">
                   <span className="min-w-0 shrink truncate text-fg">{basename(file.path)}</span>
                   <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{directory}</span>
                   {(file.added || file.removed) ? <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">{file.added ? <span className="text-success">+{file.added}</span> : null}{file.removed ? <span className="text-danger">−{file.removed}</span> : null}</span> : null}
@@ -419,7 +419,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
           {reviews.length > 0 && (
             <div className="shrink-0 edge-t">
               <div className="flex h-10 items-center gap-2 px-3 text-xs">
-                <button type="button" aria-expanded={reviewOpen} onClick={() => setReviewOpen((value) => !value)} className="-ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-fg-2 hover:bg-hover">
+                <button type="button" aria-expanded={reviewOpen} onClick={() => setReviewOpen((value) => !value)} className="-ml-1 flex min-w-0 items-center gap-1.5 rounded-control px-1 py-1 text-fg-2 hover:bg-hover">
                   <IconMessageSquareText className="size-3.5 text-accent" />
                   <span className="font-medium"><Plural value={reviews.length} _1="# comment" other="# comments" /></span>
                   <IconChevronRight className={cn('size-3 text-fg-4 transition-transform', reviewOpen && 'rotate-90')} />
@@ -432,7 +432,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
               <Collapse open={reviewOpen}>
                 <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
                   {reviews.map((comment) => (
-                    <div key={`${comment.path}:${comment.line}:${comment.body}`} className="group/rv flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-hover">
+                    <div key={`${comment.path}:${comment.line}:${comment.body}`} className="group/rv flex items-start gap-2 rounded-control px-2 py-1.5 hover:bg-hover">
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="truncate font-mono text-2xs text-fg-3">{basename(comment.path)} · {lineLabel(comment)}</span>
                         <span className="line-clamp-2 text-xs text-fg">{comment.body}</span>
@@ -472,7 +472,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
             {checkpoints?.map((checkpoint) => {
               const list = changes[checkpoint.id];
               return (
-                <div key={checkpoint.id} className="group/cp flex flex-col rounded-md px-2 py-2 hover:bg-hover">
+                <div key={checkpoint.id} className="group/cp flex flex-col rounded-control px-2 py-2 hover:bg-hover">
                   <div className="flex items-center gap-2">
                     <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left" onClick={() => list ? setChanges((current) => { const next = { ...current }; delete next[checkpoint.id]; return next; }) : void api.checkpointChanges(projectId, checkpoint.id).then((value) => setChanges((current) => ({ ...current, [checkpoint.id]: value }))).catch((error) => onError(errorMessage(error, t`Couldn't load the checkpoint`)))}>
                       <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 transition-transform', list && 'rotate-90')} />
@@ -518,7 +518,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
             const reviewable = Boolean(diff && !diff.binary && !diff.truncated && !target?.commit);
             return (
               <>
-                <div className={cn('mx-5 min-h-0 flex-1 overflow-auto rounded-xl border border-line max-md:mx-3', reviewable ? 'mb-3' : 'mb-5 max-md:mb-3')}>
+                <div className={cn('mx-5 min-h-0 flex-1 overflow-auto rounded-card border border-line max-md:mx-3', reviewable ? 'mb-3' : 'mb-5 max-md:mb-3')}>
                   {diff && <MergeDiff diff={diff} {...(reviewable ? { marks, onLine: pickLine } : {})} {...(controls ? { controls: { ...controls, onChunk: applyChunk } } : {})} />}
                 </div>
                 {reviewable && diff && (

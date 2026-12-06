@@ -55,7 +55,7 @@ export function InfoSection({ title, summary, children }: { title: string; summa
           <h3 className="font-normal">{title}</h3>
           {summary && <span className="ml-auto tabular-nums text-fg-4">{summary}</span>}
         </div>
-        <div className="rounded-xl border border-line p-1">{children}</div>
+        <div className="rounded-card border border-line p-1">{children}</div>
       </section>
     );
   }
@@ -117,7 +117,7 @@ function TaskFact({ workItemId, onNavigate }: { workItemId: string; onNavigate: 
   return <>
     <dt className="min-w-0 text-xs leading-5 text-fg-3">{t({ message: '任务', context: 'session-info-task' })}</dt>
     <dd className="flex min-h-5 min-w-0 items-center text-sm leading-5 text-fg">
-      <button type="button" onClick={open} className="-mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 text-left hover:bg-hover">
+      <button type="button" onClick={open} className="-mx-1 flex min-w-0 items-center gap-1.5 rounded-control px-1 text-left hover:bg-hover">
         <span className="tabular-nums">#{item.number}</span>
         <span className="min-w-0 truncate text-fg-3">{statusLabel(item.status)}</span>
         <IconChevronRight className="size-3.5 shrink-0 text-fg-4" />
@@ -140,7 +140,7 @@ function CopyValue({ value, display, label }: { value: string; display?: ReactNo
           if (!done) return;
           copied.show();
         })}
-        className="group/row -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded-md px-1 text-left hover:bg-hover"
+        className="group/row -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded-control px-1 text-left hover:bg-hover"
       >
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">{display ?? value}</span>
         {copied.shown
@@ -251,7 +251,7 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
     ...(head ? [[t({ message: '创建', context: 'workbench-created-at' }), <span key="created" className="tabular-nums">{formatDateTime(session.createdAt)}</span>] as [string, ReactNode]] : []),
   ];
   const factList = (
-    <dl className={cn('grid grid-cols-[fit-content(40%)_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5', head ? 'px-4 pb-3' : 'rounded-xl border border-line px-3 py-2.5')}>
+    <dl className={cn('grid grid-cols-[fit-content(40%)_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5', head ? 'px-4 pb-3' : 'rounded-card border border-line px-3 py-2.5')}>
       {!head && session.workItemId && <TaskFact workItemId={session.workItemId} onNavigate={onNavigate} />}
       {facts.map(([label, value]) => (
         <Fragment key={label}>
@@ -287,7 +287,7 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
             </ActionBar>
           )}
           {/* Six places with their own values: rows, not cells. */}
-          {assistant && <div className="rounded-xl border border-line p-1">{assistantRows}</div>}
+          {assistant && <div className="rounded-card border border-line p-1">{assistantRows}</div>}
           {children}
           {(facts.length > 0 || session.workItemId) && factList}
         </div>
@@ -299,7 +299,7 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
       {head && (
         <div className="flex gap-3 px-4 pb-3 pt-4">
           {!quickChat && (
-            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-subtle">
+            <span className="grid size-9 shrink-0 place-items-center rounded-control bg-subtle">
               <AgentLogo backend={backend} size={18} />
             </span>
           )}

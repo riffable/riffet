@@ -109,7 +109,7 @@ function Login({ onLogin, error, busy }: { onLogin: (credential: AuthLogin) => v
             key={mode}
             ref={inputRef}
             autoFocus
-            className={cn('h-11 rounded-xl px-4 font-mono text-base', isCode && 'text-center uppercase', isCode && credential && 'tracking-widest')}
+            className={cn('h-11 rounded-control px-4 font-mono text-base', isCode && 'text-center uppercase', isCode && credential && 'tracking-widest')}
             type={isCode?'text':'password'}
             autoComplete={isCode?'one-time-code':'current-password'}
             autoCapitalize={isCode?'characters':'none'}
@@ -123,7 +123,7 @@ function Login({ onLogin, error, busy }: { onLogin: (credential: AuthLogin) => v
             disabled={busy}
           />
           {error && <p id="sign-in-error" role="alert" className="mt-2 text-center text-xs text-danger">{'text' in error ? error.text : i18n._(error.message)}</p>}
-          <Button type="submit" variant="primary" size="lg" className="mt-4 h-10 w-full rounded-xl text-sm" busy={busy}>
+          <Button type="submit" variant="primary" size="lg" className="mt-4 h-10 w-full text-sm" busy={busy}>
             <Trans>继续</Trans><span aria-hidden className="text-primary-fg/50">↩</span>
           </Button>
         </form>

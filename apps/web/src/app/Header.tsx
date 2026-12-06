@@ -367,7 +367,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
             <>
               <Tip label={availability.offline ? availability.actionDisabledReason : title}>
                 <span className="-mx-1 inline-flex min-w-0">
-                  <button type="button" onClick={onRename} disabled={!onRename || availability.offline} className="min-w-0 truncate rounded-md px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" aria-label={t`重命名会话`}>
+                  <button type="button" onClick={onRename} disabled={!onRename || availability.offline} className="min-w-0 truncate rounded-control px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" aria-label={t`重命名会话`}>
                     {title}
                   </button>
                 </span>
@@ -380,7 +380,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
               the state label instead of sitting beside it, exactly as the phone row already does. */}
           {session && !mobile && <div className="flex min-w-0 shrink-0 items-center gap-1.5 pl-1 text-xs text-fg-3">
             {!quickChat && !isAssistantMain && <Tip label={label(sessionBackend(session))}>
-              <span role="img" aria-label={label(sessionBackend(session))} tabIndex={0} className="inline-flex shrink-0 items-center rounded-sm focus-visible:outline-2 focus-visible:outline-focus">
+              <span role="img" aria-label={label(sessionBackend(session))} tabIndex={0} className="inline-flex shrink-0 items-center rounded-small focus-visible:outline-2 focus-visible:outline-focus">
                 <AgentLogo backend={sessionBackend(session)} size={14} />
               </span>
             </Tip>}

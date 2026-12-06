@@ -233,7 +233,7 @@ function InspectorContent({
     },
     img({ src, alt }) {
       if (typeof src !== 'string' || !src) return null;
-      if (remoteResource(src)) return <ZoomableImage src={src} name={alt || t({ message: '图片', context: 'extensions-image-name' })} maxHeight={448} className="my-1 rounded-lg" />;
+      if (remoteResource(src)) return <ZoomableImage src={src} name={alt || t({ message: '图片', context: 'extensions-image-name' })} maxHeight={448} className="my-1 rounded-container" />;
       return <Tip label={src}><span className="break-all text-fg-3">{alt ? `${alt} (${src})` : src}</span></Tip>;
     },
   }), [document, detail?.files, blocked, readBusy, changeFile]);
@@ -382,7 +382,7 @@ function InspectorContent({
         {runtime?.diagnostics.length ? <details className="mt-3 text-xs text-fg-3"><summary className="cursor-pointer"><Trans>检查说明 · {runtime.diagnostics.length}</Trans></summary><div className="mt-2 space-y-1">{runtime.diagnostics.map((line, index) => <p key={index} className="break-words leading-5">{line}</p>)}</div></details> : null}
       </section> : tab === 'files' ? <>
         {sourceInformation}
-        {detail?.files.length ? <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">{detail.files.map(file => <li key={file.id}>
+        {detail?.files.length ? <ul className="divide-y divide-line overflow-hidden rounded-container border border-line">{detail.files.map(file => <li key={file.id}>
           <button type="button" className="flex w-full min-w-0 items-start gap-3 px-3 py-3 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50" disabled={blocked || readBusy} onClick={() => void changeFile(file.id)}>
             <IconFileText className="mt-0.5 size-4 shrink-0 text-fg-3" />
             <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-fg">{file.path.split('/').at(-1)}</span><span className="mt-1 block break-all font-mono text-2xs leading-5 text-fg-3">{file.path}</span></span>
@@ -400,7 +400,7 @@ function InspectorContent({
             <Tip label={document?.path}><span className="min-w-0 truncate text-xs font-medium text-fg">{preview ? t`保存预览` : document?.path.split('/').at(-1) ?? t`文件内容`}</span></Tip>
             <div className="flex flex-wrap items-center gap-1">
               {dirty && <Badge tone="warning"><Trans>未保存</Trans></Badge>}{document && !document.editable && <Badge><Trans>只读</Trans></Badge>}
-              {!editing && document?.language === 'markdown' && <div className="inline-flex rounded-md border border-line p-0.5">{[{ value: false, label: t`阅读` }, { value: true, label: t`源码` }].map(option => <Button key={option.label} size="xs" variant={showSource === option.value ? 'secondary' : 'quiet'} aria-pressed={showSource === option.value} onClick={() => setShowSource(option.value)}>{option.label}</Button>)}</div>}
+              {!editing && document?.language === 'markdown' && <div className="inline-flex rounded-control border border-line p-0.5">{[{ value: false, label: t`阅读` }, { value: true, label: t`源码` }].map(option => <Button key={option.label} size="xs" variant={showSource === option.value ? 'secondary' : 'quiet'} aria-pressed={showSource === option.value} onClick={() => setShowSource(option.value)}>{option.label}</Button>)}</div>}
               {document && <Tip label={t`重新读取文件`}><span className="inline-flex"><Button size="icon-xs" variant="quiet" aria-label={t`重新读取文件`} disabled={blocked || readBusy} onClick={() => void reload()}><IconRefreshCw /></Button></span></Tip>}
               {editing && !creating && <Button size="xs" variant="quiet" disabled={blocked || readBusy} onClick={() => void stopEditing()}><Trans>取消编辑</Trans></Button>}
               {editing && <Button size="xs" variant="quiet" disabled={blocked} onClick={() => setPreview(value => !value)}>{preview ? t`继续编辑` : t`查看差异`}</Button>}

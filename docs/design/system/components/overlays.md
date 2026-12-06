@@ -2,7 +2,7 @@
 
 盖在内容之上的表面：`DropdownMenu`、`Popover`、`Dialog`，以及它们在手机上的底部面板形态。选哪一种见 [patterns.md](../patterns.md) 的浮层一节。画面在 `/design/components/overlays`，实现在 `apps/web/src/components/ui/`。Tip 与 toast 属于 [反馈](feedback.md)。
 
-共用：菜单与弹出层共用 `menuSurface`（`dropdown-menu.tsx:16`）：`bg-popover`、`rounded-xl`、`shadow-pop`、内边距 4、最小宽 176，进入动画从触发点的方向滑入加缩放；弹窗共用 `shadow-pop`、`rounded-2xl`、`bg-elevated`。层级取 `--z-menu`、`--z-dialog` 等变量。
+共用：菜单与弹出层共用 `menuSurface`（`dropdown-menu.tsx:52`）：`bg-popover`、`rounded-menu`、`shadow-pop`、内边距 4、最小宽 176，进入动画从触发点的方向滑入加缩放；弹窗共用 `shadow-pop`、`rounded-floating`、`bg-elevated`。层级取 `--z-menu`、`--z-dialog` 等变量。
 
 ## DropdownMenu
 

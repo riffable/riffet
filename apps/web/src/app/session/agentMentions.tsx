@@ -140,7 +140,7 @@ export function droppedMentions(text: string, references: readonly PromptContext
 }
 
 /** The composer's mark for a mention; a 2px halo gives breathing room without shifting textarea mirror layout. */
-const MARK = 'rounded-sm bg-accent-soft ring-2 ring-accent-soft';
+const MARK = 'rounded-piece bg-accent-soft ring-2 ring-accent-soft';
 /** Matches `.md a` (`docs/design/DECISIONS.md` 2026-11-18): accent text with an always-visible subtle underline. */
 const LINK = 'text-accent underline decoration-line-strong decoration-1 underline-offset-3 hover:decoration-accent';
 

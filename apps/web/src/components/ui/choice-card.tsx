@@ -31,9 +31,9 @@ export function ChoiceCards<T extends string>({ value, onValueChange, options, a
           key={option.value}
           value={option.value}
           disabled={option.disabled}
-          className="group/choice flex min-h-16 w-full items-center gap-3 rounded-xl py-2 pl-3 pr-4 text-left outline-none ring-1 ring-line transition-[background-color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-standard)] ring-inset hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:ring-[1.5px] data-[state=checked]:ring-accent"
+          className="group/choice flex min-h-16 w-full items-center gap-3 rounded-card py-2 pl-3 pr-4 text-left outline-none ring-1 ring-line transition-[background-color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-standard)] ring-inset hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:ring-[1.5px] data-[state=checked]:ring-accent"
         >
-          {option.tile && <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-subtle text-fg-2">{option.tile}</span>}
+          {option.tile && <span className="grid size-10 shrink-0 place-items-center rounded-container bg-subtle text-fg-2">{option.tile}</span>}
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm font-medium text-fg">{option.label}</span>
             {option.description && <span className="truncate text-xs text-fg-3">{option.description}</span>}

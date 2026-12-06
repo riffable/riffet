@@ -124,7 +124,7 @@ function ToastRow({ item, onDetails }: { item: ToastItem; onDetails(): void }) {
           onPointerLeave={() => resumeToast(item.id, 'pointer')}
           onFocus={() => pauseToast(item.id, 'focus')}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(item.id, 'focus'); }}
-          className={cn('pointer-events-auto flex max-w-[min(30rem,100%)] items-start gap-2.5 rounded-xl bg-elevated py-2 pl-3 pr-2 text-sm text-fg shadow-pop', item.leaving ? 'animate-out fade-out-0 duration-[var(--duration-exit-base)] ease-[var(--ease-accelerate)] fill-mode-forwards' : available && 'animate-in fade-in-0 slide-in-from-top-2 duration-[var(--duration-base)] ease-[var(--ease-decelerate)]')}
+          className={cn('pointer-events-auto flex max-w-[min(30rem,100%)] items-start gap-2.5 rounded-menu bg-elevated py-2 pl-3 pr-2 text-sm text-fg shadow-pop', item.leaving ? 'animate-out fade-out-0 duration-[var(--duration-exit-base)] ease-[var(--ease-accelerate)] fill-mode-forwards' : available && 'animate-in fade-in-0 slide-in-from-top-2 duration-[var(--duration-base)] ease-[var(--ease-decelerate)]')}
         >
           {item.tone === 'success' ? <IconCircleCheck className="mt-0.5 size-4 shrink-0 text-success" /> : item.tone === 'error' ? <IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" /> : <IconInfo className="mt-0.5 size-4 shrink-0 text-fg-3" />}
           <ToastMessage item={item} onDetails={onDetails} />
@@ -152,7 +152,7 @@ function ToastMessage({ item, onDetails }: { item: ToastItem; onDetails(): void 
   return <div className="min-w-0 flex-1">
     <span ref={message} className="line-clamp-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.message}</span>
     {/* The toast sits outside business dialogs; inspecting an error must not dismiss its form. */}
-    {(item.details || overflow) && <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={onDetails} className="mt-1 rounded text-xs text-fg-3 underline underline-offset-2 hover:text-fg"><Trans>详情</Trans></button>}
+    {(item.details || overflow) && <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={onDetails} className="mt-1 rounded-piece text-xs text-fg-3 underline underline-offset-2 hover:text-fg"><Trans>详情</Trans></button>}
   </div>;
 }
 
@@ -186,7 +186,7 @@ export function DialogHost() {
               {displayed.description ? <DialogDescription>{displayed.description}</DialogDescription> : <DialogDescription className="sr-only">{displayed.title}</DialogDescription>}
             </DialogHeader>
             <DialogBody>
-              {displayed.type === 'confirm' && displayed.detail && <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-subtle p-3 font-mono text-xs text-fg-2">{displayed.detail}</pre>}
+              {displayed.type === 'confirm' && displayed.detail && <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-container bg-subtle p-3 font-mono text-xs text-fg-2">{displayed.detail}</pre>}
               {displayed.type === 'prompt' && (
                 <form onSubmit={(event) => { event.preventDefault(); accept(); }} className="flex flex-col gap-1.5">
                   {displayed.label && <span className="text-sm font-medium">{displayed.label}</span>}

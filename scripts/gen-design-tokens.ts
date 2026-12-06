@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, MOTION_EASING, SPACE } from '../packages/contracts/src/design-tokens.js';
-import { IOS_NATIVE_OVERRIDES, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MOTION, MOBILE_RIFFET_MOTION, MOBILE_SHARED_MOTION, MOBILE_STYLE_DIMENSIONS, type MobileTextStyle } from '../packages/contracts/src/mobile-styles.js';
+import { CORNER_STYLE_IDS, DEFAULT_WEB_CORNER_STYLE, WEB_CORNER_STYLES, type CornerStyleRadii } from '../packages/contracts/src/interface-styles.js';
+import { IOS_NATIVE_OVERRIDES, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_NEW_SESSION_TEXT, MOBILE_RIFFET_MOTION, MOBILE_SKY, MOBILE_SKY_LAYOUT, MOBILE_SHARED_MOTION, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type MobileTextStyle, type Oklch, type SkyKeyframe } from '../packages/contracts/src/mobile-styles.js';
 import { THEME_DIMENSION_BOUNDS, THEME_MOTION_BOUNDS } from '../packages/contracts/src/theme-design.js';
 
 /**
@@ -30,7 +31,35 @@ function fill(text: string, file: string, name: string, open: string, close: str
 }
 
 const css = (file: string, text: string, name: string, body: string[]) => fill(text, file, name, '/*', ' */', '  ', body);
+const cssTop = (file: string, text: string, name: string, body: string[]) => fill(text, file, name, '/*', ' */', '', body);
 const swift = (file: string, text: string, name: string, body: string[]) => fill(text, file, name, '//', '', '', body);
+const cornerBlock = (selector: string, spec: CornerStyleRadii, includeDerived: boolean): string[] => {
+  const vars = [
+    `--corner-xs: ${spec.xs}px;`,
+    `--corner-piece: ${spec.piece}px;`,
+    `--corner-small: ${spec.small}px;`,
+    `--corner-control: ${spec.control}px;`,
+    `--corner-container: ${spec.container}px;`,
+    `--corner-card: ${spec.card}px;`,
+    `--corner-menu: ${spec.menu}px;`,
+    `--corner-floating: ${spec.floating}px;`,
+    `--corner-bubble: ${spec.bubble}px;`,
+    `--corner-nest-floor: ${spec.nestFloor}px;`,
+    ...(includeDerived ? [
+      '--corner-menu-item: max(var(--corner-nest-floor), calc(var(--corner-menu) - 4px));',
+      '--corner-card-row: max(var(--corner-nest-floor), calc(var(--corner-card) - 4px));',
+      '--corner-segment-thumb: max(var(--corner-nest-floor), calc(var(--corner-control) - 2px));',
+      '--radius-xs: var(--corner-xs);',
+      '--radius-sm: var(--corner-small);',
+      '--radius-md: var(--corner-control);',
+      '--radius-lg: var(--corner-container);',
+      '--radius-xl: var(--corner-card);',
+      '--radius-2xl: var(--corner-floating);',
+      '--radius-3xl: var(--corner-bubble);',
+    ] : []),
+  ];
+  return [`${selector} {`, ...vars.map((line) => `  ${line}`), '}'];
+};
 
 // The mobile defaults must sit inside the bounds a theme's overrides are held to.
 const within = (label: string, values: Record<string, number>, bounds: Record<string, readonly [number, number]>) => {
@@ -48,9 +77,20 @@ for (const [label, values] of Object.entries({ MOBILE_MOTION, MOBILE_SHARED_MOTI
 const kd = (n: number) => (Number.isInteger(n) ? `${n}.0` : String(n));
 const kf = (n: number) => `${n}f`;
 const kmap = (values: Record<string, number>) => Object.entries(values).map(([key, value]) => `"${key}" to ${kd(value)}`);
-const kWeight: Record<number, string> = { 400: 'Normal', 500: 'Medium', 600: 'SemiBold', 700: 'Bold' };
+const kWeight: Record<number, string> = { 200: 'ExtraLight', 400: 'Normal', 500: 'Medium', 600: 'SemiBold', 700: 'Bold' };
 const kText = (style: MobileTextStyle, extra = '') => `TextStyle(fontSize = ${style.size}.sp, lineHeight = ${style.lineHeight}.sp${style.weight ? `, fontWeight = FontWeight.${kWeight[style.weight]}` : ''}${extra})`;
 const kList = (name: string, entries: string[], prefix = '') => [`internal val ${name} = ${prefix}mapOf(`, ...entries.map((entry) => `    ${entry},`), ')'];
+const kUpper = (name: string) => `${name[0]!.toUpperCase()}${name.slice(1)}`;
+const kGlow = (name: string, layers: readonly MistGlowLayer[]) => [`internal val ${name} = listOf(`,
+  ...layers.map((layer) => `    MistGlowRecipe(${Object.entries(layer).map(([key, value]) => `${key} = ${kf(value)}`).join(', ')}),`), ')'];
+const kOklch = ([l, c, h]: Oklch) => `Oklch(${kf(l)}, ${kf(c)}, ${kf(h)})`;
+const kSkyValue = (value: number | Oklch | readonly Oklch[]): string => typeof value === 'number' ? kf(value)
+  : typeof value[0] === 'number' ? kOklch(value as Oklch) : `listOf(${(value as readonly Oklch[]).map(kOklch).join(', ')})`;
+const kSky = (name: string, frames: Record<string, SkyKeyframe>) => [`internal val ${name} = mapOf(`,
+  ...Object.entries(frames).map(([frame, values]) => `    "${frame}" to SkyKeyframe(${Object.entries(values).map(([key, value]) => `${key} = ${kSkyValue(value)}`).join(', ')}),`), ')'];
+const kSkyLayout = (name: string, value: number | readonly number[] | readonly (readonly number[])[]) => typeof value === 'number'
+  ? `internal const val Sky${kUpper(name)} = ${kf(value)}`
+  : `internal val Sky${kUpper(name)} = ${typeof value[0] === 'number' ? `floatArrayOf(${(value as readonly number[]).map(kf).join(', ')})` : `listOf(${(value as readonly (readonly number[])[]).map((pair) => `floatArrayOf(${pair.map(kf).join(', ')})`).join(', ')})`}`;
 
 /** The ios style as the iPhone app draws it: the style's values with the iPhone's own overrides. */
 const ios = { ...MOBILE_BASE_DIMENSIONS, ...MOBILE_IPHONE_DIMENSIONS, ...IOS_NATIVE_OVERRIDES.dimensions };
@@ -79,6 +119,8 @@ const outputs: Record<string, (text: string, file: string) => string> = {
     'import androidx.compose.ui.text.TextStyle',
     'import androidx.compose.ui.text.font.FontFamily',
     'import androidx.compose.ui.text.font.FontWeight',
+    'import androidx.compose.ui.unit.dp',
+    'import androidx.compose.ui.unit.em',
     'import androidx.compose.ui.unit.sp',
     '',
     ...kList('BaseDesignDimensions', kmap(MOBILE_BASE_DIMENSIONS)),
@@ -89,6 +131,16 @@ const outputs: Record<string, (text: string, file: string) => string> = {
     // Reading MaterialStyleTypography starts ThemePresets.kt's initialiser,
     // which reaches back for these through RiffetDefaultTypography.
     ...Object.entries(MOBILE_CODE_TEXT).map(([name, style]) => `internal val Mobile${name[0]!.toUpperCase()}${name.slice(1)}Text = ${kText(style, ', fontFamily = FontFamily.Monospace')}`),
+    ...Object.entries(MOBILE_NEW_SESSION).map(([name, value]) => `internal val NewSession${kUpper(name)} = ${value}.dp`),
+    `internal const val MistGlowBreath = ${kf(MOBILE_MIST_GLOW.breath)}`,
+    `internal const val MistGlowFoldedScale = ${kf(MOBILE_MIST_GLOW.foldedScale)}`,
+    ...kGlow('MistGlowLight', MOBILE_MIST_GLOW.light),
+    ...kGlow('MistGlowDark', MOBILE_MIST_GLOW.dark),
+    ...Object.entries(MOBILE_NEW_SESSION_TEXT).map(([name, { tracking, ...style }]) => `internal val NewSession${kUpper(name)}Text = ${kText(style, tracking ? `, letterSpacing = (${tracking}).em` : '')}`),
+    `internal val SkyAxis = listOf(${MOBILE_SKY.axis.map(([hours, frame]) => `${kf(hours)} to "${frame}"`).join(', ')})`,
+    ...kSky('SkyLight', MOBILE_SKY.light),
+    ...kSky('SkyDark', MOBILE_SKY.dark),
+    ...Object.entries(MOBILE_SKY_LAYOUT).map(([name, value]) => kSkyLayout(name, value)),
     '',
   ].join('\n'),
   'apps/mobile/iosApp/Riffet/Design/RiffetDesign.swift': (text, file) => {
@@ -141,7 +193,12 @@ const outputs: Record<string, (text: string, file: string) => string> = {
       ...Object.entries(MOTION_DURATION).map(([name, ms]) => `--duration-${kebab(name)}: ${ms}ms;`),
     ]);
     // The same ladder at the reader's text size; unlayered, so it wins over the theme layer.
-    return css(file, text, 'text-scaled', textEntries.flatMap(([step, [size, line]]) => [`--text-${step}: calc(${size}px * var(--text-scale));`, `--text-${step}--line-height: calc(${line}px * var(--text-scale));`]));
+    text = css(file, text, 'text-scaled', textEntries.flatMap(([step, [size, line]]) => [`--text-${step}: calc(${size}px * var(--text-scale));`, `--text-${step}--line-height: calc(${line}px * var(--text-scale));`]));
+    const cornerLines = [
+      ...cornerBlock(`:root,\nhtml[data-corner-style='${DEFAULT_WEB_CORNER_STYLE}']`, WEB_CORNER_STYLES[DEFAULT_WEB_CORNER_STYLE], true),
+      ...CORNER_STYLE_IDS.filter((id) => id !== DEFAULT_WEB_CORNER_STYLE).flatMap((id) => cornerBlock(`html[data-corner-style='${id}']`, WEB_CORNER_STYLES[id], false)),
+    ];
+    return cssTop(file, text, 'corner-styles', cornerLines);
   },
   'apps/macos/Riffet/Theme/Controls.swift': (text, file) => {
     text = swift(file, text, 'motion', [

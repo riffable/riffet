@@ -30,7 +30,7 @@ const COMPOSER_MENU_SELECTOR = '[role="listbox"]';
 
 /** The visual chrome of the panel while open. Nothing here translates or scales: centering is the
  *  positioner's job, so `prefers-reduced-motion` stays covered by the stylesheet's global rule. */
-const PANEL_CLASS = 'pointer-events-auto flex flex-col rounded-2xl border border-line-strong bg-elevated shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)]';
+const PANEL_CLASS = 'pointer-events-auto flex flex-col rounded-floating border border-line-strong bg-elevated shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)]';
 
 /** Editor state a DOM move can drop: the caret, the selection, and the field's own scroll offset. */
 interface EditorState {
@@ -281,7 +281,7 @@ export function ComposerFullscreen({ open, title, label, onExit, children }: Com
                     aria-label={t`退出全屏`}
                     onClick={onExit}
                     onMouseDown={swallowPress}
-                    className="grid size-11 shrink-0 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg md:size-7"
+                    className="grid size-11 shrink-0 place-items-center rounded-control text-fg-3 transition-colors hover:bg-hover hover:text-fg md:size-7"
                   >
                     <IconX className="size-4" />
                   </button>

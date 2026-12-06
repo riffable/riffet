@@ -32,7 +32,7 @@ function Aside({ groups, current, sections, section, onGo, onSection }: {
   onSection: (key: string) => void;
 }) {
   const { t } = useLingui();
-  const row = 'flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus';
+  const row = 'flex min-h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus';
   return (
     <nav aria-label={t({ message: '目录', context: 'design-contents' })} className="hidden w-56 shrink-0 flex-col overflow-y-auto edge-r bg-sidebar p-2 pb-10 lg:flex">
       <button type="button" aria-current={current ? undefined : 'page'} onClick={() => onGo('')} className={cn(row, 'mb-2', current ? 'text-fg-2 hover:bg-hover hover:text-fg' : 'bg-active text-fg')}>{t({ message: '目录', context: 'design-contents' })}</button>
@@ -50,7 +50,7 @@ function Aside({ groups, current, sections, section, onGo, onSection }: {
                 {open && sections.length > 0 && (
                   <div className="my-1 flex flex-col">
                     {sections.map((item) => (
-                      <button key={item.key} type="button" onClick={() => onSection(item.key)} className={cn('flex min-h-7 items-center rounded-md pl-9 pr-2.5 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-focus', section === item.key ? 'text-fg' : 'text-fg-3 hover:text-fg-2')}>
+                      <button key={item.key} type="button" onClick={() => onSection(item.key)} className={cn('flex min-h-7 items-center rounded-control pl-9 pr-2.5 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-focus', section === item.key ? 'text-fg' : 'text-fg-3 hover:text-fg-2')}>
                         <span className="min-w-0 truncate">{item.title}</span>
                       </button>
                     ))}
@@ -70,7 +70,7 @@ function ChapterMenu({ groups, current, onGo }: { groups: CatalogGroup[]; curren
   const { t } = useLingui();
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="ml-1 flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-sm text-fg-2 outline-none hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus lg:hidden no-hover:min-h-11">
+      <DropdownMenuTrigger className="ml-1 flex h-7 min-w-0 items-center gap-1 rounded-control px-2 text-sm text-fg-2 outline-none hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus lg:hidden no-hover:min-h-11">
         <span className="min-w-0 truncate">{current ? current.title : t({ message: '目录', context: 'design-contents' })}</span>
         <IconChevronDown className="size-3.5 shrink-0 text-fg-3" />
       </DropdownMenuTrigger>
@@ -94,7 +94,7 @@ function ChapterMenu({ groups, current, onGo }: { groups: CatalogGroup[]; curren
 /** The chapters either side of this one. */
 function Pager({ previous, next, onGo }: { previous?: CatalogChapter; next?: CatalogChapter; onGo: (id: string) => void }) {
   const { t } = useLingui();
-  const card = 'group flex min-h-20 flex-1 flex-col justify-center gap-1 rounded-xl px-5 outline-none transition-colors duration-[var(--duration-base)] hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
+  const card = 'group flex min-h-20 flex-1 flex-col justify-center gap-1 rounded-card px-5 outline-none transition-colors duration-[var(--duration-base)] hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
   return (
     <nav aria-label={t`翻页`} className="mx-auto flex w-full max-w-[1200px] gap-4 px-12 pb-16 max-md:flex-col max-md:px-5">
       {previous ? (
@@ -132,8 +132,8 @@ export const DesignPage = memo(function DesignPage({ sidebarCollapsed, mobileBac
 }) {
   const { t } = useLingui();
   const theme = useTheme();
-  const { codeTheme } = useDisplaySettings();
-  const paint = `${theme.themeId}:${theme.resolved}:${theme.revision}:${theme.paletteKey ?? ''}:${codeTheme}`;
+  const { codeTheme, cornerStyle } = useDisplaySettings();
+  const paint = `${theme.themeId}:${theme.resolved}:${theme.revision}:${theme.paletteKey ?? ''}:${codeTheme}:${cornerStyle}`;
   const scroller = useRef<HTMLDivElement>(null);
   const { nav } = useStores();
   const platform = useNav((state) => state.designPlatform);

@@ -82,7 +82,7 @@ export function CouncilHistoryMenu({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus data-[state=open]:bg-hover no-hover:min-h-11">
+      <DropdownMenuTrigger className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-control px-2 text-sm font-medium text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus data-[state=open]:bg-hover no-hover:min-h-11">
         <span className="min-w-0 truncate">{title ?? t`模型协作`}</span>
         <IconChevronDown className="size-3.5 shrink-0 text-fg-3" />
       </DropdownMenuTrigger>

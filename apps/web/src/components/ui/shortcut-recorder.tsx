@@ -45,7 +45,7 @@ export function ShortcutRecorder({ caps, off, prompt, label, onCapture, onActive
         else if (onCapture(event.nativeEvent)) setActive(false);
       }}
       className={cn(
-        'flex h-7 min-w-24 items-center justify-end gap-1 rounded-md border border-transparent px-1.5 text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11',
+        'flex h-7 min-w-24 items-center justify-end gap-1 rounded-control border border-transparent px-1.5 text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11',
         active && 'border-accent bg-bg ring-3 ring-accent/15 hover:bg-bg',
         className,
       )}

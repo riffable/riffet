@@ -281,7 +281,7 @@ export function OnboardingColumn({ title, subtitle, foot, children }: { title: R
 /** The page's main button: full width, 40 high, with the dimmed return glyph that says Return runs it. */
 export function PrimaryAction({ children, busy, disabled, onClick }: { children: ReactNode; busy?: boolean; disabled?: boolean; onClick: () => void }) {
   return (
-    <Button variant="primary" size="lg" className="h-10 flex-1 rounded-xl text-sm" busy={busy} disabled={disabled} onClick={onClick}>
+    <Button variant="primary" size="lg" className="h-10 flex-1 text-sm" busy={busy} disabled={disabled} onClick={onClick}>
       {children}{!busy && <span aria-hidden className="text-primary-fg/50">↩</span>}
     </Button>
   );
@@ -337,7 +337,7 @@ export function AgentMissingPage({ agents, rechecking, onRecheck }: { agents: Na
     <OnboardingColumn title={t`还没有可用的 Agent`}
       subtitle={hostInfo().local ? t`Riffet 调用这台电脑上安装的 CLI，装好任意一个即可` : t`Riffet 调用服务器上安装的 CLI，装好任意一个即可`}
       foot={<PrimaryAction busy={rechecking} onClick={onRecheck}><Trans>重新检测</Trans></PrimaryAction>}>
-      <div className="flex flex-col rounded-xl p-1 ring-1 ring-line ring-inset">
+      <div className="flex flex-col rounded-card p-1 ring-1 ring-line ring-inset">
         {rows.map((row) => (
           <div key={row.id} className="flex h-9 items-center gap-3 pl-2 pr-1">
             <span className="flex w-31 shrink-0 items-center gap-2 text-sm text-fg">
@@ -358,11 +358,11 @@ export function ProjectPage({ path, opening, error, onChoose, onSkip, onContinue
   return (
     <OnboardingColumn title={t`从哪个目录开始`} subtitle={t`Agent 会在所选目录里读写文件`}
       foot={<>
-        <Button variant="ghost" size="lg" className="h-10 rounded-xl" disabled={opening} onClick={onSkip}><Trans>先不选</Trans></Button>
+        <Button variant="ghost" size="lg" className="h-10" disabled={opening} onClick={onSkip}><Trans>先不选</Trans></Button>
         <PrimaryAction disabled={!path || opening} onClick={onContinue}><Trans>继续</Trans></PrimaryAction>
       </>}>
       <button type="button" onClick={onChoose} disabled={opening}
-        className="flex h-12 w-full items-center gap-3 rounded-xl px-3 text-left outline-none ring-1 ring-line ring-inset transition-colors duration-[var(--duration-fast)] hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
+        className="flex h-12 w-full items-center gap-3 rounded-card px-3 text-left outline-none ring-1 ring-line ring-inset transition-colors duration-[var(--duration-fast)] hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
         {opening ? <Spinner className="size-4 text-fg-3" /> : <IconFolder className="size-4 shrink-0 text-fg-2" />}
         {path
           ? <span className="min-w-0 flex-1 truncate font-mono text-sm text-fg" dir="rtl"><bdi>{tildePath(path)}</bdi></span>
@@ -378,7 +378,7 @@ export function NotifyPage({ asking, onAllow, onLater }: { asking: boolean; onAl
   return (
     <OnboardingColumn title={t`需要你时通知你`} subtitle={t`Agent 等待审批、提问或完成时`}
       foot={<>
-        <Button variant="ghost" size="lg" className="h-10 rounded-xl" disabled={asking} onClick={onLater}><Trans>以后再说</Trans></Button>
+        <Button variant="ghost" size="lg" className="h-10" disabled={asking} onClick={onLater}><Trans>以后再说</Trans></Button>
         <PrimaryAction busy={asking} onClick={onAllow}><Trans>允许通知</Trans></PrimaryAction>
       </>}>
       {null}
@@ -392,9 +392,9 @@ export function PhonePage({ pairing, paired, onLater, onDone }: { pairing: Pairi
     <OnboardingColumn title={t`在手机上接着看`} subtitle={t`用手机上的 Riffet 扫码，离开电脑也能处理审批`}
       foot={paired
         ? <PrimaryAction onClick={onDone}><Trans>完成</Trans></PrimaryAction>
-        : <Button variant="ghost" size="lg" className="h-10 flex-1 rounded-xl" onClick={onLater}><Trans>以后再说</Trans></Button>}>
+        : <Button variant="ghost" size="lg" className="h-10 flex-1" onClick={onLater}><Trans>以后再说</Trans></Button>}>
       <div className="flex flex-col items-center gap-3">
-        <div className="grid size-52 place-items-center rounded-2xl bg-white p-4 ring-1 ring-line-soft">
+        <div className="grid size-52 place-items-center rounded-floating bg-white p-4 ring-1 ring-line-soft">
           {pairing
             ? <img alt={t`配对码`} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(pairing.qr)}`} className="size-full" />
             : <Spinner className="size-5 text-fg-4" />}

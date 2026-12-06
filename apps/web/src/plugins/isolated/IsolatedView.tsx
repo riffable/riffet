@@ -25,7 +25,7 @@ export function IsolatedView({ source, context }: { source: IsolatedSource; cont
   const stores = useStores();
   const { i18n } = useLingui();
   const theme = useTheme();
-  const { textSize } = useDisplaySettings();
+  const { textSize, cornerStyle } = useDisplaySettings();
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<FrameChannel | undefined>(undefined);
   const loads = useRef(0);
@@ -100,7 +100,7 @@ export function IsolatedView({ source, context }: { source: IsolatedSource; cont
     // The document has applied the new palette by the next frame.
     const id = requestAnimationFrame(() => channel.current?.push('theme', readTheme()));
     return () => cancelAnimationFrame(id);
-  }, [theme.resolved, theme.themeId, theme.revision, theme.paletteKey, textSize]);
+  }, [theme.resolved, theme.themeId, theme.revision, theme.paletteKey, textSize, cornerStyle]);
 
   if (code === undefined) return <div className="flex min-h-0 flex-1 items-center justify-center"><Spinner /></div>;
   return (

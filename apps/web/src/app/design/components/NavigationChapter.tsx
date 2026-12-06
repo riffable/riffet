@@ -66,7 +66,7 @@ function SortableDemo() {
   const names: Record<string, string> = { changes: t`改动`, files: t`文件`, terminal: t`终端`, browser: t`浏览器` };
   const [order, setOrder] = useState(['changes', 'files', 'terminal', 'browser']);
   return (
-    <div className="flex w-72 flex-col overflow-hidden rounded-xl border border-line bg-elevated px-4 [&>*+*]:edge-t">
+    <div className="flex w-72 flex-col overflow-hidden rounded-card border border-line bg-elevated px-4 [&>*+*]:edge-t">
       <SortableList ids={order} onReorder={setOrder} label={(id) => names[id]!}>
         {(id) => <div className="-ml-1.5 flex h-11 items-center gap-1 text-sm"><SortHandle label={t`调整${names[id]!}的顺序`} />{names[id]}</div>}
       </SortableList>
@@ -76,7 +76,7 @@ function SortableDemo() {
 
 /** The 32 frame plugin rows draw their mark in (`app/plugins/PluginMark.tsx`). */
 function RowMark({ children }: { children: ReactNode }) {
-  return <span className="flex size-8 items-center justify-center rounded-md bg-muted text-fg-2 [&_svg]:size-4.5">{children}</span>;
+  return <span className="flex size-8 items-center justify-center rounded-control bg-muted text-fg-2 [&_svg]:size-4.5">{children}</span>;
 }
 
 export function NavigationChapter() {
@@ -126,8 +126,8 @@ export function NavigationChapter() {
       <Family title="Tile">
         <Specimen name={t`默认`} prop="media · meta · description · facts · actions" note={t`整张卡片打开详情；页脚的控件在它上面。两行说明，按正文宽度排一到三列。`} wide>
           <div className="grid w-full max-w-xl grid-cols-2 gap-3">
-            <Tile media={<span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-fg-2"><IconCpu className="size-5" /></span>} title={t`网关模型`} meta="Example · v1.0.0" description={t`把兼容 OpenAI 接口的网关作为模型源。`} facts={<><IconCpu /><IconGlobe /></>} actions={<Button size="sm" variant="secondary">{t`安装`}</Button>} onOpen={() => {}} />
-            <Tile className="border-line-strong" media={<span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-fg-2"><IconSun className="size-5" /></span>} title={t`石墨`} badge={<Badge className="font-normal">{t`内置`}</Badge>} meta="Example · v1.0.0" description={t`中性灰与一种低饱和蓝的配色。`} actions={<Switch checked aria-label={t`石墨`} onCheckedChange={() => {}} />} onOpen={() => {}} />
+            <Tile media={<span className="flex size-10 shrink-0 items-center justify-center rounded-container bg-muted text-fg-2"><IconCpu className="size-5" /></span>} title={t`网关模型`} meta="Example · v1.0.0" description={t`把兼容 OpenAI 接口的网关作为模型源。`} facts={<><IconCpu /><IconGlobe /></>} actions={<Button size="sm" variant="secondary">{t`安装`}</Button>} onOpen={() => {}} />
+            <Tile className="border-line-strong" media={<span className="flex size-10 shrink-0 items-center justify-center rounded-container bg-muted text-fg-2"><IconSun className="size-5" /></span>} title={t`石墨`} badge={<Badge className="font-normal">{t`内置`}</Badge>} meta="Example · v1.0.0" description={t`中性灰与一种低饱和蓝的配色。`} actions={<Switch checked aria-label={t`石墨`} onCheckedChange={() => {}} />} onOpen={() => {}} />
           </div>
         </Specimen>
       </Family>

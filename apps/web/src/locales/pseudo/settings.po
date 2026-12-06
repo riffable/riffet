@@ -305,6 +305,10 @@ msgstr ""
 msgid "24 小时内最多"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "24 高按钮、提示"
+msgstr ""
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "248，会话宽度 ≥ {SESSION_ASIDE_MIN_WIDTH} 时出现"
 msgstr ""
@@ -662,6 +666,10 @@ msgstr ""
 
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "Web 的类名。"
+msgstr ""
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "Web 默认取紧凑；胶囊在各风格下均保持全圆角。"
 msgstr ""
 
 #: src/app/design/engineering/PluginsChapter.tsx
@@ -1344,7 +1352,7 @@ msgid "代码与 diff"
 msgstr ""
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "代码块、菜单里的行"
+msgid "代码块、图片、提示条"
 msgstr ""
 
 #: src/app/design/mac/StylesChapter.tsx
@@ -2081,7 +2089,7 @@ msgid "其他以 / 开头的消息原样发给会话"
 msgstr ""
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "内圆角 = 外圆角 − 内边距，下限 4。"
+msgid "内圆角 = 外圆角 − 内边距，下限随圆角风格。"
 msgstr ""
 
 #: src/app/settings/ServiceStatusSection.tsx
@@ -2115,10 +2123,6 @@ msgstr ""
 
 #: src/app/design/foundations/ColorChapter.tsx
 msgid "内容区"
-msgstr ""
-
-#: src/app/design/foundations/RadiusChapter.tsx
-msgid "内容卡、设置分组"
 msgstr ""
 
 #: src/app/design/foundations/TypesetChapter.tsx
@@ -3430,7 +3434,7 @@ msgstr ""
 #: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
-#: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "圆角"
 msgstr ""
 
@@ -3444,11 +3448,16 @@ msgstr ""
 
 #. placeholder {0}: tiers.length
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "圆角分 {0} 档，胶囊另取高度的一半；嵌套时内圆角随内边距递减。"
+msgid "圆角分 {0} 档语义取值，胶囊另取高度的一半；设置 › 外观 › 排版可切换 5 档风格。"
 msgstr ""
 
 #: src/app/design/mac/PlatformChapter.tsx
 msgid "圆角档位"
+msgstr ""
+
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "圆角风格"
 msgstr ""
 
 #: src/app/settings/channels/AddBotDialog.tsx
@@ -4755,6 +4764,10 @@ msgstr ""
 msgid "弹窗、菜单、弹出层"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "弹窗、输入框"
+msgstr ""
+
 #: src/app/design/patterns/OverlayChapter.tsx
 msgid "弹窗宽度"
 msgstr ""
@@ -4864,6 +4877,14 @@ msgstr ""
 
 #: src/app/design/components/ActionsChapter.tsx
 msgid "待恢复"
+msgstr ""
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "微件"
+msgstr ""
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "徽标、按键"
 msgstr ""
 
 #: src/app/design/catalog.tsx
@@ -5390,12 +5411,12 @@ msgstr ""
 msgid "按钮、搜索框"
 msgstr ""
 
-#: src/app/design/foundations/IconChapter.tsx
-msgid "按钮、页签"
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "按钮、输入框、列表行"
 msgstr ""
 
-#: src/app/design/foundations/RadiusChapter.tsx
-msgid "按钮、页签、列表行"
+#: src/app/design/foundations/IconChapter.tsx
+msgid "按钮、页签"
 msgstr ""
 
 #: src/app/design/catalog.tsx
@@ -6915,6 +6936,11 @@ msgstr ""
 msgid "架构"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "柔和"
+msgstr ""
+
 #: src/app/design/foundations/MotionChapter.tsx
 msgid "柔和减速"
 msgstr ""
@@ -6953,6 +6979,7 @@ msgstr ""
 
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/MotionChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "标准"
 msgstr ""
@@ -7167,6 +7194,10 @@ msgstr ""
 
 #: src/app/settings/AppearanceSections.tsx
 msgid "检查一下当前主题和代码高亮"
+msgstr ""
+
+#: src/app/settings/AppearanceSections.tsx
+msgid "检查一下当前排版和圆角"
 msgstr ""
 
 #: src/app/settings/UpdateSection.tsx
@@ -7468,6 +7499,10 @@ msgstr ""
 
 #: src/app/design/android/StylesChapter.tsx
 msgid "毫秒；弹簧为阻尼比与刚度"
+msgstr ""
+
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "气泡"
 msgstr ""
 
 #: src/app/settings/TerminalSettingsSection.tsx
@@ -7961,6 +7996,10 @@ msgstr ""
 msgid "用户消息"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "用户消息气泡"
+msgstr ""
+
 #: src/app/design/android/TypeChapter.tsx
 msgid "用户的文字大小与系统字体倍率相乘，终端固定为 1"
 msgstr ""
@@ -8096,6 +8135,11 @@ msgstr ""
 
 #: src/app/settings/TabsSection.tsx
 msgid "直接加入"
+msgstr ""
+
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "直角"
 msgstr ""
 
 #: src/app/design/android/StylesChapter.tsx
@@ -8608,6 +8652,7 @@ msgstr ""
 msgid "素"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "紧凑"
 msgstr ""
@@ -9312,6 +9357,10 @@ msgstr ""
 msgid "设置分区"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
+msgid "设置分组、面板卡"
+msgstr ""
+
 #: src/app/design/foundations/SpaceChapter.tsx
 msgid "设置分组的一行：内边距、图标、间距与行高均取自档位。"
 msgstr ""
@@ -9805,10 +9854,6 @@ msgstr ""
 msgid "输入框、开关、分段、下拉选择"
 msgstr ""
 
-#: src/app/design/foundations/RadiusChapter.tsx
-msgid "输入框、悬浮面板"
-msgstr ""
-
 #: src/app/design/foundations/ElevationChapter.tsx
 msgid "输入框；聚焦时加深一级"
 msgstr ""
@@ -9834,6 +9879,7 @@ msgid "输入框里的入口；其中的条目写 Skill、MCP"
 msgstr ""
 
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
 msgid "输入消息…"
 msgstr ""
 
@@ -10484,6 +10530,11 @@ msgstr ""
 msgid "链接串"
 msgstr ""
 
+#: src/app/design/foundations/RadiusChapter.tsx
+#: src/app/settings/AppearanceSections.tsx
+msgid "锐利"
+msgstr ""
+
 #: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "错误"
@@ -11002,6 +11053,7 @@ msgstr ""
 
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/catalog.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/design/overview/SystemChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "风格"
@@ -11048,7 +11100,7 @@ msgid "骨架：首次加载的整块内容，与真实内容同高"
 msgstr ""
 
 #: src/app/design/foundations/RadiusChapter.tsx
-msgid "高 24 及以下，圆角约为高度的 1/4。"
+msgid "高 24 及以下，按高度依次降档。"
 msgstr ""
 
 #: src/app/design/mac/ComponentChapter.tsx
@@ -11094,6 +11146,7 @@ msgstr ""
 #: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/foundations/AccessibilityChapter.tsx
 #: src/app/design/foundations/IconChapter.tsx
+#: src/app/design/foundations/RadiusChapter.tsx
 #: src/app/design/foundations/StatesChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx

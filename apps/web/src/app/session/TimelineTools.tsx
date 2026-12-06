@@ -56,7 +56,7 @@ function LocationChip({ path, line, outside, onOpenPath, onRevealPath }: {
   const resources = useTranscriptResources();
   const canOpen = !resources || Boolean(resources.resources[path]);
   return (
-    <span className="group/loc inline-flex min-h-6 max-w-full items-center gap-0.5 rounded-sm bg-muted pl-2 pr-1 font-mono text-2xs text-fg-2 max-md:flex-wrap no-hover:min-h-11">
+    <span className="group/loc inline-flex min-h-6 max-w-full items-center gap-0.5 rounded-small bg-muted pl-2 pr-1 font-mono text-2xs text-fg-2 max-md:flex-wrap no-hover:min-h-11">
       <PathLink path={path} line={line} canOpen={canOpen} onOpenPath={onOpenPath} className="inline-flex min-h-6 min-w-0 items-center gap-1 max-md:w-full no-hover:min-h-11" title={canOpen ? outside ? t`项目目录之外，只读预览 ${path}` : t`在右侧预览 ${path}` : path}>
         <IconFileText className="size-3 shrink-0" /><span className="truncate">{label}</span>
       </PathLink>
@@ -248,9 +248,9 @@ export function ToolMetaSlot({ presentation, stats, mergedCount, failed, danglin
     <span className="flex max-w-[50%] shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
       {lineRange && <span className="shrink-0 text-2xs text-fg-4">{lineRange}</span>}
       {lineCount !== undefined && <span className="shrink-0 text-2xs text-fg-4"><Trans>{lineCount} 行</Trans></span>}
-      {presentation.extraFiles !== undefined && <span className="shrink-0 rounded-sm bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraFiles}</span>}
-      {presentation.extraCommands !== undefined && <span className="shrink-0 rounded-sm bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraCommands}</span>}
-      {isMerged && <span className="shrink-0 rounded-sm bg-subtle px-1.5 text-2xs text-fg-3">×{mergedCount}</span>}
+      {presentation.extraFiles !== undefined && <span className="shrink-0 rounded-piece bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraFiles}</span>}
+      {presentation.extraCommands !== undefined && <span className="shrink-0 rounded-piece bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraCommands}</span>}
+      {isMerged && <span className="shrink-0 rounded-piece bg-subtle px-1.5 text-2xs text-fg-3">×{mergedCount}</span>}
       {hasStats && stats && (
         <span className="flex shrink-0 items-center gap-1.5">
           {showFileCount && <span className="font-sans text-xs text-fg-4"><Trans>{stats.files} 个文件</Trans></span>}
@@ -572,7 +572,7 @@ export const TaskNotificationRow = memo(function TaskNotificationRow({ item, mor
       detail={name && !(open && name.primaryKind === 'prose') ? <ToolTargetSlot presentation={name} /> : undefined}
       inline={(name?.extraCommands !== undefined || figures || item.status === 'unknown') && (
         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-fg-4">
-          {name?.extraCommands !== undefined && <span className="rounded-sm bg-subtle px-1.5 font-mono text-2xs text-fg-3">+{name.extraCommands}</span>}
+          {name?.extraCommands !== undefined && <span className="rounded-piece bg-subtle px-1.5 font-mono text-2xs text-fg-3">+{name.extraCommands}</span>}
           {figures && <span>{figures}</span>}
           {item.status === 'unknown' && <RowOutcome />}
         </span>

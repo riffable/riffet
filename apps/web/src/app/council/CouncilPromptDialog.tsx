@@ -19,7 +19,7 @@ function PromptText({ title, text }: { title?: string; text: string }) {
       {title && <h3 className="mb-2 text-sm font-medium text-fg">{title}</h3>}
       <div className="relative">
         <CopyButton text={text} className="absolute top-2 right-2" />
-        <pre className="select-text whitespace-pre-wrap wrap-anywhere rounded-xl bg-subtle p-4 pr-14 font-mono text-sm leading-6 text-fg-2">{text}</pre>
+        <pre className="select-text whitespace-pre-wrap wrap-anywhere rounded-container bg-subtle p-4 pr-14 font-mono text-sm leading-6 text-fg-2">{text}</pre>
       </div>
     </section>
   );

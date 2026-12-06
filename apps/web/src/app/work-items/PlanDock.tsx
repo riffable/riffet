@@ -80,7 +80,7 @@ export function PlanDock({ sessionId }: { sessionId: string }) {
   };
 
   return (
-    <ul className="flex flex-col rounded-2xl bg-elevated px-2 py-1 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`待开始的任务`}>
+    <ul className="flex flex-col rounded-floating bg-elevated px-2 py-1 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`待开始的任务`}>
       {planned.map((item) => (
         <li key={item.id} className="flex min-h-11 min-w-0 items-center gap-2 px-1.5 md:min-h-8">
           <StatusIcon status={item.status} />

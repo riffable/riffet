@@ -153,14 +153,14 @@ export function CouncilLaunch({ backends, recent, onCreate, onOpenProviderSettin
     onChange: (model: CouncilAgent) => setList(list.map((item) => (item.key === seat.key ? { ...item, model } : item))),
   });
   const speakerCard = (seat: DraftSeat | undefined, removable = false) => seat && (
-    <div key={seat.key} role="group" aria-label={labels.roleOf(seat.role)} className="relative isolate flex min-w-0 flex-col overflow-hidden rounded-2xl bg-subtle">
+    <div key={seat.key} role="group" aria-label={labels.roleOf(seat.role)} className="relative isolate flex min-w-0 flex-col overflow-hidden rounded-card bg-subtle">
       {seat.model && <Halo backend={seat.model.backendId} className="-inset-y-full -left-1/2 w-full opacity-70" />}
       <div className="relative flex flex-1 flex-col items-start justify-center gap-2 p-3.5 @md:min-h-22 @md:flex-row @md:items-center @md:justify-start @md:gap-3 @md:p-4 @3xl:min-h-26 @3xl:gap-4 @3xl:px-6 @3xl:py-5">
-        {pending ? <Skeleton className="size-8 shrink-0 rounded-md" />
+        {pending ? <Skeleton className="size-8 shrink-0 rounded-control" />
           : seat.model && <SeatMark backend={seat.model.backendId} size={32} />}
         <div className="flex w-full min-w-0 flex-col items-start gap-0.5 @md:flex-1">
           <span className="text-xs font-medium text-fg-3">{labels.roleOf(seat.role)}</span>
-          {pending ? <div className="flex h-7 w-full items-center"><Skeleton className="h-4 w-full max-w-28 rounded" /></div>
+          {pending ? <div className="flex h-7 w-full items-center"><Skeleton className="h-4 w-full max-w-28 rounded-piece" /></div>
             : <SeatPicker {...pickerProps(seat)} card />}
         </div>
         {removable && !pending && (
@@ -169,7 +169,7 @@ export function CouncilLaunch({ backends, recent, onCreate, onOpenProviderSettin
       </div>
       {seat.role === 'reviewer' && (
         <div className="flex min-w-0 px-3.5 pb-3.5 @md:px-4 @md:pb-4 @3xl:px-6">
-          {pending ? <Skeleton className="h-7 w-full max-w-48 rounded-md" /> : (
+          {pending ? <Skeleton className="h-7 w-full max-w-48 rounded-control" /> : (
             <Segmented
               size="xs"
               ariaLabel={t`审阅角度`}
@@ -201,7 +201,7 @@ export function CouncilLaunch({ backends, recent, onCreate, onOpenProviderSettin
               key={`add-${rule.role}`}
               variant="quiet"
               disabled={busy || pending}
-              className="h-auto min-h-14 rounded-2xl border border-dashed border-line"
+              className="h-auto min-h-14 rounded-card border border-dashed border-line"
               onClick={() => {
                 const model = models[list.length % Math.max(1, models.length)];
                 const seat: DraftSeat = { key: nextKey(), role: rule.role, ...(model ? { model } : {}), ...(rule.role === 'reviewer' ? { task: TASKS[ofRole.length % TASKS.length] } : {}) };
@@ -264,7 +264,7 @@ export function CouncilLaunch({ backends, recent, onCreate, onOpenProviderSettin
             {lead && (
               <div role="group" aria-label={labels.roleOf(lead.role)} className="flex max-w-full min-w-0 items-center gap-1">
                 <span className="shrink-0 text-xs font-medium text-fg-3">{labels.roleOf(lead.role)}</span>
-                {pending ? <Skeleton className="h-7 w-32 rounded-md" /> : <SeatPicker {...pickerProps(lead)} />}
+                {pending ? <Skeleton className="h-7 w-32 rounded-control" /> : <SeatPicker {...pickerProps(lead)} />}
               </div>
             )}
             <div className="flex flex-wrap items-center gap-3">

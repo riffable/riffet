@@ -44,7 +44,7 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
         type="button"
         data-slot="disclosure"
         onClick={onToggle}
-        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-md text-left text-sm text-fg-3 transition-colors hover:text-fg-2', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', tone === 'danger' && 'text-danger hover:text-danger')}
+        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-control text-left text-sm text-fg-3 transition-colors hover:text-fg-2', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', tone === 'danger' && 'text-danger hover:text-danger')}
       >
         <span className="grid size-4 shrink-0 place-items-center text-fg-4 [&_svg]:size-[15px]">{icon}</span>
         {failed && <span className="sr-only"><Trans>失败</Trans></span>}
@@ -68,7 +68,7 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
       <Header
         {...(expandable ? { type: 'button' as const, 'aria-expanded': open, onClick: onToggle } : {})}
         data-slot="disclosure"
-        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-md text-left text-sm text-fg-3 transition-colors', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', expandable && 'hover:text-fg-2', tone === 'danger' && 'text-danger hover:text-danger')}
+        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-control text-left text-sm text-fg-3 transition-colors', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', expandable && 'hover:text-fg-2', tone === 'danger' && 'text-danger hover:text-danger')}
       >
         {/* On a pointer device the leading icon swaps to the chevron on hover, which keeps an idle
             row down to one glyph. A touch screen never reaches that state, so there the chevron is
@@ -137,12 +137,12 @@ export function CodeBlock({ children, className, maxHeight = 'max-h-72', copy, r
   const [full, setFull] = useRemembered(`${remember}:full`, false);
   const clip = useMemo(() => (typeof children === 'string' ? clipOutput(children) : undefined), [children]);
   // The copy button keeps a corner of its own rather than covering the end of the first line.
-  const pre = cn('overflow-auto rounded-lg bg-subtle text-fg-2 whitespace-pre-wrap break-words', CODE_PADDING, CODE_TEXT, copy && 'pr-9 no-hover:min-h-11 no-hover:pr-12', maxHeight, className);
+  const pre = cn('overflow-auto rounded-container bg-subtle text-fg-2 whitespace-pre-wrap break-words', CODE_PADDING, CODE_TEXT, copy && 'pr-9 no-hover:min-h-11 no-hover:pr-12', maxHeight, className);
   const block = !clip || full ? <pre className={pre}>{children}</pre> : (
     <pre className={pre}>
       {clip.head}
       <Tip label={t`下载文件`}>
-        <button type="button" onClick={() => setFull(true)} className="my-1 block rounded bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+        <button type="button" onClick={() => setFull(true)} className="my-1 block rounded-piece bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
           {clip.hiddenLines > 0 ? t`省略 ${formatNumber(clip.hiddenLines)} 行 · 展开全部` : t`中间部分已省略 · 展开全部`}
         </button>
       </Tip>
@@ -190,7 +190,7 @@ export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOff
     </span>
   );
   return (
-    <div className="overflow-hidden rounded-lg bg-subtle">
+    <div className="overflow-hidden rounded-container bg-subtle">
       <div className="flex min-h-8 items-center gap-2 edge-b bg-subtle px-3 text-xs no-hover:min-h-11">
         {path ? (
           <span className="group/diffpath flex min-w-0 flex-1 items-center gap-1 max-md:flex-wrap">
@@ -221,7 +221,7 @@ export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOff
           </div>
           {hiddenLines > 0 && (
             <Tip label={t`在 Finder 中显示`}>
-              <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+              <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded-piece bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
                 {t`省略 ${formatNumber(hiddenLines)} 行 · 展开全部`}
               </button>
             </Tip>
@@ -329,7 +329,7 @@ export const PlanBlock = memo(function PlanBlock({ entries }: { entries: Record<
   if (!entries.length) return null;
   const done = entries.filter((entry) => entry.status === 'completed').length;
   return (
-    <div className="rounded-xl bg-subtle px-4 py-3">
+    <div className="rounded-container bg-subtle px-4 py-3">
       <div className="mb-2.5 flex items-center gap-2 text-sm">
         <IconListTodo className="size-4 text-fg-3" />
         <span className="font-medium text-fg">{t`待办`}</span>
@@ -448,13 +448,13 @@ export const StatusRow = memo(function StatusRow({
                 aria-expanded={detailOpen}
                 aria-controls={detailId}
                 onClick={() => setDetailOpen(!detailOpen)}
-                className="inline-flex min-h-6 items-center gap-1 rounded-sm px-1 -ml-1 text-2xs text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
+                className="inline-flex min-h-6 items-center gap-1 rounded-small px-1 -ml-1 text-2xs text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
               >
                 <IconChevronRight aria-hidden className={cn('size-3 transition-transform duration-[var(--duration-fast)]', detailOpen && 'rotate-90')} />
                 <span>{detailOpen ? t`隐藏原始错误` : t`查看原始错误`}</span>
               </button>
               <Collapse open={detailOpen}>
-                <div id={detailId} className="relative mt-1.5 rounded-lg bg-bg/75 text-xs text-fg-3">
+                <div id={detailId} className="relative mt-1.5 rounded-container bg-bg/75 text-xs text-fg-3">
                   <pre className="max-h-48 select-text overflow-auto whitespace-pre-wrap break-words p-2.5 pr-10 font-mono no-hover:pr-12">{presented.detail}</pre>
                   <CopyButton text={presented.detail} className="absolute right-1 top-1 no-hover:right-0 no-hover:top-0" />
                 </div>
@@ -473,7 +473,7 @@ export const ImageBlock = memo(function ImageBlock({ src }: { src: string }) {
   const resources = useTranscriptResources();
   const source = resources ? resources.resources[src]?.url ?? (/^(?:https?:|data:image\/)/i.test(src) ? src : undefined) : src;
   if (!source) return <span className="text-xs text-fg-3"><Trans>图片不可用</Trans></span>;
-  return <ZoomableImage src={source} name={t`Agent 附加的图片`} maxHeight={448} className="rounded-xl" placeholder="large" />;
+  return <ZoomableImage src={source} name={t`Agent 附加的图片`} maxHeight={448} className="rounded-container" placeholder="large" />;
 });
 
 /** A notice's own numbers, in the same compact shape the subagent list uses. */

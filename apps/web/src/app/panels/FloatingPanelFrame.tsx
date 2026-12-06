@@ -211,7 +211,7 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
       onPointerCancel={finish}
       onLostPointerCapture={finish}
     >
-      <div className={floating ? 'relative flex size-full overflow-hidden rounded-xl border border-line bg-bg shadow-pop' : dockedInnerClassName}>
+      <div className={floating ? 'relative flex size-full overflow-hidden rounded-card border border-line bg-bg shadow-pop' : dockedInnerClassName}>
         <div className={cn('flex size-full', !floating && 'bg-card')}>{children}</div>
       </div>
       {floating && zones.map(({ edge, className }) => <div key={edge} data-edge={edge} aria-hidden className={cn('absolute z-10 touch-none', className)} />)}

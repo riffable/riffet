@@ -913,7 +913,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
             recovered={historyLoad.state === 'ready'} renderMessage={message => <FailureDetails text={t`无法同步最新会话记录。`} detail={message.text} />} />
           {loaded && !earlierTopicsCollapsed && !hasMoreHistory && lead}
           {loaded && !displayTimeline.length && empty}
-          <FeedbackNotice scope={sessionId} message={loaded && historyContextIncomplete && t`这段历史的前置上下文不完整，部分工具结果可能需要加载更早记录后才能完整显示。`} tone="neutral" className="mb-4" noticeClassName="rounded-lg px-3 py-2 text-xs text-fg-3" icon={null} />
+          <FeedbackNotice scope={sessionId} message={loaded && historyContextIncomplete && t`这段历史的前置上下文不完整，部分工具结果可能需要加载更早记录后才能完整显示。`} tone="neutral" className="mb-4" noticeClassName="px-3 py-2 text-xs text-fg-3" icon={null} />
           {/* Older history loads ahead of the reader; a page on its way shows here, and a retry once loading keeps failing. */}
           {loaded && !earlierTopicsCollapsed && hasMoreHistory && <PageProbe probeRef={earlierProbe} failed={earlier.failed} loading={loadingEarlier} onRetry={earlier.retry} className="mb-5" />}
           {/* A streamed frame hands unchanged rows back as the same objects, so their memo still holds.

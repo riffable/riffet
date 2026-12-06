@@ -86,7 +86,7 @@ export const ContextMeter = memo(function ContextMeter({ usage, onCompact, compa
           aria-label={label}
           // The same square as the toolbar's other glyph buttons, so the meter sits one footer gap
           // from the model name exactly as the attach and approval buttons sit from each other.
-          className="grid size-11 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus aria-expanded:bg-hover aria-expanded:text-fg md:size-7"
+          className="grid size-11 shrink-0 place-items-center rounded-control text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus aria-expanded:bg-hover aria-expanded:text-fg md:size-7"
         >
           <svg viewBox="0 0 16 16" className="size-4 shrink-0 -rotate-90" aria-hidden="true">
             <circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-strong)" strokeWidth="2" />
@@ -265,7 +265,7 @@ export function ComposerMobileSettings({
             {modelsLoading && <Spinner className="size-3 shrink-0 text-fg-4" />}
           </button>
         </DialogTrigger>
-        <DialogContent mobileSheet aria-describedby={undefined} className="max-h-[min(78dvh,560px)] w-full max-w-none rounded-b-none rounded-t-2xl p-0 md:hidden">
+        <DialogContent mobileSheet aria-describedby={undefined} className="max-h-[min(78dvh,560px)] w-full max-w-none rounded-b-none rounded-t-floating p-0 md:hidden">
           <DialogHeader className="shrink-0 px-4 pb-3 pt-4 pr-14">
             <DialogTitle className="text-base"><Trans>发送设置</Trans></DialogTitle>
           </DialogHeader>
@@ -275,11 +275,11 @@ export function ComposerMobileSettings({
           <div className="min-h-0 overflow-y-auto px-4 pb-6">
             {isMobile && toolbar && <section className="flex flex-col gap-2 edge-t py-3">
               <h4 className="text-xs font-medium text-fg-3"><Trans>权限</Trans></h4>
-              <div className="[&>button]:!h-11 [&>button]:!w-full [&>button]:!justify-between [&>button]:!rounded-xl [&>button]:!border [&>button]:!border-line-strong [&>button]:!px-3 [&>button]:!text-base">{toolbar}</div>
+              <div className="[&>button]:!h-11 [&>button]:!w-full [&>button]:!justify-between [&>button]:!rounded-control [&>button]:!border [&>button]:!border-line-strong [&>button]:!px-3 [&>button]:!text-base">{toolbar}</div>
             </section>}
             {isMobile && toolsPicker && <section className="flex flex-col gap-2 edge-t py-3">
               <h4 className="text-xs font-medium text-fg-3"><Trans>技能与工具</Trans></h4>
-              <div className="[&>button]:!h-11 [&>button]:!w-full [&>button]:!justify-between [&>button]:!rounded-xl [&>button]:!border [&>button]:!border-line-strong [&>button]:!px-3 [&>button]:!text-base">{toolsPicker}</div>
+              <div className="[&>button]:!h-11 [&>button]:!w-full [&>button]:!justify-between [&>button]:!rounded-control [&>button]:!border [&>button]:!border-line-strong [&>button]:!px-3 [&>button]:!text-base">{toolsPicker}</div>
             </section>}
             {isMobile && startPickers && <section className="flex flex-col gap-2 edge-t py-3">
               <h4 className="text-xs font-medium text-fg-3">Agent</h4>

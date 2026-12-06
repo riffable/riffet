@@ -182,7 +182,7 @@ export function AttemptsDialog({ open, onOpenChange, projectId, directory, backe
             {rows.map((row, index) => {
               const set = (patch: Partial<TargetRow>) => setRows(rows.map((item, i) => (i === index ? { ...item, ...patch } : item)));
               return (
-                <div key={index} className="flex flex-wrap items-center gap-x-1 gap-y-1 rounded-xl bg-muted px-1.5 py-1.5">
+                <div key={index} className="flex flex-wrap items-center gap-x-1 gap-y-1 rounded-card bg-muted px-1.5 py-1.5">
                   <LaunchTargetBar value={row} onChange={set} backends={available} projectId={projectId} disabled={busy} />
                   <span className="flex-1" />
                   {rows.length > 2 && (
@@ -272,7 +272,7 @@ export function AttemptStrip({ session, findSession, onOpenSession, onAdopted, o
           <span className="tabular-nums text-fg-4">{doneCount}/{attempts.length}</span>
         </button>
       </Tip>
-      <div role="tablist" aria-label={t`并行尝试`} className="inline-flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none rounded-lg bg-muted p-0.5">
+      <div role="tablist" aria-label={t`并行尝试`} className="inline-flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none rounded-control bg-muted p-0.5">
         {attempts.map((attempt) => {
           const selected = attempt.sessionId === session.id;
           const state = findSession?.(attempt.sessionId)?.state ?? attempt.state;
@@ -285,7 +285,7 @@ export function AttemptStrip({ session, findSession, onOpenSession, onAdopted, o
               aria-selected={selected}
               onClick={() => { if (!selected) onOpenSession?.(attempt.sessionId); }}
               className={cn(
-                'inline-flex h-7 flex-none items-center gap-2 whitespace-nowrap rounded-md px-2.5 text-sm font-medium text-fg-3 transition-colors hover:text-fg',
+                'inline-flex h-7 flex-none items-center gap-2 whitespace-nowrap rounded-segment-thumb px-2.5 text-sm font-medium text-fg-3 transition-colors hover:text-fg',
                 selected && 'bg-elevated text-fg shadow-[0_0_0_0.5px_var(--line-strong)]',
               )}
             >
@@ -424,7 +424,7 @@ export function AttemptGroupPage({ groupId, findSession, onOpenSession, onAdopte
         </div>
 
         {adding && (
-          <div className="flex flex-wrap items-center gap-x-1 gap-y-1 rounded-xl bg-muted px-1.5 py-1.5">
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-1 rounded-card bg-muted px-1.5 py-1.5">
             <LaunchTargetBar
               value={{ backendId: addTarget.backendId, profileId: addTarget.backendProfileId, model: addTarget.model, mode: addTarget.mode, approval: addTarget.approval }}
               onChange={(patch) => setAddTarget({
@@ -445,7 +445,7 @@ export function AttemptGroupPage({ groupId, findSession, onOpenSession, onAdopte
         {group.adopted
           ? <p className="flex items-center gap-2 text-sm text-success"><IconCheck className="size-4" /><Trans>已合并到原项目</Trans></p>
           : attempts.length > 0 && doneCount === attempts.length && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-muted px-3.5 py-2.5 text-sm text-fg-2">
+            <div className="flex flex-wrap items-center gap-2 rounded-container bg-muted px-3.5 py-2.5 text-sm text-fg-2">
               <IconCheck className="size-4 text-success" /><Trans>全部结束</Trans>
               <span className="flex-1" />
               {recommended && <Button size="xs" variant="primary" onClick={() => void adopt(recommended)}><Trans>采用推荐</Trans></Button>}
@@ -459,7 +459,7 @@ export function AttemptGroupPage({ groupId, findSession, onOpenSession, onAdopte
             const overlaps = (diff?.files ?? []).filter((file) => changers(file.path).length > 1).length;
             const isAdopted = group.adopted?.sessionId === attempt.sessionId;
             return (
-              <article key={attempt.sessionId} className={cn('flex min-h-48 flex-col gap-2.5 rounded-xl border p-4', isAdopted ? 'border-success' : recommended?.sessionId === attempt.sessionId && !group.adopted ? 'border-accent' : 'border-line')}>
+              <article key={attempt.sessionId} className={cn('flex min-h-48 flex-col gap-2.5 rounded-card border p-4', isAdopted ? 'border-success' : recommended?.sessionId === attempt.sessionId && !group.adopted ? 'border-accent' : 'border-line')}>
                 <header className="flex items-center gap-2">
                   {stateDot(state)}
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg">{labelOf(attempt)}</span>
@@ -509,7 +509,7 @@ export function AttemptGroupPage({ groupId, findSession, onOpenSession, onAdopte
         </div>
 
         {attempts.length > 1 && unionFiles.length > 0 && (
-          <section className="overflow-x-auto rounded-xl border border-line">
+          <section className="overflow-x-auto rounded-card border border-line">
             <table className="w-full border-collapse text-xs">
               <thead><tr className="bg-subtle text-left text-fg-2"><th className="px-3 py-2 font-medium"><Trans context="session-file-noun">文件</Trans></th>{attempts.map((attempt) => <th key={attempt.sessionId} className="px-3 py-2 text-right font-medium">{labelOf(attempt)}</th>)}</tr></thead>
               <tbody>
@@ -578,7 +578,7 @@ export function AttemptsHistory({ projectId, onOpenGroup }: { projectId: string;
         <h2 className="mb-1 px-2 text-xs font-medium text-fg-3"><Trans>并行尝试</Trans></h2>
         <div className="flex flex-col">
           {shown?.slice(0, 5).map((group) => (
-            <button key={group.id} type="button" onClick={() => onOpenGroup(group)} className="flex h-10 items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-hover">
+            <button key={group.id} type="button" onClick={() => onOpenGroup(group)} className="flex h-10 items-center gap-3 rounded-control px-2 text-left text-sm hover:bg-hover">
               <IconColumns2 className="size-4 shrink-0 text-fg-4" />
               <span className="min-w-0 flex-1 truncate text-fg">{group.prompt}</span>
               {group.adopted && <IconCheck className="size-4 shrink-0 text-success" />}

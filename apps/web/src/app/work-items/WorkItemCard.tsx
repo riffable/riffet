@@ -53,7 +53,7 @@ export function WorkItemCard({
       onDragStart={(event: DragEvent) => { event.dataTransfer.setData(WORK_ITEM_DRAG_TYPE, item.id); event.dataTransfer.effectAllowed = 'move'; setDragging(true); onDragStart(); }}
       onDragEnd={() => { setDragging(false); onDragEnd(); }}
       className={cn(
-        'group/row cursor-default select-none rounded-xl px-3 py-2.5 text-left outline-none transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus motion-safe:transition-[background-color,translate]',
+        'group/row cursor-default select-none rounded-card px-3 py-2.5 text-left outline-none transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus motion-safe:transition-[background-color,translate]',
         selected ? 'bg-active' : 'bg-subtle hover:bg-hover dark:bg-elevated [&:active:not(:has(button:active))]:bg-active',
         dragging ? 'opacity-40' : 'motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0',
       )}

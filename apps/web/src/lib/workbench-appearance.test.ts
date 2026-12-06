@@ -124,9 +124,10 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     expect(finalReceipt).toMatchObject({ callId: 'read-again', result: { themeId: 'solarized', mode: 'dark' } });
     expect(finalReceipt).not.toHaveProperty('result.activePaletteId');
     expect(finalReceipt).toMatchObject({ result: {
-      display: { textSize: 'standard', density: 'standard', terminalFontSize: 12.5 },
+      display: { textSize: 'standard', density: 'standard', cornerStyle: 'compact', terminalFontSize: 12.5 },
       displayOptions: {
         textSize: ['small', 'standard', 'large', 'extra-large'],
+        cornerStyle: ['square', 'sharp', 'compact', 'standard', 'soft'],
         terminalPaddingHorizontal: { min: 0, max: 48 },
         codeThemes: expect.arrayContaining([{ id: 'auto', name: 'auto' }]),
       },
@@ -134,6 +135,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     } });
 
     expect(call('mixed', { textSize: 'large', mode: 'system' })).toEqual({ callId: 'mixed', error: 'unsupported' });
+    expect(call('bad-corner', { cornerStyle: 'roundest' })).toEqual({ callId: 'bad-corner', error: 'unsupported' });
     expect(call('bad-padding', { terminalPaddingVertical: 33 })).toEqual({ callId: 'bad-padding', error: 'unsupported' });
     expect(call('bad-font-size', { terminalFontSize: 13 })).toEqual({ callId: 'bad-font-size', error: 'unsupported' });
     expect(call('missing-custom', { codeTheme: 'custom-unavailable' })).toEqual({ callId: 'missing-custom', error: 'unsupported' });
@@ -142,17 +144,17 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     expect(call('blocked-display', { textSize: 'large', density: 'compact' })).toEqual({ callId: 'blocked-display', error: 'unavailable' });
     expect(values.has('riffet.display')).toBe(false);
     deniedKey = undefined;
-    expect(call('display', { textSize: 'large', terminalFontSize: 14, terminalPaddingVertical: 4, codeTheme: 'monochrome' })).toMatchObject({
+    expect(call('display', { textSize: 'large', cornerStyle: 'sharp', terminalFontSize: 14, terminalPaddingVertical: 4, codeTheme: 'monochrome' })).toMatchObject({
       callId: 'display', result: { themeId: 'solarized', mode: 'dark', display: {
-        textSize: 'large', terminalFontSize: 14, terminalPaddingVertical: 4, codeTheme: 'monochrome', density: 'standard',
+        textSize: 'large', cornerStyle: 'sharp', terminalFontSize: 14, terminalPaddingVertical: 4, codeTheme: 'monochrome', density: 'standard',
       } },
     });
-    expect(JSON.parse(values.get('riffet.display')!)).toMatchObject({ textSize: 'large', terminalFontSize: 14 });
+    expect(JSON.parse(values.get('riffet.display')!)).toMatchObject({ textSize: 'large', cornerStyle: 'sharp', terminalFontSize: 14 });
     expect(values.get('riffet.theme')).toBe('dark');
     const currentDisplay = JSON.parse(values.get('riffet.display')!);
     values.set('riffet.display', JSON.stringify({ ...currentDisplay, density: 'relaxed' }));
     expect(call('undo', { undo: true })).toMatchObject({
-      callId: 'undo', result: { undone: true, display: { textSize: 'standard', terminalFontSize: 12.5, density: 'relaxed', codeTheme: 'auto' } },
+      callId: 'undo', result: { undone: true, display: { textSize: 'standard', cornerStyle: 'compact', terminalFontSize: 12.5, density: 'relaxed', codeTheme: 'auto' } },
     });
     expect(call('again', { undo: true })).toEqual({ callId: 'again', error: 'unsupported' });
     call('mode', { mode: 'system' });

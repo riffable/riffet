@@ -83,7 +83,7 @@ function paneTabClass({
   paneFocused: boolean;
 }) {
   return cn(
-    'group/tab relative flex h-7 shrink items-center gap-1.5 whitespace-nowrap rounded-md border pl-2 pr-1 text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-focus',
+    'group/tab relative flex h-7 shrink items-center gap-1.5 whitespace-nowrap rounded-control border pl-2 pr-1 text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-focus',
     pinned
       ? cn('flex-none', active ? 'max-w-72' : 'max-w-40')
       : cn('w-64', active ? 'min-w-36' : 'min-w-22'),
@@ -430,7 +430,7 @@ export function SessionHoverCard({ session, anchor }: { session: Session; anchor
     <div
       role="tooltip"
       style={{ left, top: anchor.bottom + 6 }}
-      className="ui-floating-content pointer-events-none fixed z-(--z-tooltip) flex w-68 flex-col gap-1.5 rounded-xl bg-popover px-3.5 py-3 text-xs text-fg-2 shadow-peek animate-in fade-in-0 duration-[var(--duration-fast)]"
+      className="ui-floating-content pointer-events-none fixed z-(--z-tooltip) flex w-68 flex-col gap-1.5 rounded-menu bg-popover px-3.5 py-3 text-xs text-fg-2 shadow-peek animate-in fade-in-0 duration-[var(--duration-fast)]"
     >
       <span className="line-clamp-2 text-sm font-semibold text-fg">{session.title}</span>
       {server && (

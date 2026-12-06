@@ -36,3 +36,47 @@ export const DESKTOP_STYLE: DesktopStyle = {
   icons: 'sf-symbols',
   fonts: { ui: 'system', mono: 'system' },
 };
+
+/**
+ * Web corner-radius style presets (docs/design/DECISIONS.md 2026-12-06).
+ *
+ * `standard` matches `DESKTOP_STYLE.radii` / Mac; Web defaults to `compact` (one step crisper)
+ * and lets the user switch among 5 semantic scales without altering `rounded-full` pills or circles.
+ * `pnpm gen:tokens` writes these into `apps/web/src/styles/index.css` outside `@theme`, so `@theme`
+ * keeps static `px` literals for the Mac and mobile generators.
+ */
+export const CORNER_STYLE_IDS = ['square', 'sharp', 'compact', 'standard', 'soft'] as const;
+export type CornerStyleId = typeof CORNER_STYLE_IDS[number];
+export const DEFAULT_WEB_CORNER_STYLE: CornerStyleId = 'compact';
+
+export interface CornerStyleRadii {
+  /** Tiny squares (`Checkbox`, inline marks, 16px). */
+  xs: number;
+  /** Small pieces <= 20px (`Badge`, `Kbd`, inline icon slots). */
+  piece: number;
+  /** Small controls 24px (`Button xs/icon-xs`, `CopyButton`, `Tip`). */
+  small: number;
+  /** Standard controls (`Button`, `Input`, `Select`, `ListRow`, `Tab`, `Segmented`). */
+  control: number;
+  /** Nested/content containers (code blocks, images, notices, thumbnails). */
+  container: number;
+  /** Cards and grouped sections (`SettingsGroup`, `Tile`, panels, workbench canvas). */
+  card: number;
+  /** Floating menus and popovers (`DropdownMenu`, `Popover`, slash/mention menus). */
+  menu: number;
+  /** Floating overlays and editors (`Dialog`, `Composer`, docks, mobile sheets). */
+  floating: number;
+  /** User message bubbles and large showcase stage cards. */
+  bubble: number;
+  /** Minimum nested radius after subtracting container padding (`0` for `square`). */
+  nestFloor: number;
+}
+
+export const WEB_CORNER_STYLES: Record<CornerStyleId, CornerStyleRadii> = {
+  square: { xs: 0, piece: 0, small: 0, control: 0, container: 0, card: 0, menu: 0, floating: 0, bubble: 0, nestFloor: 0 },
+  sharp: { xs: 2, piece: 2, small: 2, control: 4, container: 6, card: 6, menu: 8, floating: 8, bubble: 10, nestFloor: 2 },
+  compact: { xs: 2, piece: 3, small: 4, control: 6, container: 8, card: 10, menu: 10, floating: 12, bubble: 16, nestFloor: 3 },
+  standard: { xs: 2, piece: 4, small: 6, control: 8, container: 10, card: 12, menu: 12, floating: 16, bubble: 20, nestFloor: 4 },
+  soft: { xs: 4, piece: 6, small: 8, control: 10, container: 12, card: 16, menu: 14, floating: 20, bubble: 20, nestFloor: 4 },
+};
+

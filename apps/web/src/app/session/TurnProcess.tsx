@@ -196,7 +196,7 @@ export function TurnProcess({ running, issueCount, interrupted, stopped = false,
           // answer reads as a stray divider. The pill keeps 8px of padding on both sides, and the
           // enclosing row is widened by that same 8px (see `TranscriptView`) so the icon inside the
           // padding still lands on the text column.
-          'group/tp flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 self-start rounded-md px-2 text-left text-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg-2 no-hover:min-h-11',
+          'group/tp flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 self-start rounded-control px-2 text-left text-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg-2 no-hover:min-h-11',
         )}
       >
         <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-[15px]"><IconSparkles className={cn(running && 'text-accent')} /></span>

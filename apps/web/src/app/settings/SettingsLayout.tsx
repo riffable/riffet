@@ -54,7 +54,7 @@ export function SettingsExternalLinkRow({ title, value, href }: { title: ReactNo
 }
 
 /** The card a group's rows sit in: white, with a hairline that `group-card` drops on the grouped floor (`bg-grouped`). */
-export const settingsCardClass = 'group-card flex flex-col overflow-hidden [&>*+*]:edge-t rounded-xl bg-elevated px-4 max-md:px-3';
+export const settingsCardClass = 'group-card flex flex-col overflow-hidden [&>*+*]:edge-t rounded-card bg-elevated px-4 max-md:px-3';
 
 /**
  * Without a title (one that would only repeat the section's) the card starts the section. `note`
@@ -100,7 +100,7 @@ export function SettingsThumbChoice<T extends string>({ label, value, options, o
           aria-checked={value === option.value}
           tabIndex={roving.tabIndexOf(option)}
           onClick={() => onChange(option.value)}
-          className={cn('flex flex-1 flex-col items-center gap-2 rounded-xl text-xs outline-none focus-visible:ring-2 focus-visible:ring-focus', value === option.value ? 'font-medium text-fg' : 'text-fg-2')}
+          className={cn('flex flex-1 flex-col items-center gap-2 rounded-card text-xs outline-none focus-visible:ring-2 focus-visible:ring-focus', value === option.value ? 'font-medium text-fg' : 'text-fg-2')}
         >
           {thumb(option.value, value === option.value)}
           {option.label}
@@ -111,13 +111,13 @@ export function SettingsThumbChoice<T extends string>({ label, value, options, o
 }
 
 /** The frame every layout miniature is drawn in: the workbench at 16:10, ringed when chosen. */
-export const thumbFrame = (selected: boolean) => cn('flex aspect-[16/10] w-full gap-[5px] rounded-lg bg-canvas p-1.5 transition-shadow', selected ? 'shadow-[0_0_0_2px_var(--accent)]' : 'shadow-[0_0_0_1px_var(--line-strong)]');
+export const thumbFrame = (selected: boolean) => cn('flex aspect-[16/10] w-full gap-[5px] rounded-container bg-canvas p-1.5 transition-shadow', selected ? 'shadow-[0_0_0_2px_var(--accent)]' : 'shadow-[0_0_0_1px_var(--line-strong)]');
 
 /** The miniature's sidebar: a few rows down its left. */
 export function ThumbSidebar() {
   return (
     <span className="flex w-[26%] flex-col gap-[3px] pt-1">
-      {[0, 1, 2, 3].map((row) => <i key={row} className="h-[3px] rounded-sm bg-fg-4 opacity-50" />)}
+      {[0, 1, 2, 3].map((row) => <i key={row} className="h-[3px] rounded-xs bg-fg-4 opacity-50" />)}
     </span>
   );
 }

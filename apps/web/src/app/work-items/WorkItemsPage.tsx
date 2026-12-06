@@ -311,7 +311,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
               <SectionHeading icon={<IconListTodo />} count={inbox.length}><Trans>待处理</Trans></SectionHeading>
             </CollapsibleHeader>
             <Collapse open={inboxOpen} keep>
-              <div className="rounded-xl p-1 shadow-[inset_0_0_0_1px_var(--line)]">
+              <div className="rounded-card p-1 shadow-[inset_0_0_0_1px_var(--line)]">
                 {inbox.map((entry) => (
                   <InboxRow
                     key={entry.item.id}
@@ -333,7 +333,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
         {view === 'board' && watching.length > 0 && (
           <section
             aria-label={statusLabel('watching')}
-            className={cn('mb-5 rounded-xl transition-colors duration-[var(--duration-fast)]', dropTarget === 'watching' && 'bg-hover')}
+            className={cn('mb-5 rounded-card transition-colors duration-[var(--duration-fast)]', dropTarget === 'watching' && 'bg-hover')}
             onDragOver={(event) => { if (!event.dataTransfer.types.includes(WORK_ITEM_DRAG_TYPE)) return; event.preventDefault(); setDropTarget('watching'); }}
             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(undefined); }}
             onDrop={(event) => {
@@ -346,7 +346,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
               <SectionHeading icon={<StatusIcon status="watching" />} count={watching.length}><Trans>观测中</Trans></SectionHeading>
             </CollapsibleHeader>
             <Collapse open={watchingOpen} keep>
-              <div className="rounded-xl p-1 shadow-[inset_0_0_0_1px_var(--line)]">
+              <div className="rounded-card p-1 shadow-[inset_0_0_0_1px_var(--line)]">
                 {watching.map((entry) => (
                   <WatchingRow
                     key={entry.item.id}
@@ -401,7 +401,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                   <section
                     key={status}
                     aria-label={statusLabel(status)}
-                    className={cn('flex min-w-0 flex-col rounded-xl transition-colors duration-[var(--duration-fast)]', dropTarget === status && 'bg-muted ring-1 ring-inset ring-line-strong')}
+                    className={cn('flex min-w-0 flex-col rounded-card transition-colors duration-[var(--duration-fast)]', dropTarget === status && 'bg-muted ring-1 ring-inset ring-line-strong')}
                     onDragOver={(event) => { if (!event.dataTransfer.types.includes(WORK_ITEM_DRAG_TYPE)) return; event.preventDefault(); setDropTarget(status); }}
                     onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(undefined); }}
                     onDrop={(event) => {
@@ -456,7 +456,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
               return (
                 <section key={status}>
                   <SectionHeading icon={<StatusIcon status={status} />} count={group.length}>{statusLabel(status)}</SectionHeading>
-                  <div className="rounded-xl p-1 shadow-[inset_0_0_0_1px_var(--line)]">
+                  <div className="rounded-card p-1 shadow-[inset_0_0_0_1px_var(--line)]">
                     {group.map((entry) => (
                       <ListRow
                         key={entry.item.id}

@@ -24,7 +24,7 @@ function Row({ state, danger, children }: { state?: 'highlighted' | 'disabled'; 
 function MenuSurface() {
   const { t } = useLingui();
   return (
-    <div className="flex w-56 flex-col rounded-xl bg-popover p-1 text-fg shadow-pop">
+    <div className="flex w-56 flex-col rounded-menu bg-popover p-1 text-fg shadow-pop">
       <span className="px-2 pb-1 pt-1.5 text-xs font-medium text-fg-3">{t`会话`}</span>
       <Row state="highlighted"><IconPencilLine />{t`重命名`}</Row>
       <Row><IconCopy />{t`复制链接`}</Row>
@@ -73,7 +73,7 @@ function LivePopover() {
     <Popover>
       <PopoverTrigger asChild><Button variant="secondary"><IconSettings2 />{t`显示`}</Button></PopoverTrigger>
       <PopoverContent className="flex w-64 flex-col p-1">
-        <label className="flex h-10 items-center justify-between gap-4 rounded-lg px-3 text-sm text-fg">{t`长行自动换行`}<Switch checked={wrap} onCheckedChange={setWrap} /></label>
+        <label className="flex h-10 items-center justify-between gap-4 rounded-menu-item px-3 text-sm text-fg">{t`长行自动换行`}<Switch checked={wrap} onCheckedChange={setWrap} /></label>
         <div className="flex h-10 items-center justify-between gap-4 px-3 text-sm text-fg">
           {t`字号`}
           <Segmented size="xs" value={size} onChange={setSize} ariaLabel={t`字号`} options={[{ value: '12', label: '12' }, { value: '13', label: '13' }, { value: '14', label: '14' }]} />
@@ -88,13 +88,13 @@ function PhoneSheet() {
   const { t } = useLingui();
   return (
     <Frame className="flex justify-center p-8 max-md:p-4">
-      <div className="relative flex h-80 w-full max-w-[22rem] flex-col justify-end overflow-hidden rounded-3xl bg-bg shadow-[0_0_0_1px_var(--line-strong)]">
+      <div className="relative flex h-80 w-full max-w-[22rem] flex-col justify-end overflow-hidden rounded-floating bg-bg shadow-[0_0_0_1px_var(--line-strong)]">
         <span aria-hidden className="absolute inset-0 bg-black/25" />
-        <div className="relative flex flex-col rounded-t-2xl bg-popover p-2 pb-6 text-fg">
-          <span className="flex min-h-11 items-center gap-2 rounded-lg bg-hover px-3 py-2 text-sm [&_svg]:size-4 [&_svg]:text-fg-3"><IconPencilLine />{t`重命名`}</span>
-          <span className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm [&_svg]:size-4 [&_svg]:text-fg-3"><IconCopy />{t`复制链接`}</span>
+        <div className="relative flex flex-col rounded-t-floating bg-popover p-2 pb-6 text-fg">
+          <span className="flex min-h-11 items-center gap-2 rounded-menu-item bg-hover px-3 py-2 text-sm [&_svg]:size-4 [&_svg]:text-fg-3"><IconPencilLine />{t`重命名`}</span>
+          <span className="flex min-h-11 items-center gap-2 rounded-menu-item px-3 py-2 text-sm [&_svg]:size-4 [&_svg]:text-fg-3"><IconCopy />{t`复制链接`}</span>
           <span className="-mx-2 my-1 h-px bg-line" />
-          <span className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm text-danger [&_svg]:size-4"><IconTrash2 />{t`删除`}</span>
+          <span className="flex min-h-11 items-center gap-2 rounded-menu-item px-3 py-2 text-sm text-danger [&_svg]:size-4"><IconTrash2 />{t`删除`}</span>
         </div>
       </div>
     </Frame>
