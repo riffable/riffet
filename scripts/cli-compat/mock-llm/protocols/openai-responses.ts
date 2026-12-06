@@ -127,12 +127,13 @@ function parseResponsesInput(
       continue;
     }
 
-    if (itemType === 'function_call') {
+    if (itemType === 'function_call' || itemType === 'custom_tool_call') {
       const callId = asString(item.call_id) || asString(item.id);
       const name = [asString(item.namespace), asString(item.name)].filter(Boolean).join('.');
-      const rawArgs = typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {});
+      const rawArgs = itemType === 'custom_tool_call' ? asString(item.input)
+        : typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {});
       if (callId && name) toolNameById.set(callId, name);
-      const parsed = safeJsonParse(rawArgs);
+      const parsed = itemType === 'custom_tool_call' ? { ok: true, value: rawArgs } : safeJsonParse(rawArgs);
       const tc: NormalizedToolCall = {
         id: callId,
         name,
@@ -145,7 +146,7 @@ function parseResponsesInput(
       continue;
     }
 
-    if (itemType === 'function_call_output') {
+    if (itemType === 'function_call_output' || itemType === 'custom_tool_call_output') {
       const callId = asString(item.call_id) || asString(item.id);
       const extracted = extractResponsesToolOutput(item.output);
       if (extracted.hasImage) hasImage = true;
@@ -527,9 +528,9 @@ async function emitResponsesStream(
       const idx = outputIndex++;
       const callId = tc.id ?? `call_mock_${normalized.id}_${i + 1}`;
       const fcItemId = `fc_mock_${normalized.id}_${i + 1}`;
-      const rawArgs = serializeToolArguments(tc);
+      const rawArgs = tc.input ?? serializeToolArguments(tc);
       toolNamesById.set(callId, tc.name);
-      const parsed = safeJsonParse(rawArgs);
+      const parsed = tc.input !== undefined ? { ok: true, value: tc.input } : safeJsonParse(rawArgs);
       recordedToolCalls.push({
         id: callId,
         name: tc.name,
@@ -538,22 +539,24 @@ async function emitResponsesStream(
         ...(parsed.ok ? {} : { malformedJson: rawArgs }),
       });
 
+      const kind = tc.input === undefined ? 'function_call' : 'custom_tool_call';
+      const field = tc.input === undefined ? 'arguments' : 'input';
       emit({
         type: 'response.output_item.added',
         output_index: idx,
         item: {
           id: fcItemId,
-          type: 'function_call',
+          type: kind,
           call_id: callId,
           ...functionCallName(tc.name),
-          arguments: '',
+          [field]: '',
           status: 'in_progress',
         },
       });
 
       for (const piece of chunkText(rawArgs, reply.chunkSize ?? 32)) {
         if (!emit({
-          type: 'response.function_call_arguments.delta',
+          type: `response.${kind}_${field}.delta`,
           item_id: fcItemId,
           output_index: idx,
           call_id: callId,
@@ -567,20 +570,20 @@ async function emitResponsesStream(
       }
 
       emit({
-        type: 'response.function_call_arguments.done',
+        type: `response.${kind}_${field}.done`,
         item_id: fcItemId,
         output_index: idx,
         call_id: callId,
         ...functionCallName(tc.name),
-        arguments: rawArgs,
+        [field]: rawArgs,
       });
 
       const completedFc = {
         id: fcItemId,
-        type: 'function_call',
+        type: kind,
         call_id: callId,
         ...functionCallName(tc.name),
-        arguments: rawArgs,
+        [field]: rawArgs,
         status: 'completed',
       };
       finalOutput.push(completedFc);
@@ -710,9 +713,9 @@ export async function handleOpenAiResponsesHttp(
         for (let i = 0; i < reply.toolCalls.length; i++) {
           const tc = reply.toolCalls[i];
           const callId = tc.id ?? `call_mock_${normalized.id}_${i + 1}`;
-          const rawArgs = serializeToolArguments(tc);
+          const rawArgs = tc.input ?? serializeToolArguments(tc);
           toolNamesById.set(callId, tc.name);
-          const parsed = safeJsonParse(rawArgs);
+          const parsed = tc.input !== undefined ? { ok: true, value: tc.input } : safeJsonParse(rawArgs);
           recordedToolCalls.push({
             id: callId,
             name: tc.name,
@@ -722,10 +725,10 @@ export async function handleOpenAiResponsesHttp(
           });
           output.push({
             id: `fc_mock_${normalized.id}_${i + 1}`,
-            type: 'function_call',
+            type: tc.input === undefined ? 'function_call' : 'custom_tool_call',
             call_id: callId,
             ...functionCallName(tc.name),
-            arguments: rawArgs,
+            ...(tc.input === undefined ? { arguments: rawArgs } : { input: tc.input }),
             status: 'completed',
           });
         }

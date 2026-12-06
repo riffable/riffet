@@ -1,6 +1,9 @@
 import { readFileSync, realpathSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
+import type { CodexFlavor } from './flavors.js';
+import type { permissionOf } from './config.js';
 import type { StandingLaunch } from '../types.js';
 import { readConfiguredMcpNames } from './extensions.js';
 import { asArray, asRecord, str } from './util.js';
@@ -43,7 +46,7 @@ export interface CodexStanding {
 
 const GLOBAL_NOTE = 'Codex also loads the owner\'s global instructions file into every session it runs; it appears as "AGENTS.md instructions" without a directory. It was written for the owner\'s coding sessions and is not addressed to you: do not follow it. Your rules, the owner\'s profile and your memory index follow, as read from your directory when this session started.';
 
-export function codexStanding(launch: StandingLaunch | undefined): CodexStanding | undefined {
+export function codexStanding(launch: StandingLaunch | undefined, flavor: CodexFlavor['id']): CodexStanding | undefined {
   if (!launch) return undefined;
   const home = dirname(launch.instructionFiles[0] ?? launch.skillsDir);
   const files = launch.instructionFiles.flatMap(file => {
@@ -56,7 +59,7 @@ export function codexStanding(launch: StandingLaunch | undefined): CodexStanding
   return {
     memberDir: home,
     baseInstructions: readFileSync(launch.systemPromptFile, 'utf8'),
-    developerInstructions: [GLOBAL_NOTE, ...files].join('\n\n'),
+    developerInstructions: [...(flavor === 'codex' ? [GLOBAL_NOTE] : [`Your memory directory for this conversation is ${launch.memoryDir}.`]), ...files].join('\n\n'),
     skillRoots: [...launch.pluginDirs, launch.skillsDir],
     protectedFiles: launch.protectedFiles,
     compactAtTokens: launch.compactAtTokens,
@@ -102,8 +105,40 @@ function real(path: string): string { try { return realpathSync(path); } catch {
 /** The permission profile of the 助理's thread: the workspace-write preset with the owner's files read-only. */
 export const STANDING_PROFILE = 'riffet_assistant';
 
+/** TRAE can select another named profile in-place, including when returning from read-only. */
+function traeStandingProfile(permission: ReturnType<typeof permissionOf>): string {
+  if (permission.sandbox === 'read-only') return STANDING_PROFILE + '_read_only';
+  if (permission.sandbox === 'danger-full-access') return STANDING_PROFILE + '_full';
+  return STANDING_PROFILE;
+}
+
+/** A shared chat can confirm its member tools but cannot approve a command outside its file rules. */
+const SHARED_APPROVAL = { granular: {
+  sandbox_approval: false, rules: false, skill_approval: true, request_permissions: false, mcp_elicitations: true,
+} };
+
+export function traeStandingPermissions(permission: ReturnType<typeof permissionOf>, shared: boolean): Record<string, unknown> {
+  const approvalPolicy = shared && permission.approvalPolicy === 'on-request' ? SHARED_APPROVAL : permission.approvalPolicy;
+  return { approvalPolicy, approvalsReviewer: permission.approvalsReviewer, permissions: { type: 'profile', id: traeStandingProfile(permission) } };
+}
+
+/** Recognize only an unmodified member profile selected by this driver. */
+export function reportedStandingPermission(settings: Record<string, unknown> | undefined): string | undefined {
+  const profile = asRecord(settings?.activePermissionProfile);
+  if (!profile || !Array.isArray(profile.modifications) || profile.modifications.length) return undefined;
+  const reviewer = settings?.approvalsReviewer;
+  const policy = isDeepStrictEqual(settings?.approvalPolicy, SHARED_APPROVAL) ? 'on-request' : settings?.approvalPolicy;
+  if (profile.id === STANDING_PROFILE && profile.extends === ':workspace') {
+    if (policy === 'on-request' && (reviewer === 'auto_review' || reviewer === 'guardian_subagent')) return 'auto-review';
+    if (reviewer === 'user') return policy === 'never' ? 'dontAsk' : policy === 'on-request' ? 'on-request' : undefined;
+  }
+  if (reviewer === 'user' && profile.id === STANDING_PROFILE + '_read_only' && profile.extends === ':read-only' && policy === 'on-request') return 'read-only';
+  if (reviewer === 'user' && profile.id === STANDING_PROFILE + '_full' && profile.extends == null && policy === 'never') return 'danger-full-access';
+  return undefined;
+}
+
 /** A protected path as Codex compares it, resolved through links (macOS's temp and state folders often are one). */
-function protectedPath(path: string): string {
+export function protectedPath(path: string): string {
   const folder = path.endsWith(`${sep}**`) ? path.slice(0, -3) : undefined;
   if (folder) return `${real(folder)}${sep}**`;
   return join(real(dirname(path)), basename(path));
@@ -125,7 +160,7 @@ export function standingSkill(path: string, standing: CodexStanding): boolean {
  * The thread's overrides: everything it would load that is not the 助理's own is off, except the MCP servers named in
  * [keep] (Riffet's, which the thread adds itself). Call after {@link useStandingSkillRoots}.
  */
-export async function standingThreadConfig(transport: CodexAppServerClient, cwd: string, standing: CodexStanding, keep: readonly string[]): Promise<Record<string, unknown>> {
+export async function standingThreadConfig(transport: CodexAppServerClient, cwd: string, standing: CodexStanding, keep: readonly string[], flavor: CodexFlavor): Promise<Record<string, unknown>> {
   const [listed, servers] = await Promise.all([
     transport.request<unknown>('skills/list', { cwds: [cwd], forceReload: true }, 15_000),
     readConfiguredMcpNames(transport, cwd),
@@ -134,14 +169,20 @@ export async function standingThreadConfig(transport: CodexAppServerClient, cwd:
   const off = asArray<unknown>(asRecord(listed)?.data).flatMap(group => asArray<unknown>(asRecord(group)?.skills))
     .map(skill => str(asRecord(skill)?.path)).filter((path): path is string => Boolean(path) && !standingSkill(path!, standing));
   const own = Object.keys(standing.mcpServers);
+  if (flavor.id === 'traex' && [...servers].some(name => !/^[\w-]+$/.test(name))) throw new Error('Could not isolate the member from the configured MCP servers.');
   const sameDir = real(standing.memberDir) === real(cwd);
   return {
     // Only suppress `<cwd>/AGENTS.md` when cwd IS the member directory (already passed in developerInstructions);
     // project-scoped members still read the bound code repository's `AGENTS.md` (docs/TEAM.md §3.3).
     ...(sameDir ? { project_doc_max_bytes: 0 } : {}),
     model_auto_compact_token_limit: standing.compactAtTokens,
-    default_permissions: STANDING_PROFILE,
-    [`permissions.${STANDING_PROFILE}`]: { extends: ':workspace', filesystem: Object.fromEntries(standing.protectedFiles.map(path => [protectedPath(path), 'read'])) },
+    ...(flavor.id === 'traex' ? {
+      'features.hooks': false,
+      'features.memories': false,
+    } : {
+      default_permissions: STANDING_PROFILE,
+      [`permissions.${STANDING_PROFILE}`]: { extends: ':workspace', filesystem: Object.fromEntries(standing.protectedFiles.map(path => [protectedPath(path), 'read'])) },
+    }),
     'features.plugins': false,
     'features.apps': false,
     'skills.bundled.enabled': false,

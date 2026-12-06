@@ -59,6 +59,9 @@ export class AssistantStanding implements NativeStandingHost {
   launch(project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): StandingLaunch | undefined {
     const team = this.deps.team?.();
     const member = team?.resolveFor(project, session);
+    if (team && !member && (session?.agentMemberId || project.agentMemberId)) {
+      throw new AppError('TEAM_MEMBER_NOT_FOUND', 'The team member for this conversation no longer exists.', 404);
+    }
     if (member && team) {
       const scope = publicScopeOf(session);
       const home = team.memberHome(member, scope ? 'public' : undefined);
@@ -66,6 +69,7 @@ export class AssistantStanding implements NativeStandingHost {
         systemPromptFile: home.systemPromptFile, memoryDir: scope ? publicMemoryDir(home.memoryDir, scope) : home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles, compactAtTokens: COMPACT_AT_TOKENS,
         instructionFiles: home.instructionFiles, skillsDir: home.skillsDir,
         ...(home.hiddenPaths?.length ? { hiddenPaths: home.hiddenPaths } : {}),
+        ...(home.publicStateRoot ? { publicStateRoot: home.publicStateRoot } : {}),
         ...(session?.origin?.kind === 'assistant' ? { allow: RUN_ALLOWED } : {}),
       };
     }

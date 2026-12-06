@@ -233,6 +233,8 @@ export interface StandingLaunch {
   skillsDir: string;
   /** Paths the CLI's file tools must not read or write: a member's private files when it answers in a shared chat. */
   hiddenPaths?: string[];
+  /** In shared chats, keep other Riffet state private when granting access to this chat's memory. */
+  publicStateRoot?: string;
 }
 
 export interface NativeStandingHost {
@@ -553,7 +555,7 @@ export interface NativeDriverExternal {
    * secret: credentials Riffet supplies (a gateway key, its headers) are left out and `credentialsOmitted` says so.
    * Pure; it starts nothing.
    */
-  resumeCommand?(session: Session, profile: NativeBackendProfileConfig): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean };
+  resumeCommand?(session: Session, profile: NativeBackendProfileConfig, project: Project): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean };
   /**
    * While a terminal holds the conversation, wakes its transcript reader when the CLI there writes,
    * so the timeline follows it. Returns how to stop. Not needed by a backend whose runtime stays live.

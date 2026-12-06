@@ -18,7 +18,8 @@ import androidx.compose.ui.unit.Dp
 import riffet.ui.app.TabTopBar
 import riffet.ui.assistant.AssistantEntries
 import riffet.ui.assistant.AssistantSheet
-import riffet.shared.ASSISTANT_BACKENDS
+import riffet.contracts.AppSettings
+import riffet.shared.isStandingMemberBackend
 import riffet.shared.assistantSettings
 import riffet.shared.withAssistantChoice
 import riffet_mobile.shared.generated.resources.assistant_title
@@ -224,7 +225,7 @@ fun rememberHomeConfigs(api: RiffetApi?, preferences: AppPreferences? = null): H
     return remember(api, preferences, catalogReadFailed, providerNotRead) {
         HomeConfigs(
             task = HomeConfig(api, scope, catalogReadFailed, providerNotRead, preferences = preferences, remembersPicks = true),
-            assistant = HomeConfig(api, scope, catalogReadFailed, providerNotRead, offers = { it in ASSISTANT_BACKENDS }),
+            assistant = HomeConfig(api, scope, catalogReadFailed, providerNotRead, membersOnly = true),
         )
     }
 }
@@ -1171,15 +1172,19 @@ internal fun rememberMemberConfig(api: RiffetApi?, key: Any?): HomeConfig {
     val catalogReadFailed = stringResource(Res.string.session_catalog_read_failed)
     val providerNotRead = stringResource(Res.string.session_provider_not_read)
     return remember(api, key, catalogReadFailed, providerNotRead) {
-        HomeConfig(api, scope, catalogReadFailed, providerNotRead, offers = { it in ASSISTANT_BACKENDS })
+        HomeConfig(api, scope, catalogReadFailed, providerNotRead, membersOnly = true)
     }
 }
 
 /** The settings a member's composer opens from: its own Agent, provider and model where it names an offered one, else the assistant's. */
 internal fun memberSettings(settings: riffet.contracts.AppSettings?, member: riffet.contracts.AgentMember, backends: List<riffet.contracts.NativeBackendCatalogEntry>): riffet.contracts.AppSettings? {
+    val target = member.target
+    if (target?.backendId == "traex") return (settings ?: AppSettings()).withAssistantChoice(
+        riffet.shared.AssistantChoice(NativeBackendId.TRAEX, target.profileId, target.model),
+    )
     val base = assistantSettings(settings, backends) ?: return null
-    val target = member.target ?: return base
-    val backend = target.backendId?.let { riffet.contracts.AgentIds.builtin(it) }?.takeIf { it in ASSISTANT_BACKENDS } ?: return base
+    target ?: return base
+    val backend = backends.firstOrNull { it.agent == target.backendId && isStandingMemberBackend(it) }?.backendId ?: return base
     return base.withAssistantChoice(riffet.shared.AssistantChoice(backend, target.profileId, target.model))
 }
 
@@ -1281,7 +1286,7 @@ internal class HomeConfig(
     /** Keeps the last tool pick, so the next new conversation starts from it. */
     private val preferences: AppPreferences? = null,
     /** The agents this composer offers; the assistant's are only those that isolate it. */
-    private val offers: (NativeBackendId) -> Boolean = { true },
+    private val membersOnly: Boolean = false,
     /** Saves a pick as the agent's default so the next conversation starts on it; only the task composer does. */
     private val remembersPicks: Boolean = false,
 ) {
@@ -1623,7 +1628,7 @@ internal class HomeConfig(
                 val choices = if (serverId.isNotEmpty()) {
                     val existing = remoteBackends[serverId]
                     if (existing == null || force) {
-                        val fetchedBackends = targetApi.backends().filter { offers(it.backendId) }
+                        val fetchedBackends = targetApi.backends().filter { !membersOnly || isStandingMemberBackend(it) }
                         val fetchedSettings = runCatching { targetApi.fetchServerSettings() }.getOrNull()
                         if (version != requestVersion) return@launch
                         remoteBackends[serverId] = fetchedBackends
@@ -1646,7 +1651,7 @@ internal class HomeConfig(
                 } else {
                     if (localBackends.isEmpty() || force) {
                         try {
-                            targetApi.backends().filter { offers(it.backendId) }.also {
+                            targetApi.backends().filter { !membersOnly || isStandingMemberBackend(it) }.also {
                                 localBackends.clear()
                                 localBackends.addAll(it)
                             }
@@ -1657,9 +1662,11 @@ internal class HomeConfig(
                         }
                     } else localBackends.toList()
                 }
-                if (choices.isEmpty()) {
+                val keepSelected = membersOnly && requestedBackend == NativeBackendId.TRAEX
+                val entry = choices.firstOrNull { it.backendId == requestedBackend } ?: choices.firstOrNull()?.takeUnless { keepSelected }
+                if (entry == null) {
                     if (version != requestVersion) return@launch
-                    backends = emptyList()
+                    backends = choices
                     catalog = emptyList()
                     capabilities = null
                     source = null
@@ -1670,7 +1677,6 @@ internal class HomeConfig(
                     return@launch
                 }
                 val defaults = resolvedSettings?.nativeBackendDefaults?.get(requestedBackend)
-                val entry = choices.firstOrNull { it.backendId == requestedBackend } ?: choices.first()
                 if (entry.backendId != requestedBackend) {
                     requestedBackend = entry.backendId
                     backendId = entry.backendId

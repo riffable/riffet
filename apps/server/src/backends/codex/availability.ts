@@ -3,7 +3,7 @@ import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cl
 import { modelSourceOf, resolveSource } from '../shared/model-source.js';
 import type { NativeBackendAvailability, NativeBackendProfileConfig } from '../types.js';
 import { codexNativeSlashItems } from './commands.js';
-import { configuredCommand, executableOf, probeAppServer, supportsSteerVersion } from './config.js';
+import { configuredCommand, executableOf, probeAppServer, supportsSteerVersion, supportsTraeMember } from './config.js';
 import type { CodexFlavor } from './flavors.js';
 import type { NativeRuntimeHooks } from './runtime.js';
 
@@ -15,9 +15,11 @@ interface AvailabilityContext {
 export async function capabilitiesOf(ctx: AvailabilityContext, profile: NativeBackendProfileConfig): Promise<NativeBackendCapabilities> {
   // Probe results are shared with availability/TUI discovery and cached per executable. Never
   // test steering by writing to a user's live turn; unrecognized or older builds stay disabled.
-  const supportsSteer = supportsSteerVersion((await probeAppServer(executableOf(profile, ctx.flavor))).version, ctx.flavor.id);
+  const { version } = await probeAppServer(executableOf(profile, ctx.flavor));
+  const supportsSteer = supportsSteerVersion(version, ctx.flavor.id);
   return {
     supportsSessionReferences: true,
+    supportsStandingMember: ctx.flavor.id === 'codex' || supportsTraeMember(version),
     // Consulted by another Agent (docs/AGENT-CALLS.md §5): the read-only sandbox, asking the owner before any write.
     consultPermission: 'read-only',
     backendId: ctx.flavor.id,

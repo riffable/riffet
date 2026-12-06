@@ -24,12 +24,12 @@ fun assistantMain(project: Project?, sessions: List<Session>): Session? {
  * The agents the assistant runs on, first the one it starts on: those that launch it isolated from the
  * owner's own configuration, `ASSISTANT_BACKENDS` of `packages/contracts`.
  */
-val ASSISTANT_BACKENDS = listOf(NativeBackendId.CLAUDE, NativeBackendId.CODEX, NativeBackendId.CURSOR, NativeBackendId.ANTIGRAVITY)
+val ASSISTANT_BACKENDS = listOf(NativeBackendId.CLAUDE, NativeBackendId.CODEX, NativeBackendId.CURSOR, NativeBackendId.ANTIGRAVITY, NativeBackendId.TRAEX)
 
 fun isAssistantBackend(id: NativeBackendId): Boolean = id in ASSISTANT_BACKENDS
 
 fun isStandingMemberBackend(entry: NativeBackendCatalogEntry): Boolean =
-    entry.capabilities.supportsStandingMember ?: isAssistantBackend(entry.backendId)
+    entry.capabilities.supportsStandingMember ?: (entry.backendId != NativeBackendId.TRAEX && isAssistantBackend(entry.backendId))
 
 /**
  * The agent the assistant's composer starts with, `assistantChoice` of `packages/contracts`: the saved
@@ -38,7 +38,9 @@ fun isStandingMemberBackend(entry: NativeBackendCatalogEntry): Boolean =
  * the agent's default one, and its model with it.
  */
 fun assistantChoice(saved: AssistantSettings?, backends: List<NativeBackendCatalogEntry>): AssistantChoice? {
-    val backend = saved?.backendId?.let { id -> backends.firstOrNull { it.backendId == id && isStandingMemberBackend(it) } }
+    val selected = backends.firstOrNull { it.backendId == saved?.backendId && isStandingMemberBackend(it) }
+    if (selected == null && saved?.backendId == NativeBackendId.TRAEX) return AssistantChoice(NativeBackendId.TRAEX, saved.profileId, saved.model)
+    val backend = selected
         ?: ASSISTANT_BACKENDS.firstNotNullOfOrNull { id -> backends.firstOrNull { it.backendId == id && it.available && isStandingMemberBackend(it) } }
         ?: backends.firstOrNull { it.available && isStandingMemberBackend(it) }
         ?: return null

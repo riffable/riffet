@@ -105,8 +105,10 @@ let assistantAgents: [String] = AssistantKt.ASSISTANT_BACKENDS.map(backendWire)
 extension Array where Element == NativeBackendCatalogEntry {
     /// The assistant's agent: the saved one while it is offered and one the assistant runs on, else the first of [assistantAgents] that can run.
     func assistantEntry(saved: String?) -> NativeBackendCatalogEntry? {
-        saved.flatMap { id in assistantAgents.contains(id) ? first { $0.agent == id } : nil }
-            ?? assistantAgents.lazy.compactMap { id in first { $0.agent == id && $0.available } }.first
+        let offered = filter { AssistantKt.isStandingMemberBackend(entry: $0) }
+        return saved.flatMap { id in offered.first { $0.agent == id } }
+            ?? assistantAgents.lazy.compactMap { id in offered.first { $0.agent == id && $0.available } }.first
+            ?? offered.first { $0.available }
     }
 }
 

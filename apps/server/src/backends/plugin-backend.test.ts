@@ -531,7 +531,7 @@ describe('an Agent backend from a plugin', () => {
     ]);
     expect(seenProjectIds).toEqual(['p-1']);
     await expect(driver.external!.holder!(host, profile as never, 'ext-1')).resolves.toEqual({ pid: 4242, ours: false });
-    expect(driver.external!.resumeCommand!(session as never, profile as never)).toEqual({ argv: ['mem-cli', '--resume', 'ext-1'], env: {} });
+    expect(driver.external!.resumeCommand!(session as never, profile as never, project)).toEqual({ argv: ['mem-cli', '--resume', 'ext-1'], env: {} });
     await expect(driver.external!.terminalLaunch!(host, session as never, project as never, profile as never)).resolves.toEqual({
       spec: { command: 'mem-cli', args: ['--resume', 'ext-1'], cwd: '/repo' },
     });

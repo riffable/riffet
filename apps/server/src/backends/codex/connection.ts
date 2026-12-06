@@ -10,6 +10,7 @@ import type { NativeAppServerRuntime, NativeBackendHost, NativeBackendProfileCon
 import type { CodexFlavor } from './flavors.js';
 import { NotificationGate, type CodexObservation } from './observation.js';
 import { conversationServerOptions, spawnConversationServer, type CodexWarm } from './launch.js';
+import { prepareTraeStandingHome } from './standing-home.js';
 import { credentialDirFor, matchesRuntimeFingerprint, runtimeFingerprintFor, runtimeScopeFingerprintFor } from './config.js';
 import { isActiveWriterError, isUnavailableSocket, safeProviderError } from './errors.js';
 import type { CodexTerminal } from './terminal.js';
@@ -406,6 +407,10 @@ export class CodexConnection {
         } else {
           await this.prepareAttachment();
           if (this.sidecar) options.env = { ...options.env, ...this.sidecar.value.launchEnv };
+          if (ctx.flavor.id === 'traex') {
+            const launch = ctx.host.standing?.launch(ctx.project, ctx.host.getSession(ctx.session().id));
+            if (launch) options.env = { ...options.env, ...await prepareTraeStandingHome(launch, ctx.profile) };
+          }
           const spawned = await spawnConversationServer(ctx.startAppServer, ctx.flavor, options);
           spawnedTransport = spawned.transport;
           terminal.noteUnavailable(spawned.terminalUnavailable);

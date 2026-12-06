@@ -43,7 +43,7 @@ const CODEX_PERMISSIONS: Record<CodexPermissionId, { approvalPolicy: 'on-request
 export function normalizePermission(value: string | undefined, flavor: CodexFlavor['id'] = 'codex'): PermissionId {
   if (flavor === 'traex' && value === 'auto-review') return value;
   if (value === 'read-only' || value === 'danger-full-access') return value;
-  if (value === 'dontAsk' && flavor === 'codex') return value;
+  if (value === 'dontAsk') return value;
   if (value === 'unrestricted') return 'danger-full-access';
   return 'on-request';
 }
@@ -161,9 +161,17 @@ export const STEER_MIN_VERSIONS: Record<CodexFlavor['id'], string> = { codex: '0
 
 /** Only the flavor's own `--version` line or app-server user agent counts, never any other number. */
 export function supportsSteerVersion(version: string | undefined, flavor: CodexFlavor['id'] = 'codex'): boolean {
+  return supportsFlavorVersion(version, flavor, STEER_MIN_VERSIONS[flavor]);
+}
+
+export function supportsTraeMember(version: string | undefined): boolean {
+  return supportsFlavorVersion(version, 'traex', '0.217.0');
+}
+
+function supportsFlavorVersion(version: string | undefined, flavor: CodexFlavor['id'], minimum: string): boolean {
   const prefix = flavor === 'codex' ? 'codex(?:-cli)?' : '(?:traecli|traex)';
   const match = version?.trim().match(new RegExp(`^(?:(?:${prefix})\\s+|(?:Codex Desktop|riffet)/)?(v?\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?)(?:\\s+\\([^\\r\\n]*\\))?$`));
-  return Boolean(match && versionAtLeast(match[1], STEER_MIN_VERSIONS[flavor]));
+  return Boolean(match && versionAtLeast(match[1], minimum));
 }
 
 async function probeCliCommand(executable: string, args: string[], maxBuffer: number) {

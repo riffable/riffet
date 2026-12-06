@@ -388,7 +388,7 @@ export class CodexNotifications {
     const progressItem = itemId && ctx.turns.noteProgressItem(turnId, itemId, completed);
     const command = ctx.nativeCommand();
     if (item.type === 'userMessage' && command?.type === 'compact') command.userTurns.add(turnId);
-    if (item.type === 'fileChange' && typeof item.id === 'string' && ctx.thread.isStanding()) {
+    if (item.type === 'fileChange' && typeof item.id === 'string' && ctx.thread.standingLaunch()) {
       ctx.thread.noteStandingWrites(item.id, method === 'item/started'
         ? asArray<Record<string, unknown>>(item.changes).flatMap(change => [str(change.path), str(asRecord(change.kind)?.move_path)]).filter((path): path is string => Boolean(path))
         : undefined);
@@ -396,7 +396,7 @@ export class CodexNotifications {
     if (item.type === 'contextCompaction') {
       if (progressItem) this.turnActivity(turnId);
       if (command?.type === 'compact') ctx.confirmNativeCommand(turnId);
-      if (ctx.thread.isStanding() && method === 'item/started') {
+      if (ctx.thread.standingLaunch() && method === 'item/started') {
         try { ctx.host.standing?.compacting?.(ctx.sessionId); } catch { /* a standing host's trouble is not the turn's */ }
       }
       if (method === 'item/started') ctx.activities.compactionStarted(item, turnId, Number(params.startedAtMs));

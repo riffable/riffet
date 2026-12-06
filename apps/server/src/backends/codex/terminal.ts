@@ -9,6 +9,7 @@ import { codexInvocation, codexInvocationFingerprint, codexTerminalEndpoint } fr
 import { isMissingTerminalError } from './errors.js';
 import type { CodexFlavor } from './flavors.js';
 import type { CodexObservation } from './observation.js';
+import { prepareTraeStandingHome } from './standing-home.js';
 import type { TerminalEndpointState } from './types.js';
 
 /** What `CodexTerminal` needs from the runtime that owns it. */
@@ -110,10 +111,11 @@ export class CodexTerminal {
       '--cd', project.cwd, 'resume', this.ctx.threadId()!,
     ];
     const invocation = codexInvocation([command, ...args], project.cwd, this.ctx.threadId()!);
+    const standing = flavor.id === 'traex' && this.ctx.host.standing?.launch(project, this.ctx.session());
     return {
       command,
       args,
-      env: flavor.env(profile.config),
+      env: standing ? await prepareTraeStandingHome(standing, profile) : flavor.env(profile.config),
       ...(token ? { secretEnv: { [TUI_TOKEN_ENV]: token } } : {}),
       cwd: project.cwd,
       title: this.label,

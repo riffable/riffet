@@ -29,6 +29,9 @@ export async function terminalLaunch(ctx: TerminalLaunchContext, host: NativeBac
     });
     if (spec) return { spec, keepsRuntime: true };
   }
+  if (ctx.flavor.id === 'traex' && host.standing?.launch(project, session)) {
+    throw new AppError('TERMINAL_RESUME_UNSUPPORTED', 'A TRAE member needs its connected Riffet terminal to keep its tools and file permissions.', 409);
+  }
   // No shared transport: a standalone CLI owns the thread and the core stops the runtime first.
   const own: Record<string, string> = {};
   const secret: Record<string, string> = {};
@@ -45,8 +48,11 @@ export async function terminalLaunch(ctx: TerminalLaunchContext, host: NativeBac
   };
 }
 
-export function resumeCommand(ctx: TerminalLaunchContext, session: Session, profile: NativeBackendProfileConfig): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
+export function resumeCommand(ctx: TerminalLaunchContext, session: Session, profile: NativeBackendProfileConfig, project: Project): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
   if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
+  if (ctx.flavor.id === 'traex' && (session.agentMemberId || project.agentMemberId || project.system === 'assistant')) {
+    throw new AppError('TERMINAL_RESUME_UNSUPPORTED', 'Open the member’s terminal in Riffet to keep its tools and file permissions.', 409);
+  }
   const command = typeof profile.config.executable === 'string' && profile.config.executable.trim() || ctx.flavor.command;
   const configDir = typeof profile.config.configDir === 'string' && profile.config.configDir.trim();
   const home = ctx.flavor.id === 'traex' ? 'TRAE_HOME' : 'CODEX_HOME';

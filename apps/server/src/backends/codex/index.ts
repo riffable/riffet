@@ -103,7 +103,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     list: (host, profile, options) => this.externalSessions.list(host, profile, options),
     holder: (host, profile, id) => this.externalSessions.holder(host, profile, id),
     terminalLaunch: (host, session, project, profile) => terminalLaunch(this.launchContext(), host, session, project, profile),
-    resumeCommand: (session, profile) => resumeCommand(this.launchContext(), session, profile),
+    resumeCommand: (session, profile, project) => resumeCommand(this.launchContext(), session, profile, project),
   };
   readonly stored: NativeDriverStored = {
     usage: (_host, session, profile, known, signal) => usageTranscript(this.flavor, session, profile, known, signal),
@@ -186,8 +186,8 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     // TRAE background children outlive the foreground turn independently. Keep observing them,
     // but their activity alone must not hold the parent session/sidebar in running.
     // TRAE CLI signs in with its own account and takes no model source (`traexFlavor.unsupportedProfileSetting`),
-    // and its app-server is not isolated for standing team members (`thread.ts#standing`), so it consumes no protocol and does not start new topics.
-    this.traits = flavor.id === 'traex' ? { ...CODEX_TRAITS, startsNewTopic: false, detachedSubagents: true, consumesProtocols: [] } : CODEX_TRAITS;
+    // so it consumes no external model protocol.
+    this.traits = flavor.id === 'traex' ? { ...CODEX_TRAITS, detachedSubagents: true, consumesProtocols: [] } : CODEX_TRAITS;
     this.cliVersions = flavor.cliVersions;
   }
 
@@ -443,9 +443,9 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     return { flavor: this.flavor, label: this.label, ensureRuntime: (...args) => this.ensureRuntime(...args) };
   }
 
-  /** The 助理's isolation when [project]/[session] belongs to a team member (docs/TEAM.md §3.3); TRAE CLI's app-server is not isolated. */
+  /** The 助理's isolation when [project]/[session] belongs to a team member (docs/TEAM.md §3.3). */
   private standingOf(host: NativeBackendHost, project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): CodexStanding | undefined {
-    return this.flavor.id === 'codex' ? codexStanding(host.standing?.launch(project, session)) : undefined;
+    return codexStanding(host.standing?.launch(project, session), this.flavor.id);
   }
 
   /**

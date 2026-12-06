@@ -105,7 +105,7 @@
 
 ## 4. 运行时
 
-底层默认是 Claude Code，也可以选 Codex（§4.1）或 Cursor（§4.2），由 `AppSettings.assistant` 选 Agent、Provider 和模型。只有这三个 Agent 实现了下面的隔离，助理也只在这三个上运行（`packages/contracts` 的 `ASSISTANT_BACKENDS`）：各端助理页的 Agent 菜单只列它们；服务端拒绝在助理项目里用其他 Agent 建会话，也拒绝给其他 Agent 上已有的助理会话发消息（`ASSISTANT_BACKEND_UNSUPPORTED`）；设置里存的其他 Agent 读出时连同 Provider 和模型一起丢掉。设置为空时，个人助理页从这三个里第一个可用的开始，不跟随新会话页上次用的 Agent（`assistantChoice`）；用户在页面上改选后以所选为准。驱动层通过 `NativeBackendHost.standing`（`backends/types.ts`）或插件协议 `AgentHost.standing`（`packages/plugin-api/src/agent.ts`）取得助理项目的启动设置。
+默认使用 Claude Code。助理页按服务端的 `supportsStandingMember` 列出支持成员的后端，启动时再检查所选提供商。设置为空时，`assistantChoice` 从可用的成员后端中选择。驱动通过 `NativeBackendHost.standing` 或插件协议 `AgentHost.standing` 取得成员的启动配置。Codex 和 Cursor 的配置见下文，TRAE CLI 的配置见 [团队成员](TRAEX.md#团队成员)。
 
 助理项目里的会话启动时多出这些参数和设置：
 

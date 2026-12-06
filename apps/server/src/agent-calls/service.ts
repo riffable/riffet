@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isPublicSession } from '../session-audience.js';
 import {
-  AGENT_CALL_BUDGET,
+  AGENT_CALL_BUDGET, isStandingMemberBackend,
   type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember, type AssistantSettings,
   type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendUsage,
   type NativeRunInput, type Project, type Run, type Session, type SessionTitleSource,
@@ -304,12 +304,15 @@ export class AgentCallService {
     const resolved = this.directory.resolveMemberTarget(member, await this.deps.agents());
     if (!resolved) throw new AppError('AGENT_UNAVAILABLE', `No supported Agent backend is available for ${member.name}`, 409);
     const { entry, profile, model } = resolved;
-    const capabilities = await this.deps.capabilities(entry.backendId, profile.id).catch(() => undefined);
+    const capabilities = await this.deps.capabilities(entry.backendId, profile.id);
+    if (!capabilities || !isStandingMemberBackend({ backendId: entry.backendId, capabilities })) {
+      throw new AppError('ASSISTANT_BACKEND_UNSUPPORTED', 'The selected Agent profile does not support team member isolation.', 409);
+    }
     let project: Project;
     let approval: string | undefined;
     const supportedMemberApproval = member.target?.permissionMode
       && (!member.target.backendId || member.target.backendId === entry.backendId)
-      && capabilities?.supportsPermissionSelection
+      && capabilities.supportsPermissionSelection
       && capabilities.permissions.some(item => item.id === member.target?.permissionMode)
       ? member.target.permissionMode
       : undefined;
@@ -328,13 +331,13 @@ export class AgentCallService {
         approval = supportedMemberApproval;
         if (worktree) project = await this.deps.worktree(project.id);
       } else {
-        approval = capabilities?.consultPermission ?? supportedMemberApproval;
+        approval = capabilities.consultPermission ?? supportedMemberApproval;
       }
     } else {
       if (worktree) throw new AppError('INVALID_ARGUMENT', 'worktree is only used with project-scoped calls');
       project = this.deps.store.getProject(member.projectId);
       approval = mode === 'consult'
-        ? (capabilities?.consultPermission ?? supportedMemberApproval)
+        ? (capabilities.consultPermission ?? supportedMemberApproval)
         : supportedMemberApproval;
     }
     const title = titleFromMessage(prompt) || member.name;

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -66,8 +66,10 @@ const safeExecutableConfig = (backendId: NativeBackendId): Record<string, unknow
   }
 };
 
-async function createFullBackendHarness() {
+async function createFullBackendHarness(options: { traeVersion?: string } = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-backend-conformance-'));
+  const traeExecutable = join(stateDir, 'traex');
+  if (options.traeVersion) await writeFile(traeExecutable, `#!/bin/sh\necho "traecli ${options.traeVersion}"\n`, { mode: 0o700 });
   const store = new Store(':memory:');
   const registry = new NativeBackendRegistry();
   const plugins = new PluginRegistry({
@@ -106,7 +108,7 @@ async function createFullBackendHarness() {
     registry,
     profiles: {
       get: () => ({ profiles: [] }),
-      getConfig: (backendId) => safeExecutableConfig(backendId),
+      getConfig: (backendId) => backendId === 'traex' && options.traeVersion ? { executable: traeExecutable } : safeExecutableConfig(backendId),
     },
   });
 
@@ -258,8 +260,18 @@ describe('backend conformance suite', () => {
     }
   });
 
+  it('keeps older TRAE profiles available for ordinary sessions only', async () => {
+    const { store, service } = await createFullBackendHarness({ traeVersion: '0.216.0' });
+    const deps = { store, settings: { getSettings: () => ({}) } as never, nativeBackends: service };
+    const project = store.createProject('/tmp/riffet-conformance-trae-version', 'TRAE version');
+    const body = { projectId: project.id, backendId: 'traex' };
+    expect((await resolveNativeSessionInput(deps, body)).backendId).toBe('traex');
+    store.updateProject(project.id, { system: 'assistant' });
+    await expect(resolveNativeSessionInput(deps, body)).rejects.toMatchObject({ code: 'ASSISTANT_BACKEND_UNSUPPORTED' });
+  });
+
   it('enforces team-member invariants (riffetTools, ASSISTANT_BACKENDS, and dontAsk approval)', async () => {
-    const { store, registry, service } = await createFullBackendHarness();
+    const { store, registry, service } = await createFullBackendHarness({ traeVersion: '0.217.0' });
     const project = store.createProject('/tmp/riffet-conformance-member', 'Member Conformance');
     const memberDrivers = registry.list().filter(driver => driver.traits?.startsNewTopic === true);
 

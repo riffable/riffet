@@ -176,6 +176,13 @@ export const traexFlavor: CodexFlavor = {
   terminalTransport: probe => probe.wsAuth && probe.remoteWs ? 'ws' : 'none',
 };
 
+/** The native app-server configuration and command for a registered Codex-family backend. */
+export function codexFlavorOf(backendId: string): CodexFlavor | undefined {
+  if (backendId === codexFlavor.id) return codexFlavor;
+  if (backendId === traexFlavor.id) return traexFlavor;
+  return undefined;
+}
+
 /**
  * Whether a Codex profile talks to a provider of its own (a named source, or a typed endpoint with a
  * credential) rather than the CLI's built-in OpenAI one. Such a profile neither lists the built-in

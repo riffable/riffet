@@ -241,7 +241,7 @@ struct AssistantPage: View {
     /// The agent and, when it has several, its provider: the choice the assistant is started with.
     @ViewBuilder
     private var agentMenu: some View {
-        let entries = workbench.backends.filter { assistantAgents.contains($0.agent) }
+        let entries = workbench.backends.filter { AssistantKt.isStandingMemberBackend(entry: $0) }
         NativeChipMenu(text: entries.first { $0.agent == backend }?.label ?? backendLabel(backend), symbol: "sparkle") {
             [.header("Agent")] + entries.map { entry in
                 .item(entry.label, subtitle: entry.available ? nil : entry.reason, checked: entry.agent == backend, enabled: entry.available) {
@@ -281,6 +281,10 @@ struct AssistantPage: View {
     private func applyChoice() {
         guard backend.isEmpty else { return }
         let saved = savedChoice
+        if saved.backendId == "traex", !workbench.backends.contains(where: { $0.agent == "traex" && AssistantKt.isStandingMemberBackend(entry: $0) }) {
+            select("traex", profile: saved.profileId, model: saved.model)
+            return
+        }
         guard let entry = workbench.backends.assistantEntry(saved: saved.backendId) else { return }
         // A saved provider and model belong to the saved agent only.
         guard entry.agent == saved.backendId else { return select(entry.agent, profile: nil, model: nil) }

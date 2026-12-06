@@ -59,7 +59,7 @@
 | `name` | `string` | 显示名称，如「个人助理」「投资理财」「Riffet QA」「SCM 打包」 |
 | `scope` | `{ kind: 'global' \| 'personal' \| 'project'; projectIds?: string[] }` | 作用范围：`global` 可跨项目；`personal` 无代码项目；`project` 绑定 1 个或多个项目 |
 | `sessionMode` | `'continuous' \| 'fresh'` | 会话方式：`continuous` 维护一条长期主对话（支持 `/new`）；`fresh` 每次发起开一条干净的新会话 |
-| `target` | `{ backendId; profileId?; model?; permissionMode? }` | 默认使用的底层 Agent（限支持隔离的后端 `ASSISTANT_BACKENDS`）、Provider、模型与权限档位 |
+| `target` | `{ backendId; profileId?; model?; permissionMode? }` | 默认使用的底层 Agent（所选提供商需支持成员隔离）、Provider、模型与权限档位 |
 | `capabilities` | `AgentMemberCapabilities` | 成员专属权限集合（§4.1），在常规会话底座之上叠加并受 `scope` 约束 |
 | `toolGroups?` | `ToolGroupId[]` | 成员默认继承的会话工具组（互联机器 `server:<id>`、配对设备 `device:<id>`、插件工具组、`riffet.agents`、`riffet.sessions`），对主对话、`fresh`、被调用与后台委托统一生效 |
 | `memory` | `{ consolidation: boolean }` | 是否参与每晚自动记忆整理，默认开 |
@@ -100,7 +100,7 @@
     .mcp.json                    # 成员专属 MCP 声明
 ```
 
-成员会话的 CLI 历史与用户自己的会话一样，写在 CLI 原生目录（或提供商显式选择的配置目录）：Claude Code 在 `~/.claude/projects/<成员目录>/`，Codex 在 `~/.codex/sessions/`。只有 CLI 无法在单次启动里注入会话所需的配置时，才为成员换一套配置根，历史随之移动；目前只有 Cursor，否则 `~/.cursor` 的全局编码规则会进入成员的提示，它的成员会话在 `<stateDir>/cursor-standing/`。换配置根的代价是成员要单独登录、拿不到用户装的 skill 和 MCP，用量工具也统计不到，所以不作为默认。
+成员会话的历史由所选 CLI 管理。Claude Code 使用 `~/.claude/projects/<成员目录>/`，Codex 使用 `~/.codex/sessions/`。Cursor 成员使用 `<stateDir>/cursor-standing/`，以隔离全局规则。TRAE CLI 成员使用单独的配置目录。登录和历史仍在所选提供商的原生状态目录。
 
 系统提示与 Riffet 自带 skill 仍放在 `<stateDir>/team-runtime/`（成员目录之外），每次服务端启动重写，不进成员的 git 历史，成员的文件工具无法改写。
 
@@ -164,7 +164,7 @@
 
 ### 4.2 运行时隔离与不变量
 
-底层支持与 [ASSISTANT.md](ASSISTANT.md) §4 一致，限定在实现了配置隔离的后端（`ASSISTANT_BACKENDS`：Claude Code、Codex、Cursor）：
+服务端按提供商报告 `supportsStandingMember`。TRAE CLI 从 0.217.0 起支持成员。隔离细节见 [助理启动配置](ASSISTANT.md) 和 [TRAE CLI 成员配置](TRAEX.md#团队成员)。
 
 - `NativeStandingHost` 从单例改为按 `agentMemberId` 解析：`launch(project, session)` 返回该成员独立的 `systemPromptFile`、`memoryDir`、`mcpConfigFiles`、`pluginDirs`、`protectedFiles`、`instructionFiles`、`skillsDir`。其中内置 `riffet:*` skill 按成员实际开启的 `taskBoard` / `delegations` 能力裁剪注入，未开启对应能力时不暴露相应技能说明。
 - **预热键与工具列表不变量**（见 `apps/server/src/AGENTS.md`）：将 `agentMemberId` 纳入 `backends/shared/launch-input.ts#SessionLaunchInput`，各后端预热池按成员隔离键匹配，避免不同成员误复用彼此的 CLI 进程；同步更新 `riffet-mcp/service.ts#draftOf`，按该成员的 `capabilities` 与 `scope` 精确裁剪暴露给 CLI 的 MCP 工具集。

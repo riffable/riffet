@@ -6,7 +6,7 @@ import { AppError } from '../../errors.js';
 import { extensionsOffNames } from '../../extensions/toggles.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { fastServiceTier, modelBackendVariant, resolveModelSelection } from './catalog.js';
-import { permissionOf, riffetMcpOverride } from './config.js';
+import { permissionOf, riffetMcpOverride, supportsTraeMember } from './config.js';
 import type { CodexConnection } from './connection.js';
 import type { CodexTerminal } from './terminal.js';
 import { isActiveWriterError } from './errors.js';
@@ -15,6 +15,7 @@ import type { CodexFlavor } from './flavors.js';
 import { newThreadRequest, type ThreadStart } from './launch.js';
 import { findCodexRollout } from './rollout-usage.js';
 import { codexStanding, standingThreadConfig, useStandingSkillRoots, type CodexStanding } from './standing.js';
+import { traeStandingProvider } from './standing-home.js';
 import type { RpcThread } from './types.js';
 import { str } from './util.js';
 
@@ -144,6 +145,10 @@ export class CodexThread {
     const reason = source && resolveSource(source, profileConfig).reason;
     if (reason && !this.connection.transportBorrowed) throw new AppError('NATIVE_MODEL_SOURCE_UNAVAILABLE', reason, 409);
     this.connection.assertWritable();
+    // A recovered process can predate the executable currently on disk.
+    if (flavor.id === 'traex' && !supportsTraeMember(this.connection.transport?.serverUserAgent) && this.standingLaunch()) {
+      throw new AppError('ASSISTANT_BACKEND_UNSUPPORTED', 'TRAE CLI 0.217.0 or newer is required for team members.', 409);
+    }
     while (this.opening) {
       const opened = await this.opening;
       if (opened) return opened;
@@ -173,7 +178,7 @@ export class CodexThread {
               threadId: existingId, cwd: project.cwd, excludeTurns: true,
             })
             : await this.resumeWithConfiguration(existingId, selection,
-              flavor.id === 'traex' && override?.approval === undefined && !current.configPending ? undefined : permission);
+              flavor.id === 'traex' && override?.approval === undefined && !current.configPending && !this.standingLaunch() ? undefined : permission);
           thread = response.thread;
           settings = response;
         } catch (error) {
@@ -270,24 +275,26 @@ export class CodexThread {
   private async standingThread(): Promise<{ instructions: { baseInstructions: string; developerInstructions: string }; config: Record<string, unknown> } | undefined> {
     const standing = this.standing();
     if (!standing) return undefined;
+    const { flavor } = this.ctx;
     const transport = this.connection.requireTransport();
     await useStandingSkillRoots(transport, standing);
     const riffet = Object.keys(this.riffetMcpConfig()).map(key => key.slice('mcp_servers.'.length));
     return {
       instructions: { baseInstructions: standing.baseInstructions, developerInstructions: standing.developerInstructions },
-      config: await standingThreadConfig(transport, this.ctx.project.cwd, standing, riffet),
+      config: {
+        ...await standingThreadConfig(transport, this.ctx.project.cwd, standing, riffet, flavor),
+        ...(flavor.id === 'traex' ? await traeStandingProvider(this.ctx.profile) : {}),
+      },
     };
   }
 
-  isStanding(): boolean {
-    const { host, flavor, project } = this.ctx;
-    return flavor.id === 'codex' && Boolean(host.standing?.launch(project, host.getSession(this.ctx.session().id)));
+  standingLaunch() {
+    const { host, project } = this.ctx;
+    return host.standing?.launch(project, host.getSession(this.ctx.session().id));
   }
 
-  /** The 助理's isolation when this is one of its conversations (`standing.ts`); TRAE's app-server is not isolated. */
   standing(): CodexStanding | undefined {
-    const { host, flavor, project } = this.ctx;
-    return flavor.id === 'codex' ? codexStanding(host.standing?.launch(project, host.getSession(this.ctx.session().id))) : undefined;
+    return codexStanding(this.standingLaunch(), this.ctx.flavor.id);
   }
 
   /**
@@ -296,7 +303,7 @@ export class CodexThread {
    * again. Then the preset is named instead, without the profile's read-only files (docs/ASSISTANT.md §4.1).
    */
   standingProfile(permission: ReturnType<typeof permissionOf>): boolean {
-    if (!this.isStanding()) return false;
+    if (!this.standingLaunch()) return false;
     if (permission.sandbox !== 'workspace-write') { this.standingSandboxNamed = true; return false; }
     return !this.standingSandboxNamed;
   }

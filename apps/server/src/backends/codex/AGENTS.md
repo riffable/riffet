@@ -40,6 +40,9 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 ## 外部行为
 
+- TRAE CLI 0.217.0 起支持团队成员。进程以成员专用的 `TRAE_HOME` 启动，`TRAECLI_HOME` 保留原生登录和历史。成员的命名权限必须写进专用的 `traecli.toml`（`standing-home.ts`）。只在 `thread/start` 传 `permissions` 表时，后续 `turn/start` 和 `thread/settings/update` 会因找不到表而失败。
+- TRAE 成员在创建、恢复和开始回合时按工作区、只读或完整访问选择对应的成员权限。公共会话的文件规则隐藏 Riffet 状态和原生配置，只开放本群记忆和成员技能；同一成员换群时使用另一份记忆。公共会话的 `granular` 审批关闭沙箱提权及额外权限申请。后台成员固定使用 `never`。
+
 - 回看历史拉起的 App Server 和正式回合共用 `CodexBackendAdapter` 的 runtime 表。只有确认原生线程归属才能写入持久绑定。空闲回收从 runtime 取实际进程地址、进程组和读者状态。
 - App Server 通过 `turn/completed` 明确报告 `codexErrorInfo: unauthorized` 时，会话显示登录或提供商配置入口。该回合按原生结局失败，后续回合开始时清掉旧提示。
 - 当前回合的 `item/completed` 带有正文和 `final_answer` 时，发布等待回合结束的进度提示。`error.willRetry` 明确为真时，发布重试提示。两种提示随同回合的新活动、待用户操作、结束或 App Server 断连撤下。回合结局仍取定稿记录。

@@ -393,7 +393,7 @@ export async function createApp(options: AppOptions = {}) {
     },
     isDevicePaired:deviceId=>Boolean(auth.device(deviceId)),
     shouldMarkConfigPending:session=>Boolean(session.terminalId&&backendRegistry.get(session.backendId??'cursor')?.traits?.relaunchesForPendingConfig),
-    supportsMemberBackend:id=>Boolean(backendRegistry.get(id)?.traits?.startsNewTopic)||isAssistantBackend(id),
+    supportsMemberBackend:id=>backendRegistry.get(id)?.traits?.startsNewTopic??isAssistantBackend(id),
     renderAvatar:(request,name)=>owner.renderGeneratedAvatar(request,name),
   });
   teamRef=team;

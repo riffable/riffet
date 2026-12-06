@@ -550,6 +550,13 @@ export class BackendCatalog {
       ]);
       const { result: availability, checkedAt } = probe;
       options.onAvailability?.(driver.id, checkedAt);
+      // The member picker selects an agent before its profile. A newer CLI in another profile
+      // may support members even when the default one does not. Launch checks that exact profile.
+      if (!capabilities.supportsStandingMember && driver.traits?.startsNewTopic && profiles.length > 1) {
+        const alternatives = await Promise.all(profiles.filter(item => item.id !== profile.id).map(item =>
+          this.driverCapabilities(driver, item).then(result => result.supportsStandingMember).catch(() => false)));
+        capabilities.supportsStandingMember = alternatives.some(Boolean);
+      }
       // The picker needs agent-wide evidence. Cache the aggregate so extra profiles never evict
       // the default profiles that settings and background readers share.
       const cliMissing = availability.cliMissing && options.installation

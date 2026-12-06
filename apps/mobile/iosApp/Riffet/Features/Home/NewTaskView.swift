@@ -86,7 +86,7 @@ struct NewTaskView: View {
     }
     private var catalog: NativeBackendCatalogEntry? { loadedCatalog.flatMap { $0.backendId == backend ? $0 : nil } }
     private var backend: NativeBackendId {
-        let restricted = assistant != nil
+        let restricted = assistant != nil || member != nil
         if !activeServerID.isEmpty {
             let list = activeBackends
             if let chosen = list.first(where: { $0.backendId.name == draft.backendName }) { return chosen.backendId }
@@ -95,7 +95,11 @@ struct NewTaskView: View {
             if let initial = HomeServersKt.initialRemoteHomeChoice(backends: list, settings: settings) { return initial.backendId }
             return list.first(where: { $0.available })?.backendId ?? list.first?.backendId ?? .claude
         }
-        return workbench.backends.first { $0.backendId.name == draft.backendName && (!restricted || AssistantKt.isAssistantBackend(id: $0.backendId)) }?.backendId ?? settings?.defaultBackendId ?? workbench.backends.first(where: { $0.available })?.backendId ?? .claude
+        let offered = restricted ? workbench.memberBackends : workbench.backends
+        if let chosen = offered.first(where: { $0.backendId.name == draft.backendName }) { return chosen.backendId }
+        if restricted && (member?.target?.backendId == "traex" || settings?.defaultBackendId == .traex) { return .traex }
+        return settings?.defaultBackendId.flatMap { id in offered.first { $0.backendId == id }?.backendId }
+            ?? offered.first(where: { $0.available })?.backendId ?? .claude
     }
     private var project: Project? {
         if let member { return workbench.project(member.projectId) }
@@ -267,7 +271,7 @@ struct NewTaskView: View {
         .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: project?.id, open: onOpenSession) }
         .riffetPanelSheet(isPresented: $modelPanel) {
             NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, backend: backend, loading: loadingCatalog, error: catalogError,
-                              retry: { Task { await loadCatalog(reload: true) } }, assistant: assistant != nil,
+                              retry: { Task { await loadCatalog(reload: true) } }, assistant: assistant != nil || member != nil,
                               serverID: activeServerID, sourceLabel: modelSourceLabel,
                               more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, backend: backend,
                                   loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },

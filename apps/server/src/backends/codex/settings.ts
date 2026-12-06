@@ -11,6 +11,7 @@ import type { CodexEventLog } from './event-log.js';
 import type { CodexFlavor } from './flavors.js';
 import { codexGoal, sameGoal } from './goal.js';
 import type { CodexHistoryReader } from './history-read.js';
+import { reportedStandingPermission, traeStandingPermissions } from './standing.js';
 import type { CodexThread } from './thread.js';
 import type { CodexTurns } from './turns.js';
 import type { RpcThread } from './types.js';
@@ -79,11 +80,16 @@ export class CodexSettings {
     this.adoptSettingsMode(settings);
   }
 
+  private reportedPermission(settings: Record<string, unknown> | undefined): string | undefined {
+    const member = reportedStandingPermission(settings);
+    return member && this.ctx.thread().standingLaunch() ? member : reportedTraePermission(settings);
+  }
+
   adoptApproval(settings: Record<string, unknown> | undefined): void {
     if (this.ctx.flavor.id !== 'traex' || this.configuring) return;
     const session = this.ctx.host.getSession(this.ctx.sessionId);
     if (session.configPending) return;
-    const approval = reportedTraePermission(settings);
+    const approval = this.reportedPermission(settings);
     if (settings?.approvalPolicy !== undefined && settings.approvalsReviewer !== undefined) {
       this.nativeApproval = approval ?? normalizePermission(session.approval, this.ctx.flavor.id);
     }
@@ -157,6 +163,10 @@ export class CodexSettings {
   permissionParams(permission: ReturnType<typeof permissionOf>, sandboxField: 'sandbox' | 'sandboxPolicy', force = false): Record<string, unknown> {
     // An unchanged TRAE mode inherits the actual native profile, including additional roots and
     // custom restrictions. Only an explicit switch may replace it with a bare built-in preset.
+    if (this.ctx.flavor.id === 'traex') {
+      const standing = this.ctx.thread().standingLaunch();
+      if (standing) return traeStandingPermissions(permission, Boolean(standing.publicStateRoot));
+    }
     if (this.ctx.flavor.id === 'traex' && !force && this.nativeApproval === permission.id && !this.ctx.host.getSession(this.ctx.sessionId).configPending) return {};
     if (this.ctx.thread().standingProfile(permission)) return { approvalPolicy: permission.approvalPolicy };
     return permissionParamsOf(permission, sandboxField);
@@ -233,7 +243,7 @@ export class CodexSettings {
           else {
             const newerSettings = this.permissionObservation !== permissionObservation ? this.permissionSettings : undefined;
             const effectiveSettings = newerSettings ?? response.threadSettings ?? undefined;
-            const reported = reportedTraePermission(effectiveSettings);
+            const reported = this.reportedPermission(effectiveSettings);
             effectiveApproval = reported ?? (newerSettings ? normalizePermission(this.ctx.host.getSession(this.ctx.sessionId).approval, this.ctx.flavor.id) : permission.id);
             this.nativeApproval = effectiveApproval;
             this.ctx.refreshStatus({ approval: !reported && this.hasNativePermissions(effectiveSettings) ? 'custom' : this.nativeApproval });

@@ -226,7 +226,7 @@ describe('team members (docs/TEAM.md)', () => {
       avatar: { kind: 'generated', request: { style: 'test.avatars/badge', seed: 'seed-1' } },
       scope: { kind: 'personal' },
       sessionMode: 'fresh',
-    });
+    }, { commit: false });
     expect(generatedMember.avatar?.kind).toBe('image');
     const generatedFile = styledTeam.avatarFile(generatedMember.id);
     expect(generatedFile?.type).toBe('image/png');
@@ -362,6 +362,9 @@ describe('team members (docs/TEAM.md)', () => {
     expect(delDefault.statusCode).toBe(409);
     const delPersonal = await server.call('DELETE', `/api/team/members/${personal.id}`);
     expect(delPersonal.statusCode).toBe(204);
+    const standing = new AssistantStanding({ store: server.store, home: () => { throw new Error('unused'); }, team: () => server.team });
+    expect(() => standing.launch(server.store.getProject(personal.projectId), personalSession))
+      .toThrowError(expect.objectContaining({ code: 'TEAM_MEMBER_NOT_FOUND' }));
   });
 
   it('exposes agent_member (list/get/create/update) in interactive sessions and blocks it in called/background sessions', async () => {
@@ -628,26 +631,15 @@ describe('team members (docs/TEAM.md)', () => {
     await mkdir(repoDir, { recursive: true });
     const repoProject = server.store.createProject(repoDir, 'release-repo');
 
-    // Mock backend catalog & capabilities so OrchestrationService.start() runs end-to-end.
-    vi.spyOn(server.nativeBackends.catalog, 'listBackends').mockResolvedValue([
-      {
-        backendId: 'claude',
-        label: 'Claude Code',
-        available: true,
-        models: [],
-        profiles: [{ id: 'default', name: 'Default', isDefault: true, available: true }],
-        capabilities: { supportsPermissionSelection: true, permissions: [{ id: 'plan', label: 'Plan' }], consultPermission: 'plan' },
-      },
+    // Two available agents: a call must keep the member’s selected one and use its consult permission.
+    const profile = server.nativeBackends.catalog.validateProfile('traex');
+    const capabilities = await server.nativeBackends.catalog.capabilitiesFor('traex', profile.id);
+    const memberCapabilities = { ...capabilities, supportsStandingMember: true };
+    vi.spyOn(server.nativeBackends.catalog, 'capabilitiesFor').mockResolvedValue(memberCapabilities);
+    vi.mocked(server.nativeBackends.catalog.listBackends).mockResolvedValue([
+      { backendId: 'claude', label: 'Claude Code', available: true, models: [], profiles: [profile], capabilities: { supportsStandingMember: true } },
+      { backendId: 'traex', label: 'TRAE CLI', available: true, models: [], profiles: [profile], capabilities: memberCapabilities },
     ] as never);
-    vi.spyOn(server.nativeBackends.catalog, 'capabilitiesFor').mockResolvedValue({
-      supportsPermissionSelection: true,
-      supportsModeSelection: false,
-      modes: [],
-      permissions: [{ id: 'plan', label: 'Plan' }],
-      consultPermission: 'plan',
-      extensionToggles: { mcp: false, skills: false },
-    } as never);
-    vi.spyOn(server.nativeBackends.catalog, 'validateProfile').mockReturnValue({ id: 'default', backendId: 'claude', name: 'Default', isDefault: true, config: {} } as never);
 
     // Create a project-scoped target member with a linked server tool group.
     const linkedPeerGroup = 'server:22222222-2222-4222-8222-222222222222';
@@ -655,7 +647,7 @@ describe('team members (docs/TEAM.md)', () => {
       name: 'ArchAgent 发版助手',
       scope: { kind: 'project', projectIds: [repoProject.id] },
       sessionMode: 'continuous',
-      target: { backendId: 'claude' },
+      target: { backendId: 'traex', permissionMode: 'danger-full-access' },
       toolGroups: [linkedPeerGroup],
     });
     expect(createRes.statusCode, createRes.body).toBe(201);
@@ -668,10 +660,14 @@ describe('team members (docs/TEAM.md)', () => {
     const legacyAssistantSession = server.store.createSession({
       projectId: defaultMember.projectId,
       kind: 'native',
-      backendId: 'claude',
+      backendId: 'traex',
+      nativeSessionId: '01900000-0000-7000-8000-000000000001',
       title: '个人助理',
     });
     expect(legacyAssistantSession.agentMemberId).toBeUndefined();
+    const terminal = await server.call('GET', `/api/sessions/${legacyAssistantSession.id}/resume-command`);
+    expect(terminal.statusCode).toBe(409);
+    expect(terminal.json().error.code).toBe('TERMINAL_RESUME_UNSUPPORTED');
 
     const spec = server.riffetMcp.server(legacyAssistantSession.id)!;
     const saved = JSON.parse(await readFile(spec.args.at(-1)!, 'utf8')) as { credential: string };
@@ -689,6 +685,16 @@ describe('team members (docs/TEAM.md)', () => {
     expect(listed.result.isError).toBeUndefined();
     expect(listed.result.structuredContent.agents.some(item => item.agent === `member/${release.id}`)).toBe(true);
 
+    // Another profile may advertise isolation even when the selected one cannot run a member.
+    vi.mocked(server.nativeBackends.catalog.capabilitiesFor).mockResolvedValueOnce({ ...memberCapabilities, supportsStandingMember: false });
+    const worktree = vi.spyOn(server.orchestration, 'callWorktree');
+    const unsupported = (await mcp('tools/call', {
+      name: 'agent_call', arguments: { agent: `member/${release.id}`, mode: 'work', worktree: true, prompt: 'review', wait: 0 },
+    })).json();
+    expect(unsupported.result.isError).toBe(true);
+    expect(unsupported.result.content[0].text).toContain('ASSISTANT_BACKEND_UNSUPPORTED');
+    expect(worktree).not.toHaveBeenCalled();
+
     // Calling the release member creates a session with `agentMemberId: release.id` that appears in the target member's sessions!
     const called = (await mcp('tools/call', {
       name: 'agent_call',
@@ -699,7 +705,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(called.result.isError).toBeUndefined();
     const callSessionId = called.result.structuredContent.call;
     const callSession = server.store.getSession(callSessionId);
-    expect(callSession.agentMemberId).toBe(release.id);
+    expect(callSession).toMatchObject({ backendId: 'traex', backendProfileId: profile.id, approval: 'read-only', agentMemberId: release.id });
     expect(callSession.toolGroups).toEqual([linkedPeerGroup]);
     expect(callSession.origin).toMatchObject({ kind: 'call', sessionId: legacyAssistantSession.id });
 

@@ -87,8 +87,8 @@ export async function resumeCommand(deps: DispatchDeps, session: Session): Promi
   const { driver, profile } = await deps.resolve(session);
   if (!driver.external?.resumeCommand) throw new AppError('TERMINAL_RESUME_UNSUPPORTED', driver.label + ' cannot be continued in a terminal', 409);
   if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
-  const { argv, env, credentialsOmitted } = driver.external.resumeCommand(session, profile);
   const project = deps.store.getProject(session.projectId);
+  const { argv, env, credentialsOmitted } = driver.external.resumeCommand(session, profile, project);
   const assignments = Object.entries(env).map(([name, value]) => `${name}=${shellWord(value)}`);
   return {
     nativeSessionId: session.nativeSessionId,

@@ -72,6 +72,8 @@ export interface MockThinkingSpec {
 }
 
 export interface MockToolCallSpec {
+  /** Raw input to an OpenAI Responses custom tool, such as TRAE's exec. */
+  input?: string;
   id?: string;
   name: string;
   arguments?: unknown;

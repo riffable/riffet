@@ -1,6 +1,7 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ExtensionCreateTarget, ExtensionDetail, ExtensionItem, ExtensionKind, ExtensionScope } from '../../../../packages/contracts/src/extensions.js';
+import { codexFlavorOf } from '../backends/codex/flavors.js';
 import { AppError } from '../errors.js';
 import { assertWithin, isWithin } from '../workspace/scope.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
@@ -377,7 +378,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
         else if (skillSettings && !item.ownerPluginId && item.scope !== 'builtin') item.enabled = skillSettings.enabled(fallback, data.content);
         if (descriptor.editable && !item.ownerPluginId) {
           item.actions = ['enable', 'disable', 'uninstall'];
-          item.managementNote = ['codex', 'traex'].includes(ctx.backendId)
+          item.managementNote = codexFlavorOf(ctx.backendId)
             ? '开关写入当前 Agent 配置，其他项目也可能受影响。删除会移走整个 Skill 目录，并保留备份。'
             : '开关按当前 Agent 的能力应用。文件停用或删除会影响共用此目录的 Agent；删除会保留整个目录的备份。';
         } else if (item.ownerPluginId) item.managementNote = '由插件提供；可通过所属插件统一启停和卸载。';
@@ -538,7 +539,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
     await scanPlugins(source);
     await scanPiExtensions(source);
   }
-  if (ctx.backendId === 'codex' || ctx.backendId === 'traex') {
+  if (codexFlavorOf(ctx.backendId)) {
     for (const file of configFiles.filter(item => ['config.toml', 'traecli.toml'].includes(path.basename(item.absolute)))) {
       for (const kind of ['mcp', 'hook'] as const) {
         const nativeId = `${kind}:config.toml`;

@@ -1,5 +1,5 @@
 import {
-  AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, catalogEntry, catalogParams, catalogSelection, isAssistantBackend, paramKind, parseSelection,
+  AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, paramKind, parseSelection,
   type AgentCallMode, type AgentMember, type AgentMention, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId,
   type NativeBackendProfile, type NativeBackendUsage, type Session,
 } from '../../../../packages/contracts/src/index.js';
@@ -197,8 +197,15 @@ export class AgentDirectory {
   resolveMemberTarget(member: AgentMember, catalog: readonly NativeBackendCatalogEntry[]): { entry: NativeBackendCatalogEntry; profile: NativeBackendProfile; model?: string } | undefined {
     const defaults = this.deps.assistantDefaults?.();
     const preferredId = member.target?.backendId ?? defaults?.backendId;
-    const entry = (preferredId ? catalog.find(item => item.backendId === preferredId && item.available && isAssistantBackend(item.backendId)) : undefined)
-      ?? catalog.find(item => item.available && isAssistantBackend(item.backendId));
+    const preferred = catalog.find(item => item.backendId === preferredId);
+    if (member.target?.backendId && preferred?.capabilities.supportsStandingMember === false) return undefined;
+    // `available` describes the default profile; a member may pin another installed CLI.
+    const preferredProfileId = member.target?.backendId ? member.target.profileId : defaults?.profileId;
+    const pinned = preferred?.profiles.some(item => item.id === preferredProfileId && !item.isDefault);
+    const eligible = preferred && (preferred.available || pinned) && isStandingMemberBackend(preferred);
+    // When a saved TRAE profile becomes unavailable, no other agent should receive this member's instructions.
+    if (!eligible && preferredId === 'traex') return undefined;
+    const entry = eligible ? preferred : catalog.find(item => item.available && isStandingMemberBackend(item));
     if (!entry) return undefined;
     const profileId = member.target?.backendId === entry.backendId ? member.target?.profileId : defaults?.backendId === entry.backendId ? defaults?.profileId : undefined;
     const profile = (profileId ? entry.profiles.find(item => item.id === profileId) : undefined) ?? entry.profiles.find(item => item.isDefault) ?? entry.profiles[0];

@@ -30,6 +30,9 @@ extension Workbench {
     func memberSettings(_ member: AgentMember) -> AppSettings? {
         guard let settings else { return nil }
         let offered = memberBackends
+        if let target = member.target, target.backendId == "traex", !offered.contains(where: { $0.backendId == .traex }) {
+            return settings.withAssistantChoice(choice: AssistantChoice(backendId: .traex, profileId: target.profileId, model: target.model))
+        }
         let saved = backend(wire: member.target?.backendId).flatMap { id in offered.first { $0.backendId == id } }
         let chosen = saved ?? offered.first { $0.available } ?? offered.first
         guard let chosen else { return settings }

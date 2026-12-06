@@ -15,7 +15,7 @@ interface SkillsContext {
 
 /**
  * The skills the app-server reports, as slash items and as the structured inputs a message needs to
- * invoke them. It owns the names last confirmed per directory and profile; it does not own the
+ * invoke them. It owns the names last confirmed per directory, profile and member skill roots; it does not own the
  * transport that reads them.
  */
 export class CodexSkills {
@@ -31,12 +31,11 @@ export class CodexSkills {
       if (standing) await useStandingSkillRoots(transport, standing);
       return await listSkills(transport, cwd, standing);
     });
-    this.remember(cwd, profile, items);
+    this.remember(JSON.stringify([cwd, profile.id, profile.config, standing?.skillRoots]), items);
     return items;
   }
 
-  private remember(cwd: string, profile: NativeBackendProfileConfig, skills: NativeSlashItem[]): void {
-    const key = JSON.stringify([cwd, profile.id, profile.config]);
+  private remember(key: string, skills: NativeSlashItem[]): void {
     const names = this.known.get(key) ?? new Set<string>();
     for (const skill of skills) names.add(skill.name);
     this.known.delete(key);
@@ -55,7 +54,8 @@ export class CodexSkills {
     const rejectCommand = () => new AppError('STEER_REJECTED', 'Steering accepts only messages or enabled skills; use the matching conversation action for CLI commands.', 409);
     const unavailable = () => strictSteer ? rejectCommand() : new AppError('NATIVE_SKILL_CATALOG_UNAVAILABLE', 'Could not verify skills; refresh the skill list and try again.', 503);
     if (!tokens.length) return [];
-    const known = this.known.get(JSON.stringify([cwd, profile.id, profile.config]));
+    const key = JSON.stringify([cwd, profile.id, profile.config, standing?.skillRoots]);
+    const known = this.known.get(key);
     const onUnavailable = (): unknown[] => {
       if (leading || tokens.some(token => known?.has(token.name))) throw unavailable();
       return []; // An unrecognized inline API path is prose, not an asserted skill invocation.
@@ -68,7 +68,7 @@ export class CodexSkills {
     catch {
       return onUnavailable();
     }
-    this.remember(cwd, profile, skills);
+    this.remember(key, skills);
     // The app-server has a skills directory, but no TUI command catalog. Both send paths
     // admit a remaining leading /name only when that native directory identifies an enabled
     // skill. This rejects /model, /clear and unknown commands without maintaining a parallel list;

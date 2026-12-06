@@ -54,6 +54,8 @@ export interface AssistantHome {
   skillsDir: string;
   /** What a conversation in a shared chat must not read even by absolute path: the profile, the memory, the files. */
   hiddenPaths?: string[];
+  /** Riffet's state directory, for backends that restrict shared chats to their own files. */
+  publicStateRoot?: string;
 }
 
 export interface MemberHomeOptions {
@@ -197,6 +199,7 @@ function ensurePublicMemberHome(stateDir: string, cwd: string, options: MemberHo
     protectedFiles: PROTECTED.map(file => join(cwd, file)),
     instructionFiles: [join(cwd, 'AGENTS.md')], skillsDir: join(cwd, SKILLS_DIR),
     hiddenPaths: [join(cwd, MEMORY_DIR), join(cwd, 'files'), join(cwd, USER_FILE), globalUserProfilePath(stateDir)],
+    publicStateRoot: stateDir,
   };
 }
 
