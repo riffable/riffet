@@ -1,4 +1,5 @@
 import { runProcess } from '@riffet/plugin-api/kit';
+import type { NativeStatus } from '@contracts';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { agyToolPermission } from './config.js';
 import { emptyComposer, onboardingScreen } from './composer.js';
@@ -68,9 +69,22 @@ export function schedule(hub: Hub, runtime: Runtime): void {
   runtime.timer.unref();
 }
 
+/** Surfaces a non-empty or modal-occupied idle terminal so the dispatcher holds the queue instead of retrying every 1.5 s. */
+export function blockOnTerminal(hub: Hub, runtime: Runtime): void {
+  runtime.terminalBlocked = true;
+  runtime.status = {
+    ...runtime.status,
+    phase: 'attention',
+    requiredAction: { reason: 'terminal', target: 'terminal' },
+  };
+  changed(hub, runtime);
+  schedule(hub, runtime);
+}
+
 /** The poll failed: record why the pane is unreachable, and end the turns of a terminal that has exited. */
 async function pollFailed(hub: Hub, runtime: Runtime): Promise<void> {
   if (runtime.stopped) return;
+  runtime.terminalBlocked = false;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   runtime.rpc = undefined;
   runtime.stream?.abort();
@@ -181,7 +195,7 @@ const STREAM_RETRY_MS = 5000;
 /** The stream has no keepalive. A run with no frame for this long gets one fresh read; a long tool call may just be quiet. */
 const STREAM_SILENT_MS = 30_000;
 
-function derivePhase(runtime: Runtime, status: AgyRecord) {
+function derivePhase(runtime: Runtime, status: AgyRecord): NativeStatus['phase'] {
   if (waiting(runtime.snapshot) || status.tool_confirmation_pending) return 'attention';
   if (foregroundIdle(runtime, status)) return 'idle';
   if (status.agent_state === 'working' || runtime.snapshot?.status === 'CASCADE_RUN_STATUS_RUNNING') return 'busy';
@@ -334,7 +348,20 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (!interaction && (status.tool_confirmation_pending || waiting(runtime.snapshot) || !runtime.snapshot)) {
     interaction = (await runtime.host.dialogs.current?.(session.id).catch(() => null)) ?? undefined;
   }
-  const phase = derivePhase(runtime, status);
+  let phase: NativeStatus['phase'] = derivePhase(runtime, status);
+  let requiredAction: NativeStatus['requiredAction'];
+  if (phase === 'idle' && runtime.terminalBlocked) {
+    const screen = await runtime.host.terminals.screen(runtime.launch.terminalId, { fresh: true }).catch(() => undefined);
+    if (runtime.stopped || hub.closed || runtime.cancelling) return;
+    if (emptyComposer(screen)) {
+      runtime.terminalBlocked = false;
+    } else {
+      phase = 'attention';
+      requiredAction = { reason: 'terminal', target: 'terminal' };
+    }
+  } else if (phase !== 'idle') {
+    runtime.terminalBlocked = false;
+  }
   const latest = latestTurn(runtime.snapshot, session.id);
   const turn = latest?.status || cascadeIdle(runtime.snapshot) ? undefined : latest;
   const owner = turn && id ? runtime.host.view.runsOfTurn?.(session.id, id, turn.id).find(run => run.intent !== 'steer') : undefined;
@@ -347,6 +374,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   }
   runtime.status = {
     phase,
+    ...(requiredAction ? { requiredAction } : {}),
     ...(turn && id ? { activeTurnId: turn.id, activeTurn: {
       nativeSessionId: id, turnId: turn.id, ...(owner ? { ownerRunId: owner.id } : {}),
     } } : {}),

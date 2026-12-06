@@ -1,7 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { waitFor } from '@riffet/plugin-api/kit';
 import type { AgentContext, AgentHost, AgentStopOptions } from '@riffet/plugin-api/experimental/agent';
+import { editableComposer, emptyComposer, wipeComposer } from './composer.js';
 import { required } from './lifecycle.js';
-import { changed, foregroundIdle, latestTurn, loadContext, nativeStatus, owned, type Hub } from './runtime.js';
+import { changed, foregroundIdle, latestTurn, loadContext, nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
 import { refresh } from './poll.js';
 
 export async function runtimeAction(
@@ -28,18 +30,77 @@ export async function interrupt(hub: Hub, host: AgentHost, context: AgentContext
   if (options.expectedStop) {
     throw host.error('TARGETED_STOP_UNSUPPORTED', 'Antigravity cannot atomically stop a specified execution', 409);
   }
-  const runtime = await required(hub, host, context);
+  const initialSession = host.view.session(context.session.id);
+  const initialTerminal = initialSession?.terminalId
+    ? await host.terminals.get(initialSession.terminalId).catch(() => undefined)
+    : undefined;
+  if (!initialSession?.terminalId || !initialTerminal || initialTerminal.state === 'exited') {
+    const existing = hub.runtimes.get(context.session.id);
+    if (existing) await refresh(hub, existing).catch(() => undefined);
+    return;
+  }
+  let runtime: Runtime;
+  try {
+    runtime = await required(hub, host, context);
+  } catch (error) {
+    const latest = host.view.session(context.session.id);
+    if (!latest?.nativeSessionId) {
+      const existing = hub.runtimes.get(context.session.id);
+      const code = (error as { code?: unknown }).code;
+      if (
+        code === 'AGY_NOT_RUNNING' ||
+        (code === 'CLI_INTERACTION_REQUIRED' && existing?.status.requiredAction?.reason === 'setup')
+      ) {
+        return;
+      }
+      if (code === 'CLI_BUSY') {
+        const pending = await host.runs.find(context.session.id, { unfinished: true });
+        if (!pending.some(run => run.nativeInputBoundary && !run.queueReleasedAt)) return;
+      }
+    }
+    throw error;
+  }
   // On the first send, the model can already be streaming before the status hook binds its cascade.
   let id = host.view.session(context.session.id)?.nativeSessionId;
   if (!id) {
     const pending = await host.runs.find(context.session.id, { unfinished: true });
-    if (!pending.some(run => run.nativeInputBoundary)) return;
-    for (let attempt = 0; !id && attempt < 15; attempt++) {
-      await delay(200);
+    if (!pending.some(run => run.nativeInputBoundary && !run.queueReleasedAt)) return;
+    id = await waitFor(async () => {
       await refresh(hub, runtime);
-      id = host.view.session(context.session.id)?.nativeSessionId;
+      return host.view.session(context.session.id)?.nativeSessionId;
+    }, { timeoutMs: 3_000, intervalMs: 200 });
+    if (!id) {
+      await host.terminals.interact(runtime.launch.terminalId, async control => {
+        await owned(runtime);
+        await refresh(hub, runtime);
+        id = host.view.session(context.session.id)?.nativeSessionId;
+        if (id) return;
+        const status = await nativeStatus(runtime);
+        const screen = await control.screen().catch(() => undefined);
+        if (!status?.conversation_id && foregroundIdle(runtime, status) && !runtime.snapshot) {
+          if (emptyComposer(screen)) return;
+          if (editableComposer(screen)) {
+            const wiped = await wipeComposer(control, async () => {
+              const current = await nativeStatus(runtime).catch(() => undefined);
+              return Boolean(
+                runtime.stopped ||
+                host.view.session(context.session.id)?.nativeSessionId ||
+                current?.conversation_id ||
+                !foregroundIdle(runtime, current) ||
+                runtime.snapshot,
+              );
+            });
+            if (wiped.cleared) return;
+          }
+        }
+        throw host.error('NATIVE_INTERRUPT_UNCONFIRMED', 'Antigravity has not identified the conversation to stop', 409);
+      });
+      if (!id) {
+        await refresh(hub, runtime);
+        changed(hub, runtime);
+        return;
+      }
     }
-    if (!id) throw host.error('NATIVE_INTERRUPT_UNCONFIRMED', 'Antigravity has not identified the conversation to stop', 409);
   }
   const cascadeId = id;
   runtime.cancelling = true;

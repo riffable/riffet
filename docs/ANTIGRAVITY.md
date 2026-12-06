@@ -998,7 +998,7 @@ frame-summary.json                     捕获帧的分片与错误复放
 
 从 1.5.16 起，使用默认 `~/.gemini` 配置根的 CLI 也读 `~/.agents/skills`。扩展清单保留每个文件的来源，斜杠菜单对同名技能优先选用配置根下的文件。自定义配置根和旧会话的私有副本都只列各自配置根与项目的技能。
 
-原生协议没有 execution compare-and-cancel，因此精确定向取消仍关闭。本地 RPC 的 `--csrf_token` 只能经命令行传给 agy，同机其他用户可经 `ps` 看到；多用户机器上这是已知暴露面。粘贴在 fence 之后未被确认时，Run 进入 `uncertain`，已粘贴的内容留在 composer 里，需要用户在终端清除后才能继续发送或应用配置；agy 的清空按键未验证，没有自动清除。外部原生会话原地续接、任意 custom/nested 子 Agent MCP、多选/自由文本提问、RPC SendUserCascadeMessage、warmup、复杂符号链接与外部 manifest 迁移未开放。原生 OAuth 在私有根下需要由用户在 TUI 完成登录，本次模型调用只验收 API Key 路径。
+原生协议没有 execution compare-and-cancel，因此精确定向取消仍关闭。本地 RPC 的 `--csrf_token` 只能经命令行传给 agy，同机其他用户可经 `ps` 看到；多用户机器上这是已知暴露面。发送前只在首次 Enter **之前**的粘贴等待期（图片/文本各最长 4 秒、以 `waitFor` 轮询）检查未确认失败：若确认前台空闲、无额外附件或新会话产出且 composer 为空或可编辑草稿可经 `C-u`/`C-k`/`BSpace` 清空（避免 `C-c` 导致 `agy 1.5.18` 退出），静止复核 150 ms 无滞后输出后以 `NATIVE_INPUT_NOT_TAKEN` 退回可恢复失败而不占住队列；一旦已经按下 Enter，仍严格保持 `uncertain`（`AGY_INPUT_UNCONFIRMED`）。同时，首轮尚无 `nativeSessionId` 的未确认发送或已退出终端，已允许在同一终端与活跃归属下做只读核对恢复（打开/关闭终端抽屉导致的 `epoch` 变化不再永久阻断恢复）与干净中断结算。外部原生会话原地续接、任意 custom/nested 子 Agent MCP、多选/自由文本提问、RPC SendUserCascadeMessage、warmup、复杂符号链接与外部 manifest 迁移未开放。原生 OAuth 在私有根下需要由用户在 TUI 完成登录，本次模型调用只验收 API Key 路径。
 
 常规定制仅在新会话创建时复制；恢复保留私有修改，没有自动三方同步 donor 更新。现有 source 能展示确认 parent linkage 的单个子会话；每个调用返回多个子会话暂不展开全部 lane。内联媒体只有元数据时不补造本地文件，缓存输入计费口径未确认时不伪造未缓存 token。超大历史采用有界整分支读取，尚未做分页优化。
 

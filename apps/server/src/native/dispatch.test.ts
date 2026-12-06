@@ -432,6 +432,31 @@ describe('NativeDispatcher durable delivery', () => {
     expect(runtime.ensureCalls).toEqual([wedgedSession.id]);
   });
 
+  it('bounds unadvertised CLI_INTERACTION_REQUIRED retries when status stays idle, and clears blockedAt once attention is reported', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const silent = createSession(), advertised = createSession();
+    const silentRun = accept(silent.id, 'silent-block', 'hello');
+    const advertisedRun = accept(advertised.id, 'advertised-block', 'hello');
+    for (const run of [silentRun, advertisedRun]) {
+      store.transitionNativeRun(run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
+    }
+    const runtime = makeRuntime(), backend = new FakeNative(store);
+    runtime.ensureError = new AppError('CLI_INTERACTION_REQUIRED', 'Terminal has an open dialog', 409);
+    backend.status = (sessionId: string) => (sessionId === advertised.id
+      ? { phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } }
+      : { phase: 'idle' });
+    const send = new NativeDispatcher(store, backend, runtime as never, workspace as never, { intervalMs: 60_000 });
+    cleanups.push(() => store.close(), () => send.close());
+    send.kick();
+    await until(() => store.getRun(silentRun.id).state === 'failed', 'unadvertised interaction failed');
+    expect(store.getRun(silentRun.id).native).toMatchObject({
+      delivery: 'failed',
+      diagnostic: { code: 'CLI_INTERACTION_REQUIRED', message: 'Terminal has an open dialog' },
+    });
+    expect(store.getRun(advertisedRun.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued', attempt: 0 } });
+    expect(runtime.ensureCalls).toEqual([silent.id]);
+  });
+
   it('holds a message for a pending relaunch while background work runs, and never fails it as a wedged CLI', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession();
@@ -2064,6 +2089,63 @@ describe('message recovery and targeted stop', () => {
       expect(store.getRun(run.id).state).toBe('completed');
       expect(backend.writes).toEqual([]);
     } finally { await dispatcher.close(); store.close(); }
+  });
+
+  it('checks and continues an unidentified Turn-1 uncertain run across same-terminal binding while refusing a different terminal', async () => {
+    const { store, project, accept, workspace, makeRuntime } = setup();
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'antigravity', model: config.model, mode: config.mode });
+    const bound = store.updateSession(session.id, { terminalId: 'terminal-turn1' });
+    const run = accept(bound.id, 'turn1-uncertain', 'first turn prompt');
+    store.transitionNativeRun(run.id, ['queued'], {
+      delivery: 'uncertain', stage: 'confirmation', backendId: 'antigravity', terminalId: 'terminal-turn1',
+    }, { state: 'interrupted' });
+    const backend = Object.assign(new FakeNative(store), { canReleaseInput: vi.fn(async () => true) });
+    backend.currentStatus = { phase: 'idle' };
+    const send = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
+    try {
+      expect((await send.check(bound.id, run.id)).canContinue).toBe(true);
+
+      // A different terminal cannot vouch for an unidentified Turn-1 send.
+      store.updateSession(bound.id, { terminalId: 'terminal-other' });
+      expect((await send.check(bound.id, run.id)).canContinue).toBe(false);
+
+      // Returning to the same terminal continues cleanly even after nativeSessionId binds.
+      store.updateSession(bound.id, { terminalId: 'terminal-turn1', nativeSessionId: 'bound-turn1-chat' });
+      expect((await send.check(bound.id, run.id)).canContinue).toBe(true);
+      const released = await send.continue(bound.id, run.id, []);
+      expect(released.native?.queueReleasedAt).toBeTruthy();
+      expect(backend.writes).toEqual([]);
+    } finally { await send.close(); store.close(); }
+  });
+
+  it('auto-releases an unidentified Turn-1 uncertain run only on its original terminal, never on a recreated one', async () => {
+    const { store, project, accept, workspace, makeRuntime } = setup();
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'antigravity', model: config.model, mode: config.mode });
+    const old = accept(session.id, 'turn1-stuck', 'stuck prompt');
+    store.transitionNativeRun(old.id, ['queued'], {
+      delivery: 'uncertain', stage: 'confirmation', backendId: 'antigravity', terminalId: 'terminal-turn1',
+      timings: { dispatchAt: nowForTest() - 60_000 },
+    }, { state: 'interrupted', error: '暂时无法确认是否已发送' });
+    store.updateSession(session.id, { terminalId: 'terminal-recreated', nativeSessionId: 'bound-chat' });
+    const queued = accept(session.id, 'turn1-followup', 'next prompt');
+    const canReleaseAfterLaterTurn = vi.fn(async () => true);
+    const native = Object.assign(new FakeNative(store), { canReleaseAfterLaterTurn });
+    native.argvInitialPrompt = false;
+    native.currentStatus = { phase: 'idle' };
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    try {
+      send.kick();
+      await pause(30);
+      expect(canReleaseAfterLaterTurn).not.toHaveBeenCalled();
+      expect(store.getRun(old.id).native?.queueReleasedAt).toBeUndefined();
+      expect(native.writes).toEqual([]);
+
+      store.updateSession(session.id, { terminalId: 'terminal-turn1' });
+      send.kick();
+      await until(() => store.getRun(old.id).native?.queueReleasedAt !== undefined && native.writes.length === 1, 'same-terminal turn1 release');
+      expect(native.writes).toEqual([{ sessionId: session.id, text: 'next prompt' }]);
+      expect(store.getRun(queued.id).native?.delivery).not.toBe('queued');
+    } finally { await send.close(); store.close(); }
   });
 
   it('admits a queued message when the CLI is offline despite earlier released uncertain history', async () => {

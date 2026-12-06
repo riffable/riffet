@@ -471,7 +471,7 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   // this launch's own settings, never a native file, so it lasts exactly as long as the selection.
   Object.assign(
     settings,
-    { queuedMessages: 'queue', altScreenMode: 'always', trustedWorkspaces },
+    { queuedMessages: 'queue', altScreenMode: 'always', showFeedbackSurvey: false, trustedWorkspaces },
     input.profile.hasApiKey ? { modelProvider: 'gemini' } : {},
     input.customModel ? { customModelsConfig: withCustomModel(settings.customModelsConfig, input.customModel) } : {},
     mode !== undefined ? { agentMode: mode } : {},

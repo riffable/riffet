@@ -18,6 +18,9 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - 只依赖 `@riffet/plugin-api` 公开契约，不反向导入 `apps/server`。
 - 处理 `CHAINED` / `EARLY_CONTINUE` 与 subagent 关联变更时，必须补脱敏回归夹具，避免破坏历史回填与压缩恢复。
 - 提交输入后补按回车，只在原生证据（实时轨迹多出用户步骤或离开空闲、状态行报告忙碌或待确认）都显示 agy 还没收下、且最后一条边框线下没有编号选项（`send.ts#choiceOpen`）时才按；画面上「输入框还留着这条」不够（`send.ts#inputTaken`）。agy 收下输入后会把这条回显在两条边框线之间，读起来像输入框里还有；模型回得快时，工具确认在第一次回车后约 180 ms 弹在下面，原生状态比画面晚到 200 ms 以上，补按的回车会选中「1. Yes」（1.5.22、1.5.23）。
+- 输入撤回（`send.ts#withdrawBeforeSubmit`）只允许在首次按下 Enter **之前**（图片/文本粘贴未确认，且确认前台空闲、无额外附件残留、未产生对话且 composer 为空或经清空后静止无变动）退回 `NATIVE_INPUT_NOT_TAKEN`；一旦按过 Enter 绝不撤回。
+- 清空 Antigravity composer（`composer.ts#wipeComposer`）严禁发送 `C-c`（`agy 1.5.18` 连按两次 `C-c` 会直接退出），须在交互锁下先校验 `composer.ts#editableComposer`，再逐轮发送 `C-u`、`C-k`、`BSpace`。
+- 只读恢复核对（`backend.ts#checkInputRelease`）不能因终端抽屉开关导致的 `epoch` 递增而永久拒收；改为在屏读前后核对进程归属（`runtime.ts#owned`）、当前终端 `epoch` 与会话绑定，且首轮未绑定 `nativeSessionId` 时同样可基于启动 nonce 核对放行。
 
 ## 外部行为
 
@@ -27,3 +30,5 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 ## 排障
 
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并运行 `npx vitest run plugins/riffet/antigravity`。
+- 首条消息卡在 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#checkInputRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定原生会话且空闲可清空与真实未确认提交）及 `send.ts#withdrawBeforeSubmit`。
+- 终端已报错回到空闲却一直卡在「发送中」循环重试：多为 agy 在终端弹出体验反馈提示（`How's the CLI experience so far? … [0] Skip`）、菜单或草稿占住输入框，`runtime.ts#nativeStatus` 仍报 `idle` 而 `send.ts` 反复因 `!emptyComposer(screen)` 抛 `CLI_INTERACTION_REQUIRED`。现启动配置默认写入 `showFeedbackSurvey: false`（`config.ts#prepare`），且 `send.ts` 遇空闲终端输入框被占时经 `poll.ts#blockOnTerminal` 发布 `phase: 'attention'` 与 `requiredAction: { reason: 'terminal', target: 'terminal' }`，待终端恢复空输入框后自动继续派发。

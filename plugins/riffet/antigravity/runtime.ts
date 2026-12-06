@@ -30,6 +30,7 @@ export interface Launch extends PreparedAgySession {
 
 export interface Runtime {
   configBlocked?: 'draft';
+  terminalBlocked?: boolean;
   failure?: string;
   ownershipMisses?: number;
   cancelling?: boolean;
@@ -168,7 +169,9 @@ export function changed(hub: Hub, runtime: Runtime): void {
   runtime.host.transcript.wake(runtime.context.session.id);
   const connected = runtime.status.connection?.state === 'connected';
   const stoppable =
-    connected && (['busy', 'attention'].includes(runtime.status.phase) || (runtime.status.activity?.background ?? 0) > 0);
+    connected &&
+    ((['busy', 'attention'].includes(runtime.status.phase) && !runtime.status.requiredAction) ||
+      (runtime.status.activity?.background ?? 0) > 0);
   const notice = connected ? configNotice(runtime) : undefined;
   runtime.status.runtimeControl =
     stoppable || notice

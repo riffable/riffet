@@ -598,7 +598,7 @@ export class SessionActor {
       }
       if (['CLI_BUSY', 'CLI_INTERACTION_REQUIRED', 'TERMINAL_INTERACTION_BUSY', 'TERMINAL_INTERACTION_STALE', 'TERMINAL_CONTROL_STALE', 'TERMINAL_DETACHED', 'DISPATCH_STOPPED', 'NATIVE_INTERRUPT_IN_PROGRESS', 'NATIVE_LAUNCH_ABORTED'].includes(code)) {
         const { blockedAt: since, ...timings } = run.native?.timings ?? {};
-        const blockedAt = code === 'CLI_BUSY' && !this.runningTurn(run.sessionId) ? since ?? now() : undefined;
+        const blockedAt = (code === 'CLI_BUSY' || code === 'CLI_INTERACTION_REQUIRED') && !this.runningTurn(run.sessionId) ? since ?? now() : undefined;
         const limit = this.options.busyLimitMs ?? CLI_BUSY_LIMIT_MS;
         // Why the backend turned the message back. Without it a run that waited for minutes leaves no trace of which check held it.
         const diagnostic = { code, message: redactSensitiveText(message).slice(0, 1000), stage: 'waiting', at: new Date().toISOString() };
@@ -725,7 +725,7 @@ export class SessionActor {
       this.lastStatusIdle = idle;
       // A startup can first look busy and then reveal a setup prompt. Time spent waiting for
       // the user must not expire the first retry when the CLI reconnects after that prompt.
-      if (message.status.phase === 'attention' && message.status.requiredAction) {
+      if (message.status.phase === 'attention' && (message.status.requiredAction || message.status.interaction)) {
         for (const run of this.store.listUnfinishedNativeRuns(sessionId)) {
           if (run.native?.delivery !== 'queued' || run.native.timings?.blockedAt === undefined) continue;
           const { blockedAt: _blockedAt, ...timings } = run.native.timings;

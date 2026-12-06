@@ -1,8 +1,8 @@
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { waitFor } from '@riffet/plugin-api/kit';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { BRIDGE_PLUGIN, bridgePluginDir, readJson } from './bridge.js';
-import { composerText, emptyComposer, sha } from './composer.js';
+import { composerText, editableComposer, emptyComposer, sha, wipeComposer } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { AGY_ID, type AgyRecord } from './protocol.js';
 import { matchesLaunchWorkspace, nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
@@ -25,14 +25,11 @@ type Control = Parameters<Parameters<AgentHost['terminals']['interact']>[1]>[0];
 
 const MCP_VIEW_WAIT_MS = 2_000;
 const MCP_LOAD_WAIT_MS = 3_000;
+const MCP_CLOSE_SETTLE_MS = 100;
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-async function until(check: () => Promise<boolean>, timeout: number): Promise<boolean> {
-  for (const deadline = Date.now() + timeout; ; ) {
-    if (await check()) return true;
-    if (Date.now() >= deadline) return false;
-    await delay(150);
-  }
-}
+const until = async (check: () => Promise<boolean>, timeoutMs: number): Promise<boolean> =>
+  Boolean(await waitFor(check, { timeoutMs, intervalMs: 150 }));
 
 /**
  * agy (1.5.10) starts the MCP servers of an `--add-dir` plugin only when its MCP view opens or a message
@@ -40,13 +37,18 @@ async function until(check: () => Promise<boolean>, timeout: number): Promise<bo
  */
 async function startPluginServers(runtime: Runtime, control: Control): Promise<void> {
   await control.paste('/mcp', false);
-  if (!(await until(async () => composerText(await control.screen()).trim() === '/mcp', MCP_VIEW_WAIT_MS)))
+  if (!(await until(async () => composerText(await control.screen()).trim() === '/mcp', MCP_VIEW_WAIT_MS))) {
+    await wipeComposer(control);
     throw runtime.host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity has not confirmed the pasted input', 409);
+  }
   await control.keys(['Enter']);
   await until(async () => /MCP Servers/.test((await control.screen()) ?? ''), MCP_VIEW_WAIT_MS);
   await control.keys(['Escape']);
-  if (!(await until(async () => emptyComposer(await control.screen()), MCP_VIEW_WAIT_MS)))
+  if (!(await until(async () => emptyComposer(await control.screen()), MCP_VIEW_WAIT_MS))) {
+    await control.keys(['Escape']).catch(() => undefined);
+    if (editableComposer(await control.screen().catch(() => undefined))) await wipeComposer(control);
     throw runtime.host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
+  }
 }
 
 /** Riffet's MCP tools must be loaded in agy before input is pasted, or the turn starts without them. */
@@ -63,6 +65,7 @@ export async function mcpReady(runtime: Runtime, control: Control): Promise<void
   let { inventory, server } = await states();
   if (!server && inventory.isLoading !== true && !privateRoot(runtime.launch)) {
     await startPluginServers(runtime, control);
+    await pause(MCP_CLOSE_SETTLE_MS);
     await until(async () => {
       ({ inventory, server } = await states());
       return server?.status === 'MCP_SERVER_STATUS_READY' || server?.status === 'MCP_SERVER_STATUS_ERROR';

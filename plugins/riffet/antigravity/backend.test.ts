@@ -25,6 +25,7 @@ const trajectoryId = '22222222-2222-2222-2222-222222222222';
 const otherId = '33333333-3333-3333-3333-333333333333';
 const directories: string[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
@@ -769,4 +770,283 @@ it('stays idle with background activity (never stuck in starting) when foregroun
   expect(f.runtime.status.activity).toEqual({ compacting: false, background: 1 });
   expect(f.runtime.status.runtimeControl?.actions?.map((action: { id: string }) => action.id)).toContain('stop-current');
   f.runtime.stream?.abort();
+});
+
+it('releases or auto-releases an unidentified Turn-1 uncertain input even after terminal drawer epoch drift', async () => {
+  const f = await fixture();
+  delete f.context.session.nativeSessionId;
+  f.runtime.snapshot = undefined;
+  await f.status({ conversation_id: '', agent_state: 'idle' });
+  hub(f.backend).runtimes.set('session', f.runtime);
+  f.host.transcript.drain = vi.fn(async () => {});
+  let screen = '────────\n>\n────────';
+  let terminalEpoch = 4;
+  f.host.terminals.screen = vi.fn(async () => screen);
+  f.host.terminals.get = vi.fn(async () => ({ id: 'terminal', state: 'running' as const, epoch: terminalEpoch }));
+  const turn1Boundary = JSON.stringify({
+    version: 1,
+    root: f.geminiDir,
+    nonce: f.runtime.launch.nonce,
+    users: [],
+  });
+  const turn1Run: AgentRunRef = {
+    id: 'run-turn1',
+    sessionId: 'session',
+    commandId: 'cmd-turn1',
+    state: 'interrupted',
+    delivery: 'uncertain',
+    renderedText: 'First turn prompt',
+    inputSentAt: Date.parse('2026-11-13T00:00:00Z'),
+    nativeInputBoundary: turn1Boundary,
+  };
+
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(true);
+  expect(await f.backend.canReleaseAfterLaterTurn(f.host, f.context, turn1Run)).toBe(false);
+
+  // Numbered confirmation under the composer, non-empty composer, wrong nonce, or lost ownership blocks release.
+  screen = '────────\n>\n────────\n> 1. Yes';
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(false);
+  screen = '────────\n> residual draft\n────────';
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(false);
+  screen = '────────\n>\n────────';
+  expect(
+    await f.backend.canReleaseInput(f.host, f.context, {
+      ...turn1Run,
+      nativeInputBoundary: JSON.stringify({ version: 1, root: f.geminiDir, nonce: 'wrong-nonce', users: [] }),
+    }),
+  ).toBe(false);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([]);
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(false);
+
+  // Once a later conversation/turn completes on that runtime without the Turn-1 prompt, auto-release succeeds.
+  f.context.session.nativeSessionId = conversationId;
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  const laterUser = {
+    ...user('later-exec', 0, 'Second turn prompt'),
+    metadata: {
+      executionId: 'later-exec',
+      createdAt: '2026-11-13T00:05:00Z',
+      sourceTrajectoryStepInfo: { trajectoryId, stepIndex: 0, cascadeId: conversationId },
+    },
+  };
+  f.runtime.snapshot = {
+    ...snapshot([laterUser]),
+    executors: [{ executionId: 'later-exec', terminationReason: 'TERMINATION_REASON_NO_TOOL_CALL', lastStepIdx: 0 }],
+  };
+  expect(await f.backend.canReleaseAfterLaterTurn(f.host, f.context, turn1Run)).toBe(true);
+});
+
+async function runFake<T>(task: Promise<T>, maxMs = 20_000): Promise<T> {
+  let settled = false;
+  void task.then(() => { settled = true; }, () => { settled = true; });
+  for (let elapsed = 0; !settled && elapsed < maxMs; elapsed += 40) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(40);
+  }
+  return await task;
+}
+
+it('settles Turn-1 interrupt cleanly when exited or when no conversation bound without sending Ctrl-C', async () => {
+  const f = await fixture();
+  delete f.context.session.nativeSessionId;
+  f.runtime.snapshot = undefined;
+  await f.status({ conversation_id: '', agent_state: 'idle' });
+
+  // Case 1: terminal already exited before interrupt ran.
+  vi.mocked(required).mockClear();
+  vi.mocked(f.host.terminals.get).mockResolvedValueOnce({ id: 'terminal', state: 'exited', epoch: 1 });
+  await expect(f.backend.interrupt(f.host, f.context)).resolves.toBeUndefined();
+  expect(required).not.toHaveBeenCalled();
+
+  // Case 2: runtime is alive and idle with no bound cascade and an unsubmitted residual draft.
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  f.pending.push({
+    id: 'run-turn1',
+    sessionId: 'session',
+    commandId: 'cmd-turn1',
+    state: 'interrupted',
+    delivery: 'uncertain',
+    nativeInputBoundary: JSON.stringify({ version: 1, root: f.geminiDir, nonce: f.runtime.launch.nonce, users: [] }),
+  });
+  let screen = '────────\n> leftover draft\n────────';
+  const pressedKeys: string[][] = [];
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({
+      screen: async () => screen,
+      paste: vi.fn(),
+      keys: vi.fn(async (keys: string[]) => {
+        pressedKeys.push(keys);
+        if (keys.includes('BSpace') || keys.includes('C-u')) screen = '────────\n>\n────────';
+      }),
+    } as any),
+  );
+
+  await expect(runFake(f.backend.interrupt(f.host, f.context))).resolves.toBeUndefined();
+  expect(pressedKeys.flat()).not.toContain('C-c');
+  expect(pressedKeys.flat()).toContain('C-u');
+  expect(f.runtime.rpc.call).not.toHaveBeenCalled();
+
+  // Case 3: an already-released Turn-1 run does not make CLI_BUSY block stopping before Turn 2 starts.
+  f.pending[0]!.queueReleasedAt = new Date().toISOString();
+  vi.mocked(f.host.terminals.interact).mockClear();
+  await f.status({ conversation_id: '', agent_state: 'initializing' });
+  f.runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
+  f.runtime.rpc = undefined as any;
+  await expect(f.backend.interrupt(f.host, f.context)).resolves.toBeUndefined();
+  expect(f.host.terminals.interact).not.toHaveBeenCalled();
+});
+
+it('waits past brief paste redraws and withdraws pre-Enter unconfirmed pastes via NATIVE_INPUT_NOT_TAKEN without C-c or Enter', async () => {
+  const makeRequest = (id: string, text: string, attachmentIds: string[] = []): AgentSendRequest => ({
+    context: undefined as any,
+    runId: `run-${id}`,
+    commandId: `cmd-${id}`,
+    input: { text, context: [], attachmentIds },
+    config: { mode: 'agent' },
+  });
+
+  // 1. Delayed paste lands just before the 4 s paste window ends -> proceeds cleanly to Enter.
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let screen = '────────\n>\n────────';
+    let checks = 0;
+    const paste = vi.fn(async () => {});
+    const keys = vi.fn(async (pressed: string[]) => {
+      if (pressed.includes('Enter')) screen = '────────\n>\n────────';
+    });
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => {
+          checks += 1;
+          if (checks >= 10 && !keys.mock.calls.length) screen = '────────\n> Delayed prompt\n────────';
+          return screen;
+        },
+        paste,
+        keys,
+      } as any),
+    );
+    const req = { ...makeRequest('delayed', 'Delayed prompt'), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).resolves.toEqual({ state: 'submitted' });
+    expect(paste).toHaveBeenCalledTimes(1);
+    expect(keys.mock.calls).toEqual([[['Enter']]]);
+  }
+
+  // 2. Pre-Enter text paste never lands, clears partial draft without C-c, and throws NATIVE_INPUT_NOT_TAKEN.
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    delete f.context.session.nativeSessionId;
+    f.runtime.snapshot = undefined;
+    await f.status({ conversation_id: '', agent_state: 'idle' });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let screen = '────────\n>\n────────';
+    const pressed: string[][] = [];
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => screen,
+        paste: vi.fn(async () => { screen = '────────\n> partial clip\n────────'; }),
+        keys: vi.fn(async (keys: string[]) => {
+          pressed.push(keys);
+          if (keys.includes('C-u')) screen = '────────\n>\n────────';
+        }),
+      } as any),
+    );
+    const req = { ...makeRequest('withdraw', 'Full prompt never landed'), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(pressed.flat()).not.toContain('Enter');
+    expect(pressed.flat()).not.toContain('C-c');
+    expect(pressed.flat()).toContain('C-u');
+  }
+
+  // 3. Attached media leftover or post-Enter timeout stays AGY_INPUT_UNCONFIRMED (never NATIVE_INPUT_NOT_TAKEN).
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    f.host.readAttachment = vi.fn(async (id: string) => ({
+      attachment: { id, mimeType: 'image/png', name: `${id}.png`, path: join(f.root, 'uploads', `${id}.png`) },
+      data: new Uint8Array([1, 2, 3]),
+    })) as any;
+    let pastes = 0;
+    let screen = '────────\n>\n────────';
+    const pressed: string[][] = [];
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => screen,
+        paste: vi.fn(async () => {
+          pastes += 1;
+          if (pastes === 1) screen = '────────\n> 1 media attached\n────────';
+        }),
+        keys: vi.fn(async (keys: string[]) => { pressed.push(keys); }),
+      } as any),
+    );
+    const req = { ...makeRequest('img-leftover', 'with two images', ['img1', 'img2']), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
+    expect(pressed.flat()).not.toContain('Enter');
+  }
+
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let screen = '────────\n>\n────────';
+    const pressed: string[][] = [];
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => screen,
+        paste: vi.fn(async (text: string) => { screen = `────────\n> ${text}\n────────`; }),
+        keys: vi.fn(async (keys: string[]) => { pressed.push(keys); }),
+      } as any),
+    );
+    const req = { ...makeRequest('post-enter', 'Stuck after Enter'), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
+    expect(pressed.flat()).toContain('Enter');
+  }
+});
+
+it('surfaces terminal attention when an idle composer is blocked by a feedback survey or dialog and clears once empty', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const survey = [
+    '⚠ agent executor error: generating and executing: Error 502',
+    '',
+    " How's the CLI experience so far? Help us improve:",
+    ' [1] Good  [2] Fine  [3] Bad  [0] Skip',
+    '',
+    '? for shortcuts',
+  ].join('\n');
+  let screenText = survey;
+  f.host.terminals.screen = vi.fn(async () => screenText);
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ screen: async () => screenText, paste: vi.fn(), keys: vi.fn() } as any),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context,
+    runId: 'run-blocked',
+    commandId: 'cmd-blocked',
+    input: { text: 'Continue', context: [], attachmentIds: [] },
+    config: { mode: 'agent' },
+  } as AgentSendRequest)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+  expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
+  expect(f.runtime.status).toMatchObject({
+    phase: 'attention',
+    requiredAction: { reason: 'terminal', target: 'terminal' },
+  });
+  expect(f.runtime.status.runtimeControl?.actions).toBeUndefined();
+
+  // Polling while still blocked keeps attention; once the user clears the survey, idle resumes.
+  await poll(h, f.runtime);
+  expect(f.runtime.status).toMatchObject({
+    phase: 'attention',
+    requiredAction: { reason: 'terminal', target: 'terminal' },
+  });
+  screenText = '────────\n>\n────────';
+  await poll(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  clearTimeout(f.runtime.timer);
 });

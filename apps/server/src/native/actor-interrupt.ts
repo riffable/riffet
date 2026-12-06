@@ -107,10 +107,12 @@ function mayReleaseInput(
   return Boolean(native && native.delivery === 'uncertain' && !native.queueReleasedAt
     && !session.archivedAt && !deps.getInterrupting() && !deps.workspaceReserved(session)
     && idleForRecovery(status)
-    && native.nativeSessionId && native.nativeSessionId === session.nativeSessionId
-    && (options.allowRecreatedTerminal
-      ? Boolean(session.terminalId) && (!native.backendId || native.backendId === session.backendId)
-      : (!native.terminalId || native.terminalId === session.terminalId)));
+    && (native.nativeSessionId
+      ? native.nativeSessionId === session.nativeSessionId && (options.allowRecreatedTerminal
+        ? Boolean(session.terminalId) && (!native.backendId || native.backendId === session.backendId)
+        : (!native.terminalId || native.terminalId === session.terminalId))
+      : Boolean(session.terminalId) && (!native.backendId || native.backendId === session.backendId)
+        && native.terminalId === session.terminalId));
 }
 
 /** Automatically releases a non-steer uncertain send once the backend proves a later turn completed. */

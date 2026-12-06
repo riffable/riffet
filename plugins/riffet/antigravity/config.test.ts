@@ -99,6 +99,7 @@ describe('Antigravity launch configuration', () => {
       customModelsConfig: { customModels: { mine: { modelName: 'mine' }, 'gateway-model': { modelName: 'gateway-model' } } },
       queuedMessages: 'queue',
       altScreenMode: 'always',
+      showFeedbackSurvey: false,
       agentMode: 'plan',
       toolPermission: 'request-review',
     });

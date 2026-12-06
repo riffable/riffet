@@ -16,7 +16,7 @@ import {
   AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentModelQuery,
   type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
-import { emptyComposer, sameInput } from './composer.js';
+import { choiceOpen, emptyComposer, sameInput } from './composer.js';
 import { agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
 import { streamAgyDiscussion } from './discussion.js';
 import { AntigravityExternalSessions } from './external.js';
@@ -29,7 +29,7 @@ import { capabilities, extensionLayout } from './metadata.js';
 import { listModels } from './models.js';
 import { AGY_PROTOCOL_VERSION, AGY_STEER_MIN_VERSION, AGY_TESTED_VERSION, agyConversationId, agyRecord, composerInput, type AgyRecord } from './protocol.js';
 import { interaction, respond } from './respond.js';
-import { detach, idle, loadContext, nativeStatus, sessionRoot, waiting, type Hub } from './runtime.js';
+import { detach, idle, loadContext, nativeStatus, owned, sessionRoot, waiting, type Hub } from './runtime.js';
 import { send } from './send.js';
 import { claimAgySteer, steer, steerReceipts } from './steer.js';
 import { AgySteerHookServer } from './steer-hooks.js';
@@ -367,6 +367,7 @@ export class AntigravityBackend implements AgentBackend {
       if (boundRoot !== launchRoot) return false;
       if (boundary.id && boundary.id !== session.nativeSessionId) return false;
       if (run.nativeSessionId && run.nativeSessionId !== session.nativeSessionId) return false;
+      if (!session.nativeSessionId && typeof boundary.nonce === 'string' && boundary.nonce !== runtime.launch.nonce) return false;
 
       if (
         runtime.status.phase !== 'idle' ||
@@ -418,20 +419,33 @@ export class AntigravityBackend implements AgentBackend {
       }
 
       const terminal = await host.terminals.get(session.terminalId);
-      if (!terminal || terminal.state === 'exited' || terminal.epoch !== runtime.launch.epoch || (requireLaterTurn && terminal.ownerId)) {
+      const terminalView = host.view.terminal?.(session.terminalId);
+      // Opening and closing the terminal drawer bumps epoch, so verify current binding and live process ownership instead.
+      if (
+        !terminal ||
+        terminal.state === 'exited' ||
+        (terminalView?.sessionId && terminalView.sessionId !== session.id) ||
+        (terminalView?.projectId && terminalView.projectId !== session.projectId) ||
+        (requireLaterTurn && terminal.ownerId)
+      ) {
         return false;
       }
+      await owned(runtime);
       const screen = await host.terminals.screen(session.terminalId, { fresh: true });
-      if (!screen || !emptyComposer(screen)) return false;
+      if (!screen || !emptyComposer(screen) || choiceOpen(screen)) return false;
       if (host.dialogs.isResponding?.(session.terminalId)) return false;
       if (await host.dialogs.current?.(sessionId)) return false;
 
-      // Re-verify terminal epoch, session binding, and idle state after screen capture.
+      // Re-verify terminal epoch, live ownership, session binding, and idle state after screen capture.
+      await owned(runtime);
       const latestTerminal = await host.terminals.get(session.terminalId);
+      const latestTerminalView = host.view.terminal?.(session.terminalId);
       if (
         !latestTerminal ||
         latestTerminal.state === 'exited' ||
         latestTerminal.epoch !== terminal.epoch ||
+        (latestTerminalView?.sessionId && latestTerminalView.sessionId !== session.id) ||
+        (latestTerminalView?.projectId && latestTerminalView.projectId !== session.projectId) ||
         (requireLaterTurn && latestTerminal.ownerId)
       ) {
         return false;
