@@ -5187,6 +5187,13 @@
         }
       },
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
       "transcript": "ok",
@@ -5431,6 +5438,13 @@
         },
         "command": {
           "name": "text"
+        },
+        "modelFallback": {
+          "model": "text",
+          "originalModel": "text",
+          "trigger": "text",
+          "scope": "text",
+          "reason": "text"
         }
       }
     ],
@@ -5694,6 +5708,13 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
       "profilePending": true,
@@ -5961,6 +5982,13 @@
         }
       },
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
       "transcript": "ok",
@@ -6339,6 +6367,13 @@
         },
         "command": {
           "name": "text"
+        },
+        "modelFallback": {
+          "model": "text",
+          "originalModel": "text",
+          "trigger": "text",
+          "scope": "text",
+          "reason": "text"
         }
       }
     ]
@@ -6755,6 +6790,13 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
       "profilePending": true,
@@ -6962,6 +7004,13 @@
       },
       "command": {
         "name": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
       }
     },
     "subagent": {
@@ -7177,6 +7226,13 @@
       },
       "command": {
         "name": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
       }
     }
   },

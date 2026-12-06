@@ -1,11 +1,12 @@
 import { isAbsolute } from 'node:path';
-import type { FileSnapshotRecord, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
+import type { FileSnapshotRecord, NativeModelFallback, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
 import { describeCommandActions } from '../../../../../packages/timeline/src/toolTitle.js';
 import { canServeSessionImage } from '../../timeline/media.js';
 import { commandActions } from '../shared/command-actions.js';
 import { isImagePath, toolImageContent } from '../shared/tool-images.js';
 import { ClaudeActivities, commandNameOf, exitCodeOf, localCommandOutput, noticeRowKind, shellInputOf, shellOutputOf, taskNotification, type ClaudeActivityHooks } from './activity.js';
-import { clip, record, recordedImageBytes, string, INTERRUPTED_MARKER, claudeApiFailure, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt, toolResultImages, toolResultsOf } from './rows.js';
+import { sameConcreteClaudeModel } from './models.js';
+import { clip, record, recordedImageBytes, string, INTERRUPTED_MARKER, claudeApiFailure, claudeModelFallback, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt, toolResultImages, toolResultsOf } from './rows.js';
 
 /** Edits are whole-file sized: `Write` sends the file's full text. Matches the other backends' limit. */
 export const EDIT_LIMIT = 256 * 1024;
@@ -56,7 +57,7 @@ export interface ToolCall { name: string; input: Record<string, unknown>; runId?
 export interface ClaudeTask { id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; }
 
 /** `turnPromptId` is the CLI prompt id of the row that opened `turnId`, kept even when its rows carry no `nativeTurnId`. */
-export interface MapperState { nativeTurnId?: string; turnId?: string; turnPromptId?: string; turnAt: string; calls: Map<string, ToolCall>; tasks: Map<string, ClaudeTask>; activities?: ClaudeActivities; }
+export interface MapperState { nativeTurnId?: string; turnId?: string; turnPromptId?: string; turnAt: string; calls: Map<string, ToolCall>; tasks: Map<string, ClaudeTask>; activities?: ClaudeActivities; modelFallback?: NativeModelFallback; }
 
 export interface ClaudeTranscriptHooks {
   /** Complete static export; live/browser reads retain their existing payload bounds. */
@@ -355,9 +356,17 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
     if (queued && row.operation === 'remove') state.activities.dequeuedWithoutRow(queued);
     return [];
   }
-  if (type === 'system' && state.activities && !allowSidechain && row.agentId === undefined) {
-    if (row.subtype === 'compact_boundary') return state.activities.compactionBoundary(uuid, record(row.compactMetadata), createdAt, state.turnId);
-    if (row.subtype === 'agents_killed') return state.activities.agentsKilled(createdAt, state.turnId);
+  if (type === 'system' && !allowSidechain && row.agentId === undefined) {
+    const fallback = claudeModelFallback(row);
+    if (fallback) {
+      state.modelFallback = fallback;
+      if (state.activities) return state.activities.modelFallback(uuid, fallback, createdAt, state.turnId);
+      return [];
+    }
+    if (state.activities) {
+      if (row.subtype === 'compact_boundary') return state.activities.compactionBoundary(uuid, record(row.compactMetadata), createdAt, state.turnId);
+      if (row.subtype === 'agents_killed') return state.activities.agentsKilled(createdAt, state.turnId);
+    }
   }
   if (!message) return [];
   const content = message.content;
@@ -558,7 +567,16 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
   // unanswered or interrupted user turn in its history; it is neither model output nor a turn.
   if (isClaudeSyntheticPlaceholder(row)) return [];
   const model = string(message.model);
-  if (model && model !== '<synthetic>') hooks.onModel?.(model);
+  if (model && model !== '<synthetic>') {
+    hooks.onModel?.(model);
+    if (!allowSidechain && row.agentId === undefined && state.modelFallback && !sameConcreteClaudeModel(state.modelFallback.model, model)) {
+      state.modelFallback = undefined;
+    }
+  }
+  const activeFallback = !allowSidechain && row.agentId === undefined ? state.modelFallback : undefined;
+  const fallbackData = activeFallback && model && model !== '<synthetic>'
+    ? { model, ...(activeFallback.originalModel ? { modelFallbackFrom: activeFallback.originalModel } : {}) }
+    : undefined;
   if (!state.turnId) {
     state.turnId = `claude-turn:${uuid}`;
     state.turnAt = createdAt;
@@ -572,7 +590,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
   for (const part of parts) {
     if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
       if (model && model !== '<synthetic>') hooks.onMessageModel?.(base(ordinal).nativeId, model);
-      events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', ...(phase ? { phase } : {}), content: { type: 'text', text: hooks.unbounded ? part.text : clip(part.text) } } });
+      events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', ...(phase ? { phase } : {}), ...fallbackData, content: { type: 'text', text: hooks.unbounded ? part.text : clip(part.text) } } });
       continue;
     }
     if ((part.type === 'thinking' || part.type === 'reasoning') && typeof (part.thinking ?? part.text) === 'string') {
@@ -588,7 +606,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
       const report = part.name === 'SubagentHandback' ? string(input.message) : undefined;
       if (report?.trim()) {
         if (model && model !== '<synthetic>') hooks.onMessageModel?.(base(ordinal).nativeId, model);
-        events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', phase: 'final_answer', content: { type: 'text', text: hooks.unbounded ? report : clip(report) } } });
+        events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', phase: 'final_answer', ...fallbackData, content: { type: 'text', text: hooks.unbounded ? report : clip(report) } } });
         continue;
       }
       events.push({ ...base(ordinal++), type: 'tool_call', data: { sessionUpdate: 'tool_call', toolCallId: part.id, toolName: part.name, status: 'in_progress', ...describeTool(part.name, input, hooks.unbounded) } });

@@ -68,7 +68,7 @@ function projected(event: WorkbenchEvent, projectionKey: string): ProjectedEvent
   return { ...event, projectionKey, sourceEvents: [event] };
 }
 
-const activityKinds = new Set<NativeActivity['kind']>(['compaction', 'background_task', 'local_command']);
+const activityKinds = new Set<NativeActivity['kind']>(['compaction', 'background_task', 'local_command', 'model_fallback']);
 const activityStatuses = new Set<NativeActivity['status']>(['running', 'stopping', 'completed', 'failed', 'stopped', 'unknown']);
 
 /**
@@ -161,9 +161,15 @@ export function messagePhase(event: WorkbenchEvent): 'commentary' | 'final_answe
 
 function mergeTextData(previous: WorkbenchEvent, event: WorkbenchEvent, text: string): WorkbenchEvent['data'] {
   const phase = messagePhase(event) ?? messagePhase(previous);
+  const model = typeof event.data.model === 'string' && event.data.model ? event.data.model
+    : typeof previous.data.model === 'string' && previous.data.model ? previous.data.model : undefined;
+  const modelFallbackFrom = typeof event.data.modelFallbackFrom === 'string' && event.data.modelFallbackFrom ? event.data.modelFallbackFrom
+    : typeof previous.data.modelFallbackFrom === 'string' && previous.data.modelFallbackFrom ? previous.data.modelFallbackFrom : undefined;
   return {
     ...previous.data,
     ...(phase ? { phase } : {}),
+    ...(model ? { model } : {}),
+    ...(modelFallbackFrom ? { modelFallbackFrom } : {}),
     content: { ...(previous.data.content && typeof previous.data.content === 'object' ? previous.data.content as Record<string, unknown> : {}), type: 'text', text },
   };
 }

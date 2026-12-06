@@ -1450,4 +1450,53 @@ describe('Claude system activities', () => {
     await transcript.refresh();
     expect(transcript.activities().filter(item => item.kind === 'compaction').map(item => [item.id, item.status])).toEqual([[hookId, 'completed']]);
   });
+
+  it('tracks model_refusal_fallback as a model_fallback activity and attributes fallback responses until recovery', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-fallback-'));
+    dirs.push(dir);
+    const file = join(dir, 'session.jsonl');
+    const row = (fields: Record<string, unknown>) => ({ sessionId: 's1', isSidechain: false, ...fields });
+    writeFileSync(file, [
+      JSON.stringify(row({ type: 'user', uuid: 'u1', timestamp: at(1), origin: { kind: 'human' }, message: { role: 'user', content: 'first' } })),
+      JSON.stringify(row({ type: 'assistant', uuid: 'a1', timestamp: at(2), message: { id: 'm1', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' } })),
+      JSON.stringify(row({
+        type: 'system', subtype: 'model_refusal_fallback', uuid: 'fb1', timestamp: at(3),
+        level: 'warning', trigger: 'refusal', direction: 'retry', scope: 'session',
+        originalModel: 'claude-opus-5-5', fallbackModel: 'claude-opus-5',
+        content: 'Opus 5.5 flagged this session. Opus 5 is answering instead.',
+        apiRefusalExplanation: 'Automated safeguard check.',
+      })),
+      JSON.stringify(row({ type: 'assistant', uuid: 'a2', timestamp: at(4), message: { id: 'm2', role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'fallback answer' }], stop_reason: 'end_turn' } })),
+    ].map(line => `${line}\n`).join(''));
+
+    const transcript = new ClaudeTranscript(session, 's1');
+    await transcript.setFile(file);
+    await transcript.refresh();
+
+    expect(transcript.modelFallback).toEqual({
+      model: 'claude-opus-5',
+      originalModel: 'claude-opus-5-5',
+      trigger: 'refusal',
+      scope: 'session',
+      reason: 'Opus 5.5 flagged this session. Opus 5 is answering instead.\n\nAutomated safeguard check.',
+    });
+    const fallbackActivity = transcript.activities().find(item => item.kind === 'model_fallback');
+    expect(fallbackActivity).toMatchObject({
+      kind: 'model_fallback',
+      status: 'completed',
+      title: 'Opus 5.5 → Opus 5',
+      modelFallback: { model: 'claude-opus-5', originalModel: 'claude-opus-5-5', trigger: 'refusal', scope: 'session' },
+    });
+    const chunks = transcript.allEvents().filter(event => event.type === 'agent_message_chunk');
+    expect(chunks.map(chunk => [chunk.data.content, chunk.data.model, chunk.data.modelFallbackFrom])).toEqual([
+      [{ type: 'text', text: 'ok' }, undefined, undefined],
+      [{ type: 'text', text: 'fallback answer' }, 'claude-opus-5', 'claude-opus-5-5'],
+    ]);
+
+    // A later response on the original model clears active fallback status while keeping history intact.
+    appendFileSync(file, `${JSON.stringify(row({ type: 'assistant', uuid: 'a3', timestamp: at(5), message: { id: 'm3', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'recovered' }], stop_reason: 'end_turn' } }))}\n`);
+    await transcript.refresh();
+    expect(transcript.modelFallback).toBeUndefined();
+    expect(transcript.allEvents().filter(event => event.type === 'agent_message_chunk').at(-1)?.data.model).toBeUndefined();
+  });
 });

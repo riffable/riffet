@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { ModelStatus, NativeBackendUsage } from '@contracts';
-import { IconCheck, IconChevronDown, IconRotateCw, IconSearch, IconServer } from '@/components/icons';
+import type { ModelStatus, NativeBackendUsage, NativeModelFallback } from '@contracts';
+import { IconCheck, IconChevronDown, IconRotateCw, IconSearch, IconServer, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Segmented, Switch, Spinner, StatusDot } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { contextChoices, isOn, optionLabel, paramHint, paramKind, paramTitle, selectionTags, toggledValue, type ModelParam, type ParamKind } from '@/lib/models';
+import { contextChoices, displayModelLabel, isOn, optionLabel, paramHint, paramKind, paramTitle, selectionTags, toggledValue, type ModelParam, type ParamKind } from '@/lib/models';
 export { selectionTags };
 import { cn } from '@/lib/utils';
 import { useUsage, type UsageTarget } from '@/lib/usage-store';
@@ -301,13 +301,15 @@ function PickerScrollSync({ listRef, agentsRef, runnersRef, providersRef, active
   return null;
 }
 
-export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel }: {
+export function ModelPicker({ models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel, modelFallback }: {
   models: Choice[];
   placeholder?: string;
   value?: string;
   params?: ModelParam[];
   onChange: (id: string) => void;
   onParamChange?: (id: string, value: string) => void;
+  /** Active fallback/downgrade reported by the provider while keeping the user's configured selection. */
+  modelFallback?: NativeModelFallback;
   disabled?: boolean;
   /** Shows a spinner in the trigger once the catalog has been arriving for a while; a quick read shows nothing. */
   loading?: boolean;
@@ -460,6 +462,16 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const current = models.find((model) => model.id === value);
   const currentAlternate = alternateOptions?.find((option) => option.id === alternateValue);
   const label = currentAlternate?.label ?? selectionLabel ?? current?.label ?? (value || shownPlaceholder);
+  const fallbackActualLabel = modelFallback
+    ? (models.find((model) => bareModelId(model.id, activeProviderId) === modelFallback.model)?.label ?? displayModelLabel(modelFallback.model))
+    : undefined;
+  const fallbackOriginalLabel = modelFallback?.originalModel
+    ? (models.find((model) => bareModelId(model.id, activeProviderId) === modelFallback.originalModel)?.label ?? displayModelLabel(modelFallback.originalModel))
+    : undefined;
+  const fallbackSummary = fallbackActualLabel
+    ? (fallbackOriginalLabel ? t`已由 ${fallbackOriginalLabel} 降级为 ${fallbackActualLabel}` : t`当前已切换为 ${fallbackActualLabel}`)
+    : undefined;
+  const triggerLabel = fallbackActualLabel ?? label;
   const catalogError = error?.trim();
   const presentedCatalogError = catalogError ? presentFailure(catalogError) : undefined;
   const failure = presentedCatalogError ? t`无法读取模型列表：${presentedCatalogError.title}` : undefined;
@@ -472,13 +484,14 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const retryTitle = retryOnly && !loading ? failure ?? t`没有可用模型` : undefined;
   const tags = selectionTags(params);
   const paramTags = [tags.effort, tags.fast && 'Fast', tags.max && 'MAX', tags.context].filter((tag): tag is string => Boolean(tag));
-  const summaryTip = paramTags.length ? [label, ...paramTags].join(' · ') : undefined;
+  const summaryTip = paramTags.length ? [triggerLabel, ...paramTags].join(' · ') : undefined;
   const shows = useSessionViewShows();
   const triggerTags = paramsInTrigger && !inlineParams
     ? [shows('composerEffort') && tags.effort, shows('composerFast') && tags.fast && 'Fast', shows('composerMax') && tags.max && 'MAX', shows('composerContextWindow') && tags.context].filter((tag): tag is string => Boolean(tag))
     : [];
   const alternateSummary = alternateValue ? [label, currentAlternate?.description].filter(Boolean).join(' · ') : undefined;
-  const triggerTip = retryTitle ?? failure ?? alternateSummary ?? summaryTip;
+  const fallbackTip = fallbackSummary ? [fallbackSummary, ...paramTags].join(' · ') : undefined;
+  const triggerTip = retryTitle ?? failure ?? fallbackTip ?? alternateSummary ?? summaryTip;
   const selectedEffort = params.find((param) => paramKind(param) === 'effort')?.value;
   const sorted = useMemo(() => [...params].sort((a, b) => kindOrder[paramKind(a)] - kindOrder[paramKind(b)]), [params]);
   const filtered = useMemo((): PickerChoice[] => {
@@ -814,6 +827,23 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     return () => cancelAnimationFrame(frame);
   }, [open, providerColumn, listId, side, loading, usageLoading, usage, previewIsActive, footerCount]);
 
+  const fallbackBanner = modelFallback && previewIsActive && fallbackSummary ? (
+    <div role="status" className={cn('flex shrink-0 items-start gap-2 bg-warning/10 px-3 py-2 text-xs text-fg-2', inlineParams ? 'rounded-xl' : 'edge-b')}>
+      <IconTriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
+      <div className="min-w-0 flex-1">
+        <div className="font-medium text-fg">{fallbackSummary}</div>
+        {modelFallback.reason && (
+          inlineParams
+            ? <p className="mt-0.5 break-words text-2xs leading-relaxed text-fg-3">{modelFallback.reason}</p>
+            : <Tip label={<span className="block max-h-60 overflow-y-auto whitespace-pre-wrap break-words">{modelFallback.reason}</span>} side="top">
+                <p className="mt-0.5 line-clamp-2 text-2xs leading-snug text-fg-3">{modelFallback.reason}</p>
+              </Tip>
+        )}
+      </div>
+    </div>
+  ) : null;
+  const hasFallbackSpace = Boolean(!inlineParams && modelFallback);
+
   // On mobile the sheet needs its own scroll lock; on desktop let Popover inherit modal state when inside a Dialog.
   const picker = (
     <Popover modal={isMobile || undefined} open={open} onOpenChange={(next) => { if (next) startOpen(); setOpen(next); }}>
@@ -821,22 +851,23 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
         <PopoverTrigger
           data-model-picker
           aria-label={retryOnly ? t`重新加载模型列表` : alternateChoices ? t`选择成员或模型` : t({ message: '选择模型', context: 'session-model-picker-label' })}
-          aria-description={retryTitle ?? failure ?? alternateSummary ?? (paramTags.length ? paramTags.join(' · ') : undefined)}
+          aria-description={retryTitle ?? failure ?? fallbackTip ?? alternateSummary ?? (paramTags.length ? paramTags.join(' · ') : undefined)}
           aria-busy={loading || undefined}
           disabled={disabled || (!models.length && !retryOnly && !failure && !picksAgent && !agentColumn && !providers?.length && !alternateOptions?.length)}
           // With nothing to list the trigger opens no popup.
           {...(retryOnly ? { 'aria-haspopup': undefined, 'aria-expanded': undefined, 'aria-controls': undefined, 'aria-disabled': retryHeld || undefined } : {})}
           // Radix skips its toggle for a prevented click, so an empty list is read again instead of opened.
           onClick={retryOnly ? (event) => { event.preventDefault(); if (!retryHeld) onRetry?.(); } : undefined}
-          className={cn('group/model inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg', inlineParams && mobilePickerTriggerClass, !models.length && failure && 'text-danger hover:text-danger', retryHeld && 'opacity-60 hover:bg-transparent', className)}
+          className={cn('group/model inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg', inlineParams && mobilePickerTriggerClass, !models.length && failure && 'text-danger hover:text-danger', modelFallback && 'text-warning hover:text-warning data-[state=open]:text-warning', retryHeld && 'opacity-60 hover:bg-transparent', className)}
         >
           {currentAlternate?.icon ?? leading}
           <span className={cn('max-w-32 truncate sm:max-w-44', inlineParams && 'min-w-0 flex-1 max-w-none text-left sm:max-w-none', labelClassName)}>
-            {label}
+            {triggerLabel}
             {currentAlternate?.description && <span className="ml-1.5 text-xs text-fg-3">· {currentAlternate.description}</span>}
           </span>
           {triggerTags.length > 0 && <span className="shrink-0 text-xs text-fg-3">· {triggerTags.join(' · ')}</span>}
-          {failure && <StatusDot tone="warning" />}
+          {modelFallback && <IconTriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />}
+          {!modelFallback && failure && <StatusDot tone="warning" />}
           {loading ? waited && <Spinner className="size-3 shrink-0 text-fg-4" /> : retryOnly ? <IconRotateCw aria-hidden className="size-3 shrink-0" /> : null}
         </PopoverTrigger>
       </Tip>
@@ -853,8 +884,8 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
           event.preventDefault();
           contentRef.current?.focus({ preventScroll: true });
         }}
-        style={lockedHeight ? (side === 'bottom' ? { minHeight: `min(${lockedHeight}px, 64dvh, var(--radix-popover-content-available-height, 64dvh))` } : { height: `min(${lockedHeight}px, var(--radix-popover-content-available-height, ${lockedHeight}px))` }) : undefined}
-        className={cn('flex max-h-[min(64dvh,420px,var(--radix-popover-content-available-height,420px))] flex-col', agentColumn ? runnerTier && previewRunners.length ? 'w-[min(820px,calc(100vw-24px))]' : providerTier ? 'w-[min(660px,calc(100vw-24px))]' : 'w-[min(500px,calc(100vw-24px))]' : providerColumn ? 'w-[min(440px,calc(100vw-24px))]' : usageTarget ? 'w-[min(360px,calc(100vw-24px))]' : 'w-[min(300px,calc(100vw-24px))]')}
+        style={lockedHeight ? (side === 'bottom' ? { minHeight: `min(${lockedHeight}px, ${hasFallbackSpace ? '78dvh' : '64dvh'}, var(--radix-popover-content-available-height, ${hasFallbackSpace ? '78dvh' : '64dvh'}))` } : { height: `min(${lockedHeight}px, var(--radix-popover-content-available-height, ${lockedHeight}px))` }) : undefined}
+        className={cn('flex flex-col', hasFallbackSpace ? 'max-h-[min(78dvh,500px,var(--radix-popover-content-available-height,500px))]' : 'max-h-[min(64dvh,420px,var(--radix-popover-content-available-height,420px))]', agentColumn ? runnerTier && previewRunners.length ? 'w-[min(820px,calc(100vw-24px))]' : providerTier ? 'w-[min(660px,calc(100vw-24px))]' : 'w-[min(500px,calc(100vw-24px))]' : providerColumn ? 'w-[min(440px,calc(100vw-24px))]' : usageTarget ? 'w-[min(360px,calc(100vw-24px))]' : 'w-[min(300px,calc(100vw-24px))]')}
       >
         {sourceLabel && (
           <div className="flex shrink-0 items-center gap-1.5 edge-b bg-subtle/40 px-3 py-1.5 text-2xs text-fg-3">
@@ -862,6 +893,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
             <span className="truncate">{sourceLabel}</span>
           </div>
         )}
+        {!inlineParams && fallbackBanner}
         {/* The failure is the active agent's; another one previewed brings its own note in the list. */}
         {failure && previewIsActive && (
           <div role="status" className="flex shrink-0 items-center gap-2 edge-b px-3 py-1.5 text-2xs text-fg-3">
@@ -907,5 +939,5 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
       </PopoverContent>
     </Popover>
   );
-  return inlineParams ? <div className="flex w-full min-w-0 flex-col gap-3">{picker}{controls}</div> : picker;
+  return inlineParams ? <div className="flex w-full min-w-0 flex-col gap-3">{fallbackBanner}{picker}{controls}</div> : picker;
 }

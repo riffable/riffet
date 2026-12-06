@@ -264,6 +264,10 @@ msgstr ""
 msgid "已回退 {0} 个文件"
 msgstr ""
 
+#: src/app/terminal/NativeSession.tsx
+msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "已连接"
 msgstr ""
@@ -282,6 +286,10 @@ msgstr ""
 
 #: src/app/terminal/useNativeSendCommands.ts
 msgid "当前任务暂不接受补充，输入已保留"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "当前已切换为 {fallbackActualLabel}"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx

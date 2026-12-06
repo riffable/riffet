@@ -1,4 +1,5 @@
 import { basename, dirname } from 'node:path';
+import type { NativeModelFallback } from '../../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { samePromptText } from '../../../../../packages/contracts/src/prompt-match.js';
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
@@ -82,6 +83,26 @@ export const STOP_HOOK_FEEDBACK = 'Stop hook feedback:';
  * check runs server-side, and a gateway that does not pass it through leaves each checked action to the user.
  */
 export const AUTO_MODE_UNCHECKED = "Auto mode can't check actions in this session";
+
+/** Parses a `system/model_refusal_fallback` row into the contract's structured fallback state. */
+export function claudeModelFallback(row: ClaudeRow): NativeModelFallback | undefined {
+  if (row.type !== 'system' || row.subtype !== 'model_refusal_fallback') return undefined;
+  const model = string(row.fallbackModel)?.trim();
+  if (!model) return undefined;
+  const originalModel = string(row.originalModel)?.trim() || undefined;
+  const trigger = string(row.trigger)?.trim() || undefined;
+  const scope = string(row.scope)?.trim() || undefined;
+  const parts = [string(row.content)?.trim(), string(row.apiRefusalExplanation)?.trim()]
+    .filter((part): part is string => Boolean(part));
+  const reason = parts.length ? clip(parts.join('\n\n'), 2048) : undefined;
+  return {
+    model,
+    ...(originalModel ? { originalModel } : {}),
+    ...(trigger ? { trigger } : {}),
+    ...(scope ? { scope } : {}),
+    ...(reason ? { reason } : {}),
+  };
+}
 
 /** How a failed turn ends when the CLI gives no words of its own. */
 export const CLAUDE_TURN_FAILED = 'Claude Code could not finish the response.';

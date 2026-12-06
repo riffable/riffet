@@ -2,8 +2,8 @@ import { createContext, Fragment, useContext, useEffect, useState, type ReactNod
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
-import type { AssistantRunSummary, Session } from '@contracts';
-import { IconBrain, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconShieldCheck, IconSparkles, IconSquareKanban, IconTerminal } from '@/components/icons';
+import type { AssistantRunSummary, NativeModelFallback, Session } from '@contracts';
+import { IconBrain, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconShieldCheck, IconSparkles, IconSquareKanban, IconTerminal, IconTriangleAlert } from '@/components/icons';
 import { ActionBar, ActionBarButton } from '@/components/ui/action-bar';
 import { Badge, Spinner, StatusDot } from '@/components/ui/controls';
 import { ListRow, listRowClass, rowReveal } from '@/components/ui/list-row';
@@ -13,6 +13,7 @@ import { api, type ProjectRecord } from '@/lib/api';
 import { agentMarkStyle, backendLabel, sessionBackend } from '@/lib/backends';
 import { copyText } from '@/lib/files';
 import { useFeedbackPulse } from '@/lib/feedback';
+import { displayModelLabel } from '@/lib/models';
 import { isActiveSession, sessionActivityAt } from '@/lib/session-order';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { cn, formatDateTime, relativeTime, tildePath, timeAgo } from '@/lib/utils';
@@ -180,6 +181,8 @@ export interface SessionInfoProps {
   model?: string;
   /** The selection's parameters as the composer shows them, e.g. the reasoning effort. */
   modelDetail?: string;
+  /** Active fallback/downgrade reported by the provider while preserving the configured selection. */
+  modelFallback?: NativeModelFallback;
   branch?: string;
   changes?: GitChanges;
   changesVisible: boolean;
@@ -210,7 +213,7 @@ export interface SessionInfoProps {
  * the top — who is working, on what, and how it is going — then the facts as a labelled list, the
  * places it can take you, and what is running in it.
  */
-export function SessionInfo({ session, quickChat, project, projectName, model, modelDetail, branch, changes, changesVisible, state, usage, approval, panelTab, terminalOpen, onTogglePanel, onToggleTerminal, onNavigate, assistant, head = true, children, barEnd }: SessionInfoProps) {
+export function SessionInfo({ session, quickChat, project, projectName, model, modelDetail, modelFallback, branch, changes, changesVisible, state, usage, approval, panelTab, terminalOpen, onTogglePanel, onToggleTerminal, onNavigate, assistant, head = true, children, barEnd }: SessionInfoProps) {
   const { t } = useLingui();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const title = mainSessionIdOf(project) === session.id ? t`个人助理` : session.title;
@@ -223,9 +226,22 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
   const activityAt = sessionActivityAt(session);
   const activity = timeAgo(activityAt);
   const server = useServerBadge(session.id);
+  const fallbackModel = modelFallback ? displayModelLabel(modelFallback.model) : undefined;
+  const fallbackOriginal = modelFallback?.originalModel ? displayModelLabel(modelFallback.originalModel) : (model ? displayModelLabel(model) : undefined);
   const facts: [label: string, value: ReactNode][] = [
     ...(server ? [[t`服务器`, <span key="server" className="flex min-w-0 flex-wrap items-baseline gap-x-1.5"><span className={cn('min-w-0 break-words', server.offline && 'text-warning')}>{server.label}</span>{server.alias !== server.name && <span className="font-mono text-xs text-fg-3">{server.alias}</span>}</span>] as [string, ReactNode]] : []),
-    ...(model ? [[t`模型`, <span key="model" className="flex min-w-0 flex-wrap items-baseline gap-x-1.5"><span className="min-w-0 break-words font-mono text-xs">{model}</span>{modelDetail && <span className="min-w-0 text-xs text-fg-3">{modelDetail}</span>}</span>] as [string, ReactNode]] : []),
+    ...((modelFallback || model) ? [[t`模型`, modelFallback ? (
+      <Tip key="model" label={modelFallback.reason}>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <IconTriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
+          <span className="min-w-0 break-words text-warning">{fallbackModel}</span>
+          {fallbackOriginal && <span className="min-w-0 text-xs text-fg-3">{t`原定 ${fallbackOriginal}`}</span>}
+          {modelDetail && <span className="min-w-0 text-xs text-fg-3">{modelDetail}</span>}
+        </span>
+      </Tip>
+    ) : (
+      <span key="model" className="flex min-w-0 flex-wrap items-baseline gap-x-1.5"><span className="min-w-0 break-words font-mono text-xs">{model}</span>{modelDetail && <span className="min-w-0 text-xs text-fg-3">{modelDetail}</span>}</span>
+    )] as [string, ReactNode]] : []),
     ...(session.approval && !quickChat ? [[t`权限`, approval || session.approval] as [string, ReactNode]] : []),
     // The phone's composer carries the context ring; its sheet skips the row.
     ...(head && usage && usage.size > 0 ? [[t`上下文用量`, <ContextValue key="usage" usage={usage} />] as [string, ReactNode]] : []),

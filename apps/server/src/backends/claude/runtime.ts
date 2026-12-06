@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../errors.js';
-import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeModelFallback, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { isLiveActivity, summarizeActivities, withActivity } from '../../journal/activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { isVerifiedCliVersion, type CliVersionRange } from '../shared/cli-version.js';
+import { parseNativeModelSelection } from '../shared/model-selection.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { waitFor } from '../shared/wait-for.js';
 import { ClaudeStepMetering } from './metering.js';
 import { ClaudeTranscript, findClaudeTranscript, type ClaudeTranscriptLifecycle } from './history.js';
+import { claudeModelBase, isClaudeModelAlias, sameConcreteClaudeModel } from './models.js';
 import { CLAUDE_TURN_FAILED } from './rows.js';
 import type { ClaudeAutoModeChecks } from './auto-mode.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
@@ -106,6 +108,8 @@ export class ClaudeSessionRuntime {
   private disposed = false;
   /** When the CLI was first found gone since it last ran (see `exitedAt`). */
   private exitSeen?: string;
+  private observedModel?: string;
+  private statusLineModel?: string;
   private session: Session;
   private readonly metering: ClaudeStepMetering;
 
@@ -184,7 +188,7 @@ export class ClaudeSessionRuntime {
       // Transcript `model` is a display name ("Sonnet 4.5"), not the alias or id `--model` accepts, so
       // it may only be shown. Following it into the record would leave the next launch with a value
       // Claude Code cannot resolve — the opposite of what reading the CLI's own state is for.
-      onModel: model => { this.setStatus({ ...this.current, model }); },
+      onModel: model => { this.observedModel = model; this.setStatus({ ...this.current, model }); },
     });
     this.sends = new ClaudeSends({
       composer: this.composer,
@@ -333,6 +337,7 @@ export class ClaudeSessionRuntime {
       markTurnOutput: (...args) => this.markTurnOutput(...args),
       adoptPublishedTurn: (...args) => this.adoptPublishedTurn(...args),
       noteActivity: (...args) => this.noteActivity(...args),
+      noteObservedModel: model => this.noteObservedModel(model),
       setSession: (...args) => this.setSession(...args),
       setStatus: (...args) => this.setStatus(...args),
       steerTarget: (...args) => this.steerTarget(...args),
@@ -461,12 +466,40 @@ export class ClaudeSessionRuntime {
     return journal?.promptId === promptId && journal.turnId !== promptId ? journal.turnId : undefined;
   }
 
+  /** Derives active model fallback state by reconciling transcript/status-line evidence against configured selection. */
+  private effectiveModelFallback(): NativeModelFallback | undefined {
+    let persisted: Session | undefined;
+    try { persisted = this.host.getSession(this.session.id); } catch { persisted = undefined; }
+    const configured = (persisted?.model ?? this.session.model ?? this.binding.profile.config.defaultModel);
+    const configuredId = typeof configured === 'string' ? claudeModelBase(parseNativeModelSelection(configured).model) : undefined;
+    const transcriptFallback = this.transcript.modelFallback;
+    if (transcriptFallback) {
+      if (configuredId && sameConcreteClaudeModel(configuredId, transcriptFallback.model)) return undefined;
+      if (configuredId && !isClaudeModelAlias(configuredId) && transcriptFallback.originalModel && !sameConcreteClaudeModel(configuredId, transcriptFallback.originalModel)) return undefined;
+      if (this.statusLineModel && transcriptFallback.originalModel && sameConcreteClaudeModel(this.statusLineModel, transcriptFallback.originalModel)) return undefined;
+      return transcriptFallback;
+    }
+    if (persisted?.configPending || !configuredId || isClaudeModelAlias(configuredId)) return undefined;
+    if (this.statusLineModel && this.binding.started && !isClaudeModelAlias(this.statusLineModel) && !sameConcreteClaudeModel(configuredId, this.statusLineModel)) {
+      return { model: this.statusLineModel, originalModel: configuredId };
+    }
+    if (this.observedModel && !isClaudeModelAlias(this.observedModel) && !sameConcreteClaudeModel(configuredId, this.observedModel)) {
+      let latestRun: Run | undefined;
+      try { latestRun = this.host.listRuns?.(this.session.id).findLast(run => run.native?.intent !== 'steer' && (run.state === 'completed' || run.native?.delivery === 'observed')); } catch { latestRun = undefined; }
+      const expected = latestRun?.native?.resolvedConfig?.model;
+      if (expected && sameConcreteClaudeModel(expected, configuredId)) {
+        return { model: this.observedModel, originalModel: configuredId };
+      }
+    }
+    return undefined;
+  }
+
   /** Publish everything but the phase, which always comes from the state. */
   private setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery = false): void {
     const phase = this.phase();
     if (phase !== 'starting') this.readyGate.clear();
     // The launch failure is only true while the launch has not recovered.
-    const { activeTurn: _oldTarget, activeTurnId: _oldTurnId, phase: _ignored, runtimeControl: _oldControl, connection, notice: requestedNotice, noticeLevel: requestedLevel, interaction: requestedInteraction, ...withoutInteraction } = requested as NativeStatus;
+    const { activeTurn: _oldTarget, activeTurnId: _oldTurnId, phase: _ignored, runtimeControl: _oldControl, modelFallback: _oldFallback, connection, notice: requestedNotice, noticeLevel: requestedLevel, interaction: requestedInteraction, ...withoutInteraction } = requested as NativeStatus;
     // A card the CLI raised through a hook lives exactly as long as the request behind it: a status built before the request
     // went away must not bring it back.
     const interaction = requestedInteraction?.transport === 'protocol' && !this.interactions.has(requestedInteraction.id) ? undefined : requestedInteraction;
@@ -478,8 +511,10 @@ export class ClaudeSessionRuntime {
     const notice = (requestedNotice === TURN_SILENCE_NOTICE && !this.silenceNoticed) || staleTurnNotice ? undefined : requestedNotice;
     const activeTurnId = this.activeTurnId(phase);
     const runtimeControl = this.relaunchControl();
+    const modelFallback = this.effectiveModelFallback();
     // Background work and compaction in progress, independent of the main turn. A CLI that has exited has none: its tasks died with it.
     const status = this.withActivities({ ...rest, ...(notice !== undefined ? { notice, noticeLevel: requestedLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
+      ...(modelFallback ? { modelFallback } : {}),
       ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...(this.nativeTurn && (phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn } : {}),
       ...(runtimeControl ? { runtimeControl } : {}) });
     if (!recheckDelivery && JSON.stringify(this.current) === JSON.stringify(status)) return;
@@ -677,6 +712,13 @@ export class ClaudeSessionRuntime {
     this.setStatus(this.current);
   }
 
+  private noteObservedModel(model: string): void {
+    if (this.statusLineModel === model && this.observedModel === model && this.current.model === model) return;
+    this.statusLineModel = model;
+    this.observedModel = model;
+    this.setStatus({ ...this.current, model });
+  }
+
   /** A turn that neither ends nor shows life for a very long time is said out loud; its state is left alone. */
   private checkSilence(): void {
     const turn = activeTurnOf(this.state.mainTurn);
@@ -732,6 +774,8 @@ export class ClaudeSessionRuntime {
   launchedMatches(next: Session, profile?: NativeBackendProfileConfig): boolean { return this.binding.launchedMatches(next, profile); }
   /** A pick was recorded; the status says whether its relaunch waits on background work. */
   deferConfig(): void { this.binding.deferConfig(); this.setStatus({ ...this.current }); }
+  /** Re-publishes status so a config update on a non-live session reconciles fallback state immediately. */
+  refreshStatus(): void { this.setStatus(this.current); }
   useProfile(profile: NativeBackendProfileConfig): void { this.binding.useProfile(profile); }
   reconfigure(next: Session, profile?: NativeBackendProfileConfig): Promise<{ nativeSessionId: string; terminalId?: string }> { return this.binding.reconfigure(next, profile); }
   /** Reads the saved terminal now, as the tests ask for it. */

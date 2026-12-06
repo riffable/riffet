@@ -15,7 +15,7 @@ import type { ToolRowPresentation } from '@/app/session/toolView';
 import { TurnProcess } from '@/app/session/TurnProcess';
 import { cn } from '@/lib/utils';
 import { Chapter, Frame, Matrix, PaintRevision, Plate, Specimen, useRootValue, Value } from '../specimen';
-import { AttachmentChip, ComposerCard, SplitPermissionMenu, TriggerMenu } from './ComposerFigure';
+import { AttachmentChip, ComposerCard, ModelPill, SplitPermissionMenu, TriggerMenu } from './ComposerFigure';
 import { DictationBar } from '@/app/session/DictationBar';
 import { HoldBubble, HoldToTalkBar } from '@/app/session/HoldToTalk';
 import type { DictationView } from '@/app/session/useDictation';
@@ -437,6 +437,7 @@ function Composer() {
         <Specimen name="embedded" prop="rounded-xl"><div className="w-full"><ComposerCard shape="embedded" placeholder={t`输入消息…`} /></div></Specimen>
         <Specimen name="compact" prop="running"><div className="w-full"><ComposerCard shape="compact" placeholder={t`输入消息…`} running /></div></Specimen>
         <Specimen name="ApprovalPicker" prop="modes"><SplitPermissionMenu /></Specimen>
+        <Specimen name={t`模型降级`} prop="ModelPicker · warning"><ModelPill label="Opus 5" warning /></Specimen>
       </div>
       <div className="flex flex-col gap-6">
         {DICTATION_STATES.map(({ prop, view }) => (

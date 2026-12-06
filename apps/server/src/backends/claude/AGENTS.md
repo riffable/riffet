@@ -68,6 +68,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - `AskUserQuestion` 的结果正文只是一句 `The user answered: "问题"="回答", …`；作答在同一行的 `toolUseResult.answers` 里，按问题原文作键，多选用 `, ` 连成一个字符串，没答的问题不出现。`row-mapper.ts#questionAnswers` 从这里生成 `question_answer`，标题取第一个问题的 `header`，和 Codex、Cursor 的提问行一致；只读正文会让提问行既看不出问了什么，也看不出答了什么。
 - 转写里的 `api-request-shape` / `api-request` / `api-request-blob` 是 Claude Code 的私有记录（2.1.322 起见到），没有文档承诺；`api-request` 的消息是上一请求的前 `keep` 条加 `tail` 哈希，`tail` 里只有非对话消息有 blob。格式变了追踪显示 `unrecognized`，改 `request-records.ts` 并补 `../shared/trace-requests.test.ts`。
 - 原生分叉按实际复制的 JSONL 记录检查磁盘预算。历史与阅读分享逐行读取当前及前序会话，跳过 API 请求载荷，按保留内容检查上限。超长单行先取回合、消息与工具状态等所需字段，原始工具输入输出和内联媒体留在转写。日志以校验过文件身份的批次前进。子 Agent 发现、用量回填和图片引用补录也按段读取。
+- CLI 发生拒绝回落写下 `system/model_refusal_fallback`（含 `originalModel`、`fallbackModel`、`scope`、`trigger` 与原因说明）或状态栏与请求模型偏离时，`row-mapper.ts` 发出 `model_fallback` 活动并在后续降级 `assistant` 回答上保留实际 `model`，`runtime.ts` 在保留 `session.model` 不变的前提下按当前配置、status line 与已发射运行对账出 `NativeStatus.modelFallback`（经 `control.ts` 同步到前端），在模型恢复或用户切到其他模型时自动清除。
 
 ## 排障
 

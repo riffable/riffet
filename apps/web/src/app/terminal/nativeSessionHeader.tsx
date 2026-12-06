@@ -184,9 +184,11 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
   const showHeaderOutputPill = layout.aside === 'none' && !assistant && !mobileViewport && Boolean(onOpenOutputDiff) && (liveOutputItems.length > 0 || editingPaths.length > 0);
   // A different alert is a new arrival; the same one re-rendering is not.
   const alertsKey = `${showHeaderOutputPill ? 'outputs' : ''}|${tabbedAlert ? headerStatus : ''}|${runtimeProgressShown ? 'progress' : runtimeNotice ? `${runtimeNotice.tone}:${runtimeNotice.action?.id ?? ''}` : ''}`;
+  const modelFallback = native.control?.modelFallback ?? native.status.modelFallback;
   const header = useMemo(() => renderHeader({
     views: switcher && placement === 'header' ? <ViewSwitch views={viewsKey.split(',').flatMap((id) => offered.filter((entry) => entry.id === id))} value={view} onChange={changeView} /> : undefined,
     usage: native.context,
+    modelFallback,
     approval: backendCapabilities?.permissions.find((mode) => mode.id === approval)?.label,
     // Shown in the row only while the route is changing or failing; the route in force is in the ⋯ menu.
     alerts: (
@@ -260,6 +262,6 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
         { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, composerFullscreen, returnAction, native.context, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, discussionAllowed, native.status.profilePending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, composerFullscreen, returnAction, native.context, modelFallback, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, placement, viewsKey, offered, alertsKey, t]);
   return header;
 }

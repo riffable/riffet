@@ -5787,6 +5787,14 @@
         "futureField": 4
       },
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text",
+        "futureField": 4
+      },
       "permission": "text",
       "approval": "text",
       "transcript": "ok",
@@ -6057,6 +6065,14 @@
         },
         "command": {
           "name": "text",
+          "futureField": 4
+        },
+        "modelFallback": {
+          "model": "text",
+          "originalModel": "text",
+          "trigger": "text",
+          "scope": "text",
+          "reason": "text",
           "futureField": 4
         },
         "futureField": 4
@@ -6354,6 +6370,14 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text",
+        "futureField": 4
+      },
       "permission": "text",
       "approval": "text",
       "profilePending": true,
@@ -6654,6 +6678,14 @@
         "futureField": 4
       },
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text",
+        "futureField": 4
+      },
       "permission": "text",
       "approval": "text",
       "transcript": "ok",
@@ -7076,6 +7108,14 @@
         },
         "command": {
           "name": "text",
+          "futureField": 4
+        },
+        "modelFallback": {
+          "model": "text",
+          "originalModel": "text",
+          "trigger": "text",
+          "scope": "text",
+          "reason": "text",
           "futureField": 4
         },
         "futureField": 4
@@ -7545,6 +7585,14 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text",
+        "futureField": 4
+      },
       "permission": "text",
       "approval": "text",
       "profilePending": true,
@@ -7774,6 +7822,14 @@
       },
       "command": {
         "name": "text",
+        "futureField": 4
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text",
         "futureField": 4
       },
       "futureField": 4
@@ -8012,6 +8068,14 @@
       },
       "command": {
         "name": "text",
+        "futureField": 4
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text",
         "futureField": 4
       },
       "futureField": 4
@@ -10078,6 +10142,13 @@
         }
       },
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
       "transcript": "future-value",
@@ -10322,6 +10393,13 @@
         },
         "command": {
           "name": "text"
+        },
+        "modelFallback": {
+          "model": "text",
+          "originalModel": "text",
+          "trigger": "text",
+          "scope": "text",
+          "reason": "text"
         }
       }
     ],
@@ -10585,6 +10663,13 @@
       "notice": "text",
       "noticeLevel": "future-value",
       "model": "text",
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
       "profilePending": true,

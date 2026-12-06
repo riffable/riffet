@@ -68,7 +68,15 @@ export const NativeJobSchema = z.object({
   outputPath: z.string().optional(),
 });
 
-export const NativeActivityKindSchema = z.enum(['compaction', 'background_task', 'local_command']).meta({ open: true });
+export const NativeModelFallbackSchema = z.object({
+  model: z.string(),
+  originalModel: z.string().optional(),
+  trigger: z.string().optional(),
+  scope: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export const NativeActivityKindSchema = z.enum(['compaction', 'background_task', 'local_command', 'model_fallback']).meta({ open: true });
 export const NativeActivityStatusSchema = z.enum(['running', 'stopping', 'completed', 'failed', 'stopped', 'unknown']).meta({ open: true });
 export const NativeActivityStopSchema = z.object({ via: z.enum(['protocol', 'session']).meta({ open: true }) });
 export const NativeActivityCompactionSchema = z.object({
@@ -96,6 +104,7 @@ export const NativeActivitySchema = z.object({
   compaction: NativeActivityCompactionSchema.optional(),
   task: NativeActivityTaskSchema.optional(),
   command: z.object({ name: z.string() }).optional(),
+  modelFallback: NativeModelFallbackSchema.optional(),
 });
 
 export const NativeContextSchema = z.object({
@@ -203,6 +212,7 @@ export const NativeStatusSchema = z.object({
   connection: z.object({ state: z.enum(['connected', 'disconnected', 'reconnecting', 'conflict', 'failed']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
   history: z.object({ state: z.enum(['loading', 'ready', 'error']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
   model: z.string().optional(),
+  modelFallback: NativeModelFallbackSchema.optional(),
   permission: z.string().optional(),
   approval: z.string().optional(),
   transcript: z.enum(['ok', 'unavailable', 'unparsed']).meta({ open: true }).optional(),
@@ -387,6 +397,7 @@ export const SessionControlSnapshotSchema = z.object({
   notice: z.string().optional(),
   noticeLevel: NoticeLevelSchema.optional(),
   model: z.string().optional(),
+  modelFallback: NativeModelFallbackSchema.optional(),
   permission: z.string().optional(),
   approval: z.string().optional(),
   profilePending: z.boolean().optional(),

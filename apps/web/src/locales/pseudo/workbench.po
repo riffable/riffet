@@ -822,6 +822,10 @@ msgstr ""
 msgid "原会话已不存在，只能查看收藏里保存的内容"
 msgstr ""
 
+#: src/app/SessionInfo.tsx
+msgid "原定 {fallbackOriginal}"
+msgstr ""
+
 #: src/app/use-session-actions.ts
 msgid "原文已找不到，已打开所在会话"
 msgstr ""

@@ -264,6 +264,10 @@ msgstr "Deleted session"
 msgid "已回退 {0} 个文件"
 msgstr "Rewound {0, plural, one {# file} other {# files}}"
 
+#: src/app/terminal/NativeSession.tsx
+msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+msgstr "Downgraded from {fallbackOriginalLabel} to {fallbackActualLabel}"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "已连接"
 msgstr "Connected"
@@ -283,6 +287,10 @@ msgstr "The current task isn't accepting follow-ups"
 #: src/app/terminal/useNativeSendCommands.ts
 msgid "当前任务暂不接受补充，输入已保留"
 msgstr "The current task isn't accepting follow-ups. Your input was kept."
+
+#: src/app/terminal/NativeSession.tsx
+msgid "当前已切换为 {fallbackActualLabel}"
+msgstr "Switched to {fallbackActualLabel}"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "待恢复"

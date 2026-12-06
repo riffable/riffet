@@ -14,7 +14,7 @@ import type { ForkSessionResult, PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { confirmDialog } from '@/lib/dialogs';
-import { parseSelection } from '@/lib/models';
+import { displayModelLabel, parseSelection } from '@/lib/models';
 import { cn, cleanLabel } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { useOverlayState } from '@/lib/overlay-navigation';
@@ -524,9 +524,15 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     />
     ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, serverOffline, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
   const remoteSession = Boolean(serverOfObject(session.id));
+  const modelFallback = native.control?.modelFallback ?? native.status.modelFallback;
+  const fallbackActualLabel = modelFallback ? displayModelLabel(modelFallback.model, catalog) : undefined;
+  const fallbackOriginalLabel = modelFallback?.originalModel ? displayModelLabel(modelFallback.originalModel, catalog) : undefined;
+  const modelsWarning = fallbackActualLabel
+    ? (fallbackOriginalLabel ? t`已由 ${fallbackOriginalLabel} 降级为 ${fallbackActualLabel}` : t`当前已切换为 ${fallbackActualLabel}`)
+    : undefined;
   const { approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions } = useNativeComposerControls({
     session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked,
-    catalog, continuations, profiles, providerLabel, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
+    catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
   });
   const openRequiredAction = knownRequiredAction?.target === 'terminal' && supportsTerminal && terminalLive && !drawer
     ? { label: t`打开终端`, run: openTerminal }
@@ -593,7 +599,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     draftKey: session.id,
     enterBehavior: enterBehavior,
     mobileSettingsPrefix: approvalSummary,
-    mobileSettingsLabel: cleanLabel(catalog.find((item) => item.value === parseSelection(backendSelection(backendId, catalog, session.model)).model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
+    mobileSettingsLabel: fallbackActualLabel ?? cleanLabel(catalog.find((item) => item.value === parseSelection(backendSelection(backendId, catalog, session.model)).model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
     disabled: archived,
     submitDisabled: serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     placeholder: archived ? t`会话已归档` : busy ? submitIntent === 'steer' ? t`补充当前任务…` : t`输入下一条消息…` : t`输入消息…`,
@@ -604,6 +610,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     endPickers: modelPicker,
     modelsLoading: catalogLoading && !catalog.length,
     modelsError: catalogError || (!catalogLoading && !catalog.length ? t`没有可用模型` : ''),
+    ...(modelsWarning ? { modelsWarning } : {}),
     usage: native.context,
     ...(compactCommand ? { onCompact: compactContext, compacting, compactDisabled } : {}),
     commands: slashCommands,

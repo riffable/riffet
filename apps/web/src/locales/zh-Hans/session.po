@@ -1395,6 +1395,14 @@ msgstr "已暂停"
 msgid "已汇报"
 msgstr "已汇报"
 
+#: src/app/session/ModelPicker.tsx
+msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+msgstr "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+
+#: src/app/session/TranscriptRowView.tsx
+msgid "已由 {liveFallbackFrom} 降级为 {liveFallbackModel}"
+msgstr "已由 {liveFallbackFrom} 降级为 {liveFallbackModel}"
+
 #: src/app/session/SubagentSession.tsx
 msgid "已结束"
 msgstr "已结束"
@@ -1514,6 +1522,14 @@ msgstr "当前协议不支持"
 #: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "当前协议不支持联网检索"
 msgstr "当前协议不支持联网检索"
+
+#: src/app/session/ModelPicker.tsx
+msgid "当前已切换为 {fallbackActualLabel}"
+msgstr "当前已切换为 {fallbackActualLabel}"
+
+#: src/app/session/TranscriptRowView.tsx
+msgid "当前由降级模型 {liveFallbackModel} 回答"
+msgstr "当前由降级模型 {liveFallbackModel} 回答"
 
 #: src/app/session/ComposerDock.tsx
 #: src/app/session/TimelineBlocks.tsx
@@ -2199,6 +2215,14 @@ msgstr "模型响应时间（含首字延迟）"
 msgid "模型对话面板"
 msgstr "模型对话面板"
 
+#: src/app/session/Activities.tsx
+msgid "模型已切换为 {target}"
+msgstr "模型已切换为 {target}"
+
+#: src/app/session/Activities.tsx
+msgid "模型已由 {original} 降级为 {target}"
+msgstr "模型已由 {original} 降级为 {target}"
+
 #: src/app/session/failurePresentation.ts
 msgid "模型或接口地址不可用"
 msgstr "模型或接口地址不可用"
@@ -2694,6 +2718,10 @@ msgstr "识别文字"
 #: src/app/model-chat/ModelChatWireTab.tsx
 msgid "该回复未保留 Wire 快照。仅记录当前服务内发出的脱敏请求报文。"
 msgstr "该回复未保留 Wire 快照。仅记录当前服务内发出的脱敏请求报文。"
+
+#: src/app/session/Timeline.tsx
+msgid "该回复由降级模型生成"
+msgstr "该回复由降级模型生成"
 
 #: src/app/session/FailureDetails.tsx
 msgid "详情"

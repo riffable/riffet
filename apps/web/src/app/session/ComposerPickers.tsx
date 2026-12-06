@@ -2,7 +2,7 @@ import { memo, useState, type ReactNode } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconCompress } from '@/components/icons';
+import { IconCompress, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -197,6 +197,7 @@ export function ComposerMobileSettings({
   pickersDisabled,
   pickersBlockedReason,
   modelsIssue,
+  modelsWarning,
   modelsLoading,
   settingsSummary,
   mobileSettingsPrefix,
@@ -224,6 +225,7 @@ export function ComposerMobileSettings({
   pickersDisabled?: boolean;
   pickersBlockedReason?: string;
   modelsIssue: string;
+  modelsWarning?: string;
   modelsLoading?: boolean;
   settingsSummary: string;
   mobileSettingsPrefix?: ReactNode;
@@ -255,10 +257,11 @@ export function ComposerMobileSettings({
       {hasMobileSettings && <>
         {isMobile && usage && !compact && !holdInFooter && <ContextMeter usage={usage} onCompact={onCompact} compacting={compacting} compactDisabled={compactDisabled} />}
         <DialogTrigger asChild>
-          <button type="button" aria-label={t`发送设置`} aria-description={modelsIssue || undefined} aria-busy={modelsLoading || undefined} disabled={disabled} className={cn('inline-flex h-11 min-w-0 max-w-none flex-1 items-center gap-1 rounded-full px-2 text-sm font-medium text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:hidden md:flex-initial', modelsIssue && 'text-danger', compact || holdInFooter ? 'hidden' : toggleEntrance)}>
+          <button type="button" aria-label={t`发送设置`} aria-description={modelsIssue || modelsWarning || undefined} aria-busy={modelsLoading || undefined} disabled={disabled} className={cn('inline-flex h-11 min-w-0 max-w-none flex-1 items-center gap-1 rounded-full px-2 text-sm font-medium text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:hidden md:flex-initial', modelsIssue ? 'text-danger' : modelsWarning && 'text-warning', compact || holdInFooter ? 'hidden' : toggleEntrance)}>
             {mobileSettingsPrefix}
             <span className="min-w-0 truncate">{settingsSummary}</span>
             {modelsIssue && <StatusDot tone="warning" />}
+            {!modelsIssue && modelsWarning && <IconTriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />}
             {modelsLoading && <Spinner className="size-3 shrink-0 text-fg-4" />}
           </button>
         </DialogTrigger>

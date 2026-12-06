@@ -87,6 +87,7 @@ export interface ClaudeHookRoutesDeps {
   markTurnOutput(promptId: string | undefined): void;
   adoptPublishedTurn(promptId: string): void;
   noteActivity(): void;
+  noteObservedModel(model: string): void;
   setSession(session: Session): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>): void;
   steerTarget(): NativeTurnTarget | undefined;
@@ -123,6 +124,8 @@ export class ClaudeHookRoutes {
    */
   private noteStatusLine(payload: Record<string, unknown>): void {
     if (string(payload.session_id) !== this.deps.nativeSessionId) return;
+    const modelId = string(asRecord(payload.model)?.id);
+    if (modelId && modelId !== '<synthetic>') this.deps.noteObservedModel(modelId);
     const next = claudeNativeContext(payload);
     if (!next) return;
     if (
@@ -193,7 +196,7 @@ export class ClaudeHookRoutes {
       await this.deps.transcript.setFile(file);
       if (this.deps.disposed()) return {};
       this.deps.setSession({ ...this.deps.session(), nativeSessionId: this.deps.nativeSessionId });
-      const fields = { model: this.deps.session().model ?? string(this.deps.binding.profile.config.defaultModel), approval: this.deps.binding.adoptApproval(payload.permission_mode) };
+      const fields = { model: this.deps.status().model ?? this.deps.session().model ?? string(this.deps.binding.profile.config.defaultModel), approval: this.deps.binding.adoptApproval(payload.permission_mode) };
       // A session start never says anything about the turn: Claude Code starts one inside a running
       // turn too (it compacts its own context and continues, or restarts on resume), and a server that
       // took over a CLI sees it as often as a launch does. It only says the CLI is up. For our own

@@ -7261,6 +7261,10 @@ msgstr "模型接口测速"
 msgid "模型提供商"
 msgstr "模型提供商"
 
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "模型降级"
+msgstr "模型降级"
+
 #: src/app/design/catalog.tsx
 #: src/app/design/components/OverlaysChapter.tsx
 #: src/app/design/overview/SystemChapter.tsx

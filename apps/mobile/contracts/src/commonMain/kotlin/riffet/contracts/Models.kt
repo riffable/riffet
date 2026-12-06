@@ -688,10 +688,20 @@ data class NativeRuntimeControl(
 )
 
 @Serializable
+data class NativeModelFallback(
+    val model: String,
+    val originalModel: String? = null,
+    val trigger: String? = null,
+    val scope: String? = null,
+    val reason: String? = null,
+)
+
+@Serializable
 data class NativeStatus(
     val phase: NativeStatusPhase,
     val profilePending: Boolean? = null,
     val model: String? = null,
+    val modelFallback: NativeModelFallback? = null,
     val permission: String? = null,
     /** The provider's own permission setting, when it reports one we recognise. */
     val approval: String? = null,
@@ -942,6 +952,7 @@ enum class NativeActivityKind(val wire: String) {
     COMPACTION("compaction"),
     BACKGROUND_TASK("background_task"),
     LOCAL_COMMAND("local_command"),
+    MODEL_FALLBACK("model_fallback"),
     UNKNOWN(""),
 }
 
@@ -1055,4 +1066,5 @@ data class NativeActivity(
     val compaction: NativeActivityCompaction? = null,
     val task: NativeActivityTask? = null,
     val command: NativeActivityCommand? = null,
+    val modelFallback: NativeModelFallback? = null,
 )

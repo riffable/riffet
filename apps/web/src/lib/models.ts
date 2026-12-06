@@ -1,10 +1,28 @@
-import { isOn, MAX_VALUE, paramKind, type ModelParam } from '@contracts';
+import { isOn, MAX_VALUE, paramKind, parseSelection, type ModelInfo, type ModelParam } from '@contracts';
+import { cleanLabel } from './utils';
 
 export {
   MAX_VALUE, catalogEntry, catalogParams, catalogSelection, contextChoices, isOn, maxOption, nativeFastUnavailable,
   normalizeNativeFastSelection, paramKind, paramsFromOptions, parseSelection, pickedSelection, serializeSelection, toggledValue,
 } from '@contracts';
 export type { ModelParam, ParamKind } from '@contracts';
+
+const CLAUDE_MODEL_NAME_RE = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/i;
+
+/** Formats a raw model identifier into a readable display label, preferring catalog names when available. */
+export function displayModelLabel(id: string, catalog?: readonly Pick<ModelInfo, 'value' | 'name'>[]): string {
+  const bare = parseSelection(id).model.trim();
+  if (!bare) return '';
+  const withoutContext = bare.replace(/(?:\[1m\])+$/i, '');
+  const entry = catalog?.find((item) => item.value === bare || item.value === withoutContext);
+  if (entry) return cleanLabel(entry.name);
+  const match = CLAUDE_MODEL_NAME_RE.exec(withoutContext);
+  if (match) {
+    const family = match[1]!.toLowerCase();
+    return `${family[0]!.toUpperCase()}${family.slice(1)} ${match[2]}${match[3] ? `.${match[3]}` : ''}`;
+  }
+  return cleanLabel(withoutContext);
+}
 
 // `xhigh` keeps the CLI's own token as its label; the CLI reports a friendlier
 // "very high" for it, but the token is what users compare against in the CLI/TUI.

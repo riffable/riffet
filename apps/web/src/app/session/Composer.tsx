@@ -874,6 +874,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               pickersDisabled={effectivePickersDisabled}
               pickersBlockedReason={effectivePickersBlockedReason}
               modelsIssue={modelsIssue}
+              modelsWarning={props.modelsWarning}
               modelsLoading={props.modelsLoading}
               settingsSummary={settingsSummary}
               mobileSettingsPrefix={props.mobileSettingsPrefix}

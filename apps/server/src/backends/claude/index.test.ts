@@ -1145,6 +1145,42 @@ describe('Claude context meter from the status line', () => {
     const overlay = JSON.parse(await readFile(flagValue(h.launches.at(-1)!.args, '--settings')!, 'utf8')) as { statusLine?: { command?: string } };
     expect(overlay.statusLine?.command).toContain("--forward 'project-bar'");
   });
+
+  it('publishes modelFallback from transcript refusal fallback or statusLine mismatch and clears it when reconfigured', async () => {
+    const h = await makeHarness();
+    h.store.update({ model: 'claude-opus-5-5[effort=high,fast=true]' });
+    await h.open();
+    await h.deliverSessionStart('default');
+    const sessionId = h.getSession().nativeSessionId!;
+
+    // Status line reporting a different concrete model surfaces modelFallback without overwriting session.model.
+    await h.deliver({ session_id: sessionId, model: { id: 'claude-opus-5' }, context_window: { context_window_size: 200_000, total_input_tokens: 100 } });
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({
+      model: 'claude-opus-5',
+      modelFallback: { model: 'claude-opus-5', originalModel: 'claude-opus-5-5' },
+    });
+    expect(h.getSession().model).toBe('claude-opus-5-5[effort=high,fast=true]');
+
+    // Switching the session to the fallback model or another concrete model clears the fallback warning.
+    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'claude-opus-5' }));
+    expect(h.adapter.status(h.host, h.getSession()).modelFallback).toBeUndefined();
+
+    // Explicit `model_refusal_fallback` row preserves the explanation even after SessionStart / transcript refresh.
+    h.store.update({ model: 'claude-opus-5-5[effort=high]', configPending: false });
+    await appendRows(h,
+      { type: 'system', subtype: 'model_refusal_fallback', uuid: 'fb-1', level: 'warning', trigger: 'refusal', scope: 'session', originalModel: 'claude-opus-5-5', fallbackModel: 'claude-opus-5', content: 'Opus 5 is answering instead.' },
+      { type: 'assistant', uuid: 'a-fb', message: { id: 'm-fb', role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn' } },
+    );
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshTranscript(): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    await runtime.refreshTranscript();
+    expect(h.adapter.status(h.host, h.getSession()).modelFallback).toEqual({
+      model: 'claude-opus-5',
+      originalModel: 'claude-opus-5-5',
+      trigger: 'refusal',
+      scope: 'session',
+      reason: 'Opus 5 is answering instead.',
+    });
+  });
 });
 
 // The mode can be changed inside Claude Code itself (Shift+Tab, `/permissions`), and its hooks then

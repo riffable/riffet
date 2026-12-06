@@ -7261,6 +7261,10 @@ msgstr "Model API benchmark"
 msgid "模型提供商"
 msgstr "Model providers"
 
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "模型降级"
+msgstr "Model fallback"
+
 #: src/app/design/catalog.tsx
 #: src/app/design/components/OverlaysChapter.tsx
 #: src/app/design/overview/SystemChapter.tsx

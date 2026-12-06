@@ -542,6 +542,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         if (session.terminalId && (switching || Object.entries(patch).some(([key, value]) => session[key as keyof typeof patch] !== value))) {
           host.updateSession(session.id, { configPending: true });
         }
+        runtime?.refreshStatus();
         return { ...patch };
       }
       // The running CLI changes only by a relaunch. Doing it here held the picker for a whole stop and

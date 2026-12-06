@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { NativeActivity, NativeHistoryState, NativeWorkbenchEvent, Session, SessionGoal } from '../../../../../packages/contracts/src/index.js';
+import type { NativeActivity, NativeHistoryState, NativeModelFallback, NativeWorkbenchEvent, Session, SessionGoal } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { captureTranscriptFile, inheritedBytes, transcriptChunks, transcriptLines as readTranscriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
@@ -247,6 +247,7 @@ export class ClaudeTranscript {
   private outputFiles: ReadonlyMap<string, string> = new Map();
   /** Agent ids the transcript reported over (stopped, or a terminal report) and nothing relaunched. */
   private agentsOver: ReadonlySet<string> = new Set();
+  private modelFallbackValue: NativeModelFallback | undefined;
   private readonly tailed = new Set<string>();
   private readonly blobRefs = new Map<string, string>();
 
@@ -272,6 +273,9 @@ export class ClaudeTranscript {
 
   /** The conversation's `/goal` as its rows leave it. */
   get goal(): SessionGoal | undefined { return this.goalValue; }
+
+  /** Active model fallback recorded in the transcript (`system/model_refusal_fallback`), if still in effect. */
+  get modelFallback(): NativeModelFallback | undefined { return this.modelFallbackValue; }
 
   /** Rows of the conversation's earlier provider sessions, oldest first. */
   private async precedingRows(): Promise<{ rows: IndexedRow[]; bytes: number; count: number }> {
@@ -374,6 +378,7 @@ export class ClaudeTranscript {
     this.replaceMapped([]);
     this.outputFiles = new Map();
     this.agentsOver = new Set();
+    this.modelFallbackValue = undefined;
     this.tailed.clear();
     this.injected = [];
     this.fileEvents = 0;
@@ -525,6 +530,7 @@ export class ClaudeTranscript {
       this.fileEvents = fileEvents;
       this.outputFiles = new Map(progress.state.activities!.outputFiles());
       this.agentsOver = new Set(progress.state.activities!.agentsOver());
+      this.modelFallbackValue = progress.state.modelFallback;
       this.steps = progress.meter.steps();
       this.userIds = userIds;
       this.titleValue = progress.customTitle ?? progress.aiTitle;

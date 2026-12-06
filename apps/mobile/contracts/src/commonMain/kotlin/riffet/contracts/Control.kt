@@ -86,6 +86,7 @@ data class SessionControlSnapshot(
     /** `info`, `warning`, or `error`. */
     val noticeLevel: String? = null,
     val model: String? = null,
+    val modelFallback: NativeModelFallback? = null,
     val permission: String? = null,
     val approval: String? = null,
     val profilePending: Boolean? = null,

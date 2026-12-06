@@ -233,6 +233,7 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
     ...(status.notice !== undefined ? { notice: status.notice } : {}),
     ...(status.noticeLevel ? { noticeLevel: status.noticeLevel } : {}),
     ...(status.model !== undefined ? { model: status.model } : {}),
+    ...(status.modelFallback ? { modelFallback: status.modelFallback } : {}),
     ...(status.permission !== undefined ? { permission: status.permission } : {}),
     ...(status.approval !== undefined ? { approval: status.approval } : {}),
     ...(status.profilePending !== undefined ? { profilePending: status.profilePending } : {}),

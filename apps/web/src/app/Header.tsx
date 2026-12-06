@@ -2,7 +2,7 @@ import { Fragment, useContext, useEffect, useState, type ReactNode } from 'react
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
 import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, type Session } from '@contracts';
+import { DEFAULT_AGENT_MEMBER_ID, type NativeModelFallback, type Session } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { AgentLogo } from '@/components/AgentLogo';
 import { ActionBarButton } from '@/components/ui/action-bar';
@@ -58,6 +58,8 @@ export interface HeaderSlots {
   views?: ReactNode;
   /** The context window the agent reported, for 会话信息. */
   usage?: ContextUsage;
+  /** Active model fallback/downgrade reported by the provider, for 会话信息. */
+  modelFallback?: NativeModelFallback;
   /** The permission mode as the backend names it; the raw mode id when it has no name. */
   approval?: string;
   /** Undefined falls back to Session.state; null explicitly reports no foreground status. */
@@ -110,7 +112,7 @@ function ActionMenuItem({ action, onSelect }: { action: HeaderAction; onSelect: 
   );
 }
 
-export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, approval, status, returnAction, menu = [] }: HeaderProps) {
+export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, modelFallback, approval, status, returnAction, menu = [] }: HeaderProps) {
   const { t } = useLingui();
   const infoHint = useShortcutHint('sessionInfo');
   const label = useBackendLabel();
@@ -210,6 +212,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
       projectName={managedWorkspace ? undefined : projectName}
       model={modelLabel}
       modelDetail={modelDetail}
+      modelFallback={modelFallback}
       branch={branch}
       changes={current}
       changesVisible={changesVisible}

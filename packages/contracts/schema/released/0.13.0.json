@@ -4069,6 +4069,29 @@
                   "model": {
                     "type": "string"
                   },
+                  "modelFallback": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string"
+                      },
+                      "originalModel": {
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "model"
+                    ]
+                  },
                   "permission": {
                     "type": "string"
                   },
@@ -4964,7 +4987,8 @@
                       "enum": [
                         "compaction",
                         "background_task",
-                        "local_command"
+                        "local_command",
+                        "model_fallback"
                       ],
                       "open": true
                     },
@@ -5073,6 +5097,29 @@
                       },
                       "required": [
                         "name"
+                      ]
+                    },
+                    "modelFallback": {
+                      "type": "object",
+                      "properties": {
+                        "model": {
+                          "type": "string"
+                        },
+                        "originalModel": {
+                          "type": "string"
+                        },
+                        "trigger": {
+                          "type": "string"
+                        },
+                        "scope": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "model"
                       ]
                     }
                   },
@@ -6186,6 +6233,29 @@
                   "model": {
                     "type": "string"
                   },
+                  "modelFallback": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string"
+                      },
+                      "originalModel": {
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "model"
+                    ]
+                  },
                   "permission": {
                     "type": "string"
                   },
@@ -6936,7 +7006,8 @@
                               "enum": [
                                 "compaction",
                                 "background_task",
-                                "local_command"
+                                "local_command",
+                                "model_fallback"
                               ],
                               "open": true
                             },
@@ -7045,6 +7116,29 @@
                               },
                               "required": [
                                 "name"
+                              ]
+                            },
+                            "modelFallback": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "originalModel": {
+                                  "type": "string"
+                                },
+                                "trigger": {
+                                  "type": "string"
+                                },
+                                "scope": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "model"
                               ]
                             }
                           },
@@ -7750,7 +7844,8 @@
                               "enum": [
                                 "compaction",
                                 "background_task",
-                                "local_command"
+                                "local_command",
+                                "model_fallback"
                               ],
                               "open": true
                             },
@@ -7859,6 +7954,29 @@
                               },
                               "required": [
                                 "name"
+                              ]
+                            },
+                            "modelFallback": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "originalModel": {
+                                  "type": "string"
+                                },
+                                "trigger": {
+                                  "type": "string"
+                                },
+                                "scope": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "model"
                               ]
                             }
                           },
@@ -8580,7 +8698,8 @@
                               "enum": [
                                 "compaction",
                                 "background_task",
-                                "local_command"
+                                "local_command",
+                                "model_fallback"
                               ],
                               "open": true
                             },
@@ -8689,6 +8808,29 @@
                               },
                               "required": [
                                 "name"
+                              ]
+                            },
+                            "modelFallback": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "originalModel": {
+                                  "type": "string"
+                                },
+                                "trigger": {
+                                  "type": "string"
+                                },
+                                "scope": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "model"
                               ]
                             }
                           },
@@ -9394,7 +9536,8 @@
                               "enum": [
                                 "compaction",
                                 "background_task",
-                                "local_command"
+                                "local_command",
+                                "model_fallback"
                               ],
                               "open": true
                             },
@@ -9503,6 +9646,29 @@
                               },
                               "required": [
                                 "name"
+                              ]
+                            },
+                            "modelFallback": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "originalModel": {
+                                  "type": "string"
+                                },
+                                "trigger": {
+                                  "type": "string"
+                                },
+                                "scope": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "model"
                               ]
                             }
                           },
@@ -9948,6 +10114,29 @@
                   },
                   "model": {
                     "type": "string"
+                  },
+                  "modelFallback": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string"
+                      },
+                      "originalModel": {
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "model"
+                    ]
                   },
                   "permission": {
                     "type": "string"
@@ -11414,7 +11603,8 @@
                       "enum": [
                         "compaction",
                         "background_task",
-                        "local_command"
+                        "local_command",
+                        "model_fallback"
                       ],
                       "open": true
                     },
@@ -11523,6 +11713,29 @@
                       },
                       "required": [
                         "name"
+                      ]
+                    },
+                    "modelFallback": {
+                      "type": "object",
+                      "properties": {
+                        "model": {
+                          "type": "string"
+                        },
+                        "originalModel": {
+                          "type": "string"
+                        },
+                        "trigger": {
+                          "type": "string"
+                        },
+                        "scope": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "model"
                       ]
                     }
                   },
@@ -13282,6 +13495,29 @@
                   "model": {
                     "type": "string"
                   },
+                  "modelFallback": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string"
+                      },
+                      "originalModel": {
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "model"
+                    ]
+                  },
                   "permission": {
                     "type": "string"
                   },
@@ -14011,7 +14247,8 @@
                     "enum": [
                       "compaction",
                       "background_task",
-                      "local_command"
+                      "local_command",
+                      "model_fallback"
                     ],
                     "open": true
                   },
@@ -14120,6 +14357,29 @@
                     },
                     "required": [
                       "name"
+                    ]
+                  },
+                  "modelFallback": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string"
+                      },
+                      "originalModel": {
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "model"
                     ]
                   }
                 },
@@ -14825,7 +15085,8 @@
                     "enum": [
                       "compaction",
                       "background_task",
-                      "local_command"
+                      "local_command",
+                      "model_fallback"
                     ],
                     "open": true
                   },
@@ -14934,6 +15195,29 @@
                     },
                     "required": [
                       "name"
+                    ]
+                  },
+                  "modelFallback": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string"
+                      },
+                      "originalModel": {
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "model"
                     ]
                   }
                 },
@@ -15634,7 +15918,8 @@
                           "enum": [
                             "compaction",
                             "background_task",
-                            "local_command"
+                            "local_command",
+                            "model_fallback"
                           ],
                           "open": true
                         },
@@ -15743,6 +16028,29 @@
                           },
                           "required": [
                             "name"
+                          ]
+                        },
+                        "modelFallback": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "originalModel": {
+                              "type": "string"
+                            },
+                            "trigger": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model"
                           ]
                         }
                       },
@@ -16448,7 +16756,8 @@
                           "enum": [
                             "compaction",
                             "background_task",
-                            "local_command"
+                            "local_command",
+                            "model_fallback"
                           ],
                           "open": true
                         },
@@ -16557,6 +16866,29 @@
                           },
                           "required": [
                             "name"
+                          ]
+                        },
+                        "modelFallback": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "originalModel": {
+                              "type": "string"
+                            },
+                            "trigger": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model"
                           ]
                         }
                       },
@@ -17289,7 +17621,8 @@
                           "enum": [
                             "compaction",
                             "background_task",
-                            "local_command"
+                            "local_command",
+                            "model_fallback"
                           ],
                           "open": true
                         },
@@ -17398,6 +17731,29 @@
                           },
                           "required": [
                             "name"
+                          ]
+                        },
+                        "modelFallback": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "originalModel": {
+                              "type": "string"
+                            },
+                            "trigger": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model"
                           ]
                         }
                       },
@@ -18103,7 +18459,8 @@
                           "enum": [
                             "compaction",
                             "background_task",
-                            "local_command"
+                            "local_command",
+                            "model_fallback"
                           ],
                           "open": true
                         },
@@ -18212,6 +18569,29 @@
                           },
                           "required": [
                             "name"
+                          ]
+                        },
+                        "modelFallback": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "originalModel": {
+                              "type": "string"
+                            },
+                            "trigger": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model"
                           ]
                         }
                       },

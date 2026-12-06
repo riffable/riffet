@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { open, realpath } from 'node:fs/promises';
-import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
+import type { NativeActivity, NativeModelFallback, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { taskReportDetail } from '../../../../../packages/timeline/src/values.js';
+import { claudeModelName } from './models.js';
 import { forkedSkill } from './subagents.js';
 import {
   ACTIVITY_BLOB_LIMIT, ACTIVITY_DETAIL_LIMIT, ActivityLedger, activityEvent, activityId, activityTitle, clipDetail, isLiveActivity,
@@ -863,6 +864,24 @@ export class ClaudeActivities {
     const known = this.shell ? this.states.get(this.shell) : undefined;
     if (!known || !isLiveActivity(known)) return [];
     return this.put({ ...known, status: 'unknown', endedAt: at }, at, runId);
+  }
+
+  /** `system/model_refusal_fallback`: Claude switched the session/turn to another model. */
+  modelFallback(uuid: string, fallback: NativeModelFallback, at: string, runId: string | undefined): MappedEvent[] {
+    const target = claudeModelName(fallback.model);
+    const original = fallback.originalModel ? claudeModelName(fallback.originalModel) : undefined;
+    const title = original ? `${original} → ${target}` : target;
+    const detail = fallback.reason ? clipDetail(fallback.reason) : undefined;
+    return this.put({
+      id: activityId('claude', `model-fallback:${uuid}`),
+      kind: 'model_fallback',
+      status: 'completed',
+      title,
+      ...(detail ? { detail } : {}),
+      startedAt: at,
+      endedAt: at,
+      modelFallback: fallback,
+    }, at, runId);
   }
 }
 

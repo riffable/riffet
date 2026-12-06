@@ -49,6 +49,8 @@ export interface ComposerProps {
   modelsLoading?: boolean;
   /** Why the model catalog could not be read; the picker carries it and its retry. */
   modelsError?: string;
+  /** Active fallback/downgrade warning shown on the mobile settings button. */
+  modelsWarning?: string;
   onRetryModels?: () => void;
   modelUsageTarget?: UsageTarget;
   /** Re-reads the model catalog as the list opens, so membership cannot stay stale all day. */

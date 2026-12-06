@@ -59,7 +59,8 @@ const fixtureInteraction: NativeInteraction = {
 const fixtureStatus: NativeStatus = {
   phase: 'busy', activeTurnId: 'run-a', activeTurn: { nativeSessionId: 'chat-1', turnId: 't1', ownerRunId: 'run-a' },
   activity: { compacting: true, background: 2 }, connection: { state: 'reconnecting', message: 'retrying' },
-  history: { state: 'ready' }, model: 'gpt-5', approval: 'on-request', transcript: 'ok', notice: 'skipped',
+  history: { state: 'ready' }, model: 'gpt-5', modelFallback: { model: 'claude-opus-5', originalModel: 'claude-opus-5-5', trigger: 'refusal', scope: 'session', reason: 'Opus 5 is answering instead.' },
+  approval: 'on-request', transcript: 'ok', notice: 'skipped',
   outputRate: { state: 'live', windowSeconds: 30, outputTokens: 900, tokensPerSecond: 41.5, durationMs: 21000, window: 'stream', tokens: 'provider' },
   interaction: fixtureInteraction,
 };
@@ -102,6 +103,7 @@ const activityMax = {
   id: 'claude:bg-1', kind: 'background_task', status: 'completed', title: 'npm test', detail: 'ok', blobRef: 'blob-activity', toolCallId: 'bash-1',
   startedAt: at(1), endedAt: at(5), durationMs: 4000, stop: { via: 'session' }, compaction: { trigger: 'auto', preTokens: 150000, postTokens: 30000 },
   task: { kind: 'shell', command: 'npm test', exitCode: 0 }, command: { name: 'compact' },
+  modelFallback: { model: 'claude-opus-5', originalModel: 'claude-opus-5-5', trigger: 'refusal', scope: 'session', reason: 'Opus 5 is answering instead.' },
 } satisfies Required<NativeActivity>;
 const activityMin = { id: 'claude:c1', kind: 'compaction', status: 'running', title: '上下文压缩' } satisfies Min<NativeActivity>;
 

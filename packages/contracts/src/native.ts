@@ -36,16 +36,31 @@ export interface NativeJob {
   truncated?: boolean;
   outputPath?: string;
 }
+/** Provider-reported fallback/downgrade from the configured model. */
+export interface NativeModelFallback {
+  /** Actual model currently answering (e.g. `claude-opus-5`). */
+  model: string;
+  /** Requested or original model before fallback (e.g. `claude-opus-5-5`). */
+  originalModel?: string;
+  /** Provider-reported trigger (`refusal`, `rate_limit`, etc.). */
+  trigger?: string;
+  /** Scope reported by the CLI (`session`, `turn`). */
+  scope?: string;
+  /** Sanitized explanation from the provider/CLI. */
+  reason?: string;
+}
+
 /**
  * Something the CLI does on its own inside a conversation: compacting the context, running a background
- * task, printing the output of a local command. It travels as a `session/update` event with
- * `sessionUpdate: 'activity'`; later states of the same `id` arrive as further events, which a client
- * applies in place at the position of the first one. See docs/SESSION-JOURNAL.md, 系统活动.
+ * task, printing the output of a local command, or reporting a model fallback. It travels as a
+ * `session/update` event with `sessionUpdate: 'activity'`; later states of the same `id` arrive as
+ * further events, which a client applies in place at the position of the first one. See
+ * docs/SESSION-JOURNAL.md, 系统活动.
  */
 export interface NativeActivity {
   /** Stable across states and restarts: `${backend}:${nativeId}`. */
   id: string;
-  kind: 'compaction' | 'background_task' | 'local_command';
+  kind: 'compaction' | 'background_task' | 'local_command' | 'model_fallback';
   status: 'running' | 'stopping' | 'completed' | 'failed' | 'stopped' | 'unknown';
   title: string;
   /** A preview of at most 2KB, without ANSI escapes or CLI tags. */
@@ -64,6 +79,8 @@ export interface NativeActivity {
   task?: { kind: 'shell' | 'monitor' | 'agent' | 'workflow' | 'terminal'; command?: string; exitCode?: number };
   /** For `local_command`: the command it printed for, without the slash. */
   command?: { name: string };
+  /** For `model_fallback`: the requested/actual model details. */
+  modelFallback?: NativeModelFallback;
 }
 /**
  * What a runtime hook's sidecar shows on its conversation (docs/PLUGIN_ARCHITECTURE.md). The plugin
@@ -133,6 +150,8 @@ export interface NativeStatus {
   /** Result of loading the conversation transcript, independent of the provider's execution phase. */
   history?: { state: 'loading' | 'ready' | 'error'; message?: string; messageRef?: TextRef };
   model?: string;
+  /** Active model downgrade/fallback reported by the provider or CLI. */
+  modelFallback?: NativeModelFallback;
   permission?: string;
   /** The approval mode the CLI's footer reports, when it is one we recognise. */
   /** The provider's own permission setting, when it reports one we recognise. */

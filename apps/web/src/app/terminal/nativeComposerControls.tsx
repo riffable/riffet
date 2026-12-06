@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeProfileContinuation, Session, ToolGroupId } from '@contracts';
+import type { ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeModelFallback, NativeProfileContinuation, Session, ToolGroupId } from '@contracts';
 import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
@@ -56,7 +56,7 @@ function splitChoice(id: string): { profileId?: string; model: string } {
   return at < 0 ? { model: id } : { profileId: id.slice(0, at), model: id.slice(at + 1) };
 }
 
-function NativeModelPicker({ session, serverId, catalog, continuations, profiles, providerLabel, loading, refreshing, catalogError, disabled, blockedReason, onError, onSessionChanged, onSwitchingChange, onRememberModel, refreshCatalog }: {
+function NativeModelPicker({ session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, loading, refreshing, catalogError, disabled, blockedReason, onError, onSessionChanged, onSwitchingChange, onRememberModel, refreshCatalog }: {
   session: Session;
   serverId?: string;
   catalog: ModelInfo[];
@@ -65,6 +65,7 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
   /** The backend's providers in configured order, so the provider column keeps the settings' order. */
   profiles: NativeBackendProfile[];
   providerLabel?: string;
+  modelFallback?: NativeModelFallback;
   loading: boolean;
   /** A catalog read is in flight, also one behind a list already shown. */
   refreshing: boolean;
@@ -144,6 +145,7 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
         models={models}
         {...(providers ? { providers, activeProviderId: profileId } : { providerLabel })}
         {...(model ? { value: grouped ? composeChoice(profileId!, model) : model, params } : {})}
+        modelFallback={modelFallback}
         placeholder={t({ message: '选择模型', context: 'terminal-model-picker-label' })}
         usageTarget={{ serverId, backendId, profileId: usageProfileId, sessionId: usageProfileId ? undefined : sessionId }}
         refreshCatalog={refreshCatalog}
@@ -163,7 +165,7 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
  * The controls a native conversation's composer carries: permission and mode, skills and tools,
  * the model, and which Agents it may call. Picks are saved with the session and apply at the next launch.
  */
-export function useNativeComposerControls({ session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked, catalog, continuations, profiles, providerLabel, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel, onRememberModel, onSessionChanged, onError }: {
+export function useNativeComposerControls({ session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel, onRememberModel, onSessionChanged, onError }: {
   session: Session;
   backendCapabilities: NativeBackendCapabilities | undefined;
   backendId: NativeBackendId;
@@ -183,6 +185,7 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   continuations: NativeProfileContinuation[] | undefined;
   profiles: NativeBackendProfile[];
   providerLabel: string | undefined;
+  modelFallback?: NativeModelFallback;
   catalogLoading: boolean;
   catalogError: string;
   onRetryCatalog: () => void;
@@ -244,7 +247,7 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} agents={callsOffered} servers={!remoteSession} onError={onError} footnote={toolsFootnote} />
     : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, extensionPick, remoteSession, toolGroupsValue, changeToolGroups, onError, toolsFootnote]);
   const modelPicker = useMemo(() => (backendCapabilities?.supportsModelSelection
-    ? <NativeModelPicker session={session} serverId={serverId} catalog={catalog} continuations={continuations} profiles={profiles} providerLabel={providerLabel} loading={catalogLoading && !catalog.length} refreshing={catalogLoading} catalogError={catalogError} disabled={pickersBlocked} {...(pickerBlocked ? { blockedReason: pickerBlocked } : {})} onError={onError} onSessionChanged={onSessionChanged} onSwitchingChange={onSwitchingModel} onRememberModel={onRememberModel} refreshCatalog={onRetryCatalog} />
-    : undefined), [backendCapabilities?.supportsModelSelection, session, serverId, catalog, continuations, profiles, providerLabel, catalogLoading, catalogError, pickersBlocked, pickerBlocked, onError, onSessionChanged, onSwitchingModel, onRememberModel, onRetryCatalog]);
+    ? <NativeModelPicker session={session} serverId={serverId} catalog={catalog} continuations={continuations} profiles={profiles} providerLabel={providerLabel} modelFallback={modelFallback} loading={catalogLoading && !catalog.length} refreshing={catalogLoading} catalogError={catalogError} disabled={pickersBlocked} {...(pickerBlocked ? { blockedReason: pickerBlocked } : {})} onError={onError} onSessionChanged={onSessionChanged} onSwitchingChange={onSwitchingModel} onRememberModel={onRememberModel} refreshCatalog={onRetryCatalog} />
+    : undefined), [backendCapabilities?.supportsModelSelection, session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, pickersBlocked, pickerBlocked, onError, onSessionChanged, onSwitchingModel, onRememberModel, onRetryCatalog]);
   return { approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions };
 }

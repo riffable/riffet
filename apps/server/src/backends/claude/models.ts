@@ -27,8 +27,28 @@ const CLAUDE_EFFORTS = [
   { value: 'max', name: 'Max' },
 ];
 
-function claudeModelBase(model: string): string {
+const CLAUDE_ALIAS_IDS = new Set(['default', 'opus', 'sonnet', 'haiku', 'fable', 'opusplan', 'best']);
+
+export function claudeModelBase(model: string): string {
   return model.trim().replace(/(?:\[1m\])+$/i, '');
+}
+
+export function isClaudeModelAlias(model: string): boolean {
+  return CLAUDE_ALIAS_IDS.has(claudeModelBase(parseNativeModelSelection(model).model).toLowerCase());
+}
+
+function canonicalClaudeIdentity(model: string): string {
+  const base = claudeModelBase(parseNativeModelSelection(model).model).toLowerCase();
+  const withoutNamespace = base.includes('/') ? base.slice(base.lastIndexOf('/') + 1) : base;
+  return withoutNamespace.replace(/-\d{8}$/, '');
+}
+
+/** Whether two non-alias Claude model strings name the same concrete model (ignoring namespaces, parameters and date snapshots). */
+export function sameConcreteClaudeModel(expected: string, actual: string): boolean {
+  const left = canonicalClaudeIdentity(expected);
+  const right = canonicalClaudeIdentity(actual);
+  if (!left || !right || CLAUDE_ALIAS_IDS.has(left) || CLAUDE_ALIAS_IDS.has(right)) return false;
+  return left === right;
 }
 
 /** Preserve native long-context intent in the same parameter form used by every client. */
@@ -40,7 +60,7 @@ export function normalizeClaudeModel(value: string): string {
   return entries.length ? `${model}[${entries.map(([key, option]) => `${key}=${option}`).join(',')}]` : model;
 }
 
-function claudeModelName(model: string): string {
+export function claudeModelName(model: string): string {
   const match = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/i.exec(model);
   if (!match) return model;
   const family = match[1]!.toLowerCase();

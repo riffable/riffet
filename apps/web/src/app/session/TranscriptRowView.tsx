@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/controls';
 import type { NativeBackendId, NativeRunRecovery, Run } from '@contracts';
+import { displayModelLabel } from '@/lib/models';
 import { cn } from '@/lib/utils';
 import { truncationOf } from '@/sync/rows';
 import { releaseRowExpansionOf } from '@/sync/window';
@@ -444,6 +445,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
  * whose answer actually changed, instead of invalidating the shared context for all of them.
  */
 export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, highlighted, reveal, actionPending, progress, progressShown = false, suppressHeldFooter, latestTurn, footerPinned, context }: { row: TranscriptRow; slot: string; highlighted: boolean; reveal?: { item: string; version: number }; actionPending: boolean; progress?: ReactNode; progressShown?: boolean; suppressHeldFooter: boolean; latestTurn: boolean; footerPinned: boolean; context: RowContext }) {
+  const { t } = useLingui();
   const { fresh, root, onOpenPath, onRevealPath, measure } = context;
   const resources = useTranscriptResources();
   const remembered = useContext(RememberedValues);
@@ -589,8 +591,14 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
           .filter((info): info is NonNullable<typeof info> => Boolean(info))
       : [];
     const showModels = models.length > 0 && (!resources?.commonModelKey || models.some((info) => shareModelKey(info) !== resources.commonModelKey));
-    const modelLabel = showModels ? [...new Map(models.map((info) => [shareModelKey(info), shareModelLabel(info)])).values()].join(' / ') : undefined;
-    content = <AssistantMessage chapters stopped={row.stopped && settled} text={item.text} showActions={settled} streaming={row.footer === 'held'} time={settled ? timelineItemTime(item) || undefined : undefined} modelLabel={modelLabel} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} mark={markTarget} {...footerProgress} />;
+    const shareModel = showModels ? [...new Map(models.map((info) => [shareModelKey(info), shareModelLabel(info)])).values()].join(' / ') : undefined;
+    const liveFallbackModel = !resources && typeof item.event.data.model === 'string' && item.event.data.model ? displayModelLabel(item.event.data.model) : undefined;
+    const liveFallbackFrom = !resources && typeof item.event.data.modelFallbackFrom === 'string' && item.event.data.modelFallbackFrom ? displayModelLabel(item.event.data.modelFallbackFrom) : undefined;
+    const modelLabel = shareModel ?? liveFallbackModel;
+    const modelWarningTip = liveFallbackModel
+      ? (liveFallbackFrom ? t`已由 ${liveFallbackFrom} 降级为 ${liveFallbackModel}` : t`当前由降级模型 ${liveFallbackModel} 回答`)
+      : undefined;
+    content = <AssistantMessage chapters stopped={row.stopped && settled} text={item.text} showActions={settled} streaming={row.footer === 'held'} time={settled ? timelineItemTime(item) || undefined : undefined} modelLabel={modelLabel} modelWarning={Boolean(liveFallbackModel)} modelWarningTip={modelWarningTip} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} mark={markTarget} {...footerProgress} />;
   }
   else if (item.kind === 'tool') {
     content = (

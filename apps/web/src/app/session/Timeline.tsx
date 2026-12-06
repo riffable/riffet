@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useMemo, type ReactNode }
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitFork, IconImageDown, IconRotateCcw, IconTextQuote } from '@/components/icons';
+import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitFork, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert } from '@/components/icons';
 import type { AgentMember, CapturedSessionReference, NativeBackendId, NativeRunRecovery, Run, RunMetrics } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
@@ -12,6 +12,7 @@ import { ShimmerText } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tip } from '@/components/ui/tooltip';
 import { copyWithToast } from '@/lib/files';
 import { cn, formatDateTime } from '@/lib/utils';
 import { reasoningPreview } from '../../../../../packages/timeline/src/findText';
@@ -316,8 +317,8 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
  * [mark] makes an answer markable: its body carries the ids a highlight is resolved against
  * (see `MarkLayer`), and its actions offer 收藏回复.
  */
-export const AssistantMessage = memo(function AssistantMessage({ text, showActions, streaming, time, modelLabel, footerPinned, metrics, runId, onTurnAction, mark, progress, chapters = false, stopped = false, leadingSlot, extraActions, metricsExtra }: {
-  text: string; showActions: boolean; stopped?: boolean; streaming?: boolean; time?: string; modelLabel?: string; metrics?: RunMetrics; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget;
+export const AssistantMessage = memo(function AssistantMessage({ text, showActions, streaming, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, chapters = false, stopped = false, leadingSlot, extraActions, metricsExtra }: {
+  text: string; showActions: boolean; stopped?: boolean; streaming?: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; metrics?: RunMetrics; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget;
   footerPinned?: boolean;
   chapters?: boolean;
   /**
@@ -338,15 +339,15 @@ export const AssistantMessage = memo(function AssistantMessage({ text, showActio
     <div className="group/message flex flex-col gap-2.5">
       {/* Always wrapped, so the body does not remount (and lose its open blocks) when the turn settles. */}
       <div ref={markBody} data-mark-ids={mark?.ids.join(' ')} data-chapter-body={chapters ? '' : undefined} className="min-w-0"><Markdown text={text} streaming={streaming} chapters={chapters} /></div>
-      <MessageFooter text={text} showActions={showActions} time={time} modelLabel={modelLabel} stopped={stopped} footerPinned={footerPinned} metrics={metrics} runId={runId} onTurnAction={onTurnAction} mark={mark} progress={progress} leadingSlot={leadingSlot} extraActions={extraActions} metricsExtra={metricsExtra} pluginItems={!resources} />
+      <MessageFooter text={text} showActions={showActions} time={time} modelLabel={modelLabel} modelWarning={modelWarning} modelWarningTip={modelWarningTip} stopped={stopped} footerPinned={footerPinned} metrics={metrics} runId={runId} onTurnAction={onTurnAction} mark={mark} progress={progress} leadingSlot={leadingSlot} extraActions={extraActions} metricsExtra={metricsExtra} pluginItems={!resources} />
       {showActions && !resources && <MessageCommandResults text={text} {...(runId ? { runId } : {})} />}
     </div>
   );
 });
 
 /** The same turn actions and timestamp belong under an answer or the result that ended it. */
-export function MessageFooter({ text, showActions, time, modelLabel, footerPinned, metrics, runId, onTurnAction, mark, progress, stopped = false, pluginItems = false, leadingSlot, extraActions, metricsExtra }: {
-  text?: string; showActions: boolean; time?: string; modelLabel?: string; footerPinned?: boolean; pluginItems?: boolean;
+export function MessageFooter({ text, showActions, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, stopped = false, pluginItems = false, leadingSlot, extraActions, metricsExtra }: {
+  text?: string; showActions: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; footerPinned?: boolean; pluginItems?: boolean;
   /** The answer ends a stopped turn: 已停止 leads the time and keeps the line on screen. */
   stopped?: boolean; metrics?: RunMetrics;
   runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget; progress?: ReactNode;
@@ -369,7 +370,16 @@ export function MessageFooter({ text, showActions, time, modelLabel, footerPinne
     <MarkedIndicator target={mark} />
     {stopped && <span role="status" className="shrink-0 px-1 text-2xs text-fg-3">{t`已停止`}</span>}
     {time && shows('footerTime') && <time dateTime={time} className="shrink-0 px-1 text-2xs tabular-nums text-fg-3">{formatDateTime(time)}</time>}
-    {modelLabel && shows('footerModel') && <span className="shrink-0 px-1 text-2xs text-fg-3">{modelLabel}</span>}
+    {modelLabel && (modelWarning || shows('footerModel')) && (
+      modelWarning ? (
+        <Tip label={modelWarningTip ?? t`该回复由降级模型生成`}>
+          <span className="inline-flex shrink-0 items-center gap-1 px-1 text-2xs text-warning">
+            <IconTriangleAlert aria-hidden className="size-3 shrink-0" />
+            <span>{modelLabel}</span>
+          </span>
+        </Tip>
+      ) : <span className="shrink-0 px-1 text-2xs text-fg-3">{modelLabel}</span>
+    )}
     {time && metrics && metrics.outputTokens > 0 && shows('footerTokens') && <TurnTokens metrics={metrics} className="shrink-0 px-1 text-2xs" />}
     {time && metrics && rate !== undefined && (
       <span className={cn('shrink-0 px-1 text-2xs tabular-nums', metrics.tokens === 'provider' ? 'text-fg-3' : 'text-fg-4')}>
