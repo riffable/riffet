@@ -3,6 +3,8 @@ package riffet.i18n
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import riffet.contracts.Run
+import riffet.contracts.TextRef
 
 /**
  * The language the shared layer words its text in: `zh-Hans` (the default) or `en`.
@@ -103,7 +105,14 @@ object L10n {
         if (own.any { it in '㐀'..'䶿' || it in '一'..'鿿' || it in '豈'..'﫿' }) return message
         return code?.let { errorText(it, params, message) } ?: message
     }
+
+    /** [serverError] for a [TextRef] that may be absent (an older server sends none): [message] unchanged then. */
+    fun serverError(ref: TextRef?, message: String): String =
+        if (ref == null) message else serverError(ref.code, ref.params.orEmpty().mapValues { it.value.content }, message)
 }
+
+/** The run's failure as shown: the text its `errorRef` names, else `error` as sent. */
+fun Run.localizedError(): String? = error?.let { L10n.serverError(errorRef, it) }
 
 /** `zh-Hans` or `en`, from the platform's current language setting; read on every access. */
 internal expect fun platformLocale(): String

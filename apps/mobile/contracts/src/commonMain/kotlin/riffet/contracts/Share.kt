@@ -1,7 +1,6 @@
 package riffet.contracts
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonPrimitive
 
 /** Native clients consume the sharing shell; the reading snapshot belongs to the shared web reader. */
 @Serializable
@@ -41,9 +40,6 @@ data class ShareCapability(
 )
 
 @Serializable
-data class ShareTextRef(val code: String, val params: Map<String, JsonPrimitive>? = null)
-
-@Serializable
 data class SessionShare(
     val id: String,
     val sessionId: String,
@@ -64,14 +60,14 @@ data class SessionShare(
     val author: Boolean? = null,
     val operation: String? = null,
     val error: String? = null,
-    val errorRef: ShareTextRef? = null,
+    val errorRef: TextRef? = null,
 )
 
 @Serializable
 data class ShareActions(val preview: Boolean, val publish: Boolean, val remove: Boolean, val reconcile: Boolean, val retry: Boolean)
 
 @Serializable
-data class ShareBlocker(val code: String, val message: String, val messageRef: ShareTextRef? = null)
+data class ShareBlocker(val code: String, val message: String, val messageRef: TextRef? = null)
 
 @Serializable
 data class ShareStatus(val capability: ShareCapability, val share: SessionShare?, val actions: ShareActions, val blocker: ShareBlocker? = null)
@@ -90,7 +86,7 @@ data class ShareDraft(
     val previewUrl: String,
     val warnings: List<String>,
     val bytes: Long,
-    val warningRefs: List<ShareTextRef>? = null,
+    val warningRefs: List<TextRef>? = null,
     val appearance: ShareAppearanceRequest? = null,
     val author: Boolean? = null,
 )
@@ -105,5 +101,5 @@ data class ShareDraftEvent(
     val progress: ShareDraftProgress? = null,
     val draft: ShareDraft? = null,
     val message: String? = null,
-    val messageRef: ShareTextRef? = null,
+    val messageRef: TextRef? = null,
 )

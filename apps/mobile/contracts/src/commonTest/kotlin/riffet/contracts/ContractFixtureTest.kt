@@ -34,7 +34,7 @@ class ContractFixtureTest {
             val value = roundTrip.decodeFromJsonElement(serializer, wire)
             lostFields(wire, roundTrip.encodeToJsonElement(serializer, value), name)
         }
-        assertEquals(emptyList(), lost.filterNot(::unmodelled))
+        assertEquals(emptyList(), lost.filterNot { path -> UNMODELLED_CONTRACT_FIELDS.any { it in path } })
     }
 
     @Test
@@ -44,7 +44,7 @@ class ContractFixtureTest {
             val value = roundTrip.decodeFromString(serializer, payload)
             lostFields(json.parseToJsonElement(max.getValue(name)), roundTrip.encodeToJsonElement(serializer, value), name)
         }
-        assertEquals(emptyList(), lost.filterNot(::unmodelled))
+        assertEquals(emptyList(), lost.filterNot { path -> UNMODELLED_CONTRACT_FIELDS.any { it in path } })
     }
 
     @Test
@@ -58,7 +58,7 @@ class ContractFixtureTest {
             val wire = json.parseToJsonElement(payload)
             val value = roundTrip.decodeFromJsonElement(serializer, wire)
             val lost = lostFields(wire, roundTrip.encodeToJsonElement(serializer, value), name)
-            assertEquals(emptyList(), lost.filterNot { path -> unmodelled(path) || UNKNOWN_COLLAPSING_ENUMS.any { it in path } }, name)
+            assertEquals(emptyList(), lost.filterNot { path -> UNMODELLED_CONTRACT_FIELDS.any { it in path } || UNKNOWN_COLLAPSING_ENUMS.any { it in path } }, name)
         }
     }
 
@@ -173,15 +173,7 @@ class ContractFixtureTest {
         ".native.slashCommand",
         ".native.previousTurnIds",
         ".native.inputEntry",
-        // Not intent: `{ code, params }` for localised error text, which the phone does not model on `Run` or
-        // the sync `control` states (it shows the plain `error`/`message`). `ShareTextRef` has the same shape
-        // but a share-specific name; decide on a shared `TextRef` before adding the fields.
-        ".errorRef",
     )
-
-    /** The same gap on the sync `control` states. Kept to `SyncFrame` so a share's `messageRef` is still checked. */
-    private fun unmodelled(path: String) =
-        UNMODELLED_CONTRACT_FIELDS.any { it in path } || (path.startsWith("SyncFrame") && ".messageRef" in path)
 
     /**
      * Enums that decode an unknown spelling to `UNKNOWN` and encode that as an empty wire value, by design

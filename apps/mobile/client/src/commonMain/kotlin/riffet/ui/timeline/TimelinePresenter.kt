@@ -28,6 +28,7 @@ import riffet.contracts.SessionGoal
 import riffet.contracts.SessionOutputsSummary
 import riffet.contracts.TurnOutlineV3
 import riffet.i18n.L10n
+import riffet.i18n.localizedError
 import riffet.core.StoredSubagent
 import riffet.core.SubagentEntry
 import riffet.core.SubagentState
@@ -340,7 +341,7 @@ private fun criticalRowValue(item: TimelineItem): Any? = when (item) {
             val problem = run.state in problemRuns || native?.delivery in problemDeliveries || native?.stage == "turn_outcome_unknown"
             // A receipt can gain details after its failure has already been drawn.
             PromptRefresh(
-                run.state, native?.delivery, native?.stage, run.error.takeIf { problem },
+                run.state, native?.delivery, native?.stage, run.localizedError().takeIf { problem },
                 native?.diagnostic?.takeIf { problem }, item.failureShown,
             )
         }

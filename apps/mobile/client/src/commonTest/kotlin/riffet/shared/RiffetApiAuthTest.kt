@@ -11,6 +11,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import riffet.i18n.L10n
 import riffet.contracts.TerminalAppearance
+import riffet.contracts.TextRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -185,6 +186,11 @@ class RiffetApiAuthTest {
             // A code without a text, and a message still worded in Chinese, read as the server sent them.
             assertEquals("No such route", L10n.serverError("NOT_FOUND", emptyMap(), "No such route"))
             assertEquals("会话正在归档", L10n.serverError("ARCHIVED_SESSION", emptyMap(), "会话正在归档"))
+            // A run or control status carries the same `TextRef`; without one (an older server) its string stands.
+            val busy = TextRef("CLI_BUSY")
+            assertEquals("The CLI is still busy; try again shortly", L10n.serverError(busy, "CLI busy"))
+            assertEquals("CLI busy", L10n.serverError(null, "CLI busy"))
+            assertEquals("CLI busy", L10n.serverError(TextRef("NO_SUCH_CODE"), "CLI busy"))
         } finally {
             L10n.locale = locale
             client.close()

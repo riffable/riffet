@@ -482,6 +482,10 @@ enum class RunMetricsTokenSource(val wire: String) {
     UNKNOWN(""),
 }
 
+/** A localisable text the server sends next to its plain string: a code into the error catalogs plus the values it quotes. */
+@Serializable
+data class TextRef(val code: String, val params: Map<String, JsonPrimitive>? = null)
+
 @Serializable
 data class Run(
     val id: String,
@@ -493,6 +497,7 @@ data class Run(
     val createdAt: String,
     val updatedAt: String,
     val error: String? = null,
+    val errorRef: TextRef? = null,
 )
 
 /**
@@ -651,11 +656,11 @@ data class NativeActiveTurn(val nativeSessionId: String, val turnId: String, val
 
 /** Provider transport state, independent of the app's live SSE connection. Unknown states are not writable. */
 @Serializable
-data class NativeProviderConnection(val state: String, val message: String? = null)
+data class NativeProviderConnection(val state: String, val message: String? = null, val messageRef: TextRef? = null)
 
 /** Provider history loading state, independent of whether its event stream is connected. */
 @Serializable
-data class NativeHistoryStatus(val state: String, val message: String? = null)
+data class NativeHistoryStatus(val state: String, val message: String? = null, val messageRef: TextRef? = null)
 
 /** An action a runtime hook's control offers; labels are keyed by locale tag. */
 @Serializable

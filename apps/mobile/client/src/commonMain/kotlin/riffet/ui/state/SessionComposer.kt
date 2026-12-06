@@ -27,6 +27,7 @@ import riffet.contracts.RunState
 import riffet.contracts.Session
 import riffet.contracts.TerminalState
 import riffet.i18n.L10n
+import riffet.i18n.localizedError
 import riffet.shared.AttachmentRef
 import riffet.shared.NativeQueuedSteerInput
 import riffet.shared.NativeMessageInput
@@ -256,7 +257,7 @@ internal class SessionComposer(
                 core.reduce(epoch) { it.settleQueuedSource(entry.sourceRunId).upsertRun(accepted) }
                 if (target != null && accepted.state == RunState.FAILED) {
                     val rejected = canRestoreUnsentSteer(accepted)
-                    if (onStored == null) core.updateSend(epoch) { it.copy(error = accepted.error ?: if (rejected) L10n.uiText("composer.error.steerNotSentKept") else L10n.uiText("composer.error.steerDeliveredTurnFailed")) }
+                    if (onStored == null) core.updateSend(epoch) { it.copy(error = accepted.localizedError() ?: if (rejected) L10n.uiText("composer.error.steerNotSentKept") else L10n.uiText("composer.error.steerDeliveredTurnFailed")) }
                     !rejected
                 } else true
             } catch (cancellation: CancellationException) {
@@ -539,7 +540,7 @@ internal class SessionComposer(
         outbox.remove(entry.sessionId, entry.body.commandId)
         core.reduce(epoch) { it.settleQueuedSource(entry.sourceRunId) }
         val rejected = canRestoreUnsentSteer(accepted)
-        val failure = if (accepted.state == RunState.FAILED) accepted.error ?: if (rejected) L10n.uiText("composer.error.steerNotSentKept") else L10n.uiText("composer.error.turnFailed") else null
+        val failure = if (accepted.state == RunState.FAILED) accepted.localizedError() ?: if (rejected) L10n.uiText("composer.error.steerNotSentKept") else L10n.uiText("composer.error.turnFailed") else null
         core.updateSend(epoch) { it.copy(notice = null, error = failure.takeUnless { sourceTransferred }) }
         return !rejected
     }

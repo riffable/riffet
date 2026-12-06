@@ -9,6 +9,7 @@ import riffet.contracts.NativeDeliveryState
 import riffet.contracts.Run
 import riffet.contracts.RunState
 import riffet.i18n.L10n
+import riffet.i18n.localizedError
 
 /*
  * ============================================================================================
@@ -255,7 +256,7 @@ fun deliveryErrorDetails(run: Run?): String? {
     val diagnostic = native.diagnostic
     if (diagnostic == null && native.delivery != NativeDeliveryState.FAILED) return null
     return listOfNotNull(
-        run.error?.takeIf { it.isNotBlank() },
+        run.localizedError()?.takeIf { it.isNotBlank() },
         diagnostic?.let { listOfNotNull(it.code, it.stage).joinToString(" / ").takeIf { it.isNotBlank() }?.let { code -> "$code: ${it.message}" } ?: it.message },
     ).distinct().joinToString("\n").takeIf { it.isNotBlank() }
 }
