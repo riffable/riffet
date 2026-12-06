@@ -17,7 +17,15 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.AnimationVector4D
+import androidx.compose.animation.core.TwoWayConverter
+import androidx.compose.animation.core.animateValueAsState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import riffet.shared.PageAnimation
@@ -157,3 +165,36 @@ internal class RiffetPageMotion(
 }
 
 internal val LocalRiffetPageMotion = compositionLocalOf { RiffetPageMotion() }
+
+/**
+ * A colour animated with its alpha premultiplied: use it for every animated colour. Compose's `animateColorAsState`
+ * moves colour and alpha apart, so between an opaque fill and a faint ink (`press`, a line, `fg` at low alpha) or a
+ * colour at zero alpha (`Color.Transparent` is black) the middle frames are the ink's dark colour at half strength:
+ * a grey flash, e.g. the topic chip as its sheet closes. Premultiplied, a faint end lends only as much colour as it
+ * shows. `pnpm check:compose` rejects `animateColorAsState`.
+ */
+@Composable
+internal fun animatePremultipliedColorAsState(
+    targetValue: Color,
+    animationSpec: AnimationSpec<Color> = spring(),
+    label: String = "ColorAnimation",
+    finishedListener: ((Color) -> Unit)? = null,
+): State<Color> = animateValueAsState(targetValue, PremultipliedColor, animationSpec, label = label, finishedListener = finishedListener)
+
+/** sRGB with the channels multiplied by alpha, and back. */
+private val PremultipliedColor: TwoWayConverter<Color, AnimationVector4D> = TwoWayConverter(
+    convertToVector = { color ->
+        val srgb = color.convert(ColorSpaces.Srgb)
+        AnimationVector4D(srgb.red * srgb.alpha, srgb.green * srgb.alpha, srgb.blue * srgb.alpha, srgb.alpha)
+    },
+    convertFromVector = { vector ->
+        val alpha = vector.v4.coerceIn(0f, 1f)
+        if (alpha <= 0f) Color.Transparent
+        else Color(
+            red = (vector.v1 / alpha).coerceIn(0f, 1f),
+            green = (vector.v2 / alpha).coerceIn(0f, 1f),
+            blue = (vector.v3 / alpha).coerceIn(0f, 1f),
+            alpha = alpha,
+        )
+    },
+)

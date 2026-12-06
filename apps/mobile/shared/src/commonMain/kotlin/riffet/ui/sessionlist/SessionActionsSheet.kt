@@ -12,7 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.Session
@@ -65,26 +66,31 @@ internal fun SessionActionsSheet(
         val archived = session.archivedAt != null
         val pinned = session.pinnedAt != null
         val meta = listOfNotNull(backendName(session.backendId), projectName, relativeTimeAgo(activityAt(session), now)).joinToString(" · ")
+        // The sheet's header (mobile.md §2.5): the room the top corners take, then the object in the title's place,
+        // its first line level with close in the header's one slot.
+        val slot = metrics.barHeight - metrics.controlInset
+        val density = LocalDensity.current
+        val firstLine = with(density) { ((slot - typography.barTitle.lineHeight.toDp()) / 2).coerceAtLeast(0.dp) }
+        val markTop = ((slot - metrics.iconSlot) / 2).coerceAtLeast(0.dp)
         Row(
-            Modifier.fillMaxWidth().padding(start = SheetInset, top = metrics.controlInset, bottom = metrics.controlInset),
+            Modifier.fillMaxWidth().padding(start = SheetInset, end = metrics.controlInset / 3, top = metrics.controlInset, bottom = metrics.controlInset / 2),
             verticalAlignment = Alignment.Top,
         ) {
-            Column(Modifier.padding(top = metrics.controlInset / 3)) {
+            Column(Modifier.padding(top = markTop)) {
                 SessionMark(session, task, running, cutout = surfaces.floating, runningLabel = stringResource(Res.string.session_state_running))
             }
             Spacer(Modifier.width(metrics.controlInset))
-            Column(Modifier.weight(1f).padding(top = metrics.controlInset / 3)) {
-                Text(session.shownTitle, style = typography.headline, fontWeight = FontWeight.Medium, color = colors.fg,
+            Column(Modifier.weight(1f).padding(top = firstLine)) {
+                Text(session.shownTitle, style = typography.barTitle, color = colors.fg,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(meta, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
                 // The mark's badge already draws the status; this line only names it.
-                if (task != null) Row(Modifier.padding(top = metrics.controlInset / 2), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(Res.string.timeline_task_number, task.number.toInt()) + " · " + stringResource(taskStatusLabel(task.status)),
-                        style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                if (task != null) Text(stringResource(Res.string.timeline_task_number, task.number.toInt()) + " · " + stringResource(taskStatusLabel(task.status)),
+                    style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
             }
-            RiffetIconButton(onClick = { host?.dismiss?.invoke() }, modifier = Modifier.size(metrics.controlHeight)) {
+            RiffetIconButton(onClick = { host?.dismiss?.invoke() }, modifier = Modifier.size(slot)) {
                 Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
             }
         }

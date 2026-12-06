@@ -108,10 +108,10 @@ internal fun OverviewPage(dashboard: StatsDashboard, modifier: Modifier = Modifi
                 if (index > 0) HorizontalDivider(color = colors.line, modifier = Modifier.padding(horizontal = designMetrics.pageInset))
                 Row(Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(spec.label, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(spec.label, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (spec.delta != null) Text(formatDelta(spec.delta), style = typography.caption, color = deltaPolarity(spec.delta, spec.lowerIsBetter).color(colors))
                     }
-                    Text(spec.text, style = typography.body.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1)
+                    Text(spec.text, style = typography.row.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1)
                 }
             }
         }

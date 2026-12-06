@@ -36,6 +36,15 @@ const rules = [
     hint: 'use riffet.ui.theme.EmphasisWeight',
   },
   {
+    // Compose blends colour and alpha separately, so an opaque fill fading to faint ink (selected →
+    // press, a fill → Transparent) passes through dark grey: chips and sheet rows flashed after a
+    // sheet closed, twice (bf4005b fixed one call site; 2026-12-06 moved every fade to one helper).
+    name: 'straight-alpha colour animation',
+    files: /\/apps\/mobile\/shared\/(?!.*\/ui\/theme\/Motion\.kt$)/,
+    test: line => /\banimateColorAsState\s*\(|\.animateColor\s*\(/.test(line),
+    hint: 'use riffet.ui.theme.animatePremultipliedColorAsState',
+  },
+  {
     name: 'ungated Material progress indicator',
     files: /\/apps\/mobile\/shared\/(?!.*\/ui\/design\/Progress\.kt$)/,
     test: line => /\bandroidx\.compose\.material3?\.CircularProgressIndicator\b/.test(line),

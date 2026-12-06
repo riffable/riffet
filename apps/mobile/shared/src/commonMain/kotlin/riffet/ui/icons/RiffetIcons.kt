@@ -91,6 +91,9 @@ object RiffetIcons {
     /** A conversation: the session-list row and the "no sessions yet" state. */
     val Message: ImageVector get() = LucideIcons.Message
 
+    /** Talking to someone (a team member's card): the round bubble, beside a round `+`. */
+    val MessageCircle: ImageVector get() = LucideIcons.MessageCircle
+
     /** A CLI terminal. */
     val Terminal: ImageVector get() = LucideIcons.Terminal
 
@@ -161,6 +164,7 @@ object RiffetIcons {
     /** A warning triangle; the "agent is blocked on you" strip. */
     val Warning: ImageVector get() = LucideIcons.Warning
     val WifiOff: ImageVector get() = LucideIcons.WifiOff
+    /** The server cannot be reached, or a conversation's stream gave up: a struck-through cloud. */
     val ServerOff: ImageVector get() = LucideIcons.ServerOff
 
     /** A failed run or a dead connection: a circle with an X. */

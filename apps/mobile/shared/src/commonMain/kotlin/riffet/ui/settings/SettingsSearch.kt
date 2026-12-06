@@ -182,7 +182,7 @@ internal fun SettingsSearchResults(query: String, onSelect: (SettingsSearchEntry
     val colors = LocalRiffetColors.current
     if (query.isNotBlank()) {
         val results = settingsSearchResults(query)
-        if (results.isEmpty()) Text(stringResource(Res.string.settings_search_empty), style = LocalRiffetTypography.current.body,
+        if (results.isEmpty()) Text(stringResource(Res.string.settings_search_empty), style = LocalRiffetTypography.current.row,
             color = colors.fg3, modifier = Modifier.padding(vertical = metrics.sectionGap))
         else SettingsGroup("") {
             results.forEach { result ->

@@ -108,11 +108,11 @@ internal fun SettingsRow(
     val typography = LocalRiffetTypography.current
     val colors = LocalRiffetColors.current
     val measurer = rememberTextMeasurer()
-    val titleWidth = measurer.measure(title, style = typography.body, softWrap = false, maxLines = 1).size.width
+    val titleWidth = measurer.measure(title, style = typography.row, softWrap = false, maxLines = 1).size.width
     Layout(
         content = {
             Column {
-                Text(title, style = typography.body, color = colors.fg)
+                Text(title, style = typography.row, color = colors.fg)
                 if (!description.isNullOrBlank()) Text(description, style = typography.subhead, color = colors.fg3,
                     modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
             }
@@ -147,7 +147,7 @@ internal fun SettingsButtonsRow(title: String, description: String, actions: @Co
     val typography = LocalRiffetTypography.current
     val colors = LocalRiffetColors.current
     Column(Modifier.fillMaxWidth().settingsSearchAnchor(title).padding(horizontal = metrics.rowPadding, vertical = metrics.rowPadding / 2)) {
-        Text(title, style = typography.body, color = colors.fg)
+        Text(title, style = typography.row, color = colors.fg)
         Text(description, style = typography.bodySmall, color = colors.fg3, modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
@@ -338,7 +338,7 @@ internal fun SettingsValueRow(label: String, value: String, mono: Boolean = fals
     val valueStyle = if (mono) typography.monoSmall else typography.bodySmall.copy(fontFeatureSettings = "tnum")
     if (value.length > LongSettingsValue) {
         Column(Modifier.fillMaxWidth().heightIn(min = metrics.controlHeight).padding(horizontal = metrics.pageInset, vertical = metrics.rowPadding * 3 / 4)) {
-            Text(text = label, style = typography.body, color = colors.fg)
+            Text(text = label, style = typography.row, color = colors.fg)
             Text(text = value, style = valueStyle, color = colors.fg3, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
         return
@@ -348,7 +348,7 @@ internal fun SettingsValueRow(label: String, value: String, mono: Boolean = fals
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(text = label, style = typography.body, color = colors.fg,
+        Text(text = label, style = typography.row, color = colors.fg,
             modifier = if (!LocalInterfaceStyle.current.components.lists.grouped) Modifier.weight(1f) else Modifier)
         Text(
             text = value,

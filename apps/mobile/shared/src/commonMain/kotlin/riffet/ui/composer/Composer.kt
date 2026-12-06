@@ -7,6 +7,8 @@ import riffet.ui.design.materialContentBackground
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.composerBottomGap
 import riffet.ui.app.besideTabDock
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.offset
 import riffet.ui.design.RiffetMaterialContent
 
 import riffet.ui.design.cardEdge
@@ -19,7 +21,7 @@ import riffet.ui.timeline.Chevron
 import riffet.ui.theme.LocalRiffetMotion
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
@@ -288,6 +290,16 @@ fun Composer(
         }
     }
 
+    // A tab asked for this composer's focus (the 团队 panel's talk action): taken once.
+    val focusRequest = LocalComposerFocusRequest.current
+    val focusAsked = focusRequest?.pending == true
+    LaunchedEffect(focusAsked) {
+        if (!focusAsked) return@LaunchedEffect
+        focusRequest?.pending = false
+        androidx.compose.runtime.withFrameNanos { }
+        inputFocus.requestFocus()
+    }
+
     LaunchedEffect(quote) {
         val quoted = quote ?: return@LaunchedEffect
         val block = quoted.text.lines().joinToString("\n") { "> $it" }
@@ -387,8 +399,9 @@ fun Composer(
             // The docks above the card too: expanding the todo list or editing a queued message
             // mid-sentence must not close the keyboard.
             .keepsFocusOnTap()
+            // In the 团队 tab's dock the card stands right on the bar it runs on into, and later on the keyboard.
             .padding(start = metrics.pageInset, end = metrics.pageInset,
-                top = metrics.controlInset / 2, bottom = metrics.composerBottomGap),
+                top = metrics.controlInset / 2, bottom = if (riffet.ui.app.LocalTabDockMerge.current != null) 0.dp else metrics.composerBottomGap),
         verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
     ) {
         // Dock order matches the web's `ComposerDock`: the goal, then the todos, then the queue. A
@@ -732,11 +745,18 @@ internal fun ComposerCard(
 
     val raisedHero = hero && LocalInterfaceStyle.current.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED &&
         !LocalRiffetSurfaces.current.dark
+    // The 团队 tab's dock: the card's surface hangs down behind the tab bar, which keeps the page's room as it was.
+    val dockMerge = riffet.ui.app.LocalTabDockMerge.current
     // On the session page, the body yields space to the footer and scrolls when the keyboard shrinks
     // the viewport. The home composer keeps its intrinsic input height inside its scrolling page.
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(if (dockMerge == null) Modifier else Modifier.layout { measurable, constraints ->
+                val hang = with(dockMerge) { hang() }
+                val placeable = measurable.measure(constraints.copy(maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + hang else constraints.maxHeight))
+                layout(placeable.width, (placeable.height - hang).coerceAtLeast(0)) { placeable.place(0, 0) }
+            })
             .keepsFocusOnTap()
             // The home's composer is the page itself, not a layer over it: nothing scrolls behind it
             // to blur, so it is solid, the strongest surface on the page, and the tools under it stay
@@ -748,7 +768,12 @@ internal fun ComposerCard(
             .clip(shape)
             .then(if (hero) Modifier.background(materialContentBackground(
                     if (raisedHero) LocalRiffetSurfaces.current.floating else LocalRiffetSurfaces.current.card), shape)
-                else Modifier.riffetMaterial(MaterialRole.COMPOSER, shape, LocalRiffetSurfaces.current.floating)),
+                else Modifier.riffetMaterial(MaterialRole.COMPOSER, shape, LocalRiffetSurfaces.current.floating))
+            .then(if (dockMerge == null) Modifier else Modifier.layout { measurable, constraints ->
+                val hang = with(dockMerge) { hang() }
+                val placeable = measurable.measure(constraints.offset(vertical = -hang))
+                layout(placeable.width, placeable.height + hang) { placeable.place(0, 0) }
+            }),
     ) {
         // The overlay leaves as the finger lifts, in one motion, while the last sentence finishes in the bar; a failure brings it
         // back. Its popup leaves a zero-size node where it is called: here, inside the card, where nothing spaces it. Called next
@@ -1130,8 +1155,8 @@ internal fun RoundAction(
     val focused by source.collectIsFocusedAsState()
     val plainStop = !recipe.tonal && icon == RiffetIcons.Stop
     // Enabled and disabled controls share the active style state layers.
-    val fill = animateColorAsState(if (plainStop) background.copy(alpha = 0f) else if (enabled) background else LocalRiffetSurfaces.current.press, motion.effects(), label = "actionFill")
-    val iconTint by animateColorAsState(if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (plainStop) colors.danger else tint, motion.effects(), label = "actionTint")
+    val fill = animatePremultipliedColorAsState(if (plainStop) background.copy(alpha = 0f) else if (enabled) background else LocalRiffetSurfaces.current.press, motion.effects(), label = "actionFill")
+    val iconTint by animatePremultipliedColorAsState(if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (plainStop) colors.danger else tint, motion.effects(), label = "actionTint")
     Box(
         modifier = Modifier
             .size(metrics.controlHeight)
@@ -1451,3 +1476,12 @@ private fun IconAction(
         )
     }
 }
+
+/** A one-shot request to focus the composer a tab shows; the composer under it takes it and clears it. */
+@androidx.compose.runtime.Stable
+internal class ComposerFocusRequest {
+    var pending by androidx.compose.runtime.mutableStateOf(false)
+}
+
+/** Flips with the tab's member switches: only the composer reading it recomposes. */
+internal val LocalComposerFocusRequest = androidx.compose.runtime.compositionLocalOf<ComposerFocusRequest?> { null }

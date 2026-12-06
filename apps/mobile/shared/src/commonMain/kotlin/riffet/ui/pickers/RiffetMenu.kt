@@ -23,7 +23,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.MutableTransitionState
 
 import riffet.ui.theme.LocalRiffetMotion
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
@@ -306,7 +306,7 @@ internal fun RiffetMenuItem(
     val focused by source.collectIsFocusedAsState()
     val rowInset = if (recipe.roundedSelection) metrics.controlInset / 2 else 0.dp
     // A persistent choice is marked by its check; the row fill is only transient feedback.
-    val container by animateColorAsState(
+    val container by animatePremultipliedColorAsState(
         targetValue = if (highlighted || focused) surface.press else surface.press.copy(alpha = 0f),
         animationSpec = motion.effects(),
         label = "menuItem",

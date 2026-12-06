@@ -319,7 +319,8 @@ private fun MarkdownDocument(
     // `success` hands them over before any text is annotated.
     val settings = remember { arrayOfNulls<AnnotatorSettings>(1) }
     val findMark = colors.warningSoft
-    val annotator = remember(marks, findMark, linkifyCode) {
+    val citedCode = remember(prose) { prose.code.toSpanStyle().copy(color = Color.Unspecified) }
+    val annotator = remember(marks, findMark, linkifyCode, citedCode) {
         markdownAnnotator { content, child ->
             if (child.type == MarkdownTokenTypes.HTML_TAG) {
                 val breaks = safeBreakNewlines(child.getTextInNode(content).toString())
@@ -342,9 +343,10 @@ private fun MarkdownDocument(
                     .joinToString("") { it.getTextInNode(content) }
                 val target = codeFileMention(code)
                 if (target != null) {
+                    // A cited file is a link: the accent marks it, in the code face.
                     val url = encodeFileLinkUrl(target.path, target.line)
                     withLink(LinkAnnotation.Url(url, current.linkTextSpanStyle, current.linkInteractionListener)) {
-                        withStyle(current.codeSpanStyle) { append(code) }
+                        withStyle(citedCode) { append(code) }
                     }
                     return@markdownAnnotator true
                 }
@@ -467,6 +469,9 @@ private fun parseMarkdown(content: String, parser: MarkdownParser): State = Stat
     referenceLinkHandler = ReferenceLinkHandlerImpl(),
 )
 
+/** How much of the ink step an inline-code chip keeps: enough to back the code, too little to box it. */
+private const val InlineCodeChip = 0.55f
+
 /**
  * The palette half of the theme. Code, inline-code, link and table text take their colour from the
  * matching `MarkdownTypography` style below, not from here.
@@ -474,9 +479,11 @@ private fun parseMarkdown(content: String, parser: MarkdownParser): State = Stat
 private fun markdownColors(colors: RiffetColors, text: Color, chip: Color): MarkdownColors = DefaultMarkdownColors(
     text = text,
     codeBackground = chip,
-    // The web's `.md :not(pre) > code` and the Mac scale: the quiet chip, so a path-dense
-    // paragraph does not read as a row of buttons.
-    inlineCodeBackground = chip,
+    // The web's `.md :not(pre) > code`, a step quieter: the chip only backs the code, so a path-dense
+    // paragraph (a long path wrapping, one piece of chip per line) does not read as a row of buttons.
+    // It stays because the code face alone is not enough: where the system's monospace is a
+    // proportional face (some OEM fonts), the chip is what tells code from the sentence.
+    inlineCodeBackground = chip.copy(alpha = chip.alpha * InlineCodeChip),
     dividerColor = colors.line,
     tableBackground = chip,
 )
@@ -505,9 +512,9 @@ private fun markdownTypography(
     h6 = heading(prose.h4, colors.fg),
     text = base,
     code = prose.code.copy(color = colors.fg2),
-    // The web's `.md :not(pre) > code { background: bg-subtle; color: fg; font-size: 12.5px }`; the
-    // chip itself is drawn by the rounded span painter.
-    inlineCode = prose.code.copy(color = colors.fg),
+    // In `fg-2` (surfaces.md §1.2), a step lighter than the sentence around it; the chip is drawn by the
+    // rounded span painter.
+    inlineCode = prose.code.copy(color = colors.fg2),
     // Only the quote *bar* would be drawn from this style; `ProseQuote` draws its own.
     quote = base.copy(color = colors.lineStrong),
     paragraph = base,

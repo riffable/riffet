@@ -1,7 +1,7 @@
 package riffet.ui.design
 
 import riffet.ui.theme.LocalRiffetMotion
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.indication
@@ -102,6 +102,11 @@ internal fun RiffetTabBar(
     onUnfold: () -> Unit = {},
     /** Where the selection stands, in items, while the pages behind the bar move; null springs to [selected]. */
     position: (() -> Float)? = null,
+    /**
+     * How far the bar has become the lower half of the page's composer card (the 团队 tab's dock, mobile.md §1.1):
+     * 0 its own island, 1 bare icons over the card, as wide as the card. Read while laying out and drawing only.
+     */
+    merge: () -> Float = { 0f },
 ) {
     val style = LocalInterfaceStyle.current
     val recipe = style.components.navigation
@@ -125,12 +130,14 @@ internal fun RiffetTabBar(
         else -> s.selected.copy(alpha = 0.72f)
     }
     // Folded, the disc itself says where you are; the face would only repeat its outline.
-    val face = animateColorAsState(if (folded) faceBase.copy(alpha = 0f) else faceBase, motion.effects(), label = "tabFace")
+    val face = animatePremultipliedColorAsState(if (folded) faceBase.copy(alpha = 0f) else faceBase, motion.effects(), label = "tabFace")
     // What the folded disc hides: the other destinations' counts.
     val elsewhere = items.sumOf { it.badge } - (items.getOrNull(selected)?.badge ?: 0)
     Layout(
         content = {
             Box(Modifier
+                // The island's own surface, given up to the card it merges into.
+                .graphicsLayer { alpha = 1f - merge() }
                 // The shared floating shadow and edge, as every floating surface has.
                 .floatingShadow(panelShape)
                 .clip(panelShape)
@@ -139,7 +146,9 @@ internal fun RiffetTabBar(
                     recipe.cardSurface -> s.card
                     !backdropEnabled -> s.floating
                     else -> s.navigation
-                })
+                }))
+            Box(Modifier
+                .clip(panelShape)
                 // One face for the whole bar: it travels to the chosen destination on the spatial spring.
                 .drawBehind {
                     val full = geometry.full.toFloat()
@@ -173,7 +182,7 @@ internal fun RiffetTabBar(
                             val faceShape = RoundedCornerShape(50)
                             // The chosen icon settles to full size on the same spring the face arrives on.
                             val settle = animateFloatAsState(if (on) 1.04f else 0.96f, motion.spatial(), label = "tabSettle")
-                            val tint = animateColorAsState(
+                            val tint = animatePremultipliedColorAsState(
                                 when {
                                     on && folded -> s.selectedContent
                                     on && recipe.accentSelection -> s.primaryAction
@@ -229,12 +238,25 @@ internal fun RiffetTabBar(
                 )
                 val rectTopLeft = Offset(0f, top)
                 val rectSize = Size(size.width, bottom - top)
+                // The composer's card ends a little under the panel (`TabComposerDock`); the fade starts there.
+                val below = (size.height - metrics.tabBarGap.toPx() + (metrics.controlInset * 2 / 3).toPx()).coerceAtMost(size.height)
+                val belowBrush = Brush.verticalGradient(
+                    0f to s.page.copy(alpha = 0.68f),
+                    1f to s.page.copy(alpha = 0.96f),
+                    startY = below,
+                    endY = bottom,
+                )
+                val belowTopLeft = Offset(0f, below)
+                val belowSize = Size(size.width, bottom - below)
                 onDrawBehind {
                     // Only a blurred bar fades the page into itself; a solid one sits on crisp content.
                     if (hasWallpaper || refractive || !backdropEnabled) return@onDrawBehind
                     val scrimAlpha = (1f - fold()).coerceIn(0f, 1f)
                     if (scrimAlpha <= 0.01f) return@onDrawBehind
-                    drawRect(brush = scrimBrush, topLeft = rectTopLeft, size = rectSize, alpha = scrimAlpha)
+                    // Merged into the composer's card, the page fades only below it, under the gesture area.
+                    val m = merge().coerceIn(0f, 1f)
+                    if (m < 1f) drawRect(brush = scrimBrush, topLeft = rectTopLeft, size = rectSize, alpha = scrimAlpha * (1f - m))
+                    if (m > 0f) drawRect(brush = belowBrush, topLeft = belowTopLeft, size = belowSize, alpha = scrimAlpha * m)
                 }
             }
             .padding(bottom = metrics.tabBarGap),
@@ -247,14 +269,21 @@ internal fun RiffetTabBar(
         val disc = metrics.tabDockSize.roundToPx()
         val width = lerp(full, disc, t)
         val panelHeight = lerp(height, disc, t)
-        val panel = measurables[0].measure(Constraints.fixed(width, panelHeight))
-        val badge = measurables[1].measure(Constraints())
+        // Merged, the row spreads over the card's width, the page inset on each side.
+        val inset = metrics.pageInset.roundToPx()
+        val m = merge().coerceIn(0f, 1f)
+        val merged = (constraints.maxWidth - 2 * inset).coerceAtLeast(0)
+        val span = lerp(width, merged, m)
+        geometry.full = lerp(full, merged, m)
+        val surface = measurables[0].measure(Constraints.fixed(width, panelHeight))
+        val panel = measurables[1].measure(Constraints.fixed(span, panelHeight))
+        val badge = measurables[2].measure(Constraints())
         layout(constraints.maxWidth, height) {
-            val inset = metrics.pageInset.roundToPx()
             val docked = if (layoutDirection == LayoutDirection.Rtl) constraints.maxWidth - inset - disc else inset
             val x = lerp((constraints.maxWidth - full) / 2, docked, t)
             val y = (height - panelHeight) / 2
-            panel.place(x, y)
+            surface.place(x, y)
+            panel.place(lerp(x, inset, m), y)
             badge.place(x + width - badge.width * 3 / 4, y - badge.height / 4)
         }
     }

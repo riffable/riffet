@@ -448,8 +448,8 @@ internal fun HorizontalBars(
             }
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(row.label, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(compactCount(row.value), style = typography.body.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
+                    Text(row.label, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(compactCount(row.value), style = typography.row.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
                 }
                 Canvas(Modifier.fillMaxWidth().height(8.dp).padding(top = 2.dp)) {
                     drawRoundRect(colors.bgMuted, cornerRadius = CornerRadius(8f, 8f), size = Size(size.width, size.height))
@@ -570,10 +570,10 @@ internal fun LatencyRangeChart(
             val color = colors.accent
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(mark.label, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(mark.label, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(
                         mark.mark?.let(format) ?: STATS_UNAVAILABLE,
-                        style = typography.body.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1,
+                        style = typography.row.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1,
                         modifier = Modifier.padding(start = 12.dp),
                     )
                 }
@@ -622,7 +622,7 @@ internal fun ReliabilityChart(rows: List<ReliabilityRow>, modifier: Modifier = M
             val values = listOf(row.completed, row.failed, row.cancelled, row.interrupted)
             val total = values.sum().coerceAtLeast(1L)
             Column {
-                Text(row.label, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.label, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Canvas(Modifier.fillMaxWidth().height(12.dp)) {
                     var x = 0f
                     values.forEachIndexed { index, value ->

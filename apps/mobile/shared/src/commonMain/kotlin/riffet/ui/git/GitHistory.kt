@@ -96,12 +96,12 @@ internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController
                                 selected = branch.current == true,
                                 showCheck = true,
                                 enabled = branch.elsewhere != true,
-                            ) { Text(branch.name, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            ) { Text(branch.name, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                         if (refs != null && refs.remoteCount <= GIT_REMOTES_IN_MENU) {
                             refs.remotes.take(GIT_REMOTES_IN_MENU).forEach { remote ->
                                 RiffetMenuItem(onClick = { menu = false; history.checkOutRemote(remote.name) }) {
-                                    Text(remote.name, style = typography.body, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(remote.name, style = typography.row, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -117,7 +117,7 @@ internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController
             !state.loaded -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
 
             state.commits.isEmpty() -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.git_no_commits), style = typography.body, color = colors.fg3)
+                Text(stringResource(Res.string.git_no_commits), style = typography.row, color = colors.fg3)
             }
 
             else -> {
@@ -204,7 +204,7 @@ internal fun GitCommitPage(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             item(key = "header") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(detail.subject, style = typography.body, color = colors.fg)
+                    Text(detail.subject, style = typography.row, color = colors.fg)
                     if (detail.body.isNotBlank()) Text(detail.body.trim(), style = typography.bodySmall, color = colors.fg2)
                     Text(
                         text = listOfNotNull(detail.author.takeIf { it.isNotEmpty() }, formatDateTime(detail.date)).joinToString(" · "),

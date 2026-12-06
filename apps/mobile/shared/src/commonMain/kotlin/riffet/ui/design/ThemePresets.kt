@@ -40,6 +40,8 @@ private fun typographyDefaults(
     dialogBody: TextStyle = native.bodyMedium,
     /** Material's menu items are 14sp; a style may keep body size. */
     menu: TextStyle = native.bodyMedium,
+    pageTitle: TextStyle = native.titleLarge,
+    row: TextStyle = native.bodyLarge,
     mapSharedAliases: Boolean = false,
 ) = TypographyDefaults(native, RiffetDefaultTypography.copy(
     title = native.titleLarge, barTitle = native.titleLarge, largeTitle = native.headlineLarge,
@@ -48,7 +50,7 @@ private fun typographyDefaults(
     footnote = footnote, button = native.labelLarge.copy(fontSize = buttonSize),
     buttonSmall = buttonSmall, input = native.bodyLarge,
     segmented = native.labelLarge.copy(fontSize = buttonSize), menu = menu,
-    dialogTitle = dialogTitle, dialogBody = dialogBody,
+    dialogTitle = dialogTitle, dialogBody = dialogBody, pageTitle = pageTitle, row = row,
 ), mapSharedAliases)
 
 // Keep the platform's font and user font scale; avoid Latin tracking opening up Chinese labels.
@@ -70,12 +72,18 @@ private val MaterialPreset = ThemePreset(
 )
 // The app's own style: the shared components throughout, the theme's colour in three tiers (riffet-style.md §4),
 // white plain pages and grey grouped ones, and rows in regular weight so a title or an unread row stands out.
+// Six sizes (android.md §10, mobile.md §1.1): page title 20/26 on the tab roots, title 17/22 (bars, sheets, panels,
+// dialogs), body 16/24 for prose and the composer only, row 15/20, secondary 13/18, meta 12/16. UI text runs at
+// about 1.33 line height; 1.5 is for prose. 28 is left to onboarding's headline.
+private val RiffetPageTitle = MaterialStyleTypography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium)
 private val RiffetStyleTypography = MaterialStyleTypography.copy(
     headlineLarge = MaterialStyleTypography.headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Medium),
-    headlineSmall = MaterialStyleTypography.headlineSmall.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
-    titleLarge = MaterialStyleTypography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
-    titleMedium = MaterialStyleTypography.titleMedium.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp),
+    headlineSmall = MaterialStyleTypography.headlineSmall.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+    titleLarge = MaterialStyleTypography.titleLarge.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+    titleMedium = MaterialStyleTypography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp),
     titleSmall = MaterialStyleTypography.titleSmall.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp),
+    bodyMedium = MaterialStyleTypography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
+    bodySmall = MaterialStyleTypography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
     labelLarge = MaterialStyleTypography.labelLarge.copy(fontSize = 15.sp, lineHeight = 20.sp),
 )
 private val RiffetPreset = ThemePreset(
@@ -87,14 +95,14 @@ private val RiffetPreset = ThemePreset(
             segments = SegmentPresentation.SLIDING, segmentShadow = true, inline = InlinePresentation.TRANSPARENT, bareChips = true,
             filledDialogActions = true),
         inputs = InputRecipe(fields = ComponentBackend.SHARED, sliders = ComponentBackend.SHARED),
-        lists = ListRecipe(dividers = true, roundedSelection = true, movingRows = true, plainMenuRows = true,
+        lists = ListRecipe(dividers = false, roundedSelection = true, movingRows = true, plainMenuRows = true,
             trailingMenuIcons = true, outlinedMenu = true, grouped = true, accentSections = false,
             sectionBackground = false, focusBorder = true, compactChevron = true,
             valueBelowLabel = false, groupSeparatorLine = false, selectionAtEnd = true, plainObjectMarks = true),
         navigation = NavigationRecipe(topBar = ComponentBackend.SHARED, largeTitle = ComponentBackend.SHARED,
-            capsulePanel = true, capsuleIndicator = true, pageBarLine = false, accentSelection = true,
+            capsulePanel = true, capsuleIndicator = true, pageBarLine = false, accentSelection = true, collapsingTitle = false,
             rail = ComponentBackend.SHARED, tabs = ComponentBackend.SHARED, badges = ComponentBackend.SHARED),
-        sheets = SheetRecipe(insetFloating = true, nativeDragHandle = false, dragHandle = false, flatRows = true, headerLine = false),
+        sheets = SheetRecipe(insetFloating = false, nativeDragHandle = false, dragHandle = false, flatRows = true, headerLine = false, compactHeader = true),
         dialogs = DialogRecipe(backend = ComponentBackend.SHARED),
         composer = ComposerRecipe(tonal = false, settingsSurface = false),
         // Plain pages are the palette's paper and a card on them is a quiet step of ink; grouped pages are a step
@@ -109,7 +117,8 @@ private val RiffetPreset = ThemePreset(
     typography = typographyDefaults(RiffetStyleTypography, subhead = RiffetStyleTypography.titleSmall,
         footnote = RiffetStyleTypography.titleSmall, buttonSize = 15.sp,
         buttonSmall = RiffetStyleTypography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp),
-        dialogTitle = RiffetStyleTypography.headlineSmall, menu = RiffetStyleTypography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp)),
+        dialogTitle = RiffetStyleTypography.headlineSmall, dialogBody = RiffetStyleTypography.titleMedium,
+        menu = RiffetStyleTypography.titleMedium, pageTitle = RiffetPageTitle, row = RiffetStyleTypography.titleMedium),
     motion = RiffetMotionTokens, motionEasing = StandardMotionEasing, mutedNativeContainer = false,
 )
 internal fun themePreset(style: InterfaceStyle): ThemePreset = when (style) {

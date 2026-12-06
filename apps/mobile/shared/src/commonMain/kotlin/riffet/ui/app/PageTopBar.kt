@@ -83,7 +83,7 @@ internal fun TabTopBar(
     modifier: Modifier = Modifier,
     largeTitle: LargeTitleState? = null,
     background: Color? = null,
-    /** An overview root (mobile.md §1.1): the page title in the bar at 600, beside the menu. */
+    /** An overview root (mobile.md §1.1): the page title in the bar at 600 where the style's page title is lighter. */
     prominent: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -94,7 +94,8 @@ internal fun TabTopBar(
         state = largeTitle ?: AlwaysCollapsed,
         background = background ?: colors.bg,
         modifier = modifier,
-        titleStyle = if (prominent) typography.barTitle.copy(fontWeight = EmphasisWeight) else null,
+        // A tab root's title is a step over a pushed page's (mobile.md §1.1).
+        titleStyle = if (prominent) typography.pageTitle.copy(fontWeight = EmphasisWeight) else typography.pageTitle,
         navigation = {
             PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu, tint = colors.fg)
         },
@@ -236,7 +237,7 @@ internal fun ScrollablePage(
     val scroll = rememberScrollState()
     val menu = LocalTabMenu.current?.takeIf { large }
     val style = LocalInterfaceStyle.current
-    val showLargeTitle = large && !compactTitle
+    val showLargeTitle = large && !compactTitle && style.components.navigation.collapsingTitle
     val nativeLargeTitle = style.components.navigation.largeTitle == riffet.ui.design.ComponentBackend.MATERIAL
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val largeState = rememberLargeTitleState(scroll)
@@ -277,7 +278,8 @@ internal fun ScrollablePage(
                     windowInsets = WindowInsets(0, 0, 0, 0), scrollBehavior = behavior,
                 )
             } else if (showLargeTitle) LargeTitleBar(title, largeState, page, navigation = navigationIcon, actions = barActions)
-            else StyleTopBar(title = { Text(title, style = LocalRiffetTypography.current.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            else StyleTopBar(title = { Text(title, style = if (menu != null) LocalRiffetTypography.current.pageTitle else LocalRiffetTypography.current.barTitle,
+                maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigation = navigationIcon, actions = barActions)
         },
     ) { contentInsets ->

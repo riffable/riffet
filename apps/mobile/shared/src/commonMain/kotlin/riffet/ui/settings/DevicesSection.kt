@@ -281,7 +281,7 @@ private suspend fun grantFailure(failure: RiffetHttpException, maker: DeviceMake
 
 @Composable
 private fun StepNumber(number: Int) {
-    Text(number.toString(), style = LocalRiffetTypography.current.body, color = LocalRiffetColors.current.fg3)
+    Text(number.toString(), style = LocalRiffetTypography.current.row, color = LocalRiffetColors.current.fg3)
 }
 
 @Composable

@@ -116,7 +116,7 @@ internal fun SendSettingsPage(
                         Text(
                             text = row.label,
                             modifier = Modifier.weight(0.5f).padding(end = metrics.controlInset / 2),
-                            style = typography.body,
+                            style = typography.row,
                             color = if (row.enabled) colors.fg else colors.fg4,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

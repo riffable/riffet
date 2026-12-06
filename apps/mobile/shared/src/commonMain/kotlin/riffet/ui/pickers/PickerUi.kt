@@ -250,7 +250,8 @@ internal fun PickerSheetFrame(
     val sheetShape: androidx.compose.ui.graphics.Shape = when {
         actionSheet -> RectangleShape
         floatingPanel -> RoundedCornerShape(metrics.groupRadius)
-        else -> RoundedCornerShape(topStart = metrics.groupRadius, topEnd = metrics.groupRadius)
+        // Docked: edge to edge and flush with the bottom, only the top corners rounded, at the composer's radius.
+        else -> RoundedCornerShape(topStart = metrics.composerRadius, topEnd = metrics.composerRadius)
     }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -400,8 +401,9 @@ internal fun PickerSheetFrame(
                                 alpha = if (sheetHeight > 0) 1f else 0f
                                 translationY = (1f - shown.value) * sheetHeight + dragOffset
                             }
-                            // Docked or floating, a sheet floats over the page: the shared shadow and edge, no Material elevation.
-                            .then(if (!actionSheet) Modifier.floatingShadow(sheetShape) else Modifier)
+                            // A floating sheet has the shared shadow and edge, no Material elevation. A docked one meets the
+                            // screen's edges over the scrim, which already sets it apart (mobile.md §2.5).
+                            .then(if (floatingPanel) Modifier.floatingShadow(sheetShape) else Modifier)
                             .clip(sheetShape)
                             .then(if (actionSheet) Modifier else Modifier.riffetMaterial(MaterialRole.SHEET, sheetShape,
                                 if (recipe.tonalSurface) surfaces.floating else surfaces.navigation))
@@ -476,7 +478,10 @@ internal fun PickerPage(
     onBack: (() -> Unit)? = null,
     /** A page whose body uses `weight(1f)` (a searchable list) needs the full height; others wrap. */
     fullHeight: Boolean = false,
-    /** Icon buttons in the title bar, ahead of close: a page's low-use ways on. */
+    /**
+     * The page's one action in the title bar (新话题's +, the model picker's ⋯). Where the style's header has one
+     * trailing slot (`sheets.compactHeader`) it takes close's place; otherwise it stands ahead of close.
+     */
     actions: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -598,6 +603,10 @@ private fun SheetHeader(title: String, subtitle: String?, onDismiss: () -> Unit,
         }
         return
     }
+    if (style.components.sheets.compactHeader) {
+        CompactSheetHeader(title, subtitle, onDismiss, onBack, actions)
+        return
+    }
     Column(Modifier.fillMaxWidth().then(if (style.components.sheets.headerLine) Modifier.sheetLine(0.dp) else Modifier)) {
         // Under a grabber the header is one control tall; alone at the panel's edge it is a bar, so the
         // title has the same room above it as below.
@@ -626,6 +635,46 @@ private fun SheetHeader(title: String, subtitle: String?, onDismiss: () -> Unit,
 }
 
 /**
+ * The phone baseline's sheet header (mobile.md §2.5): the room the top corners take, then a 44 row with the title on
+ * one line where the rows' text starts (after the back arrow on a sub-page), and one trailing slot: the page's action,
+ * or close where it has none. No grabber: a scrim tap, back and a swipe down close it as well. The slot's icon centres
+ * on the rows' check.
+ */
+@Composable
+private fun CompactSheetHeader(title: String, subtitle: String?, onDismiss: () -> Unit, onBack: (() -> Unit)?, actions: (@Composable RowScope.() -> Unit)?) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    val slot = metrics.barHeight - metrics.controlInset
+    Column(Modifier.fillMaxWidth().padding(top = metrics.controlInset)) {
+        Row(Modifier.fillMaxWidth().height(slot).padding(start = if (onBack != null) metrics.controlInset / 3 else SheetInset, end = metrics.controlInset / 3),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) RiffetIconButton(onClick = onBack, modifier = Modifier.size(slot)) {
+                Icon(RiffetIcons.ChevronLeft, stringResource(Res.string.pickers_back), Modifier.size(metrics.iconSize))
+            }
+            Text(title, style = typography.barTitle, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f))
+            if (actions != null) actions(this)
+            else RiffetIconButton(onClick = onDismiss, modifier = Modifier.size(slot)) {
+                Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
+            }
+        }
+        if (!subtitle.isNullOrBlank()) Text(subtitle, style = typography.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(start = if (onBack != null) metrics.controlInset / 3 + slot else SheetInset, end = SheetInset, bottom = metrics.controlInset / 2))
+    }
+}
+
+/** The one action in a sheet header's trailing slot ([PickerPage]'s `actions`): close's size, ink and place. */
+@Composable
+internal fun SheetBarAction(icon: ImageVector, description: String, onClick: () -> Unit) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val compact = LocalInterfaceStyle.current.components.sheets.compactHeader
+    RiffetIconButton(onClick = onClick, modifier = Modifier.size(if (compact) metrics.barHeight - metrics.controlInset else metrics.controlHeight)) {
+        Icon(icon, description, Modifier.size(metrics.iconSize), tint = LocalRiffetColors.current.fg2)
+    }
+}
+
+/**
  * Inside a panel that is itself the card (`sheets.flatRows`): its rows carry no fill and no lines.
  * The same rows on a settings page sit in a card and keep both.
  */
@@ -644,24 +693,27 @@ internal val SheetGutter: androidx.compose.ui.unit.Dp
 internal val SheetRowShape: RoundedCornerShape
     @Composable get() = RoundedCornerShape(if (LocalInterfaceStyle.current.components.lists.roundedSelection) LocalInterfaceStyle.current.rowRadius else 0.dp)
 
-/** A sheet row's main line: Material's body-large on a single-line rhythm. */
+/** A sheet row's main line: the row level (15/20 in the Riffet style). */
 internal val SheetRowText: TextStyle
-    @Composable get() = LocalRiffetTypography.current.body
+    @Composable get() = LocalRiffetTypography.current.row
 
 /**
- * A section caption inside a sheet. [strong] is the session list's section title (13 / 600 `fg`), for
- * a sheet whose sections order the same objects that list shows (the project picker's 最近 and 全部).
+ * A section caption inside a sheet: 13 / 500 `fg` as every group title (mobile.md §1.1). [strong] sets it tighter to
+ * its rows, as the session list's, for a sheet whose sections order the same objects that list shows (the project
+ * picker's 最近 and 全部).
  */
 @Composable
 internal fun SectionLabel(text: String, strong: Boolean = false) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
+    // The baseline's group title (13 / 500 `fg`) unless the style marks sections with its accent.
+    val heading = strong || !LocalInterfaceStyle.current.components.lists.accentSections
     Text(
         text = text,
         style = typography.footnote,
-        color = if (strong) colors.fg else if (LocalInterfaceStyle.current.components.lists.accentSections) colors.accent else colors.fg3,
-        fontWeight = if (strong) EmphasisWeight else null,
+        color = if (heading) colors.fg else colors.accent,
+        fontWeight = if (heading) EmphasisWeight else null,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth()
@@ -743,8 +795,12 @@ internal fun OptionRow(
      */
     value: String? = null,
     valueTone: Color? = null,
-    /** An object list's row (mobile.md §1.1): label and description one line each, cut at the end. */
-    singleLine: Boolean = false,
+    /**
+     * Label and description one line each, cut at the end (mobile.md §3): every list's rows. Off only for an option
+     * whose words have to be read whole (a mode explained in a sentence): the label then wraps to two lines and the
+     * description to three.
+     */
+    singleLine: Boolean = true,
     /** Part of [label] a search matched, set in 500 without colour. */
     match: String? = null,
 ) {
@@ -766,6 +822,14 @@ internal fun OptionRow(
         else -> colors.fg
     }
     val rowTint = if (sheetRowsFilled) materialContentBackground(surfaces.card) else Color.Transparent
+    val detail = disabledReason ?: description
+    // One line 48, two lines 60 (mobile.md §3); an action sheet's centred row keeps the style's row height.
+    val minHeight = when {
+        action -> metrics.rowHeight
+        !detail.isNullOrBlank() -> metrics.rowSubtitleHeight
+        !grouped -> metrics.rowHeight
+        else -> metrics.controlHeight
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -782,17 +846,20 @@ internal fun OptionRow(
                 interactionSource = source, indication = LocalIndication.current, onValueChange = { onClick() })
             else Modifier.selectable(selected = selected, enabled = enabled, role = Role.RadioButton,
                 interactionSource = source, indication = LocalIndication.current, onClick = onClick))
-            .heightIn(min = maxOf(metrics.controlHeight, if (!grouped || action) metrics.rowHeight else metrics.controlHeight))
+            .heightIn(min = maxOf(metrics.controlHeight, minHeight))
             .pickerRowDivider(if (action) 0.dp else SheetInset)
             .padding(horizontal = (SheetInset - SheetGutter).coerceAtLeast(0.dp), vertical = metrics.rowPadding / 2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (action) Spacer(Modifier.width(metrics.iconSlot + metrics.controlInset / 2))
         if (icon != null) {
-            Icon(icon, contentDescription = null,
-                tint = iconTint ?: if (!enabled) surfaces.disabledContent else tone ?: colors.fg2,
-                modifier = Modifier.size(metrics.iconSize))
-            Spacer(Modifier.width(metrics.rowPadding))
+            // The mark's slot, then the text a control's inset on: with a 28 slot the text starts at 56.
+            Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null,
+                    tint = iconTint ?: if (!enabled) surfaces.disabledContent else tone ?: colors.fg2,
+                    modifier = Modifier.size(metrics.iconSize))
+            }
+            Spacer(Modifier.width(metrics.controlInset))
         }
         Column(modifier = Modifier.weight(1f)) {
             val shownLabel = remember(label, match) { matchHighlight(label, match) }
@@ -805,14 +872,15 @@ internal fun OptionRow(
                     modifier = Modifier.weight(1f, fill = false))
                 CompositionLocalProvider(LocalContentColor provides (if (!enabled) surfaces.disabledContent else colors.fg3)) { annotation() }
             }
-            val detail = disabledReason ?: description
             if (!detail.isNullOrBlank()) {
                 Text(
                     text = detail,
                     style = typography.bodySmall,
                     color = if (!enabled) surfaces.disabledContent else colors.fg3,
-                    maxLines = if (singleLine) 1 else 3,
+                    // Why an option is off is the one line worth a second.
+                    maxLines = if (!singleLine) 3 else if (disabledReason != null) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = metrics.hairlineWidth * 2),
                 )
             }
         }
@@ -872,12 +940,14 @@ internal fun SheetActionRow(
             .pickerFocus(source)
             .clickable(enabled = enabled, role = Role.Button, interactionSource = source, indication = LocalIndication.current, onClick = onClick)
             .heightIn(min = maxOf(metrics.controlHeight, metrics.rowHeight))
-            .pickerRowDivider(SheetInset + metrics.iconSize + metrics.rowPadding)
+            .pickerRowDivider(SheetInset + metrics.iconSlot + metrics.controlInset)
             .padding(horizontal = (SheetInset - SheetGutter).coerceAtLeast(0.dp), vertical = metrics.rowPadding / 2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(metrics.iconSize))
-        Spacer(Modifier.width(metrics.rowPadding))
+        Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(metrics.iconSize))
+        }
+        Spacer(Modifier.width(metrics.controlInset))
         Text(text = label, style = SheetRowText, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }

@@ -110,8 +110,9 @@ internal fun ProjectScopeSheet(
                 onQueryChange = { query = it },
                 placeholder = stringResource(Res.string.session_search_projects),
                 clearDescription = stringResource(Res.string.session_clear_search),
-                // The glyph starts on the rows' text line; a button's visible height keeps the field quieter than the rows.
-                modifier = Modifier.padding(start = SheetInset - metrics.inputInset, end = SheetInset - metrics.inputInset,
+                // The field's edge on the rows' text line, as a page's search field: the sheet meets the screen's edges, so
+                // a field reaching past that line would sit against the glass. A button's visible height keeps it quieter than the rows.
+                modifier = Modifier.padding(start = SheetInset, end = SheetInset,
                     bottom = metrics.controlInset / 2).height(metrics.buttonHeight),
             )
             val row: LazyListScope.(String, List<ProjectScopeEntry>, Boolean) -> Unit = { section, shown, counts ->
@@ -124,7 +125,6 @@ internal fun ProjectScopeSheet(
                         onClick = { pick(entry.project) },
                         value = if (counts) entry.sessions.takeIf { it > 0 }?.toString() else state?.first,
                         valueTone = state?.second,
-                        singleLine = true,
                         match = needle.takeIf { it.isNotEmpty() },
                     )
                 }
@@ -136,7 +136,7 @@ internal fun ProjectScopeSheet(
                 when {
                     needle.isNotEmpty() -> row("match", matches, false)
                     else -> {
-                        item(key = "all") { OptionRow(label = allLabel, selected = selectedId == null, onClick = { pick(null) }, singleLine = true) }
+                        item(key = "all") { OptionRow(label = allLabel, selected = selectedId == null, onClick = { pick(null) }) }
                         item(key = "divider") { Divider() }
                         if (!sectioned) row("plain", entries, false)
                         else {

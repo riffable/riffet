@@ -24,7 +24,7 @@ import riffet.ui.app.LocalPageActive
 
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -550,7 +550,7 @@ fun SessionList(
             list.projects.any { it.archivedAt != null && !it.isQuickChat } -> stringResource(Res.string.session_all_projects_archived) to null
             else -> stringResource(Res.string.session_no_projects) to null
         }
-        Text(text = title, style = typography.body, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 48.dp))
+        Text(text = title, style = typography.row, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 48.dp))
         if (body != null) {
             Spacer(Modifier.height(8.dp))
             Text(text = body, style = typography.caption, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp))
@@ -1137,7 +1137,7 @@ internal fun SessionRow(
         // The long-pressed row keeps the selected fill while its action sheet is open. It fades to the
         // same grey at zero alpha: towards `Color.Transparent` (black) the row dips darker on the way out.
         val rowSelected = LocalRiffetSurfaces.current.rowSelected
-        val container by animateColorAsState(
+        val container by animatePremultipliedColorAsState(
             targetValue = if (selected || menuOpen) rowSelected else rowSelected.copy(alpha = 0f),
             animationSpec = motion.effects(),
             label = "session-row-container",

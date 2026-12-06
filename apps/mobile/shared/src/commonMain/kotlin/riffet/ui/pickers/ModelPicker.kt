@@ -294,11 +294,8 @@ internal fun ModelPickerPages(
             // model's parameters and the way on to the other settings fixed at the bottom, only the
             // models scrolling in between.
             PickerPage(title = title, subtitle = sourceLabel, fullHeight = true, onBack = onBack, actions = onMore?.let { more -> {
-                // The rest of the send settings: low use, so a bar action rather than a row or a chip.
-                // The close button's weight and ink: a denser glyph beside it read as the bar's loudest thing.
-                RiffetIconButton(onClick = more, modifier = Modifier.size(metrics.controlHeight)) {
-                    Icon(RiffetIcons.Ellipsis, stringResource(Res.string.pmodel_more), Modifier.size(metrics.iconSize), tint = colors.fg3)
-                }
+                // The rest of the send settings: low use, so the header's one action rather than a row or a chip.
+                SheetBarAction(RiffetIcons.Ellipsis, stringResource(Res.string.pmodel_more), more)
             } }) {
                 // What the list belongs to, as one line read left to right: the agent, then its provider. Each is a
                 // chip showing its value and opening a menu; rows of every choice took two scrolling bars.

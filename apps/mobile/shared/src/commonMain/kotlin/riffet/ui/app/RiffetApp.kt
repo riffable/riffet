@@ -81,9 +81,12 @@ import riffet.shared.deliveryWorktree
 import riffet.shared.CallDelivery
 import riffet.shared.memberAvatarUrl
 import riffet.shared.memberMain
+import riffet.shared.memberSessions
 import riffet.shared.memberOf
 import riffet.shared.rememberMemberTarget
 import riffet.shared.setTeamMemberPinned
+import riffet.shared.sortTeamMembers
+import riffet.ui.team.FreshMemberIntro
 import riffet.ui.team.LocalMemberAvatarUrl
 import riffet.ui.team.MemberEditPage
 import riffet.ui.team.MemberPage
@@ -202,7 +205,7 @@ class RiffetNavigation {
         internal set(value) = setPage(RiffetPage.Abilities, value)
     /** The project the 能力 page is scoped to; null is the assistant's. */
     internal var abilitiesProject: String? by mutableStateOf(null)
-    /** The 团队 tab's page over the tabs: one member's own page, or the new-member form. */
+    /** The 团队 tab's page over the tabs: the new-member form. */
     internal var teamPage: TeamPage? by mutableStateOf(null)
     var pairingRequested: Boolean
         get() = pages.contains { it == RiffetPage.Pairing }
@@ -804,16 +807,45 @@ internal fun Workbench(
     // A server with team members (docs/TEAM.md) shows 团队 as a list of them; without any, the tab is the one assistant.
     val team = list.teamMembers
     val teamPage = navigation.teamPage
-    val pageMember = (teamPage as? TeamPage.Member)?.let { page -> team?.firstOrNull { it.id == page.id } }
     val sessionMember = remember(session?.id, session?.agentMemberId, list.projects, team) {
         if (session != null && team != null) memberOf(session, list.projects, team) else null
     }
-    // The member the panel on the right speaks for: the open conversation's, else the open page's.
-    val detailsMember = if (session != null) sessionMember else pageMember
-    val legacyAssistant = rememberUpdatedState(team == null)
-    LaunchedEffect(teamPage, pageMember, list.loaded) {
-        if (teamPage is TeamPage.Member && pageMember == null && list.loaded) navigation.teamPage = null
+    // The member the 团队 tab rests on (mobile.md §9.12): the one last opened on this device, else the default.
+    var teamMemberId by remember(preferences) { mutableStateOf(preferences.string(PreferenceKeys.TEAM_MEMBER)) }
+    val teamCurrent = remember(team, list.settings?.teamMemberOrder, teamMemberId) {
+        team?.let { members ->
+            val sorted = sortTeamMembers(members, list.settings?.teamMemberOrder)
+            sorted.firstOrNull { it.id == teamMemberId } ?: sorted.firstOrNull { it.isDefault } ?: sorted.firstOrNull()
+        }
     }
+    // Which conversation the tab shows for it: a fresh member's picked topic else its newest, none while a new one is
+    // being started; a conversation sent from the member's own page, until the list has it.
+    var teamTopicId by remember { mutableStateOf<String?>(null) }
+    var teamNewTopic by remember { mutableStateOf(false) }
+    var teamStarted by remember { mutableStateOf<Session?>(null) }
+    val teamMain = remember(teamCurrent, list.projects, list.sessions, teamTopicId, teamNewTopic, teamStarted) {
+        teamCurrent?.let { member ->
+            val picked = teamTopicId?.let { id -> list.sessions.firstOrNull { it.id == id } ?: teamStarted?.takeIf { it.id == id } }
+            when {
+                member.continuous -> memberMain(member, list.projects, list.sessions) ?: picked
+                teamNewTopic -> null
+                else -> picked ?: memberSessions(member, list.sessions).firstOrNull()
+            }
+        }
+    }
+    val switchTeam: (AgentMember, Boolean) -> Unit = { member, newTopic ->
+        teamMemberId = member.id
+        preferences.setString(PreferenceKeys.TEAM_MEMBER, member.id)
+        teamTopicId = null
+        teamStarted = null
+        teamNewTopic = newTopic
+    }
+    val switchMember: (AgentMember) -> Unit = { switchTeam(it, false) }
+    val legacyAssistant = rememberUpdatedState(team == null)
+    val teamRoot = rememberUpdatedState(team != null && teamPage == null)
+    val onTeamRoot by remember(navigation) { derivedStateOf { teamRoot.value && navigation.tab == HomeTab.ASSISTANT && navigation.session == null } }
+    // The member the panel on the right speaks for: the open conversation's, else the one the 团队 tab rests on.
+    val detailsMember = if (session != null) sessionMember else teamCurrent.takeIf { onTeamRoot }
 
     // The assistant's one long conversation, shown by its tab once it exists (docs/ASSISTANT.md §3).
     val assistantSetup = remember(api, scope, detailsMember?.id) { AssistantSetup(api, scope, detailsMember?.id) }
@@ -828,8 +860,8 @@ internal fun Workbench(
     // Derived reads of the tab here and below: a swipe between tabs recomposes this workbench only
     // when one of these answers changes, not on every tab.
     val onAssistantPage by remember(navigation) { derivedStateOf { legacyAssistant.value && navigation.tab == HomeTab.ASSISTANT && navigation.session == null } }
-    // What the session info and the composer's pickers act on: the visit, or the assistant's page.
-    val active = session ?: assistantMain.takeIf { onAssistantPage }
+    // What the session info and the composer's pickers act on: the visit, the assistant's page, or the 团队 tab's.
+    val active = session ?: assistantMain.takeIf { onAssistantPage } ?: teamMain.takeIf { onTeamRoot }
     var assistantSheet by remember { mutableStateOf<AssistantSheet?>(null) }
     // Packs are added in 设置: read again each time the assistant's page comes back.
     LaunchedEffect(onAssistantPage) { if (onAssistantPage) assistantSetup.loadPacks() }
@@ -861,10 +893,10 @@ internal fun Workbench(
                 navigation.abilitiesProject = member.projectId
                 navigation.abilitiesOpen = true
             },
-            currentSessionId = session?.id,
+            currentSessionId = session?.id ?: teamMain?.id?.takeIf { onTeamRoot },
             onOpenSession = { target ->
                 navigation.detailsOpen = false
-                if (target.id != session?.id) openSession(target)
+                if (target.id != (session?.id ?: teamMain?.id?.takeIf { onTeamRoot })) openSession(target)
             },
             onPin = { pinned ->
                 scope.launch {
@@ -882,7 +914,6 @@ internal fun Workbench(
                     try {
                         api?.archiveTeamMember(member.id)?.let(store::applyTeamMember)
                         navigation.detailsOpen = false
-                        navigation.teamPage = null
                     } catch (cancellation: CancellationException) {
                         throw cancellation
                     } catch (failure: Throwable) {
@@ -895,8 +926,8 @@ internal fun Workbench(
                     try {
                         api?.deleteTeamMember(member.id)
                         store.removeTeamMember(member.id)
-                        navigation.close()
-                        navigation.teamPage = null
+                        navigation.detailsOpen = false
+                        if (navigation.session != null) navigation.close()
                     } catch (cancellation: CancellationException) {
                         throw cancellation
                     } catch (failure: Throwable) {
@@ -905,11 +936,6 @@ internal fun Workbench(
                 }
             },
         )
-    }
-    // 团队's rows: a continuous member with a main conversation opens it, any other member opens its own page.
-    val openMember: (AgentMember) -> Unit = { member ->
-        val main = memberMain(member, list.projects, list.sessions)
-        if (main != null) openSession(main) else navigation.teamPage = TeamPage.Member(member.id)
     }
 
     val requested = navigation.requested
@@ -924,6 +950,20 @@ internal fun Workbench(
             navigation.downloadsOpen = false
             navigation.pairingRequested = false
             navigation.close()
+            navigation.tab = HomeTab.ASSISTANT
+            navigation.focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
+            return@LaunchedEffect
+        }
+        // A continuous member's main conversation is the 团队 tab resting on that member.
+        val requestedMember = team?.let { memberOf(target, list.projects, it) }
+        if (requestedMember != null && memberMain(requestedMember, list.projects, list.sessions)?.id == target.id) {
+            navigation.restored = true
+            navigation.statsOpen = false
+            navigation.downloadsOpen = false
+            navigation.pairingRequested = false
+            navigation.close()
+            navigation.teamPage = null
+            switchMember(requestedMember)
             navigation.tab = HomeTab.ASSISTANT
             navigation.focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
             return@LaunchedEffect
@@ -1113,6 +1153,12 @@ internal fun Workbench(
         androidx.compose.runtime.withFrameNanos { }
         if (store.selected.value?.id != main.id) store.select(main)
     }
+    LaunchedEffect(onTeamRoot, teamMain?.id) {
+        val main = teamMain ?: return@LaunchedEffect
+        if (!onTeamRoot) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        if (store.selected.value?.id != main.id) store.select(main)
+    }
     val zone = riffet.ui.timeline.platformTimeZoneId()
     LaunchedEffect(onAssistantPage, assistantMain?.id, list.settings?.assistant?.timeZone, zone) {
         if (!onAssistantPage || assistantMain == null || api == null || list.settings?.assistant?.timeZone == zone) return@LaunchedEffect
@@ -1161,7 +1207,7 @@ internal fun Workbench(
         val paned = layout.twoPane
         // On a phone the session is a page over the tabs: the bar goes with them.
         val covering = session != null && !paned
-        // A member's page or the new-member form is a page over the tabs too, under any conversation opened from it.
+        // The new-member form is a page over the tabs too.
         val teamCovering = teamPage != null && team != null && !paned
         val overTabs = covering || teamCovering
         // With the bottom bar, a horizontal drag moves between tabs and only 新会话 opens the drawer
@@ -1181,7 +1227,7 @@ internal fun Workbench(
                 if (open) navigation.drawerOpen = false
                 navigation.detailsOpen = open
             },
-            endEnabled = active != null || memberEntries != null && teamPage is TeamPage.Member,
+            endEnabled = active != null || memberEntries != null && onTeamRoot,
             startEnabled = !overTabs && (rail || onFirstTab),
             backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
             startDrawer = {
@@ -1258,7 +1304,7 @@ internal fun Workbench(
                         assistant = assistantEntries.takeIf { team == null && open.id == assistantMain?.id },
                         member = memberEntries,
                     )
-                } else if (memberEntries != null && teamPage is TeamPage.Member) {
+                } else if (memberEntries != null && onTeamRoot) {
                     MemberPaneStandalone(memberEntries, store, onClose = { navigation.detailsOpen = false })
                 }
             },
@@ -1271,7 +1317,10 @@ internal fun Workbench(
                         .swipeSurface(tabSwipe)) {
                         val tabs = rememberSaveableStateHolder()
                         HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks, teamWaiting = waiting.team, rail = rail,
-                            dockTab = HomeTab.ASSISTANT.takeIf { !rail && assistantMain != null && team == null },
+                            // The 团队 tab's composer and bar are one dock wherever the page ends in a composer: a conversation,
+                            // or a fresh member's page (mobile.md §1.1).
+                            dockTab = HomeTab.ASSISTANT.takeIf { !rail && if (team == null) assistantMain != null else teamMain != null || teamCurrent?.continuous == false },
+                            dockMerged = team != null,
                             position = { tabPager.currentPage + tabPager.currentPageOffsetFraction },
                             heading = { HomeTab.entries[tabSwipe.heading] }) {
                             // The leaving tab stays composed while it is in view but no longer owns back or input.
@@ -1317,13 +1366,78 @@ internal fun Workbench(
                                                     onImportSession = { importScope = ImportScope(homeProject?.id) },
                                                     onOpenTerminal = { id, title -> navigation.terminal = TerminalTarget(id, title) },
                                                 )
-                                                HomeTab.ASSISTANT -> if (team != null) TeamTab(
+                                                HomeTab.ASSISTANT -> if (team != null && teamCurrent != null) TeamTab(
                                                     store = store,
-                                                    api = api,
                                                     members = team,
-                                                    onOpenMenu = openMenu,
-                                                    onOpenMember = openMember,
+                                                    current = teamCurrent,
+                                                    root = teamMain,
+                                                    onSwitch = switchTeam,
+                                                    onPickTopic = { picked ->
+                                                        teamTopicId = picked.id
+                                                        teamNewTopic = false
+                                                    },
+                                                    onOpenDetails = { navigation.detailsOpen = true },
+                                                    onOpenSession = openSession,
                                                     onNewMember = { navigation.teamPage = TeamPage.New },
+                                                    conversation = { main, header ->
+                                                        // A conversation opened over the tabs owns the transcript, so this page waits behind it.
+                                                        if (session == null) TabComposerDock(enabled = !rail, merged = true) { SessionScreen(
+                                                            store = store,
+                                                            session = main,
+                                                            writeScope = scope,
+                                                            onBack = openMenu,
+                                                            project = list.projects.firstOrNull { it.id == main.projectId },
+                                                            preferences = preferences,
+                                                            api = api,
+                                                            controller = controller,
+                                                            context = store.context.collectAsState().value,
+                                                            onOpenDetails = { navigation.detailsOpen = true },
+                                                            onOpenSession = openSession,
+                                                            onOpenSubagent = { target -> navigation.subagent = target },
+                                                            onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, main.title) },
+                                                            onOpenAgentSettings = if (api != null && main.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(main.id)) ({
+                                                                launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(main, launchOnly))
+                                                            }) else null,
+                                                            onOpenFile = { path, line ->
+                                                                navigation.fileTarget = FileTarget(path, line)
+                                                                navigation.panel = ProjectPanel.FILES
+                                                            },
+                                                            onOpenVisualization = { path ->
+                                                                navigation.fileTarget = FileTarget(path, null, visualization = true)
+                                                                navigation.panel = ProjectPanel.FILES
+                                                            },
+                                                            focus = navigation.focus
+                                                                ?.takeIf { it.sessionId == main.id }
+                                                                ?.let { TimelineFocusTarget(it.sequence, it.token) },
+                                                            presenter = presenter,
+                                                            marks = marks,
+                                                            member = teamCurrent,
+                                                            header = header,
+                                                        ) }
+                                                    },
+                                                    page = { member, header ->
+                                                        TabComposerDock(enabled = !rail && !member.continuous, merged = true) { MemberPage(
+                                                            store = store,
+                                                            api = api,
+                                                            member = member,
+                                                            project = list.projects.firstOrNull { it.id == member.projectId },
+                                                            header = header,
+                                                            // The first send stays on the tab: the page becomes the conversation it started.
+                                                            onOpenSession = { made ->
+                                                                store.refresh()
+                                                                teamStarted = made
+                                                                teamTopicId = made.id
+                                                                teamNewTopic = false
+                                                            },
+                                                            head = if (member.continuous) null else ({ FreshMemberIntro(member) }),
+                                                            onStarted = { backend, profile, model ->
+                                                                scope.launch {
+                                                                    val saved = runCatching { api?.rememberMemberTarget(member.id, AgentIds.wire(backend), profile, model) }.getOrNull()
+                                                                    if (saved != null) store.applyTeamMember(saved)
+                                                                }
+                                                            },
+                                                        ) }
+                                                    },
                                                 ) else when {
                                                     // A conversation opened over the tabs owns the transcript, so this page waits behind it.
                                                     assistantMain != null -> if (session == null) key(assistantMain.id) {
@@ -1401,33 +1515,16 @@ internal fun Workbench(
                             onBack = { navigation.teamPage = null },
                             state = teamPageState ?: rememberPageBackState(animateEntrance = true),
                             cover = sessionPage.takeIf { covering },
-                            passLeftward = teamPage is TeamPage.Member,
                         ) { back ->
                             when (teamPage) {
-                                is TeamPage.Member -> if (pageMember != null) MemberPage(
-                                    store = store,
-                                    api = api,
-                                    member = pageMember,
-                                    project = list.projects.firstOrNull { it.id == pageMember.projectId },
-                                    onBack = back,
-                                    onOpenPanel = { navigation.detailsOpen = true },
-                                    onOpenSession = { made ->
-                                        store.refresh()
-                                        if (pageMember.continuous) navigation.teamPage = null
-                                        openSession(made)
-                                    },
-                                    onStarted = { backend, profile, model ->
-                                        scope.launch {
-                                            val saved = runCatching { api?.rememberMemberTarget(pageMember.id, AgentIds.wire(backend), profile, model) }.getOrNull()
-                                            if (saved != null) store.applyTeamMember(saved)
-                                        }
-                                    },
-                                )
                                 TeamPage.New -> MemberEditPage(
                                     store = store,
                                     api = api,
                                     onBack = back,
-                                    onCreated = { made -> navigation.teamPage = TeamPage.Member(made.id) },
+                                    onCreated = { made ->
+                                        switchMember(made)
+                                        navigation.teamPage = null
+                                    },
                                 )
                             }
                         }
@@ -1514,14 +1611,13 @@ internal sealed interface RiffetPage {
     data class AgentSettings(val session: Session, val launchOnly: Boolean) : RiffetPage
 }
 
-/** What the 团队 tab shows over the tabs. */
+/** What the 团队 tab shows over the tabs: the new-member form. */
 internal sealed interface TeamPage {
-    data class Member(val id: String) : TeamPage
     data object New : TeamPage
 }
 
 /** Navigation and unsent content belong to the server; appearance remains device-wide. */
-private val serverScopedKeys = setOf(PreferenceKeys.SESSION, PreferenceKeys.PROJECT, PreferenceKeys.TOOL_GROUPS, PreferenceKeys.TOOL_SERVERS)
+private val serverScopedKeys = setOf(PreferenceKeys.SESSION, PreferenceKeys.PROJECT, PreferenceKeys.TOOL_GROUPS, PreferenceKeys.TOOL_SERVERS, PreferenceKeys.TEAM_MEMBER)
 
 private fun serverPreferences(preferences: AppPreferences, origin: String?): AppPreferences {
     val prefix = "server:${origin.orEmpty()}:"

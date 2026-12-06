@@ -29,8 +29,9 @@ export const MOBILE_BASE_DIMENSIONS: Dimensions = {
 export const MOBILE_STYLE_DIMENSIONS = {
   // Riffet (docs/design/system/android.md §10): the web's four radius tiers scaled for touch, lighter
   // icons beside regular-weight rows, and one wide soft downward shadow (no spread) under the things that float.
+  // Rows follow the phone baseline (mobile.md §3): 48 for one line, 60 for two (15/20, 2, 13/18, 10 above and below).
   riffet: {
-    iconSize: 22, smallIconSize: 16, buttonIconSize: 18, iconSlot: 28, sectionGap: 24, pageTitleGap: 8,
+    rowHeight: 48, rowSubtitleHeight: 60, iconSize: 22, smallIconSize: 16, buttonIconSize: 18, iconSlot: 28, sectionGap: 24, pageTitleGap: 8,
     groupRadius: 16, menuRadius: 14, controlRadius: 8, rowRadius: 10, selectionRadius: 8, composerRadius: 24,
     barHeight: 56, tabBarHeight: 56, tabBarInset: 16, tabBarBottomInset: 8, dialogInset: 20, menuGroupGap: 6,
     segmentedHeight: 36, sendButtonSize: 36,

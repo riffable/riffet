@@ -157,7 +157,7 @@ internal fun SkeletonRows(count: Int = 3, modifier: Modifier = Modifier, subtitl
     val metrics = LocalInterfaceStyle.current.metrics
     val type = LocalRiffetTypography.current
     val density = LocalDensity.current
-    val line = with(density) { type.body.fontSize.toDp() }
+    val line = with(density) { type.row.fontSize.toDp() }
     val small = with(density) { type.bodySmall.fontSize.toDp() }
     Group(modifier) {
         repeat(count) { index ->

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The Android app uses one smaller type scale: list rows, menus and sheet rows take one line, and bottom sheets reach the screen edges. The Team tab opens on the current member's conversation, with the topic under the member's name; tapping the avatars drops down a list of members, and tapping the title lists the member's topics. Offline and resume in a conversation's header are icons the size of the others.
 - The Mac share extension now says how many shared items it could not read, beneath the new-task composer, instead of handing on the rest as if it were the whole share.
 - With Cursor conversations open, Riffet no longer reopens each conversation store on every poll or waits up to two seconds on one Cursor is writing, which could stall every conversation for seconds at a time.
 - When Claude Code falls back to another model mid-conversation (such as a safeguard fallback), the composer's model button switches to the model actually answering with a warning icon, the model menu and session details show the requested model and reason, and the transcript marks the switch point and affected replies (Web).
@@ -63,6 +64,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On Android, chips and switches no longer flash dark for a moment after a sheet closes or a selection changes.
 - On Android, the line counting a conversation's running subagents and workflows shows the number instead of a literal %d.
 - With the interface in English, the reason a message was not sent or could not be confirmed now appears in English (Web, Mac, iPhone); the few such reasons that existed only in English appear in Chinese in the Chinese interface.
 - Antigravity sessions show output tokens while working, updated as each step finishes, and its usage statistics are attributed to the run that used them.

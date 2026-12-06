@@ -179,6 +179,10 @@
     "message",
     "chat_bubble"
   ],
+  "MessageCircle": [
+    "message",
+    "chat_bubble"
+  ],
   "MessageQuestion": [
     "message-question",
     "contact_support"

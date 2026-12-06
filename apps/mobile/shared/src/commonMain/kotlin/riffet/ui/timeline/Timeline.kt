@@ -8,7 +8,7 @@ import riffet.ui.app.plus
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -454,7 +454,7 @@ internal fun Timeline(
                 Modifier
             }
             val flashModifier = if (entry.key == flashed) {
-                val flash by animateColorAsState(
+                val flash by animatePremultipliedColorAsState(
                     targetValue = LocalRiffetSurfaces.current.selected.let { if (flashLit) it else it.copy(alpha = 0f) },
                     animationSpec = tween(if (flashLit) fadeMillis else focusFadeMillis, easing = motion.Standard),
                     label = "focus",

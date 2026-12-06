@@ -3,7 +3,7 @@ package riffet.ui.design
 import riffet.ui.focus.keepsFocusOnTap
 import riffet.ui.gesture.horizontalSwipeChild
 import riffet.ui.theme.LocalRiffetMotion
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.DisposableEffect
@@ -104,7 +104,7 @@ internal fun RiffetSearchField(
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val focusRing = LocalRiffetSurfaces.current.focus
-    val ring by animateColorAsState(if (focused) focusRing else focusRing.copy(alpha = 0f), motion.effects(), label = "search-ring")
+    val ring by animatePremultipliedColorAsState(if (focused) focusRing else focusRing.copy(alpha = 0f), motion.effects(), label = "search-ring")
     val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
     val text = remember(typography, colors.fg) { typography.input.copy(color = colors.fg) }
     val radius = with(LocalDensity.current) { LocalInterfaceStyle.current.controlRadius.toPx() }

@@ -87,7 +87,7 @@ internal fun GitDiffPage(
         when {
             diff == null && state.diffLoading -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
             diff == null -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.git_diff_failed), style = typography.body, color = colors.fg3)
+                Text(stringResource(Res.string.git_diff_failed), style = typography.row, color = colors.fg3)
             }
             else -> DiffBody(
                 diff = diff,

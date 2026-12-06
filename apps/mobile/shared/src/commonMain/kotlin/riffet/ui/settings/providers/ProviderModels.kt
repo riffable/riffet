@@ -147,13 +147,13 @@ internal fun ProviderModelsPage(
             else PageBarAction(RiffetIcons.Plus, stringResource(Res.string.prov_add_model), { adding = true }, enabled = !disabled)
             PageMoreAction { close ->
                 RiffetMenuItem(onClick = { close(); catalog.fetch() }, enabled = !disabled && !catalog.probing && canFetch) {
-                    Text(stringResource(Res.string.settings_fetch_models), style = typography.body, color = colors.fg)
+                    Text(stringResource(Res.string.settings_fetch_models), style = typography.row, color = colors.fg)
                 }
                 RiffetMenuItem(onClick = { close(); onChange(null) }, enabled = !disabled && enabled != null) {
-                    Text(stringResource(Res.string.settings_select_all), style = typography.body, color = colors.fg)
+                    Text(stringResource(Res.string.settings_select_all), style = typography.row, color = colors.fg)
                 }
                 RiffetMenuItem(onClick = { close(); onChange(emptyList()) }, enabled = !disabled && enabled?.isNotEmpty() == true) {
-                    Text(stringResource(Res.string.settings_select_none), style = typography.body, color = colors.fg)
+                    Text(stringResource(Res.string.settings_select_none), style = typography.row, color = colors.fg)
                 }
             }
         },

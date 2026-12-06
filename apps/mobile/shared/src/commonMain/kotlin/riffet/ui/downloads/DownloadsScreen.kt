@@ -14,7 +14,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -286,7 +286,7 @@ private fun DownloadRow(
     }
     val statusColor = if (item.state == DownloadState.FAILED) scheme.error else scheme.onSurfaceVariant
     val card = cardColor()
-    val containerColor by animateColorAsState(
+    val containerColor by animatePremultipliedColorAsState(
         targetValue = if (!grouped && item.state == DownloadState.RUNNING) surfaces.rowSelected else card,
         animationSpec = motion.effects(),
         label = "download-container",
@@ -316,7 +316,7 @@ private fun DownloadRow(
                     modifier = Modifier.size(28.dp))
                 Column(Modifier.weight(1f)) {
                     Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name,
-                        style = typography.body, color = colors.fg,
+                        style = typography.row, color = colors.fg,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(statusLine(item), style = typography.caption, color = statusColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val meta = listOfNotNull(projectName, item.path).joinToString(" · ")
@@ -345,7 +345,7 @@ private fun DownloadRow(
             },
             headlineContent = {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name, style = LocalRiffetTypography.current.body, color = scheme.onSurface,
+                    Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name, style = LocalRiffetTypography.current.row, color = scheme.onSurface,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (item.state == DownloadState.RUNNING) {
                         RiffetIconButton(onClick = onCancel) {

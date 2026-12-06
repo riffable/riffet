@@ -84,6 +84,8 @@ object PreferenceKeys {
     const val TOOL_SERVERS = "tool-groups-servers"
     /** `voice` while the composer is in voice mode on this device; see [riffet.ui.composer.ComposerVoiceMode]. */
     const val COMPOSER_INPUT_MODE = "composer-input-mode"
+    /** The member the 团队 tab rests on; member ids belong to one server, so this key is per server. */
+    const val TEAM_MEMBER = "team-member"
 }
 
 expect fun createAppPreferences(): AppPreferences

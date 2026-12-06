@@ -680,6 +680,14 @@ private fun HomeContent(
         onDispose { drafts?.save(draftId, draft) }
     }
     val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val focusRequest = riffet.ui.composer.LocalComposerFocusRequest.current
+    val focusAsked = focusRequest?.pending == true
+    LaunchedEffect(focusAsked) {
+        if (!focusAsked) return@LaunchedEffect
+        focusRequest?.pending = false
+        androidx.compose.runtime.withFrameNanos { }
+        composerFocus.requestFocus()
+    }
     var thumbnails by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var uploading by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -992,7 +1000,9 @@ private fun HomeContent(
             Box(Modifier.weight(1f).fillMaxWidth()) { docked(PaddingValues(top = topPadding)) }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset)
-                    .padding(top = metrics.controlInset / 2, bottom = contentPadding.calculateBottomPadding() + metrics.controlInset / 2),
+                    // Above the tab bar too, now that a member's page is the 团队 tab's root.
+                    // In the 团队 tab's dock the card itself runs on behind the bar, so it stands right on it.
+                    .padding(top = metrics.controlInset / 2, bottom = bottomPadding + if (riffet.ui.app.LocalTabDockMerge.current != null) 0.dp else metrics.controlInset / 2),
             ) {
                 if (error != null) Text(text = error.orEmpty(), style = typography.caption, color = colors.danger,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))

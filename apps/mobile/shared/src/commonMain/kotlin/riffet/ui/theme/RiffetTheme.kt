@@ -84,9 +84,9 @@ data class RiffetTypography(
     val monoFamily: FontFamily,
     /** A tab root's large title, which shrinks into its bar on scroll. */
     val largeTitle: TextStyle,
-    /** A bar's title: pushed pages, and a tab root once its large title has scrolled away. */
+    /** A bar's title: pushed pages, sheets and panels, and a tab root once its large title has scrolled away. */
     val barTitle: TextStyle,
-    /** A list row's title, a step heavier than [body]. */
+    /** A list row's title: menu, option and settings rows, a step under [body]. */
     val headline: TextStyle,
     /** A list row's second line. */
     val subhead: TextStyle,
@@ -99,7 +99,10 @@ data class RiffetTypography(
     val menu: TextStyle = body,
     val dialogTitle: TextStyle = title,
     val dialogBody: TextStyle = bodySmall,
-
+    /** A tab root's own title in its bar (会话, 设置): a step over [barTitle]. */
+    val pageTitle: TextStyle = barTitle,
+    /** A row's title (settings, option, action and pane rows): a step under [body], which is left to prose. */
+    val row: TextStyle = body,
 )
 
 /**
@@ -131,7 +134,7 @@ private fun RiffetTypography.systemWeights(): RiffetTypography = copy(
     headline = headline.systemWeight(), subhead = subhead.systemWeight(), footnote = footnote.systemWeight(),
     button = button.systemWeight(), buttonSmall = buttonSmall.systemWeight(), input = input.systemWeight(),
     segmented = segmented.systemWeight(), menu = menu.systemWeight(), dialogTitle = dialogTitle.systemWeight(),
-    dialogBody = dialogBody.systemWeight(),
+    dialogBody = dialogBody.systemWeight(), pageTitle = pageTitle.systemWeight(), row = row.systemWeight(),
 )
 
 private fun Typography.systemWeights(): Typography = copy(
@@ -493,6 +496,7 @@ private fun RiffetTypography.withAppearanceFonts(ui: FontFamily?, mono: FontFami
         largeTitle = largeTitle.ui(), barTitle = barTitle.ui(), headline = headline.ui(), subhead = subhead.ui(),
         footnote = footnote.ui(), button = button.ui(), buttonSmall = buttonSmall.ui(), input = input.ui(),
         segmented = segmented.ui(), menu = menu.ui(), dialogTitle = dialogTitle.ui(), dialogBody = dialogBody.ui(),
+        pageTitle = pageTitle.ui(), row = row.ui(),
     )
 }
 

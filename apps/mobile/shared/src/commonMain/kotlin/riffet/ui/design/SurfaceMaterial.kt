@@ -53,6 +53,9 @@ import riffet.shared.SurfaceMaterial
 import riffet.ui.theme.LocalRiffetColors
 
 /** Material placement, independent of component backend and interface-style identity. */
+/** How far the blur of edge-to-edge chrome fades out at its inner edge, into the content it floats over. */
+internal val ChromeEdgeFade = 16.dp
+
 internal enum class MaterialRole { NAVIGATION, TOP_BAR, BOTTOM_BAR, COMPOSER, MENU, SHEET, DIALOG, SIDEBAR, CONTROL }
 
 @Stable
@@ -421,7 +424,7 @@ internal fun Modifier.riffetMaterial(
     // Edge-to-edge chrome is one continuous backdrop, not a glass object with a rectangular rim.
     // Optical edges belong to bounded objects such as the navigation island and picker shells.
     if (environment.material == SurfaceMaterial.FROSTED || continuous) {
-        val fadeHeight = with(LocalDensity.current) { 16.dp.toPx() }
+        val fadeHeight = with(LocalDensity.current) { ChromeEdgeFade.toPx() }
         val edgeFade = remember(role, fadeHeight) {
             if (continuous) object : ShaderBrush() {
                 override fun createShader(size: Size): Shader {

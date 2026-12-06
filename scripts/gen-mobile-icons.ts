@@ -92,6 +92,7 @@ const ICONS: Record<string, string | Spec> = {
   Link: 'link',
   ListTodo: 'list-todo',
   Message: 'message-square',
+  MessageCircle: 'message-circle',
   MessageQuestion: 'message-circle-question-mark',
   MessageSquarePlus: { icon: 'message-square-plus', dy: 1.5 },
   MessageSquarePlusFilled: { icon: 'message-square-plus', stroke: HEAVY, dy: 1.5 },
@@ -111,7 +112,9 @@ const ICONS: Record<string, string | Spec> = {
   Reply: 'reply',
   Search: 'search',
   Send: 'send-horizontal',
-  ServerOff: 'server-off',
+  // The server cannot be reached: a cloud, as the Material and Phosphor packs draw it. Lucide's server-off is two
+  // boxes and a slash, a size heavier than ⓘ beside it in the bar.
+  ServerOff: 'cloud-off',
   Settings: 'settings',
   SettingsFilled: { icon: 'settings', stroke: HEAVY },
   Shield: 'shield',

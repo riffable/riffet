@@ -82,6 +82,8 @@ internal fun ModePickerPage(
                 OptionRow(
                     label = option.label.ifEmpty { option.id },
                     description = option.description?.takeIf { it.isNotBlank() } ?: modeDescription(option.id),
+                    // A mode is chosen by what its sentence says: read whole.
+                    singleLine = false,
                     selected = option.id == value,
                     onClick = {
                         onSelect(option.id)
@@ -139,6 +141,7 @@ internal fun ApprovalPickerPage(
                     icon = PermissionIcons.vector(option.id),
                     iconTint = if (risky) colors.warning else null,
                     tone = if (risky) colors.warning else null,
+                    singleLine = false,
                     selected = option.id == value,
                     onClick = {
                         onSelect(option.id)

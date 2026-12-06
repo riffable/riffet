@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.dp
 /**
  * The panel's fixed header: [leading] (an avatar) or a back arrow, a one-line title and status, then
  * [actions] and close. A [contentTitle] is text someone else wrote (a conversation's title): the
- * conversation bar beside the panel cuts it short, so here it is whole, wrapping at the row-title
+ * conversation bar beside the panel cuts it short, so here it is whole, wrapping at the bar title's
  * size; its first line keeps the bar's centre line, and the controls stay level with that line.
  */
 @Composable
@@ -73,7 +73,7 @@ internal fun PaneHeader(
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
-    val titleStyle = if (contentTitle) type.headline else type.barTitle
+    val titleStyle = type.barTitle
     // A wrapped title grows downward from the bar's row; a one-line one sits centred in it.
     val barInset = (metrics.barHeight - metrics.controlHeight).coerceAtLeast(0.dp) / 2
     val firstLineInset = with(LocalDensity.current) { (metrics.controlHeight - titleStyle.lineHeight.toDp()).coerceAtLeast(0.dp) / 2 }
@@ -138,7 +138,7 @@ internal fun PaneRow(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) = GroupRow(
-    title = title, modifier = modifier, subtitle = subtitle, titleLines = 1, leading = leading, value = value,
+    title = title, modifier = modifier, subtitle = subtitle, leading = leading, value = value,
     chevron = chevron, trailing = trailing, enabled = enabled, titleColor = tone, onClick = onClick,
 )
 
@@ -171,7 +171,7 @@ internal fun PaneValueRow(label: String, value: String, mono: Boolean = false, o
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.rowPadding),
     ) {
-        Text(label, style = type.body, color = colors.fg, maxLines = 1)
+        Text(label, style = type.row, color = colors.fg, maxLines = 1)
         // The value's step, as on a settings row: smaller than the label as well as lighter.
         Text(value, style = if (mono) type.monoSmall else type.bodySmall, color = colors.fg3, maxLines = 1,
             overflow = TextOverflow.StartEllipsis.takeIf { mono } ?: TextOverflow.Ellipsis,

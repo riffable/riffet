@@ -124,7 +124,7 @@ internal fun PairedServersSection(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(server.displayName, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(server.displayName, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(2.dp))
                             Text(server.baseUrl, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             error?.takeIf { it.first == server.origin }?.let {

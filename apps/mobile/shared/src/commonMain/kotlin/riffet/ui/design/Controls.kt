@@ -6,7 +6,7 @@ import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -125,8 +125,8 @@ internal fun RiffetSwitch(
     val travel by animateFloatAsState(if (checked) 1f else 0f, motion.spatial(), label = "switch")
     val stretch by animateDpAsState(if (down) thumbSize * 0.18f else 0.dp, motion.spatial(), label = "stretch")
     // Off, the track is a clear step of ink: the press tone all but vanishes on a white card.
-    val track by animateColorAsState(if (checked) s.primaryAction else colors.fg.copy(alpha = if (s.dark) 0.22f else 0.13f), motion.effects(), label = "track")
-    val thumbColor by animateColorAsState(if (recipe.outlineSwitchThumb && !checked) colors.fg2 else s.switchThumb, motion.effects(), label = "switch-thumb")
+    val track by animatePremultipliedColorAsState(if (checked) s.primaryAction else colors.fg.copy(alpha = if (s.dark) 0.22f else 0.13f), motion.effects(), label = "track")
+    val thumbColor by animatePremultipliedColorAsState(if (recipe.outlineSwitchThumb && !checked) colors.fg2 else s.switchThumb, motion.effects(), label = "switch-thumb")
     val toggle = if (onCheckedChange != null) {
         Modifier.sizeIn(minWidth = metrics.controlHeight, minHeight = metrics.controlHeight)
             .toggleable(checked, source, indication = null, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
@@ -247,7 +247,7 @@ internal fun SegmentedControl(
         Row(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = inset).selectableGroup()) {
             options.forEachIndexed { index, label ->
                 val on = index == selected
-                val tint by animateColorAsState(if (!enabled) s.disabledContent else if (on) s.selectedContent else colors.fg2, motion.effects(), label = "segment-label")
+                val tint by animatePremultipliedColorAsState(if (!enabled) s.disabledContent else if (on) s.selectedContent else colors.fg2, motion.effects(), label = "segment-label")
                 val source = remember { MutableInteractionSource() }
                 val focused by source.collectIsFocusedAsState()
                 Box(
@@ -372,9 +372,9 @@ internal fun ChipRow(
             }
             items.forEach { item ->
                 val on = item.key == selected
-                val tint by animateColorAsState(if (on) s.selectedContent else colors.fg2, motion.effects(), label = "chip")
+                val tint by animatePremultipliedColorAsState(if (on) s.selectedContent else colors.fg2, motion.effects(), label = "chip")
                 val bare = LocalInterfaceStyle.current.components.controls.bareChips
-                val fill by animateColorAsState(if (on || bare) s.press.copy(alpha = 0f) else s.press, motion.effects(), label = "chip-fill")
+                val fill by animatePremultipliedColorAsState(if (on || bare) s.press.copy(alpha = 0f) else s.press, motion.effects(), label = "chip-fill")
                 val source = remember { MutableInteractionSource() }
                 val focused by source.collectIsFocusedAsState()
                 Row(
@@ -417,8 +417,19 @@ internal fun ChipButton(
     onLongClick: (() -> Unit)? = null,
     /** The leading icon's own colour (an agent mark); `Color.Unspecified` keeps the vector's. Null follows the label. */
     iconTint: Color? = null,
+    modifier: Modifier = Modifier,
+    /** How wide the label may grow; [Dp.Infinity] takes what the chip's own bounds allow, ellipsised. */
+    labelMaxWidth: Dp = ChipLabelMaxWidth,
+    /** The label in `fg` while not [active]: the chip names the thing the page is about (a member's topic). */
+    strongLabel: Boolean = false,
+    /** Its picker is open: the chevron turns up. */
+    expanded: Boolean = false,
 ) = ChipFrame(label, selected = active, enabled = enabled, role = Role.Button, onClick = onClick,
-    leadingIcon = icon, trailingIcon = trailingIcon, onLongClick = onLongClick, leadingTint = iconTint)
+    leadingIcon = icon, trailingIcon = trailingIcon, onLongClick = onLongClick, leadingTint = iconTint,
+    modifier = modifier, labelMaxWidth = labelMaxWidth, strongLabel = strongLabel, expanded = expanded)
+
+/** A chip label's widest by default, so a row of chips stays scannable. */
+private val ChipLabelMaxWidth = 160.dp
 
 /** Compact icon-only chip button sharing [ChipButton]'s height, fill and active state (e.g. task list server scope). */
 @Composable
@@ -434,12 +445,12 @@ internal fun IconChipButton(
     val glyph = metrics.smallIconSize * 0.9f
     val colors = LocalRiffetColors.current
     val s = surfaces
-    val tint by animateColorAsState(when {
+    val tint by animatePremultipliedColorAsState(when {
         !enabled -> s.disabledContent
         active -> s.selectedContent
         else -> colors.fg2
     }, motion.effects(), label = "icon-chip")
-    val fill by animateColorAsState(if (active) s.selected else s.press, motion.effects(), label = "icon-chip-fill")
+    val fill by animatePremultipliedColorAsState(if (active) s.selected else s.press, motion.effects(), label = "icon-chip-fill")
     Box(
         modifier = Modifier
             .widthIn(min = metrics.chipHeight)
@@ -475,30 +486,37 @@ private fun ChipFrame(
     trailingIcon: ImageVector?,
     onLongClick: (() -> Unit)? = null,
     leadingTint: Color? = null,
+    modifier: Modifier = Modifier,
+    labelMaxWidth: Dp = ChipLabelMaxWidth,
+    strongLabel: Boolean = false,
+    expanded: Boolean = false,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val glyph = metrics.smallIconSize * 0.85f
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, motion.effects(), label = "chip-chevron")
+    val trailingModifier = Modifier.size(glyph).graphicsLayer { rotationZ = turn }
     if (LocalInterfaceStyle.current.components.controls.chips == ComponentBackend.MATERIAL) {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            FilterChip(selected = selected, onClick = onClick, enabled = enabled,
-                label = { Text(label, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp)) },
+            FilterChip(selected = selected, onClick = onClick, enabled = enabled, modifier = modifier,
+                label = { Text(label, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = labelMaxWidth)) },
                 leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, tint = if (enabled) leadingTint ?: LocalContentColor.current else LocalContentColor.current, modifier = Modifier.size(glyph)) } },
-                trailingIcon = trailingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(glyph)) } },
+                trailingIcon = trailingIcon?.let { { Icon(it, contentDescription = null, modifier = trailingModifier) } },
                 shape = RoundedCornerShape(metrics.controlRadius))
         }
         return
     }
     val colors = LocalRiffetColors.current
     val s = surfaces
-    val tint by animateColorAsState(when {
+    val tint by animatePremultipliedColorAsState(when {
         !enabled -> s.disabledContent
         selected -> s.selectedContent
+        strongLabel -> colors.fg
         else -> colors.fg2
     }, motion.effects(), label = "chip")
-    val fill by animateColorAsState(if (selected) s.selected else s.press, motion.effects(), label = "chip-fill")
+    val fill by animatePremultipliedColorAsState(if (selected) s.selected else s.press, motion.effects(), label = "chip-fill")
     Row(
-        Modifier
+        modifier
             .heightIn(min = metrics.chipHeight)
             .clip(RoundedCornerShape(metrics.controlRadius))
             .drawBehind { drawRect(fill) }
@@ -508,8 +526,10 @@ private fun ChipFrame(
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
     ) {
         leadingIcon?.let { Icon(it, contentDescription = null, tint = if (enabled) leadingTint ?: tint else tint, modifier = Modifier.size(glyph)) }
-        Text(label, color = tint, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
-        trailingIcon?.let { Icon(it, contentDescription = null, tint = tint, modifier = Modifier.size(glyph)) }
+        Text(label, color = tint, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            // Unbounded, the label still leaves the chevron its room inside a bounded chip.
+            modifier = if (labelMaxWidth == Dp.Infinity) Modifier.weight(1f, fill = false) else Modifier.widthIn(max = labelMaxWidth))
+        trailingIcon?.let { Icon(it, contentDescription = null, tint = tint, modifier = trailingModifier) }
     }
 }
 

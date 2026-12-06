@@ -55,7 +55,7 @@ internal fun SurfaceMaterialPicker() {
             val controlLabel = surfaceMaterialLabel(display.surfaceMaterial) + " " + strengthLabel
             Column(Modifier.fillMaxWidth().padding(horizontal = metrics.rowPadding, vertical = metrics.controlInset / 2)) {
                 Row {
-                    Text(strengthLabel, style = type.body, color = colors.fg, modifier = Modifier.weight(1f))
+                    Text(strengthLabel, style = type.row, color = colors.fg, modifier = Modifier.weight(1f))
                     Text((display.materialStrength * 100).roundToInt().toString() + "%", style = type.bodySmall, color = colors.fg3)
                 }
                 RiffetSlider(value = display.materialStrength, onValueChange = display::changeMaterialStrength,

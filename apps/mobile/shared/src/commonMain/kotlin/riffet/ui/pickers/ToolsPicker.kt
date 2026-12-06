@@ -427,7 +427,7 @@ private fun ExtensionRows(
             selected = on,
             onClick = { pick.onChange(ExtensionsOff.toggled(pick.off, item, !on)) },
             disabledReason = "".takeUnless { enabled },
-            trailing = toolCounts[name]?.let { count -> { Text(count.toString(), style = typography.bodySmall) } },
+            trailing = toolCounts[name]?.let { count -> { Text(count.toString(), style = typography.caption.copy(fontFeatureSettings = "tnum")) } },
             multiple = true,
         )
     }

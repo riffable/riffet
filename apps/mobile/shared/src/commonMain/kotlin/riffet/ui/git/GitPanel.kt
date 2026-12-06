@@ -620,9 +620,9 @@ private fun ChangesTab(
                 Box {
                     ChipButton(label = scopeLabel, active = !working, onClick = { scopeMenu = true })
                     RiffetDropdownMenu(expanded = scopeMenu, onDismissRequest = { scopeMenu = false }) {
-                        RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.UNCOMMITTED) }, selected = working, showCheck = true) { Text(stringResource(Res.string.git_scope_uncommitted), style = typography.body, color = colors.fg) }
-                        if (state.turn != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.TURN) }, selected = scope == GitScope.TURN, showCheck = true) { Text(stringResource(Res.string.git_scope_turn), style = typography.body, color = colors.fg) }
-                        if (status?.base != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.BRANCH) }, selected = scope == GitScope.BRANCH, showCheck = true) { Text(stringResource(Res.string.git_scope_branch), style = typography.body, color = colors.fg) }
+                        RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.UNCOMMITTED) }, selected = working, showCheck = true) { Text(stringResource(Res.string.git_scope_uncommitted), style = typography.menu, color = colors.fg) }
+                        if (state.turn != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.TURN) }, selected = scope == GitScope.TURN, showCheck = true) { Text(stringResource(Res.string.git_scope_turn), style = typography.menu, color = colors.fg) }
+                        if (status?.base != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.BRANCH) }, selected = scope == GitScope.BRANCH, showCheck = true) { Text(stringResource(Res.string.git_scope_branch), style = typography.menu, color = colors.fg) }
                     }
                 }
             }) else null,
@@ -631,21 +631,21 @@ private fun ChangesTab(
         when {
             status == null && !state.statusLoaded -> CenteredBox { Spinner(size = 20.dp) }
 
-            status == null -> CenteredBox { Text(stringResource(Res.string.git_not_repo), style = typography.body, color = colors.fg3) }
+            status == null -> CenteredBox { Text(stringResource(Res.string.git_not_repo), style = typography.row, color = colors.fg3) }
 
-            working && entries.isEmpty() -> CenteredBox { Text(stringResource(Res.string.git_clean), style = typography.body, color = colors.fg) }
+            working && entries.isEmpty() -> CenteredBox { Text(stringResource(Res.string.git_clean), style = typography.row, color = colors.fg) }
 
-            working && visible.isEmpty() -> CenteredBox { Text(stringResource(Res.string.gitp_no_files), style = typography.body, color = colors.fg3) }
+            working && visible.isEmpty() -> CenteredBox { Text(stringResource(Res.string.gitp_no_files), style = typography.row, color = colors.fg3) }
 
             state.scopedFailed || (!working && scoped == null) -> CenteredBox {
-                if (state.scopedFailed) Text(stringResource(Res.string.git_diff_failed), style = typography.body, color = colors.fg3) else Spinner(size = 20.dp)
+                if (state.scopedFailed) Text(stringResource(Res.string.git_diff_failed), style = typography.row, color = colors.fg3) else Spinner(size = 20.dp)
             }
 
             !working && scoped != null && scoped.files.isEmpty() -> CenteredBox {
                 Text(
                     text = if (scope == GitScope.TURN) stringResource(Res.string.git_no_turn_changes)
                     else stringResource(Res.string.git_no_differences, scoped.ref ?: scoped.base ?: ""),
-                    style = typography.body,
+                    style = typography.row,
                     color = colors.fg,
                 )
             }

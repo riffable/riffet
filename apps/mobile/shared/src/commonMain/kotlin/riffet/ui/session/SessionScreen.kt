@@ -78,7 +78,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -101,7 +100,6 @@ import riffet.shared.restartSession
 import riffet.shared.startSession
 import riffet.ui.state.conversationStatus
 import riffet.ui.state.supportsNativeTerminal
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import riffet.shared.RiffetApi
@@ -280,6 +278,8 @@ fun SessionScreen(
     assistantPacks: List<riffet.contracts.AssistantPack> = emptyList(),
     /** The team member this conversation belongs to (docs/TEAM.md): its avatar and name stand in the bar's title. */
     member: riffet.contracts.AgentMember? = null,
+    /** A tab's own bar in place of the session's (the 团队 tab's, mobile.md §9.12), with its colour. */
+    header: SessionHeader? = null,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val pageMotion = LocalRiffetPageMotion.current
@@ -732,6 +732,9 @@ fun SessionScreen(
             RiffetPageScaffold(
                 modifier = Modifier.fillMaxSize(),
                 floatingBottomBar = true,
+                topBarTint = header?.tint,
+                glow = header?.glow,
+                // A solid bar closes on a hairline once the transcript runs under it.
                 // The transcript defers its rows itself, and the composer and its overlays stay in place.
                 deferBody = false,
                 topBar = {
@@ -739,7 +742,13 @@ fun SessionScreen(
                         val serverBadge by remember(store, current.id) {
                             store.list.map { riffet.ui.home.serverBadgeFor(current.id, it) }.distinctUntilChanged()
                         }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value))
-                        if (findOpen) SessionFindBar(store.find, readingKey = readingPos) else SessionTopBar(
+                        if (findOpen) SessionFindBar(store.find, readingKey = readingPos) else if (header != null) header.content {
+                            if (resume != null && connection !is RiffetConnectionState.Failed) {
+                                ResumeAction(resuming = resuming, enabled = !restartingProfile && serverBadge?.offline != true, onClick = resume)
+                            } else {
+                                ConnectionIndicator(view = connectionView, onRetry = { store.retryConnection() })
+                            }
+                        } else SessionTopBar(
                             session = current,
                             connection = connection,
                             connectionView = connectionView,
@@ -1267,7 +1276,7 @@ private fun SessionTopBar(
                 riffet.ui.team.MemberAvatar(member, 28.dp)
                 Text(
                     text = member.name,
-                    style = LocalRiffetTypography.current.headline,
+                    style = LocalRiffetTypography.current.barTitle,
                     color = colors.fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1276,8 +1285,8 @@ private fun SessionTopBar(
             } else Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                 Text(
                     text = if (onOpenMenu != null) stringResource(Res.string.assistant_title) else session.shownTitle,
-                    // A title someone else wrote, often long: a row title's size, not a page heading's.
-                    style = LocalRiffetTypography.current.headline,
+                    // The conversation's name at the bar title's size (mobile.md §1.1), cut to one line; the details panel shows it whole.
+                    style = LocalRiffetTypography.current.barTitle,
                     color = colors.fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1295,7 +1304,7 @@ private fun SessionTopBar(
             }
         }
         if (onResume != null && connection !is RiffetConnectionState.Failed) {
-            ResumeChip(resuming = resuming, enabled = resumeEnabled, onClick = onResume)
+            ResumeAction(resuming = resuming, enabled = resumeEnabled, onClick = onResume)
         } else {
             ConnectionIndicator(view = connectionView, onRetry = onRetry)
         }
@@ -1309,31 +1318,21 @@ private fun SessionTopBar(
     }
 }
 
-/** 恢复: the not-running state as its remedy. The spinner keeps the word's width while it reopens. */
+/**
+ * 恢复 in a conversation's bar (mobile.md「连接状态」): an icon of the bar's other icons' size and weight, not a filled
+ * pill; 恢复 is its accessible name. While the CLI starts it is the bar's small spinner.
+ */
 @Composable
-private fun ResumeChip(resuming: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ResumeAction(resuming: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    val label = stringResource(Res.string.session_resume)
-    val startingLabel = stringResource(Res.string.session_state_starting)
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .padding(horizontal = 4.dp)
-            .clip(CircleShape)
-            .background(LocalRiffetSurfaces.current.card)
-            .clickable(role = Role.Button, enabled = enabled && !resuming, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = label, style = typography.label, color = if (enabled) LocalRiffetSurfaces.current.selectedContent else LocalRiffetSurfaces.current.disabledContent, modifier = if (resuming) Modifier.alpha(0f) else Modifier)
-        if (resuming) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(14.dp).semantics { stateDescription = startingLabel },
-                strokeWidth = 1.5.dp,
-                color = colors.fg3,
-            )
+    val metrics = LocalInterfaceStyle.current.metrics
+    if (resuming) {
+        val startingLabel = stringResource(Res.string.session_state_starting)
+        Box(Modifier.size(metrics.controlHeight).semantics { stateDescription = startingLabel }, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(modifier = Modifier.size(metrics.smallIconSize * 0.875f), color = colors.fg3, strokeWidth = metrics.hairlineWidth * 1.5f)
         }
+    } else {
+        riffet.ui.app.PageBarAction(RiffetIcons.Refresh, stringResource(Res.string.session_resume), onClick, enabled = enabled)
     }
 }
 
@@ -1499,3 +1498,15 @@ private fun WorkingFooter(feed: State<NativeStatus?>, run: riffet.contracts.Run?
 
 /** How much of a message a quote carries into the draft. */
 private const val QUOTE_LIMIT = 200
+
+/**
+ * A tab's own bar over a conversation (the 团队 tab's, mobile.md §9.12): [content] is the bar, given the
+ * conversation's connection or resume control to place; [tint] and [glow] colour it as
+ * [riffet.ui.app.RiffetPageScaffold] reads them.
+ */
+@androidx.compose.runtime.Stable
+class SessionHeader internal constructor(
+    internal val tint: () -> androidx.compose.ui.graphics.Color,
+    internal val glow: () -> androidx.compose.ui.graphics.Color,
+    internal val content: @Composable (status: @Composable () -> Unit) -> Unit,
+)

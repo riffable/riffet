@@ -17,7 +17,7 @@ const mapping: Record<string, string> = {
   Download: 'DownloadSimple', Ellipsis: 'DotsThree', Error: 'XCircle', ExternalLink: 'ArrowSquareOut',
   Eye: 'Eye', FilePenLine: 'NotePencil', FileText: 'FileText', Filter: 'Funnel', Folder: 'Folder', FolderOpen: 'FolderOpen',
   FolderPlus: 'FolderPlus', Globe: 'Globe', House: 'House', Image: 'Image', Info: 'Info', Keyboard: 'Keyboard', Layers: 'Stack',
-  Link: 'Link', ListTodo: 'ListChecks', Menu: 'List', Message: 'ChatCircle', Mic: 'Microphone', MessageQuestion: 'ChatCircleDots',
+  Link: 'Link', ListTodo: 'ListChecks', Menu: 'List', Message: 'ChatCircle', MessageCircle: 'ChatCircle', Mic: 'Microphone', MessageQuestion: 'ChatCircleDots',
   MessageSquarePlus: 'ChatCircleText', MessageSquarePlusFilled: 'ChatCircleText', Monitor: 'Monitor', Moon: 'Moon',
   OctagonX: 'WarningOctagon', Palette: 'Palette', Pencil: 'PencilSimple', Pin: 'PushPin', PinOff: 'PushPinSlash', Plus: 'Plus',
   Pointer: 'Cursor', Puzzle: 'PuzzlePiece', Refresh: 'ArrowClockwise', Repeat: 'Repeat', Reply: 'ArrowBendUpLeft',

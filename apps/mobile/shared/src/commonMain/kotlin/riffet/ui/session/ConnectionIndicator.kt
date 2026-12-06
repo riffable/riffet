@@ -49,9 +49,9 @@ private const val SPINNER_MIN_MILLIS = 600L
 
 /**
  * The connection in the session's top bar (docs/MOBILE.md「连接状态」): nothing while current, a small
- * spinner while catching up, and otherwise one icon — no network, or a server that cannot be reached
- * or a stream that gave up. The icon opens a menu that says how old the screen is and, where it means
- * something, offers to retry. Its words are also the icon's accessible name.
+ * spinner while catching up, and otherwise one quiet icon (`fg3`, the bar's icon size): no network
+ * (`wifi-off`), or a server that cannot be reached or a stream that gave up (`cloud-off`). The icon
+ * opens a menu that says how old the screen is and, where it means something, offers to retry. Its words are also the icon's accessible name.
  */
 @Composable
 internal fun ConnectionIndicator(view: ConnectionView, onRetry: () -> Unit) {
@@ -89,7 +89,8 @@ internal fun ConnectionIndicator(view: ConnectionView, onRetry: () -> Unit) {
                     icon = if (view is ConnectionView.NoNetwork) RiffetIcons.WifiOff else RiffetIcons.ServerOff,
                     description = words.orEmpty(),
                     onClick = { open = true },
-                    tint = if (view is ConnectionView.NoNetwork) colors.fg3 else colors.warning,
+                    // Quiet: the composer already says it is offline where it matters, at sending.
+                    tint = colors.fg3,
                 )
                 RiffetDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     if (words != null) RiffetMenuLabel(words)

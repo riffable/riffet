@@ -67,6 +67,8 @@ import kotlin.math.abs
 import riffet.ui.design.keyboardUnfoldSpan
 import riffet.ui.design.tabDockBottomPadding
 import riffet.ui.design.tabDockInset
+import riffet.ui.design.tabBarGap
+import riffet.ui.design.tabBarPanelHeight
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -176,13 +178,39 @@ internal val LocalTabContentBottomPadding = staticCompositionLocalOf { 0.dp }
 internal val LocalTabDockInset = compositionLocalOf { 0.dp }
 
 /**
+ * The 团队 tab's dock (mobile.md §1.1): the composer card runs on down behind the bar, whose icons then sit on it.
+ * [hang] is how far, in px, read while laying out: the bar's height, less what the keyboard has risen past.
+ */
+@Stable
+internal class TabDockMerge(val hang: androidx.compose.ui.unit.Density.() -> Int)
+
+internal val LocalTabDockMerge = compositionLocalOf<TabDockMerge?> { null }
+
+/**
  * A tab whose page ends in a session composer: the bar folds to a disc and the resting composer
  * takes the rest of its line, so the two no longer stack. The page keeps these values while it
  * leaves, so nothing in it moves during the tab transition.
  */
 @Composable
-internal fun TabComposerDock(enabled: Boolean, content: @Composable () -> Unit) {
+internal fun TabComposerDock(enabled: Boolean, merged: Boolean = false, content: @Composable () -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
+    if (merged) {
+        // The composer stands on the bar's line, the bar under it: the page's room is the bar's, as on any tab.
+        val ime = WindowInsets.ime
+        // The card runs a little past the bar's lower edge, so the selected tab's face has as much room under it as over it.
+        val panel = metrics.tabBarPanelHeight + metrics.controlInset * 2 / 3
+        val gap = (metrics.tabBarGap - metrics.controlInset * 2 / 3).coerceAtLeast(0.dp)
+        val merge = remember(ime, panel, gap) {
+            TabDockMerge {
+                // The bar stands on the window's bottom edge, gesture area included, as the keyboard does.
+                val rise = ime.getBottom(this)
+                // The card's lower edge stays put until the keyboard reaches it, then rides the keyboard's top.
+                (panel.roundToPx() + gap.roundToPx() - rise).coerceIn(0, panel.roundToPx())
+            }
+        }
+        CompositionLocalProvider(LocalTabDockMerge provides if (enabled) merge else null, LocalTabDockInset provides 0.dp, content = content)
+        return
+    }
     CompositionLocalProvider(
         LocalTabContentBottomPadding provides if (enabled) metrics.tabDockBottomPadding else LocalTabContentBottomPadding.current,
         LocalTabDockInset provides if (enabled) metrics.tabDockInset else 0.dp,
@@ -376,6 +404,8 @@ internal fun HomeShell(
     rail: Boolean,
     /** The tab whose page ends in a docked composer ([TabComposerDock]): there the bar folds beside it. */
     dockTab: HomeTab? = null,
+    /** On [dockTab] the bar becomes the lower half of the composer's card instead of folding beside it. */
+    dockMerged: Boolean = false,
     /** The pages' scroll position in tabs (0 is the first), read while laying out and drawing. */
     position: () -> Float = { tab.ordinal.toFloat() },
     /**
@@ -385,7 +415,8 @@ internal fun HomeShell(
     heading: () -> HomeTab = { tab },
     content: @Composable () -> Unit,
 ) {
-    val dock = tab == dockTab
+    val dock = tab == dockTab && !dockMerged
+    val mergeTab = dockTab.takeIf { dockMerged }
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
@@ -476,10 +507,17 @@ internal fun HomeShell(
     // unfolds it, at the finger's pace. Opening the disc unfolds it on its own spring.
     val unfolded = animateFloatAsState(if (navOpen) 1f else 0f, motion.spatial(), label = "dock")
     val latestPosition by rememberUpdatedState(position)
-    val fold = remember(dockTab) {
+    val fold = remember(dockTab, dockMerged) {
         derivedStateOf {
-            val docked = dockTab ?: return@derivedStateOf 0f
+            val docked = dockTab?.takeIf { !dockMerged } ?: return@derivedStateOf 0f
             (1f - kotlin.math.abs(latestPosition() - docked.ordinal)).coerceIn(0f, 1f) * (1f - unfolded.value)
+        }
+    }
+    // The merge follows the pages the same way: the 团队 page coming into view lays its card under the bar.
+    val merge = remember(mergeTab) {
+        derivedStateOf {
+            val merged = mergeTab ?: return@derivedStateOf 0f
+            (1f - kotlin.math.abs(latestPosition() - merged.ordinal)).coerceIn(0f, 1f)
         }
     }
     val opened = rememberUpdatedState(dock && navOpen)
@@ -522,8 +560,9 @@ internal fun HomeShell(
                         selected = HomeTab.entries.indexOf(shown),
                         onSelect = { onTab(HomeTab.entries[it]) },
                         onReselect = { if (dock) navOpen = false else chrome.reselected += 1 },
-                        folded = shown == dockTab && !navOpen,
+                        folded = shown == dockTab && !navOpen && !dockMerged,
                         fold = { fold.value },
+                        merge = { merge.value },
                         position = { latestPosition() },
                         onUnfold = { navOpen = true },
                         // The page is padded off the gesture bar; the bar's colour runs under it anyway.

@@ -126,11 +126,11 @@ private fun MemorySheet(setup: AssistantSetup, onDismiss: () -> Unit) {
     PickerOverlay(title = stringResource(Res.string.assistant_memory), onDismiss = onDismiss, fullHeight = true) {
         when {
             memory == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (setup.memoryFailed) Text(stringResource(Res.string.assistant_memory_failed), style = type.body, color = colors.fg3)
+                if (setup.memoryFailed) Text(stringResource(Res.string.assistant_memory_failed), style = type.row, color = colors.fg3)
                 else RiffetProgressIndicator(color = colors.accent)
             }
             memory.profile.isBlank() && notes.isEmpty() && memory.index.isBlank() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.assistant_memory_empty), style = type.body, color = colors.fg3)
+                Text(stringResource(Res.string.assistant_memory_empty), style = type.row, color = colors.fg3)
             }
             else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 if (memory.profile.isNotBlank()) {
@@ -256,7 +256,7 @@ private fun DelegationsSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
         when {
             items == null -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) { RiffetProgressIndicator(color = colors.accent) }
             items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.assistant_delegations_empty), style = type.body, color = colors.fg3)
+                Text(stringResource(Res.string.assistant_delegations_empty), style = type.row, color = colors.fg3)
             }
             else -> Column(Modifier.verticalScroll(rememberScrollState())) {
                 Group {

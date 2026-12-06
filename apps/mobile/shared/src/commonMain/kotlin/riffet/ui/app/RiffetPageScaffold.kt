@@ -19,7 +19,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -27,6 +32,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import riffet.ui.design.ChromeEdgeFade
 import riffet.ui.design.MaterialRole
 import riffet.ui.focus.blurOnTap
 import riffet.ui.design.RiffetMaterialContent
@@ -53,6 +59,9 @@ private class ChromeInsets : PaddingValues {
     override fun calculateRightPadding(layoutDirection: LayoutDirection) = value.calculateRightPadding(layoutDirection)
     override fun calculateBottomPadding() = value.calculateBottomPadding()
 }
+
+/** How much more of its own colour a tinted top bar lays over its material. */
+private const val TintedBarVeil = 0.55f
 
 /**
  * These insets and a fixed margin, added when the values are read. Summing them while composing
@@ -83,6 +92,13 @@ internal fun RiffetPageScaffold(
      * flat overview root (mobile.md §1.1) reads as one sheet, not glass over a list.
      */
     solidTopBar: Boolean = false,
+    /**
+     * The top bar's fill in place of the page colour, under its material or as the solid bar (the 团队 tab's member
+     * colour, mobile.md §1.1). Read while composing the scaffold only.
+     */
+    topBarTint: (() -> Color)? = null,
+    /** A colour at the page's top edge that fades out downwards, behind the body; read while drawing. */
+    glow: (() -> Color)? = null,
     topBar: @Composable () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null,
     /** Floating controls above the body. Outside the recorded body, their material samples it as chrome does. */
@@ -94,8 +110,12 @@ internal fun RiffetPageScaffold(
     val topInset = if (extendSystemBars) WindowInsets.statusBars.getTop(density) else 0
     val bottomInset = if (extendSystemBars) WindowInsets.navigationBars.getBottom(density) else 0
     // Placement never depends on the material: SOLID only swaps the blur for a plain fill.
+    val barColor = topBarTint?.invoke() ?: pageColor()
     val topSurface = Modifier.extendChromeInset(topInset, above = true)
-        .then(if (solidTopBar) Modifier.background(pageColor()) else Modifier.riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, pageColor()))
+        .then(if (solidTopBar) Modifier.background(barColor) else Modifier.riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, barColor))
+        // A tinted bar carries a name and a status line over a conversation: it veils the blur further, so what scrolls
+        // under it is colour, not words.
+        .then(if (topBarTint != null && !solidTopBar) Modifier.tintedBarVeil(barColor) else Modifier)
         .padding(top = bars.calculateTopPadding())
     val bottomSurface = Modifier.extendChromeInset(bottomInset, above = false)
         .then(if (floatingBottomBar) Modifier else Modifier.riffetMaterial(MaterialRole.BOTTOM_BAR, RectangleShape, pageColor()))
@@ -107,6 +127,12 @@ internal fun RiffetPageScaffold(
         .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
         .riffetMaterialSource(zIndex = 1f, capture = capture, enabled = active)
         .appearancePageBackground(pageColor())
+        .drawBehind {
+            val top = glow?.invoke()?.takeIf { it.isSpecified } ?: return@drawBehind
+            val height = GlowHeight.toPx().coerceAtMost(size.height)
+            drawRect(Brush.verticalGradient(0f to top, 0.45f to top.copy(alpha = top.alpha * 0.36f), 1f to top.copy(alpha = 0f), endY = height),
+                size = Size(size.width, height))
+        }
         // A tap on the page body ends a field's focus; chrome (top and bottom bar) keeps its own taps.
         .blurOnTap()
     SubcomposeLayout(modifier.fillMaxSize()) { constraints ->
@@ -158,6 +184,21 @@ internal fun RiffetPageScaffold(
         }
     }
 }
+
+/**
+ * The tinted bar's veil over its material: enough of the bar's own colour that what scrolls under it is colour, not
+ * words. At the bar's lower edge it fades out with the material's blur ([ChromeEdgeFade]), so the bar dissolves
+ * into the conversation instead of ending on a cut; the bar keeps that band clear of its own controls.
+ */
+private fun Modifier.tintedBarVeil(color: Color): Modifier = drawBehind {
+    val height = size.height.coerceAtLeast(1f)
+    val start = ((height - ChromeEdgeFade.toPx()) / height).coerceIn(0f, 1f)
+    val veil = color.copy(alpha = color.alpha * TintedBarVeil)
+    drawRect(Brush.verticalGradient(0f to veil, start to veil, 1f to veil.copy(alpha = 0f)))
+}
+
+/** How far down the page [RiffetPageScaffold]'s glow reaches. */
+private val GlowHeight = 330.dp
 
 /** Extend an effect across a consumed system inset without moving its foreground controls. */
 private fun Modifier.extendChromeInset(inset: Int, above: Boolean): Modifier = if (inset == 0) this else layout { measurable, constraints ->

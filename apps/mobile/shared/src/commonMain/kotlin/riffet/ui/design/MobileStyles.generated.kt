@@ -62,6 +62,8 @@ internal val BaseDesignDimensions = mapOf(
     "pageTitleGap" to 16.0,
 )
 internal val RiffetDimensions = mapOf(
+    "rowHeight" to 48.0,
+    "rowSubtitleHeight" to 60.0,
     "iconSize" to 22.0,
     "smallIconSize" to 16.0,
     "buttonIconSize" to 18.0,

@@ -537,7 +537,7 @@ private fun BrowseBody(
                             FileTypeIcon(directory)
                             Spacer(Modifier.width(16.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(entry.name, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(entry.name, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 // Re-derive the bucket from the timestamp instead of comparing the
                                 // client's source-locale label, so "just now" localizes too.
                                 val meta = listOfNotNull(
@@ -564,7 +564,7 @@ private fun BrowseBody(
             if (entries.isEmpty()) {
                 item(key = "empty") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                        Text(stringResource(Res.string.files_empty_dir), style = typography.body, color = colors.fg3)
+                        Text(stringResource(Res.string.files_empty_dir), style = typography.row, color = colors.fg3)
                     }
                 }
             }
@@ -633,7 +633,7 @@ private fun SearchBody(
                             FileTypeIcon(directory)
                             Spacer(Modifier.width(16.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(entry.name, style = typography.body, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(entry.name, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(entry.path, style = typography.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.StartEllipsis)
                             }
                         }
@@ -659,7 +659,7 @@ private fun SearchBody(
             if (empty) {
                 item(key = "empty") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                        Text(stringResource(Res.string.files_no_matches), style = typography.body, color = colors.fg3)
+                        Text(stringResource(Res.string.files_no_matches), style = typography.row, color = colors.fg3)
                     }
                 }
             }
@@ -776,7 +776,7 @@ private fun BinaryMessage(preview: FilePreview, onDownload: (() -> Unit)?) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(RiffetIcons.Warning, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(designMetrics.iconSize))
             Spacer(Modifier.height(8.dp))
-            Text(stringResource(Res.string.files_binary), style = typography.body, color = colors.fg)
+            Text(stringResource(Res.string.files_binary), style = typography.row, color = colors.fg)
             Spacer(Modifier.height(2.dp))
             Text(stringResource(Res.string.files_binary_meta, formatBytes(preview.size)), style = typography.caption, color = colors.fg3)
             // What there is to do with a file that cannot be shown is to take it.

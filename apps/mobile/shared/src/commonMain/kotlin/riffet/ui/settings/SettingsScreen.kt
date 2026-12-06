@@ -264,7 +264,7 @@ internal fun SettingsNavigationRow(title: String, summary: String, icon: ImageVe
         else Icon(glyph, null, Modifier.size(metrics.iconSize), colors.fg2)
     } }
     if (style.components.lists.grouped) {
-        val textStyle = LocalRiffetTypography.current.body
+        val textStyle = LocalRiffetTypography.current.row
         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
         val density = androidx.compose.ui.platform.LocalDensity.current
         val leadingInset = metrics.pageInset + if (icon != null) metrics.iconSlot + metrics.controlInset else 0.dp
@@ -466,7 +466,7 @@ private fun TextSizeRow(value: TextSize, onChange: (TextSize) -> Unit) {
     val sizes = TextSize.entries
     Column(modifier = Modifier.fillMaxWidth().settingsSearchAnchor(stringResource(Res.string.settings_text_size)).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
         Row {
-            Text(stringResource(Res.string.settings_text_size), style = typography.body, color = colors.fg, modifier = Modifier.weight(1f))
+            Text(stringResource(Res.string.settings_text_size), style = typography.row, color = colors.fg, modifier = Modifier.weight(1f))
             Text(textSizeLabel(value), style = typography.bodySmall, color = colors.fg3)
         }
         RiffetSlider(
@@ -782,7 +782,7 @@ private fun FilesSettingsSection(controller: SettingsController) {
     SettingsFootnote(stringResource(Res.string.settings_server_effect_note))
     SettingsGroup(stringResource(Res.string.settings_editor)) {
         Column(Modifier.padding(metrics.pageInset)) {
-            Text(stringResource(Res.string.settings_editor_command), style = LocalRiffetTypography.current.body, color = LocalRiffetColors.current.fg)
+            Text(stringResource(Res.string.settings_editor_command), style = LocalRiffetTypography.current.row, color = LocalRiffetColors.current.fg)
             Text(stringResource(Res.string.settings_editor_command_desc), style = LocalRiffetTypography.current.caption, color = LocalRiffetColors.current.fg3)
             Spacer(Modifier.height(8.dp))
             SettingsField(editor, onValueChange = { editor = it }, placeholder = "cursor", enabled = !busy, mono = true)
