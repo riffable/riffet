@@ -17,7 +17,8 @@ import type { NativeStatus, Session } from '../../../../packages/contracts/src/i
 import { Store } from '../store.js';
 import { AgentReclaimer, type AgentReclaimDeps } from './reclaim.js';
 
-vi.mock('../backends/shared/app-server-daemons.js', () => ({
+vi.mock('../backends/shared/app-server-daemons.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../backends/shared/app-server-daemons.js')>(),
   sweepWorkbenchAppServers: async () => ({ stopped: [], live: [], removedArtifacts: 0 }),
 }));
 
@@ -53,7 +54,7 @@ function setup(settings: { idleReclaimMinutes?: number; maxAgentMemoryMb?: numbe
       stop: async (id: string) => { stopped.push(id); store.updateTerminal(id, { state: 'exited' }); },
     } as unknown as AgentReclaimDeps['terminal'],
     nativeBackends: {
-      catalog: { traits: (id: string) => ({ resumesByNativeId: id === 'claude' }) },
+      catalog: { traits: (id: string) => ({ resumesByNativeId: id === 'claude', resumeNeedsActivity: id === 'claude' }) },
       hasListeners: () => false,
       appServerRuntime: () => undefined,
       status: (id: string) => statuses.get(id) ?? { phase: 'offline' },
@@ -280,7 +281,7 @@ server.listen(listen.slice('unix://'.length));
         stop: async (id: string) => { stopped.push(id); store.updateTerminal(id, { state: 'exited' }); },
       } as unknown as AgentReclaimDeps['terminal'],
       nativeBackends: {
-        catalog: { traits: () => ({ resumesByNativeId: true }) },
+        catalog: { traits: () => ({ resumesByNativeId: true, resumeNeedsActivity: true }) },
         hasListeners: () => false,
         appServerRuntime: () => undefined,
         status: () => ({ phase: 'offline' }),

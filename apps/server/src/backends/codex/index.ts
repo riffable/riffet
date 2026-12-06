@@ -1,4 +1,5 @@
 import { resolve as resolvePath } from 'node:path';
+import { codexGeneratedImageHomes } from '../../compat.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type {
@@ -85,6 +86,8 @@ export const CODEX_TRAITS: NativeBackendTraits = {
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
   extensionToggles: { mcp: true, skills: false },
   consumesProtocols: ['openai-responses'],
+  liveProfileConfig: true,
+  appliesLaunchBinding: true,
 };
 
 export class CodexBackendAdapter implements NativeBackendDriver {
@@ -107,6 +110,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     context: (_host, session, profile, options) => readContextTranscript(this.flavor, session, profile, options),
     share: (host, session, profile, options) => readShareTranscript(this.flavor, host, session, profile, options),
     requests: (_host, session, profile, options) => readCodexRequests(this.flavor.id, session, this.flavor.stateHome(profile.config), options.lane, options.agentId, options.signal),
+    imageHomes: profiles => this.flavor.id === 'codex' ? { generated: codexGeneratedImageHomes(profiles) } : {},
   };
   readonly id: CodexFlavor['id'];
   readonly label: string;

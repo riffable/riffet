@@ -5,7 +5,7 @@ import { LAUNCHED_BY, SERVER_BUILD, SERVER_VERSION } from './version.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import { existsSync } from 'node:fs';
-import { mkdir, rm, utimes } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { promisify } from 'node:util';
@@ -56,8 +56,6 @@ import { sessionFileSnapshots } from './backends/shared/file-snapshots.js';
 import { OUTPUT_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { traexFlavor } from './backends/codex/flavors.js';
 import { ClaudeBackendAdapter } from './backends/claude/index.js';
-import { configDirOf } from './backends/claude/launch.js';
-import { findClaudeTranscript } from './backends/claude/history.js';
 import { DshBackendAdapter } from './backends/dsh/index.js';
 import { DroidBackendAdapter } from './backends/droid/index.js';
 import { PiBackendAdapter } from './backends/pi/index.js';
@@ -225,7 +223,7 @@ export async function createApp(options: AppOptions = {}) {
   configureExecWorker({idleMs:profileBudget.execWorkerIdleMs});
   const legacyCliPath=options.cliPath??process.env.RIFFET_CLI??'cursor-agent';
   // A config that is about to be saved is checked by the driver of the backend it belongs to.
-  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:backendId=>nativeBackends.catalog.consumesProtocols(backendId).length>0});
+  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,profileRules:backendId=>nativeBackends.catalog.profileRules(backendId),validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:backendId=>nativeBackends.catalog.consumesProtocols(backendId).length>0});
   const themes=new ThemeService({stateDir});
   const owner=new OwnerService({stateDir,avatarStyles:()=>plugins});
   options.onStartupPhase?.('databases');
@@ -856,13 +854,8 @@ export async function createApp(options: AppOptions = {}) {
     enqueue:(key,brief,memberId)=>queue('consolidate',key,brief,undefined,memberId),has:key=>runs.has(key),
     keepAlive:async sessionId=>{
       const session=store.getSession(sessionId);
-      if(session.backendId!=='claude'||!session.backendProfileId)return;
-      const configDir=configDirOf({config:settings.getNativeBackendProfileConfig('claude',session.backendProfileId)??{}} as Parameters<typeof configDirOf>[0]);
-      const at=new Date();
-      for(const id of new Set([session.nativeSessionId,...session.previousNativeSessionIds??[]].filter((value):value is string=>Boolean(value)))){
-        const path=await findClaudeTranscript(configDir,id);
-        if(path)await utimes(path,at,at);
-      }
+      if(!session.backendProfileId)return;
+      await nativeBackends.touchStored(session);
     }});
   // 核验 (docs/TASK-BOARD.md §6.1): a submission is checked read-only by the Agent set for it; 跟进 waits for the check.
   const verification=new Verification({store,workItems,

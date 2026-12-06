@@ -119,6 +119,7 @@ export class DroidBackendAdapter implements NativeBackendDriver {
       supportsModeSelection: true,
       supportsPermissionSelection: true,
       supportsTerminal: false,
+      profileFields: { executablePlaceholder: 'droid', configDir: false },
       supportsPrewarm: false,
       supportsSessionReferences: true,
       slashCommands: [],

@@ -23,7 +23,7 @@
 import type {
   Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities,
   ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities,
-  NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeRunConfig,
+  NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig,
   NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project,
   RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo,
 } from '@riffet/contracts';
@@ -148,6 +148,27 @@ export interface AgentTraits {
   startsNewTopic?: boolean;
   /** The gateway protocols a profile of this Agent can be pointed at. A model source that serves one is offered to its profiles, whatever this Agent's id. */
   consumesProtocols?: readonly GatewayProtocol[];
+  /** The profile settings this Agent's launches consume; a saved profile may carry only those. Absent means none. */
+  profileSettings?: {
+    /** `modelInputModalities`: which input types a model takes. */
+    modelInputModalities?: boolean;
+    /** `modelContextWindows`: the context window of a model. */
+    modelContextWindows?: boolean;
+    /** The model API protocols a profile can select, the first being the default. A single entry fixes the protocol. Absent: a profile does not select one. */
+    apiProtocols?: readonly NativeModelApiProtocol[];
+    /** The Agent keeps its own configuration directory, so a profile may not name one. */
+    managedConfigDir?: boolean;
+  };
+  /** The profile's settings change in place (the plugin re-reads them), so a session's binding holds the host's current profile rather than the copy taken when it was made. */
+  liveProfileConfig?: boolean;
+  /** A session's profile is read from the host on every resolution; the binding made at its first launch is not reused. */
+  rereadsProfile?: boolean;
+  /** `open` honours `restartFingerprint` and `restartAddress`: it replaces exactly the launch they name with one that carries the settings waiting for a new launch. */
+  appliesLaunchBinding?: boolean;
+  /** The Agent stores a session only once it has had a message, so one with no activity has nothing to resume. */
+  resumeNeedsActivity?: boolean;
+  /** A permission dialog can scroll partly out of the visible screen, so the host rebuilds it from the pane's scrollback and answers it through its option batch. */
+  approvalDialogScrolls?: boolean;
 }
 
 /** The upstream versions the plugin was built and verified against. Reported by `doctor`; refuses nothing. */

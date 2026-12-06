@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { defaultDshConfigDir } from '../../compat.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendCapabilities,
@@ -85,7 +87,7 @@ async function materializePrompt(host: NativeBackendHost, input: NativeBackendSe
 
 /** DeepSeek Harness' native Session/Agent backend, driven through a no-TUI DSH profile bridge. */
 /** DSH accepts follow-ups into its own inbox even while running. */
-export const DSH_TRAITS: NativeBackendTraits = { acceptsInputWhileBusy: true, offlineMayBeRunning: true };
+export const DSH_TRAITS: NativeBackendTraits = { acceptsInputWhileBusy: true, offlineMayBeRunning: true, profileSettings: { modelInputModalities: true } };
 
 export class DshBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
@@ -95,6 +97,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
   };
   readonly stored: NativeDriverStored = {
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
+    imageHomes: profiles => ({ attachments: profiles.map(profile => profile.configDir?.trim() ? resolve(profile.configDir.trim()) : defaultDshConfigDir()) }),
   };
   readonly id = BACKEND_ID;
   readonly label = 'DeepSeek Harness';
@@ -146,6 +149,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
       supportsModeSelection: false,
       supportsPermissionSelection: true,
       supportsTerminal: false,
+      profileFields: { executablePlaceholder: 'dsh', configDir: true, sourceDir: 'source' },
       supportsPrewarm: false,
       supportsSessionReferences: true,
       slashCommands: [],

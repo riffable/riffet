@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runProcess } from '@riffet/plugin-api/kit';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
 import { readProbe, type AppServerProbe, type CodexFlavor } from './flavors.js';
+import { appServerCredentialDir } from '../shared/app-server-daemons.js';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
 import { versionAtLeast } from '../shared/cli-version.js';
 import type { NativeBackendProfileConfig } from '../types.js';
@@ -148,12 +148,7 @@ export function providerEnv(profile: NativeBackendProfileConfig, flavor: CodexFl
 
 /** Where loopback app-servers keep their token files: private to this user, outside any project. */
 export function credentialDirFor(flavor: Pick<CodexFlavor, 'id'>): string {
-  return join(homedir(), '.riffet', flavor.id, 'endpoints');
-}
-
-/** Every flavor's credential directory, for code that looks for app-servers of any flavor. */
-export function appServerCredentialDirs(): string[] {
-  return (['codex', 'traex'] as const).map(id => credentialDirFor({ id }));
+  return appServerCredentialDir(flavor.id);
 }
 
 /** The CLI's own collaboration mode for a stored mode id, or undefined for one it does not have. */

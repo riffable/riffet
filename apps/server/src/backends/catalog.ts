@@ -1,12 +1,12 @@
 import { catalogEntry } from '../../../../packages/contracts/src/index.js';
 import { createHash } from 'node:crypto';
 import type {
-  GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
+  GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
   NativeBackendProfileSettings, NativeBackendProfilesResponse, NativeModelApiProtocol, NativeModelSource, NativeProfileContinuation, NativeSlashCatalog, NativeSlashItem, Project, Session,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { TerminalLaunchEnv } from '../terminal/service.js';
-import { sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
+import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
 import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, prepareSource, savedModelSourceOf, sourceCatalog, sourceUsage } from './shared/model-source.js';
@@ -154,12 +154,9 @@ export interface BackendCatalogOptions {
   };
 }
 
-function defaultProfileFields(backendId: NativeBackendId): NativeBackendProfileFields | undefined {
-  if (backendId === 'chat') return undefined;
-  if (backendId === 'claude') return { executablePlaceholder: 'claude', configDir: true, disableAutoUpdate: true };
-  if (backendId === 'dsh') return { executablePlaceholder: 'dsh', configDir: true, sourceDir: 'source' };
-  if (backendId === 'droid') return { executablePlaceholder: 'droid', configDir: false };
-  return { executablePlaceholder: backendId, configDir: true };
+/** What a backend that declares no `profileFields` gets: a CLI with its own executable and configuration directory. A backend with no interaction transport has no CLI. */
+function defaultProfileFields(backendId: NativeBackendId, transport: NativeBackendCapabilities['interactionTransport']): NativeBackendProfileFields | undefined {
+  return transport === 'none' ? undefined : { executablePlaceholder: backendId, configDir: true };
 }
 
 /** Which backends, profiles and models exist and what they can do, independent of any conversation. */
@@ -241,6 +238,24 @@ export class BackendCatalog {
   /** Stops the unused process a prewarm answered with `claimId`; nothing when the backend is gone or a session claimed it. */
   async releasePrewarm(backendId: NativeBackendId, claimId: string): Promise<void> {
     await this.registry.get(backendId)?.releasePrewarm?.(this.host, claimId);
+  }
+
+  /** What a backend's saved profiles may carry (`NativeBackendTraits.profileSettings`); none for a backend that is not installed. */
+  profileRules(backendId: NativeBackendId): NativeProfileSettingsRules {
+    const driver = this.registry.get(backendId);
+    return { label: driver?.label ?? backendId, ...driver?.traits?.profileSettings };
+  }
+
+  /** The directories where installed backends keep images a preview may read, from each driver's own layout and saved profiles. */
+  imageHomes(): { attachments: string[]; generated: string[] } {
+    const homes: { attachments: string[]; generated: string[] } = { attachments: [], generated: [] };
+    for (const driver of this.registry.list()) {
+      if (!driver.stored?.imageHomes) continue;
+      const own = driver.stored.imageHomes(this.profileSettings(driver.id).profiles);
+      if (own?.attachments) homes.attachments.push(...own.attachments);
+      if (own?.generated) homes.generated.push(...own.generated);
+    }
+    return homes;
   }
 
   /** The gateway protocols a backend's profiles can be pointed at; none for a backend that is not registered. */
@@ -327,7 +342,7 @@ export class BackendCatalog {
   /** A driver's capabilities, with whether its launches carry the Riffet MCP server. */
   async driverCapabilities(driver: NativeBackendDriver, profile: NativeBackendProfileConfig) {
     const capabilities = await driver.capabilities(this.host, profile);
-    const profileFields = capabilities.profileFields ?? defaultProfileFields(driver.id);
+    const profileFields = capabilities.profileFields ?? defaultProfileFields(driver.id, capabilities.interactionTransport);
     return { ...capabilities, supportsRecovery: true, supportsTargetedStop: capabilities.supportsTargetedStop ?? true,
       supportsStandingMember: capabilities.supportsStandingMember ?? Boolean(driver.traits?.startsNewTopic),
       ...(profileFields ? { profileFields } : {}),
@@ -775,10 +790,11 @@ export class BackendCatalog {
         throw new AppError('NATIVE_MODEL_PROBE_FAILED', message, 400, undefined, { message });
       }
     }
-    if (backendId === 'pi' || backendId === 'antigravity') {
+    const protocols = driver.traits?.profileSettings?.apiProtocols;
+    if (protocols) {
       const endpoint = validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint');
-      const apiProtocol = validateNativeModelApiProtocol(input.apiProtocol ?? storedConfig?.apiProtocol ?? (backendId === 'antigravity' ? 'google-generative-ai' : 'openai-completions'));
-      if (backendId === 'antigravity' && apiProtocol !== 'google-generative-ai') throw new AppError('INVALID_BACKEND_PROFILE', 'Antigravity requires the Google Gemini model API protocol');
+      const apiProtocol = validateNativeModelApiProtocol(input.apiProtocol ?? storedConfig?.apiProtocol ?? protocols[0]);
+      if (protocols.length === 1 && apiProtocol !== protocols[0]) throw new AppError('INVALID_BACKEND_PROFILE', fixedProtocolMessage(driver.label, protocols[0]!));
       try {
         return await piProviderModels({ id: profile?.id ?? 'probe', backendId, name: driver.label, config: { apiEndpoint: endpoint, apiProtocol, ...(apiKey ? { apiKey } : {}) } });
       } catch (error) {

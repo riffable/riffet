@@ -5,7 +5,7 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { recordCompatSignal } from '../compat-signals.js';
-import { NATIVE_MODEL_LIMIT, restartObservation, type IdentifiedRun } from '../session-identity.js';
+import { NATIVE_MODEL_LIMIT, restartObservation, retiresInputsOnIdRotation, type IdentifiedRun } from '../session-identity.js';
 import { hitFromSession } from './derived-search.js';
 import {
   fingerprint, normalizeNativeConfig, now, PENDING_FORK_BRIEF_PREFIX, searchScope,
@@ -231,7 +231,7 @@ export function updateRun(port: StorePort, id: string, patch: Partial<Run>): Ide
 /** A confirmed Claude handoff ends this input's claim on the queue, while its delivery stays unknown. */
 export function isRetiredUnconfirmed(session: Session, native: NativeRunDetails): boolean {
   return native.delivery === 'uncertain' && !native.nativeMessageId && !native.queueReleasedAt
-    && session.backendId === 'claude' && native.backendId === session.backendId
+    && retiresInputsOnIdRotation(session.backendId) && native.backendId === session.backendId
     && !!native.nativeSessionId && native.nativeSessionId !== session.nativeSessionId
     && session.previousNativeSessionIds?.includes(native.nativeSessionId) === true;
 }

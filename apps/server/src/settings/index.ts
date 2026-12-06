@@ -87,6 +87,24 @@ export function validateNativeModelSource(value:unknown,code='INVALID_BACKEND_PR
   return value;
 }
 
+const API_PROTOCOL_NAMES: Record<NativeModelApiProtocol, string> = {
+  'openai-completions': 'OpenAI Chat Completions', 'openai-responses': 'OpenAI Responses', 'anthropic-messages': 'Anthropic Messages', 'google-generative-ai': 'Google Gemini',
+};
+
+/** Why a profile of a backend that fixes its model API protocol may not name another. */
+export function fixedProtocolMessage(label: string, protocol: NativeModelApiProtocol): string {
+  return `${label} requires the ${API_PROTOCOL_NAMES[protocol]} model API protocol`;
+}
+
+/** What a backend's profiles may carry (`NativeBackendTraits.profileSettings`), with the name its errors use. */
+export interface NativeProfileSettingsRules {
+  label: string;
+  modelInputModalities?: boolean;
+  modelContextWindows?: boolean;
+  apiProtocols?: readonly NativeModelApiProtocol[];
+  managedConfigDir?: boolean;
+}
+
 export function validateNativeModelApiProtocol(value: unknown, code = 'INVALID_BACKEND_PROFILE'): NativeModelApiProtocol {
   if (typeof value !== 'string' || !NATIVE_MODEL_API_PROTOCOLS.includes(value as NativeModelApiProtocol)) {
     throw new AppError(code, 'Choose a supported model API protocol');
@@ -131,16 +149,19 @@ export class SettingsService {
   readonly stateDir: string;
   private readonly cursor: CursorSettingsCompat;
   private readonly consumesModelSources: (backendId: NativeBackendId) => boolean;
+  private readonly profileRules: (backendId: NativeBackendId) => NativeProfileSettingsRules;
   private readonly modelSourceRole: ModelSourceRole;
   /**
    * `cliPath` is the executable the server was started with, handed to the backend that had one first as
    * a fallback. `validateProfileConfig` asks that backend's driver whether a config can launch it, before it is saved.
    * `consumesModelSources` says whether a backend's profiles can name a model source (it consumes a gateway protocol); without it none can.
+   * `profileRules` says which other settings a backend's profiles may carry; without it none.
    */
-  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId): boolean; modelSourceRole?: ModelSourceRole }) {
+  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId): boolean; profileRules?(backendId: NativeBackendId): NativeProfileSettingsRules; modelSourceRole?: ModelSourceRole }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
     this.consumesModelSources = options.consumesModelSources ?? (() => false);
+    this.profileRules = options.profileRules ?? (backendId => ({ label: backendId }));
     this.modelSourceRole = options.modelSourceRole ?? (() => undefined);
     this.cursor = new CursorSettingsCompat({ stateDir: this.stateDir, cliPath: options.cliPath, validateProfileConfig: options.validateProfileConfig });
     // Unreadable settings fail the start, not the first request.
@@ -236,16 +257,17 @@ export class SettingsService {
     for(const key of Object.keys(values))if(!allowed.has(key))throw new AppError('INVALID_BACKEND_PROFILE',`Unknown native profile setting: ${key}`);
     this.cursor.refuseCuratedModels(backendId,profileId,values);
     // Only backends that pass this metadata to the native model may store it.
-    if(backendId!=='dsh'&&backendId!=='pi'&&values.modelInputModalities!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not consume declared model input types');
-    if(backendId!=='claude'&&backendId!=='pi'&&values.modelContextWindows!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not consume declared model context windows');
+    const rules=this.profileRules(backendId);
+    if(!rules.modelInputModalities&&values.modelInputModalities!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not consume declared model input types');
+    if(!rules.modelContextWindows&&values.modelContextWindows!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not consume declared model context windows');
     // Same rule for sources: only a backend that consumes a gateway protocol can be pointed at one, and storing it
     // anywhere else would look saved while changing nothing.
     if(values.modelSource!==undefined&&values.modelSource!==null&&!this.consumesModelSources(backendId))
       throw new AppError('INVALID_BACKEND_PROFILE','This backend does not support a model source');
-    if(backendId==='antigravity'){
-      if(values.apiProtocol!==undefined&&values.apiProtocol!==null&&values.apiProtocol!=='google-generative-ai')throw new AppError('INVALID_BACKEND_PROFILE','Antigravity requires the Google Gemini model API protocol');
-      if(typeof values.configDir==='string'&&values.configDir.trim())throw new AppError('INVALID_BACKEND_PROFILE','Antigravity uses a managed configuration directory');
-    }else if(backendId!=='pi'&&values.apiProtocol!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not support selecting the model API protocol');
+    if(rules.apiProtocols){
+      if(rules.apiProtocols.length===1&&values.apiProtocol!==undefined&&values.apiProtocol!==null&&values.apiProtocol!==rules.apiProtocols[0])throw new AppError('INVALID_BACKEND_PROFILE',fixedProtocolMessage(rules.label,rules.apiProtocols[0]!));
+    }else if(values.apiProtocol!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not support selecting the model API protocol');
+    if(rules.managedConfigDir&&typeof values.configDir==='string'&&values.configDir.trim())throw new AppError('INVALID_BACKEND_PROFILE',`${rules.label} uses a managed configuration directory`);
     const cursorUpdate=this.cursor.profileUpdate(backendId,profileId,create,values,()=>this.getSettings().cursorCli);
     if(cursorUpdate){
       this.setSettings({cursorCli:cursorUpdate.cursorCli});

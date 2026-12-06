@@ -1,6 +1,6 @@
 import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
 import type {
-  CapabilityReport, CommandObservation, CommandResult, ConfigFile, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeBackendUsage, ExtensionRuntimeReport, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities,
+  CapabilityReport, CommandObservation, CommandResult, ConfigFile, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeBackendUsage, NativeModelApiProtocol, ExtensionRuntimeReport, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities,
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult,
   NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeWorkbenchEvent, NativeTurnTarget,
   NativeSlashItem, Project, Run, RunMetrics, Session, TerminalAppearance, TerminalInfo, ShareSelection, ShareTurn, ShareModelInfo,
@@ -407,6 +407,45 @@ export interface NativeBackendTraits {
    * (no check of the backend's id). Reported to clients as `consumesProtocols`. Absent means no model source.
    */
   consumesProtocols?: readonly GatewayProtocol[];
+  /**
+   * The profile settings this backend's launches consume. A saved profile may carry only those: storing any other
+   * would look saved while changing nothing. Absent means none of them.
+   */
+  profileSettings?: NativeBackendProfileSettingsTraits;
+  /**
+   * The profile's settings change in place (the driver re-reads them), so a conversation's binding holds the
+   * catalog's current profile rather than the copy taken when it was made.
+   */
+  liveProfileConfig?: boolean;
+  /** A conversation's profile is read from the catalog on every resolution; the binding made at its first launch is not reused. */
+  rereadsProfile?: boolean;
+  /**
+   * `openOrResume` honours `restartFingerprint` and `restartAddress`: it replaces exactly the launch they name with one
+   * that carries the settings waiting for a new launch. Any other backend refuses a start that carries them.
+   */
+  appliesLaunchBinding?: boolean;
+  /** The provider stores a conversation only once it has had a message, so one with no activity has nothing to resume. */
+  resumeNeedsActivity?: boolean;
+  /**
+   * A permission dialog can scroll partly out of the visible screen, so it is rebuilt from the pane's scrollback and
+   * answered through its option batch (`agent-host/interaction-choice.ts`).
+   */
+  approvalDialogScrolls?: boolean;
+}
+
+/** What `NativeBackendTraits.profileSettings` lists; a field left out is not consumed. */
+export interface NativeBackendProfileSettingsTraits {
+  /** `modelInputModalities`: which input types a model takes. */
+  modelInputModalities?: boolean;
+  /** `modelContextWindows`: the context window of a model. */
+  modelContextWindows?: boolean;
+  /**
+   * The model API protocols a profile can select, the first one being the default. A single entry fixes the protocol:
+   * a profile may not name another. Absent: a profile does not select one.
+   */
+  apiProtocols?: readonly NativeModelApiProtocol[];
+  /** The backend keeps its own configuration directory, so a profile may not name one. */
+  managedConfigDir?: boolean;
 }
 
 export interface ExternalSessionScan {
@@ -540,6 +579,17 @@ export interface NativeDriverStored {
   usage?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined>;
   /** Bounded cold history for explicit references. `maxBytes` bounds projected fields; raw bytes are streamed within `signal`. */
   context?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }): Promise<NativeWorkbenchEvent[]>;
+  /**
+   * Marks the stored copy of this conversation as recently used, so the provider's own retention sweep does not remove it.
+   * Touches files only; it must not launch anything.
+   */
+  touch?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): Promise<void>;
+  /**
+   * Directories outside a project where the provider keeps images a preview may read: `attachments` holds the images
+   * it stored for a conversation, `generated` those its tools made (`workspace/scope.ts` holds each layout).
+   * `profiles` are the backend's saved profile settings.
+   */
+  imageHomes?(profiles: readonly { configDir?: string }[]): { attachments?: string[]; generated?: string[] };
   /** Bytes returned by one tool call in this session's stored transcript. The driver owns and validates the reference. */
   image?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, snapshot: string, maxBytes: number): Promise<Buffer | undefined>;
   /** A complete read of the stored transcript; must never launch a process or change live emission state. */

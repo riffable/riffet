@@ -5,7 +5,7 @@ import type { ModelChatConfigPatch, SessionKind, SessionListDelta, WorkbenchEven
 import { SYNC_BUDGET } from '../../../../packages/contracts/src/sync.js';
 import { recordTerminalAppearance } from '../terminal/appearance.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
-import { requestedNativeSessionId, startsWithBareTerminal, type IdentifiedSession, type RequestedNativeSession } from '../session-identity.js';
+import { backendIdOf, requestedNativeSessionId, startsWithBareTerminal, type IdentifiedSession, type RequestedNativeSession } from '../session-identity.js';
 import { revisionedList, sequence, tags } from './params.js';
 import type { RouteDeps, NativeMessageBody } from './deps.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
@@ -272,7 +272,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       const session=recordTerminalAppearance(store,id,request.headers),project=store.getProject(session.projectId);
       await assertTaskWorkspaceAvailable(project);
       if(session.archivedAt)throw new AppError('ARCHIVED_SESSION','Restore this conversation before running it',409);
-      if(restartFingerprint&&(session.backendId!=='codex'&&session.backendId!=='traex'))throw new AppError('NATIVE_LAUNCH_ABORTED','This backend does not support applying launch settings',409);
+      if(restartFingerprint&&!nativeBackends.catalog.traits(backendIdOf(session)).appliesLaunchBinding)throw new AppError('NATIVE_LAUNCH_ABORTED','This backend does not support applying launch settings',409);
       const opened=await nativeBackends.ensure(session,{restartFingerprint,restartAddress});
       if(startsWithBareTerminal(session.backendId)&&opened.terminal)return opened.terminal;
       return {session:opened.session,status:opened.status,...(opened.nativeSessionId?{nativeSessionId:opened.nativeSessionId}:{}),...(opened.terminal?{terminal:opened.terminal}:{})};
@@ -386,14 +386,14 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     const target=store.getSession(id);
     if(off.length&&target.backendId==='chat')throw new AppError('INVALID_EXTENSIONS_OFF','A quick chat has no extensions to switch off');
     // Kinds the backend cannot switch off are dropped, so the stored list is what a launch applies.
-    const applicable=off.length?applicableExtensionsOff(off,(await nativeBackends.catalog.capabilitiesFor(target.backendId??'cursor',target.backendProfileId)).extensionToggles):[];
+    const applicable=off.length?applicableExtensionsOff(off,(await nativeBackends.catalog.capabilitiesFor(backendIdOf(target),target.backendProfileId)).extensionToggles):[];
     patch.extensionsOff=applicable.length?applicable:undefined;
   }
   // The tools and extensions of a conversation are read when its CLI launches. A backend that relaunches an idle CLI for a
   // pending launch change (as for a model switch) is told there is one; a running turn is never interrupted.
   const launched=store.getSession(id) as unknown as Record<string,unknown>;
   const launchChanged=['toolGroups','extensionsOff'].some(key=>key in patch&&JSON.stringify(patch[key]??[])!==JSON.stringify(launched[key]??[]));
-  const relaunchesItself=Boolean(nativeBackends.registry.require(store.getSession(id).backendId??'cursor').traits?.relaunchesForPendingConfig);
+  const relaunchesItself=Boolean(nativeBackends.registry.require(backendIdOf(store.getSession(id))).traits?.relaunchesForPendingConfig);
   if(launchChanged&&launched.terminalId&&relaunchesItself)patch.configPending=true;
   // Any other backend keeps its running CLI, and an app-server keeps the thread loaded with the tools it was
   // given, so the CLI is stopped once it rests and the next message starts it again with the new pick.

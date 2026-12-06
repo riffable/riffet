@@ -144,7 +144,7 @@ export class WatchHub {
   }
 
   ensureWatch(session: Session, driver: NativeBackendDriver, profile: NativeBackendProfileConfig): BackendWatch {
-    if (driver.id === 'codex' || driver.id === 'traex') profile = this.deps.resolveSync(session).profile;
+    if (driver.traits?.liveProfileConfig) profile = this.deps.resolveSync(session).profile;
     const existing = this.watches.get(session.id);
     if (existing && existing.driver === driver && sameProfileConfig(existing.profile, profile) && existing.nativeSessionId === session.nativeSessionId) return existing;
     if (this.deps.isClosed()) throw new AppError('NATIVE_BACKENDS_CLOSED', 'Native backend service is shutting down', 503);

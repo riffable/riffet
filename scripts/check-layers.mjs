@@ -24,6 +24,11 @@
 // files of the other module the pair reaches into. A pair may not grow and a new pair may not appear.
 // (Files, not import statements: splitting a file in two does not add a dependency.)
 //
+// Above the driver contract no code names a built-in backend: what differs between Agents is a trait or a driver
+// method (backends/types.ts), not a comparison of the id. A server module outside the drivers and the kit's
+// plugins that compares a backend id with a built-in id literal is counted per module as `<module> -> builtin backend ids`
+// (sites, not files), under the same baseline rule.
+//
 //   node scripts/check-layers.mjs            exit 1 and list the imports past the baseline
 //   node scripts/check-layers.mjs --update   lower the baseline (it never raises an entry)
 //   node scripts/check-layers.mjs --update --add '<from> -> <to>'   also record that pair at its current count
@@ -39,6 +44,25 @@ const SERVER = 'apps/server/src/';
 const WEB = 'apps/web/src/';
 const PACKAGES = 'packages/';
 const baselinePath = join(root, 'scripts/layers-baseline.json');
+const BUILTIN_BACKEND_IDS = new Set([...readFileSync(join(root, 'packages/contracts/src/agent-ids.ts'), 'utf8').match(/NATIVE_BACKEND_IDS = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map(match => match[1]));
+const BACKEND_ID_COMPARISON = ' -> builtin backend ids';
+/** Equality tests of something that names a backend (`backendId`, `driver.id`, `id`, …) against a built-in id literal. */
+function backendIdComparisons(file, text) {
+  if (![...BUILTIN_BACKEND_IDS].some(id => text.includes(`'${id}'`) || text.includes(`"${id}"`))) return [];
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const sites = [];
+  const literal = node => (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && BUILTIN_BACKEND_IDS.has(node.text);
+  const names = node => /backend/i.test(node.getText(source)) || /(?:^|\.)id$/.test(node.getText(source));
+  const visit = node => {
+    if (ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(node.operatorToken.kind)) {
+      const [id, other] = literal(node.right) ? [node.right, node.left] : literal(node.left) ? [node.left, node.right] : [];
+      if (id && !literal(other) && names(other)) sites.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1} (${node.getText(source).slice(0, 80)})`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return sites;
+}
 const update = process.argv.includes('--update');
 const list = process.argv.includes('--list');
 const added = new Set(process.argv.flatMap((arg, at, all) => (arg === '--add' && all[at + 1] ? [all[at + 1]] : [])));
@@ -145,6 +169,7 @@ for (const file of files) {
     problems.push(`${file}: module \`${from}\` has no layer; add it to LAYERS in scripts/check-layers.mjs`);
     continue;
   }
+  if (inServer && fromLayer !== 'drivers') for (const site of backendIdComparisons(file, text)) count(`${from}${BACKEND_ID_COMPARISON}`, site, site);
   for (const { fileName: specifier } of ts.preProcessFile(text, true, true).importedFiles) {
     const target = resolveTarget(file, specifier);
     if (!target) continue;
@@ -191,6 +216,7 @@ const describe = pair => {
   if (pair in WEB_FORBIDDEN_DESC) return WEB_FORBIDDEN_DESC[pair];
   const seam = SEAMS.find(seam => seam.pair === pair);
   if (seam) return seam.why;
+  if (pair.endsWith(BACKEND_ID_COMPARISON)) return 'backend differences are read from the driver (a trait or a method), not from its id';
   if (pair.startsWith('apps/')) return 'the server and the web app share code through packages/';
   const [from, to] = pair.split(' -> ');
   const [a, b] = [layerOfModule(from), layerOfModule(to)];

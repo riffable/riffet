@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AuxiliaryModelRef, DiscussionCreateRequest, DiscussionSource, MarkAnchor, MarkQuote, NativeWorkbenchEvent, Run, Session, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { buildTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
 import { projectEvents } from '../../../../packages/timeline/src/projectEvents.js';
-import { gatewayEfforts, gatewayModelId, gatewayProtocol } from '../auxiliary/gateway.js';
+import { gatewayEfforts, gatewayModelId, gatewayProtocol, isNativeModelAlias } from '../auxiliary/gateway.js';
 import { chatModelRef, chatModelValue } from '../backends/chat/index.js';
 import { nativeModelEffort, parseNativeModelSelection } from '../backends/shared/model-selection.js';
 import { profileChatModels, profileModelEndpoint } from '../auxiliary/models.js';
@@ -70,7 +70,7 @@ async function inheritedModel(deps: RouteDeps, parent: IdentifiedSession, reques
   if (validate) {
     try { await profileModelEndpoint(ref, profile); } catch { throw unavailable(); }
     // A native short alias is accepted only when the same provider explicitly lists it.
-    if (ref.backendId === 'claude' && ['default', 'opus', 'sonnet', 'haiku', 'fable', 'opusplan', 'best'].includes(ref.model.toLowerCase())) {
+    if (isNativeModelAlias(ref.backendId, ref.model)) {
       const catalog = await profileChatModels(ref, profile).catch(() => []);
       if (!catalog.some(model => model.value === chatModelValue(ref!))) throw unavailable();
     }

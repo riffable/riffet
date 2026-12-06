@@ -3,7 +3,7 @@ import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { randomUUID } from 'node:crypto';
-import { rm, stat } from 'node:fs/promises';
+import { rm, stat, utimes } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AGENT_CALL_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/index.js';
@@ -157,6 +157,9 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   extensionToggles: { mcp: true, skills: true },
   relaunchesForPendingConfig: true,
   consumesProtocols: ['anthropic-messages'],
+  profileSettings: { modelContextWindows: true },
+  // Claude Code writes its transcript with the first message; resuming an unused id fails outright.
+  resumeNeedsActivity: true,
 };
 
 export class ClaudeBackendAdapter implements NativeBackendDriver {
@@ -176,6 +179,14 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
     image: (host, session, profile, snapshot, maxBytes) => readClaudeImage(host.journal, session, configDirOf(profile), snapshot, maxBytes, host.getProject(session.projectId).cwd),
     requests: (_host, session, profile, options) => readClaudeRequests(session, configDirOf(profile), options.lane, options.agentId, options.signal),
+    touch: async (_host, session, profile) => {
+      const configDir = configDirOf(profile);
+      const at = new Date();
+      for (const id of new Set([session.nativeSessionId, ...session.previousNativeSessionIds ?? []].filter((value): value is string => Boolean(value)))) {
+        const path = await findClaudeTranscript(configDir, id);
+        if (path) await utimes(path, at, at);
+      }
+    },
   };
   readonly id = backendId;
   readonly label = 'Claude';
@@ -327,6 +338,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       interactionTransport: 'both', supportsResume: true, supportsInterrupt: true,
       supportsSteer: true, supportsHistory: true, supportsModelSelection: true, supportsModeSelection: false,
       supportsPermissionSelection: true, supportsTerminal: true, supportsPrewarm: true,
+      profileFields: { executablePlaceholder: 'claude', configDir: true, disableAutoUpdate: true },
       slashCommands: [
         { name: 'model', description: 'Change the Claude model' },
         { name: 'permissions', description: 'View native permission rules' },

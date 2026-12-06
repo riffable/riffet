@@ -23,8 +23,7 @@ import { backendIdOf } from '../session-identity.js';
 import type { TranscriptIngest } from '../sync/ingest.js';
 import type { JournalFeed } from '../journal/feed.js';
 import type { ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativePtyLaunchSpec, NativeRiffetMcpHost, NativeShareReadOptions, NativeStandingHost } from './types.js';
-import { stopWorkbenchAppServerAt } from './shared/app-server-daemons.js';
-import { appServerCredentialDirs } from './codex/config.js';
+import { appServerCredentialDirs, stopWorkbenchAppServerAt } from './shared/app-server-daemons.js';
 import { activeSubagents, WatchHub, type ControlMessage } from './watch-hub.js';
 import * as dispatchOps from './service-dispatch.js';
 
@@ -252,7 +251,7 @@ export class NativeBackendService {
     const backendId = this.backendId(session);
     const cached = this.sessionProfiles.get(session.id);
     const selectedProfileId = requestedProfileId ?? session.backendProfileId;
-    if (backendId !== 'pi' && cached && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
+    if (cached && !cached.driver.traits?.rereadsProfile && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
     const driver = this.registry.require(backendId);
     const all = this.catalog.profiles(driver);
     const wanted = requestedProfileId ?? session.backendProfileId ?? this.options.defaultProfileId?.(backendId);
@@ -269,7 +268,7 @@ export class NativeBackendService {
     const cached = this.sessionProfiles.get(session.id);
     const backendId = this.backendId(session);
     const selectedProfileId = session.backendProfileId;
-    if (backendId !== 'pi' && cached && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
+    if (cached && !cached.driver.traits?.rereadsProfile && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
     const driver = this.registry.require(backendId);
     const all = this.catalog.profiles(driver);
     const wanted = session.backendProfileId ?? this.options.defaultProfileId?.(backendId);
@@ -280,7 +279,7 @@ export class NativeBackendService {
   }
 
   private bindProfile(session: Session, driver: NativeBackendDriver, profile: NativeBackendProfileConfig): void {
-    if (driver.id === 'codex' || driver.id === 'traex') {
+    if (driver.traits?.liveProfileConfig) {
       profile = this.catalog.profiles(driver).find(item => item.id === profile.id) ?? profile;
     }
     this.sessionProfiles.set(session.id, { driver, profile });
@@ -293,7 +292,7 @@ export class NativeBackendService {
   }
 
   refreshProfile(backendId: NativeBackendId, profileId: string): void {
-    if (backendId !== 'codex' && backendId !== 'traex') return;
+    if (!this.catalog.traits(backendId).liveProfileConfig) return;
     const driver = this.registry.require(backendId);
     const profile = this.catalog.profiles(driver).find(item => item.id === profileId);
     if (!profile) return;
@@ -431,6 +430,13 @@ export class NativeBackendService {
     if (session.kind !== 'native' || this.unavailable(this.backendId(session))) return undefined;
     const { driver, profile } = this.resolveSync(session);
     return driver.stored?.image?.(this.host, session, profile, snapshot, maxBytes);
+  }
+
+  /** Marks the provider's stored copy of a conversation as recently used (`NativeDriverStored.touch`); a backend without one does nothing. */
+  async touchStored(session: Session): Promise<void> {
+    if (session.kind !== 'native' || this.unavailable(this.backendId(session))) return;
+    const { driver, profile } = await this.resolve(session);
+    await driver.stored?.touch?.(this.host, session, profile);
   }
 
   /**

@@ -111,9 +111,30 @@ export function requestedNativeSessionId(body: RequestedNativeSession): string |
  *   settle closes by the same idle rule.
  */
 export function restartObservation(backendId: string): 'hook' | 'daemon' | undefined {
-  if (backendId === LEGACY_DEFAULT_BACKEND_ID || backendId === 'claude') return 'hook';
-  return backendId === 'codex' || backendId === 'traex' || backendId === 'antigravity' || backendId === 'pi' ? 'daemon' : undefined;
+  return STORE_BACKEND_FACTS.get(backendId)?.restartObservation;
 }
+
+/**
+ * Whether a confirmed hand-off to a new native session id (`/clear`, a fork) ends the claim on the queue of an input
+ * that was sent under the old id and stayed unconfirmed (`store/runs.ts#isRetiredUnconfirmed`). Frozen here for the
+ * same reason as `restartObservation`: the store reads it before any driver is registered.
+ */
+export function retiresInputsOnIdRotation(backendId: string | undefined): boolean {
+  return backendId !== undefined && STORE_BACKEND_FACTS.get(backendId)?.retiresInputsOnIdRotation === true;
+}
+
+/**
+ * What the store knows of a backend before any driver or plugin is registered; everything the drivers declare
+ * after that is read from their traits instead (`backends/types.ts#NativeBackendTraits`).
+ */
+const STORE_BACKEND_FACTS: ReadonlyMap<string, { restartObservation?: 'hook' | 'daemon'; retiresInputsOnIdRotation?: boolean }> = new Map([
+  [LEGACY_DEFAULT_BACKEND_ID, { restartObservation: 'hook' }],
+  ['claude', { restartObservation: 'hook', retiresInputsOnIdRotation: true }],
+  ['codex', { restartObservation: 'daemon' }],
+  ['traex', { restartObservation: 'daemon' }],
+  ['antigravity', { restartObservation: 'daemon' }],
+  ['pi', { restartObservation: 'daemon' }],
+]);
 
 /**
  * The legacy top-level `defaultModel` / `defaultMode` settings are the legacy default backend's own

@@ -19,7 +19,7 @@ import type { IndexedMessage } from './search/messages.js';
 import { Journal } from './journal/journal.js';
 import { migrateStorageLayout, needsStorageLayoutMigration } from './journal/storage-migration.js';
 import {
-  applyNativeSessionIdPatch, normalizeRunIdentity, normalizeSessionIdentity,
+  applyNativeSessionIdPatch, normalizeRunIdentity, normalizeSessionIdentity, retiresInputsOnIdRotation,
   type IdentifiedRun, type IdentifiedSession,
 } from './session-identity.js';
 import { openSqliteDatabase, optimizeDatabase, shrinkSqliteMemory, storageLayoutForControlDb, type StorageLayoutPaths } from './sqlite-storage.js';
@@ -585,7 +585,7 @@ export class Store {
         this.assertNativeIdentityAvailable(item, id, id);
       }
       this.replace('sessions', id, item);
-      if (item.backendId === 'claude' && current.nativeSessionId && current.nativeSessionId !== item.nativeSessionId
+      if (retiresInputsOnIdRotation(item.backendId) && current.nativeSessionId && current.nativeSessionId !== item.nativeSessionId
         && item.previousNativeSessionIds?.includes(current.nativeSessionId)) {
         for (const run of this.listUnfinishedNativeRuns(id)) {
           if (run.native && runsApi.isRetiredUnconfirmed(item, run.native)) {

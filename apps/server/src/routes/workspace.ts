@@ -4,7 +4,6 @@ import { createReadStream } from 'node:fs';
 import { AppError, requireString } from '../errors.js';
 import { isLoopbackHost } from '../connection-addresses.js';
 import { FILE_SITE_ROUTE, proxiedRequest } from '../auth.js';
-import { codexGeneratedImageHomes, defaultDshConfigDir } from '../compat.js';
 import path from 'node:path';
 import { CODE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { CodeLocation, ImageOcrFileInput } from '@riffet/contracts';
@@ -125,8 +124,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     return {...preview,path:file.path,editable:false};
   });
   const readProjectImage = async (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) => {
-    const harnessImageHomes=nativeBackends.catalog.profileSettings('dsh').profiles.map(profile=>profile.configDir?.trim()?path.resolve(profile.configDir.trim()):defaultDshConfigDir());
-    const generatedImageHomes=codexGeneratedImageHomes(nativeBackends.catalog.profileSettings('codex')?.profiles??[]);
+    const {attachments:harnessImageHomes,generated:generatedImageHomes}=nativeBackends.catalog.imageHomes();
     const file=await projectFile(request,filePath);
     return workspace.readPreviewImage(file.project,file.path,{allowOutside:allowOutsideRead(request.headers),harnessImageHomes,generatedImageHomes});
   };

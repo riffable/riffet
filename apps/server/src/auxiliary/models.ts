@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { launchSource, modelSourceOf, prepareSource, sourceCatalog, sourceEndpoint, localCatalogDeclaration } from '../backends/shared/model-source.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
-import { AUXILIARY_MODEL_BACKENDS, complete, gatewayEfforts, GatewayHttpError, gatewayModelId, gatewayProtocol, streamComplete, type CompletionMetrics, type GatewayEndpoint, type GatewayProtocol } from './gateway.js';
+import { AUXILIARY_MODEL_BACKENDS, complete, gatewayEfforts, GatewayHttpError, gatewayModelId, gatewayProtocol, isNativeModelAlias, streamComplete, type CompletionMetrics, type GatewayEndpoint, type GatewayProtocol } from './gateway.js';
 import type { AuxiliaryCallRecorder } from './telemetry.js';
 
 /** The gateway protocol a model source names for each wire format a side chat can speak. */
@@ -221,8 +221,7 @@ export async function listAuxiliaryModels(gatewayProfiles: GatewayProfiles, opti
         }
         if (!ids.length && typeof profile.config.defaultModel === 'string' && profile.config.defaultModel.trim()) {
           const fallback = profile.config.defaultModel.trim();
-          const claudeAlias = backendId === 'claude' && /^(?:default|opus|sonnet|haiku|fable|opusplan|best)$/i.test(fallback);
-          if (!claudeAlias) ids = [fallback];
+          if (!isNativeModelAlias(backendId, fallback)) ids = [fallback];
         }
       }
       return [...new Set(ids.map(id => gatewayModelId(backendId, id)))]

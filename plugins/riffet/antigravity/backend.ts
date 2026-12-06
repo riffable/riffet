@@ -70,6 +70,7 @@ export class AntigravityBackend implements AgentBackend {
     cachesModels: true,
     terminalName: 'Antigravity',
     consumesProtocols: ['google-generative-ai'] as const,
+    profileSettings: { apiProtocols: ['google-generative-ai'] as const, managedConfigDir: true },
   };
   readonly launchEnv = {
     managed: ['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'AGY_CLI_DISABLE_AUTO_UPDATE'],

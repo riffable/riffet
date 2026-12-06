@@ -139,6 +139,7 @@ export const CURSOR_TRAITS: AgentTraits = {
   ownsSessionObservation: true,
   resumesByNativeId: true,
   terminalName: 'Cursor',
+  approvalDialogScrolls: true,
 };
 
 const MAX_PREVIOUS_NATIVE_SESSIONS = 8;

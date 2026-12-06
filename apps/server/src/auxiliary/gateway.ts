@@ -44,12 +44,26 @@ export function gatewayProtocol(backendId: NativeBackendId): GatewayProtocol | u
  * suffix — none of which a gateway has heard of.
  */
 export function gatewayModelId(backendId: NativeBackendId, value: string): string {
-  let id = value.replace(/\[[^\]]*\]$/u, '');
-  if (backendId === 'dsh' && id.startsWith('dsh:')) {
+  const id = value.replace(/\[[^\]]*\]$/u, '');
+  return MODEL_ID_DECORATIONS[backendId]?.(id) ?? id;
+}
+
+/** How a backend's own spelling of a model id is reduced to the gateway's. */
+const MODEL_ID_DECORATIONS: Partial<Record<NativeBackendId, (id: string) => string>> = {
+  dsh: id => {
+    if (!id.startsWith('dsh:')) return id;
     const model = id.split(':').slice(2).join(':');
-    try { id = decodeURIComponent(model); } catch { id = model; }
-  }
-  return id;
+    try { return decodeURIComponent(model); } catch { return model; }
+  },
+};
+
+/** Short names a backend's CLI resolves by itself; a gateway serves none of them, so one counts as a model only when the provider lists it. */
+const NATIVE_MODEL_ALIASES: Partial<Record<NativeBackendId, readonly string[]>> = {
+  claude: ['default', 'opus', 'sonnet', 'haiku', 'fable', 'opusplan', 'best'],
+};
+
+export function isNativeModelAlias(backendId: NativeBackendId, model: string): boolean {
+  return NATIVE_MODEL_ALIASES[backendId]?.includes(model.toLowerCase()) ?? false;
 }
 
 /** `/v1/<path>` under a base URL configured with or without its version segment. */

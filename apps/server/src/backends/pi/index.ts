@@ -3,6 +3,7 @@ import { captureTranscriptFile, inheritedBytes, transcriptChunks } from '../shar
 import { resolve } from 'node:path';
 import { rm } from 'node:fs/promises';
 import { contextTranscriptRows, projectTranscript, type Projection } from '../shared/context-transcript.js';
+import { NATIVE_MODEL_API_PROTOCOLS } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
   NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
@@ -61,6 +62,8 @@ export const PI_TRAITS: NativeBackendTraits = {
   resumesByNativeId: true,
   riffetTools: true,
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
+  rereadsProfile: true,
+  profileSettings: { modelInputModalities: true, modelContextWindows: true, apiProtocols: NATIVE_MODEL_API_PROTOCOLS },
 };
 
 /** The Pi release range supported by this adapter. */

@@ -11,8 +11,7 @@ import type { TmuxServerProcess } from '../terminal/orphans.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativeAppServerRuntime } from '../backends/types.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
-import { sweepWorkbenchAppServers, type WorkbenchAppServer } from '../backends/shared/app-server-daemons.js';
-import { appServerCredentialDirs } from '../backends/codex/config.js';
+import { appServerCredentialDirs, sweepWorkbenchAppServers, type WorkbenchAppServer } from '../backends/shared/app-server-daemons.js';
 import { appServerOwner } from '../backends/shared/codex-app-server.js';
 import { agentMemory, memoryPressure, type AgentProcessRoots, type MemoryPressure } from './agent-processes.js';
 
@@ -356,9 +355,11 @@ export class AgentReclaimer {
 
   /** Whether relaunching continues the same provider thread rather than starting over or asking; a backend that is not installed does not. */
   private resumable(session: Session): boolean {
-    if (!session.nativeSessionId || !session.backendId || !this.deps.nativeBackends.catalog.traits(session.backendId).resumesByNativeId) return false;
-    // Claude Code writes its transcript with the first message; resuming an unused id fails outright.
-    return !(session.backendId === 'claude' && !session.lastActivityAt && !this.deps.store.listRecentNativeRuns(session.id, 1).length);
+    if (!session.nativeSessionId || !session.backendId) return false;
+    const traits = this.deps.nativeBackends.catalog.traits(session.backendId);
+    if (!traits.resumesByNativeId) return false;
+    // A provider that stores a conversation with its first message cannot resume an unused id.
+    return !(traits.resumeNeedsActivity && !session.lastActivityAt && !this.deps.store.listRecentNativeRuns(session.id, 1).length);
   }
 
   private subscribed(session: Session, terminal: TerminalInfo | undefined, runtime: NativeAppServerRuntime | undefined): boolean {

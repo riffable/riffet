@@ -170,13 +170,13 @@ describe('file downloads', () => {
     await mkdir(path.dirname(object), { recursive: true });
     await writeFile(object, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]));
     let outside = true;
-    const profileSettings = vi.fn(() => ({ profiles: [{ configDir: home }] }));
+    const imageHomes = vi.fn(() => ({ attachments: [home], generated: [] }));
     const app = Fastify();
     try {
-      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { profileSettings } }, allowOutsideRead: () => outside } as unknown as RouteDeps);
+      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { imageHomes } }, allowOutsideRead: () => outside } as unknown as RouteDeps);
       const url = `/api/projects/test/file/image?path=${encodeURIComponent(object)}`;
       expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
-      expect(profileSettings).toHaveBeenCalledWith('dsh');
+      expect(imageHomes).toHaveBeenCalled();
       outside = false;
       expect((await app.inject({ method: 'GET', url })).statusCode).toBe(403);
     } finally { await app.close(); }
@@ -189,7 +189,7 @@ describe('file downloads', () => {
     const attachment = await workspace.upload(project, { name: 'image.png', mimeType: 'image/png', dataBase64: image.toString('base64') });
     const app = Fastify();
     try {
-      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { profileSettings: () => ({ profiles: [] }) } }, allowOutsideRead: () => false } as unknown as RouteDeps);
+      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { imageHomes: () => ({ attachments: [], generated: [] }) } }, allowOutsideRead: () => false } as unknown as RouteDeps);
       const response = await app.inject({ method: 'GET', url: `/api/projects/test/file/image?path=${encodeURIComponent(attachment.path)}` });
       expect(response.statusCode).toBe(200);
       expect(response.headers['content-type']).toBe('image/png');

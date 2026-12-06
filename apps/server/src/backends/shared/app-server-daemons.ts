@@ -1,8 +1,18 @@
 import { readdir, realpath, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { runProcess } from '../../git/exec.js';
 import { loopbackPort, stopProcessGroup } from './codex-app-server.js';
+
+/** Where loopback app-servers of the Codex flavor `id` keep their token files: private to this user, outside any project. */
+export function appServerCredentialDir(id: string): string {
+  return join(homedir(), '.riffet', id, 'endpoints');
+}
+
+/** Every Codex flavor's credential directory, for code that looks for app-servers of any flavor. */
+export function appServerCredentialDirs(): string[] {
+  return ['codex', 'traex'].map(appServerCredentialDir);
+}
 
 /** A private socket directory or token file younger than this may belong to a spawn still under way. */
 const ARTIFACT_GRACE_MS = 10 * 60_000;
