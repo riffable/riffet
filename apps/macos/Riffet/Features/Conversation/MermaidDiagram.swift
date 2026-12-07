@@ -16,7 +16,7 @@ struct MermaidRequest: Hashable, Sendable {
 
     static func supports(_ language: String?) -> Bool {
         guard let language = language?.lowercased() else { return false }
-        return ["mermaid", "mmd", "dot", "graphviz", "gv", "plantuml", "puml", "uml", "wsd", "d2", "vega", "vega-lite", "vegalite", "vl", "html", "htm", "svg"].contains(language)
+        return ["mermaid", "mmd", "html", "htm", "svg"].contains(language)
     }
 
     var key: String { "\(language)|\(dark)|\(scale)|\(color)|\(background)|\(line)|\(accent)|\(source)" }
@@ -154,7 +154,7 @@ private final class MermaidRenderer: NSObject, WKNavigationDelegate {
         idleRelease = nil
         current = request
         generation += 1
-        let page = ["html", "htm", "svg"].contains(request.language) ? "content-preview" : "diagram"
+        let page = ["html", "htm", "svg"].contains(request.language) ? "content-preview" : "mermaid"
         guard let base = AppModel.shared.host.api?.baseUrl,
               var url = URLComponents(string: "\(base)/\(page)") else { finish(nil); return }
         let parameters = [
@@ -171,7 +171,6 @@ private final class MermaidRenderer: NSObject, WKNavigationDelegate {
         fragment.queryItems = parameters
         url.percentEncodedFragment = fragment.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         url.queryItems = [URLQueryItem(name: "n", value: String(generation))]
-        if page == "diagram" { url.queryItems?.append(URLQueryItem(name: "engine", value: request.language)) }
         guard let address = url.url else { finish(nil); return }
         let view: WKWebView
         if let existing = webView { view = existing } else {

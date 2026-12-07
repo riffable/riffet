@@ -56,7 +56,7 @@
 
 解析、高亮、对齐 diff、序列化都随输入变大。小输入可以同步算，但要有命名的阈值常量；超过的部分降级、延后到空闲时，或放进 worker。
 
-- 代码块高亮（refractor 加 `toHtml`）约 0.3 ms/KB，6000 行的块在主线程上要 200 ms，而且无法让出；超过 `HIGHLIGHT_MAX_CHARS`（100 KB）的块显示为纯等宽文本（`lib/highlight.ts`）。
+- 代码块用 Shiki 在主线程高亮，超过 `HIGHLIGHT_MAX_CHARS`（10 万字符）的块显示为纯等宽文本（`lib/highlight.ts`）。文件预览在 worker 中高亮（`lib/code-highlight.worker.ts`）。
 - 折叠的工具行也在挂载时对齐 diff 来显示 +N −M（最多 120 万格的 LCS）。改为一侧为空或已有缓存时立即计算，其余在空闲时计算（`app/session/Timeline.tsx` 的 `useDiffStats`）。行滚回窗口时命中缓存，计数不会闪。
 
 ### 2.5 每次按键只做与这次按键有关的事

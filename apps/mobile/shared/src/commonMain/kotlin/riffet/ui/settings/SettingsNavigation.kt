@@ -11,7 +11,6 @@ import riffet.shared.AppLanguages
 import riffet.shared.DeviceControl
 import riffet.shared.DisplaySettings
 import riffet.shared.NativeFeature
-import riffet.shared.NewSessionStyle
 import androidx.compose.foundation.layout.size
 import riffet.shared.appLanguageSupported
 import riffet.shared.supported
@@ -49,7 +48,6 @@ internal enum class SettingsSection(
 ) {
     THEME_MODE(Res.string.settings_color_mode, SettingsGroupKey.APPEARANCE, RiffetIcons.Moon, choice = true),
     APPEARANCE(Res.string.settings_theme, SettingsGroupKey.APPEARANCE, RiffetIcons.Palette),
-    NEW_SESSION_STYLE(Res.string.settings_new_session_page, SettingsGroupKey.APPEARANCE, RiffetIcons.MessageSquarePlus, choice = true),
     STYLE(Res.string.settings_interface_style, SettingsGroupKey.APPEARANCE, RiffetIcons.LayoutPanelTop),
     TYPOGRAPHY(Res.string.settings_typography, SettingsGroupKey.APPEARANCE, RiffetIcons.Type),
     ICONS(Res.string.settings_icons, SettingsGroupKey.APPEARANCE, RiffetIcons.Shapes),
@@ -126,13 +124,6 @@ internal fun SectionList(
                         openRequest = openChoice == section, onOpened = onChoiceOpened,
                         onSelect = { name -> ThemeMode.entries.firstOrNull { it.name == name }?.let(onThemeModeChange) },
                     )
-                    SettingsSection.NEW_SESSION_STYLE -> SettingsChoiceRow(
-                        title = section.label,
-                        options = NewSessionStyle.entries.map { it.key to newSessionStyleLabel(it) },
-                        value = display.newSessionStyle.key, leading = icon, sheet = true,
-                        openRequest = openChoice == section, onOpened = onChoiceOpened,
-                        onSelect = { key -> NewSessionStyle.entries.firstOrNull { it.key == key }?.let(display::changeNewSessionStyle) },
-                    )
                     SettingsSection.LANGUAGE -> SettingsChoiceRow(
                         title = section.label,
                         options = AppLanguage.entries.map { it.name to appLanguageLabel(it) },
@@ -173,13 +164,6 @@ internal fun themeModeLabel(mode: ThemeMode): String = stringResource(when (mode
     ThemeMode.SYSTEM -> Res.string.settings_theme_mode_system
     ThemeMode.LIGHT -> Res.string.settings_theme_mode_light
     ThemeMode.DARK -> Res.string.settings_theme_mode_dark
-})
-
-@Composable
-internal fun newSessionStyleLabel(style: NewSessionStyle): String = stringResource(when (style) {
-    NewSessionStyle.MIST -> Res.string.settings_new_session_mist
-    NewSessionStyle.SKY -> Res.string.settings_new_session_sky
-    NewSessionStyle.SCENE -> Res.string.settings_new_session_scene
 })
 
 /**

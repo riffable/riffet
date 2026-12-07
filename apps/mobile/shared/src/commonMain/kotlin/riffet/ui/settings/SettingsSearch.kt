@@ -50,9 +50,8 @@ private val sectionAliases = mapOf(
     SettingsSection.STYLE to "interface style material glass liquid frosted blur 材质 玻璃 液态 磨砂 fengge jiemian yangshi caizhi boli",
     SettingsSection.THEME_MODE to "color mode dark light system night appearance 深浅模式 深色 浅色 明暗 夜间 外观 跟随系统 shenqian moshi shense qianse mingan yejian waiguan sqms",
     SettingsSection.APPEARANCE to "theme palette colors amoled code theme 配色 颜色 代码主题 zhuti peise yanse zt",
-    SettingsSection.NEW_SESSION_STYLE to "new session page home style mist sky scene 首页 风格 雾面 天空 画面 xin hui hua ye shouye fengge wumian tiankong huamian xhhy",
     SettingsSection.TYPOGRAPHY to "typography font text size spacing 排版 字体 字号 字间距 paiban ziti zihao wenzi yu jianju pb wzyjj",
-    SettingsSection.ICONS to "icons lucide fluent mdi remix octicons tubiao",
+    SettingsSection.ICONS to "icons lucide tubiao",
     SettingsSection.INTERACTION to "input approval security shuru shenpi anquan",
     SettingsSection.NOTIFICATIONS to "notifications background alerts tongzhi houtai tixing",
     SettingsSection.FILES to "files editor access wenjian bianjiqi fangwen",
@@ -109,7 +108,7 @@ internal val settingsSearchCatalogue: List<SettingsSearchEntry> = buildList {
     row("typography.size", SettingsSection.TYPOGRAPHY, Res.string.settings_text_size, "font text size scale 字号 字体 缩放", "wen zi da xiao zi hao")
     row("typography.spacing", SettingsSection.TYPOGRAPHY, Res.string.settings_session_spacing, "spacing density compact relaxed", "hui hua jian ju mi du")
     group("icons.app", SettingsSection.ICONS, Res.string.settings_app_icon, "launcher app icon", "ying yong tu biao")
-    group("icons.pack", SettingsSection.ICONS, Res.string.settings_icon_pack, "icon pack lucide fluent mdi remix octicons", "jie mian tu biao tu biao bao")
+    group("icons.pack", SettingsSection.ICONS, Res.string.settings_icon_pack, "icon pack lucide", "jie mian tu biao tu biao bao")
     row("launch-tab.tab", SettingsSection.LAUNCH_TAB, Res.string.settings_launch_tab, "launch start tab assistant default open 启动 默认 打开 助理 标签", "qi dong mo ren da kai zhu li")
     row("input.running-message", SettingsSection.INTERACTION, Res.string.settings_task_output_to, "queue steer running message", "yun xing zhong fa song de xiao xi")
     group("input.verification", SettingsSection.INTERACTION, Res.string.settings_verify_group, "approval verification biometric fingerprint face security 指纹 人脸 生物识别", "shen pi yan zheng zhi wen ren lian an quan") { approvalVerificationAvailability() != VerificationAvailability.UNSUPPORTED }

@@ -62,9 +62,9 @@ Web 桌面布局和 macOS 的章节导航附着在当前阅读回答的左侧，
 
 同一轮的上下文压缩记录与相邻的思考、工具调用归入同一个处理分组，最终回答单独展示。Web 中被打断的处理过程和引导消息之前的输出保持展开，手动展开或收起的选择优先。
 
-- **代码围栏有语法高亮**，与文件预览共用 `apps/web/src/lib/highlight.ts` 的 refractor 管线，45 种语言（ts/tsx/js/jsx/json/json5/yaml/toml/ini/sh/powershell/py/go/rs/java/kt/swift/c/cpp/cs/rb/php/dart/scala/lua/r/perl/objc/elixir/haskell/clojure/graphql/protobuf/docker/makefile/nginx/diff/regex/html/css/scss/md/sql 等）各自 `import()` 成独立 chunk。围栏进入视口才高亮，且 80ms 去抖——流式回答每帧都在改文字，只有稳定下来才值得分词；产出的 HTML 绑定它对应的那段源码，旧 token 不会贴到新代码上。围栏头部是独立于代码底色的一条工具条。
+- **代码围栏有语法高亮**，与文件预览共用 `apps/web/src/lib/highlight.ts` 的 Shiki 管线，55 种语言各自 `import()` 成独立 chunk。围栏进入视口才高亮，且 80ms 去抖——流式回答每帧都在改文字，只有稳定下来才值得分词；产出的 HTML 绑定它对应的那段源码，旧 token 不会贴到新代码上。围栏头部是独立于代码底色的一条工具条。
 - **围栏工具条**提供自动换行、复制源码，以及 Markdown、图表、HTML、SVG 的「源码 ⇄ 渲染」切换。
-- **图表**：Web、macOS、iOS 和 Android 可渲染 Mermaid、DOT/Graphviz、PlantUML、D2、Vega 和 Vega-Lite。图表随明暗外观与当前配色重新渲染；中文标签和 `<br/>` 换行沿用各引擎语法。引擎在本机提供，消息图表源码只放在 URL 片段中，不发送给服务端；图表中的外部数据、远程图片和未内置的 PlantUML 标准库不加载。Web 可打开图片预览；macOS 在流式回复结束后渲染，分享图片复用同一图表缓存。语法不完整、超出快照限制或渲染失败时保留源码。
+- **图表**：核心内置 Mermaid（`mermaid` 和 `mmd`），其他图表语言（如 D2、PlantUML、Graphviz、Vega）可通过声明 `contributes.diagrams` 的插件扩展，未安装对应插件时显示为普通代码块。图表随明暗外观与当前配色重新渲染；中文标签和 `<br/>` 换行沿用对应引擎语法。引擎在本机提供，消息图表源码只放在 URL 片段中，不发送给服务端；图表中的外部数据与远程图片不加载。Web 可打开图片预览；macOS 在流式回复结束后渲染，分享图片复用同一图表缓存。语法不完整、超出快照限制或渲染失败时保留源码。
 - **HTML / SVG** 围栏可在隔离页面预览，HTML 仅使用内联脚本、样式和内嵌资源；页面不能访问工作台存储、登录态或 API。JSX、TSX、MDX 组件不作为应用执行。
 - **数学公式**走 KaTeX（`remark-math` + `rehype-katex`）：`$…$`、`$$…$$`、` ```math ` 都渲染；`throwOnError:false`、`trust:false`，KaTeX 拒绝的内容回退成原文（流式里的半截公式保持原文）。超长公式在正文栏内横向滚动，不撑宽对话。
 - **行内代码里的文件路径可点**：形如 `src/app.ts:42` 的整段 inline code 变成能打开右侧预览的按钮；`npm run build` 这类不像路径的保持原样。

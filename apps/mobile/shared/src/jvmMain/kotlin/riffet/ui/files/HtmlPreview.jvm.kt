@@ -15,4 +15,4 @@ internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
 internal actual val nativePdfSupported: Boolean = false
 
 @Composable
-internal actual fun PlatformPdfPreview(api: riffet.shared.RiffetApi, projectId: String, path: String, version: String, modifier: Modifier, onUnavailable: () -> Unit) = Unit
+internal actual fun PlatformPdfPreview(api: riffet.shared.RiffetApi, projectId: String?, path: String, version: String, modifier: Modifier, onUnavailable: () -> Unit) = Unit

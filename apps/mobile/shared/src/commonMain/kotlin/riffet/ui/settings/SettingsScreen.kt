@@ -144,7 +144,7 @@ internal fun SettingsScreen(
     onDisconnected: () -> Unit,
     operationScope: CoroutineScope? = null,
     connectionOperation: MutableState<String?> = remember { mutableStateOf<String?>(null) },
-    /** What the home's cover names: the server and the project whose colour 画面 uses. */
+    /** What the home's cover names: the connected server and whether it answers. */
     cover: SettingsCoverInfo = SettingsCoverInfo.None,
     modifier: Modifier = Modifier,
     onSettingsSaved: (riffet.contracts.AppSettings) -> Unit = {},
@@ -225,7 +225,7 @@ internal fun SettingsScreen(
                     if (section.serverSettings && state.settings == null) {
                         ServerSettingsLoad(controller)
                     } else when (section) {
-                        SettingsSection.THEME_MODE, SettingsSection.NEW_SESSION_STYLE, SettingsSection.LANGUAGE, SettingsSection.LAUNCH_TAB -> Unit
+                        SettingsSection.THEME_MODE, SettingsSection.LANGUAGE, SettingsSection.LAUNCH_TAB -> Unit
                         SettingsSection.STYLE -> InterfaceStylePicker()
                         SettingsSection.MOTION -> MotionSection()
                         SettingsSection.GESTURES -> GesturesSection()

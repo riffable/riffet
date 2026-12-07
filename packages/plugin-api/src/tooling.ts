@@ -1,12 +1,12 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, resolve, sep } from 'node:path';
+import { extname, posix, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Zip, ZipDeflate } from 'fflate';
 import { APPEARANCE_MAX_ICON_PACK_BYTES, iconPackProblem, APPEARANCE_MAX_FONT_BYTES, APPEARANCE_MAX_IMAGE_BYTES, APPEARANCE_MAX_PALETTE_BYTES, validateCustomThemes } from '@riffet/contracts';
 import { manifestSchema } from './manifest.js';
 import type { PluginManifest } from './index.js';
 import { satisfies } from './semver.js';
-import { MAX_ARCHIVE_BYTES, readDirectory, integrityOf, type PackageFile } from './package-files.js';
+import { MAX_ARCHIVE_BYTES, readDiagramScript, readDirectory, integrityOf, type PackageFile } from './package-files.js';
 export { MAX_ARCHIVE_BYTES, readDirectory, integrityOf, type PackageFile } from './package-files.js';
 
 const BLOCK = 512;
@@ -107,6 +107,10 @@ export async function validatePackage(directory: string): Promise<CheckedPackage
     if (kind === 'server' && !/\.(?:[cm]?js|[cm]?ts)$/.test(path)) throw new Error('entries.server must be a JavaScript or TypeScript module');
   }
   for (const declaration of [...(manifest.contributes?.views ?? []), ...(manifest.contributes?.agentBackends ?? [])]) if (declaration.icon?.svg) await confined(root, declaration.icon.svg);
+  for (const { script } of manifest.contributes?.diagrams ?? []) {
+    if (SKIPPED.test(posix.normalize(script))) throw new Error(`${script} is excluded from the package`);
+    await readDiagramScript(root, script);
+  }
   const appearance = manifest.contributes?.appearance;
   const assets: Array<readonly [string, 'palette' | 'font' | 'image' | 'icons']> = [
     ...(appearance?.palettes ?? []).map(item => [item.asset, 'palette'] as const),

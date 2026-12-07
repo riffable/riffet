@@ -3,11 +3,13 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { IconDownload, IconImage, IconPaperclip } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { ContentPreview } from '@/components/ContentPreview';
+import { PdfPreview } from '@/components/PdfPreview';
 import { startDownload } from '@/lib/files';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
-import { mayPreviewFile, usePreviewTheme } from '@/lib/content-preview';
+import { isPdfFile, mayPreviewFile, usePreviewTheme } from '@/lib/content-preview';
+import { useServerDiagrams } from '@/lib/diagram-catalog';
 import { api, attachmentPath, imageDisplayUrl, imageOriginalUrl } from '@/lib/api';
 import { MessageCommandsContext } from './messageCommands';
 import { boundedCache } from '@/lib/bounded-cache';
@@ -95,7 +97,8 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
   const printing = useContext(PrintRenderingContext);
   // The conversation the attachment was sent in, which finds the server it is on (docs/guide/multi-server.md §3.2).
   const ownerId = useContext(MessageCommandsContext)?.sessionId;
-  const previewTheme = usePreviewTheme();
+  const { diagrams } = useServerDiagrams(ownerId);
+  const previewTheme = usePreviewTheme(diagrams?.revision);
   const resources = useTranscriptResources();
   const imageSource = useImageSource();
   const frozen = attachment.id ? resources?.resources[attachment.id] : undefined;
@@ -215,7 +218,8 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
 
   const content = <><IconPaperclip className="size-3 shrink-0" /><span className="truncate">{name}</span>{metadata.size !== undefined && <span className="shrink-0 text-fg-4">{formatBytes(metadata.size)}</span>}</>;
   const previewUrl = metadata.id && resources ? frozen?.previewUrl : source ? `${source}${source.includes('?') ? '&' : '?'}render=preview&${previewTheme}` : undefined;
-  if (source && previewUrl && metadata.mimeType && mayPreviewFile(name, metadata.mimeType)) {
+  const pdf = isPdfFile(name, metadata.mimeType);
+  if (source && (pdf || (previewUrl && mayPreviewFile(name, metadata.mimeType, diagrams)))) {
     return (
       <Dialog>
         <Tip label={name}><DialogTrigger asChild>
@@ -230,7 +234,9 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
               </Button>
             </Tip>
           </DialogHeader>
-          <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />
+          {pdf
+            ? <PdfPreview key={source} title={name} url={source} size={metadata.size} onDownload={() => startDownload(source)} />
+            : previewUrl && <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />}
         </DialogContent>
       </Dialog>
     );

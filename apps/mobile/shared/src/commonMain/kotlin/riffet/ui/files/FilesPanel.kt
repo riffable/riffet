@@ -676,8 +676,7 @@ private fun PreviewBody(
     preview: FilePreview, api: RiffetApi, projectId: String, requestedLine: Int?, visualization: Boolean,
     onDownload: (() -> Unit)?, renderHtml: Boolean, insets: PaddingValues, onSitePage: (String) -> Unit,
 ) {
-    // A PDF the platform cannot draw falls back to the server-rendered page.
-    var pdfFailed by remember(preview.path) { mutableStateOf(false) }
+    var pdfFailed by remember(preview.path, preview.hash) { mutableStateOf(false) }
     // Scrollable code owns content padding so its lines pass beneath both fixed bars.
     // Static image/binary/native HTML viewers retain a safe content rectangle.
     if (!renderHtml && preview.image == null && !preview.binary) TextPreview(preview, requestedLine, insets)
@@ -687,6 +686,7 @@ private fun PreviewBody(
                 HtmlSitePreview(api, projectId, preview.path, preview.hash, onSitePage, Modifier.fillMaxSize())
             renderHtml && preview.render?.kind == "pdf" && nativePdfSupported && !pdfFailed ->
                 PlatformPdfPreview(api, projectId, preview.path, preview.hash, Modifier.fillMaxSize()) { pdfFailed = true }
+            preview.render?.kind == "pdf" -> BinaryMessage(preview, onDownload)
             renderHtml -> HtmlFilePreview(api, projectId, preview.path, visualization, Modifier.fillMaxSize(), generated = preview.render != null)
             preview.image != null -> ImagePreview(preview, projectId)
             else -> BinaryMessage(preview, onDownload)

@@ -10,7 +10,7 @@ const MAX_PIXELS_AREA = 12_000_000;
 /** Code lines longer than this fold awkwardly in the narrow card. */
 export const NARROW_CODE_CHARS = 60;
 
-const DIAGRAM_OR_MATH_FENCE = /^(?:mermaid|mmd|dot|graphviz|gv|plantuml|puml|uml|wsd|d2|vega|vega-lite|vegalite|vl|math|latex|tex)$/i;
+const DIAGRAM_OR_MATH_FENCE = /^(?:mermaid|mmd|math|latex|tex)$/i;
 const WIDE_TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/;
 const TABLE_DELIMITER = /^\s*(?:\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)+\|?|\|\s*:?-{1,}:?\s*\|)\s*$/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;

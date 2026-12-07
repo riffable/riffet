@@ -39,7 +39,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -49,13 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import org.jetbrains.compose.resources.stringResource
 import riffet.i18n.L10n
-import riffet.shared.DisplaySettings
-import riffet.shared.NewSessionStyle
 import riffet.ui.app.LocalTabContentBottomPadding
 import riffet.ui.app.LocalTabMenu
 import riffet.ui.app.PageBarAction
@@ -71,10 +66,8 @@ import riffet.ui.design.SettingsCoverAvatarCenter
 import riffet.ui.design.SettingsCoverAvatarFolded
 import riffet.ui.design.SettingsCoverBarIn
 import riffet.ui.design.SettingsCoverCoverOut
-import riffet.ui.design.SettingsCoverSkySquash
 import riffet.ui.design.SettingsCoverCollapse
 import riffet.ui.design.SettingsCoverFade
-import riffet.ui.design.SettingsCoverFarRidgeAlpha
 import riffet.ui.design.SettingsCoverHeight
 import riffet.ui.design.SettingsCoverListTop
 import riffet.ui.design.SettingsCoverNameOut
@@ -83,43 +76,29 @@ import riffet.ui.design.SettingsCoverNameTop
 import riffet.ui.design.SettingsCoverPaperDark
 import riffet.ui.design.SettingsCoverPaperLight
 import riffet.ui.design.SettingsCoverParallax
-import riffet.ui.design.SettingsCoverRidgeBase
-import riffet.ui.design.SettingsCoverRidgeFade
-import riffet.ui.design.SettingsCoverRidgeLift
-import riffet.ui.design.SettingsCoverRidgeShift
-import riffet.ui.design.SettingsCoverRidgeSteps
-import riffet.ui.design.SettingsCoverRidgeTilt
-import riffet.ui.design.SettingsCoverRidgeWaves
 import riffet.ui.design.SettingsCoverServerOut
 import riffet.ui.design.SettingsCoverServerTop
 import riffet.ui.design.SettingsCoverSolid
 import riffet.ui.design.SettingsCoverTitleIn
 import riffet.ui.design.SettingsCoverTitleRise
 import riffet.ui.home.NewSessionTitle
-import riffet.ui.home.rememberSkyNow
 import riffet.contracts.OwnerInfo
 import riffet.ui.icons.RiffetIcons
-import riffet.ui.theme.Lab
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetDarkTheme
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.theme.SkyFrame
-import riffet.ui.theme.lab
 import riffet.ui.theme.oklch
-import riffet.ui.theme.placeHue
+import riffet.ui.theme.toOklab
 import riffet.ui.theme.toOklch
 import riffet.ui.timeline.StatusDot
 import riffet.ui.timeline.rememberReducedMotion
 import riffet_mobile.shared.generated.resources.*
-import riffet.ui.design.Oklch
 
 /*
  * The settings home (docs/design/system/mobile.md §2.4「设置首页」): a cover of paper at the top, the avatar on it with
  * the name and 「● 服务器」 under it, then the groups. The cover is the way to the profile; the server line opens 服务器与设备.
  *
- * The paper takes its colour from the new-session page's 首页风格 (雾面: the theme's hue; 天空: the sky at this hour
- * with far ridges, no sun or moon; 画面: the current project's hue), never a glow. Light or
- * dark is the mode alone.
+ * The paper takes its hue from the theme and its lightness from the light or dark mode.
  *
  * Scrolling folds the cover into the top bar, driven by the scroll position alone and read only while placing and
  * drawing: the paper rides up at half the page's speed and its soft edge shortens, the avatar flies to the bar beside
@@ -127,11 +106,11 @@ import riffet.ui.design.Oklch
  * does not fly: it fades out with the cover and fades in at the bar.
  */
 
-/** What the cover names: the server the settings are on, and the project whose colour 画面 uses. */
+/** The settings server and whether it answers. */
 @Immutable
-internal data class SettingsCoverInfo(val server: String, val online: Boolean, val project: String?) {
+internal data class SettingsCoverInfo(val server: String, val online: Boolean) {
     companion object {
-        val None = SettingsCoverInfo(server = "", online = false, project = null)
+        val None = SettingsCoverInfo(server = "", online = false)
     }
 }
 
@@ -149,7 +128,7 @@ internal fun SettingsHomePage(
     CompositionLocalProvider(LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall, caption = typography.bodySmall)) {
         GroupedSurfaces {
             val page = pageColor()
-            val paper = rememberCoverPaper(cover.project)
+            val paper = rememberCoverPaper()
             RiffetPageScaffold(
                 modifier = Modifier.fillMaxSize().pageBackground(page),
                 // The bar is drawn over the cover by the page itself: the scaffold's stays empty, without fill or material.
@@ -166,7 +145,7 @@ internal fun SettingsHomePage(
 @Composable
 private fun CoverBody(
     insets: PaddingValues,
-    paper: CoverPaper,
+    paper: Color,
     page: Color,
     owner: OwnerController,
     cover: SettingsCoverInfo,
@@ -372,90 +351,42 @@ private fun CoverAvatar(
     }
 }
 
-/** How the cover is painted for the current 首页风格 and mode; resolved once per change, drawn from caches. */
-@Immutable
-private class CoverPaper(
-    /** The paper's colour at its top (雾面, 画面), or null for 天空. */
-    val paper: Color?,
-    /** 天空 at this minute, brought down to the paper's chroma and lightness, or null. */
-    val sky: SkyFrame?,
-    val dark: Boolean,
-)
-
 @Composable
-private fun rememberCoverPaper(project: String?): CoverPaper {
+private fun rememberCoverPaper(): Color {
     val dark = LocalRiffetDarkTheme.current
     val accent = LocalRiffetColors.current.accent
-    val style = DisplaySettings.shared.newSessionStyle
-    val sky = if (style == NewSessionStyle.SKY) rememberSkyNow(dark) else null
-    return remember(style, dark, accent, project, sky) {
-        val (lightness, chroma) = (if (dark) SettingsCoverPaperDark else SettingsCoverPaperLight).let { it[0] to it[1] }
-        when {
-            sky != null -> CoverPaper(paper = null, sky = paperSky(sky, lightness, chroma), dark = dark)
-            // 画面: the project's hue, at the same low chroma as any paper (not the new-session page's field).
-            style == NewSessionStyle.SCENE && project != null -> CoverPaper(oklch(lightness, chroma, placeHue(project)), null, dark)
-            else -> {
-                // 雾面: the theme accent's hue; a near-grey accent gives a near-grey paper.
-                val (_, accentChroma, hue) = accent.toOklch()
-                CoverPaper(oklch(lightness, chroma * (accentChroma / ReferenceAccentChroma).coerceIn(0f, 1f), hue), null, dark)
-            }
-        }
+    return remember(dark, accent) {
+        val (lightness, chroma) = if (dark) SettingsCoverPaperDark else SettingsCoverPaperLight
+        val (_, accentChroma, hue) = accent.toOklch()
+        val tint = (accentChroma / ReferenceAccentChroma).coerceIn(0f, 1f)
+        oklch(lightness, chroma * tint, hue)
     }
-}
-
-/**
- * The sky on paper: its hues kept, its most coloured stop brought down to the paper's [chroma] and every colour
- * scaled with it; lightness squeezed towards the paper's by [SettingsCoverSkySquash], so the sky reads as a tint of
- * the time of day rather than the new-session page's sky.
- */
-private fun paperSky(sky: SkyFrame, lightness: Float, chroma: Float): SkyFrame {
-    fun Lab.chroma() = kotlin.math.sqrt(a * a + b * b)
-    val strongest = sky.sky.maxOf { it.chroma() }.coerceAtLeast(0.0001f)
-    val scale = (chroma / strongest).coerceAtMost(1f)
-    val top = sky.sky[0].l
-    fun Lab.paper() = Lab(lightness + (l - top) * SettingsCoverSkySquash, a * scale, b * scale)
-    return SkyFrame(
-        sky = sky.sky.map { it.paper() },
-        sunX = sky.sunX, sunY = sky.sunY, sunScale = sky.sunScale,
-        halo = sky.halo, haloAlpha = sky.haloAlpha, core = sky.core.paper(), coreAlpha = sky.coreAlpha,
-        horizon = sky.horizon.paper(), horizonAlpha = sky.horizonAlpha,
-        stars = sky.stars, mist = sky.mist,
-        mountains = sky.mountains.map { it.paper() }, haze = sky.haze.paper(),
-        horse = sky.horse, dark = sky.dark, ink = sky.ink, ink3 = sky.ink3,
-    )
 }
 
 /** The accent chroma the paper's chroma is written for (the default cobalt), as the 雾面 glow scales its own. */
 private const val ReferenceAccentChroma = 0.12f
 
 /**
- * The paper: its colour (or the sky and its far ridges) and the soft lower edge into the page.
- * Gradients and ridges are recorded once per paper and size; a scroll frame only moves the
- * paper and moves the edge.
+ * The paper and its soft lower edge. The paper gradient is cached by size and colour; scrolling moves the paper
+ * and its edge.
  */
-private fun Modifier.coverBackdrop(paper: CoverPaper, page: Color, insets: PaddingValues, barHeight: Dp, fold: CoverFold): Modifier =
+private fun Modifier.coverBackdrop(paper: Color, page: Color, insets: PaddingValues, barHeight: Dp, fold: CoverFold): Modifier =
     drawWithCache {
         val d = density
         val width = size.width
         val barBottom = insets.calculateTopPadding().toPx() + barHeight.toPx()
         val coverBottom = barBottom + SettingsCoverHeight * d
-        val fill: Brush = paper.paper?.let { top ->
-            Brush.verticalGradient(*paperStops(top, page), startY = barBottom + SettingsCoverSolid * d, endY = coverBottom)
-        } ?: paper.sky!!.let { sky ->
-            val horizon = barBottom + SettingsCoverListTop * d
-            Brush.verticalGradient(0f to sky.sky[0].color(), 0.4f to sky.sky[1].color(), 0.72f to sky.sky[2].color(), 1f to sky.sky[3].color(),
-                startY = 0f, endY = horizon)
-        }
-        val ridges = paper.sky?.let { coverRidges(it, width, barBottom, d) }.orEmpty()
+        val fill = Brush.verticalGradient(
+            *paperStops(paper, page),
+            startY = barBottom + SettingsCoverSolid * d,
+            endY = coverBottom,
+        )
         onDrawBehind {
             val t = fold.value(d)
             val shift = fold.scrolled * SettingsCoverParallax
             val visible = lerp(coverBottom, barBottom, t)
             val edge = SettingsCoverFade * d * (1f - t)
-            translate(0f, -shift) {
-                drawRect(fill, size = Size(width, coverBottom))
-                for (ridge in ridges) drawPath(ridge.path, ridge.brush, alpha = ridge.alpha)
-            }
+            translate(0f, -shift) { drawRect(fill, size = Size(width, coverBottom)) }
             // The whole cover fades into the page as it folds; it leaves no colour on the bar.
             val gone = ease(SettingsCoverCoverOut, 1f, t)
             if (gone > 0f) drawRect(page, size = Size(width, coverBottom - shift), alpha = gone)
@@ -470,8 +401,8 @@ private fun Modifier.coverBackdrop(paper: CoverPaper, page: Color, insets: Paddi
 
 /** The paper's colour eased into the page in OKLab, so a hue fades out instead of passing through grey. */
 private fun paperStops(top: Color, page: Color): Array<Pair<Float, Color>> {
-    val from = top.labOf()
-    val to = page.labOf()
+    val from = top.toOklab()
+    val to = page.toOklab()
     return Array(PaperSteps + 1) { step ->
         val t = step / PaperSteps.toFloat()
         val eased = t * t * (3f - 2f * t)
@@ -480,8 +411,6 @@ private fun paperStops(top: Color, page: Color): Array<Pair<Float, Color>> {
 }
 
 private const val PaperSteps = 8
-
-private fun Color.labOf(): Lab = toOklch().let { (l, c, h) -> Oklch(l, c, h).lab() }
 
 /**
  * The folded bar over the list: the page's own colour, solid, taking over as the cover folds, as the other tab roots'
@@ -492,45 +421,3 @@ private fun Modifier.coverBar(page: Color, insets: PaddingValues, barHeight: Dp,
         val shown = ease(SettingsCoverBarIn, 1f, fold.value(density))
         if (shown > 0f) drawRect(page, size = Size(size.width, insets.calculateTopPadding().toPx() + barHeight.toPx()), alpha = shown)
     }
-
-private class CoverRidge(val path: Path, val brush: Brush, val alpha: Float)
-
-/**
- * 天空's far ridges on the cover, far to near: a valley under the name that rises to both sides, two small waves on
- * each, every layer from its colour into the haze. Shapes are fixed (not the project's): the cover is about the person.
- */
-private fun coverRidges(sky: SkyFrame, width: Float, barBottom: Float, d: Float): List<CoverRidge> {
-    val mountains = sky.mountains
-    val haze = sky.haze
-    val fills = listOf(mountains[0].mix(haze, 0.55f), mountains[0], mountains[1], mountains[2])
-    val center = width / 2f
-    val step = 3f * d
-    return List(4) { layer ->
-        val base = barBottom + (SettingsCoverRidgeBase + SettingsCoverRidgeSteps[layer]) * d
-        val waves = SettingsCoverRidgeWaves[layer]
-        fun wave(x: Float, cycles: Float, phase: Float) = sin(x / width * PI.toFloat() * 2f * cycles + phase)
-        fun ridge(x: Float): Float {
-            val across = (x - center - SettingsCoverRidgeShift[layer] * d) / center
-            val valley = across * across * (if (across > 0f) SettingsCoverRidgeTilt[layer] else 1f)
-            return base + (-SettingsCoverRidgeLift[layer] * valley + waves[0] * wave(x, waves[1], waves[2]) + waves[3] * wave(x, waves[4], waves[5])) * d
-        }
-        val path = Path()
-        var top = Float.MAX_VALUE
-        var x = -step
-        path.moveTo(x, ridge(x))
-        while (x <= width + step) {
-            val y = ridge(x)
-            top = minOf(top, y)
-            path.lineTo(x, y)
-            x += step
-        }
-        // The nearest layer runs to the paper's lower edge, where the page's soft edge takes it.
-        val bottom = barBottom + SettingsCoverHeight * d
-        path.lineTo(x, bottom)
-        path.lineTo(-step, bottom)
-        path.close()
-        val fill = fills[layer]
-        val brush = Brush.verticalGradient(0f to fill.color(), 1f to fill.mix(haze, 0.5f).color(), startY = top, endY = top + SettingsCoverRidgeFade * d)
-        CoverRidge(path, brush, if (layer == 0) SettingsCoverFarRidgeAlpha else 1f)
-    }
-}

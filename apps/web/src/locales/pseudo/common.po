@@ -59,11 +59,8 @@ msgid "⏸ 待确认 · {name} — {APP_TITLE}"
 msgstr ""
 
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "下载"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "中性纸底与墨水蓝。"
 msgstr ""
 
 #: src/lib/stats-format.ts
@@ -135,10 +132,6 @@ msgstr ""
 #: src/lib/stats-series.ts
 msgctxt "common-metric-sessions"
 msgid "会话"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "低饱和绿色系，暖而沉稳。"
 msgstr ""
 
 #: src/lib/theme-role-labels.ts
@@ -320,6 +313,10 @@ msgstr ""
 msgid "图表 8"
 msgstr ""
 
+#: src/components/PdfPreview.tsx
+msgid "在新标签页打开"
+msgstr ""
+
 #: src/lib/extensions.ts
 msgid "在这里编写操作说明。"
 msgstr ""
@@ -336,10 +333,6 @@ msgstr ""
 
 #: src/lib/stats-format.ts
 msgid "失败"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "奶油纸底与墨绿黑，为长时间阅读设计。"
 msgstr ""
 
 #: src/lib/theme-role-labels.ts
@@ -544,6 +537,7 @@ msgid "无法读取密钥"
 msgstr ""
 
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "无法预览此文件"
 msgstr ""
 
@@ -558,10 +552,6 @@ msgstr ""
 #: src/components/ui/secret-input.tsx
 msgctxt "secret-visibility"
 msgid "显示"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "暖紫玫瑰调，低饱和的纸感配色。"
 msgstr ""
 
 #: src/lib/themes.ts
@@ -598,10 +588,6 @@ msgstr ""
 
 #: src/components/PairingQrScanner.tsx
 msgid "未识别到配对二维码"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "柔和的低对比紫调，适合暗光环境。"
 msgstr ""
 
 #: src/lib/theme-role-labels.ts
@@ -913,10 +899,6 @@ msgstr ""
 
 #: src/lib/app-icon.ts
 msgid "青柠"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "青瓷纸底与深青。"
 msgstr ""
 
 #: src/lib/app-icon.ts

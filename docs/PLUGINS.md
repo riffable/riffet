@@ -50,6 +50,7 @@ riffet plugin unlink example.echo
 | `modelUses` | `plugins/riffet/translate` | `index.ts` 的声明与 `translator.ts` 里带 `use` 的调用 |
 | `tasks`、`taskProviders` | `examples/plugins/project-tasks` | 样例的 `server/index.mjs` 是最小任务提供方；完整实现见 [riffet-plugins / android](https://github.com/riffable/riffet-plugins/tree/main/plugins/android) |
 | `appearance` | `examples/plugins/graphite-theme`、`examples/plugins/tux-theme`、`examples/plugins/mono-icons` | 只有资源的包；官方纸墨主题见 [riffet-plugins / appearance-paper](https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper) |
+| `diagrams` | 暂无（可选图表插件在独立插件仓库维护） | 纯静态浏览器脚本，见[离线图表](#离线图表) |
 | `avatarStyles` | `plugins/riffet/avatars` | `seal.ts`；DiceBear 风格包见 [riffet-plugins / avatars-dicebear](https://github.com/riffable/riffet-plugins/tree/main/plugins/avatars-dicebear) |
 | `agentTools`、`channels`、`page` | `plugins/riffet/browser` | `activate.ts`、`page.ts` |
 | `actions` | `plugins/riffet/browser` | `run` 类操作；`device-flow` 暂无公开参考：没有不绑定某家服务的真实场景 |
@@ -126,6 +127,7 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 | `assistantPack` | `{ path }`（包内 `assets/` 下的文件夹，含 `.claude-plugin/plugin.json`） | 随插件提供的能力包，见 [助理](ASSISTANT.md) §8.2。载入包时检查文件夹和 `name`（小写字母、数字、连字符，至多 40 字符）。只装进程内的包（内置、开发、受信任安装）的能力包，隔离安装的包声明了也不装。插件启用时装进助理的 `packs/<name>/`，版本或内容变化时替换，停用或卸载时删除；与自带包、用户自己的包或别的插件的包重名时不安装，原因写在插件诊断里。作用范围 `global` |
 | `commands` | `id`、`title`、`when?`、`keybinding?`、`scope?`（`global`、`project`、`session`，缺省 `project`）、`params?`（与任务操作相同的字段列表）、`menus?`（`message`、`selection`）、`icon?`（`COMMAND_ICONS` 里的名字） | 命令面板与快捷键引用它；声明了 `menus` 的只出现在那些菜单里，`message` 菜单的命令收到 `context.message`、`selection` 菜单的命令收到 `context.selection`（选中的文字），都带 `context.locale`，可以返回 `{ kind: 'text', text, title? }`，显示在那条回答下方，见 [插件架构](PLUGIN_ARCHITECTURE.md)「消息菜单」。代码在运行时提供 `commands: { [id]: { run(context) } }`，`context` 是 `{ projectId?, sessionId?, args, confirm?, signal }`，返回 `{ kind: 'done', message? }`、`{ kind: 'open', view?, sessionId?, path? }` 或 `{ kind: 'task', taskId }`；要启动任务用 `host.tasks.start(projectId, actionId, params?, { providerId? })`，只能是自己的任务提供方。执行路径是 `POST /api/integrations/:id/commands/:name`，服务端按插件开启、声明与处理函数、作用域和项目会话归属、`when`、`params` 的顺序重新检查，同一 `requestId` 十分钟内只执行一次。隔离安装的包也能提供命令：处理函数在它自己的进程里运行，宿主逐字段检查返回的结果（不合格是协议错误），调用期限 60 秒，`signal` 在期限前 5 秒与插件关闭时中止；持有 `tasks.run` 的包可以用 `host.tasks.start` 启动自己的任务提供方的任务，每条新计划仍先经用户确认。包的视图经消息桥的 `commands.execute` 执行本包声明的命令，结果原样交给视图 |
 | `appearance` | `palettes`、`fonts`、`backgrounds`、`presets`、`iconPacks` | 配色是与自定义主题同结构的 JSON（53 个角色 × 明暗 + 各 16 个 ANSI）；字体是 woff2；背景是 PNG、JPEG 或 WebP；预设引用它们的声明 ID；图标包为 Android 使用的单色矢量 JSON。细节和限制见 [THEMES.md](THEMES.md) §7 |
+| `diagrams` | `[{ id, title?, languages, extensions?, fileSuffixes?, script, wasm? }]`（至多 16 项） | 离线渲染 Markdown 围栏和图表文件。参见[离线图表](#离线图表) |
 | `tasks` | `[{ id, title, projectType? }]` | 项目任务提供方的声明，代码在运行时提供 `taskProviders`，见 [TASKS.md](TASKS.md) |
 | modelSources | [{ id, title, hosts? }] | 模型源的静态元数据；id 与运行时模型源相同，停用时也能列出。声明不授予 models.provide 能力。`hosts` 至多 16 项，每项是小写主机名，可带前导 `*.`（匹配任意子域，不含域名本身）和 `:端口`（缺省不限端口），格式不合法时清单被拒绝。隔离安装的包声明了 `hosts` 后，该源解析出的所有地址必须落在这些主机内，或是用户自己输入的地址：档案的 `apiEndpoint`，以及本包 `text` 类设置中可解析为 http(s) 的值；不符的解析结果返回 `reason`，不交给驱动。没有声明 `hosts` 的源不受此限（兼容已安装的包）。授权确认里显示这些主机 |
 | sharePublisher | { title } | 分享发布方的静态元数据；由内置、可信开发包与可信安装包提供运行时实现 |
@@ -134,6 +136,16 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 | `avatarStyles` | `[{ id, title, credit?, needsName? }]` | 个人资料的随机头像风格，`id` 是 `<插件 id>/<名称>`，`credit`（至多 300 字）是署名。代码提供 `avatarStyles: { [id]: { generate({ seed, size, ink, paper, name? }) } }`，返回 SVG；核心校验后栅格化，见 [OWNER.md](OWNER.md)「随机头像」。隔离安装的包也能提供 |
 
 `when` 是结构化条件，不是表达式：`hasProject`、`hasSession`、`projectType`、`projectSystem`（`'assistant'`）、`capability`。它只决定可见性，不授予任何权限。
+
+### 离线图表
+
+只声明 `contributes.diagrams` 的包可以省略 `entries`。每项的 `script` 是包内的预构建浏览器 IIFE，文件名以 `.js` 结尾，内容为非空 UTF-8，单个脚本至多 16 MiB。相关依赖和 WebAssembly 一同打进 IIFE，渲染时可以读取 `data:` 和 `blob:`。只有使用 WebAssembly 的引擎需要写 `"wasm": true`。
+
+- `languages` 是 1 至 16 个小写围栏别名。每项以字母或数字开头，共 1 至 32 字符，可包含连字符。`mermaid` 和 `mmd` 为内置别名。
+- `extensions` 是最多 16 个小写文件扩展名，例如 `["d2"]`。每项为 1 至 16 个字母或数字，省去前导点。
+- `fileSuffixes` 是最多 16 个小写文件名后缀，例如 `[".vega.json", ".vl.json"]`。前导点后以字母或数字开头，其余可含字母、数字、点和连字符，后缀总长为 3 至 33 字符。最具体的后缀优先于普通扩展名。
+
+脚本遵循 [Mermaid iframe 协议](PLUGIN_ARCHITECTURE.md#离线图表)。启用后，Web 会话、服务端文件预览及 Markdown 和 Notebook 中的对应代码围栏都可显示图表。停用后围栏恢复显示源码，文件恢复原有格式的预览。
 
 ### 多服务器
 

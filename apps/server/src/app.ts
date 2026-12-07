@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { encodingFor, registerWebAssets, WorkbenchDocumentProofs } from './static-assets.js';
 import { registerMathAssets } from './math-assets.js';
-import { registerDiagramAssets } from './diagram-assets.js';
+import { createDiagramAssets, registerDiagramAssets } from './diagram-assets.js';
 import { registerContentPreview } from './previews/content.js';
 import { registerPluginViewFrame } from './plugins/view-frame.js';
 import { applyProcessEnvironment, expandHome } from './environment.js';
@@ -349,6 +349,8 @@ export async function createApp(options: AppOptions = {}) {
       memberMainSessionId:memberId=>memberMainRef?.(memberId),
     }});
   // A plugin turned off or uninstalled takes its approvals with it.
+  const diagrams=createDiagramAssets();
+  const stopDiagramUpdates=plugins.onChange(()=>diagrams.update(plugins.diagramSources()));
   const stopApprovalSweep=plugins.onChange(()=>{const ids=pluginApprovals.pluginIds();if(ids.length)void plugins.offPlugins(ids).then(off=>{for(const id of off)pluginApprovals.withdrawAll(id);}).catch(()=>undefined);});
   const appearance=new AppearanceService(plugins);
   provideModelSources(()=>plugins.modelSources(),source=>plugins.ensureContribution('model-source',source),source=>plugins.modelSourceRole(source),{
@@ -621,7 +623,7 @@ export async function createApp(options: AppOptions = {}) {
       ? (member.capabilities.workbenchAdmin && member.sessionMode==='continuous' && (member.mainSessionId===session.id || (project.system==='assistant' && project.mainSessionId===session.id)))
       : (project.system==='assistant' && project.mainSessionId===session.id);
     if(allowed) workbenchAppearance.bind(request,run);
-  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,tasks,dispatch,orchestration,titles,riffetMcp,devices,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
+  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
   registerAuthRoutes(app,deps);
   registerBackendRoutes(app,deps);
   // `serverId` stays across restarts (pushes name it as `server`); `instanceId` is this process.
@@ -734,8 +736,8 @@ export async function createApp(options: AppOptions = {}) {
     // The math page and its KaTeX assets: the same engine the web bundle uses, for clients that have
     // no TeX renderer of their own (see `math-assets.ts`).
     registerMathAssets(app);
-    registerDiagramAssets(app);
   }
+  registerDiagramAssets(app,diagrams,!lite);
   registerContentPreview(app);
   registerPluginViewFrame(app);
   app.addHook('preClose',async()=>{for(const stream of streams)stream.end();});
@@ -927,7 +929,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>plugins.close()],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

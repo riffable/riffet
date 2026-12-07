@@ -284,14 +284,15 @@ const LIST_CHANGE_DEBOUNCE_MS = 250;
 type ListEvent = 'changed' | 'notice' | 'inbox' | 'task' | 'integrations' | 'plugin-data' | 'owner' | 'devices' | 'channels' | 'plugin-approvals' | 'servers' | 'council' | 'team' | 'security';
 
 /** Both transports notify clients of the same revisions and changes. */
-function subscribeLists({ auth, store, notices, questions, tasks, plugins, owner, devices, channels, pluginApprovals, links, council, team, securityAudit }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
+function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagrams, owner, devices, channels, pluginApprovals, links, council, team, securityAudit }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
   const emit = (event: ListEvent, data: unknown) => write(event, JSON.stringify(data));
   // A connected client compares these revisions with its own and reads only what moved.
-  const changed = () => emit('changed', {
+  const changed = (initial = false) => emit('changed', {
+    ...(initial ? { diagrams: diagrams.availability() } : {}),
     revision: store.listRevision, terminals: store.terminalsRevision, projects: store.projectRevision,
     marks: store.marksRevision, workItems: store.workItemsRevision, favorites: store.favoritesRevision,
   });
-  changed();
+  changed(true);
   let pending: NodeJS.Timeout | undefined;
   // A paired app or browser holding its lists open is online, whether or not it takes device calls.
   const deviceId = auth.authenticate(request).deviceId;
@@ -314,7 +315,7 @@ function subscribeLists({ auth, store, notices, questions, tasks, plugins, owner
       } catch { return; }
       emit('task', task);
     }),
-    plugins.onChange(() => emit('integrations', {})),
+    plugins.onChange(() => emit('integrations', { diagrams: diagrams.availability() })),
     plugins.onViewData(event => emit('plugin-data', event)),
     owner.subscribe(record => emit('owner', record)),
     devices.onChange(() => emit('devices', {})),

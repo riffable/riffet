@@ -32,26 +32,19 @@ enum class ThemeMode {
  */
 enum class ThemeId(val id: String, val label: String) {
     RIFFET("riffet", "Riffet"),
-    SOLARIZED("solarized", "Solarized"),
-    CATPPUCCIN("catppuccin", "Catppuccin"),
-    ROSE_PINE("rose-pine", "Rosé Pine"),
-    EVERFOREST("everforest", "Everforest"),
     KILN("kiln", "Kiln"),
-    INK("ink", "Ink"),
     SEPIA("sepia", "Sepia"),
     MOSS("moss", "Moss"),
     SLATE("slate", "Slate"),
-    PENCIL("pencil", "Pencil"),
-    CELADON("celadon", "Celadon");
+    PENCIL("pencil", "Pencil");
 
     companion object {
         val DEFAULT = RIFFET
 
-        /** Stored ids that predate a rename keep the reader's choice; unknown ids are left alone. */
-        fun stored(id: String?): String = when (id) {
-            null -> DEFAULT.id
-            "claude" -> KILN.id
-            else -> id
+        /** Keep custom ids while their library loads and fall back for retired built-ins. */
+        fun stored(id: String?): String {
+            val renamed = if (id == "claude") KILN.id else id ?: return DEFAULT.id
+            return renamed.takeIf { it.startsWith("custom-") || entries.any { theme -> theme.id == it } } ?: DEFAULT.id
         }
     }
 }

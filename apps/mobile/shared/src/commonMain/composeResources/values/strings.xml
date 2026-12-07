@@ -307,7 +307,6 @@
     <string name="pairing_discovering">正在查找局域网中的 Riffet…</string>
     <string name="pairing_discovered_servers">发现的服务器</string>
     <string name="settings_icon_pack">界面图标</string>
-    <string name="settings_icon_pack_footnote">启用的图标扩展也会列在这里。</string>
     <string name="settings_icon_pack_loading">正在加载图标…</string>
     <string name="settings_icon_pack_unavailable">所选图标包暂不可用，已使用默认图标。你的选择会保留。</string>
     <string name="settings_general">通用</string>
@@ -339,10 +338,6 @@
     <string name="settings_style_material">Material 3</string>
     <string name="settings_amoled">AMOLED 纯黑</string>
     <string name="settings_amoled_desc">仅在深色模式生效</string>
-    <string name="settings_new_session_page">新会话页</string>
-    <string name="settings_new_session_mist">雾面</string>
-    <string name="settings_new_session_sky">天空</string>
-    <string name="settings_new_session_scene">画面</string>
     <string name="settings_surface_material">表面材质</string>
     <string name="settings_material_solid">纯色</string>
     <string name="settings_material_frosted">磨砂</string>

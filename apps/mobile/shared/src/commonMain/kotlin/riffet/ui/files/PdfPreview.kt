@@ -4,13 +4,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import riffet.shared.RiffetApi
 
-/** The platform draws PDF pages itself; elsewhere the server-rendered page is the preview. */
+/** The platform can draw PDF pages from the original bytes. */
 internal expect val nativePdfSupported: Boolean
 
 /**
- * The PDF at [path], read through [api] into a private file that goes with the composition and
- * drawn a page at a time. [version] (the file's hash) re-reads it when the file changes;
- * [onUnavailable] is called when it cannot be drawn here, and the caller falls back to the rendered page.
+ * A project PDF or an attachment read through [api] into a private file that goes with the composition.
+ * With [projectId], [path] is a project file and [version] is its hash. Without it, [path] is the
+ * immutable attachment ID. [onUnavailable] lets the caller show its download action.
  */
 @Composable
-internal expect fun PlatformPdfPreview(api: RiffetApi, projectId: String, path: String, version: String, modifier: Modifier, onUnavailable: () -> Unit)
+internal expect fun PlatformPdfPreview(api: RiffetApi, projectId: String?, path: String, version: String, modifier: Modifier, onUnavailable: () -> Unit)

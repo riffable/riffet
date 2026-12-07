@@ -56,6 +56,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/search/messages', methods: READ, policy: 'serve-local' },
 
   // Work objects (class A): conversations, terminals, projects and what hangs off them.
+  { path: '/api/diagram', methods: READ, policy: 'serve' },
   { path: '/api/sessions/:id/device-actions', policy: 'deny' },
   { path: '/api/sessions', prefix: true, policy: 'serve' },
   { path: '/api/v3/sessions', prefix: true, policy: 'serve' },

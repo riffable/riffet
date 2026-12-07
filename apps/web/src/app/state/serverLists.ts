@@ -12,6 +12,7 @@ export interface ServerListsState extends ListsState {
   servers: ServerInfo[];
   /** Each linked server's lists: read (`fresh`), being read, or not reachable (`offline`). */
   linkedStatus: Readonly<Record<string, ListsState['status']>>;
+  linkedDiagrams: Readonly<Record<string, ListsState['diagrams']>>;
 }
 
 interface Linked { store: ListsStore; cache: ListCache; workOnly: (state: ListsState) => ListsState; unsubscribe: () => void; disconnect?: () => void }
@@ -30,7 +31,7 @@ export function createServerLists(deps: ListsDeps) {
   const linked = new Map<string, Linked>();
   let connected = false;
   const initialServers = entryListCache.load()?.bootstrap.servers ?? [];
-  const store = createStore<ServerListsState>({ ...entry.get(), servers: initialServers, linkedStatus: {} });
+  const store = createStore<ServerListsState>({ ...entry.get(), servers: initialServers, linkedStatus: {}, linkedDiagrams: {} });
   const statuses = (): ServerListsState['linkedStatus'] => {
     const next = Object.fromEntries([...linked].map(([id, item]) => [id, item.store.get().status]));
     const held = store.get().linkedStatus;
@@ -43,8 +44,12 @@ export function createServerLists(deps: ListsDeps) {
   let lastMerged: Pick<ListsState, 'sessions' | 'projects' | 'terminals'> | undefined;
   const merge = () => {
     const base = entry.get();
+    const held = store.get().linkedDiagrams;
+    const known = [...linked].filter(([, item]) => item.store.get().diagrams);
+    const linkedDiagrams = known.length === Object.keys(held).length && known.every(([id, item]) => held[id] === item.store.get().diagrams)
+      ? held : Object.fromEntries(known.map(([id, item]) => [id, item.store.get().diagrams]));
     const others = [...linked.values()].filter((item) => item.store.get().loaded).map((item) => item.workOnly(item.store.get()));
-    if (!others.length) { store.set({ ...base, linkedStatus: statuses() }); return; }
+    if (!others.length) { store.set({ ...base, linkedStatus: statuses(), linkedDiagrams }); return; }
     const inputs = [base.sessions, base.projects, base.terminals, ...others.flatMap((state) => [state.sessions, state.projects, state.terminals])];
     if (!lastMerged || inputs.length !== lastInputs.length || inputs.some((value, index) => value !== lastInputs[index])) {
       lastInputs = inputs;
@@ -55,7 +60,7 @@ export function createServerLists(deps: ListsDeps) {
         terminals: [base.terminals, ...others.map((state) => state.terminals)].flat(),
       };
     }
-    store.set({ ...base, ...lastMerged, linkedStatus: statuses() });
+    store.set({ ...base, ...lastMerged, linkedStatus: statuses(), linkedDiagrams });
   };
 
   /** Records where a linked server's objects are, so requests about them reach it (`server-routing.ts`). */

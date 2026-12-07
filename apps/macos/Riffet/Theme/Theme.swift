@@ -137,9 +137,11 @@ final class ThemeStore {
         }
     }
 
-    /// Ids from before a theme was renamed keep the reader's choice; unknown ids fall back later.
+    /// Keep custom ids while their library loads and fall back for retired built-ins.
     private static func migrated(_ id: String?) -> String? {
-        id == "claude" ? "kiln" : id
+        guard let id else { return nil }
+        let renamed = id == "claude" ? "kiln" : id
+        return renamed.hasPrefix("custom-") || Self.builtins.contains { $0.id == renamed } ? renamed : nil
     }
 
     /// Points the store at one server. The cache is read synchronously so a stored custom theme is
@@ -260,17 +262,11 @@ final class ThemeStore {
     /// Names and one-line descriptions live together so the pickers and 外观与显示 cannot drift.
     private static let builtinMetadata: [String: (name: String, summary: String)] = [
         "riffet": ("Riffet", String(localized: "默认外观：冷中性灰阶配蓝色强调。")),
-        "solarized": ("Solarized", String(localized: "奶油纸底与墨绿黑，为长时间阅读设计。")),
-        "catppuccin": ("Catppuccin", String(localized: "柔和的低对比紫调，适合暗光环境。")),
-        "rose-pine": ("Rosé Pine", String(localized: "暖紫玫瑰调，低饱和的纸感配色。")),
-        "everforest": ("Everforest", String(localized: "低饱和绿色系，暖而沉稳。")),
         "kiln": ("Kiln", String(localized: "暖象牙底与黏土橙。")),
-        "ink": ("Ink", String(localized: "中性纸底与墨水蓝。")),
         "sepia": ("Sepia", String(localized: "旧书纸底与牛血红。")),
         "moss": ("Moss", String(localized: "微绿灰纸底与橄榄苔绿。")),
         "slate": ("Slate", String(localized: "微冷纸底与石板蓝。")),
         "pencil": ("Pencil", String(localized: "纯中性灰阶，不用彩色强调。")),
-        "celadon": ("Celadon", String(localized: "青瓷纸底与深青。")),
     ]
 
     static let builtins: [ThemeEntry] = RiffetThemeCatalog.all.map { values in

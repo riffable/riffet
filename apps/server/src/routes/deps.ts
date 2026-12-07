@@ -11,6 +11,7 @@ import type { AgentTeamService } from '../assistant/team.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { ChatBackendAdapter } from '../backends/chat/index.js';
 import type { GitService } from '../git/index.js';
+import type { DiagramAssets } from '../diagram-assets.js';
 import type { PluginRegistry } from '../plugins/registry.js';
 import type { PluginApprovals } from '../plugins/approvals.js';
 import type { ServiceMonitor } from '../monitor.js';
@@ -86,6 +87,7 @@ export interface RouteDeps {
   chat?: ChatBackendAdapter;
   /** Enabled built-in plugins and their contributions (docs/PLUGIN_ARCHITECTURE.md). */
   plugins: PluginRegistry;
+  diagrams: DiagramAssets;
   /** Project tasks (docs/TASKS.md). */
   tasks: TaskService;
   dispatch: NativeDispatcher;

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.jetbrains.compose.resources.stringResource
-import riffet.shared.DisplaySettings
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.focus.blurOnTap
 import riffet.ui.onboarding.HomeSetupCard
@@ -19,7 +18,6 @@ import riffet_mobile.shared.generated.resources.onboarding_brand
 internal fun ProjectHomeUnconnected(onOpenMenu: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize().appearancePageBackground(LocalRiffetSurfaces.current.page).blurOnTap()) {
         NewSessionPage(
-            style = DisplaySettings.shared.newSessionStyle,
             place = NewSessionPlace(
                 title = stringResource(Res.string.onboarding_brand), onTitle = null,
                 server = stringResource(Res.string.needs_server_state), online = false,

@@ -2,6 +2,7 @@ package riffet.ui.theme
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import riffet.contracts.DeviceCall
@@ -49,7 +50,7 @@ class WorkbenchAppearanceTest {
     fun validatesEveryFieldBeforeWritingAndRetainsUnspecifiedPreferences() {
         val preferences = object : AppPreferences {
             var mode = ThemeMode.DARK
-            val storage = mutableMapOf(PreferenceKeys.THEME_ID to "riffet")
+            val storage = mutableMapOf(PreferenceKeys.THEME_ID to "solarized")
 
             override fun themeMode() = mode
             override fun setThemeMode(mode: ThemeMode) { this.mode = mode }
@@ -58,19 +59,24 @@ class WorkbenchAppearanceTest {
                 if (value == null) storage.remove(key) else storage[key] = value
             }
         }
-        val invalid = buildJsonObject { put("themeId", "solarized"); put("mode", "unsupported") }
+        val invalid = buildJsonObject { put("themeId", "kiln"); put("mode", "unsupported") }
         val rejected = applyWorkbenchAppearance(
             invalid, preferences, builtinThemeEntries, null,
             { id -> preferences.setString(PreferenceKeys.THEME_ID, id) }, preferences::setThemeMode,
         )
         assertFalse(rejected.ok)
-        assertEquals("riffet", preferences.string(PreferenceKeys.THEME_ID))
+        assertEquals("solarized", preferences.string(PreferenceKeys.THEME_ID))
+        val current = applyWorkbenchAppearance(
+            buildJsonObject {}, preferences, builtinThemeEntries, null,
+            { error("Read must not select a theme") }, { error("Read must not select a mode") },
+        )
+        assertEquals(JsonPrimitive("riffet"), current.result?.get("themeId"))
         val changed = applyWorkbenchAppearance(
-            buildJsonObject { put("themeId", "solarized") }, preferences, builtinThemeEntries, null,
+            buildJsonObject { put("themeId", "kiln") }, preferences, builtinThemeEntries, null,
             { id -> preferences.setString(PreferenceKeys.THEME_ID, id) }, preferences::setThemeMode,
         )
         assertTrue(changed.ok)
-        assertEquals("solarized", preferences.string(PreferenceKeys.THEME_ID))
+        assertEquals("kiln", preferences.string(PreferenceKeys.THEME_ID))
         assertEquals(ThemeMode.DARK, preferences.themeMode())
     }
 }

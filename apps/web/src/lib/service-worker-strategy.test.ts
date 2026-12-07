@@ -37,7 +37,7 @@ describe('serviceWorkerStrategy', () => {
 
   it('keeps isolated renderers out of the offline app shell cache', () => {
     expect(serviceWorkerStrategy(request('/mermaid', { mode: 'navigate' }))).toBe('bypass');
-    expect(serviceWorkerStrategy(request('/diagram?engine=dot', { mode: 'navigate' }))).toBe('bypass');
+    expect(serviceWorkerStrategy(request('/diagram?engine=mmd', { mode: 'navigate' }))).toBe('bypass');
     expect(serviceWorkerStrategy(request('/content-preview', { mode: 'navigate' }))).toBe('bypass');
   });
 });

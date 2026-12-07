@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 import riffet.contracts.FILE_BUDGET_PDF_PAGE_MAX_PIXELS
 import riffet.shared.DownloadWriter
 import riffet.shared.RiffetApi
+import riffet.shared.downloadAttachment
 import riffet.shared.downloadFile
 import riffet.ui.timeline.Spinner
 import java.io.File
@@ -131,7 +132,7 @@ private class PdfHolder : RememberObserver {
 }
 
 @Composable
-internal actual fun PlatformPdfPreview(api: RiffetApi, projectId: String, path: String, version: String, modifier: Modifier, onUnavailable: () -> Unit) {
+internal actual fun PlatformPdfPreview(api: RiffetApi, projectId: String?, path: String, version: String, modifier: Modifier, onUnavailable: () -> Unit) {
     val directory = File(LocalContext.current.cacheDir, "pdf-preview")
     val holder = remember(api, projectId, path, version) { PdfHolder() }
     val unavailable by rememberUpdatedState(onUnavailable)
@@ -147,11 +148,13 @@ internal actual fun PlatformPdfPreview(api: RiffetApi, projectId: String, path: 
         try {
             var out: FileOutputStream? = null
             try {
-                api.downloadFile(projectId, path) { _, _ ->
+                val writer: suspend (String, String?) -> DownloadWriter = { _, _ ->
                     val stream = withContext(Dispatchers.IO) { FileOutputStream(file) }
                     out = stream
                     DownloadWriter { bytes, offset, length -> withContext(Dispatchers.IO) { stream.write(bytes, offset, length) } }
                 }
+                if (projectId == null) api.downloadAttachment(path, "document.pdf", open = writer)
+                else api.downloadFile(projectId, path, open = writer)
             } finally { withContext(NonCancellable) { out?.close() } }
             // Opening is short and not interrupted, so a document that was opened is always either offered or closed below.
             opened = withContext(Dispatchers.IO + NonCancellable) { PdfPages.open(file) }

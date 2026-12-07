@@ -179,15 +179,15 @@ it('serializes duplicate clicks and cancellation while deployment is in flight',
 
 it('keeps the previous published version when an update is unconfirmed and reconciles without reuploading', async () => {
   const { service, host, session, verify, version } = await setup();
-  const first = await service.draft(session.id, false, { appearance: { themeId: 'solarized', mode: 'light' } });
+  const first = await service.draft(session.id, false, { appearance: { themeId: 'kiln', mode: 'light' } });
   const share = await service.publish(session.id, first.id, 30); await service.settled();
   version(); verify(false);
-  const second = await service.draft(session.id, false, { appearance: { themeId: 'catppuccin', mode: 'dark' } });
+  const second = await service.draft(session.id, false, { appearance: { themeId: 'moss', mode: 'dark' } });
   await service.publish(session.id, second.id, 30); await service.settled();
-  expect(service.get(session.id)).toMatchObject({ state: 'published', operation: 'uncertain', publishedHash: 'version-1', appearance: { themeId: 'solarized', mode: 'light' }, url: pageUrl(share.alias) });
+  expect(service.get(session.id)).toMatchObject({ state: 'published', operation: 'uncertain', publishedHash: 'version-1', appearance: { themeId: 'kiln', mode: 'light' }, url: pageUrl(share.alias) });
   await expect(service.publish(session.id, second.id, 30)).rejects.toMatchObject({ code: 'SHARE_UNCONFIRMED' });
   verify(true);
-  expect(await service.reconcile(share.id)).toMatchObject({ state: 'published', publishedHash: 'version-2', appearance: { themeId: 'catppuccin', mode: 'dark' }, operation: undefined });
+  expect(await service.reconcile(share.id)).toMatchObject({ state: 'published', publishedHash: 'version-2', appearance: { themeId: 'moss', mode: 'dark' }, operation: undefined });
   expect(host.deploy).toHaveBeenCalledTimes(2);
 });
 

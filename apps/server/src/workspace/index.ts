@@ -1,3 +1,4 @@
+import type { DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
 import { TASK_WORKSPACE_MARKER } from '../task-workspaces/identity.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
@@ -11,7 +12,7 @@ import { expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin,
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
-import { decodePreviewText, MAX_PREVIEW_FILE_BYTES, previewKind } from '../previews/formats.js';
+import { decodePreviewText, downloadOnlyPreview, MAX_PREVIEW_FILE_BYTES, previewKind } from '../previews/formats.js';
 import { CODE_INDEX_BUDGET, FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { editableText, FileWrites } from './write.js';
 import { modulesOf } from './modules.js';
@@ -529,7 +530,7 @@ export class WorkspaceService {
     return entries;
   }
 
-  async preview(project: ProjectRef, filePath: string, options: { allowOutside?: boolean } = {}): Promise<FilePreview> {
+  async preview(project: ProjectRef, filePath: string, options: { allowOutside?: boolean; diagrams?: readonly DiagramDeclaration[] } = {}): Promise<FilePreview> {
     const root = await projectRoot(project);
     const target = await this.readablePath(root, filePath, options.allowOutside === true);
     let info;
@@ -538,7 +539,7 @@ export class WorkspaceService {
     const path = isWithin(root, target) ? toProjectRelative(root, target) : target;
     // A player streams the file by range (`routes/workspace.ts#sendFile`): nothing here needs its bytes,
     // and its size does not decide whether it can be shown.
-    if (previewKind(path) === 'media') {
+    if (previewKind(path, undefined, options.diagrams) === 'media') {
       return { path, content: '', hash: hash(`${info.size}:${info.mtimeMs}`), size: info.size, binary: true, truncated: info.size > MAX_FILE_READ_BYTES, render: { kind: 'media' } };
     }
     if (info.size > MAX_FILE_READ_BYTES) {
@@ -546,15 +547,16 @@ export class WorkspaceService {
       // binary from text without reading the rest. Text this large has nothing it could show.
       const head = await readFileHead(target, 8192);
       // The size lets a client read the end instead (a log), by range.
-      if (!head.includes(0)) throw new AppError('FILE_TOO_LARGE', `File exceeds the ${MAX_FILE_READ_BYTES} byte preview limit`, 413, undefined, { size: String(info.size) });
-      return { path, content: '', hash: hash(Buffer.concat([head, Buffer.from(`:${info.size}:${info.mtimeMs}`)])), size: info.size, binary: true, truncated: true };
+      const kind = previewKind(path, head, options.diagrams);
+      if (kind !== 'pdf' && !downloadOnlyPreview(path) && !head.includes(0)) throw new AppError('FILE_TOO_LARGE', `File exceeds the ${MAX_FILE_READ_BYTES} byte preview limit`, 413, undefined, { size: String(info.size) });
+      return { path, content: '', hash: hash(Buffer.concat([head, Buffer.from(`:${info.size}:${info.mtimeMs}`)])), size: info.size, binary: true, truncated: true, ...(kind === 'pdf' ? { render: { kind } } : {}) };
     }
     const data = await readFileBounded(target, MAX_FILE_READ_BYTES);
     const sample = data.subarray(0, 8192);
     const imageMimeType = data.byteLength <= MAX_ATTACHMENT_BYTES ? previewImageMimeType(data) : undefined;
-    const text = imageMimeType ? undefined : decodePreviewText(data.subarray(0, MAX_PREVIEW_BYTES));
-    const binary = Boolean(imageMimeType) || text === undefined;
-    const kind = previewKind(path, sample);
+    const kind = previewKind(path, sample, options.diagrams);
+    const text = imageMimeType || kind === 'pdf' || (kind !== 'diagram' && downloadOnlyPreview(path)) ? undefined : decodePreviewText(data.subarray(0, MAX_PREVIEW_BYTES));
+    const binary = text === undefined;
     const inside = isWithin(root, target);
     // What `write.ts#FileWrites.save` accepts: the whole file, UTF-8, inside the project, outside `.git` and writable under state/secret policy.
     const editable = inside && !binary && data.byteLength <= MAX_PREVIEW_BYTES && !path.split('/').includes('.git') && editableText(data) !== undefined

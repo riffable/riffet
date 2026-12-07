@@ -108,8 +108,6 @@ internal fun RiffetTabBar(
      * 0 its own island, 1 bare icons over the card, as wide as the card. Read while laying out and drawing only.
      */
     merge: () -> Float = { 0f },
-    /** Whether the page under the bar fades into it; off over a page that draws its own scene to the bottom edge. */
-    pageFade: Boolean = true,
 ) {
     val style = LocalInterfaceStyle.current
     val recipe = style.components.navigation
@@ -259,7 +257,7 @@ internal fun RiffetTabBar(
                 val belowSize = Size(size.width, bottom - below)
                 onDrawBehind {
                     // Only a blurred bar fades the page into itself; a solid one sits on crisp content.
-                    if (hasWallpaper || refractive || !backdropEnabled || !pageFade) return@onDrawBehind
+                    if (hasWallpaper || refractive || !backdropEnabled) return@onDrawBehind
                     val scrimAlpha = (1f - fold()).coerceIn(0f, 1f)
                     if (scrimAlpha <= 0.01f) return@onDrawBehind
                     // Merged into the composer's card, the page fades only below it, under the gesture area.

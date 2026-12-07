@@ -98,8 +98,6 @@
 <text x="594" y="580" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">tmux, ps, lsof, pgrep off the loop</text>
 <text x="594" y="600" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet-wal</text>
 <text x="594" y="613" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">WAL checkpoint</text>
-<text x="594" y="633" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">previews/browser-pdf.ts</text>
-<text x="594" y="646" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">PDF preview render</text>
 <rect x="16" y="110" width="208" height="252" rx="10" fill="none" stroke="rgb(21 23 26 / 0.34)" stroke-width="1" stroke-dasharray="4 3"/>
 <text x="26" y="127" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">CLIENTS</tspan></text>
 <rect x="24" y="138" width="192" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>

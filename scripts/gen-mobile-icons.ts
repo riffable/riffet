@@ -93,6 +93,7 @@ const ICONS: Record<string, string | Spec> = {
   Info: 'info',
   Keyboard: 'keyboard',
   Layers: 'layers',
+  LayoutGrid: 'layout-grid',
   LayoutPanelTop: 'layout-panel-top',
   Link: 'link',
   ListTodo: 'list-todo',

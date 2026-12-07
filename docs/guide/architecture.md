@@ -149,7 +149,7 @@ base、kernel、kit、root 层内的模块可以互相导入；驱动、功能�
 
 `apps/macos` 是 macOS 原生客户端（SwiftUI + AppKit，macOS 15+、Apple Silicon），`docs/MACOS.md` 是它的设计契约与实现记录：界面原生实现，会话状态、缓存、网络与时间线规则经 SKIE 复用 `apps/mobile/client`；打开即免配对连上本机服务，本机没有服务时可由 App 用自带的 LaunchAgent 托管。另有菜单栏、可操作通知、全局快速对话（默认 ⌃⌥Space，直接打开 App 页面）、⌘K、Spotlight、快捷指令与 `riffet://` 链接。`apps/macos/scripts/build.sh` 构建 Debug，`build.sh release` 构建带内置服务的 Release，`release.sh` 打 DMG（设置签名身份后公证）。
 
-前端是自有的 React 组件，视觉上参考 [ZCode](https://github.com/zai-org/ZCode) 与 [DeepSeek harness](https://github.com/deepseek-ai/deepseek-harness)。DSH 后端桥接复用其 MIT 许可的原生接口；相应来源和许可随桥接代码保留。基础控件基于 Radix，设计变量集中在 `apps/web/src/styles/index.css`。内置 6 套主题（Riffet / Solarized / Catppuccin / Rosé Pine / Claude / Everforest），在设置 → 外观与显示或侧栏的「主题」菜单里切换；`.dark` 决定明暗、`data-theme` 决定配色，两者独立，所以「跟随系统」在任何主题下都成立。**加主题或改主题前先读 `docs/THEMES.md`**：它列出必须保持的不变量、加一套主题的步骤，以及所有已知取舍。运行时参考了本地 AgentDock 与 Mirage Cursor；对话事件的处理只依赖 CLI 实际返回的内容。
+前端是自有的 React 组件，视觉上参考 [ZCode](https://github.com/zai-org/ZCode) 与 [DeepSeek harness](https://github.com/deepseek-ai/deepseek-harness)。DSH 后端桥接复用其 MIT 许可的原生接口；相应来源和许可随桥接代码保留。基础控件基于 Radix，设计变量集中在 `apps/web/src/styles/index.css`。内置 6 套主题（Riffet / Kiln / Sepia / Moss / Slate / Pencil），在设置 → 外观与显示或侧栏的「主题」菜单里切换；`.dark` 决定明暗、`data-theme` 决定配色，两者独立，所以「跟随系统」在任何主题下都成立。**加主题或改主题前先读 `docs/THEMES.md`**：它列出必须保持的不变量、加一套主题的步骤，以及所有已知取舍。运行时参考了本地 AgentDock 与 Mirage Cursor；对话事件的处理只依赖 CLI 实际返回的内容。
 
 图标统一从 `apps/web/src/components/icons.tsx` 导入（`Icon*` 命名，默认线宽 1.75，尺寸仍由调用处的 Tailwind 类决定），源码中不再直接引用 `lucide-react`，将来整体换图标只需改这一个文件。
 

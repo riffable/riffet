@@ -61,7 +61,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     const created = await app.inject({
       method: 'POST', url: '/api/sessions', headers: web, payload: {
         kind: 'native', projectId: project.id, backendId: 'codex', clientSessionId: 'assistant-main',
-        initialMessage: { commandId: 'first', text: '把 Riffet 工作台换成 Solarized' },
+        initialMessage: { commandId: 'first', text: '把 Riffet 工作台换成 Kiln' },
       },
     });
     expect(created.statusCode, created.body).toBe(202);
@@ -79,9 +79,9 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     const projectSession = store.createSession({ kind: 'native', projectId: store.createProject(temporary, 'Project').id, backendId: 'codex' });
     const projectRpc = await mcp(projectSession.id);
     const unavailable = { isError: true, content: [{ type: 'text', text: expect.stringContaining('WORKBENCH_UNAVAILABLE') }] };
-    expect(await rpc('workbench_appearance_set', { themeId: 'solarized' })).toMatchObject(unavailable);
+    expect(await rpc('workbench_appearance_set', { themeId: 'kiln' })).toMatchObject(unavailable);
     running(first);
-    expect(await projectRpc('workbench_appearance_set', { themeId: 'solarized' })).toMatchObject({
+    expect(await projectRpc('workbench_appearance_set', { themeId: 'kiln' })).toMatchObject({
       isError: true, content: [{ type: 'text', text: expect.stringContaining('TOOL_NOT_AVAILABLE') }],
     });
     // Discovery does not grant ordinary callers access, and an ID discovered as a read cannot name a mutation.
@@ -124,12 +124,12 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
       const reply = rpc(name, { ...change });
       const frame = await Promise.race([command, reply.then(response => { throw new Error(JSON.stringify(response)); })]);
       expect(frame.change).toEqual(change);
-      const receipt = { ...result, themes: [{ id: 'solarized', name: 'Solarized' }] };
+      const receipt = { ...result, themes: [{ id: 'kiln', name: 'Kiln' }] };
       socket!.send(JSON.stringify({ callId: frame.callId, result: receipt }));
       expect(await reply).toMatchObject({ structuredContent: receipt });
     };
     await exchange('workbench_appearance_get', {}, { themeId: 'riffet', mode: 'system', activePaletteId: 'plugin-edb0a342ef980623' });
-    await exchange('workbench_appearance_set', { themeId: 'solarized' }, { themeId: 'solarized', mode: 'system' });
+    await exchange('workbench_appearance_set', { themeId: 'kiln' }, { themeId: 'kiln', mode: 'system' });
     store.updateRun(first.id, { state: 'completed' });
     expect(await rpc('workbench_appearance_set', { mode: 'dark' })).toMatchObject(unavailable);
 
@@ -186,7 +186,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     expect(await rpc('workbench_appearance_set', { mode: 'dark' })).toMatchObject(unavailable);
     store.updateRun(unbound.id, { state: 'completed' });
     running(followup);
-    await exchange('workbench_appearance_set', { mode: 'dark' }, { themeId: 'solarized', mode: 'dark' });
+    await exchange('workbench_appearance_set', { mode: 'dark' }, { themeId: 'kiln', mode: 'dark' });
     expect(received).toBe(3);
 
     const confirmed = await send('fourth', web, await propose());

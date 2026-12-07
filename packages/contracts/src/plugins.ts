@@ -282,6 +282,34 @@ export interface AssistantPackDeclaration {
   path: string;
 }
 
+// perf-rules: allow the static plugin manifest and SDK share this asset size limit
+export const DIAGRAM_MAX_SCRIPT_BYTES = 16 * 1024 * 1024;
+export const BUILTIN_DIAGRAM_LANGUAGES = ['mermaid', 'mmd'] as const;
+
+export interface DiagramDeclaration {
+  /** `<pluginId>/<name>`, e.g. `riffet.diagrams/d2`. */
+  id: string;
+  title?: LocalizedText;
+  /** Lowercase fenced-code language aliases handled by this engine. */
+  languages: string[];
+  /** Lowercase file extensions without a leading dot. */
+  extensions?: string[];
+  /** Lowercase filename suffixes with a leading dot, e.g. `.vega.json`. */
+  fileSuffixes?: string[];
+  /** Package-relative path to a prebuilt browser IIFE. */
+  script: string;
+  /** Include `'wasm-unsafe-eval'` in the diagram sandbox's CSP. */
+  wasm?: boolean;
+}
+
+/** The engines available from one server, sent by bootstrap and the integrations list event. */
+export interface DiagramAvailability {
+  revision: string;
+  languages: string[];
+  extensions?: string[];
+  fileSuffixes?: string[];
+}
+
 export interface PluginDeclarations {
   /** Discovery metadata remains visible while the provider is disabled; it grants no capability. */
   modelSources?: Array<{
@@ -314,6 +342,7 @@ export interface PluginDeclarations {
   agentBackends?: AgentBackendDeclaration[];
   tasks?: TaskProviderDeclaration[];
   appearance?: AppearanceDeclarations;
+  diagrams?: DiagramDeclaration[];
   /** Generated avatar styles for 个人资料 (docs/OWNER.md「随机头像」). `id` is a contribution id; `needsName` styles draw the owner's name and are offered only when there is one. */
   avatarStyles?: Array<{ id: string; title: LocalizedText; credit?: string; needsName?: boolean }>;
   /** Tool groups an Agent can be given through Riffet MCP (docs/BROWSER.md §2). `id` is a contribution id and the `ToolGroupId` a conversation keeps in `toolGroups`. */
@@ -352,6 +381,7 @@ export const DECLARATION_SCOPES: Readonly<Record<keyof PluginDeclarations, LinkS
   agentBackends: 'object',
   tasks: 'object',
   appearance: 'global',
+  diagrams: 'object',
   avatarStyles: 'global',
   agentTools: 'object',
   channels: 'object',
@@ -390,6 +420,7 @@ const DECLARATION_GROUPS: Readonly<Record<keyof PluginDeclarations, PluginGroup 
   sharePublisher: 'share',
   imChannels: 'bots',
   appearance: 'appearance',
+  diagrams: 'sessions',
   avatarStyles: 'appearance',
   actions: 'background',
   queries: 'background',

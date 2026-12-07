@@ -933,10 +933,35 @@ describe('app route surface after ACP removal', () => {
     expect(expired.body).toContain('status:401');
   });
 
+  it('offers original PDF and unsupported file bytes through the project download route', async () => {
+    const { projectDir, call } = await boot();
+    const project = (await call('POST', '/api/projects', { cwd: projectDir })).json();
+    const pdf = Buffer.from('%PDF-1.7\n%%EOF');
+    const gltf = Buffer.from('{"asset":{"version":"2.0"}}');
+    await writeFile(join(projectDir, 'report.pdf'), pdf);
+    await writeFile(join(projectDir, 'model.gltf'), gltf);
+    const base = `/api/projects/${project.id}/file`;
+
+    const pdfMeta = await call('GET', `${base}?path=report.pdf`);
+    expect(pdfMeta.json()).toMatchObject({ binary: true, render: { kind: 'pdf' } });
+    const raw = await call('GET', `${base}/raw?path=report.pdf`);
+    expect(raw.headers['content-type']).toBe('application/pdf');
+    expect(raw.rawPayload).toEqual(pdf);
+    expect((await call('GET', `${base}/raw?path=report.pdf&render=preview`)).statusCode).toBe(415);
+
+    const modelMeta = await call('GET', `${base}?path=model.gltf`);
+    expect(modelMeta.json()).toMatchObject({ binary: true, content: '' });
+    expect(modelMeta.json().render).toBeUndefined();
+    expect((await call('GET', `${base}/raw?path=model.gltf&render=preview`)).statusCode).toBe(415);
+    const download = await call('GET', `${base}/raw?path=model.gltf`);
+    expect(download.headers['content-disposition']).toMatch(/^attachment/);
+    expect(download.rawPayload).toEqual(gltf);
+  });
+
   it('keeps generated previews scoped and isolated while original downloads retain their bytes', async () => {
     const { projectDir, stateDir, call } = await boot();
     const project = (await call('POST', '/api/projects', { cwd: projectDir })).json();
-    const data = Buffer.from('name,value\n"<script>parent.fetch(1)</script>",42\n');
+    const data = Buffer.from('name,value\r\n"<script>parent.fetch(1)</script>",42\r\n"with, comma","two\r\nlines with ""quotes"""\r\n');
     await writeFile(join(projectDir, 'data.csv'), data);
     await writeFile(join(projectDir, 'utf16.md'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# 中文', 'utf16le')]));
     const metadata = await call('GET', `/api/projects/${project.id}/file?path=utf16.md`);
@@ -959,6 +984,10 @@ describe('app route surface after ACP removal', () => {
     expect(csp).not.toContain('allow-same-origin');
     expect(rendered.body).toContain('&lt;script&gt;parent.fetch(1)&lt;/script&gt;');
     expect(rendered.body).not.toContain('<script>parent.fetch(1)</script>');
+    expect(rendered.body).toContain('<td>with, comma</td><td>two\r\nlines with &quot;quotes&quot;</td>');
+    await writeFile(join(projectDir, 'data.tsv'), 'first\t"second\tfield"\t\n');
+    const tsv = await call('GET', `/api/projects/${project.id}/file/raw?path=data.tsv&render=preview`);
+    expect(tsv.body).toContain('<td>first</td><td>second\tfield</td><td></td>');
     expect((await call('GET', `/api/projects/${project.id}/file/raw?path=data.csv&download=1&render=preview`)).rawPayload).toEqual(data);
     const denied = await call('GET', `/api/projects/${project.id}/file/raw?path=${encodeURIComponent(join(stateDir, 'access-token'))}&render=preview`);
     expect(denied.statusCode).toBe(403);
@@ -3340,6 +3369,7 @@ describe('session list push', () => {
     response.on('data', (chunk: string) => { body += chunk; });
     const frames = () => [...body.matchAll(/event: changed\ndata: (.*)\n/g)].map(match => JSON.parse(match[1]!) as Record<string, number>);
     const current = () => ({ revision: store.listRevision, terminals: store.terminalsRevision, projects: store.projectRevision, marks: store.marksRevision, workItems: store.workItemsRevision, favorites: store.favoritesRevision });
+    const { diagrams } = (await call('GET', '/api/bootstrap')).json();
     const stream = '/api/lists/stream';
     const host = '127.0.0.1:4317';
     await expect(app.injectWS(stream, { headers: { host } })).rejects.toThrow('401');
@@ -3352,8 +3382,9 @@ describe('session list push', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(body).toContain(': connected');
     // Where every list stands on connect, so a reconnect reads only what moved meanwhile.
-    expect(frames()).toEqual([current()]);
-    expect(socketFrames).toEqual([{ event: 'changed', data: current() }]);
+    const initial = { ...current(), diagrams };
+    expect(frames()).toEqual([initial]);
+    expect(socketFrames).toEqual([{ event: 'changed', data: initial }]);
     const sessions = store.listRevision;
     const created = await call('POST', '/api/projects', { cwd: projectDir });
     expect(created.statusCode).toBe(200);

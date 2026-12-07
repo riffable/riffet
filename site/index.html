@@ -174,7 +174,7 @@ const COPY = {
     /* Act III */
     h3: 'Adjust it to the way you work',
     subs3: [
-      'Twelve built-in themes. Plugins add more.',
+      'Six built-in themes. Plugins add more.',
       'Put one to three colours on the wheel and get a theme.',
       'Text size and spacing are kept in this browser only.',
       'Panels and navigation are remembered per device.',
@@ -266,7 +266,7 @@ const COPY = {
     bring: '带入会话', task: '转为任务',
     h3: '按你的习惯调整',
     subs3: [
-      '内置 12 套主题，插件还能再加。',
+      '内置 6 套主题，插件还能再加。',
       '在色轮上放一到三个颜色，就是一套主题。',
       '字号和间距只存在这个浏览器里。',
       '面板和导航按设备分别记住。',
@@ -1368,21 +1368,15 @@ function buildAct2({ C, W, DVW, put, box, sinkFrom, caret, subPos, meta, top, se
 // Built-in palettes, as the app ships them: 18 roles, then 16 terminal colours, per mode.
 const THEMES = {
   'riffet': { light: 'ffffff f7f8fa ffffff eef3fd 2a2c2e 50555d 60666e ececee e0e1e3 3867f0 ffffff 1f9d55 e0454b e6f4e7 fce6e2 d97757 10a37f 3d4451 24292f cf222e 116329 9a6700 0969da 8250df 1b7c83 6e7781 57606a a40e26 1a7f37 7d4e00 218bff a475f9 3192aa 8c959f', dark: '141416 1a1a1d 1f1f22 27282c d2d4d7 b6bac1 9da2aa 262627 303032 5b8cff 141416 3fb96f f0676c 1f3124 3c1f1b e8916f 2fc79b c9ced6 484f58 ff7b72 3fb950 d29922 58a6ff bc8cff 39c5cf b1bac4 6e7681 ffa198 56d364 e3b341 79c0ff d2a8ff 56d4dd f0f6fc', },
-  'solarized': { light: 'fdf6e3 f7f0dd fffbf0 e9f0ee 586e75 60747c 667475 f0ebda e8e4d5 2076b3 ffffff 859800 dc322f f1edcc fae2d1 d47555 10a17e 3d4451 eee8d5 dc322f 859900 b58900 268bd2 d33682 2aa198 073642 fdf6e3 cb4b16 93a1a1 839496 657b83 6c71c4 586e75 002b36', dark: '002b36 00252e 073642 073642 93a1a1 839496 7d9096 0b343e 123943 3694d5 002b36 859900 dc322f 133a2e 1f2c35 e8916f 2fc79b c9ced6 073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5 002b36 cb4b16 586e75 657b83 839496 6c71c4 93a1a1 fdf6e3', },
-  'catppuccin': { light: 'eff1f5 e6e9ef ffffff e6e9ef 4c4f69 5c5f77 6a6d82 e2e4ea dadce3 8839ef ffffff 3f9e2b d20f39 dee9e1 ecdae2 cf7253 0f9d7b 3d4451 5c5f77 d20f39 40a02b df8e1d 1e66f5 ea76cb 179299 acb0be 6c6f85 de293e 49af3d eea02d 456eff fe85d8 2d9fa8 bcc0cc', dark: '1e1e2e 181825 313244 2a2a3c cdd6f4 bac2de a6adc8 2b2c3d 333446 cba6f7 1e1e2e a6e3a1 f38ba8 313a3e 3c2d3f e8916f 2fc79b c9ced6 45475a f38ba8 a6e3a1 f9e2af 89b4fa f5c2e7 94e2d5 a6adc8 585b70 f37799 89d88b ebd391 74a8fc f2aede 6bd7ca bac2de', },
-  'rose-pine': { light: 'faf4ed f4ece4 fffaf3 f4ece4 464261 6c6984 726e7c ece6e2 e3dddb 7b6991 ffffff 286983 b4637a e5e6e2 f3e6e2 d37455 10a07d 3d4451 f2e9e1 b4637a 286983 ea9d34 56949f 907aa9 56949f 797593 9893a5 b4637a 286983 ea9d34 56949f 907aa9 56949f 464261', dark: '191724 14121f 1f1d2e 232030 e0def4 908caa 817e96 282634 312f3d c4a7e7 191724 31748f eb6f92 1c2433 362333 e8916f 2fc79b c9ced6 26233a eb6f92 31748f f6c177 9ccfd8 c4a7e7 9ccfd8 908caa 6e6a86 eb6f92 31748f f6c177 9ccfd8 c4a7e7 9ccfd8 e0def4', },
-  'everforest': { light: 'fffbef f2efdf fffdf6 f2efdf 5c6a72 64717a 6b776a f2efe5 eae8df 307ba4 ffffff 889b01 f85552 f4f2d7 feeadf d97757 10a37f 3d4451 edeada f85552 8da101 dfa000 3a94c5 df69ba 35a77c 5c6a72 bec5b2 f85552 8da101 dfa000 3a94c5 df69ba 35a77c 5c6a72', dark: '272e33 1e2326 2e383c 2e383c d3c6aa b8b3a0 9da9a0 34393c 3c4041 7fbbb3 272e33 a7c080 e67e80 39423e 42393e e8916f 2fc79b c9ced6 374145 e67e80 a7c080 dbbc7f 7fbbb3 d699b6 83c092 d3c6aa 4f5b58 e67e80 a7c080 dbbc7f 7fbbb3 d699b6 83c092 d3c6aa', },
   'kiln': { light: 'faf9f5 f5f4ed ffffff f0eee6 2b2b2a 3d3d3a 73726c e8e7e3 dcdbd8 ab5e45 ffffff 2c7a39 8a2424 e5ece2 efe4e0 d77656 10a37f 3d4451 3d3d3a ab2b3f 2c7a39 966c1e 2c84db 5645a1 6a9bcc 73726c 73726c eb5f57 91c882 fac35f 82aadc 9b82c8 c882b4 141413', dark: '141413 0f0f0e 1f1e1d 1f1e1d dededa c2c0b6 9c9a92 252524 302f2e d97757 141413 4eba65 e86b6b 1c2b1e 32201f e8916f 2fc79b c9ced6 30302e ff6b80 4eba65 ffc107 599ee3 9b87f5 6a9bcc 9c9a92 9c9a92 fa9b93 b9e6b4 ffe19b b4cdf0 c3b4e6 e6b4d2 faf9f5', },
-  'ink': { light: 'f9f9f7 f3f3f0 ffffff ecece8 2c2d2d 3b3d40 6e7075 e7e7e5 dbdbda 2f5d8a ffffff 2d7a46 9b2c2c e5ece5 f0e5e3 d77656 10a37f 3d4451 3b3d40 a8323a 2d7a46 8f6a1f 2f5d8a 7a4fa0 23807c 6e7075 6e7075 d9534f 4c9a5f b8862a 4f7fb3 9c6cc4 3a9e98 151617', dark: '141516 0f1011 1e1f21 1e1f21 dcdcda c0c1c3 9a9b9e 252627 2f3031 7aa6d6 141516 5bb878 e5706b 1e2c24 312222 e8916f 2fc79b c9ced6 2f3032 e5706b 5bb878 e0b04a 7aa6d6 b394e6 6fc2bd 9a9b9e 9a9b9e f29b96 9cd9ab f0d08c b3cdeb d2c1f2 a9dfdb f7f7f5', },
   'sepia': { light: 'f6f2e9 efeadf fffdf8 e8e2d5 322f2a 463f37 746c60 e5e1d8 dad6cd 8f3b2e ffffff 4f7334 a3271f e5e5d7 eeded5 d17254 109e7b 3d4451 463f37 a3271f 4f7334 85621f 3d6a8f 8a4a6e 3f7a72 746c60 746c60 cf5a47 73985a ad8435 5f8bb0 b06d93 5e9b92 1c1915', dark: '1a1714 14120f 24201b 24201b d9d3c9 c9bfb0 a0968a 2a2723 34312d d4806c 1a1714 8fb86a ec6f63 2a2e20 37231f e8916f 2fc79b c9ced6 36302a ec6f63 8fb86a e3b55a 82a9cc c99ab5 86bdb2 a0968a a0968a f5a198 b9d69d f0d394 b5cde3 e0c2d4 b6dad3 f3ede2', },
   'moss': { light: 'f8f8f4 f1f2ec ffffff e9ebe3 2b2d2a 3a3e39 6c7169 e6e6e2 dadbd7 5d7240 ffffff 1f7a68 963030 e2ebe6 eee4e0 d67556 10a37f 3d4451 3a3e39 a8323a 4a7a2c 94691c 33689a 7a4fa0 1f7a68 6c7169 6c7169 d4564f 6c9a4c bb8a33 5288bc 9c6cc4 3a9c88 141614', dark: '141614 0f110f 1e211e 1e211e d9dbd6 bfc4bb 989e95 252725 2f312f a3b87a 141614 4fbfa6 e8736e 1c2e28 322321 e8916f 2fc79b c9ced6 2e322e e8736e a3b87a e2b250 7ea6d0 b394e6 4fbfa6 989e95 989e95 f29e9a c6d6a6 f0d18e b4cbe6 d2c1f2 92dccb f4f6f1', },
   'slate': { light: 'f6f7f8 eff1f3 ffffff e7eaed 292b2e 383c42 696f77 e4e5e6 d8d9db 4a6a85 ffffff 2b7651 9a3232 e2eae7 ede3e4 d57556 10a27f 3d4451 383c42 a8323a 2b7651 8e6b1f 3a6ea5 7a4fa0 23807c 696f77 696f77 d9534f 4a9a70 b8862a 5b8fc7 9c6cc4 3a9e98 121417', dark: '131518 0e1013 1c1f23 1c1f23 d7d9db bcc1c7 979ca3 242629 2e3033 8fb0cc 131518 5bbd86 e9706f 1d2d27 312224 e8916f 2fc79b c9ced6 2c3035 e9706f 5bbd86 e0b04a 8fb0cc b394e6 6fc2bd 979ca3 979ca3 f39d9c 9cdab6 f0d08c c2d5e6 d2c1f2 a9dfdb f2f4f6', },
   'pencil': { light: 'f7f7f6 f0f0ef ffffff e8e8e6 282828 3a3a3a 6f6f6f e5e5e4 d9d9d8 2a2a2a ffffff 2f7a44 a12f2f e3ebe4 eee3e2 d57556 10a27f 3d4451 3a3a3a a8323a 2f7a44 8c6a22 2f6fb3 7a4fa0 23807c 6f6f6f 6f6f6f d9534f 4c9a5f b8862a 4f8fd0 9c6cc4 3a9e98 111111', dark: '141414 0f0f0f 1f1f1f 1f1f1f dadada c2c2c2 9b9b9b 252525 2f2f2f e8e8e8 141414 5bb878 e8706c 1e2b22 322120 e8916f 2fc79b c9ced6 2e2e2e e8706c 5bb878 e0b04a 6fa3e0 b394e6 6fc2bd 9b9b9b 9b9b9b f29c99 9cd9ab f0d08c a9c8ee d2c1f2 a9dfdb f5f5f5', },
-  'celadon': { light: 'f6f8f6 eff2f0 ffffff e7ebe8 292d2b 383e3b 69716c e4e6e4 d8dbd9 2c6e68 ffffff 3b7a35 9b2f2f e3ebe3 ede4e2 d67556 10a27f 3d4451 383e3b a8323a 3b7a35 8f6a1f 33689a 7a4fa0 2c6e68 69716c 69716c d4564f 5e9a52 b8862a 5288bc 9c6cc4 3f9a90 121614', dark: '131615 0e1110 1d201f 1d201f d7dad8 bcc3bf 969d99 242726 2e3130 6fbcb3 131615 8fc27a e8716e 242e23 312321 e8916f 2fc79b c9ced6 2c302e e8716e 8fc27a e0b04a 7ea6d0 b394e6 6fbcb3 969d99 969d99 f29d9a b9daa9 f0d08c b4cbe6 d2c1f2 a6dbd4 f2f5f3', },
   'paper': { light: 'f7f4ec f0ece1 fcfaf5 ece7da 2b2a26 423f39 66635a e5e2da dad7d0 a8432d ffffff 33703c 972b2b e1e5d9 ecded7 cc6f50 0f9c7a 3d4451 423f39 a8362c 3f7a3e 8c6a1e 38608f 7e4a76 2b7676 66635a 66635a cd5a48 5f9250 a97b22 5580ae a06a96 43918b 1f1e1b', dark: '1b1a17 151411 242320 242320 e3e0d6 c7c3b6 9a9689 2c2b28 373532 e0866b 1b1a17 6fbf7d e87a72 262f24 362623 e8916f 2fc79b c9ced6 33312c e8786e 7fbf7c e0b24d 7ea6d6 c09ac0 6fc2bd 9a9689 9a9689 f19a90 a9d6a3 f0d08c b3cdeb d8bfd8 a9dfdb f7f4ec', },
 };
-const THEME_IDS = ['riffet', 'solarized', 'catppuccin', 'rose-pine', 'everforest', 'kiln', 'ink', 'sepia', 'moss', 'slate', 'pencil', 'celadon'];
-const THEME_NAMES = { riffet: 'Riffet', solarized: 'Solarized', catppuccin: 'Catppuccin', 'rose-pine': 'Rosé Pine', everforest: 'Everforest', kiln: 'Kiln', ink: 'Ink', sepia: 'Sepia', moss: 'Moss', slate: 'Slate', pencil: 'Pencil', celadon: 'Celadon' };
+const THEME_IDS = ['riffet', 'kiln', 'sepia', 'moss', 'slate', 'pencil'];
+const THEME_NAMES = { riffet: 'Riffet', kiln: 'Kiln', sepia: 'Sepia', moss: 'Moss', slate: 'Slate', pencil: 'Pencil' };
 const ROLE_KEYS = ['card', 'side', 'elev', 'bubble', 'fg', 'fg2', 'fg3', 'line', 'lineS', 'accent', 'accentFg', 'ok', 'del', 'dadd', 'ddel', 'claude', 'codex', 'cursor'];
 const finish = (p, mode) => {
   p.page = mode === 'light' ? mix(p.side, p.fg, .035) : mix(p.side, [0, 0, 0], .25);
@@ -1411,7 +1405,7 @@ function oklch(l, c, h) {
 // The visitor's settings. Anything left unset shows each step's example instead.
 const U3 = { seeds: [{ h: 285, r: .78 }, { h: 340, r: .55 }, { h: 45, r: .66 }], toolbar: {}, footer: {} };
 const M3 = dark ? 'dark' : 'light';
-const AUTO3 = ['riffet', 'solarized', 'kiln', 'catppuccin', 'everforest', 'rose-pine', 'ink'];
+const AUTO3 = THEME_IDS;
 const CHIPS3 = [...THEME_IDS, 'paper'];
 const A3 = { i: 0, q: 0, u: 0, now: 0, auto: 0, autoT: 0, chg: null, s: 1, colX: 0, vw: 1, vh: 1 };
 let u3v = 0;

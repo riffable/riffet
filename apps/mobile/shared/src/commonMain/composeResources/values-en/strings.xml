@@ -307,7 +307,6 @@
     <string name="pairing_discovering">Looking for Riffet on your local network…</string>
     <string name="pairing_discovered_servers">Servers found</string>
     <string name="settings_icon_pack">Interface icons</string>
-    <string name="settings_icon_pack_footnote">Enabled icon extensions are listed here too.</string>
     <string name="settings_icon_pack_loading">Loading icons…</string>
     <string name="settings_icon_pack_unavailable">The selected icon pack is unavailable. Using default icons and keeping your selection.</string>
     <string name="settings_general">General</string>
@@ -339,10 +338,6 @@
     <string name="settings_style_material">Material 3</string>
     <string name="settings_amoled">AMOLED black</string>
     <string name="settings_amoled_desc">Only in dark mode</string>
-    <string name="settings_new_session_page">New session page</string>
-    <string name="settings_new_session_mist">Mist</string>
-    <string name="settings_new_session_sky">Sky</string>
-    <string name="settings_new_session_scene">Scene</string>
     <string name="settings_surface_material">Surface material</string>
     <string name="settings_material_solid">Solid</string>
     <string name="settings_material_frosted">Frosted</string>

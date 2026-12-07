@@ -222,6 +222,21 @@ Mac：提供商和插件管理属 M 类，使用 Web 入口。已有会话的模
 - 设置页：`locations` 含 `settings` 的视图由「插件」详情弹窗里插件自己的页签承载（见上「插件详情」），仅在插件开启时加载；`BackendProfilesSection` 为所选 Agent 列出其插件（`declared.agentBackends` 含该 Agent）的设置页链接。页面用 `host.settingsPage.setDirty/setBusy` 向插件页面报告未保存与保存中，卸载时复位。
 - 访问：入口在 `defineWebPlugin` 里用 `access: { requests, settings }` 声明视图可调用的服务端路径前缀（以 `/api/` 开头）和可读写的 `/api/settings` 键；`host.request.get/post`、`host.settings.get/subscribe/update`（`useSettings()`）只放行已声明的部分，其余拒绝。内置入口是可信代码，这是安全带与清单，不是沙箱。`isUnavailable(error)` 识别插件关闭时的 503 `NATIVE_BACKEND_UNAVAILABLE`。
 
+## 离线图表
+
+`contributes.diagrams` 是静态声明。服务端安装时检查包内 IIFE，启用后由该服务器的注册表发布。单图文档沿用 Mermaid 的隔离 iframe：`sandbox allow-scripts`、SHA-256 散列授权的脚本、禁止访问 HTTP(S) 资源；启用 `wasm` 的声明加入 `'wasm-unsafe-eval'`。服务器按需要从包根目录读取脚本。同一别名由声明 ID 排序后排在第一位的插件处理，内置 Mermaid 始终优先。
+
+脚本在单图文档中从 URL fragment 读取 `source`、`language`、`id`、`scheme`、`color`、`background`、`line`、`accent`、`fontSize`，在 `#diagram` 里放入渲染结果。Web 从 iframe 的消息读取 `{ type: 'riffet-mermaid', id, status: 'ready' | 'error', svg?, width?, height? }`，成功时保留 SVG 图片。文件预览使用同一单图文档。嵌在 Markdown 或 Notebook 里的脚本从 `pre > code.language-<alias>` 读取源码，在原处写入图表，渲染失败时保留源码。可参考宿主的 `apps/server/src/previews/diagram-runtime.ts`。
+
+### 多服务器
+
+- 图表目录是 B 类服务端配置，图表处理的是 A 类会话和文件。扩展点在 `DECLARATION_SCOPES` 登记为 `object`，目录随对象的服务器读取。会话和文件继续沿用其服务器归属、合并列表、搜索和离线状态。
+- `GET /api/bootstrap` 提供轻量的 `diagrams`，列表流初始帧和 `integrations` 事件发送最新目录。Web 按对象归属走现有请求层打开 `GET /api/diagram?engine=<language>`，经链接策略为 `serve`。本地 `/diagram` 和 `/mermaid` 保持原路径。旧服务器的客户端回退到内置 Mermaid。
+- 服务端应用实例持有活跃声明、目录修订号和最近一个插件脚本及编码响应。插件启用、停用、重载、切换版本、卸载或服务器关闭时释放旧资源，旧修订号的渲染结果不进入新缓存。Web 按服务器目录的修订号区分图片，关闭链接时释放目录，图片沿用现有有界缓存。
+- 图表没有跨机对象编号、新的助理或 MCP 工具、通知或远程管理操作。安装、启用和卸载在插件所在服务器处理。
+
+Mac：W 类工作路径。Mac、iOS 和 Android 的原生会话围栏使用现有 Mermaid，走服务端渲染的文件预览可读取已启用的插件图表。
+
 ## 自定义视图
 
 非内置包（本地开发包和独立安装包）的 Web 视图不进入应用页面，在隔离的框架里运行，只经消息桥访问应用；内置包（画布、Cursor 设置页）仍用上面的应用内 SDK。包用 `entries.web` 给出一个打包好的单文件经典脚本（IIFE，不依赖任何外部加载），描述符的 `webEntry`（`{ path, integrity? }`，`integrity` 为 `sha256-<hex>`）和 `capabilities`（独立包取所选版本的授权，开发包取 manifest 所请求的，不需授权）交给客户端。
@@ -390,7 +405,7 @@ Mac：提供商和插件管理属 M 类，使用 Web 入口。已有会话的模
 
 **进程生命周期**：激活时启动，停用时先对子进程发 `dispose`（执行包登记的清理，至多约 5 秒），再结束进程。每个调用都有期限（激活 30 秒，模型目录 60 秒，状态 8 秒等），进程退出、协议错误或调用超时都使该插件失败：撤下它提供的功能，状态显示原因，依赖它的插件先关闭，管理功能不受影响，服务不受影响。已提交的激活失败后自动重启（2 / 10 / 60 秒，见「生命周期」），三次都失败则保持关闭，直到下一次显式开启或刷新。
 
-**本阶段支持的扩展点**：模型源、任务提供方、操作（含设备码登录）、命令（`Contributions.commands`）、头像风格（`Contributions.avatarStyles`）、状态、doctor 检查，以及静态声明（视图、外观、任务声明）。不支持的有：Agent 后端（声明了 `contributes.agentBackends` 的包在安装时被拒绝：「agent backends need a trusted package in this version」）、分享发布目标、运行时钩子。
+**本阶段支持的扩展点**：模型源、任务提供方、操作（含设备码登录）、命令（`Contributions.commands`）、头像风格（`Contributions.avatarStyles`）、状态、doctor 检查，以及静态声明（视图、外观、任务声明、离线图表）。不支持的有：Agent 后端（声明了 `contributes.agentBackends` 的包在安装时被拒绝：「agent backends need a trusted package in this version」）、分享发布目标、运行时钩子。
 
 - 模型源的 `resolve()` 是同步的，跨进程做不到，所以代理保存「每组 overrides 最近一次的结果」：`ModelSourceProvider` 增加可选的异步 `prepare(overrides)`，激活后对默认值预取，目录读取（`sourceCatalog`）前核心先 `await prepare`，缓存超过 60 秒的 `resolve` 在后台刷新。没有预取过的 overrides 先返回 `reason`「尚未准备好」，并触发一次预取。子进程返回的结果逐字段校验：地址只能是 http(s)，凭据只能是静态密钥，或持有 `process.exec` 时指向声明的可执行文件的 `command` 凭据（它会在沙箱外执行：Claude Code 的 `apiKeyHelper`、Codex 的 `auth.command`）；其他 `command` 凭据使该源返回 `reason`。声明了 `contributes.modelSources[].hosts` 的源另受地址限制：`endpoints[*].baseUrl`、`claudeBaseUrl`、`codexBaseUrl` 和描述里的 `defaultEndpoint` 的主机必须匹配声明，或是用户输入的地址（该次调用的档案 `apiEndpoint`、本包 `text` 设置中的 http(s) 地址），否则 `resolve` 返回 `reason`，地址不交给驱动；`defaultEndpoint` 不符时激活失败。未声明 `hosts` 的源保持原行为。`host.gateway.fetchModels` 由宿主按上面的出网规则建连，只跟随同一 origin 内的重定向。
 - 模型源的可选 `usage(overrides)` 通过 `modelSource.usage` RPC 返回 `NativeBackendUsage`。激活描述只在提供该方法时声明能力，宿主校验并投影账号窗口、余额和模型状态，不透传包的其他字段。额度使用 profile 自己的地址和凭据，与 CLI 登录账号分开；旧包省略此方法仍可正常提供模型。

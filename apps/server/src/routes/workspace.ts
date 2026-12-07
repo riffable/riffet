@@ -118,7 +118,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
   });
   app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file',async(request)=>{
     const file=await projectFile(request,request.query.path);
-    const preview=await workspace.preview(file.project,file.path,{allowOutside:allowOutsideRead(request.headers)});
+    const preview=await workspace.preview(file.project,file.path,{allowOutside:allowOutsideRead(request.headers),diagrams:deps.diagrams.declarations()});
     if(file.project.id===request.params.id)return preview;
     // The parent project still owns the preview tab. Preserve the absolute address for later reads.
     return {...preview,path:file.path,editable:false};
@@ -149,7 +149,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     const target=await projectFile(request,request.query.path);
     const allowOutside=allowOutsideRead(request.headers);
     const file=await workspace.rawFile(target.project,target.path,{allowOutside});
-    if(request.query.render==='preview'&&request.query.download!=='1'&&previewKind(file.name)==='media'){
+    if(request.query.render==='preview'&&request.query.download!=='1'&&previewKind(file.name,undefined,deps.diagrams.declarations())==='media'){
       // Streamed through a file-site address: the player runs in an opaque origin without the session cookie.
       const token=auth.issueFileSite(request,{projectId:target.project.id,root:path.dirname(file.path),only:file.name});
       const page=mediaPreviewPage(file.name,`../../../file-sites/${token}/${encodeURIComponent(file.name)}`,request.query);
@@ -165,7 +165,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
         if(target.project.id===request.params.id)return workspace.readPreviewImage(target.project,absolute,{allowOutside});
         const image=await resolveManagedWorktreePath(target.project.cwd,absolute,workspace.stateDir);
         return workspace.readPreviewImage(target.project,image);
-      });
+      },deps.diagrams);
       return reply.type('text/html; charset=utf-8').header('Content-Security-Policy',page.csp)
         .header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store').send(page.html);
     }
@@ -260,7 +260,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
       const page=await renderFilePreview(data,attachment.name,request.query,async source=>{
         if(!/^attachment:[a-f0-9-]{36}$/i.test(source))throw new AppError('INVALID_PATH','Attachment image references require an attachment id',400);
         return previewImageData((await workspace.readAttachment(source.slice('attachment:'.length))).data);
-      });
+      },deps.diagrams);
       return reply.type('text/html; charset=utf-8').header('Content-Security-Policy',page.csp)
         .header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store').send(page.html);
     }

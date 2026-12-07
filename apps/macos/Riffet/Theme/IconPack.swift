@@ -17,8 +17,10 @@ final class IconPack {
     nonisolated static let system = "sf-symbols"
     private static let defaultsKey = "riffet.icon-pack"
 
-    /// SF Symbols, then the generated packs: id and display name.
-    static let choices: [(id: String, title: String)] = [(system, "SF Symbols")] + IconSymbols.packs
+    static let choices: [(id: String, title: String)] = [
+        (system, "SF Symbols"),
+        (IconSymbols.riffetPack, "Riffet"),
+    ]
 
     /// The reader's pick; empty follows the interface style.
     var choice: String {
@@ -35,7 +37,8 @@ final class IconPack {
     private nonisolated static let published = OSAllocatedUnfairLock(initialState: system)
 
     private init() {
-        let stored = UserDefaults.standard.string(forKey: Self.defaultsKey) ?? ""
+        let saved = UserDefaults.standard.string(forKey: Self.defaultsKey) ?? ""
+        let stored = saved == "lucide" ? IconSymbols.riffetPack : saved
         choice = Self.choices.contains { $0.id == stored } ? stored : ""
         publish()
         observeStyle()
@@ -62,7 +65,7 @@ final class IconPack {
         return published.withLock { $0 }
     }
 
-    /// Which `<pack>.<key>` images exist; a pack id nothing generated (a stale preference) draws the system symbol.
+    /// Which `<pack>.<key>` images exist. Missing images fall back to the system symbol.
     private nonisolated static let installed = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
 
     /// The custom symbol standing in for an SF Symbol name, or nil to draw the system symbol: one dictionary lookup.

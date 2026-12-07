@@ -50,6 +50,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
   const palette = Object.fromEntries(THEME_ROLES.map(role => [role, '#242424']));
   const values = new Map([
     ['riffet.theme', 'dark'],
+    ['riffet.theme.id', 'solarized'],
     [selectionKey, JSON.stringify({ palette: pluginId })],
     ['riffet.appearance.cache.v1', JSON.stringify({
       catalog: {
@@ -109,19 +110,19 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     expect(call('invalid', { themeId: 'unlisted', mode: 'light' })).toEqual({ callId: 'invalid', error: 'unsupported' });
     expect(values.get('riffet.theme')).toBe('dark');
     deniedKey = selectionKey;
-    expect(call('rollback', { themeId: 'solarized', mode: 'light' })).toEqual({ callId: 'rollback', error: 'unavailable' });
+    expect(call('rollback', { themeId: 'kiln', mode: 'light' })).toEqual({ callId: 'rollback', error: 'unavailable' });
     expect(values.get('riffet.theme')).toBe('dark');
-    expect(values.has('riffet.theme.id')).toBe(false);
+    expect(values.get('riffet.theme.id')).toBe('solarized');
     expect(values.get(selectionKey)).toBe(JSON.stringify({ palette: pluginId }));
     deniedKey = undefined;
     values.set(selectionKey, JSON.stringify({ palette: pluginId, background: 'example.background/plain' }));
-    expect(call('change', { themeId: 'solarized' })).toMatchObject({ callId: 'change', result: { themeId: 'solarized', mode: 'dark' } });
-    expect(values.get('riffet.theme.id')).toBe('solarized');
+    expect(call('change', { themeId: 'kiln' })).toMatchObject({ callId: 'change', result: { themeId: 'kiln', mode: 'dark' } });
+    expect(values.get('riffet.theme.id')).toBe('kiln');
     expect(values.get('riffet.theme')).toBe('dark');
     expect(values.get(selectionKey)).toBe(JSON.stringify({ palette: APPEARANCE_DEFAULT, background: 'example.background/plain' }));
     expect(call('unsafe-undo', { undo: true })).toEqual({ callId: 'unsafe-undo', error: 'unsupported' });
     const finalReceipt = call('read-again', {});
-    expect(finalReceipt).toMatchObject({ callId: 'read-again', result: { themeId: 'solarized', mode: 'dark' } });
+    expect(finalReceipt).toMatchObject({ callId: 'read-again', result: { themeId: 'kiln', mode: 'dark' } });
     expect(finalReceipt).not.toHaveProperty('result.activePaletteId');
     expect(finalReceipt).toMatchObject({ result: {
       display: { textSize: 'standard', density: 'standard', cornerStyle: 'compact', terminalFontSize: 12.5 },
@@ -145,7 +146,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     expect(values.has('riffet.display')).toBe(false);
     deniedKey = undefined;
     expect(call('display', { textSize: 'large', cornerStyle: 'sharp', terminalFontSize: 14, terminalPaddingVertical: 4, codeTheme: 'monochrome' })).toMatchObject({
-      callId: 'display', result: { themeId: 'solarized', mode: 'dark', display: {
+      callId: 'display', result: { themeId: 'kiln', mode: 'dark', display: {
         textSize: 'large', cornerStyle: 'sharp', terminalFontSize: 14, terminalPaddingVertical: 4, codeTheme: 'monochrome', density: 'standard',
       } },
     });
@@ -158,11 +159,11 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     });
     expect(call('again', { undo: true })).toEqual({ callId: 'again', error: 'unsupported' });
     call('mode', { mode: 'system' });
-    expect(call('mode-undo', { undo: true })).toMatchObject({ result: { undone: true, mode: 'dark', themeId: 'solarized' } });
+    expect(call('mode-undo', { undo: true })).toMatchObject({ result: { undone: true, mode: 'dark', themeId: 'kiln' } });
     call('theme', { themeId: 'riffet' });
-    values.set('riffet.theme.id', 'catppuccin');
+    values.set('riffet.theme.id', 'moss');
     expect(call('conflicting-undo', { undo: true })).toEqual({ callId: 'conflicting-undo', error: 'conflict' });
-    expect(values.get('riffet.theme.id')).toBe('catppuccin');
+    expect(values.get('riffet.theme.id')).toBe('moss');
     dispose();
     expect(needsWorkbenchDocumentReload()).toBe(false);
     const reconnect = connectWorkbenchAppearance();

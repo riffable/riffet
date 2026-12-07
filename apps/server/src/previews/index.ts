@@ -5,12 +5,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILTIN_DIAGRAM_LANGUAGES } from '../../../../packages/contracts/src/plugins.js';
+import type { DiagramAssets } from '../diagram-assets.js';
 import { AppError } from '../errors.js';
-import { browserScript, pdfFonts, mathStyles } from './browser-assets.js';
+import { browserScript, mathStyles } from './browser-assets.js';
 import { contentPreviewPage } from './content.js';
-import { convertsToPdf, officePdf } from './office-convert.js';
 import { escapeHtml, inlineScript, previewDocument, previewTheme, scriptHash, scriptJson, type PreviewTheme, type PreviewQuery } from './document.js';
-import { decodePreviewText, diagramLanguage, extensionOf, MAX_PREVIEW_FILE_BYTES, previewKind, type PreviewKind } from './formats.js';
+import { decodePreviewText, diagramLanguage, downloadOnlyPreview, extensionOf, MAX_PREVIEW_FILE_BYTES, previewKind, type PreviewKind } from './formats.js';
 
 type Parsed = { body: string; styles?: string; scripts?: string[]; asset?: 'structured'; data?: unknown; images?: { token: string; sources: string[] }[] };
 type Input = { data: Uint8Array; name: string; kind: PreviewKind; theme: PreviewTheme; databasePath?: string };
@@ -71,10 +72,15 @@ let cachedBytes = 0;
 
 /** A short, bounded cache avoids parsing twice when a client validates a document before loading
  * its isolated HTTP frame. Callers still resolve scope and read the current bytes on every request. */
-export async function renderFilePreview(data: Buffer, name: string, query: PreviewQuery = {}, resource?: Resource): Promise<Page> {
+export async function renderFilePreview(data: Buffer, name: string, query: PreviewQuery = {}, resource?: Resource, diagrams?: DiagramAssets): Promise<Page> {
   if (data.byteLength > MAX_PREVIEW_FILE_BYTES) throw new AppError('PREVIEW_TOO_LARGE', 'Preview exceeds the 32 MB limit; download the original file', 413, undefined, { limit: '32 MB' });
-  const kind = previewKind(name, data);
-  if (resource && (kind === 'markdown' || kind === 'notebook')) return renderUncached(data, name, query, resource);
+  const kind = previewKind(name, data, diagrams?.declarations());
+  // Plugin-generated HTML follows the live registry and never enters the shared preview cache.
+  const isDocument = kind === 'markdown' || kind === 'notebook';
+  const hasPluginDiagrams = Boolean(diagrams?.declarations().length);
+  if ((isDocument && (resource || hasPluginDiagrams)) || (kind === 'diagram' && hasPluginDiagrams)) {
+    return renderUncached(data, name, query, resource, diagrams);
+  }
   const key = createHash('sha256').update(data).update(JSON.stringify([name, previewTheme(query)])).digest('base64url');
   const current = pages.get(key);
   if (current) {
@@ -114,27 +120,25 @@ function mediaPage(name: string, src: string, theme: PreviewTheme): Page {
   return previewDocument(`<main class="media"><${tag} controls preload="metadata" playsinline src="${escapeHtml(src)}"></${tag}></main>`, theme, [], '', name, undefined, { selection: false });
 }
 
-async function renderUncached(data: Buffer, name: string, query: PreviewQuery = {}, resource?: Resource): Promise<Page> {
+async function renderUncached(data: Buffer, name: string, query: PreviewQuery = {}, resource?: Resource, diagrams?: DiagramAssets): Promise<Page> {
   if (data.byteLength > MAX_PREVIEW_FILE_BYTES) throw new AppError('PREVIEW_TOO_LARGE', 'Preview exceeds the 32 MB limit; download the original file', 413, undefined, { limit: '32 MB' });
-  const kind = previewKind(name, data);
+  const kind = previewKind(name, data, diagrams?.declarations());
   const theme = previewTheme(query);
   const extension = extensionOf(name);
+  if (kind === 'pdf' || (kind !== 'diagram' && downloadOnlyPreview(name))) throw new AppError('UNSUPPORTED_PREVIEW', 'Open or download the original file to view this format', 415);
   if (kind === 'html') return contentPreviewPage(decodePreviewText(data) ?? '', 'html', theme);
   if (kind === 'diagram') {
+    const language = diagramLanguage(name, diagrams?.declarations()) ?? 'mermaid';
     const { renderDiagramPage } = await import('../diagram-assets.js');
-    const page = await renderDiagramPage(diagramLanguage(name));
-    const params = new URLSearchParams({ source: decodePreviewText(data) ?? '', language: diagramLanguage(name), scheme: theme.dark ? 'dark' : 'light', color: theme.foreground, background: theme.background, line: theme.line, accent: theme.accent });
+    const page = diagrams ? await diagrams.renderDiagramPage(language) : await renderDiagramPage();
+    const source = decodePreviewText(data) ?? '';
+    if (!page) return previewDocument(`<main><pre>${escapeHtml(source.slice(0, 512 * 1024))}</pre></main>`, theme, [], '', name);
+    const params = new URLSearchParams({ source, language, scheme: theme.dark ? 'dark' : 'light', color: theme.foreground, background: theme.background, line: theme.line, accent: theme.accent });
     const script = inlineScript(`location.hash=${scriptJson(params.toString())};`);
     // The fragment is populated before the renderer starts, without a second authenticated request.
-    return { html: page.html.replace('<head>', `<head><script>${script}</script>`), csp: page.csp.replace('script-src ', `script-src ${scriptHash(script)} `) };
-  }
-  if ((kind === 'document' || kind === 'presentation') && convertsToPdf(extension)) {
-    // Laid out by LibreOffice when the server has it; otherwise, or when it fails, the extracted text below.
-    const pdf = await officePdf(data, name);
-    if (pdf) return previewDocument('<main id="preview"></main>', theme, [await browserScript('pdf')], '', name, { data: pdf.toString('base64'), name, extension: 'pdf', theme, assets: await pdfFonts() });
-  }
-  if (kind === 'pdf' || kind === 'model') {
-    return previewDocument('<main id="preview"></main>', theme, [await browserScript(kind)], '', name, { data: data.toString('base64'), name, extension, theme, ...(kind === 'pdf' ? { assets: await pdfFonts() } : {}) });
+    const csp = page.csp.replace('script-src ', `script-src ${scriptHash(script)} `);
+    const html = page.html.replace(page.csp, csp).replace('<body>', () => `<body><script>${script}</script>`);
+    return { html, csp };
   }
   if (kind === 'media') return mediaPage(name, `data:${mediaMime[extension]};base64,${data.toString('base64')}`, theme);
   if (kind === 'font') {
@@ -173,17 +177,34 @@ async function renderUncached(data: Buffer, name: string, query: PreviewQuery = 
     result.body = result.body.replace(/riffet-preview-image-[a-f0-9]{32}/g, token => embeddedByToken.get(token) ?? 'data:,');
   }
   const scripts = [...(result.scripts ?? [])];
-  if (result.asset) scripts.push(await browserScript(result.asset));
+  if (result.asset) scripts.push(await browserScript());
+  let diagramWasm = false;
+  let hasDiagramScript = false;
   if (kind === 'markdown' || kind === 'notebook') {
-    const aliases: Record<string, string> = { mermaid: 'mermaid', mmd: 'mermaid', dot: 'dot', graphviz: 'dot', gv: 'dot', plantuml: 'plantuml', puml: 'plantuml', uml: 'plantuml', wsd: 'plantuml', d2: 'd2', vega: 'vega', 'vega-lite': 'vega', vegalite: 'vega', vl: 'vega' };
-    const engines = [...new Set([...result.body.matchAll(/<code\b[^>]*class="language-([\w-]+)"/gi)].map(match => aliases[match[1]!.toLowerCase()]).filter(Boolean))];
+    const fences = new Set<string>();
+    for (const match of result.body.matchAll(/<code\b[^>]*class="language-([a-z0-9-]+)"/gi)) fences.add(match[1]!.toLowerCase());
+    const engines = (diagrams?.declarations() ?? []).filter(item => item.languages.some(language => fences.has(language))).map(item => item.languages[0]!);
+    if (BUILTIN_DIAGRAM_LANGUAGES.some(language => fences.has(language))) engines.unshift('mermaid');
     if (engines.length) {
-      const { renderDiagramScript } = await import('../diagram-assets.js');
-      scripts.push(...await Promise.all(engines.map(engine => renderDiagramScript(engine!))));
+      const renderDiagramScript = diagrams?.renderDiagramScript ?? (async () => {
+        const builtin = await import('../diagram-assets.js');
+        return { script: await builtin.renderDiagramScript(), wasm: false };
+      });
+      let bytes = Buffer.byteLength(result.body);
+      for (const language of engines) {
+        const renderer = await renderDiagramScript(language);
+        if (!renderer) continue;
+        const size = Buffer.byteLength(renderer.script);
+        if (bytes + size > MAX_PREVIEW_FILE_BYTES) continue;
+        bytes += size;
+        scripts.push(renderer.script);
+        hasDiagramScript = true;
+        diagramWasm ||= renderer.wasm;
+      }
     }
   }
   const styles = (result.body.includes('class="katex') ? await mathStyles() : '') + (result.styles ?? '');
-  const page = previewDocument(result.body, theme, scripts, styles, name, result.data);
+  const page = previewDocument(result.body, theme, scripts, styles, name, result.data, { wasm: diagramWasm, diagram: hasDiagramScript });
   if (Buffer.byteLength(page.html) > MAX_PREVIEW_FILE_BYTES) throw new AppError('PREVIEW_TOO_LARGE', 'Rendered preview exceeds the 32 MB limit; download the original file', 413, undefined, { limit: '32 MB' });
   return page;
 }

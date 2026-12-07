@@ -59,12 +59,9 @@ msgid "⏸ 待确认 · {name} — {APP_TITLE}"
 msgstr "⏸ Waiting for confirmation · {name} — {APP_TITLE}"
 
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "下载"
 msgstr "Download"
-
-#: src/lib/themes.ts
-msgid "中性纸底与墨水蓝。"
-msgstr "Neutral paper and ink blue."
 
 #: src/lib/stats-format.ts
 msgctxt "common-status-interrupted"
@@ -136,10 +133,6 @@ msgstr "Today"
 msgctxt "common-metric-sessions"
 msgid "会话"
 msgstr "Sessions"
-
-#: src/lib/themes.ts
-msgid "低饱和绿色系，暖而沉稳。"
-msgstr "Muted greens, warm and calm."
 
 #: src/lib/theme-role-labels.ts
 msgid "侧栏"
@@ -320,6 +313,10 @@ msgstr "Chart 7"
 msgid "图表 8"
 msgstr "Chart 8"
 
+#: src/components/PdfPreview.tsx
+msgid "在新标签页打开"
+msgstr "Open in new tab"
+
 #: src/lib/extensions.ts
 msgid "在这里编写操作说明。"
 msgstr "Write instructions here."
@@ -337,10 +334,6 @@ msgstr "Externally maintained"
 #: src/lib/stats-format.ts
 msgid "失败"
 msgstr "Failed"
-
-#: src/lib/themes.ts
-msgid "奶油纸底与墨绿黑，为长时间阅读设计。"
-msgstr "Cream paper with deep green-black ink, made for long reading sessions."
 
 #: src/lib/theme-role-labels.ts
 msgid "字符串"
@@ -544,6 +537,7 @@ msgid "无法读取密钥"
 msgstr "Couldn't read the key"
 
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "无法预览此文件"
 msgstr "Can't preview this file"
 
@@ -559,10 +553,6 @@ msgstr "Yesterday {time}"
 msgctxt "secret-visibility"
 msgid "显示"
 msgstr "Show"
-
-#: src/lib/themes.ts
-msgid "暖紫玫瑰调，低饱和的纸感配色。"
-msgstr "Warm rose-purple in muted, paper-like tones."
 
 #: src/lib/themes.ts
 msgid "暖象牙底与黏土橙。"
@@ -599,10 +589,6 @@ msgstr "The command-line tool required for publishing isn't installed"
 #: src/components/PairingQrScanner.tsx
 msgid "未识别到配对二维码"
 msgstr "No pairing QR code found"
-
-#: src/lib/themes.ts
-msgid "柔和的低对比紫调，适合暗光环境。"
-msgstr "Soft, low-contrast purple for low light."
 
 #: src/lib/theme-role-labels.ts
 msgctxt "code-syntax-role-tag"
@@ -914,10 +900,6 @@ msgstr "Cyan"
 #: src/lib/app-icon.ts
 msgid "青柠"
 msgstr "Lime"
-
-#: src/lib/themes.ts
-msgid "青瓷纸底与深青。"
-msgstr "Celadon paper and deep teal."
 
 #: src/lib/app-icon.ts
 msgid "青色"

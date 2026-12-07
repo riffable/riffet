@@ -378,7 +378,7 @@ fun RiffetApp(
     val preferences = remember { createAppPreferences() }
     var themeMode by remember { mutableStateOf(preferences.themeMode()) }
     // The palette is its own preference, not a fourth `ThemeMode`: "follow the system" picks the mode
-    // only, so a reader on a Solarized phone still gets Solarized after dark.
+    // only, so the chosen palette still applies after dark.
     //
     // The stored value is a plain string, not a [ThemeId]: the picker also lists themes from the
     // server's shared library, which this build cannot enumerate. An id that does not resolve paints
@@ -646,7 +646,7 @@ fun RiffetApp(
                                                 onDisconnected = disconnected,
                                                 operationScope = scope,
                                                 connectionOperation = navigation.connectionOperation,
-                                                cover = rememberSettingsCover(store, api, navigation.projectId, serverPreferences),
+                                                cover = rememberSettingsCover(store, api),
                                                 onSettingsSaved = store::applySavedSettings,
                                                 onProfilesChanged = store::invalidateBackendCatalog,
                                             )
@@ -1598,20 +1598,16 @@ private fun homeProjectOf(list: riffet.ui.state.SessionListState, requested: Str
         ?: live.firstOrNull()
 }
 
-/**
- * What the settings home's cover names (mobile.md §2.4): the connected server, whether it answers, and the project
- * whose colour 画面 paints, the one the new-session page opens on. Changes only when one of those does.
- */
+/** The connected server and whether it answers, shown on the settings cover (mobile.md §2.4). */
 @Composable
-private fun rememberSettingsCover(store: SessionStore, api: RiffetApi?, projectId: String?, preferences: AppPreferences): riffet.ui.settings.SettingsCoverInfo {
+private fun rememberSettingsCover(store: SessionStore, api: RiffetApi?): riffet.ui.settings.SettingsCoverInfo {
     fun cover(list: riffet.ui.state.SessionListState): riffet.ui.settings.SettingsCoverInfo {
         val server = list.servers.firstOrNull { it.self == true }?.name
             ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/').orEmpty()
-        val project = homeProjectOf(list, projectId, preferences.string(PreferenceKeys.PROJECT))
-        return riffet.ui.settings.SettingsCoverInfo(server, !list.unreachable, project?.name)
+        return riffet.ui.settings.SettingsCoverInfo(server, !list.unreachable)
     }
-    val flow = remember(store, api, projectId) { store.list.map(::cover).distinctUntilChanged() }
-    return flow.collectAsState(initial = remember(store, api, projectId) { cover(store.list.value) }).value
+    val flow = remember(store, api) { store.list.map(::cover).distinctUntilChanged() }
+    return flow.collectAsState(initial = remember(store, api) { cover(store.list.value) }).value
 }
 
 /** The full-screen project panels a session can open. */

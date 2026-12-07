@@ -84,14 +84,9 @@
     <string name="session_files">Files</string>
     <string name="session_terminal">Terminal</string>
     <string name="session_last_change_failed">Last change failed: %1$s</string>
-    <string name="session_project">Project</string>
     <string name="session_project_with_worktree">%1$s (Worktree)</string>
     <string name="session_tag_separator">,</string>
-    <string name="session_directory">Directory</string>
-    <string name="session_branch">Branch</string>
     <string name="session_tags">Tags</string>
-    <string name="session_created">Created</string>
-    <string name="session_recent_activity">Last activity</string>
     <string name="session_details">Details</string>
     <string name="session_rename">Rename</string>
     <string name="session_unpin">Unpin</string>
@@ -162,14 +157,6 @@
     <string name="session_projects_recent">Recent</string>
     <string name="session_projects_every">All</string>
     <string name="session_projects_running">%1$d running</string>
-    <string name="session_sky_history">%1$d in all · latest %2$s</string>
-    <string name="session_place_running">running</string>
-    <string name="session_place_running_count">%1$d running</string>
-    <string name="session_place_all">All projects</string>
-    <plurals name="session_sky_running_label">
-        <item quantity="one">session running</item>
-        <item quantity="other">sessions running</item>
-    </plurals>
     <string name="session_messages_count">Messages · %1$s</string>
     <string name="session_hit_user">You</string>
     <string name="session_hit_tool">Tool</string>

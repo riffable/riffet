@@ -231,7 +231,7 @@ struct ProjectFilePage: View {
             guard !Task.isCancelled else { return }
             preview = result
             let site = !isMarkdown && ["html", "htm"].contains((result.path as NSString).pathExtension.lowercased()) && !result.binary
-            renderHTML = !isMarkdown && (result.render != nil || site) && targetLine == nil
+            renderHTML = !isMarkdown && ((result.render != nil && result.render?.kind != "pdf") || site) && targetLine == nil
             if let kind = result.render?.kind, Self.nativeKinds.contains(kind), targetLine == nil,
                let url = workbench.resources.fileURL(projectID: project.id, path: result.path),
                let file = try? await workbench.resources.file(for: url, name: (result.path as NSString).lastPathComponent) {
@@ -291,7 +291,7 @@ struct ProjectFilePage: View {
 }
 
 /// A downloaded file in its own temporary folder, removed when the page lets go of it.
-private final class ProjectTempCopy {
+final class ProjectTempCopy {
     let url: URL
     init(url: URL) { self.url = url }
     deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

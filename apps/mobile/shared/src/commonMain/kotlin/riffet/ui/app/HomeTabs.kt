@@ -169,9 +169,6 @@ internal class TabChrome {
     /** How far the bar has opened over a docked composer: 0 folded beside it, 1 open. Read while drawing. */
     var dockOpen: State<Float>? = null
         internal set
-
-    /** Whether the active tab root draws its own scene to the bottom edge ([ClaimScenicPage]). */
-    val scenic = ScenicPageClaim()
 }
 
 internal val LocalTabChrome = staticCompositionLocalOf<TabChrome?> { null }
@@ -601,8 +598,6 @@ internal fun HomeShell(
                         merge = { merge.value },
                         position = { latestPosition() },
                         onUnfold = { navOpen = true },
-                        // A page that draws its scene to the bottom edge is not faded into the bar.
-                        pageFade = !chrome.scenic.claimed,
                         // The page is padded off the gesture bar; the bar's colour runs under it anyway.
                         modifier = Modifier
                             .then(if (barShown) Modifier.snackbarBottomBar() else Modifier.leaving())

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { crc32, createDeflateRaw } from 'node:zlib';
 import { AppError } from '../errors.js';
+import { downloadOnlyPreview } from '../previews/formats.js';
 
 const MAX_ARCHIVE_ENTRIES = 20_000;
 const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024;
@@ -44,7 +45,7 @@ export function rawFileType(name: string, sample: Buffer): RawFileType {
   const ext = path.extname(name).slice(1).toLowerCase();
   const known = INLINE_TYPES[ext];
   if (known) return { contentType: known, inline: true };
-  if (!sample.includes(0)) return { contentType: 'text/plain; charset=utf-8', inline: true };
+  if (!downloadOnlyPreview(name) && !sample.includes(0)) return { contentType: 'text/plain; charset=utf-8', inline: true };
   return { contentType: 'application/octet-stream', inline: false };
 }
 

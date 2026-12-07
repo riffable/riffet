@@ -20,17 +20,11 @@ export const WEB_DISPLAY_OPTIONS = {
 /** Built-in Web theme names, in the appearance picker's order. Palettes live in the Web stylesheet. */
 export const WEB_BUILTIN_THEMES = [
   { id: DEFAULT_WEB_THEME_ID, name: 'Riffet' },
-  { id: 'solarized', name: 'Solarized' },
-  { id: 'catppuccin', name: 'Catppuccin' },
-  { id: 'rose-pine', name: 'Rosé Pine' },
-  { id: 'everforest', name: 'Everforest' },
   { id: 'kiln', name: 'Kiln' },
-  { id: 'ink', name: 'Ink' },
   { id: 'sepia', name: 'Sepia' },
   { id: 'moss', name: 'Moss' },
   { id: 'slate', name: 'Slate' },
   { id: 'pencil', name: 'Pencil' },
-  { id: 'celadon', name: 'Celadon' },
 ] as const;
 
 /**

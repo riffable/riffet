@@ -16,6 +16,7 @@ import { createNavStore, STORAGE_KEYS, type NavState } from './navStore';
 import { createSettingsStore } from './settingsStore';
 import { createUiStore, paintPaneWidth, PANEL_DEFAULT, SIDEBAR_DEFAULT, SUBAGENT_DEFAULT, type UiState } from './uiStore';
 import { createWorkspaceStore } from '../workspace/workspaceStore';
+import { DiagramListsContext } from '@/lib/diagram-catalog';
 import { useStore } from '@/lib/store';
 import type { SessionAction } from '../Sidebar';
 
@@ -82,7 +83,7 @@ export type WorkbenchStores = ReturnType<typeof createWorkbenchStores>;
 const StoresContext = createContext<WorkbenchStores | undefined>(undefined);
 
 export function StoresProvider({ stores, children }: { stores: WorkbenchStores; children: ReactNode }) {
-  return <StoresContext.Provider value={stores}>{children}</StoresContext.Provider>;
+  return <StoresContext.Provider value={stores}><DiagramListsContext.Provider value={stores.lists}>{children}</DiagramListsContext.Provider></StoresContext.Provider>;
 }
 
 export function useStores(): WorkbenchStores {

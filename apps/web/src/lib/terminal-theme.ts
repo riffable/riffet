@@ -33,7 +33,7 @@ export function resolveTerminalFontFamily(choice: string): string {
  * A terminal theme built from the palette that is actually on screen.
  *
  * The surface, ink, cursor and selection come from the same CSS custom properties every other
- * surface uses, read back from the root element — so picking Solarized moves the terminal with the
+ * surface uses, read back from the root element — so picking Kiln moves the terminal with the
  * rest of the app instead of leaving a GitHub-coloured pane behind. Only the 16 ANSI slots are
  * curated (`scripts/theme-ansi.ts` explains why they are a separate contract).
  *

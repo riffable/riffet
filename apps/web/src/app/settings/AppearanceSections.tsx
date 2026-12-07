@@ -240,7 +240,7 @@ export function ThemeSection() {
           </button>
         </div>
         {/* Upstream credits sit under the gallery rather than in the cards, so every card is one line. */}
-        <p className="pb-3.5 text-xs text-fg-3"><Trans>配色来源：{credits}</Trans></p>
+        {credits && <p className="pb-3.5 text-xs text-fg-3"><Trans>配色来源：{credits}</Trans></p>}
       </Group>
       <Group title={t`代码高亮`}>
         <Row title={t`风格`}>

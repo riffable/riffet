@@ -38,10 +38,3 @@ Package.resolved or RiffetKit's Kotlin dependencies contain a library this file 
 | Inter (variable) | `Fonts/InterVariable.ttf` | 4.1 | OFL-1.1 | https://github.com/rsms/inter | `Licenses/Inter.txt` |
 | JetBrains Mono (variable) | `Fonts/JetBrainsMono-Variable.ttf` | 2.304 | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono | `Licenses/JetBrainsMono.txt` |
 | Lucide icons, in `Icons.xcassets` | `lucide-react` | package.json | ISC | https://github.com/lucide-icons/lucide | `Licenses/lucide.txt` |
-| Phosphor Icons, in `Icons.xcassets` | `@phosphor-icons/react` | package.json | MIT | https://github.com/phosphor-icons/react | `Licenses/phosphor.txt` |
-| Tabler Icons, in `Icons.xcassets/tabler` | `tabler-icons` | 3.35.0 | MIT | https://github.com/tabler/tabler-icons | `Licenses/tabler.txt` |
-| Material Symbols, in `Icons.xcassets/material-symbols` | `material-symbols` | apps/mobile/shared/NOTICE | Apache-2.0 | https://github.com/google/material-design-icons | `Licenses/material-symbols.txt` |
-| Fluent System Icons, in `Icons.xcassets/fluent` | `@fluentui/svg-icons` | 1.1.345 | MIT | https://github.com/microsoft/fluentui-system-icons | `Licenses/fluent.txt` |
-| Octicons, in `Icons.xcassets/octicons` | `@primer/octicons` | 19.42.0 | MIT | https://github.com/primer/octicons | `Licenses/octicons.txt` |
-| Material Design Icons, in `Icons.xcassets/mdi` | `@mdi/svg` | 7.4.47 | Pictogrammers Free License (Apache-2.0) | https://github.com/Templarian/MaterialDesign | `Licenses/mdi.txt` |
-| Remix Icon, in `Icons.xcassets/remix` | `remixicon` | 4.6.0 | Apache-2.0 | https://github.com/Remix-Design/RemixIcon | `Licenses/remix.txt` |

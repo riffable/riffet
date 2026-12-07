@@ -53,14 +53,30 @@ internal fun Color.toOklch(): Triple<Float, Float, Float> {
     return Triple(lightness.toFloat(), sqrt(a * a + bb * bb).toFloat(), hue.toFloat())
 }
 
+/** Colour components used to interpolate the settings paper gradient. */
+@Immutable
+internal class Oklab(private val l: Float, private val a: Float, private val b: Float) {
+    fun mix(other: Oklab, t: Float) = Oklab(l + (other.l - l) * t, a + (other.a - a) * t, b + (other.b - b) * t)
+
+    fun color(): Color = oklab(l, a, b)
+}
+
+internal fun Color.toOklab(): Oklab {
+    val (lightness, chroma, hue) = toOklch()
+    return oklchToOklab(lightness, chroma, hue)
+}
+
 /** An sRGB colour from OKLCH, clipped into the gamut channel by channel. */
-internal fun oklch(lightness: Float, chroma: Float, hue: Float): Color {
+internal fun oklch(lightness: Float, chroma: Float, hue: Float): Color =
+    oklchToOklab(lightness, chroma, hue).color()
+
+private fun oklchToOklab(lightness: Float, chroma: Float, hue: Float): Oklab {
     val radians = hue * PI / 180
-    return oklab(lightness, (chroma * cos(radians)).toFloat(), (chroma * sin(radians)).toFloat())
+    return Oklab(lightness, (chroma * cos(radians)).toFloat(), (chroma * sin(radians)).toFloat())
 }
 
 /** An sRGB colour from OKLab, clipped into the gamut channel by channel. */
-internal fun oklab(lightness: Float, a: Float, b: Float): Color {
+private fun oklab(lightness: Float, a: Float, b: Float): Color {
     val l = (lightness + 0.3963377774 * a + 0.2158037573 * b).pow(3)
     val m = (lightness - 0.1055613458 * a - 0.0638541728 * b).pow(3)
     val s = (lightness - 0.0894841775 * a - 1.2914855480 * b).pow(3)
@@ -82,7 +98,7 @@ private fun Double.encoded(): Float {
  * A disc of radius [disc] blurred by a Gaussian of [sigma] (both as fractions of the gradient's radius), as
  * radial gradient stops: what CSS's `filter: blur()` makes of a filled circle, with the tail trimmed to reach zero
  * at the edge. The colour stays and only the alpha falls, so the gradient cannot band in hue. The soft lights of
- * the new-session page (雾面's glow, 天空's sun and moon) are drawn with these: no blur pass, no offscreen layer.
+ * the new-session page are drawn with these: no blur pass, no offscreen layer.
  */
 internal fun blurredDisc(color: Color, disc: Float, sigma: Float): Array<Pair<Float, Color>> {
     val scale = 1f / (sigma * sqrt(2f))

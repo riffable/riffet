@@ -151,25 +151,3 @@ internal class MistGlowRecipe(
     val lightness: Float, val chroma: Float, val hueShift: Float,
     val driftX: Float, val driftY: Float, val driftPeriod: Float, val breathPeriod: Float,
 )
-
-/** One soft light of 画面's field (mobile-styles.ts `PlaceGlowLayer`): chroma scales with the project's vividness. */
-@Immutable
-internal class PlaceGlowRecipe(
-    val dx: Float, val dy: Float, val size: Float, val blur: Float, val opacity: Float,
-    val lightness: Float, val chroma: Float, val hueShift: Float,
-)
-
-/** An OKLCH colour as the design tokens write it: lightness 0–1, chroma, hue in degrees. */
-@Immutable
-internal class Oklch(val l: Float, val c: Float, val h: Float)
-
-/** One moment of 天空's sky (mobile-styles.ts `SkyKeyframe`); positions are on the 347 × 754 dp design frame. */
-@Immutable
-internal class SkyKeyframe(
-    val sky: List<Oklch>,
-    val sunX: Float, val sunY: Float, val sunScale: Float,
-    val halo: Oklch, val haloAlpha: Float, val core: Oklch, val coreAlpha: Float,
-    val horizon: Oklch, val horizonAlpha: Float, val stars: Float, val mist: Float,
-    val mountains: List<Oklch>, val haze: Oklch,
-    val horse: Oklch,
-)

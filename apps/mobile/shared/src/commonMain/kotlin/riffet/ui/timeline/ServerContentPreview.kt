@@ -43,10 +43,10 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet_mobile.shared.generated.resources.*
 
 internal val contentPreviewLanguages = setOf("html", "htm", "svg")
-internal val diagramLanguages = setOf("mermaid", "mmd", "dot", "graphviz", "gv", "plantuml", "puml", "uml", "wsd", "d2", "vega", "vega-lite", "vegalite", "vl")
+internal val diagramLanguages = setOf("mermaid", "mmd")
 
 /**
- * A renderer page (`/diagram?engine=…`) is the same for every block of that engine — the source
+ * A renderer page (such as `/mermaid`) is the same for every block using it — the source
  * travels in the frame's hash — and is megabytes of script. Each block used to fetch, decode and
  * escape it again on the main thread whenever its row came back into view. Keep the escaped page:
  * always the newest, older ones while they fit half the phone's text budget.
@@ -59,11 +59,11 @@ private object RendererShells {
         CacheRegistry.register(RegisteredCache("renderer-pages", TEXT_CACHE_BYTES_PHONE / 2, ::bytes) { clear() })
     }
 
-    suspend fun escaped(path: String, parameters: List<Pair<String, String>>): String = lock.withLock {
-        val key = (RiffetImageAuth.baseUrl() ?: "") + path + parameters
+    suspend fun escaped(path: String): String = lock.withLock {
+        val key = (RiffetImageAuth.baseUrl() ?: "") + path
         pages.remove(key)?.let { pages[key] = it; return it }
-        val page = fetchServerPreview(path, parameters)
-        val escaped = withContext(Dispatchers.Default) { htmlAttribute(page) }  // compose-pitfalls: allow the renderer page is escaped once per engine; the block holds its 320dp
+        val page = fetchServerPreview(path)
+        val escaped = withContext(Dispatchers.Default) { htmlAttribute(page) }  // compose-pitfalls: allow the renderer page is escaped once per renderer page; the block holds its 320dp
         pages[key] = escaped
         while (pages.size > 1 && bytes() > TEXT_CACHE_BYTES_PHONE / 2) pages.remove(pages.keys.first())
         escaped
@@ -102,7 +102,7 @@ internal fun ServerContentPreview(path: String, source: String? = null, language
             html = if (source != null && language != null) {
                 val fragment = (theme + listOf("source" to source, "language" to language)).joinToString("&") { (key, value) -> "${key.encodeURLParameter()}=${value.encodeURLParameter()}" }
                 val encoded = RiffetJson.instance.encodeToString("#" + fragment).replace("<", "\\u003c")
-                val shell = RendererShells.escaped(path, if (path == "/diagram") listOf("engine" to language) else emptyList())
+                val shell = RendererShells.escaped(path)
                 withContext(Dispatchers.Default) { htmlPreviewFrame(htmlAttribute("<script>location.hash=$encoded;</script>") + shell, interactive = true, generated = true) }  // compose-pitfalls: allow the preview box keeps its fixed 320dp while the page is built
             } else {
                 val page = fetchServerPreview(path, parameters + theme + ("render" to "preview"))

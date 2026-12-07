@@ -1,6 +1,6 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { SYNC_BUDGET, type AgentMember, type ClientAccess, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkItemSummary } from '@contracts';
+import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkItemSummary } from '@contracts';
 import { apiFor, etagRevision, isUnreachable, listsStreamUrl, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
 import { entryListCache, type ListCache } from '@/lib/list-cache';
 import { emitPluginData } from '@/lib/plugin-data-events';
@@ -40,6 +40,7 @@ export interface ListsState {
   sessionDelete: boolean;
   /** The server saves, creates, moves and deletes project files (`file-write-v1`). */
   fileWrites: boolean;
+  diagrams?: DiagramAvailability;
   projects: ProjectRecord[];
   sessions: Session[];
   terminals: TerminalInfo[];
@@ -110,6 +111,14 @@ export function createListsStore(deps: ListsDeps) {
   let revision = 0;
   /** An in-flight delta only belongs to the list revision it started from. */
   let bootstrapGeneration = 0;
+  let diagramUpdates = 0;
+  const acceptDiagrams = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    const next = (value as { diagrams?: DiagramAvailability }).diagrams;
+    if (typeof next?.revision !== 'string' || !Array.isArray(next.languages)) return;
+    diagramUpdates += 1;
+    if (next.revision !== store.get().diagrams?.revision) store.set({ diagrams: next });
+  };
   /** Timestamp of the latest confirmed server response; captured into `savedAt` when transitioning offline. */
   let lastConfirmedAt = cached?.savedAt ?? 0;
   let negotiatedProtocol = cached?.bootstrap.protocol;
@@ -222,6 +231,7 @@ export function createListsStore(deps: ListsDeps) {
       const requestedRevision = deps.settings.bootstrapRevision();
       const requestedWorkItemsTicket = deps.workItems?.ticket() ?? 0;
       const requestedProjectsGeneration = ++projectsGeneration;
+      const requestedDiagramUpdate = diagramUpdates;
       const sessionsAtRequest = store.get().sessions;
       revision += 1;
       const pending: NonNullable<typeof pendingBootstrap> = { result: api.bootstrap().then((data) => {
@@ -252,6 +262,7 @@ export function createListsStore(deps: ListsDeps) {
           projectlessTasks: data.protocol?.features.includes('projectless-tasks') ?? false,
           sessionReferences: data.protocol?.features.includes('session-references-v1') ?? false,
           sessionDelete: data.protocol?.features.includes('session-delete-v1') ?? false,
+          ...(requestedDiagramUpdate === diagramUpdates ? { diagrams: data.diagrams } : {}),
           fileWrites: data.protocol?.features.includes('file-write-v1') ?? false,
           projects: applyProjects ? reconcileById(current.projects, data.projects) : current.projects,
           sessions,
@@ -625,6 +636,7 @@ export function createListsStore(deps: ListsDeps) {
         let terminalsRevision: number | undefined;
         try {
           const parsed: unknown = data ? JSON.parse(data) : undefined;
+          acceptDiagrams(parsed);
           if (parsed && typeof (parsed as { revision?: unknown }).revision === 'number') pushedRevision = (parsed as { revision: number }).revision;
           if (parsed && typeof (parsed as { marks?: unknown }).marks === 'number') marksRevision = (parsed as { marks: number }).marks;
           if (parsed && typeof (parsed as { favorites?: unknown }).favorites === 'number') favoritesRevision = (parsed as { favorites: number }).favorites;
@@ -716,9 +728,13 @@ export function createListsStore(deps: ListsDeps) {
           }
         } catch { /* ignore malformed push */ }
       };
-      // A linked server's stream says only that its lists moved; everything else on it belongs to that server's own workbench.
-      const events: Record<string, (event: Event) => void> = linked ? { changed } : {
-        changed, task, owner, team: refreshTeam, integrations: announcePlugins, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, servers: announceServers, security: announceSecurity,
+      const integrations = (event: Event) => {
+        try { acceptDiagrams(JSON.parse((event as MessageEvent<string>).data)); } catch { /* legacy payload */ }
+        if (!linked) announcePlugins();
+      };
+      // Linked objects use that server's lists and diagram engines.
+      const events: Record<string, (event: Event) => void> = linked ? { changed, integrations } : {
+        changed, task, owner, team: refreshTeam, integrations, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, servers: announceServers, security: announceSecurity,
       };
       const retry = (probeNow: boolean, expectedGeneration: number) => {
         if (expectedGeneration !== streamGeneration) return;

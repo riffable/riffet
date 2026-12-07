@@ -187,8 +187,6 @@ internal fun SettingsChoiceRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
-    /** Opens a picker sheet (mobile.md §2.5) instead of a menu anchored at the value. */
-    sheet: Boolean = false,
     /** Opens the choice as if the row were tapped (a search result that lands on this row); [onOpened] clears it. */
     openRequest: Boolean = false,
     onOpened: () -> Unit = {},
@@ -200,14 +198,6 @@ internal fun SettingsChoiceRow(
         if (openRequest) {
             open = true
             onOpened()
-        }
-    }
-    val pageActive = riffet.ui.app.LocalPageActive.current
-    if (sheet && open && pageActive) riffet.ui.pickers.PickerSheetFrame(onDismiss = { open = false }) {
-        riffet.ui.pickers.PickerPage(title = title) {
-            options.forEach { (id, label) ->
-                riffet.ui.pickers.OptionRow(label, selected = id == value, onClick = { open = false; if (id != value) onSelect(id) })
-            }
         }
     }
     Box {
@@ -226,7 +216,7 @@ internal fun SettingsChoiceRow(
         )
         // Anchored at the row's end, where the value is.
         Box(Modifier.align(Alignment.TopEnd)) {
-            RiffetDropdownMenu(expanded = open && !sheet, onDismissRequest = { open = false }) {
+            RiffetDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { (id, label) ->
                     RiffetMenuItem(onClick = { open = false; if (id != value) onSelect(id) }, selected = id == value, showCheck = true) {
                         Text(label, style = RiffetMenuText, color = colors.fg)

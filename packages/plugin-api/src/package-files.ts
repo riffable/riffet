@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants } from 'node:fs';
+import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
+import { DIAGRAM_MAX_SCRIPT_BYTES } from '@riffet/contracts';
+import { isPackagePath } from './manifest.js';
 export const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 export const MAX_UNPACKED_BYTES = 96 * 1024 * 1024;
 export const MAX_FILES = 4000;
@@ -8,6 +11,34 @@ const MAX_DEPTH = 16;
 const MAX_PATH = 256;
 export interface PackageFile { path: string; data: Buffer; executable: boolean }
 const invalid = (message: string) => Object.assign(new Error(message), { code: 'PLUGIN_PACKAGE_INVALID', statusCode: 422 });
+
+/** Read a diagram IIFE without following an asset outside its package or reading past its size limit. */
+export async function readDiagramScript(directory: string, path: string): Promise<string> {
+  if (!isPackagePath(path) || !path.endsWith('.js')) throw invalid('Diagram script must be a package-relative .js file');
+  const root = await realpath(directory);
+  const file = await realpath(resolve(root, path)).catch(() => undefined);
+  if (!file || !file.startsWith(root + sep)) throw invalid(`${path} is not a file inside the package`);
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw invalid(`${path} is not a regular file`);
+    const { size } = info;
+    if (size > DIAGRAM_MAX_SCRIPT_BYTES) throw invalid(`${path} exceeds the diagram script size limit`);
+    const bytes = Buffer.alloc(size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length !== size || (await handle.stat()).size !== size) throw invalid(`${path} changed while being read`);
+    let script: string;
+    try { script = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)); }
+    catch { throw invalid(`${path} is not valid UTF-8`); }
+    if (!script.trim()) throw invalid(`${path} is empty`);
+    return script;
+  } finally { await handle.close(); }
+}
 
 export function normalizeEntryPath(raw: string): string {
   const path = raw.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');

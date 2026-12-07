@@ -352,6 +352,22 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
     }
   }
   const seen = new Set<string>();
+  if (declarations.diagrams !== undefined) {
+    const diagrams = list(declarations.diagrams);
+    if (!diagrams || diagrams.length > 16) return 'contributes.diagrams must be a list of at most 16 items';
+    for (const [index, item] of diagrams.entries()) {
+      const path = `contributes.diagrams[${index}]`;
+      if (!isRecord(item) || !isContributionOf(pluginId, item.id)) return `${path}.id must be "${pluginId}/<name>"`;
+      const parsed = diagramSchema.safeParse(item);
+      if (!parsed.success) return `${path}.${parsed.error.issues[0]?.path.join('.')} is invalid`;
+      if (item.title !== undefined) {
+        const problem = localized(item.title, `${path}.title`, 80);
+        if (problem) return problem;
+      }
+      if (seen.has(item.id)) return `contribution id "${item.id}" is declared twice`;
+      seen.add(item.id);
+    }
+  }
   for (const [key, check] of [['views', view], ['commands', command], ['queries', query], ['tasks', taskProvider], ['agentBackends', agentBackend], ['avatarStyles', avatarStyle], ['agentTools', agentTools], ['channels', channel], ['imChannels', imChannel], ['modelUses', modelUse]] as const) {
     const items = declarations[key];
     if (items === undefined) continue;
@@ -380,7 +396,7 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
 /** The ids a plugin declares, for the registry's check that no two plugins claim one. */
 export function declaredIds(declarations: PluginDeclarations | undefined): string[] {
   const { palettes, fonts, backgrounds, logos, presets, iconPacks } = declarations?.appearance ?? {};
-  return [...(declarations?.views ?? []), ...(declarations?.commands ?? []), ...(declarations?.queries ?? []), ...(declarations?.tasks ?? []), ...(declarations?.agentBackends ?? []), ...(declarations?.avatarStyles ?? []), ...(declarations?.agentTools ?? []), ...(declarations?.channels ?? []), ...(declarations?.imChannels ?? []), ...(declarations?.modelUses ?? []), ...(palettes ?? []), ...(fonts ?? []), ...(backgrounds ?? []), ...(logos ?? []), ...(presets ?? []), ...(iconPacks ?? [])].map(item => item.id);
+  return [...(declarations?.views ?? []), ...(declarations?.commands ?? []), ...(declarations?.queries ?? []), ...(declarations?.tasks ?? []), ...(declarations?.agentBackends ?? []), ...(declarations?.avatarStyles ?? []), ...(declarations?.agentTools ?? []), ...(declarations?.channels ?? []), ...(declarations?.imChannels ?? []), ...(declarations?.modelUses ?? []), ...(declarations?.diagrams ?? []), ...(palettes ?? []), ...(fonts ?? []), ...(backgrounds ?? []), ...(logos ?? []), ...(presets ?? []), ...(iconPacks ?? [])].map(item => item.id);
 }
 
 /** The members of a validated record that this version knows, in that order: whatever else a package wrote there is dropped. */
@@ -418,7 +434,8 @@ export function knownDeclarations(declarations: PluginDeclarations | undefined):
   const modelUses = declarations.modelUses?.map(item => pick(item, ['id', 'title', 'fallback']));
   const { palettes, fonts, backgrounds, logos, presets, iconPacks } = appearance ?? {};
   const known = { ...(iconPacks?.length ? { iconPacks } : {}), ...(palettes?.length ? { palettes } : {}), ...(fonts?.length ? { fonts } : {}), ...(backgrounds?.length ? { backgrounds } : {}), ...(logos?.length ? { logos } : {}), ...(presets?.length ? { presets } : {}) };
-  const declared = { ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(modelSources ? { modelSources } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
+  const diagrams = declarations.diagrams?.map(item => pick(item, ['id', 'title', 'languages', 'extensions', 'fileSuffixes', 'script', 'wasm']));
+  const declared = { ...(diagrams?.length ? { diagrams } : {}), ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(modelSources ? { modelSources } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
   return Object.keys(declared).length ? declared : undefined;
 }
 
@@ -495,6 +512,15 @@ const appearanceSchema = z.object({
   logos: z.array(z.object({ ...contributionSchema, asset: pathSchema, darkAsset: pathSchema.optional(), license: licenseSchema.optional() })).max(64).optional(),
   presets: z.array(z.object({ ...contributionSchema, palette: z.string().optional(), fonts: z.object({ ui: z.string().optional(), mono: z.string().optional() }).strict().optional(), background: z.string().optional(), logo: z.string().optional() })).max(64).optional(),
 }).passthrough();
+const diagramSchema = z.object({
+  id: z.string().regex(CONTRIBUTION_REFERENCE),
+  title: titleSchema.optional(),
+  languages: z.array(z.string().regex(/^(?!(?:mermaid|mmd)$)[a-z0-9][a-z0-9-]{0,31}$/)).min(1).max(16),
+  extensions: z.array(z.string().regex(/^[a-z0-9]{1,16}$/)).max(16).optional(),
+  fileSuffixes: z.array(z.string().regex(/^\.[a-z0-9][a-z0-9.-]{1,31}$/)).max(16).optional(),
+  script: pathSchema.regex(/\.js$/),
+  wasm: z.boolean().optional(),
+}).passthrough();
 const declarationsSchema = z.object({
   modelSources: z.array(modelSourceSchema).max(64).optional(),
   actions: z.array(z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), label: z.string().min(1).max(200), kind: z.enum(['run', 'device-flow']) })).max(64).optional(),
@@ -514,6 +540,7 @@ const declarationsSchema = z.object({
   page: z.object({ title: localizedSchema(40).optional() }).passthrough().optional(),
   modelUses: z.array(z.object({ ...contributionSchema, fallback: z.enum(MODEL_USE_FALLBACKS).optional() }).passthrough()).max(16).optional(),
   appearance: appearanceSchema.optional(),
+  diagrams: z.array(diagramSchema).max(16).optional(),
 }).passthrough();
 
 /** A bare command name: no path, no space. */

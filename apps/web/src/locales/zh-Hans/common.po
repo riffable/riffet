@@ -59,12 +59,9 @@ msgid "⏸ 待确认 · {name} — {APP_TITLE}"
 msgstr "⏸ 待确认 · {name} — {APP_TITLE}"
 
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "下载"
 msgstr "下载"
-
-#: src/lib/themes.ts
-msgid "中性纸底与墨水蓝。"
-msgstr "中性纸底与墨水蓝。"
 
 #: src/lib/stats-format.ts
 msgctxt "common-status-interrupted"
@@ -136,10 +133,6 @@ msgstr "今天"
 msgctxt "common-metric-sessions"
 msgid "会话"
 msgstr "会话"
-
-#: src/lib/themes.ts
-msgid "低饱和绿色系，暖而沉稳。"
-msgstr "低饱和绿色系，暖而沉稳。"
 
 #: src/lib/theme-role-labels.ts
 msgid "侧栏"
@@ -320,6 +313,10 @@ msgstr "图表 7"
 msgid "图表 8"
 msgstr "图表 8"
 
+#: src/components/PdfPreview.tsx
+msgid "在新标签页打开"
+msgstr "在新标签页打开"
+
 #: src/lib/extensions.ts
 msgid "在这里编写操作说明。"
 msgstr "在这里编写操作说明。"
@@ -337,10 +334,6 @@ msgstr "外部维护"
 #: src/lib/stats-format.ts
 msgid "失败"
 msgstr "失败"
-
-#: src/lib/themes.ts
-msgid "奶油纸底与墨绿黑，为长时间阅读设计。"
-msgstr "奶油纸底与墨绿黑，为长时间阅读设计。"
 
 #: src/lib/theme-role-labels.ts
 msgid "字符串"
@@ -544,6 +537,7 @@ msgid "无法读取密钥"
 msgstr "无法读取密钥"
 
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "无法预览此文件"
 msgstr "无法预览此文件"
 
@@ -559,10 +553,6 @@ msgstr "昨天 {time}"
 msgctxt "secret-visibility"
 msgid "显示"
 msgstr "显示"
-
-#: src/lib/themes.ts
-msgid "暖紫玫瑰调，低饱和的纸感配色。"
-msgstr "暖紫玫瑰调，低饱和的纸感配色。"
 
 #: src/lib/themes.ts
 msgid "暖象牙底与黏土橙。"
@@ -599,10 +589,6 @@ msgstr "未安装发布所需的命令行工具"
 #: src/components/PairingQrScanner.tsx
 msgid "未识别到配对二维码"
 msgstr "未识别到配对二维码"
-
-#: src/lib/themes.ts
-msgid "柔和的低对比紫调，适合暗光环境。"
-msgstr "柔和的低对比紫调，适合暗光环境。"
 
 #: src/lib/theme-role-labels.ts
 msgctxt "code-syntax-role-tag"
@@ -914,10 +900,6 @@ msgstr "青"
 #: src/lib/app-icon.ts
 msgid "青柠"
 msgstr "青柠"
-
-#: src/lib/themes.ts
-msgid "青瓷纸底与深青。"
-msgstr "青瓷纸底与深青。"
 
 #: src/lib/app-icon.ts
 msgid "青色"

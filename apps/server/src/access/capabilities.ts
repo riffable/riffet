@@ -36,6 +36,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/devices/prove', methods: ['POST'], access: 'public' },
   { path: '/api/links/tunnel', methods: READ, access: 'public' },
   { path: '/api/riffet-mcp', prefix: true, access: 'public' },
+  { path: '/api/diagram', methods: READ, access: 'read' },
   { path: '/api/file-sites/*', methods: READ, access: 'public' },
   // An endpoint's signature or token is the credential (docs/WEBHOOKS.md).
   { path: '/api/hooks/:id', methods: ['POST'], access: 'public' },

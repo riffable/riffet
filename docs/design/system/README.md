@@ -63,7 +63,7 @@ Web、macOS、Android、iOS 四端共用的设计规范和组件库。改界面�
 | 间距 | Web 用 Tailwind 默认；Mac `Space.*`、Android `DesignMetrics`、iOS `RiffetMetrics` 各自手写 | 同上 |
 | 阴影 | Web 8 种约 30 处声明；Android 生成 4 种但不用，另有手写值；Mac、iOS 手抄近似值 | 桌面收成五档，生成到 Mac；移动端按风格定义，生成到 Android 和 iOS |
 | 动效 | Web 6 个时长、5 条曲线；Mac `Motion.*`、Android、iOS 手写，Android 内部两处标准曲线不一致 | 时长与曲线生成四端；弹簧参数各端按平台习惯，写明对应关系 |
-| 图标 | Web 用 Lucide；Mac 映射 `apps/macos/scripts/icon-map.json` 并依赖 Android 的生成物；iOS 用 SF Symbols | 语义图标名一套，各端映射表生成 |
+| 图标 | Web 和 Android 用 Lucide；Mac 默认用 SF Symbols，可经 `apps/macos/scripts/icon-map.json` 换成 Riffet 的 Lucide 图标；iPhone 用 SF Symbols | 各端生成语义图标映射 |
 
 具体的来源文件和生成方式在 `foundations.md` 里定。
 

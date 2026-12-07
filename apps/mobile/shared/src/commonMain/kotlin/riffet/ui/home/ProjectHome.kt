@@ -14,11 +14,7 @@ import riffet.ui.theme.LocalRiffetPageMotion
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.unit.Dp
 import riffet.ui.app.TabTopBar
-import riffet.shared.DisplaySettings
-import riffet.shared.NewSessionStyle
-import riffet.ui.sessionlist.activityAt
 import riffet.ui.sessionlist.isRunningSession
-import riffet.ui.timeline.instantMillis
 import riffet_mobile.shared.generated.resources.onboarding_brand
 import riffet.ui.assistant.AssistantEntries
 import riffet.ui.assistant.AssistantSheet
@@ -349,13 +345,11 @@ fun ProjectHome(
     val selfServer = list.servers.firstOrNull { it.self == true }
     val serverName = activeServer?.name ?: selfServer?.name ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/')
     val serverOnline = activeServer?.takeIf { !it.self }?.online ?: !list.unreachable
-    val history = remember(list.sessions, activeProject?.id) {
-        val here = activeProject?.let { shownProject -> list.sessions.filter { it.projectId == shownProject.id } }.orEmpty()
-        NewSessionHistory(
-            running = here.count { it.archivedAt == null && isRunningSession(it) },
-            total = here.size,
-            latestAt = here.mapNotNull { instantMillis(activityAt(it)) }.maxOrNull(),
-        )
+    val running = remember(list.sessions, activeProject?.id) {
+        val projectId = activeProject?.id
+        if (projectId == null) 0 else list.sessions.count {
+            it.projectId == projectId && it.archivedAt == null && isRunningSession(it)
+        }
     }
     val openServers: (() -> Unit)? = if (homeServerOptions.isNotEmpty()) ({ serverSheet = true }) else null
     val openPicker: (() -> Unit)? = if (api != null) ({ bindError = null; pickerOpen = true }) else null
@@ -369,19 +363,13 @@ fun ProjectHome(
         else -> HomeShown.Setup
     }
     val brand = stringResource(Res.string.onboarding_brand)
-    // 画面 (mobile.md §9.13): the projects to swipe between, and the Agent dial over the composer.
-    val style = DisplaySettings.shared.newSessionStyle
-    val scene = style == NewSessionStyle.SCENE && shown == HomeShown.Composer
-    val deck = if (scene && !needsRemoteDirectory) {
-        rememberPlaceDeck(list, api, activeProject, serverName) { picked -> pickedServerId = ""; onSelectProject(picked) }
-    } else null
     val place = when (shown) {
         HomeShown.Composer -> if (needsRemoteDirectory) NewSessionPlace(
             title = stringResource(Res.string.session_add_directory), onTitle = openPicker,
             server = serverName, online = serverOnline, onServer = openServers,
         ) else NewSessionPlace(
             title = (activeProject ?: last[0])?.name, onTitle = { projectSheet = true },
-            server = serverName, online = serverOnline, history = history, onServer = openServers, deck = deck,
+            server = serverName, online = serverOnline, running = running, onServer = openServers,
         )
         HomeShown.Loading -> NewSessionPlace(title = null, onTitle = null, server = null, online = false)
         HomeShown.Failed, HomeShown.Setup -> NewSessionPlace(title = brand, onTitle = null, server = serverName, online = serverOnline, onServer = openServers)
@@ -396,7 +384,7 @@ fun ProjectHome(
             // tap on the composer card is its own (`keepsFocusOnTap`).
             .blurOnTap(),
     ) {
-        NewSessionPage(style = style, place = place, onOpenMenu = onOpenMenu) {
+        NewSessionPage(place = place, onOpenMenu = onOpenMenu) {
             AnimatedContent(
                 targetState = shown,
                 transitionSpec = { pageMotion.transition() using null },
@@ -429,7 +417,7 @@ fun ProjectHome(
                         activeServerId = activeServerId,
                         activeServerName = activeServer?.takeIf { !it.self }?.name,
                         serverUnavailableReason = serverUnavailableReason,
-                        newSession = NewSessionDock(serverName = serverName, dial = scene),
+                        newSession = NewSessionDock(serverName = serverName),
                     )
                 }
             }
@@ -905,7 +893,7 @@ private fun HomeContent(
                             picker.available -> ({ picker.launch() })
                             else -> null
                         },
-                        settings = if (newSession?.dial == true) null else ComposerSettings(
+                        settings = ComposerSettings(
                             label = currentModelLabel,
                             agent = if (newSession != null) agentName else null,
                             icon = AgentMarks.vector(agentMark) ?: RiffetIcons.Bot,
@@ -948,7 +936,6 @@ private fun HomeContent(
                 Text(text = shownError[0].orEmpty(), style = typography.caption, color = noticeColor,
                     modifier = Modifier.padding(horizontal = metrics.inputInset, vertical = metrics.controlInset / 2))
             }
-            if (newSession.dial) AgentDial(agents, agentName, currentModelLabel, enabled = controlsEnabled, onOpen = { sheet = HomeSheet.Model })
             formSlot()
         }
     } else if (docked != null) {
@@ -1073,11 +1060,8 @@ private enum class HomeShown { Loading, Failed, Setup, Composer }
 /** The pages of the composer's one sheet, by depth: the model panel, its 更多设置, and what those rows open. */
 private enum class HomeSheet { Model, Settings, Mode, Approval, Tools }
 
-/**
- * The 新会话 tab's composer (mobile.md §9.13): [serverName] is where 打开终端 opens its shell; with [dial] (画面) the
- * Agent is picked on a dial above the composer, which then shows no settings chip.
- */
-internal class NewSessionDock(val serverName: String?, val dial: Boolean = false)
+/** The 新会话 tab's composer (mobile.md §9.13): [serverName] is where 打开终端 opens its shell. */
+internal class NewSessionDock(val serverName: String?)
 
 /** What the assistant's page adds to the home composer: the setup cards under it, and what to do once the first message is sent. */
 internal class AssistantHomeParts(

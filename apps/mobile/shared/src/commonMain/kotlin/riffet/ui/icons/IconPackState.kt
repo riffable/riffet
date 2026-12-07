@@ -16,8 +16,12 @@ import riffet.shared.appearanceAsset
 
 data class IconPackChoice(val id: String, val title: Map<String, String>)
 
+internal const val LUCIDE_PACK_ID = "lucide"
+private val lucideChoice = IconPackChoice(LUCIDE_PACK_ID, mapOf("en" to "Lucide"))
+private val removedBuiltinPacks = setOf("phosphor", "tabler", "material-symbols", "fluent", "octicons", "mdi", "remix")
+
 class IconPackState internal constructor(private val preferences: AppPreferences, private val preferenceKey: String, private val cache: IconPackCache?) {
-    var selected by mutableStateOf(preferences.string(preferenceKey) ?: "lucide")
+    var selected by mutableStateOf(preferences.string(preferenceKey)?.takeUnless { it in removedBuiltinPacks } ?: LUCIDE_PACK_ID)
         private set
     var permissionStyle by mutableStateOf(PermissionIconStyle.fromId(preferences.string("riffet.permission-icons")))
         private set
@@ -35,11 +39,9 @@ class IconPackState internal constructor(private val preferences: AppPreferences
             cache?.pack(entry.asset.sha256)?.let { loaded = entry.asset.sha256 to it.vectors(entry.id) }
         }
     }
-    val choices: List<IconPackChoice> get() = BuiltinIconPacks.titles.map { (id, title) ->
-        IconPackChoice(id, mapOf("en" to title))
-    } + catalog?.iconPacks.orEmpty().map { IconPackChoice(it.id, it.title) }
-    val vectors: Map<String, ImageVector> get() = BuiltinIconPacks.forId(selected)
-        ?: loaded?.takeIf { it.first == catalog?.iconPacks?.firstOrNull { pack -> pack.id == selected }?.asset?.sha256 }?.second.orEmpty()
+    val choices: List<IconPackChoice> get() = listOf(lucideChoice) + catalog?.iconPacks.orEmpty().map { IconPackChoice(it.id, it.title) }
+    val vectors: Map<String, ImageVector> get() =
+        loaded?.takeIf { it.first == catalog?.iconPacks?.firstOrNull { pack -> pack.id == selected }?.asset?.sha256 }?.second.orEmpty()
     fun select(id: String) {
         if (choices.none { it.id == id }) return
         preferences.setString(preferenceKey, id)
@@ -71,7 +73,7 @@ fun rememberIconPacks(api: RiffetApi?, preferences: AppPreferences): IconPackSta
     LaunchedEffect(api, state.selected, state.catalog, state.revision) {
         state.unavailable = false
         state.loading = false
-        if (state.selected in BuiltinIconPacks.titles) return@LaunchedEffect
+        if (state.selected == LUCIDE_PACK_ID) return@LaunchedEffect
         val entry = state.catalog?.iconPacks?.firstOrNull { it.id == state.selected }
         if (entry == null) { state.unavailable = true; return@LaunchedEffect }
         state.loading = true

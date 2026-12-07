@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -40,8 +39,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.i18n.L10n
-import riffet.shared.NewSessionStyle
-import riffet.ui.app.ClaimScenicPage
 import riffet.ui.app.LocalTabContentBottomPadding
 import riffet.ui.app.PageBarAction
 import riffet.ui.app.RiffetPageScaffold
@@ -61,49 +58,14 @@ import riffet_mobile.shared.generated.resources.session_projects_running
 import riffet_mobile.shared.generated.resources.session_switch_project
 
 /*
- * The new-session page's skeleton (docs/design/system/mobile.md §9.13). Every 首页风格 shares the controls: the
- * composer docked at the bottom where the session page has it, the project and server switchers, the `+` panel,
- * the project sheet and the first-run setup card. A style only draws the scene between the top bar and the
- * composer ([NewSessionScenery.Scene]), its backdrop included.
+ * The new-session page (docs/design/system/mobile.md §9.13) places the mist scene between the top bar and the
+ * composer or first-run setup card. The project name and server line open their respective pickers.
  *
  * The keyboard drives the page's one fold ([NewSessionFold]): the scene shrinks its centre and moves it up, and the
  * top bar's two-line switcher takes over from the scene's project name. Nothing animates on its own: every part
  * reads the keyboard's inset while placing or drawing, so a keyboard frame re-places the page and measures none of
  * its text.
  */
-
-/** What a 首页风格 draws. */
-internal interface NewSessionScenery {
-    /**
-     * Whether the keyboard folds the scene's project name into the top bar's switcher. A scene that keeps its own,
-     * smaller, in place says no and the bar shows the menu alone.
-     */
-    val foldsIntoBar: Boolean get() = true
-
-    /** Whether the scene runs on to the bottom edge, under the composer and the tab bar, so the bar does not fade the page in. */
-    val scenic: Boolean get() = false
-
-    /** The top bar's trailing slot; empty by default, as wide as the menu so a centred switcher stays centred. */
-    @Composable
-    fun BarAction(place: NewSessionPlace) {
-        Spacer(Modifier.width(LocalInterfaceStyle.current.metrics.controlHeight))
-    }
-
-    /**
-     * Everything between the top bar and the composer, the backdrop included. The scene is laid out from the page's
-     * top edge (behind the top bar, whose height is [insets]' top) to the composer's top edge and may draw beyond
-     * both. [fold] is read only while placing or drawing.
-     */
-    @Composable
-    fun Scene(place: NewSessionPlace, fold: NewSessionFold, insets: PaddingValues)
-}
-
-/** The scenery for [this] (mobile.md §9.13). */
-internal fun NewSessionStyle.scenery(): NewSessionScenery = when (this) {
-    NewSessionStyle.MIST -> MistScenery
-    NewSessionStyle.SKY -> SkyScenery()
-    NewSessionStyle.SCENE -> PlaceScenery()
-}
 
 /** Where the next session starts, as the scene and the folded top bar both show it. */
 @Immutable
@@ -115,24 +77,11 @@ internal class NewSessionPlace(
     /** The server's name, or that there is none. */
     val server: String?,
     val online: Boolean,
-    /** The project's sessions, as far as the session list has them. */
-    val history: NewSessionHistory = NewSessionHistory.None,
+    /** Sessions running in the project now. */
+    val running: Int = 0,
     /** Opens the server sheet; null with a single server. */
     val onServer: (() -> Unit)? = null,
-    /** 画面's projects; null where there are none to show yet. */
-    val deck: PlaceDeck? = null,
-) {
-    /** Sessions running in the project now. */
-    val running: Int get() = history.running
-}
-
-/** A project's sessions: how many run now, how many there are in all, and when the latest one was last active. */
-@Immutable
-internal class NewSessionHistory(val running: Int, val total: Int, val latestAt: Long?) {
-    companion object {
-        val None = NewSessionHistory(running = 0, total = 0, latestAt = null)
-    }
-}
+)
 
 /** How far the keyboard has folded the page: 0 at rest, 1 once it has risen [NewSessionFoldDistance]. */
 @Stable
@@ -142,52 +91,47 @@ internal class NewSessionFold(private val ime: WindowInsets, private val density
 }
 
 @Composable
-internal fun rememberNewSessionFold(): NewSessionFold {
+private fun rememberNewSessionFold(): NewSessionFold {
     val ime = WindowInsets.ime
     val density = LocalDensity.current
     return remember(ime, density) { NewSessionFold(ime, density, with(density) { NewSessionFoldDistance.toPx() }) }
 }
 
 /**
- * The page: a transparent top bar (the menu, and the switcher once folded), the style's scene, and [bottom] (the
+ * The page: a transparent top bar (the menu, and the switcher once folded), the mist scene, and [bottom] (the
  * composer, or the setup card in its place) docked above the tab bar.
  */
 @Composable
 internal fun NewSessionPage(
-    style: NewSessionStyle,
     place: NewSessionPlace,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     bottom: @Composable () -> Unit,
 ) {
     val fold = rememberNewSessionFold()
-    val scenery = remember(style) { style.scenery() }
-    if (scenery.scenic) ClaimScenicPage()
     RiffetPageScaffold(
         modifier = modifier.fillMaxSize(),
         // The scene runs on under the bar: no fill and no material, so the backdrop is not cut at the bar's edge and
         // nothing blurs it again on every frame it moves.
         solidTopBar = true,
         topBarTint = { Color.Transparent },
-        topBar = { NewSessionTopBar(place, scenery, fold, onOpenMenu) },
+        topBar = { NewSessionTopBar(place, fold, onOpenMenu) },
     ) { insets ->
-        NewSessionStage(insets = insets, scene = { scenery.Scene(place, fold, insets) }, bottom = bottom)
+        NewSessionStage(insets = insets, scene = { MistScenery(place, fold, insets) }, bottom = bottom)
     }
 }
 
-/** The menu, and centred over the page the two-line switcher the scene's project name folds into (none without [place]). */
+/** The menu and the centred project switcher that appears as the keyboard opens. */
 @Composable
-private fun NewSessionTopBar(shown: NewSessionPlace, scenery: NewSessionScenery, fold: NewSessionFold, onOpenMenu: () -> Unit) {
-    val place = shown.takeIf { scenery.foldsIntoBar }
+private fun NewSessionTopBar(place: NewSessionPlace, fold: NewSessionFold, onOpenMenu: () -> Unit) {
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
     val typography = LocalRiffetTypography.current
     StyleTopBar(
         background = Color.Transparent,
         navigation = { PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu, tint = colors.fg) },
-        actions = { scenery.BarAction(shown) },
-        title = title@{
-            if (place == null) return@title
+        actions = { Spacer(Modifier.width(metrics.controlHeight)) },
+        title = {
             Box(
                 Modifier.fillMaxWidth()
                     .graphicsLayer { alpha = ((fold.value() - FoldHandover) / (1f - FoldHandover)).coerceIn(0f, 1f) }
@@ -254,8 +198,6 @@ internal fun NewSessionTitle(
     chevronSize: Dp,
     modifier: Modifier = Modifier,
     minFontSize: TextUnit? = null,
-    color: Color = Color.Unspecified,
-    chevronColor: Color = Color.Unspecified,
 ) {
     val colors = LocalRiffetColors.current
     val autoSize = remember(minFontSize, style.fontSize) {
@@ -263,8 +205,8 @@ internal fun NewSessionTitle(
     }
     Layout(
         content = {
-            BasicText(title, style = style.copy(color = color.takeOrElse { colors.fg }), maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = autoSize)
-            if (chevron) Icon(RiffetIcons.ChevronDown, contentDescription = null, tint = chevronColor.takeOrElse { colors.fg3 }, modifier = Modifier.size(chevronSize))
+            BasicText(title, style = style.copy(color = colors.fg), maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = autoSize)
+            if (chevron) Icon(RiffetIcons.ChevronDown, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(chevronSize))
         },
         modifier = modifier,
     ) { parts, constraints ->
@@ -283,11 +225,10 @@ internal fun NewSessionTitle(
 
 /** 「● 服务器 · N 个运行中」: whether the server answers, its name, and what is running in the project. */
 @Composable
-internal fun NewSessionServerLine(
+private fun NewSessionServerLine(
     place: NewSessionPlace,
     style: TextStyle,
-    running: Boolean = true,
-    color: Color = Color.Unspecified,
+    running: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val server = place.server ?: return
@@ -297,7 +238,7 @@ internal fun NewSessionServerLine(
         StatusDot(if (place.online) colors.success else colors.fg4)
         val text = if (running && place.running > 0) "$server · ${stringResource(Res.string.session_projects_running, place.running)}" else server
         // No `tnum`: ColorOS's system sans draws a tabular hyphen, so 「Macbook-Pro-16」 came out spaced apart.
-        Text(text, style = style, color = color.takeOrElse { colors.fg3 }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, style = style, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -306,15 +247,12 @@ internal fun NewSessionServerLine(
 internal fun NewSessionServerSwitch(
     place: NewSessionPlace,
     style: TextStyle,
-    modifier: Modifier = Modifier,
-    running: Boolean = true,
-    color: Color = Color.Unspecified,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val onServer = place.onServer
     NewSessionServerLine(
-        place, style, running = running, color = color,
-        modifier = modifier.clip(RoundedCornerShape(metrics.controlRadius))
+        place, style, running = true,
+        modifier = Modifier.clip(RoundedCornerShape(metrics.controlRadius))
             .clickable(enabled = onServer != null, onClickLabel = L10n.uiText("servers.pickerTitle"), role = Role.Button) { onServer?.invoke() }
             .padding(horizontal = metrics.controlInset / 2, vertical = NewSessionPlaceGap / 2),
     )

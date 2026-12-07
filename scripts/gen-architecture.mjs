@@ -155,7 +155,7 @@ function runtime(mode) {
   section(464, 'KIT · BASE', ['backends/shared/  adapters/', 'auth.ts  pairing.ts  exec.ts']);
   p.path(`M${CORE_L} 530L${CORE_R} 530`, c.hair);
   p.label(cx, 547.5, 'WORKER THREADS');
-  [['riffet-exec', 'tmux, ps, lsof, pgrep off the loop'], ['riffet-wal', 'WAL checkpoint'], ['previews/browser-pdf.ts', 'PDF preview render']].forEach(([name, role], at) => {
+  [['riffet-exec', 'tmux, ps, lsof, pgrep off the loop'], ['riffet-wal', 'WAL checkpoint']].forEach(([name, role], at) => {
     p.text(cx, 567 + at * 33, name, { size: 10.5, weight: 500, mono: true });
     p.text(cx, 580 + at * 33, role, { size: 9.5, fill: c.fg3 });
   });

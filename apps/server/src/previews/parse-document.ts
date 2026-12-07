@@ -9,13 +9,11 @@ import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { toHtml } from 'hast-util-to-html';
-import katex from 'katex';
 import { randomUUID } from 'node:crypto';
 import { DOMParser, type Node as XmlNode, type Element as XmlElement } from '@xmldom/xmldom';
-import type { OfficeContentNode, SupportedFileType } from 'officeparser';
 import { parse as parseYaml } from 'yaml';
 import { escapeHtml } from './document.js';
-import { decodePreviewText, extensionOf } from './formats.js';
+import { decodePreviewText } from './formats.js';
 import { structuredTree } from './parse-structured.js';
 import type { PreviewFragment, PreviewParseInput } from './parse.js';
 
@@ -203,60 +201,6 @@ export function markdownPreview({ data, theme }: PreviewParseInput): PreviewFrag
     : '';
   const images: ImageReference[] = [];
   return { body: `<main class="document">${frontmatter}${markdownHtml(body, theme.dark, images)}</main>`, images };
-}
-
-export async function officePreview({ data, name }: PreviewParseInput): Promise<PreviewFragment> {
-  const { OfficeParser } = await import('officeparser');
-  const hints: Record<string, SupportedFileType> = { docm: 'docx', dotx: 'docx', pptm: 'pptx', ppsx: 'pptx', potx: 'pptx', ott: 'odt', otp: 'odp', otg: 'odg', latex: 'tex', ltx: 'tex' };
-  const ext = extensionOf(name);
-  const ast = await OfficeParser.parseOffice(Buffer.from(data), {
-    fileType: hints[ext] ?? (['tex', 'rtf', 'docx', 'pptx', 'odt', 'odp', 'odg', 'epub'].includes(ext) ? ext as SupportedFileType : undefined),
-    extractAttachments: true, ocr: false, allowRemoteAssets: false, includeRawContent: false,
-    abortSignal: AbortSignal.timeout(10_000), maxPasswordAttempts: 0,
-    decompressionLimits: {
-      maxUncompressedBytes: 64 * 1024 * 1024, maxZipEntries: 5000, maxXmlElements: 100_000,
-      maxTableCells: 100_000, maxRawContentLength: 0, maxRepeatedContent: 2_000_000,
-    },
-  });
-  // OfficeParser's HTML charts use a CDN script. Preserve their data as static tables instead;
-  // the caller's document remains fully offline, including on a device with no chart engine.
-  let chartCells = 20_000, chartCharacters = 1_000_000;
-  const cell = (value: string): OfficeContentNode => {
-    const text = value.slice(0, Math.max(0, Math.min(2048, chartCharacters)));
-    chartCharacters -= text.length;
-    return { type: 'cell', children: [{ type: 'paragraph', text, children: [{ type: 'text', text }] }] };
-  };
-  function staticCharts(nodes: OfficeContentNode[], depth = 0): OfficeContentNode[] {
-    if (depth > 64) return [];
-    return nodes.map(node => {
-      if (node.type === 'chart') {
-        const chart = ast.attachments.find(attachment => attachment.name === node.metadata?.attachmentName)?.chartData;
-        if (!chart || chartCells <= 0) return { type: 'paragraph', text: node.text ?? '', children: [{ type: 'text', text: node.text ?? '' }] };
-        const sets = chart.dataSets.slice(0, 32);
-        const count = Math.min(500, Math.max(chart.labels.length, ...sets.map(set => set.values.length)), Math.floor(chartCells / (sets.length + 1)));
-        chartCells -= (count + 1) * (sets.length + 1);
-        return { type: 'table', children: [
-          { type: 'row', children: [cell(chart.title ?? ''), ...sets.map(set => cell(set.name ?? ''))] },
-          ...Array.from({ length: count }, (_, index): OfficeContentNode => ({ type: 'row', children: [cell(chart.labels[index] ?? String(index + 1)), ...sets.map(set => cell(set.values[index] ?? ''))] })),
-        ] };
-      }
-      return node.children ? { ...node, children: staticCharts(node.children, depth + 1) } : node;
-    });
-  }
-  ast.content = staticCharts(ast.content);
-  const result = await ast.to('html', {
-    includeImages: 'image-only', maxInlineImageBytes: 16 * 1024 * 1024, includeCharts: false,
-    htmlConfig: { standalone: false, omitDefaultTextColor: true, gatedEmbeds: true },
-  });
-  const entities: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&apos;': "'" };
-  const body = result.value.replace(/<(span|div)\b[^>]*class="math math-(inline|block)"[^>]*>([\s\S]*?)<\/\1>/g, (_all, _tag, mode: string, escaped: string) => {
-    const text = escaped.replace(/&(?:amp|lt|gt|quot|apos|#39);/g, entity => entities[entity]);
-    const delimiter = mode === 'block' ? 2 : 1;
-    const tex = text.slice(delimiter, -delimiter);
-    return katex.renderToString(tex, { ...mathOptions, displayMode: mode === 'block' });
-  });
-  const clipped = ast.warnings.some(warning => String(warning.code).includes('LIMIT_EXCEEDED'));
-  return { body: `<main class="document">${body}${clipped ? '<p class="muted">内容较多，仅显示前一部分</p>' : ''}</main>` };
 }
 
 /** Keep rich notebook output inert rather than trusting the notebook's saved HTML or JavaScript. */

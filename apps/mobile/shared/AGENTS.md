@@ -32,6 +32,7 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 
 - 依赖 `:client` 的同步、缓存与 API，`:terminal` 的终端模拟，`:contracts` 的数据结构。
 - Android 宿主（`apps/mobile/androidApp`）提供通知、前台服务与设备能力，本模块经接口使用。
+- 界面默认用 Lucide，七个旧内置图标包的偏好回退到 Lucide。外观插件图标包按服务器加载，暂不可用时保留选择。
 
 ## 排障
 

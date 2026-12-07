@@ -60,13 +60,8 @@ import riffet_mobile.shared.generated.resources.session_switch_project
  * layers read: a frame changes layer properties and draws nothing new, recomposes nothing and measures nothing.
  * The clock stops while the page is out of sight and under reduced motion.
  */
-internal object MistScenery : NewSessionScenery {
-    @Composable
-    override fun Scene(place: NewSessionPlace, fold: NewSessionFold, insets: PaddingValues) = MistScene(place, fold, insets)
-}
-
 @Composable
-private fun MistScene(place: NewSessionPlace, fold: NewSessionFold, insets: PaddingValues) {
+internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: PaddingValues) {
     val colors = LocalRiffetColors.current
     val dark = LocalRiffetDarkTheme.current
     val lights = remember(colors.accent, dark) { mistGlow(colors.accent, dark) }
@@ -180,11 +175,11 @@ private fun GlowLight(light: MistLight, blend: BlendMode) {
 private fun riffet.ui.design.MistGlowRecipe.extentRadius(): Float = size / 2f + 3f * blur
 private fun riffet.ui.design.MistGlowRecipe.extent(): Float = 2f * extentRadius()
 
-internal fun lerp(from: Float, to: Float, fraction: Float) = from + (to - from) * fraction
+private fun lerp(from: Float, to: Float, fraction: Float) = from + (to - from) * fraction
 
 /** The glow's clock: frame time while the page is in sight and motion is on, held where it stopped otherwise. */
 @Stable
-internal class AmbientClock {
+private class AmbientClock {
     val nanos = mutableLongStateOf(0L)
 
     /** Read inside a layer block only. */
@@ -192,14 +187,14 @@ internal class AmbientClock {
 }
 
 @Composable
-internal fun rememberAmbientClock(): AmbientClock {
+private fun rememberAmbientClock(): AmbientClock {
     val clock = remember { AmbientClock() }
     // A hidden tab, a page on top, the app in the background, or reduced motion: no frames at all.
     val running = visualWorkActive(decorative = true)
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         var origin = -1L
-        // motion-loop: the 雾面 glow's breathing and drift and 画面's breathing (mobile.md §9.13); stops with the page and under reduced motion.
+        // motion-loop: the 雾面 glow's breathing and drift (mobile.md §9.13); stops with the page and under reduced motion.
         while (true) {
             withFrameNanos { now ->
                 if (origin < 0L) origin = now - clock.nanos.longValue

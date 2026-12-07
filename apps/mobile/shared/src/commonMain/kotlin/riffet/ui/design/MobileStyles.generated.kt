@@ -7,7 +7,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 internal val BaseDesignDimensions = mapOf(
@@ -159,158 +158,6 @@ internal val MistGlowDark = listOf(
     MistGlowRecipe(dx = 0f, dy = -2f, size = 120f, blur = 32f, opacity = 0.6f, lightness = 0.44f, chroma = 0.09f, hueShift = 0f, driftX = 20f, driftY = 16f, driftPeriod = 30f, breathPeriod = 8.5f),
     MistGlowRecipe(dx = 0f, dy = -6f, size = 60f, blur = 20f, opacity = 0.3f, lightness = 0.56f, chroma = 0.08f, hueShift = 0f, driftX = 12f, driftY = 10f, driftPeriod = 22f, breathPeriod = 11f),
 )
-internal val NewSessionSkyCountText = TextStyle(fontSize = 72.sp, lineHeight = 62.sp, fontWeight = FontWeight.ExtraLight, letterSpacing = (-0.02).em)
-internal val NewSessionPlaceNameText = TextStyle(fontSize = 44.sp, lineHeight = 52.sp, letterSpacing = (-0.02).em)
-internal val NewSessionPlaceCountText = TextStyle(fontSize = 52.sp, lineHeight = 48.sp, fontWeight = FontWeight.ExtraLight, letterSpacing = (-0.02).em)
-internal val SkyAxis = listOf(0f to "night", 5.25f to "night", 7.25f to "morning", 9.5f to "morning", 12f to "noon", 15.75f to "noon", 18.5f to "evening", 19.25f to "evening", 21f to "night", 24f to "night")
-internal val SkyLight = mapOf(
-    "morning" to SkyKeyframe(sky = listOf(Oklch(0.84f, 0.058f, 30f), Oklch(0.885f, 0.05f, 44f), Oklch(0.925f, 0.04f, 62f), Oklch(0.958f, 0.024f, 78f)), sunX = 276f, sunY = 184f, sunScale = 1.06f, halo = Oklch(0.975f, 0.045f, 82f), haloAlpha = 0.9f, core = Oklch(0.995f, 0.018f, 92f), coreAlpha = 1f, horizon = Oklch(0.95f, 0.045f, 70f), horizonAlpha = 0.6f, stars = 0f, mist = 0f, mountains = listOf(Oklch(0.89f, 0.036f, 44f), Oklch(0.845f, 0.046f, 36f), Oklch(0.8f, 0.054f, 30f), Oklch(0.765f, 0.056f, 26f)), haze = Oklch(0.945f, 0.03f, 62f), horse = Oklch(0.27f, 0.012f, 265f)),
-    "noon" to SkyKeyframe(sky = listOf(Oklch(0.765f, 0.088f, 254f), Oklch(0.84f, 0.064f, 250f), Oklch(0.905f, 0.036f, 246f), Oklch(0.952f, 0.016f, 240f)), sunX = 276f, sunY = 134f, sunScale = 1f, halo = Oklch(0.985f, 0.028f, 92f), haloAlpha = 0.85f, core = Oklch(1f, 0.006f, 95f), coreAlpha = 1f, horizon = Oklch(0.97f, 0.012f, 240f), horizonAlpha = 0.55f, stars = 0f, mist = 0f, mountains = listOf(Oklch(0.895f, 0.03f, 248f), Oklch(0.85f, 0.044f, 250f), Oklch(0.805f, 0.056f, 252f), Oklch(0.77f, 0.062f, 255f)), haze = Oklch(0.95f, 0.016f, 242f), horse = Oklch(0.27f, 0.012f, 265f)),
-    "evening" to SkyKeyframe(sky = listOf(Oklch(0.79f, 0.055f, 298f), Oklch(0.845f, 0.05f, 318f), Oklch(0.895f, 0.05f, 30f), Oklch(0.94f, 0.05f, 62f)), sunX = 272f, sunY = 312f, sunScale = 1.2f, halo = Oklch(0.955f, 0.06f, 68f), haloAlpha = 0.85f, core = Oklch(0.99f, 0.03f, 82f), coreAlpha = 1f, horizon = Oklch(0.93f, 0.06f, 58f), horizonAlpha = 0.7f, stars = 0f, mist = 0f, mountains = listOf(Oklch(0.87f, 0.036f, 328f), Oklch(0.82f, 0.046f, 316f), Oklch(0.77f, 0.052f, 304f), Oklch(0.735f, 0.054f, 296f)), haze = Oklch(0.92f, 0.04f, 40f), horse = Oklch(0.27f, 0.012f, 265f)),
-    "night" to SkyKeyframe(sky = listOf(Oklch(0.67f, 0.07f, 276f), Oklch(0.75f, 0.058f, 271f), Oklch(0.845f, 0.04f, 264f), Oklch(0.905f, 0.026f, 256f)), sunX = 276f, sunY = 140f, sunScale = 0.92f, halo = Oklch(0.94f, 0.035f, 245f), haloAlpha = 0.85f, core = Oklch(0.99f, 0.01f, 240f), coreAlpha = 1f, horizon = Oklch(0.94f, 0.025f, 250f), horizonAlpha = 0.6f, stars = 1f, mist = 0.6f, mountains = listOf(Oklch(0.83f, 0.035f, 266f), Oklch(0.78f, 0.045f, 268f), Oklch(0.735f, 0.052f, 270f), Oklch(0.7f, 0.056f, 272f)), haze = Oklch(0.9f, 0.028f, 258f), horse = Oklch(0.27f, 0.012f, 265f)),
-)
-internal val SkyDark = mapOf(
-    "morning" to SkyKeyframe(sky = listOf(Oklch(0.21f, 0.045f, 340f), Oklch(0.25f, 0.052f, 350f), Oklch(0.3f, 0.055f, 2f), Oklch(0.37f, 0.052f, 18f)), sunX = 276f, sunY = 184f, sunScale = 1.06f, halo = Oklch(0.4f, 0.06f, 8f), haloAlpha = 0.55f, core = Oklch(0.72f, 0.045f, 40f), coreAlpha = 0.6f, horizon = Oklch(0.46f, 0.055f, 12f), horizonAlpha = 0.45f, stars = 0f, mist = 1f, mountains = listOf(Oklch(0.31f, 0.048f, 352f), Oklch(0.27f, 0.048f, 346f), Oklch(0.235f, 0.045f, 340f), Oklch(0.2f, 0.04f, 336f)), haze = Oklch(0.41f, 0.05f, 5f), horse = Oklch(0.94f, 0.01f, 20f)),
-    "noon" to SkyKeyframe(sky = listOf(Oklch(0.225f, 0.06f, 260f), Oklch(0.27f, 0.062f, 255f), Oklch(0.33f, 0.056f, 247f), Oklch(0.415f, 0.046f, 238f)), sunX = 276f, sunY = 134f, sunScale = 1f, halo = Oklch(0.4f, 0.06f, 236f), haloAlpha = 0.55f, core = Oklch(0.7f, 0.035f, 82f), coreAlpha = 0.6f, horizon = Oklch(0.5f, 0.04f, 234f), horizonAlpha = 0.45f, stars = 0f, mist = 1f, mountains = listOf(Oklch(0.33f, 0.045f, 244f), Oklch(0.288f, 0.048f, 249f), Oklch(0.25f, 0.048f, 253f), Oklch(0.215f, 0.044f, 256f)), haze = Oklch(0.44f, 0.04f, 238f), horse = Oklch(0.935f, 0.01f, 85f)),
-    "evening" to SkyKeyframe(sky = listOf(Oklch(0.18f, 0.06f, 285f), Oklch(0.22f, 0.07f, 298f), Oklch(0.28f, 0.075f, 320f), Oklch(0.36f, 0.07f, 350f)), sunX = 272f, sunY = 312f, sunScale = 1.2f, halo = Oklch(0.4f, 0.09f, 10f), haloAlpha = 0.6f, core = Oklch(0.68f, 0.07f, 45f), coreAlpha = 0.6f, horizon = Oklch(0.45f, 0.08f, 20f), horizonAlpha = 0.5f, stars = 0f, mist = 1f, mountains = listOf(Oklch(0.29f, 0.06f, 315f), Oklch(0.25f, 0.06f, 305f), Oklch(0.215f, 0.055f, 298f), Oklch(0.18f, 0.05f, 292f)), haze = Oklch(0.38f, 0.065f, 330f), horse = Oklch(0.93f, 0.015f, 60f)),
-    "night" to SkyKeyframe(sky = listOf(Oklch(0.165f, 0.04f, 270f), Oklch(0.2f, 0.05f, 268f), Oklch(0.255f, 0.055f, 264f), Oklch(0.34f, 0.05f, 256f)), sunX = 276f, sunY = 140f, sunScale = 1f, halo = Oklch(0.42f, 0.09f, 262f), haloAlpha = 0.5f, core = Oklch(0.72f, 0.06f, 255f), coreAlpha = 0.55f, horizon = Oklch(0.46f, 0.06f, 254f), horizonAlpha = 0.5f, stars = 1f, mist = 1f, mountains = listOf(Oklch(0.275f, 0.05f, 262f), Oklch(0.235f, 0.05f, 265f), Oklch(0.2f, 0.046f, 267f), Oklch(0.168f, 0.04f, 268f)), haze = Oklch(0.37f, 0.055f, 258f), horse = Oklch(0.94f, 0.012f, 265f)),
-)
-internal const val SkyFrameWidth = 347f
-internal const val SkyFrameHorizon = 416f
-internal const val SkyHorizonAboveDock = 148f
-internal const val SkyGradientBelowHorizon = 24f
-internal const val SkyFoldedHorizonAboveDock = 94f
-internal const val SkyFoldedHorizon = 238f
-internal const val SkyFoldedSunY = 148f
-internal const val SkyFoldedScale = 0.62f
-internal const val SkyFoldedGap = 0.42f
-internal const val SkyHorizonGlowAbove = 6f
-internal const val SkyFoldedHorizonGlowAbove = 2f
-internal const val SkyHorizonGlowRight = 40f
-internal const val SkyHorizonGlowWidth = 560f
-internal const val SkyHorizonGlowHeight = 150f
-internal const val SkyHorizonGlowBlur = 46f
-internal const val SkyHaloSize = 300f
-internal const val SkyHaloBlur = 64f
-internal const val SkyHaloShare = 0.55f
-internal const val SkyMidSize = 168f
-internal const val SkyMidBlur = 34f
-internal const val SkyMidShare = 0.8f
-internal const val SkyCoreSize = 86f
-internal const val SkyCoreBlur = 16f
-internal const val SkyMarkSize = 54f
-internal const val SkyFoldedMarkSize = 38f
-internal const val SkyMarkLift = 0.02f
-internal const val SkyTextInset = 24f
-internal const val SkyTextBelowBar = 6f
-internal const val SkyFoldedTitleScale = 0.79f
-internal const val SkyServerGap = 2f
-internal const val SkyCountGap = 28f
-internal const val SkyCountLabelGap = 12f
-internal val SkyRidgeOffsets = floatArrayOf(-10f, -1f, 62f, 128f)
-internal val SkyRidgeWaves = listOf(floatArrayOf(9f, 5f), floatArrayOf(15f, 4f), floatArrayOf(12f, 5f), floatArrayOf(10f, 4f))
-internal val SkyRidgeCycles = listOf(floatArrayOf(1.15f, 2.6f), floatArrayOf(0.9f, 2.1f), floatArrayOf(0.85f, 2.05f), floatArrayOf(0.7f, 1.7f))
-internal const val SkyRidgeDepth = 2400f
-internal const val SkyFarRidgeAlpha = 0.8f
-internal val SkyDarkInk = floatArrayOf(0.26f, 0.008f, 265f)
-internal val SkyDarkInkAlpha = floatArrayOf(1f, 0.62f)
-internal val SkyLightInkAlpha = floatArrayOf(0.97f, 0.76f)
-internal const val SkyRidgeFade = 150f
-internal const val SkyStarTop = 44f
-internal const val SkyStarBottom = 330f
-internal const val SkyStarCount = 25f
-internal val SkyStarAlpha = floatArrayOf(0.25f, 0.5f)
-internal const val SkyLightStarBottom = 250f
-internal const val SkyLightStarCount = 13f
-internal val SkyLightStarAlpha = floatArrayOf(0.7f, 0.3f)
-internal const val SkyLightStarGlow = 1.5f
-internal const val SkyLightStarGlowAlpha = 0.35f
-internal const val SkyStarTries = 120f
-internal const val SkyStarLarge = 0.18f
-internal const val SkyStarTextRight = 240f
-internal const val SkyStarTextBottom = 300f
-internal const val SkyStarMoonClear = 62f
-internal val PlaceHues = floatArrayOf(262f, 200f, 150f, 82f, 45f, 15f, 320f, 232f)
-internal val PlaceVividDays = floatArrayOf(1f, 7f, 20f)
-internal val PlaceVivid = floatArrayOf(1f, 0.72f, 0.45f, 0.2f)
-internal val PlaceFieldVivid = floatArrayOf(0.35f, 0.65f)
-internal val PlaceMiniVivid = floatArrayOf(0.3f, 0.7f)
-internal val PlaceBaseStops = floatArrayOf(0f, 0.4f, 0.74f)
-internal val PlaceLightBase = listOf(floatArrayOf(0.93f, 0.035f), floatArrayOf(0.955f, 0.025f))
-internal val PlaceDarkBase = listOf(floatArrayOf(0.25f, 0.05f), floatArrayOf(0.21f, 0.04f))
-internal val PlaceLightGlow = listOf(
-    PlaceGlowRecipe(dx = 0f, dy = 20f, size = 270f, blur = 58f, opacity = 0.8f, lightness = 0.86f, chroma = 0.075f, hueShift = 0f),
-    PlaceGlowRecipe(dx = -74f, dy = 40f, size = 190f, blur = 50f, opacity = 0.6f, lightness = 0.86f, chroma = 0.075f, hueShift = 28f),
-    PlaceGlowRecipe(dx = 70f, dy = 70f, size = 170f, blur = 48f, opacity = 0.6f, lightness = 0.88f, chroma = 0.065f, hueShift = -32f),
-    PlaceGlowRecipe(dx = 44f, dy = -34f, size = 90f, blur = 26f, opacity = 0.8f, lightness = 1f, chroma = 0f, hueShift = 0f),
-)
-internal val PlaceDarkGlow = listOf(
-    PlaceGlowRecipe(dx = 0f, dy = 20f, size = 270f, blur = 60f, opacity = 0.95f, lightness = 0.34f, chroma = 0.085f, hueShift = 0f),
-    PlaceGlowRecipe(dx = -74f, dy = 40f, size = 190f, blur = 50f, opacity = 0.7f, lightness = 0.36f, chroma = 0.09f, hueShift = 28f),
-    PlaceGlowRecipe(dx = 70f, dy = 70f, size = 170f, blur = 48f, opacity = 0.6f, lightness = 0.38f, chroma = 0.08f, hueShift = -32f),
-    PlaceGlowRecipe(dx = 44f, dy = -30f, size = 120f, blur = 36f, opacity = 0.6f, lightness = 0.5f, chroma = 0.08f, hueShift = 0f),
-    PlaceGlowRecipe(dx = 44f, dy = -34f, size = 56f, blur = 22f, opacity = 0.35f, lightness = 0.64f, chroma = 0.06f, hueShift = 0f),
-)
-internal val PlaceLightMini = listOf(
-    PlaceGlowRecipe(dx = 0.68f, dy = 0.28f, size = 0.9f, blur = 20f, opacity = 0.75f, lightness = 0.88f, chroma = 0.055f, hueShift = 0f),
-    PlaceGlowRecipe(dx = 0.22f, dy = 0.7f, size = 0.7f, blur = 18f, opacity = 0.55f, lightness = 0.89f, chroma = 0.05f, hueShift = 28f),
-    PlaceGlowRecipe(dx = 0.72f, dy = 0.24f, size = 0.32f, blur = 10f, opacity = 0.9f, lightness = 1f, chroma = 0f, hueShift = 0f),
-)
-internal val PlaceDarkMini = listOf(
-    PlaceGlowRecipe(dx = 0.68f, dy = 0.28f, size = 0.9f, blur = 20f, opacity = 0.9f, lightness = 0.34f, chroma = 0.07f, hueShift = 0f),
-    PlaceGlowRecipe(dx = 0.22f, dy = 0.7f, size = 0.7f, blur = 18f, opacity = 0.6f, lightness = 0.32f, chroma = 0.065f, hueShift = 28f),
-    PlaceGlowRecipe(dx = 0.72f, dy = 0.22f, size = 0.35f, blur = 12f, opacity = 0.45f, lightness = 0.46f, chroma = 0.06f, hueShift = 0f),
-)
-internal const val PlaceHeroHeight = 230f
-internal const val PlaceHeroGap = 118f
-internal const val PlaceFrameHeight = 754f
-internal const val PlaceTextInset = 24f
-internal const val PlaceFieldDx = 236f
-internal const val PlaceFieldDy = 20f
-internal const val PlaceScale = 1.5f
-internal const val PlaceFoldedScale = 1.05f
-internal const val PlaceFoldedTop = 12f
-internal const val PlaceFoldedFieldDy = 28f
-internal const val PlaceMarkDx = 289f
-internal const val PlaceMarkDy = -72f
-internal const val PlaceMarkSize = 44f
-internal const val PlaceFoldedMarkSize = 32f
-internal const val PlaceFoldedMarkDx = 297f
-internal const val PlaceNameDy = 20f
-internal const val PlaceBranchDy = 76f
-internal const val PlaceCountDy = 128f
-internal const val PlaceDotsDy = 222f
-internal const val PlaceFoldedNameScale = 0.68f
-internal const val PlaceFoldedMetaGap = 4f
-internal const val PlaceRunningMark = 14f
-internal const val PlaceRunningMarkGap = 5f
-internal const val PlaceCountLabelGap = 10f
-internal const val PlaceCountLabelRows = 6f
-internal const val PlaceSparkWidth = 96f
-internal const val PlaceSparkHeight = 32f
-internal const val PlaceSparkDot = 2.5f
-internal val PlaceSparkAlpha = floatArrayOf(0.22f, 0.34f)
-internal const val PlaceDot = 6f
-internal const val PlaceDotGap = 7f
-internal val PlaceDotAlpha = floatArrayOf(0.7f, 0.16f)
-internal val PlaceDialSteps = listOf(floatArrayOf(0f, 32f, 1f), floatArrayOf(58f, 24f, 0.5f), floatArrayOf(106f, 18f, 0.24f))
-internal val PlaceDialCompactSteps = listOf(floatArrayOf(0f, 26f, 1f), floatArrayOf(50f, 20f, 0.5f), floatArrayOf(92f, 16f, 0.24f))
-internal val PlaceDialDarkAlpha = floatArrayOf(0.62f, 0.38f)
-internal const val PlaceDialLabelGap = 10f
-internal const val PlaceDialCompactLabelGap = 8f
-internal const val PlaceDialBottom = 12f
-internal const val PlaceDialStepWidth = 56f
-internal const val PlaceSwipeTurn = 0.35f
-internal const val PlaceSwipeFling = 600f
-internal const val PlaceBreath = 0.08f
-internal const val PlaceBreathPeriod = 9f
-internal const val PlaceCardHeight = 112f
-internal const val PlaceCardRadius = 18f
-internal const val PlaceCardGap = 6f
-internal const val PlaceCardColumns = 3f
-internal const val PlaceCardRing = 1.5f
-internal const val PlaceCardRingGap = 2f
-internal const val PlaceMaxMarks = 5f
 internal const val TabBarFaceInset = 4f
 internal const val SettingsCoverAvatar = 92f
 internal const val SettingsCoverAvatarFolded = 32f
@@ -332,12 +179,3 @@ internal const val SettingsCoverTitleRise = 8f
 internal const val SettingsCoverBarIn = 0.5f
 internal val SettingsCoverPaperLight = floatArrayOf(0.91f, 0.026f)
 internal val SettingsCoverPaperDark = floatArrayOf(0.245f, 0.026f)
-internal const val SettingsCoverSkySquash = 0.35f
-internal const val SettingsCoverRidgeBase = 188f
-internal val SettingsCoverRidgeSteps = floatArrayOf(0f, 14f, 28f, 44f)
-internal val SettingsCoverRidgeLift = floatArrayOf(58f, 42f, 26f, 16f)
-internal val SettingsCoverRidgeShift = floatArrayOf(14f, -26f, 30f, -40f)
-internal val SettingsCoverRidgeTilt = floatArrayOf(1.25f, 0.8f, 1.2f, 1f)
-internal val SettingsCoverRidgeWaves = listOf(floatArrayOf(4f, 2.3f, 0.9f, 3f, 4.1f, 2.2f), floatArrayOf(5f, 1.6f, 1.3f, 2f, 3.7f, 0.2f), floatArrayOf(5f, 1.1f, 2.6f, 0f, 0f, 0f), floatArrayOf(4f, 0.9f, 0.9f, 0f, 0f, 0f))
-internal const val SettingsCoverRidgeFade = 80f
-internal const val SettingsCoverFarRidgeAlpha = 0.8f

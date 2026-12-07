@@ -81,6 +81,7 @@ export async function buildPlugin(sourceDir = '.', options: PluginBuildOptions =
     const appearance = manifest.contributes?.appearance;
     for (const asset of [...(appearance?.palettes ?? []), ...(appearance?.iconPacks ?? []), ...(appearance?.backgrounds ?? [])]) resources.add(asset.asset);
     for (const font of appearance?.fonts ?? []) for (const file of font.files) resources.add(file.path);
+    for (const { script } of manifest.contributes?.diagrams ?? []) resources.add(script);
     for (const resource of resources) await copyResource(root, output, resource);
     if (manifest.entries?.server) {
       const { build } = await import('esbuild');

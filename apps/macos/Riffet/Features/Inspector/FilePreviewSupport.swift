@@ -163,7 +163,9 @@ private struct AttachmentPreviewPage: View {
             .padding(.horizontal, Space.sm)
             .frame(height: InspectorMetrics.headerHeight)
             PanelRule()
-            if let rendered = FilePreviewTheme(palette: palette, dark: colorScheme == .dark).url(url) {
+            if (name as NSString).pathExtension.lowercased() == "pdf" {
+                SystemFilePreview(url: url, name: name)
+            } else if let rendered = FilePreviewTheme(palette: palette, dark: colorScheme == .dark).url(url) {
                 RenderedFilePreview(url: rendered, rawURL: url, name: name)
             }
             if let notice { Text(notice).font(.riffet(size: S(12))).foregroundStyle(palette.danger).padding(6) }

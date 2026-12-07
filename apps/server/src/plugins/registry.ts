@@ -26,6 +26,7 @@ import { RESTART_DELAYS_MS, RESTART_STABLE_MS, Restarts } from './restarts.js';
 import { PluginStore } from './store.js';
 import { PluginLogs } from './logs.js';
 import type { PluginActivationState, PluginLogEntry } from '../../../../packages/contracts/src/plugin-management.js';
+import type { DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
 import { serverIncompatibility } from '../plugins-host/compat.js';
 import { PackageStore } from '../plugins-host/packages.js';
 import { satisfies } from '../plugins-host/semver.js';
@@ -436,6 +437,14 @@ export class PluginRegistry {
       const { id, contributes } = entry.plugin.manifest;
       const root = entry.root ?? (entry.source === 'builtin' ? builtinPackageRoot(id) : undefined);
       return entry.active && contributes?.appearance && root ? [{ id, appearance: contributes.appearance, root }] : [];
+    });
+  }
+
+  diagramSources(): Array<{ declaration: DiagramDeclaration; root: string }> {
+    return [...this.entries.values()].flatMap(entry => {
+      const { id, contributes } = entry.plugin.manifest;
+      const root = entry.root ?? (entry.source === 'builtin' ? builtinPackageRoot(id) : undefined);
+      return entry.active && root ? (contributes?.diagrams ?? []).map(declaration => ({ declaration, root })) : [];
     });
   }
 

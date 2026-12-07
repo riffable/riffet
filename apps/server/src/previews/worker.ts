@@ -1,6 +1,6 @@
 import { parsePreview } from './parse.js';
 import { escapeHtml, type PreviewTheme } from './document.js';
-import type { PreviewKind } from './formats.js';
+import { MAX_PREVIEW_FILE_BYTES, type PreviewKind } from './formats.js';
 
 type Input = { data: Uint8Array; name: string; kind: PreviewKind; theme: PreviewTheme; databasePath?: string };
 
@@ -29,7 +29,7 @@ async function databasePreview(path: string): Promise<{ body: string }> {
 process.once('message', async (input: Input) => {
   try {
     const result = input.kind === 'database' && input.databasePath ? await databasePreview(input.databasePath) : await parsePreview(input);
-    if (Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024) throw new Error('The preview result exceeds 32 MB');
+    if (Buffer.byteLength(JSON.stringify(result)) > MAX_PREVIEW_FILE_BYTES) throw new Error('The preview result exceeds 32 MB');
     process.send?.({ ok: true, result }, () => process.exit(0));
   } catch (error) { process.send?.({ ok: false, message: error instanceof Error ? error.message.slice(0, 1000) : 'This file could not be parsed' }, () => process.exit(1)); }
 });

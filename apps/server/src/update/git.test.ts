@@ -236,7 +236,7 @@ describe('Git release protocol', () => {
     const manifest = JSON.parse(await readFile(join(clone, 'package.json'), 'utf8')) as Record<string, unknown>;
     const { dependencies } = JSON.parse(await readFile(resolve('package.json'), 'utf8')) as { dependencies: Record<string, string> };
     await writeFile(join(clone, 'package.json'), JSON.stringify({ ...manifest, dependencies }));
-    for (const name of ['katex', 'pdfjs-dist', 'heic-decode', 'web-tree-sitter']) {
+    for (const name of ['katex', 'web-tree-sitter']) {
       const installed = JSON.parse(await readFile(resolve('node_modules', name, 'package.json'), 'utf8')) as { version: string };
       await mkdir(join(clone, 'node_modules', name), { recursive: true });
       await writeFile(join(clone, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: installed.version }));

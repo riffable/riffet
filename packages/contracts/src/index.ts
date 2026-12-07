@@ -12,6 +12,7 @@ export * from './owner.js';
 export type * from './plugin-management.js';
 export * from './plugin-page.js';
 export type * from './plugins.js';
+export { BUILTIN_DIAGRAM_LANGUAGES, DIAGRAM_MAX_SCRIPT_BYTES } from './plugins.js';
 export type * from './plugin-packages.js';
 export type * from './tasks.js';
 export type * from './channels.js';

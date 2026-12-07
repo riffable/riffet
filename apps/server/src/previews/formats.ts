@@ -1,42 +1,47 @@
 import { extname } from 'node:path';
 import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
-import { officeConverter } from './office-convert.js';
-
-const LEGACY_OFFICE = new Set(['doc', 'ppt', 'pps']);
+import { BUILTIN_DIAGRAM_LANGUAGES, type DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
 
 export const MAX_PREVIEW_FILE_BYTES = FILE_BUDGET.previewReadBytes;
-export type PreviewKind = 'markdown' | 'html' | 'image' | 'pdf' | 'document' | 'presentation' | 'spreadsheet' | 'table' | 'notebook' | 'structured' | 'diagram' | 'media' | 'archive' | 'database' | 'model' | 'font';
+export type PreviewKind = 'markdown' | 'html' | 'image' | 'pdf' | 'table' | 'notebook' | 'structured' | 'diagram' | 'media' | 'archive' | 'database' | 'font';
 
-const formats: Record<string, PreviewKind> = {};
+const formats: Record<string, PreviewKind> = Object.create(null);
 for (const [kind, extensions] of Object.entries({
   markdown: 'md markdown mdown mkd mdx mdc', html: 'html htm xhtml',
-  image: 'svg ico tif tiff heic heif', pdf: 'pdf',
-  document: 'docx docm dotx odt ott rtf epub tex latex ltx doc',
-  presentation: 'pptx pptm ppsx potx odp otp odg otg ppt pps',
-  spreadsheet: 'xlsx xlsm xlsb xls xltx xltm ods ots numbers', table: 'csv tsv',
+  image: 'svg ico', pdf: 'pdf', table: 'csv tsv',
   notebook: 'ipynb', structured: 'json jsonl ndjson yaml yml xml toml',
-  diagram: 'mmd mermaid dot gv puml plantuml wsd d2 vega vl',
   media: 'mp4 m4v webm mov ogv mp3 wav ogg oga m4a aac flac opus',
   archive: 'zip jar war apk ipa tar tgz gz gzip', database: 'sqlite sqlite3 db db3',
-  model: 'glb gltf obj stl ply', font: 'ttf otf woff woff2',
+  font: 'ttf otf woff woff2',
 })) for (const extension of extensions.split(' ')) formats[extension] = kind as PreviewKind;
 
 export const extensionOf = (name: string): string => extname(name).slice(1).toLowerCase();
-export function previewKind(name: string, sample?: Uint8Array): PreviewKind | undefined {
-  const extension = extensionOf(name);
-  if (sample && Buffer.from(sample.subarray(0, 16)).toString('ascii').startsWith('SQLite format 3\0')) return 'database';
-  if (sample && Buffer.from(sample.subarray(0, 5)).toString('ascii') === '%PDF-') return 'pdf';
-  if (/\.(?:vega|vl|vega-lite)\.json$/i.test(name)) return 'diagram';
-  // The binary formats before OOXML have no reader but LibreOffice; without it they are downloads.
-  if (LEGACY_OFFICE.has(extension) && !officeConverter()) return undefined;
-  return formats[extension];
+// Some of these formats can look like plain text (RTF, glTF and OBJ, for example).
+export const downloadOnlyPreview = (name: string): boolean => /\.(?:docx?|docm|dotx|odt|ott|rtf|xlsx?|xlsm|xlsb|xltx?|xltm|ods|ots|numbers|pages|pptx?|pptm|ppsx?|potx?|odp|otp|odg|otg|key|epub|glb|gltf|obj|stl|ply|tiff?|heic|heif)$/i.test(name);
+
+export function diagramLanguage(name: string, diagrams: readonly DiagramDeclaration[] = []): string | undefined {
+  const filename = name.toLowerCase();
+  const extension = extensionOf(filename);
+  if (BUILTIN_DIAGRAM_LANGUAGES.some(language => language === extension)) return 'mermaid';
+  let longest = 0;
+  let language: string | undefined;
+  for (const diagram of diagrams) {
+    for (const suffix of diagram.fileSuffixes ?? []) {
+      if (suffix.length > longest && filename.endsWith(suffix)) {
+        longest = suffix.length;
+        language = diagram.languages[0];
+      }
+    }
+  }
+  return language ?? diagrams.find(diagram => diagram.extensions?.includes(extension))?.languages[0];
 }
 
-export function diagramLanguage(name: string): string {
-  const extension = extensionOf(name);
-  if (/\.(?:vl|vega-lite)(?:\.json)?$/i.test(name)) return 'vega-lite';
-  if (/\.vega\.json$/i.test(name)) return 'vega';
-  return ({ mmd: 'mermaid', gv: 'dot', puml: 'plantuml', wsd: 'plantuml' } as Record<string, string>)[extension] ?? extension;
+export function previewKind(name: string, sample?: Uint8Array, diagrams?: readonly DiagramDeclaration[]): PreviewKind | undefined {
+  if (sample && Buffer.from(sample.subarray(0, 16)).toString('ascii').startsWith('SQLite format 3\0')) return 'database';
+  if (sample && Buffer.from(sample.subarray(0, 5)).toString('ascii') === '%PDF-') return 'pdf';
+  if (diagramLanguage(name, diagrams)) return 'diagram';
+  if (downloadOnlyPreview(name)) return undefined;
+  return formats[extensionOf(name)];
 }
 
 /** Decode BOM-marked UTF-16 and legacy Chinese text without mistaking it for binary. */

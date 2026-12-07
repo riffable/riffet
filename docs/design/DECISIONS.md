@@ -1655,3 +1655,17 @@
   - `settings/BackendsSection.kt`、`settings/SettingsScreen.kt`；
   - `i18n/errors/sessions.json`（`PROJECT_PATH_UNAVAILABLE`）。
 - **范围**：Android。iPhone 待跟进（[移动端页面](system/mobile.md) §7.4）。
+
+## 2026-12-07 · 核心视觉与预览瘦身：雾面首页、6 套官方主题、内置单套图标包、预览与图表收敛
+
+- **决定**：
+  - **移动端新会话页**：只保留「雾面」一种首页样式，移除「天空」「画面」及其设置项与封面联动分支；老设备本地保存的旧风格键直接忽略。
+  - **内置界面主题**：从 12 套精简为 6 套原创配色——`riffet`、`kiln`、`sepia`、`moss`、`slate`、`pencil`；移除 `solarized`、`catppuccin`、`rose-pine`、`everforest`、`ink`、`celadon`。老设备读到已下架 ID 时四端静默回退到 `riffet`，保留明暗模式与 9 套独立代码高亮主题。
+  - **内置图标包**：Android 只内置 Lucide，macOS 只保留 SF Symbols 与 Riffet（Lucide），移除其余 7 套内置第三方图标包及其 `.symbolset` 资产；保留 `IconPackDocument` 外观插件扩展点，多图标包改由外部插件分发。
+  - **服务端预览与图表**：核心内置图表只保留 Mermaid，其余图表引擎（D2、PlantUML、Graphviz、Vega）移出核心、改走可选插件；移除 3D 模型（`three`）、Office/Excel（`officeparser`、`xlsx`、LibreOffice 转 PDF）、TIFF/HEIC（`utif`、`heic-decode`）服务端 HTML 预览，CSV/TSV 改用纯 JS 解析；Web PDF 预览改用鉴权拉取 + Blob URL 浏览器原生 `<iframe>`（窄屏/不支持内嵌时提供新标签页打开与下载），移除 `pdfjs-dist`；Web 语法高亮统一到 Shiki（`refractor` 仅保留在 `devDependencies` 供 Apple 离线构建脚本使用）。
+- **原因**：
+  - 三套首页皮肤、12 套主题和 9 套内置图标包带来持续的跨端映射摩擦（macOS `Icons.xcassets` 膨胀到 12 MiB / 1,521 个 SVG）与高频外观维护债；
+  - 小众图表、3D、Office 与 `pdfjs-dist` 让核心发行包与服务端运行时依赖膨胀上百 MB，且偏离 Agent CLI 工作台核心路径；移动端和桌面端已有原生 PDF 能力，浏览器桌面端原生 PDF 渲染体验更好。
+- **否决**：在核心仓库继续内置多套第三方图标包和全量图表/Office/3D 解析引擎；为 macOS 保留 7 套未用第三方 `.symbolset`；在 Web 端同时维护 `refractor` 和 `shiki` 两套高亮引擎。
+- **范围**：Server、Web、macOS、Android、iPhone。
+- **规则**：[主题契约](../THEMES.md)、[外部依赖规范](../guide/dependencies.md)、[工作区与预览](../guide/workspace.md)、[移动端页面](system/mobile.md)。

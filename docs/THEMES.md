@@ -1,7 +1,7 @@
 # Riffet 主题契约
 
 本文是主题能力的实现契约，与 `docs/WEB.md`（web 体验）、`docs/MOBILE.md`（移动客户端）并列。
-内置 12 套主题：**Riffet（默认）/ Solarized / Catppuccin / Rosé Pine / Everforest / Kiln / Ink / Sepia / Moss / Slate / Pencil / Celadon**；
+内置 6 套主题：**Riffet（默认）/ Kiln / Sepia / Moss / Slate / Pencil**；
 在此之上，用户可以通过 Web 或 macOS 编辑器新增、复制和修改**自定义主题**。
 
 本文件是主题能力的唯一权威说明：结构、不变量、加主题的步骤、以及所有已知取舍。
@@ -10,14 +10,14 @@
 
 **`.dark` 决定「明暗」，`data-theme` 决定「哪套配色」，两者互不写入。**
 
-这不是一个实现细节，而是整个设计能成立的原因：全仓库 `dark:` 工具类读的仍然是同一个 class，所以加主题**没有改过一个组件**；而「跟随系统」只写 mode，于是 Solarized 的手机在入夜后仍然是 Solarized。
+全仓库的 `dark:` 工具类都读取 `.dark`。「跟随系统」只切换明暗，所以选了 Kiln 的设备在入夜后会使用 Kiln 的深色配色。
 
 ```css
 :root, [data-theme="riffet"]:not(.dark) { /* 默认主题，浅色 */ }
 .dark, [data-theme="riffet"].dark       { /* 默认主题，深色 */ }
 
-[data-theme="solarized"]:not(.dark) { /* … */ }
-[data-theme="solarized"].dark       { /* … */ }
+[data-theme="kiln"]:not(.dark) { /* … */ }
+[data-theme="kiln"].dark       { /* … */ }
 ```
 
 两个属性选择器同为 (0,2,0)，都高于 `.dark` / `:root` 的 (0,1,0)，且互斥 —— 所以带主题的页面在深色模式下解析到该主题的深色半套，而不是回退到默认主题。
@@ -53,9 +53,9 @@
 1. **CSS**：在 `apps/web/src/styles/index.css` 里加一对块，`[data-theme="<id>"]:not(.dark)` 与 `[data-theme="<id>"].dark`，各写满 53 个角色。
    - 建议只从上游抄「页面底色 / 文本阶梯 / 强调色 / 三个状态色」，其余（`--bg-hover`、`--line*`、`*-soft`、`--diff-*`、`--toast`）按默认主题的同一套规则派生：分隔线是前景色加固定 alpha，`-soft` 是状态色加 alpha，diff 行是状态色按比例混进页面。
    - 派生不是硬性要求，但偏离时要想清楚为什么。
-2. **目录**：在 `packages/contracts/src/theme.ts` 的 `WEB_BUILTIN_THEMES` 登记 ID 与名称，供 Web 选择器和助理主题目录共用。ID 须与 CSS 的 `data-theme` 一致。在 `apps/web/src/lib/themes.ts` 的 `details` 补说明，借用配色时用 `credit` 注明来源与许可。
+2. **目录**：在 `packages/contracts/src/theme.ts` 的 `WEB_BUILTIN_THEMES` 登记 ID 与名称，供 Web 选择器和助理主题目录共用。ID 须与 CSS 的 `data-theme` 一致，同时加入 `apps/web/public/theme-init.js` 的首屏内置主题表。在 `apps/web/src/lib/themes.ts` 的 `details` 补说明，借用配色时用 `credit` 注明来源与许可。
 3. **终端**：在 `scripts/theme-ansi.ts` 的 `BUILTIN_ANSI` 里加 16 个槽位。
-   - 上游若发布了 ANSI 表（Catppuccin、Solarized），照抄。
+   - 上游若发布了 ANSI 表，沿用上游的定义。
    - 上游没有的话，把它发布的 accent 铺到 6 个色相槽上 —— 16 个槽是**终端与外部程序的契约**（`git diff`、`ls` 读的就是它），必须互相可区分，这一点和应用配色不同。
 4. **移动端**：在 `AppPreferences.kt` 的 `ThemeId` 枚举里加一项。该枚举只提供选择器的 id / 名称 / 摘要与顺序；颜色来自生成物。
 5. **生成与验证**：
@@ -66,7 +66,7 @@ pnpm gen:theme:check    # CI 会跑；忘了生成就在这一步失败
 pnpm typecheck && pnpm test && pnpm build
 ```
 
-**不要手工编辑**这些生成文件：Kotlin `apps/mobile/shared/src/commonMain/kotlin/riffet/theme/RiffetTheme.kt`、Swift `apps/macos/Riffet/Theme/RiffetTheme.swift`、Shared `packages/contracts/src/theme-builtins.generated.ts` 与 Web `apps/web/src/lib/theme-ansi.generated.ts`。它们都由 `scripts/gen-mobile-theme.ts` 从 CSS 与 `scripts/theme-ansi.ts` 生成。
+**不要手工编辑**这些生成文件：Kotlin `apps/mobile/shared/src/commonMain/kotlin/riffet/theme/RiffetTheme.kt`、macOS 和 iOS 的 `Riffet/Theme/RiffetTheme.swift`、Shared `packages/contracts/src/theme-builtins.generated.ts` 与 Web `apps/web/src/lib/theme-ansi.generated.ts`。它们都由 `scripts/gen-mobile-theme.ts` 从 CSS 与 `scripts/theme-ansi.ts` 生成。
 
 ## 4. 自定义主题（服务端共享）
 
@@ -132,7 +132,15 @@ interface ThemeLibraryUpdate { expectedRevision: string; themes: CustomTheme[]; 
 
 `apps/web/public/theme-init.js` 是阻塞脚本，在首次绘制前写好 `data-theme`、`.dark`，并把本地缓存中的自定义主题规则注入 `<head>`。
 
+四端读取已下架的内置主题 ID 时会静默选中 Riffet，保留设备的明暗模式。Web 的首屏脚本和应用加载后的设置使用同一个默认主题。Web、macOS 和 Android 支持按现有机制解析已保存的自定义主题。
+
 一个已踩过的坑：构建产物里 `<link rel="stylesheet">` **排在**这个脚本之后，所以脚本第一次同步执行时读不到 `--bg`。浏览器工具栏颜色因此改为监听样式表的 `load` 事件后再取 —— 会阻塞渲染的样式表在首次绘制前就会触发 `load`，所以没有引入闪烁。改这个文件时别把它退回成「同步读一次」。
+
+### 多服务器
+
+主题选择属于 C 类偏好，内置目录随客户端发布，旧 ID 在本地读取时回退。自定义主题库仍从入口服务器读取。
+
+Mac：L，本机原生设置从四端共用的配色源生成内置目录。
 
 ## 6. 已知取舍
 
@@ -143,38 +151,17 @@ interface ThemeLibraryUpdate { expectedRevision: string; themes: CustomTheme[]; 
 - **没有高对比模式。** 调研结论是它应当做成 `data-contrast` 正交轴而不是第 7 套主题（对比度是维度，不是风格），但那需要重推背景/文本/线三组阶梯，本轮未做。
 - **Kiln 主题的 `--fg-4` 不在 Anthropic 的令牌里**：它的阶梯止于 `text-500`，第 4 级是按同一规则向页面混合派生的。
 - **`--fg-4` 不承载信息**：它在默认主题上只有约 2:1，只用于装饰性占位。约定是「它必须比 `--fg-3` 更淡」，不是「它可读」。
-- **借用的配色在达不到对比度时会被调整**，且只调明度、不改色相（把颜色朝黑或白混合，色相基本保持）。**共 12 处**，每一处都是「原值确实不达标」。调整量是**二分搜索出的最小必要值**（早期实现用固定步长会过冲：Claude 的黏土橙曾被推到 4.81:1，落成一个暗棕色，而它只需要 4.50:1）：
-
-  | 主题 / 模式 | 角色 | 上游值 → 实际值 |
-  |---|---|---|
-  | solarized / light | `--accent` | `#268bd2` (3.41:1) → `#2076b3` (4.52:1) |
-  | solarized / light | `--success` | `#859900` (2.97:1) → `#859800` (3.00:1) |
-  | solarized / light | `--warning` | `#b58900` (2.98:1) → `#b48800` (3.01:1) |
-  | solarized / dark | `--accent` | `#268bd2` (4.08:1) → `#3694d5` (4.54:1) |
-  | catppuccin / light | `--success` | `#40a02b` (2.96:1) → `#3f9e2b` (3.03:1) |
-  | catppuccin / light | `--warning` | `#df8e1d` (2.31:1) → `#c27b19` (3.02:1) |
-  | rose-pine / light | `--accent` | `#907aa9` (3.47:1) → `#7b6991` (4.50:1) |
-  | rose-pine / light | `--warning` | `#ea9d34` (2.05:1) → `#bf802b` (3.03:1) |
-  | everforest / light | `--accent` | `#3a94c5` (3.26:1) → `#307ba4` (4.52:1) |
-  | everforest / light | `--success` | `#8da101` (2.81:1) → `#889b01` (3.01:1) |
-  | everforest / light | `--warning` | `#dfa000` (2.21:1) → `#be8800` (3.02:1) |
-  | kiln / light | `--accent` | `#d97757` (2.96:1) → `#ab5e45` (4.51:1) |
-
-  注意几乎每一处都停在刚过门槛的位置（3.00 / 3.02 / 4.50 / 4.52）—— 这正是「最小必要压暗」的样子。
-  另外：**四套借用主题的浅色 `--warning` 全部不达标**（2.05–2.98:1），Kiln 是唯一例外（取自 Anthropic 设计令牌的 `#966c1e` 直接过线）—— 「浅底上的黄色」是系统性最难的一格，这与 Radix Colors 把 `Yellow`/`Amber` 的 step 9-10 单列出来处理是同一个问题。
-- **填充色上的前景（`--accent-fg` / `--danger-fg`）不是一律白色。** 规则：白色达到 4.5:1 就用白色，否则用该主题深色半套的 `--bg` 作墨色（仍不足时朝黑色做最小必要压暗）。结果是所有深色半套的强调色按钮都用深色字（Catppuccin 深色 `#cba6f7` 上白字只有 2.03:1），Riffet / Rosé Pine / Everforest 浅色的 `--danger` 按钮也用深色字（白字分别为 4.10 / 4.19 / 3.27:1）。约定只管静止态；`hover:bg-accent-hover` 与 `hover:bg-danger/90` 的悬停态未纳入（Kiln / Everforest 浅色的 `--accent-hover` 上白字约 3.9–4.3:1）。
+- **Kiln 的浅色强调色按对比度调整。** 黏土橙 `#d97757` 在象牙底上是 2.96:1，用二分搜索求出达到 4.5:1 所需的最小压暗量，得到 `#ab5e45`（4.51:1）。
+- **填充色上的前景（`--accent-fg` / `--danger-fg`）按对比度选择。** 白色达到 4.5:1 就用白色，否则用该主题深色半套的 `--bg`，仍不足时压暗到达标。所有深色半套的强调色按钮和 Riffet 浅色半套的危险按钮都用深色字。门槛适用于静止态。
 - **提示条跟随主题的浮层底色，`--toast` 只剩 web 工具提示在用。** 提示条与弹层同用 `--bg-elevated`（Mac 为 `bgPopover`）和主题自己的 `--success` / `--danger`。`--toast-success` / `--toast-danger` 不再被任何界面使用，编辑器也不再展示，只为兼容已保存的主题和旧客户端而保留在契约里。
-- **`--agent-*` 是「模式常量」，但浅色下会被逐主题微调。** 基准值按明暗取自 Riffet 的四支后端标识色，对比度守卫只在某套主题的浅色页面会让它掉到 3:1 以下时才动它 —— 实测发生在这几处：`--agent-codex` `#10a37f` → `#0f9c7a`（solarized / catppuccin / rose-pine），`--agent-claude` `#d97757` → `#d07254`（solarized / rose-pine）、`#c86d50`（catppuccin）。**深色下四色在全部主题里都不变**，因为每个深色页面都足够暗。
-  之前这里的措辞是「不随主题改变」，与实现不符 —— 需要修正的是文档，不是代码：让一个后端标识色在某套浅色主题上不可读，比让它随主题微调更糟。
+- **`--agent-*` 的基准值按明暗取自 Riffet 的后端标识色。** 各套浅色主题可微调到 3:1，深色主题沿用基准值。
 - **没有 GitHub 主题，这是有意的。** Riffet 自己的配色当初就是照着 Primer 调的（浅色侧栏 `#f7f8fa` 与 Primer 的 `#f6f8fa` 每通道只差 1），而且终端 ANSI 本来就是 Primer 的。实测：两者浅色的「页面底色 + 卡片 + 弹层」**逐字节相同**，终端 16 色也完全相同——切过去只有强调色在变。把 GitHub 改得不一样就得偏离它自己发布的配色，那它也就不叫 GitHub 了，所以选择去掉而不是硬凑差异。若要重新加回，必须给出与 Primer 的可见差异，而不是原样收录。
 - **`--line*` / `--bg-hover` / `--bg-active` 在深色下也按各主题前景色派生。** 实现时这几个角色一度被写成固定的 `rgb(255 255 255 / …)`，导致所有深色主题在这 5 个角色上逐字节相同 —— 等于没被主题化。默认主题（Riffet）例外：它保持改造前的原值，以兑现「改造后默认主题逐像素不变」。
-- **配色来源与许可**：Solarized / Catppuccin / Rosé Pine / Everforest 均为 **MIT**，上游与许可见 `themes.ts` 的 `credit` 字段（显示在设置页）；**Kiln 不是第三方移植主题**，没有 credit 字段。**不要把 Gruvbox 收进来**：其仓库内没有 LICENSE 文件。
 - **Kiln 的色值来自 Anthropic 自己的产品**，不是第三方移植：界面面与文本阶梯取自 `docs.claude.com` 内联的 Anthropic 设计令牌（`--bg-000..500`、`--text-000..500`、`--accent-*`、`--danger-*`），强调色与状态色取自本机 Claude Code 二进制里的主题对象。色值本身通常不受版权保护；主题最初借用「Claude」作名，2026-10-26 已按性格改名为 **Kiln（窑）**，色值不变，旧存档 id `claude` 会迁移到 `kiln`。
-- **Ink / Sepia / Moss / Slate / Pencil / Celadon 是 Riffet 自己的阅读配色，按 Kiln 的配方推导**，没有上游、没有 credit：纸底色度 ≤ 6（Sepia 例外，有意更暖），正文是接近无彩的墨（约 12–14:1），`--fg-2` 保持约 9–10:1，`--fg-3` 刚过 4.5:1；一个中饱和的强调色，状态色深而沉；卡片与弹层用纯白（Sepia 用 `#fffdf8`）。这几套之间只差纸的冷暖和强调色。其余角色全部按本文的派生规则推出，对比度门槛逐项达标。
-  正文墨不取纯墨：Riffet、Kiln 与这六套的 `--fg` 都从纯墨向纸收 10%（深色 12%），整屏的黑白对比不再发硬，阶梯与
+- **Sepia / Moss / Slate / Pencil 是 Riffet 按 Kiln 的配方推导的阅读配色**。纸底色度 ≤ 6（Sepia 例外，有意更暖），正文是接近无彩的墨（约 12–14:1），`--fg-2` 保持约 9–10:1，`--fg-3` 刚过 4.5:1；一个中饱和的强调色，状态色深而沉；卡片与弹层用纯白（Sepia 用 `#fffdf8`）。这几套之间只差纸的冷暖和强调色。其余角色全部按本文的派生规则推出，对比度门槛逐项达标。
+  正文墨不取纯墨：六套内置主题的 `--fg` 都从纯墨向纸收 10%（深色 12%），整屏的黑白对比不再发硬，阶梯与
   4.5:1 门槛不变。Kiln 的 `--fg` 因此不再是 Anthropic 令牌的原值。
-  借用的四套之所以在浅色下显得“廉价”，原因正是这套配方的反面：它们的正文是为代码高亮设计的带色中灰（5–8:1），文字阶梯挤在 4.5–5.4:1，墨与纸色相冲突，强调色与状态色偏饱和。这四套保持对上游的忠实，不做“阅读校正”。
-- **Pencil 的强调色是无彩的。** `--accent` 在浅色下是 `#2a2a2a`，与正文几乎同色；正文链接（`.md a` 只靠颜色、不加下划线）、运行中转圈、选中和收藏态因此只能靠形状和位置区分。这是这套主题的定位，不是遗漏；需要彩色强调时用 Ink 或 Slate。
+- **Pencil 的强调色是无彩的。** `--accent` 在浅色下是 `#2a2a2a`，与正文几乎同色；正文链接（`.md a` 只靠颜色、不加下划线）、运行中转圈、选中和收藏态因此只能靠形状和位置区分。需要彩色强调时用 Slate。
 - **Kiln 主题的 `--accent` 与 `--agent-claude` 不相等，这是有意的，不是漏改。** 两者同源（Anthropic 品牌黏土橙 `#d97757`），但**职责不同、门槛不同**：`--accent` 承载正文大小的链接文字，必须 4.5:1，所以在象牙底上被压到 `#ab5e45`；`--agent-claude` 只是一个标记点，只需 3:1，所以留在 `#d77656`（几乎是原色）。同一个源色在两个门槛下解析成两个值，这个差异是有理由的。深色下 `--accent` 原值 `#d97757` 就有 5.90:1，无需调整。
 - **默认主题的终端配色与应用强调色不一致。** 它的终端 ANSI 沿用改造前的 Primer 配色，蓝色是 `#0969da`；而应用强调色是靛蓝 `#3867f0`。这个不一致在主题能力之前就存在（当时只有一套终端配色），本轮**刻意保留**以免改动既有用户看惯的 `git diff` 配色。若要统一，把 `scripts/theme-ansi.ts` 里的默认表换成从 `--accent` 派生即可。
 
@@ -234,7 +221,9 @@ manifest 的 `contributes.appearance`（类型在 `packages/contracts/src/appear
 
 ### 7.5 Android 界面图标包
 
-Android 在「设置 → 外观 → 图标」中的界面图标分组切换，内置 Lucide、Phosphor（Regular / Fill）、Tabler（Outline / Filled）、Material Symbols（Outlined / Fill）、Fluent、Octicons、Material Design Icons 和 Remix Icon 八套离线图标。选中态有独立的 `SettingsFilled`、`MessageSquarePlusFilled`、`StarFilled`，图标颜色和尺寸由界面决定。品牌 Logo 和 Agent 标志保持自己的形状。Tabler 采用官方 3.35.0；Material Symbols 固定到官方仓库提交 `10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7`。原始 SVG 和映射保存在 `scripts/icon-sources/`，生成脚本可离线复现。Tabler 没有 Filled 版本的 message-plus，选中时加粗其官方轮廓。
+Android 内置 Lucide。启用图标包插件后，可在「设置 → 外观 → 图标」里切换。当前使用 Lucide 且目录没有插件图标包时，界面图标分组隐藏。旧版的 Phosphor、Tabler、Material Symbols、Fluent、Octicons、Material Design Icons 和 Remix Icon 选择回退到 Lucide。选中态有独立的 `SettingsFilled`、`MessageSquarePlusFilled`、`StarFilled`，图标颜色和尺寸由界面决定。品牌 Logo 和 Agent 标志保持自己的形状。
+
+macOS 默认用 SF Symbols，可在外观设置中选 Riffet 的 Lucide 图标。旧 `lucide` 选择沿用 Riffet，七个下架图标包的选择回到默认。该选择是本机偏好（L 类）。
 
 纯资源插件在 `contributes.appearance.iconPacks` 声明 `{ id, title, asset }`，无需脚本或能力授权。参考 [mono-icons 示例](../examples/plugins/mono-icons/riffet-plugin.json)：该示例只覆盖加号与菜单，其余使用默认图标。打包方式：
 
@@ -577,7 +566,7 @@ Android 共享界面按可见组件的层级取圆角，并由界面风格约束
 
 ## 10. Android 扩展风格与图标（2026-11-08）
 
-> 2026-11-26 起 Android 只保留 riffet 与 material3，本节的 expressive、miuix、fluent、ios 风格与 `miuix-ui` 依赖已删除（[决定](design/DECISIONS.md) 2026-11-26）；以下为历史记录，图标包部分仍然有效。
+> 本节为历史记录。当前内置图标和插件规则见 §7.5。2026-11-26 起 Android 只保留 riffet 与 material3，本节的 expressive、miuix、fluent、ios 风格与 `miuix-ui` 依赖已删除（[决定](design/DECISIONS.md) 2026-11-26）。
 
 界面风格增加 `expressive`、`miuix`、`fluent`，与 `material3`、`ios` 一起提供五个选择。
 风格选择与 AMOLED 开关仍是设备偏好，分别保存为 `display.interface-style`、`display.amoled`；
@@ -603,9 +592,7 @@ AMOLED 只在深色模式生效，保留当前主题的强调色、正文与 ANS
 页面、分组页面、侧栏和终端背景为纯黑，卡片与浮层保留深灰层级；
 显式纯黑选择覆盖自定义主题的背景类 design 颜色，其他 design 角色仍按原有覆盖顺序解析。
 
-新增图标每套包含 79 个功能映射，品牌与 Agent 标记仍不替换。
-源 SVG、上游版本和功能到文件的映射在 `scripts/icon-sources/{fluent,octicons,mdi,remix}.json`，
-`pnpm gen:icon-packs` 与 `pnpm gen:icons:check` 均可离线运行。
+当时增加的四套图标各有 79 个功能映射，品牌与 Agent 标记沿用自身图形。
 
 | 图标包 | 固定资源版本 | 来源与许可 |
 |---|---|---|
@@ -614,12 +601,7 @@ AMOLED 只在深色模式生效，保留当前主题的强调色、正文与 ANS
 | Material Design Icons | `@mdi/svg` 7.4.47 | [Pictogrammers](https://github.com/Templarian/MaterialDesign)，图标采用 Apache-2.0 或各自上游许可；有 Outline 时优先使用 |
 | Remix Icon | `remixicon` 4.6.0 | [Remix Design](https://github.com/Remix-Design/RemixIcon)，固定历史 Apache-2.0 版本；不自动更新到 2026 自定义许可版本 |
 
-个别库没有完全对应的图形，使用同库相近语义的官方图标，例如 Octicons 的 Puzzle 使用 Plug、
-ShieldHalf 使用 ShieldCheck；MDI 的 CircleDashed 使用 Circle。选中版本缺失时保持同库形状。
-不修改原始 path；SVG 图元与 viewport 仅通过现有生成器转换。
-完整许可在 `apps/mobile/shared/icon-licenses/`，版权与版本记录在 shared/NOTICE。
-生成器将这些文件同步到现有 `composeResources/files/licenses/`，由 Compose 资源流程打包进 APK。
-`gen:icons:check` 同时校验生成图标与随包许可，避免版权记录和资源发生漂移。
+当时使用同库相近的官方图标补缺，例如 Octicons 的 Puzzle 使用 Plug。原路径沿用上游，生成器转换 SVG 图元和 viewport，许可证作为 Compose 资源打包进 APK。
 
 主题设计契约允许这五个 style ID，旧主题的结构和 revision 不变；
 服务端继续规范化排序并持久化 style 覆盖，Kotlin 读取相同协议。未知 ID 仍被校验拒绝。
@@ -1019,7 +1001,7 @@ OEM 折叠屏 extensions、真实设备 GPU 性能、系统键盘／手势全组
 代码高亮风格作为独立于界面配色与明暗模式的设备本地偏好，在四端「主题」设置里提供「跟随界面主题（`auto`）」与 9 套内置风格（`intellij`、`github`、`vitesse`、`one`、`catppuccin`、`solarized`、`rose-pine`、`everforest`、`monochrome`），各含明暗两半，具体角色与纸底融合规则见 [基础](design/system/foundations.md) §1.1。
 
 - **单一来源**：契约在 `packages/contracts/src/code-theme.ts`（14 个语法色角色与 `auto` 映射规则），调色板在 `scripts/code-themes.ts`，由 `pnpm gen:theme` 统一生成到 Web CSS（`apps/web/src/styles/index.css` 的 `code-themes` 标记区）、`apps/web/src/lib/code-themes.generated.ts`、Android `RiffetTheme.kt` 以及 Mac / iOS 的 `RiffetTheme.swift`。
-- **`auto` 映射**：自定义主题或插件配色自带 `syntax` 时优先使用其自带配色；`solarized`、`catppuccin`、`rose-pine`、`everforest` 界面主题自动匹配同名高亮风格；`pencil` 自动匹配 `monochrome`；其余界面主题（含默认 `riffet`、阅读主题与未附带 `syntax` 的自定义主题）使用 `intellij`。
+- **`auto` 映射**：自定义主题或插件配色自带 `syntax` 时优先使用自带配色。`pencil` 匹配 `monochrome`，其余内置界面主题及未附带 `syntax` 的自定义主题使用 `intellij`。
 - **用户自定义与导入**：`CustomTheme` 支持可选字段 `syntax: { light, dark }`（各含 14 个角色色值与 `commentItalic`，由 `packages/contracts/src/theme.ts` 校验与规范化，缺省时兼容既有主题的 `revision`）。Web（`ThemeEditor.tsx`）与 macOS（`ThemeEditorView.swift`）编辑器支持套用内置预设、逐项编辑 14 色与注释斜体，并支持导入社区 VS Code / TextMate JSON(C) 主题自动映射到 14 角色。Android 与 iOS 在选择列表中消费随主题库同步下来的自定义代码风格。
 - **各端存储**：Web 存在 `riffet.display`（`codeTheme`），macOS 存在 `UserDefaults["riffet.code-theme"]`，Android 存在 `DisplaySettings`（`display.code-theme`），iOS 存在 `UserDefaults["riffet.ios.code-theme"]`。
 

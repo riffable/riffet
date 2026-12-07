@@ -2,7 +2,6 @@ import { build, type Metafile, type Plugin } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { BuildInfo } from '@contracts';
 import { buildPreviewAssets } from '../apps/server/src/previews/browser-assets.js';
 import { buildDiagramAssets } from '../apps/server/src/diagram-assets.js';
@@ -65,16 +64,6 @@ async function excludedPluginsModule(target: string): Promise<{ path: string; pl
   };
 }
 
-/**
- * SheetJS is published only from its own CDN, so an `npm install` of the server package could not
- * fetch it from the registry. Bundling its ESM entry keeps it out of runtime-package.json; the
- * notices still credit it through the server metafile.
- */
-const bundledXlsx: Plugin = {
-  name: 'riffet-bundled-xlsx',
-  setup(builder) { builder.onResolve({ filter: /^xlsx$/ }, () => ({ path: fileURLToPath(import.meta.resolve('xlsx')) })); },
-};
-
 const pluginsModule = await excludedPluginsModule(resolve(directory, 'plugins-index.ts'));
 const entryPoints: Record<string, string> = {
   cli: 'apps/server/src/cli.ts',
@@ -89,7 +78,7 @@ try {
   await writeFile(snapshot, captured, { flag: 'wx', mode: 0o444 });
   execFileSync(process.execPath, ['scripts/build-info.mjs', '--verify', snapshot], { stdio: 'inherit' });
   await mkdir('dist',{recursive:true});
-  const { metafile } = await build({entryPoints,outdir:'dist',bundle:true,platform:'node',format:'esm',target:'node24',packages:'external',sourcemap:true,metafile:true,plugins:[bundledXlsx,...pluginsModule ? [pluginsModule.plugin] : []],define:{__RIFFET_BUILD_RECORD__:JSON.stringify(record)}});
+  const { metafile } = await build({entryPoints,outdir:'dist',bundle:true,platform:'node',format:'esm',target:'node24',packages:'external',sourcemap:true,metafile:true,plugins:pluginsModule ? [pluginsModule.plugin] : [],define:{__RIFFET_BUILD_RECORD__:JSON.stringify(record)}});
   // Lingui macros are compile-time only. A web module the server bundles cannot use one: with
   // node_modules left external the import survives, and the server dies at startup on the macro's
   // own peer dependency. Pass the translated text in instead (see packages/timeline/src/visualizationReferences.ts).
@@ -99,14 +88,17 @@ try {
   // The App payload installs exactly this manifest next to dist/.
   const manifest = runtimePackage(metafile, JSON.parse(await readFile('package.json', 'utf8')));
   await writeFile('dist/runtime-package.json', `${JSON.stringify(manifest, null, 2)}\n`);
-  const [preview, diagrams] = await Promise.all([buildPreviewAssets(resolve('dist/preview-assets')), buildDiagramAssets(resolve('dist/diagram-assets'))]);
+  const previewAssets = resolve('dist/preview-assets'), diagramAssets = resolve('dist/diagram-assets');
+  // An incremental build may have assets for removed engines from the previous build.
+  await Promise.all([rm(previewAssets, { recursive: true, force: true }), rm(diagramAssets, { recursive: true, force: true })]);
+  const [preview, diagrams] = await Promise.all([buildPreviewAssets(previewAssets), buildDiagramAssets(diagramAssets)]);
   // What these bundles contain, for scripts/third-party-notices.ts (set by `pnpm build`).
   const bundled = process.env.RIFFET_BUNDLED_PACKAGES_DIR;
   if (bundled) {
     const inputs = (...metafiles: Metafile[]) => JSON.stringify(metafiles.flatMap(({ inputs }) => Object.keys(inputs)));
     await writeFile(resolve(bundled, 'server.json'), inputs(metafile));
     await writeFile(resolve(bundled, 'preview-assets.json'), inputs(preview));
-    await writeFile(resolve(bundled, 'diagram-assets.json'), inputs(...diagrams));
+    await writeFile(resolve(bundled, 'diagram-assets.json'), inputs(diagrams));
   }
   // Native hooks and plugins run in the CLI process, so they remain standalone assets.
   await cp('apps/server/src/backends/dsh/bridge-runtime', 'dist/bridge-runtime', { recursive: true });

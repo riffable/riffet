@@ -30,9 +30,14 @@ import { mayContainMath, useMath, type MathModules } from './mathRenderer';
 import { useRemembered } from './rememberedState';
 import { VisualizationPreview } from './VisualizationPreview';
 import { rewriteVisualizationReferences, visualizationReferenceFromHref } from '../../../../../packages/timeline/src/index';
+import { BUILTIN_DIAGRAM_LANGUAGES } from '@contracts';
+import { diagramFrameUrl } from '@/lib/api';
+import { useServerDiagrams } from '@/lib/diagram-catalog';
+import { MessageCommandsContext } from './messageCommands';
 import { registerBounded } from '@/lib/cache-registry';
 
 const MermaidDiagram = lazy(() => import('./MermaidDiagram'));
+const DiagramFrame = createContext<(language: string) => string | undefined>(() => undefined);
 type ResourceComponents = Pick<Components, 'a' | 'img'>;
 
 function textOf(node: ReactNode): string {
@@ -155,7 +160,7 @@ const escapeText = (text: string) => text.replace(/[&<>]/g, (char) => (char === 
 /**
  * One fenced code block.
  *
- * The highlighting is refractor, lazily loaded (the same engine the file preview uses), so a fence
+ * The highlighting is Shiki, lazily loaded (the same engine the file preview uses), so a fence
  * costs nothing until it is on screen and only tokenizes once its text has settled: the fence a
  * streaming answer is still writing (its closing line not in yet) stays plain, and otherwise an
  * 80ms debounce means the work runs on the text the reader actually ends up with. Colors already
@@ -194,11 +199,12 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
   const mathFence = !cited && /^(?:math|latex|tex)$/i.test(fenceToken);
   const mathModules = useMath(mathFence && !empty);
   const math = useMemo(() => (!empty && mathFence && mathModules ? mathFenceHtml(mathModules.katex, code) : undefined), [empty, mathFence, mathModules, code]);
-  const diagram = !cited && /^(?:mermaid|mmd|dot|graphviz|gv|plantuml|puml|uml|wsd|d2|vega|vega-lite|vegalite|vl)$/i.test(fenceToken);
+  const diagramPage = useContext(DiagramFrame)(fenceToken);
+  const diagram = !cited && Boolean(diagramPage);
   const markup = !cited && /^(?:html?|svg)$/i.test(fenceToken);
   const renderable = diagram || markup || language === 'markdown' || (!cited && /^(?:md|markdown|mdx|mdc)$/i.test(fenceToken));
   const preview = printing ? diagram : previewOverride ?? diagram;
-  const previewing = preview && !(open && (diagram || markup));
+  const previewing = renderable && preview && !(open && (diagram || markup));
   const previewKey = !empty && previewing && (diagram || markup) ? `${info}\u0000${code.length}:${digest(code)}` : undefined;
   const inView = printing || observed || (previewKey !== undefined && shownPreviews.has(previewKey));
   useEffect(() => { if (observed && previewKey) rememberPreview(previewKey); }, [observed, previewKey]);
@@ -274,7 +280,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
       </div>
       {previewing && diagram ? (
         <Suspense fallback={printing ? <div data-print-pending>{source}</div> : source}>
-          {inView ? <MermaidDiagram code={code} language={fenceToken} fallback={source} /> : source}
+          {inView ? <MermaidDiagram code={code} language={fenceToken} page={diagramPage!} fallback={source} /> : source}
         </Suspense>
       ) : previewing && markup ? (
         <ContentFence code={code} language={fenceToken} active={inView} />
@@ -705,6 +711,16 @@ function prepare(text: string, visualizationLabel: string): string {
  * clock once it is long, kept out of the parse cache, and its unclosed fence left plain.
  */
 export const Markdown = memo(function Markdown({ text, className, resourceComponents, streaming = false, chapters = false }: { text: string; className?: string; resourceComponents?: ResourceComponents; streaming?: boolean; chapters?: boolean }) {
+  const resources = useTranscriptResources();
+  const sessionId = useContext(MessageCommandsContext)?.sessionId;
+  const projectId = useFileAccess()?.projectId;
+  const { diagrams, serverId } = useServerDiagrams(sessionId, projectId);
+  const diagramFrame = useMemo(() => (language: string) => {
+    if (resources) return Object.hasOwn(resources.diagramPages, language) ? resources.diagramPages[language] : undefined;
+    if (BUILTIN_DIAGRAM_LANGUAGES.some(alias => alias === language)) return '/mermaid';
+    if (diagrams?.languages.includes(language)) return diagramFrameUrl(language, diagrams.revision, serverId);
+    return undefined;
+  }, [diagrams, resources, serverId]);
   const printing = useContext(PrintRenderingContext);
   const { t } = useLingui();
   const body = useRef<HTMLDivElement>(null);
@@ -779,7 +795,7 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
   return (
     <div ref={body} data-print-pending={printing && mayContainMath(shown.text) && !math ? '' : undefined} className={cn('md', className)}>
       <HeadingIndex.Provider value={chapters ? publishHeadings : undefined}>
-      {blocks.map((block, index) => <Fragment key={index}>{index > 0 && '\n'}<MarkdownBlock text={block.text} index={index} start={block.start} live={shown.streaming && index === blocks.length - 1} frozen={selecting} math={math} resourceComponents={resourceComponents} /></Fragment>)}
+      <DiagramFrame.Provider value={diagramFrame}>{blocks.map((block, index) => <Fragment key={index}>{index > 0 && '\n'}<MarkdownBlock text={block.text} index={index} start={block.start} live={shown.streaming && index === blocks.length - 1} frozen={selecting} math={math} resourceComponents={resourceComponents} /></Fragment>)}</DiagramFrame.Provider>
       </HeadingIndex.Provider>
     </div>
   );

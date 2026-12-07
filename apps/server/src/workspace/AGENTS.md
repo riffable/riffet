@@ -36,6 +36,8 @@ verify:
 
 ## 外部行为
 
+- PDF 的文件元数据保留 `render.kind=pdf`。客户端通过原文件地址读取 PDF，服务端的 HTML 预览只处理其余支持的格式。
+
 - 依赖 git（`ls-files`、`archive`）与 ripgrep（`file-index.ts#ripgrepSearch`）；两者都不可用时调用方自己遍历目录。已跟踪文件清单随 git index 的 mtime 重读，未跟踪文件按 `UNTRACKED_TTL_MS`（20 秒）在后台刷新：用 `git status -unormal`（走 untracked cache，抖音约 2–5 秒；`ls-files -o` 要 15 秒）取文件和新目录，只把新目录再逐文件列出，目录超过 200 个时退回 `ls-files -o`。文件名候选（`file-index.ts#candidates`）与文件名排序（`rankPaths`）分片、让出事件循环，单片约 8 ms，不要改回一次同步算完（抖音 51 万条路径一次算要 0.75 秒，整个服务停住）。
 - 内容搜索 `GET /api/projects/:id/search`（`WorkspaceService.search`，`file-index.ts#ripgrepSearch`，选项在 `search-options.ts`）：`q`、`limit`、`offset`、`path`（项目内目录）、`case=1`（区分大小写，默认不区分）、`word=1`、`regex=1`（默认按字面量）、`include`（逗号分隔的文件掩码）、`exclude`（掩码或目录），布尔值用 `1`/`true`。不带 `detail=1` 返回 `SearchHit[]`；带上返回 `SearchResults`：`more`（本页之后还有匹配）与 `incomplete`（`time` 超过 20 秒、`budget` 无 ripgrep 的遍历撞到文件或字节上限、`error` ripgrep 失败）。`incomplete` 时结果可能不全，不要当成「没有」。`include` 用 ripgrep 的文件类型（`--type-add mask:<glob> -t mask`）实现，不用 `-g`：`-g` 的包含模式会盖过 .gitignore，把被忽略的构建目录带进来；`exclude` 用 `-g '!…'`。带 `/` 的 include 掩码文件类型匹配不了，改成逐条命中过滤。整词标识符搜索走倒排（`index.ts#narrowedSearch`）：`word=1`、非正则、`q` 是单个标识符、`include` 只含 `*.kt` / `*.kts` / `*.java`（倒排只覆盖这些文件，别的类型必须全仓扫描）、索引完整且 `changedSince` 取得到、候选不超过 `CODE_INDEX_BUDGET.referenceFiles` 时，只对「倒排候选 ∪ 变动文件」（按 `path`、`include`、`exclude` 过滤，剔除已删除文件和符号链接）分批（500 个一批）跑 ripgrep；任一条件不满足就照旧全仓搜索。倒排的键是小写词的哈希（`symbols/store.ts#wordHash`，worker 里同一份），所以区分大小写与否共用一次查找，大小写在读文件时由 ripgrep 判定；关键字与短词按小写判断。无效正则返回 400 `INVALID_QUERY`，消息是 ripgrep 的；没有 ripgrep 时用 JS 正则（长度不超过 200）和同一套掩码语义。
 - 大仓库预算：列目录页大小、遍历条目与深度、归档 2 万文件与 2 GiB、定义搜索的时间预算，均为 `index.ts`、`download.ts`、`code-nav.ts` 顶部的常量。
@@ -48,7 +50,6 @@ verify:
 
 ## 排障
 
-- LibreOffice 转换后残留 `soffice.bin`：转换在自己的进程组里跑，超时和结束时整组杀掉（`apps/server/src/previews/office-convert.ts`）；Linux 上 `soffice` 是脚本，只杀它不会结束干活的子进程。
 - 保存总是 409 `FILE_CHANGED`：客户端带的 `hash` 要来自整份文件的预览；有进程在持续改写这个文件（格式化工具、监听编译）时也会这样。
 
 - 文件预览报 `PATH_DENIED` 或 `FILE_NOT_FOUND`：先看路径是否在项目外且 `allowOutsideRead` 关闭，再看是否命中凭证规则（`scope.ts#isSecretPath`）。

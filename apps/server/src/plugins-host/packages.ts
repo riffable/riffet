@@ -3,6 +3,7 @@ import { chmodSync, closeSync, constants, fsyncSync, mkdirSync, openSync, readFi
 import { cp, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { PluginManifest } from '@riffet/plugin-api';
+import { readDiagramScript } from '../../../../packages/plugin-api/src/package-files.js';
 import { PLUGIN_ID } from '../../../../packages/contracts/src/index.js';
 import { AppearanceService } from '../appearance/index.js';
 import { AppError } from '../errors.js';
@@ -74,6 +75,7 @@ export async function inspectPackage(directory: string, options: { agents?: 'all
     const problems = await new AppearanceService({ appearanceSources: () => [] }).problems({ id, appearance: manifest.contributes.appearance, root });
     if (problems.length) throw invalid(`appearance asset ${problems[0]}${problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''}`);
   }
+  for (const { script } of manifest.contributes?.diagrams ?? []) await readDiagramScript(root, script);
   const capabilities = requestedCapabilities(manifest);
   if (!options.trusted) {
     const required = manifest.requiresTrustedHost || id.startsWith('riffet.') || manifest.contributes?.sharePublisher

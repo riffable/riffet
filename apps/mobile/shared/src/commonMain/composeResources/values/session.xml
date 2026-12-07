@@ -84,14 +84,9 @@
     <string name="session_files">文件</string>
     <string name="session_terminal">终端</string>
     <string name="session_last_change_failed">上一次修改失败：%1$s</string>
-    <string name="session_project">项目</string>
     <string name="session_project_with_worktree">%1$s（Worktree）</string>
     <string name="session_tag_separator">、</string>
-    <string name="session_directory">目录</string>
-    <string name="session_branch">分支</string>
     <string name="session_tags">标签</string>
-    <string name="session_created">创建</string>
-    <string name="session_recent_activity">最近活动</string>
     <string name="session_details">详情</string>
     <string name="session_rename">重命名</string>
     <string name="session_unpin">取消置顶</string>
@@ -162,14 +157,6 @@
     <string name="session_projects_recent">最近</string>
     <string name="session_projects_every">全部</string>
     <string name="session_projects_running">%1$d 个运行中</string>
-    <plurals name="session_sky_running_label">
-        <item quantity="one">个会话在跑</item>
-        <item quantity="other">个会话在跑</item>
-    </plurals>
-    <string name="session_sky_history">累计 %1$d 个 · 最近 %2$s</string>
-    <string name="session_place_running">在跑</string>
-    <string name="session_place_running_count">%1$d 在跑</string>
-    <string name="session_place_all">所有项目</string>
     <string name="session_messages_count">消息 · %1$s</string>
     <string name="session_hit_user">你</string>
     <string name="session_hit_tool">工具</string>

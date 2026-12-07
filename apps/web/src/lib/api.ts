@@ -114,7 +114,13 @@ export interface ProjectRecord {
   agentMemberId?: string;
 }
 
+/** Shared diagram frame URLs also work over the owning server's authenticated link. */
+export function diagramFrameUrl(language: string, revision: string, serverId?: string): string {
+  return serverPath(`/api/diagram?${new URLSearchParams({ engine: language, v: revision })}`, serverId);
+}
+
 export interface Bootstrap {
+  diagrams?: import('@contracts').DiagramAvailability;
   projects: ProjectRecord[];
   sessions: Session[];
   terminals: TerminalInfo[];

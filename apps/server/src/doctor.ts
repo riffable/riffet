@@ -19,7 +19,6 @@ import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './stora
 import { TMUX_MIN_VERSION } from './terminal/control.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
-import { officeConverter } from './previews/office-convert.js';
 import { formatCrashSummary, readCrashGuard, readRecentCrashes } from './crash-diagnostics.js';
 import { readCompatSignals, type CompatSignalKind } from './compat-signals.js';
 
@@ -218,7 +217,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: 'Install and sign in to at least one of the CLIs above.' }],
     ]) },
-    { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), crashHistoryCheck(input.stateDir), officeCheck()] },
+    { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), crashHistoryCheck(input.stateDir)] },
     { title: 'Storage' as const, checks: await storageChecks(input.stateDir) },
     { title: 'Plugins' as const, checks: strip(others) },
   ].filter(section => section.checks.length);
@@ -281,13 +280,5 @@ function crashHistoryCheck(stateDir: string): DoctorCheck {
     detail: `${crashes.length} server crash${crashes.length === 1 ? '' : 'es'} in the last 24h; latest ${formatCrashSummary(latest)} (${latest.at})${guardNote}`,
     fix: latest.file ? `Inspect ${latest.file} and \`riffet logs\`.` : 'Run `riffet logs` to inspect the crash stack.',
   };
-}
-
-/** Optional: office documents keep their layout in previews only with LibreOffice (`previews/office-convert.ts`). */
-function officeCheck(): DoctorCheck {
-  const executable = officeConverter();
-  return executable
-    ? { id: 'libreoffice', label: 'LibreOffice', status: 'ok', detail: `office previews keep their layout (${executable})` }
-    : { id: 'libreoffice', label: 'LibreOffice', status: 'ok', detail: 'not installed (optional); office previews show their text, and .doc and .ppt files are downloads', fix: 'Install LibreOffice and restart Riffet for laid-out office previews, or set RIFFET_SOFFICE to its soffice.' };
 }
 
