@@ -5,13 +5,13 @@ import { recordCompatSignal } from '../../compat-signals.js';
 import { isLiveActivity, type ActivityLedger } from '../../journal/activity.js';
 import { stoppable } from './activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
-import type { NativeBackendHost } from '../types.js';
+import type { NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome } from '../types.js';
 import { claudeScreenBusy } from '../../adapters/cli/claude-code.js';
 import { waitFor } from '../shared/wait-for.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { TurnEndStatus } from '../../journal/ingest.js';
 import { inspectClaudeScreen, type ClaudeScreenState } from './launch.js';
-import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
+import { activeTurnOf, type ClaudeSessionState } from './session-state.js';
 import { ComposerDriver } from './composer.js';
 import { ClaudeInteractions } from './interactions.js';
 import { ClaudeSends } from './sends.js';
@@ -50,7 +50,9 @@ export interface ClaudeStopsDeps {
   lastActivityAt(): number;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
   outputPromptId(): string | undefined;
-  replayedTurn(): boolean;
+  journalTurn(): { turnId: string; promptId?: string } | undefined;
+  hookTurn(): { promptId?: string } | undefined;
+  hookEnd(turnId: string): { status: 'completed' | 'failed' | 'cancelled'; error?: string } | undefined;
   screenAttention(): boolean;
   session(): Session;
   state(): ClaudeSessionState;
@@ -58,7 +60,6 @@ export interface ClaudeStopsDeps {
   terminalExited(): boolean;
   terminalId(): string | undefined;
   turnSeq(): number;
-  dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   refreshTerminalStatus(force?: boolean): Promise<void>;
   refreshTranscript(follow?: boolean): Promise<void>;
   logSurface(op: 'interrupt', reason: string, surface?: ClaudeScreenState): void;
@@ -71,7 +72,7 @@ export interface ClaudeStopsDeps {
 
 /** Stopping what the CLI is doing: the main turn, background work, one activity, and a turn that started after its stop was asked for. */
 export class ClaudeStops {
-  /** This process pressed Ctrl-C on the main turn: whatever ends it is the interruption. */
+  /** A main-turn stop is in flight. The Journal decides how the turn ended. */
   interrupting = false;
   /** A request to stop the conversation's background tasks that is still waiting for the CLI to report. */
   stopping?: Promise<void>;
@@ -79,15 +80,15 @@ export class ClaudeStops {
   constructor(private readonly deps: ClaudeStopsDeps) {}
 
   /** A turn the CLI ends without writing so: persist its end after reading what is on disk (G6). */
-  async endJournalTurn(status: TurnEndStatus, promptId: string): Promise<void> {
+  async endJournalTurn(status: TurnEndStatus, promptId: string, error?: string): Promise<void> {
     const at = new Date().toISOString();
-    if (!this.deps.host.transcript) return;
+    if (!this.deps.host.transcript) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The Journal is unavailable to record the turn end', 409);
     const closed = await this.deps.host.transcript.withSource(this.deps.session().id, async (source, w) => {
-      if (!(source instanceof ClaudeTranscriptSource)) return false;
-      await source.endTurn(w, status, at, promptId);
+      if (!(source instanceof ClaudeTranscriptSource) || source.session().nativeSessionId !== this.deps.nativeSessionId) return false;
+      await source.endTurn(w, status, at, promptId, error);
       return source.closedPrompt(w, promptId);
     });
-    if (!closed) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude stopped, but its turn end could not be persisted', 409);
+    if (!closed && !this.deps.transcript.endStatus(promptId)) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'Claude stopped, but its turn end could not be persisted', 409);
   }
 
   /**
@@ -120,67 +121,72 @@ export class ClaudeStops {
     } catch (error) { failed(error instanceof Error ? error.message : String(error)); }
   }
 
-  /**
-   * Stop what is running, and answer only when a record says it stopped.
-   *
-   *   main turn running   Ctrl-C; confirmed by the record that ends the turn (interruption marker, Stop).
-   *   main idle, agents   Ctrl-C; confirmed by `agents_killed` (or every agent's metadata saying so).
-   *   nothing running     nothing to press: a message this process left in the input box is cleared.
-   *
-   * A Ctrl-C is never sent to a CLI with nothing to stop — a second one quits it. Afterwards the input
-   * box is cleared of any message of ours still in it, which also covers `clearPrompt` (a stop that a
-   * replacement message follows): the replacement must not be submitted together with the old text.
-   */
-  async interrupt(options: { clearPrompt?: boolean; hasTargets?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void> {
+  /** Stop only the verified foreground turn, background tasks, or our own unsent input. */
+  async interrupt(options: Omit<NativeInterruptOptions, 'checkTarget'> = {}): Promise<NativeInterruptOutcome> {
+    const knownTurn = options.expectedStop?.turnId ?? this.deps.hookTurn()?.promptId ?? this.deps.journalTurn()?.turnId;
     await this.deps.refreshTerminalStatus(true);
     await this.deps.refreshTranscript();
     const terminalId = this.deps.terminalId();
-    if (this.deps.terminalExited()) return;
-    if (!terminalId) {
-      if (this.deps.state().process === 'exited' && !this.deps.session().nativeSessionId) return;
+    const current = this.deps.host.getSession(this.deps.session().id);
+    const expected = options.expectedStop;
+    const terminal = terminalId ? await this.deps.host.terminal.get(terminalId).catch(() => undefined) : undefined;
+    if (expected && ((current.nativeSessionId ?? '') !== expected.nativeSessionId
+      || (expected.terminalId !== undefined && expected.terminalId !== current.terminalId)
+      || (expected.terminalEpoch !== undefined && expected.terminalEpoch !== terminal?.epoch))) {
+      throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original Claude task changed; no further stop keys were sent', 409);
+    }
+    let ended = knownTurn ? this.recordedEnd(knownTurn, false) : undefined;
+    const active = activeTurnOf(this.deps.state().mainTurn);
+    if (!terminalId || this.deps.terminalExited() || terminal?.state === 'exited' || this.deps.state().process === 'exited') {
+      if (ended) return ended;
+      if (!options.hasTargets && !expected?.turnId && !current.nativeSessionId) return { kind: 'already_ended' };
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code terminal could not be located to confirm the interrupt', 409);
     }
-    if (this.deps.state().process === 'exited') {
-      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code terminal state could not be confirmed', 409);
-    }
-    const current = this.deps.host.getSession(this.deps.session().id);
-    const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!terminal || current.terminalId !== terminalId || terminal.kind !== 'native'
       || terminal.sessionId !== current.id || terminal.projectId !== current.projectId) {
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code terminal binding could not be verified', 409);
     }
-    if (terminal.state === 'exited') return;
-    const expectedStop = options.expectedStop ? { ...options.expectedStop, terminalId: options.expectedStop.terminalId ?? terminalId,
-      terminalEpoch: options.expectedStop.terminalEpoch ?? terminal.epoch } : undefined;
-    if (expectedStop && activeTurnOf(this.deps.state().mainTurn)) await this.assertExpectedStop(expectedStop, terminalId);
-    // A message pasted a moment ago may not have shown its outcome yet (submitted, queued or still in the
-    // box). Give that a short while to appear before deciding what there is to stop.
-    // Only a send whose Enter was pressed can still turn into a prompt; one a stop preempted before that never will.
+    const expectedStop = expected ? { ...expected, terminalId, terminalEpoch: expected.terminalEpoch ?? terminal.epoch } : undefined;
+    if (expectedStop && active && !ended) await this.assertExpectedStop(expectedStop, terminalId);
+    // Only a send whose Enter was pressed can still become a prompt after this stop.
     const unsettled = () => this.deps.sends.claimables().filter(send => send.fenced && !send.promptSeen && !send.queued && !send.command
       && !this.deps.sends.closedCommands.has(send.commandId) && send.submittedAt !== undefined && Date.now() - send.submittedAt < SEND_OUTCOME_FRESH_MS);
     await this.deps.waitUntil(() => unsettled().length === 0, SEND_OUTCOME_WAIT_MS);
-    // Still no outcome: the prompt may yet start, after this stop has returned. The intent stays with the send, and
-    // `bindWebTurn` stops the turn it becomes.
     for (const send of unsettled()) send.stopRequested = true;
-    if (activeTurnOf(this.deps.state().mainTurn)) {
-      await this.stopMainTurn(terminalId, expectedStop);
-    } else {
-      const screen = await this.deps.host.terminal.screen(terminalId, { fresh: true }).catch(() => undefined);
-      if (activeTurnOf(this.deps.state().mainTurn)) {
-        await this.stopMainTurn(terminalId, expectedStop);
-      } else {
-        const idle = !expectedStop || await this.stopIdleScreen(terminalId);
-        const status = this.deps.status();
-        if (expectedStop?.turnId || options.hasTargets || !idle || status.phase === 'busy'
-          || status.activeTurnId !== undefined || (screen !== undefined && claudeScreenBusy(screen))) {
-          throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn to stop', 409);
-        }
-        if (this.deps.state().background.length > 0) await this.stopBackground(terminalId, expectedStop);
-      }
-    }
-    // Whatever of ours the stop left in the input box is cancelled with it, and taken out.
+    ended = knownTurn ? this.recordedEnd(knownTurn, false) : undefined;
+    const latest = activeTurnOf(this.deps.state().mainTurn);
+    if (latest && !ended) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed);
     if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, true);
-    await this.deps.sends.clearOwnInput(terminalId, false, expectedStop);
+    if (ended) {
+      if (latest && latest.promptId !== knownTurn && this.deps.journalTurn()?.turnId !== knownTurn) {
+        throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'A newer Claude task is running', 409);
+      }
+      await this.deps.sends.clearOwnInput(terminalId, false, expectedStop);
+      return ended;
+    }
+    if (this.deps.state().background.length > 0 && !expectedStop?.turnId && !options.hasTargets) {
+      await this.stopBackground(terminalId, expectedStop);
+      return { kind: 'interrupted' };
+    }
+    const ready = await this.stopIdleScreen(terminalId);
+    if (activeTurnOf(this.deps.state().mainTurn)) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed);
+    if (!ready || expectedStop?.turnId || this.deps.status().phase === 'busy') {
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn to stop', 409);
+    }
+    const commandId = await this.deps.sends.clearOwnInput(terminalId, false, expectedStop);
+    if (commandId) return { kind: 'input_retracted', commandId };
+    if (options.hasTargets) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn or input to stop', 409);
+    return { kind: 'already_ended' };
+  }
+
+  private recordedEnd(turnId: string, pressed: boolean): NativeInterruptOutcome | undefined {
+    const status = this.deps.transcript.endStatus(turnId);
+    if (status === 'completed' || status === 'failed') return { kind: 'already_ended', turnId, status };
+    if (status === 'cancelled') return pressed
+      ? { kind: 'interrupted', turnId, journaled: true }
+      : { kind: 'already_ended', turnId, status };
+    // An exit-only Journal row has status 'interrupted'. It cannot establish user cancellation.
+    return undefined;
   }
 
   /** Recheck immediately before native writes; PTY input has no atomic turn-addressed protocol. */
@@ -201,85 +207,105 @@ export class ClaudeStops {
     }
   }
 
-  private async stopMainTurn(terminalId: string, expectedStop?: NativeStopRequest): Promise<void> {
+  private async stopMainTurn(terminalId: string, expectedStop?: NativeStopRequest, onConfirmed?: NativeInterruptOptions['onConfirmed']): Promise<NativeInterruptOutcome> {
+    const hookTurn = this.deps.hookTurn();
+    const cursor = this.deps.journalTurn();
+    const cursorTurn = !hookTurn?.promptId || cursor?.promptId === hookTurn.promptId || cursor?.turnId === hookTurn.promptId ? cursor : undefined;
+    const turnId = cursorTurn?.turnId ?? hookTurn?.promptId;
+    const promptId = cursorTurn?.promptId ?? hookTurn?.promptId ?? turnId;
+    if (!turnId) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no identified turn to stop', 409);
     if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId);
-    // The reader stopped the turn: an answer still on its way is overtaken by that, and the tool row shows what came of it.
-    this.deps.interactions.cancelPending('Claude was interrupted before the web interaction completed.', 'deny', true);
-    this.interrupting = true;
+    const started = this.deps.turnSeq();
+    const terminal = await this.deps.host.terminal.get(terminalId);
+    const binding = expectedStop ?? {
+      requestId: '', nativeSessionId: this.deps.nativeSessionId, terminalId, terminalEpoch: terminal.epoch,
+      turnId: this.deps.nativeTurn()?.turnId,
+    };
+    const hasOutput = () => this.deps.outputPromptId() === promptId || this.deps.transcript.hasTurnOutput(turnId);
+    // An open cursor carried across attachment has no live hook for this process. Only such a target
+    // can be dropped while already at a verified idle prompt and without any execution evidence.
+    let alreadyIdle = !!cursorTurn && !hookTurn && !hasOutput() && await this.stopIdleScreen(terminalId);
+    const sameTurn = () => {
+      if (this.deps.turnSeq() !== started) throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'A newer Claude task is running', 409);
+    };
+    sameTurn();
     const withdrawn = this.deps.withdrawPublishedTurn();
     const target = withdrawn?.target;
-    this.deps.steering.reject('Claude was interrupted before receiving further guidance.');
+    this.interrupting = true;
     this.deps.setStatus(this.deps.status());
-    let failure: unknown;
     let succeeded = false;
     try {
-      // Esc, not Ctrl-C: Esc also ends a turn waiting on a tool approval, where Ctrl-C does nothing, and
-      // twice into an idle prompt it opens the rewind list instead of quitting the CLI.
-      // After a server restart a cold replay of the JSONL can still name a turn the CLI silently
-      // dropped. Only for that replayed turn may an idle screen skip the key; a live turn observed by
-      // this runtime always receives it so a screen-format change can never silently skip interrupting it.
-      const promptId = activeTurnOf(this.deps.state().mainTurn)?.promptId;
-      const hasOutput = () => Boolean(promptId && this.deps.outputPromptId() === promptId) || this.deps.transcript.hasTurnOutput(promptId);
-      let alreadyIdle = !hasOutput() && this.deps.replayedTurn() && await this.stopIdleScreen(terminalId);
-      if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, false, target);
-      if (!alreadyIdle) {
-        await this.pressMainStop(terminalId, expectedStop, target);
+      let pressed = false;
+      const press = async () => {
+        sameTurn();
+        await this.pressMainStop(terminalId, binding, target, sameTurn);
+        pressed = true;
+      };
+      const clear = () => this.deps.sends.clearOwnInput(terminalId, false, binding, target);
+      let result = this.recordedEnd(turnId, false);
+      if (!result && !alreadyIdle) {
+        try { await press(); } catch (error) {
+          await this.deps.refreshTranscript();
+          result = this.deps.turnSeq() === started ? this.recordedEnd(turnId, false) : undefined;
+          if (!result) throw error;
+        }
       }
-      let pressedAt = Date.now();
-      const pressedTurn = this.deps.turnSeq();
+      if (pressed) {
+        this.deps.interactions.cancelPending('Claude was interrupted before the web interaction completed.', 'deny', true);
+        this.deps.steering.reject('Claude was interrupted before receiving further guidance.');
+      }
+      const pressedAt = Date.now();
       let idleSince: number | undefined;
       let idleActivity: number | undefined;
-      let journaled = false;
-      let aborted = false;
-      // The turn we stopped is over when nothing runs, or when the CLI has moved on to another turn.
-      const over = () => aborted || this.deps.state().mainTurn.kind === 'idle' || this.deps.turnSeq() !== pressedTurn || this.deps.terminalExited();
-      // A recordless stop is confirmed only by stable native idle frames, with no hook/transcript
-      // progress between them. A composer alone is insufficient: it remains drawn while Claude works.
-      const dropped = async () => {
-        if (over() || hasOutput() || (!alreadyIdle && Date.now() - pressedAt < INTERRUPT_RESTORE_AFTER_MS)) return false;
+      const probe = async () => {
+        await this.deps.refreshTranscript();
+        sameTurn();
+        result = this.recordedEnd(turnId, pressed);
+        if (result) return true;
+        if (this.deps.terminalExited()) return true;
+        if (!alreadyIdle && Date.now() - pressedAt < INTERRUPT_RESTORE_AFTER_MS) return false;
         if (!await this.stopIdleScreen(terminalId)) {
           idleSince = undefined;
-          if (alreadyIdle && !over()) {
-            alreadyIdle = false;
-            try {
-              await this.pressMainStop(terminalId, expectedStop, target);
-              pressedAt = Date.now();
-            } catch (error) {
-              failure = error;
-              if (error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED') aborted = true;
-            }
-          }
+          if (alreadyIdle) { alreadyIdle = false; await press(); }
           return false;
         }
+        const hookEnd = this.deps.hookEnd(turnId);
+        if (!hookEnd && hasOutput()) return false;
         if (idleSince === undefined || idleActivity !== this.deps.lastActivityAt()) {
           idleSince = Date.now();
           idleActivity = this.deps.lastActivityAt();
           return false;
         }
         if (Date.now() - idleSince < 200 || Date.now() - this.deps.lastActivityAt() < INTERRUPT_RESTORE_AFTER_MS) return false;
-        try {
-          if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, true, target);
-          await this.deps.sends.clearOwnInput(terminalId, true, expectedStop, target);
-        } catch (error) {
-          failure = error;
-          if (error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED') aborted = true;
-          return false;
-        }
+        await this.deps.sends.clearOwnInput(terminalId, true, binding, target);
+        await this.assertExpectedStop(binding, terminalId, true, target);
+        sameTurn();
         if (idleActivity !== this.deps.lastActivityAt()) { idleSince = undefined; return false; }
-        if (!over()) {
-          try { if (promptId) await this.endJournalTurn('cancelled', promptId); }
-          catch (error) { failure = error; return false; }
-          journaled = true;
-          if (!over()) this.deps.dispatchSignal({ type: 'turn_end', source: 'hook', reason: 'interrupted', ...(promptId ? { promptId } : {}) });
+        onConfirmed?.(hookEnd && hookEnd.status !== 'cancelled'
+          ? { kind: 'already_ended', turnId, status: hookEnd.status, journaled: false, ...(hookEnd.error ? { error: hookEnd.error } : {}) }
+          : { kind: 'interrupted', turnId });
+        try {
+          await this.endJournalTurn(hookEnd?.status ?? 'cancelled', turnId, hookEnd?.error);
+        } catch (cause) {
+          throw Object.assign(new AppError('NATIVE_STOP_UNCONFIRMED', 'The stop was confirmed but its Journal end could not be saved', 409), { cause });
         }
-        return true;
+        result = this.recordedEnd(turnId, pressed || !hookEnd);
+        return Boolean(result);
       };
-      const stopped = await this.deps.waitUntil(over, STOP_CONFIRM_MS, dropped);
-      if (!stopped || aborted) throw failure ?? new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not confirm that the current turn stopped', 409);
-      // A Stop hook may have ended the in-memory turn without leaving an end row either.
-      if (!journaled && promptId && !this.deps.terminalExited() && this.deps.turnSeq() === pressedTurn) await this.endJournalTurn('cancelled', promptId);
-      if (target) this.deps.steering.finish(target, { type: 'run_cancelled', reason: 'Claude confirmed that the turn was interrupted.' });
+      if (!result) {
+        const confirmation = await waitFor(async () => {
+          try { return await probe() ? true : undefined; }
+          catch (error) { return { error }; }
+        }, {
+          timeoutMs: STOP_CONFIRM_MS, intervalMs: 250,
+          wake: notify => { this.deps.statusWaiters.add(notify); return () => { this.deps.statusWaiters.delete(notify); }; },
+        });
+        if (confirmation && confirmation !== true) throw confirmation.error;
+      }
+      if (!result) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not confirm that the current turn stopped', 409);
+      if (!this.deps.terminalExited()) await clear();
       succeeded = true;
+      return result;
     } finally {
       this.interrupting = false;
       if (!succeeded && withdrawn && !this.deps.terminalExited() && activeTurnOf(this.deps.state().mainTurn)?.promptId === withdrawn.target.turnId) {
@@ -289,7 +315,7 @@ export class ClaudeStops {
     }
   }
 
-  private async pressMainStop(terminalId: string, expectedStop?: NativeStopRequest, target?: NativeTurnTarget): Promise<void> {
+  private async pressMainStop(terminalId: string, expectedStop: NativeStopRequest, target: NativeTurnTarget | undefined, verify: () => void): Promise<void> {
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     const frame = terminal?.state === 'running'
       ? await this.deps.host.terminal.screen(terminalId, { fresh: true }).catch(() => undefined) : undefined;
@@ -298,10 +324,8 @@ export class ClaudeStops {
       this.deps.logSurface('interrupt', 'surface_unknown', surface);
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code is not showing its main turn. Check its terminal.', 409);
     }
-    if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, false, target);
-    else if ((await this.deps.host.terminal.get(terminalId).catch(() => undefined))?.epoch !== surface.epoch) {
-      throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'Claude Code terminal control changed before stopping', 409);
-    }
+    await this.assertExpectedStop(expectedStop, terminalId, false, target);
+    verify();
     await this.deps.host.terminal.sendKeys(terminalId, [STOP_KEY]);
   }
 

@@ -69,8 +69,6 @@ export interface MapperState {
 export interface ClaudeTranscriptHooks {
   /** Complete static export; live/browser reads retain their existing payload bounds. */
   unbounded?: boolean;
-  /** Reading-only shares do not need separate child transcripts. */
-  skipSubagents?: boolean;
   /** Only genuine native hook attachments are eligible for delivery receipts. */
   additionalContext?: (text: string, sourceNativeId: string, createdAt: string) => NativeWorkbenchEvent[];
   commandForUserMessage?: (message: { uuid: string; promptId?: string; text: string }) => string | undefined;
@@ -88,11 +86,6 @@ export interface ClaudeTranscriptHooks {
   onMessageModel?: (nativeId: string, model: string) => void;
   /** Stores a full text (a compaction summary, a task's output) for the conversation to fetch later; returns its reference. */
   putBlob?: ClaudeActivityHooks['putBlob'];
-  /**
-   * Where to find the transcripts of `session.previousNativeSessionIds`. When set, their rows lead the
-   * conversation, so a launch that had to start under a new id still shows what came before it.
-   */
-  precedingConfigDir?: string;
 }
 
 function structuredPatchDiffs(path: string, patch: unknown, resultType: unknown, unbounded: boolean): Array<Record<string, unknown>> | undefined {

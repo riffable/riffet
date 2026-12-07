@@ -368,7 +368,6 @@ export class ClaudeScreenWatch {
     if (!current.length) return;
     console.warn('[claude] background converged from screen', { sessionId: this.deps.session().id, tasks: current.map(task => `${task.kind ?? 'agent'}:${task.toolUseId}`) });
     for (const task of current) {
-      this.deps.dispatchSignal({ type: 'background_done', toolUseId: task.toolUseId });
       for (const activity of this.deps.transcript.activities()) {
         if (isLiveActivity(activity) && (activity.toolCallId === task.toolUseId || activity.id === `claude:${task.agentId ?? task.taskId}`)) this.deps.reads.publishActivity({ ...activity, status: 'unknown' });
       }

@@ -3,7 +3,7 @@ import type { NativeInteraction, NativeInteractionResponse, NativeInteractionRes
 import { AppError } from '../../errors.js';
 import type { NativeBackendHost } from '../types.js';
 import type { WorkspaceObserver } from '../shared/workspace-observer.js';
-import type { ClaudeTranscript } from './history.js';
+import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal } from './session-state.js';
 import { string, asRecord, pause } from './launch.js';
@@ -80,7 +80,7 @@ export interface ClaudeInteractionsDeps {
   status(): NativeStatus;
   mainTurn(): ClaudeSessionState['mainTurn'];
   isDisposed(): boolean;
-  transcript(): Pick<ClaudeTranscript, 'state' | 'openToolUses' | 'hasToolCall'>;
+  transcript(): Pick<ClaudeTranscriptReads, 'state' | 'openToolUses' | 'hasToolCall'>;
   setStatus(status: Omit<NativeStatus, 'phase'>): void;
   /** Say something about this turn alone: withdrawn once the next turn starts. */
   setTurnNotice(status: Omit<NativeStatus, 'phase'>, notice: string): void;

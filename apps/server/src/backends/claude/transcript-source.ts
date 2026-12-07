@@ -8,13 +8,12 @@ import { activityId, activityOfEvent } from '../../journal/activity.js';
 import { subagentMetaId, turnMetaId, type LaneWriter, type TranscriptSource, type TurnEndStatus } from '../../journal/ingest.js';
 import { ClaudeActivities, type ClaudeActivitiesState } from './activity.js';
 import { projectOversizedClaudeRow } from './context-transcript.js';
-import { activeTurnOf, initialState, isNotificationText, reduce } from './session-state.js';
 import { ClaudeSubagentDiscovery, type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, readImageSnapshot, type ClaudeTranscriptHooks, type MapperState } from './row-mapper.js';
-import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, isClaudeSyntheticPlaceholder, isClearCommandRow, leadingRowType, MAPPED_TYPES, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudeFailureText, claudeRowSignals, claudeSamePrompt, clip, imageSnapshotFile, isClaudeSyntheticPlaceholder, isClearCommandRow, isNotificationText, leadingRowType, MAPPED_TYPES, MAX_IMAGE_SNAPSHOT_ROW_BYTES, promptIdOf, string, subagentSettles, subagentWake, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
 import { ClaudeLiveDrafts, type LiveDrift } from './live/drafts.js';
 import type { ClaudeScreenFeed } from './live/feed.js';
-import { LaneRead, NO_TIME, OpenCalls, PULL_BYTES, READ_CHUNK, RETAIN_ENDED, STEP_MS, cursorTurn, decode, fresh, giveWay, openFile, parseLineText, tailStart, readRange, record, sameFile, type Cursor, type QueueReceipt } from './lane-read.js';
+import { LaneRead, NO_TIME, OpenCalls, PULL_BYTES, READ_CHUNK, RETAIN_ENDED, STEP_MS, applyClaudeTurnBoundary, cursorTurn, decode, fresh, giveWay, openFile, parseLineText, tailStart, readRange, record, sameFile, type Cursor, type QueueReceipt, type Turn } from './lane-read.js';
 
 /*
  * Claude Code's transcript as the session journal reads it (docs/SYNC-V3.md, 写入契约). The CLI only
@@ -930,7 +929,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     const ends = new Map<string, { status: TurnEndStatus; at: string; error?: string }>();
     const mapper: MapperState = { turnAt: '', calls: new OpenCalls(), tasks: new Map(), ...(main ? { activities: new ClaudeActivities(this.sessionId, {}, { retainEnded: RETAIN_ENDED }) } : {}) };
     const parents = new Map<string, string>();
-    let state = initialState('alive'), correction: { promptId: string; runId?: string } | undefined;
+    let turn: Turn | undefined, correction: { promptId: string; runId?: string } | undefined;
     let childTurn: string | undefined, childSettled = false, boundary: { promptId: string; blocked: boolean } | undefined;
     for (let f = 0; f <= cursor.f; f += 1) {
       const path = files[f];
@@ -945,16 +944,16 @@ export class ClaudeTranscriptSource implements TranscriptSource {
         if (!row || main && (row.isSidechain === true || row.agentId !== undefined)) continue;
         const at = typeof row.timestamp === 'string' ? row.timestamp : NO_TIME;
         const uuid = typeof row.uuid === 'string' ? row.uuid : `line-${line.start}`;
-        const before = activeTurnOf(state.mainTurn);
-        const signals = main ? claudeRowSignals(row, parents, before?.promptId) : [];
+        const before = turn?.open ? turn.p : undefined;
+        const signals = main ? claudeRowSignals(row, parents, before) : [];
         const failure = claudeApiFailure(row);
         const message = record(row.message);
-        if (main && row.isApiErrorMessage === true && message?.stop_reason === 'tool_use' && before?.promptId) {
+        if (main && row.isApiErrorMessage === true && message?.stop_reason === 'tool_use' && before) {
           const content = message.content;
           const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map(part => record(part)?.text ?? '').join('') : '';
-          if (w.turnFailedAt(before.promptId, at, claudeFailureText(text))) {
-            correction = { promptId: before.promptId, ...(mapper.turnId ? { runId: mapper.turnId } : {}) };
-            reopen.set(before.promptId, at);
+          if (w.turnFailedAt(before, at, claudeFailureText(text))) {
+            correction = { promptId: before, ...(mapper.turnId ? { runId: mapper.turnId } : {}) };
+            reopen.set(before, at);
           }
         }
         if (!main && childSettled && subagentWake(row)) { childTurn = mapper.turnId = `claude-turn:${uuid}`; childSettled = false; }
@@ -991,16 +990,25 @@ export class ClaudeTranscriptSource implements TranscriptSource {
           }
         }
         for (const signal of signals) {
-          const transition = reduce(state, signal);
-          state = transition.state;
-          const ended = transition.ended;
-          if (ended?.promptId && (correction?.promptId === ended.promptId || signal.type === 'turn_end' && signal.reason === 'stop' && w.turnEndStatus(ended.promptId) === undefined)) {
-            ends.set(ended.promptId, { status: ended.reason === 'stop_failure' ? 'failed' : ended.reason === 'interrupted' ? 'cancelled' : 'completed', at, ...(ended.error ? { error: ended.error } : {}) });
+          if (signal.type === 'prompt') {
+            const key = signal.promptId ?? uuid;
+            if (turn?.k !== key) {
+              if (turn?.open) correction = undefined;
+              turn = { k: key, open: true, p: signal.promptId, ...(signal.compact ? { c: 1 } : {}), ...(signal.slash ? { s: 1 } : {}) };
+            }
+            continue;
           }
-          if (ended) correction = undefined;
+          if (!turn) continue;
+          const ended = applyClaudeTurnBoundary(turn, signal);
+          if (!ended) continue;
+          const promptId = turn.p;
+          if (promptId && (correction?.promptId === promptId || signal.type === 'turn_end' && signal.reason === 'stop' && w.turnEndStatus(promptId) === undefined)) {
+            ends.set(promptId, { ...ended, at });
+          }
+          turn.open = false;
+          correction = undefined;
         }
-        const active = activeTurnOf(state.mainTurn);
-        boundary = active?.promptId ? { promptId: active.promptId, blocked: active.stopBlocked === true } : undefined;
+        boundary = turn?.open && turn.p ? { promptId: turn.p, blocked: turn.b === 1 } : undefined;
       }
     }
     if (signal?.aborted) return false;

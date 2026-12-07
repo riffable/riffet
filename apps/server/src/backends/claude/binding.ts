@@ -5,10 +5,11 @@ import type { NativeInteraction, NativeStatus, Project, Session, TerminalInfo } 
 import { AppError } from '../../errors.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, StandingLaunch } from '../types.js';
+import { captureTranscriptFile, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
-import { findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './transcript-files.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
-import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
+import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
 import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, inspectClaudeScreen, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
@@ -45,7 +46,7 @@ export interface ClaudeTerminalBindingDeps {
   transcript: ClaudeTranscriptReads;
   disposed(): boolean;
   session(): Session;
-  state(): ClaudeSessionState;
+  state(): ClaudeHookState;
   status(): NativeStatus;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   emit(message: NativeControlMessage): void;
@@ -72,6 +73,7 @@ export class ClaudeTerminalBinding {
   private observedTerminalId?: string;
   /** Counts launches, so a terminal inspection begun before one is not taken as news of the process it started. */
   private launches = 0;
+  private launchedTerminal?: { id: string; previousFile?: Pick<TranscriptFileStamp, 'ino' | 'size'> };
   /** Said once, with the next launch: why it starts a conversation of its own. */
   private launchNotice?: string;
   /** The profile the running CLI was launched with; `profile` can already name the one it moves to next. */
@@ -104,6 +106,16 @@ export class ClaudeTerminalBinding {
    * CLI as absent.
    */
   isLive(): boolean { return this.started || (this.terminalId !== undefined && !this.terminalExited); }
+
+  /** A fresh CLI only owns turns opened beyond the file it resumed. A cold attachment keeps its existing turns. */
+  ownsTranscriptTurn(file: number, inode: number | undefined, turn: { file?: number; offset?: number }): boolean {
+    if (turn.file !== undefined && turn.file !== file) return false;
+    if (!this.launches) return true;
+    const launched = this.launchedTerminal;
+    if (!launched || launched.id !== this.terminalId) return false;
+    const previous = launched.previousFile;
+    return !previous || inode === previous.ino && turn.offset !== undefined && turn.offset >= previous.size;
+  }
 
   /**
    * Marks a configuration change as in flight, so a hook read stops following the CLI's own mode.
@@ -318,10 +330,12 @@ export class ClaudeTerminalBinding {
       ...profileEnv(this.profile),
       ...(this.deps.bridge.descriptorPath ? {} : { RIFFET_CLAUDE_HOOK_URL: this.deps.overlay.hookUrl!, RIFFET_CLAUDE_HOOK_TOKEN: this.deps.overlay.hookToken! }),
     };
+    const previousFile = oldTranscript ? await captureTranscriptFile(oldTranscript) : undefined;
     this.deps.setSession(current);
     // From here the terminal being replaced no longer speaks for the process: its exit, reported late, would mark the
     // new CLI gone. The launched terminal is observed once it exists (`attachTerminal`).
     this.launches += 1;
+    this.launchedTerminal = undefined;
     this.unsubscribeTerminal?.();
     this.unsubscribeTerminal = undefined;
     this.observedTerminalId = undefined;
@@ -335,6 +349,7 @@ export class ClaudeTerminalBinding {
       title: 'Claude Agent',
     });
     this.terminalId = terminal.id;
+    this.launchedTerminal = { id: terminal.id, previousFile };
     this.launchedProfileId = this.profile.id;
     this.deps.launchGuard.begin(terminal.id);
     this.attachTerminal(terminal.id);

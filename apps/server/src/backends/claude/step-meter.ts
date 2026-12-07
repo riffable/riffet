@@ -304,7 +304,7 @@ export class ClaudeStepMeter {
  * The step measurements of a whole transcript, read as a stream (docs/guide/performance.md §3.8). Each row
  * is mapped only so the meter can attribute it to its run; rows, events and response text are not kept,
  * and children's JSONL is not read (the meter does not measure them). Bytes after the last newline wait
- * for a later read, as in `ClaudeTranscript`. Throws `Claude transcript is unparsed` where a full read
+ * for a later read. Throws `Claude transcript is unparsed` where a full read
  * would leave the transcript unparsed, and `… is unavailable` when the file is gone.
  */
 export async function readClaudeMeasurements(file: string, session: Session, hooks: ClaudeTranscriptHooks = {}, observed?: TranscriptFileStamp, abort?: AbortSignal): Promise<ClaudeStepMeasurement[]> {

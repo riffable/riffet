@@ -6,16 +6,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeWorkbenchEvent, Run, Session } from '../../../../../packages/contracts/src/index.js';
 import { ActivityLedger, activityOfEvent } from '../../journal/activity.js';
 import { projectEvents } from '../../../../../packages/timeline/src/projectEvents.js';
-import { ClaudeActivities } from './activity.js';
+import { ClaudeActivities, taskOutputPath } from './activity.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
 import { JournalLaneWriter, pullLane, turnMetaId } from '../../journal/ingest.js';
 import { assertUnchanged, checkSession, rowsOf, runIngestContract, snapshot, visibleLanes, type IngestContractFixture } from '../../journal/ingest-contract.js';
 import { Journal, laneKey } from '../../journal/journal.js';
-import { ClaudeTranscript } from './history.js';
+import { readClaudeShare } from './share-read.js';
+import * as transcriptFiles from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';
 import { RETAIN_ENDED } from './lane-read.js';
 import { readClaudeMeasurements } from './step-meter.js';
-import { activeTurnOf, initialState, phaseOf, reduce } from './session-state.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 
 /** A Claude Code session file as the CLI writes it, with its subagents beside it in `<id>/subagents/`. */
@@ -77,12 +77,17 @@ const notice = (fields: string) => `<task-notification>\n${fields}\n</task-notif
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-/** What the live view's mapping of the same files shows (`ClaudeTranscript`): each entity once, where it first appears. */
+async function shareOf(file: SessionFile, session = { id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session) {
+  const locate = vi.spyOn(transcriptFiles, 'findClaudeTranscript').mockResolvedValue(file.path);
+  try { return await readClaudeShare(session, file.dir); }
+  finally { locate.mockRestore(); }
+}
+
+/** The static share of the same files gives each entity once, where it first appears. */
 async function historyOrder(file: SessionFile): Promise<Record<string, string[]>> {
-  const transcript = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-  await transcript.setFile(file.path);
+  const share = await shareOf(file);
   const ids = (events: NativeWorkbenchEvent[]) => [...new Set(events.filter(event => event.type !== 'run_completed' && event.type !== 'run_cancelled').map(event => event.nativeId))];
-  return Object.fromEntries([['main', ids(transcript.allEvents())], ...transcript.subagentFrames().map(frame => [`sub:${frame.toolCallId}`, ids(frame.events)])]);
+  return Object.fromEntries([['main', ids(share.events)], ...share.subagents.map(child => [`sub:${child.toolCallId}`, ids(child.events)])]);
 }
 
 function scenario() {
@@ -165,6 +170,14 @@ async function importAll(source: ClaudeTranscriptSource, journal: Journal): Prom
 }
 
 describe('Claude transcript source', () => {
+  it('restricts task output to Claude’s own task directories', () => {
+    expect(taskOutputPath('/private/tmp/claude-501/-repo/sess/tasks/b1.output')).toBeDefined();
+    expect(taskOutputPath('/tmp/claude-1000/p/s/tasks/b1.output')).toBeDefined();
+    for (const bad of ['/etc/passwd', '/private/tmp/claude-501/../../etc/passwd', '/private/tmp/other/s/tasks/b1.output', '/private/tmp/claude-501/s/notes/b1.output', 'tasks/b1.output']) {
+      expect(taskOutputPath(bad)).toBeUndefined();
+    }
+  });
+
   it('repairs an old image result and reads each version from its own transcript row', async () => {
     const configDir = mkdtempSync(join(tmpdir(), 'riffet-claude-read-images-'));
     dirs.push(configDir);
@@ -301,7 +314,7 @@ describe('Claude transcript source', () => {
     assertUnchanged(held, snapshot(journal, 'wb'), 'nested fork restart');
   });
 
-  it('reads a forked conversation from after the history it copied, in the journal, the live view and the usage ledger', async () => {
+  it('reads a forked conversation from after the history it copied, in the journal, a share and the usage ledger', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-inherited-'));
     dirs.push(dir);
     const priced = (id: string) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: `m-a-${id}`, role: 'assistant', model: 'claude-test',
@@ -323,9 +336,7 @@ describe('Claude transcript source', () => {
     await importAll(source(), journal);
     assertUnchanged(held, snapshot(journal, 'wb'), 'inherited restart');
 
-    const transcript = new ClaudeTranscript(session, file.id);
-    await transcript.setFile(file.path);
-    expect(prompts(JSON.stringify(transcript.allEvents()))).toEqual([false, true]);
+    expect(prompts(JSON.stringify((await shareOf(file, session)).events))).toEqual([false, true]);
 
     const steps = await readClaudeMeasurements(file.path, session);
     expect(steps.map(step => step.nativeMessageId)).toEqual([expect.stringContaining(':u-new:')]);
@@ -362,45 +373,27 @@ describe('Claude transcript source', () => {
     writeFileSync(join(root, 'agent-review.jsonl'), `${JSON.stringify({ type: 'user', uuid: 'review-u', agentId: 'review', isSidechain: true, timestamp: '2026-10-20T00:00:01.000Z', message: { role: 'user', content: 'Review' } })}\n`);
     const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
     const journal = new Journal(new DatabaseSync(':memory:'));
-    const live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-    await live.setFile(file.path);
     await importAll(source(), journal);
-    let time = Date.now();
-    const now = vi.spyOn(Date, 'now').mockImplementation(() => time);
-    const refresh = async () => { time += 1100; await live.refresh(); return importAll(source(), journal); };
-    try {
-      writeFileSync(meta, '{');
-      let writer = await refresh();
-      expect(writer.subagents).toHaveLength(1);
-      expect(live.subagentFrames()).toHaveLength(1);
-      expect(live.backgroundAgents()).toHaveLength(1);
-      writeFileSync(meta, JSON.stringify({ description: '/code-review' }));
-      if (change === 'rewrite') {
-        writeFileSync(file.path, '{"type":"user","tool_result":\n');
-        await live.refresh();
-        time += 1100; await live.refresh();
-        expect(live.subagentFrames()).toHaveLength(1); // Complete newline is not valid evidence.
-        writeFileSync(file.path, `${JSON.stringify({ type: 'user', uuid: 'replacement', promptId: 'replacement', origin: { kind: 'human' }, timestamp: '2026-10-20T00:01:00.000Z', message: { role: 'user', content: 'New conversation' } })}\n`);
-      } else launch('second');
-      writer = await refresh();
-      expect(live.subagentFrames()).toEqual([]);
-      expect(live.backgroundAgents()).toEqual([]);
-      expect(live.activities().filter(activity => activity.task?.kind === 'agent')).toEqual([]);
-      expect(writer.subagents).toEqual([]);
-      expect(writer.activities.live()).toEqual([]);
-      if (change === 'conflict') {
-        expect(journal.entity('wb', 'meta:subagent:first')?.kind).toBe('tombstone');
-        expect(journal.entity('wb', `claude:${file.id}:c-first:0`)?.kind).toBe('tool_call');
-        expect(journal.entity('wb', `claude:${file.id}:r-first:0`)?.kind).toBe('tool_call_update');
-      }
-      const cold = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-      await cold.setFile(file.path);
-      expect(cold.subagentFrames()).toEqual(live.subagentFrames());
-      expect(cold.backgroundAgents()).toEqual(live.backgroundAgents());
-      const held = snapshot(journal, 'wb');
-      await importAll(source(), journal);
-      assertUnchanged(held, snapshot(journal, 'wb'), 'invalid fork after restart');
-    } finally { now.mockRestore(); }
+    writeFileSync(meta, '{');
+    const refresh = () => importAll(source(), journal);
+    let writer = await refresh();
+    expect(writer.subagents).toHaveLength(1);
+    writeFileSync(meta, JSON.stringify({ description: '/code-review' }));
+    if (change === 'rewrite') {
+      writeFileSync(file.path, `${JSON.stringify({ type: 'user', uuid: 'replacement', promptId: 'replacement', origin: { kind: 'human' }, timestamp: '2026-10-20T00:01:00.000Z', message: { role: 'user', content: 'New conversation' } })}\n`);
+    } else launch('second');
+    writer = await refresh();
+    expect(writer.subagents).toEqual([]);
+    expect(writer.activities.live()).toEqual([]);
+    if (change === 'conflict') {
+      expect(journal.entity('wb', 'meta:subagent:first')?.kind).toBe('tombstone');
+      expect(journal.entity('wb', `claude:${file.id}:c-first:0`)?.kind).toBe('tool_call');
+      expect(journal.entity('wb', `claude:${file.id}:r-first:0`)?.kind).toBe('tool_call_update');
+    }
+    expect((await shareOf(file)).subagents).toEqual([]);
+    const held = snapshot(journal, 'wb');
+    await importAll(source(), journal);
+    assertUnchanged(held, snapshot(journal, 'wb'), 'invalid fork after restart');
   });
 
   it('keeps a turn running through a tool-use stream error, retries and an absorbed input across restart', async () => {
@@ -409,22 +402,13 @@ describe('Claude transcript source', () => {
     const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').prompt('original').call('first', 'Bash', {});
     const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
     const journal = new Journal(new DatabaseSync(':memory:'));
-    let live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-    await live.setFile(file.path);
-    let state = initialState('alive');
-    const refresh = async () => {
-      const { lifecycle } = await live.refresh();
-      if (lifecycle.replay) state = initialState('alive');
-      for (const signal of lifecycle.signals) state = reduce(state, signal).state;
-      return importAll(source(), journal);
-    };
+    const refresh = () => importAll(source(), journal);
     await refresh();
     // Claude Code 2.1.322: the stream cuts after a tool call, then the CLI retries under the same prompt.
     const error = 'API Error: Connection lost mid-response. The response above may be incomplete.';
     file.write({ type: 'assistant', uuid: 'stream-error', isApiErrorMessage: true, apiError: 'connection_failed', streamCutCause: 'stale_connection',
       message: { id: 'm-stream-error', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: error }], stop_reason: 'tool_use' } });
     await refresh();
-    expect(phaseOf(state)).toBe('busy');
     expect(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended')).toEqual([]);
     file.result('first', 'Transient classifier failure', {}, true)
       .write({ type: 'queue-operation', operation: 'enqueue', content: 'continue' })
@@ -432,23 +416,17 @@ describe('Claude transcript source', () => {
       .write({ type: 'queue-operation', operation: 'remove', content: 'continue', reason: 'absorbed_mid_turn' })
       .result('retry', 'done');
     let writer = await refresh();
-    expect(activeTurnOf(state.mainTurn)?.promptId).toBe('p-original');
-    expect(state.cliQueue).toEqual([]);
     expect(source().activeTurn(writer)).toEqual({ turnId: 'p-original', promptId: 'p-original' });
     expect(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_started')).toHaveLength(1);
     expect(journal.entity('wb', `claude:${file.id}:c-retry:0`)?.turnId).toBe('p-original');
     expect(rowsOf(journal, 'wb').filter(row => JSON.stringify(row.payload).includes(error))).toHaveLength(1);
 
-    live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-    await live.setFile(file.path);
     writer = await refresh();
-    expect(phaseOf(state)).toBe('busy');
     expect(source().activeTurn(writer)?.promptId).toBe('p-original');
-    expect(live.allEvents().filter(event => event.type === 'run_failed')).toEqual([]);
+    expect((await shareOf(file)).events.filter(event => event.type === 'run_failed')).toEqual([]);
     file.answer('original').duration('original');
     await refresh();
-    expect(phaseOf(state)).toBe('idle');
-    expect(live.allEvents().filter(event => event.type === 'run_completed')).toHaveLength(1);
+    expect((await shareOf(file)).events.filter(event => event.type === 'run_completed')).toHaveLength(1);
     const ended = rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended');
     expect(ended).toHaveLength(1);
     expect(ended[0]?.payload).toEqual({ turnId: 'p-original', status: 'completed' });
@@ -480,7 +458,7 @@ describe('Claude transcript source', () => {
     expect(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended')).toHaveLength(1);
   });
 
-  it('uses the same Stop boundary for live state and the journal, including blocked hooks across restart', async () => {
+  it('checks Stop ancestry and blocked hooks in the journal across restart', async () => {
     const { file, source, fixture } = scenario();
     const journal = new Journal(new DatabaseSync(':memory:'));
     await fixture.append();
@@ -492,17 +470,10 @@ describe('Claude transcript source', () => {
     file().prompt('next-after-stop').write({ type: 'system', uuid: 'old-duration', parentUuid: 'stop-summary', subtype: 'turn_duration' });
     writer = await importAll(source(), journal);
     expect(source().activeTurn(writer)?.promptId).toBe('p-next-after-stop');
-    const live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file().id, updatedAt: '' } as Session, file().id);
-    await live.setFile(file().path);
-    const state = (await live.refresh()).lifecycle.signals.reduce((state, signal) => reduce(state, signal).state, initialState('alive'));
-    expect(activeTurnOf(state.mainTurn)?.promptId).toBe('p-next-after-stop');
-
     // A bounded parent cache must not assign an evicted old Stop's duration to this new prompt.
     for (let index = 0; index < 257; index += 1) file().write({ type: 'attachment', uuid: `between-${index}` });
     file().write({ type: 'system', uuid: 'evicted-duration', parentUuid: 'stop-summary', subtype: 'turn_duration' });
     await importAll(source(), journal);
-    const afterEviction = (await live.refresh()).lifecycle.signals.reduce((state, signal) => reduce(state, signal).state, state);
-    expect(activeTurnOf(afterEviction.mainTurn)?.promptId).toBe('p-next-after-stop');
     expect(source().activeTurn(writer)?.promptId).toBe('p-next-after-stop');
     file().write({ type: 'system', uuid: 'next-stop', parentUuid: 'between-256', subtype: 'stop_hook_summary' });
     await importAll(source(), journal);

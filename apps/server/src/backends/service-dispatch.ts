@@ -16,7 +16,7 @@ import { prepareSource } from './shared/model-source.js';
 import type { TerminalDialogObserver } from './shared/terminal-dialogs.js';
 import type {
   ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost,
-  NativeBackendProfileConfig, NativeDispatchBinding, NativeFork, NativeInterruptOptions, NativePtyLaunchSpec,
+  NativeBackendProfileConfig, NativeDispatchBinding, NativeFork, NativeInterruptOptions, NativeInterruptOutcome, NativePtyLaunchSpec,
 } from './types.js';
 import type { WatchHub } from './watch-hub.js';
 
@@ -263,17 +263,18 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
   return result;
 }
 
-export async function interrupt(deps: DispatchDeps, sessionId: string, options?: NativeInterruptOptions): Promise<void> {
+export async function interrupt(deps: DispatchDeps, sessionId: string, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome | void> {
   const session = deps.catalog.currentSession(deps.store.getSession(sessionId));
   const { driver, profile } = await deps.resolve(session);
-  await deps.runtime.withSession(session.id, () => {
+  const outcome = await deps.runtime.withSession(session.id, () => {
     const { expectedStop, checkTarget, ...params } = options ?? {};
     const beforeWrite = expectedStop ? stopTargetGuard(deps, sessionId, driver, profile, expectedStop, checkTarget) : undefined;
-    beforeWrite?.();
+    beforeWrite?.(driver.traits?.statusFromJournalTurns ?? false);
     return driver.interrupt(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile,
       expectedStop ? { ...params, expectedStop, beforeWrite } : options && params);
   });
   if (session.nativeSessionId || session.terminalId) deps.bindProfile(session, driver, profile);
+  return outcome;
 }
 
 export async function configure(deps: DispatchDeps, session: Session, request: { model?: string; mode?: string; approval?: string; backendProfileId?: string }): Promise<Session> {

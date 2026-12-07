@@ -22,7 +22,7 @@ import { servingKey, type TranscriptSource, type TurnEndStatus } from '../journa
 import { backendIdOf } from '../session-identity.js';
 import type { TranscriptIngest } from '../sync/ingest.js';
 import type { JournalFeed } from '../journal/feed.js';
-import type { ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativePtyLaunchSpec, NativeRiffetMcpHost, NativeShareReadOptions, NativeStandingHost } from './types.js';
+import type { ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome, NativePtyLaunchSpec, NativeRiffetMcpHost, NativeShareReadOptions, NativeStandingHost } from './types.js';
 import { appServerCredentialDirs, stopWorkbenchAppServerAt } from './shared/app-server-daemons.js';
 import { activeSubagents, WatchHub, type ControlMessage } from './watch-hub.js';
 import * as dispatchOps from './service-dispatch.js';
@@ -584,11 +584,12 @@ export class NativeBackendService {
     const session = this.options.store.getSession(sessionId);
     this.registry.require(this.backendId(session)).requestInterrupt?.(this.host, session);
   }
-  interrupt(sessionId: string, options?: NativeInterruptOptions): Promise<void> {
+  interrupt(sessionId: string, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome | void> {
     return dispatchOps.interrupt(this.dispatchDeps, sessionId, options);
   }
-  async endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string): Promise<void> {
-    await this.host.transcript?.endTurn(sessionId, turnId, status, at);
+  async endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string, error?: string): Promise<void> {
+    if (!this.host.transcript) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The Journal is unavailable to record the stop', 409);
+    await this.host.transcript.endTurn(sessionId, turnId, status, at, error);
   }
   async runtimeAction(sessionId: string, request: NativeRuntimeActionRequest): Promise<void> {
     const session = this.catalog.currentSession(this.options.store.getSession(sessionId));

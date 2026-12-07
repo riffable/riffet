@@ -19,6 +19,7 @@ import {
   awaitingLaterTurn, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn,
   type ActorControlDeps,
 } from './actor-interrupt.js';
+import { pendingStopWrite } from './stop-receipt.js';
 
 export { IDLE_RECONCILE_MS };
 
@@ -267,7 +268,7 @@ export class SessionActor {
         if (runs.some(runNeedsDispatchWatch)) this.ensureObserver();
         if (!this.native.pending?.(session.backendId ?? '')) {
           if (releaseEndedSteers(this.store, runs)) runs = this.store.listUnfinishedNativeRuns(this.sessionId);
-          if (this.sendOrphanedSteers(this.sessionId, runs)) runs = this.store.listUnfinishedNativeRuns(this.sessionId);
+          if (!this.stopping() && this.sendOrphanedSteers(this.sessionId, runs)) runs = this.store.listUnfinishedNativeRuns(this.sessionId);
           if (runs.some(run => run.native?.intent !== 'steer' && run.native?.delivery === 'queued') && !this.host.draining() && this.worker === undefined) {
             const { next: run, held } = this.admission(this.sessionId, runs);
             if (!held && run) this.startWorker(run.id);
@@ -277,7 +278,7 @@ export class SessionActor {
       watchedAt = now();
       this.watchDeliveries(runs, watchedAt);
       const afterWatch = this.store.listUnfinishedNativeRuns(this.sessionId);
-      if (afterWatch.some(run => run.native?.intent === 'steer' && run.native.delivery === 'uncertain' && !run.native.queueReleasedAt)) {
+      if (!this.stopping() && afterWatch.some(run => run.native?.intent === 'steer' && run.native.delivery === 'uncertain' && !run.native.queueReleasedAt)) {
         releaseEndedSteers(this.store, afterWatch, this.readStatus(this.sessionId));
       }
     } finally {
@@ -374,7 +375,7 @@ export class SessionActor {
   }
 
   phase(runs: readonly Run[] = this.store.listUnfinishedNativeRuns(this.sessionId)): SessionPhase {
-    return phaseOf(runs, { stopping: this.interrupting || this.interruptionTask !== undefined, recovering: this.recoveryActive, sending: this.worker !== undefined || this.steerTasks.size > 0 });
+    return phaseOf(runs, { stopping: this.interrupting || this.interruptionTask !== undefined, recovering: this.recoveryActive || pendingStopWrite(this.store, this.sessionId), sending: this.worker !== undefined || this.steerTasks.size > 0 });
   }
 
   private deferIdle(): void {
@@ -473,7 +474,12 @@ export class SessionActor {
     try { return heldByProvider(this.admission(this.sessionId, runs)); } catch { return false; }
   }
 
+  private stopping(): boolean {
+    return this.interrupting || pendingStopWrite(this.store, this.sessionId);
+  }
+
   private watchDeliveries(runs: readonly Run[], at = now()): void {
+    if (this.stopping()) return;
     watchDeliveries(this.obsDeps, runs, at);
   }
 
@@ -488,7 +494,7 @@ export class SessionActor {
     const session = this.store.getSession(sessionId);
     return admission({
       runs, status,
-      sending: this.worker !== undefined, stopping: this.interrupting, recovering: this.recoveryActive,
+      sending: this.worker !== undefined, stopping: this.interrupting, recovering: this.recoveryActive || pendingStopWrite(this.store, sessionId),
       workspaceReserved: this.host.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
       providerHold: this.native.dispatchHold?.(session),
@@ -645,7 +651,7 @@ export class SessionActor {
       try {
         const check = () => {
           if (this.host.closed) throw new AppError('DISPATCH_STOPPED', 'The service is shutting down; the steer message was not sent', 503);
-          if (this.interrupting) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the steer message was not sent', 409);
+          if (this.stopping()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the steer message was not sent', 409);
           const session = this.store.getSession(sessionId);
           if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', 'This conversation is archived', 409);
           const status = this.native.status(sessionId), target = status.activeTurn;
@@ -718,6 +724,7 @@ export class SessionActor {
     if (message.type === 'events' && message.events.some(event => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) {
       this.lastReleaseProbe = undefined;
     } else if (message.type === 'status') {
+      if (pendingStopWrite(this.store, sessionId)) return;
       const idle = idleForRecovery(message.status);
       if (message.recheckDelivery || (idle && !this.lastStatusIdle)) this.lastReleaseProbe = undefined;
       this.lastStatusIdle = idle;

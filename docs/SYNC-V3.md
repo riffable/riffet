@@ -5,7 +5,7 @@
 ## 现状
 
 - 只有 Codex / TraeX 写日志（`codex/index.ts` 的 `journaled`），其子 Agent 仍在内存里按 `index+1` 编号。
-- Claude 没有写日志：按 `mapped.length+1` 重映射（`claude/history.ts`），只把活动全文写成 blob。
+- Claude 没有写日志：按 `mapped.length+1` 重映射（原 `claude/history.ts`），只把活动全文写成 blob。
 - Cursor 用 `position*STRIDE`、随机 generation（`native/transcript.ts`）；Droid、DSH 用 `*STRIDE`；三者的活动编号都由 `ActivitySequences` 现造。
 - 服务端进程内的消费者也读这条流：dispatcher 回执、搜索索引、统计。
 
@@ -241,7 +241,7 @@ export interface TranscriptSource {
   - 探针：场景 11 在较慢模型上超出 300s 预算，改为再加 300s；场景 5 的 CLI 结束发起回合后立刻处理子 Agent 的通知时，改为检查状态随之为 busy。
 - 后端内部仍保留只为控制路径服务的 v2 时代读取。逐个看过，都不是小改动，暂不改（不改协议，以后单独收窄）：
   - Cursor `NativeService` 在内存中映射 chat store：同一份映射还供标题、输出速度（`CursorTranscriptMeter`）、子 Agent 发现、后台任务、活动时间、`turnObserver` 与 Cursor 自己的工具统计（`ownsSessionObservation`）使用，压缩活动的结束也靠它的 `append`。改读日志要把这些消费者一起迁到 `journal/feed.ts`，并处理日志只在会话被跟随时才写入的时间差。
-  - Claude 运行时的 `ClaudeTranscript`（`history.ts`）：回合状态由 Stop hook、`turn_duration` 行、中断标记、排队操作与发送中的 Run 共同决定，日志的回合起止只是其中一部分输入；`injectActivity` 的 `mapped.length+1` 只在这份内存映射里编号，不进日志。改读日志等于重写状态机。
+  - 旧版 Claude 运行时的 `ClaudeTranscript`：回合状态由 Stop hook、`turn_duration` 行、中断标记、排队操作与发送中的 Run 共同决定，日志的回合起止只是其中一部分输入；`injectActivity` 的 `mapped.length+1` 只在这份内存映射里编号，不进日志。改读日志等于重写状态机。
   - Codex 运行时的常驻事件与 `CodexJournalSpace`：常驻事件还承担草稿与已提交条目的对照、TRAE 位置 id 的去重、计划、标题、回合结果与命令归属；没有挂 ingest 的宿主（单测、工具）里运行时仍自己写日志（`journalRead === false`）。删掉需要把这些判断改为读 `transcript-source.ts` 写的日志并改写对应测试。
   - Droid 的 `state.events`：用于标题、子 Agent 登记、`fireAndForget` 的调用参数与「回合结束前是否见过提问」，打开时 `loadTranscript` 读会话文件也为了 Droid 自己的消息 `seq`（实时工具结果的 id 依赖它），日志里没有这个数。DSH 的 `state.events` 只剩去重集合的作用，子 Agent 的运行态仍由 RPC 读子会话页判断；两者都与实时通知交织，不是单点替换。
 - 删除的 v2 测试（2026-10-26 补齐）：在 v3 路径上重写了控制行为——Codex 的 context 窗口三条（provider 给出的窗口、从 rollout 补窗口、`thread/contextUsage` 的分项与缓存写入）、审批映射（含失败回合的原因经 `transcript()` 写入 `turn_ended` 并脱敏）、异步提问在别处回答与随回合结束清除、取消提问等待 `turn/completed` 且不编造答案（`codex/index.test.ts`）；同步服务的 `interaction` 帧（`sync/sync.test.ts`）；`StatsLedger.sessionMetrics` 的断言（`stats/ledger.test.ts`）。有意不移植：

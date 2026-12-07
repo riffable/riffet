@@ -1,3 +1,4 @@
+import { AppError } from '../errors.js';
 import type { NativeWorkbenchEvent, Session } from '../../../../packages/contracts/src/index.js';
 import { latestEvents, type FeedBatch, type JournalFeed, type TurnMark } from '../journal/feed.js';
 import { hasTurnEnded, servingKey, turnMetaId } from '../journal/ingest.js';
@@ -51,6 +52,13 @@ export class DispatchFeed {
       subscribe: (sessionId, listener) => this.subscribe(sessionId, listener),
       subscribeCorrections: listener => this.subscribeCorrections(listener),
       snapshot: async sessionId => this.snapshot(sessionId),
+      turnEndEvents: (sessionId, turnIds) => {
+        const chat = this.deps.store.getSession(sessionId).nativeSessionId;
+        return turnIds.flatMap(turnId => {
+          const mark = this.deps.feed.turnEnd(sessionId, turnId);
+          return mark?.edge === 'ended' ? this.outcome(sessionId, mark, this.startedRun(sessionId, turnId), chat) : [];
+        });
+      },
       reconcile: async sessionId => { await service.drainTranscript(sessionId); await this.deps.feed.delivered(); },
       canReleaseAfterLaterTurn: (session, run) => service.canReleaseAfterLaterTurn(session, run),
       canReleaseInput: (session, run) => service.canReleaseInput(session, run),
@@ -65,7 +73,12 @@ export class DispatchFeed {
       commitDispatchFence: (runId, binding) => service.commitDispatchFence(runId, binding),
       requestInterrupt: sessionId => service.requestInterrupt(sessionId),
       interrupt: (session, options) => service.interrupt(typeof session === 'string' ? session : session.id, options),
-      endTurn: (sessionId, turnId, status, at) => service.endTurn(sessionId, turnId, status, at),
+      endTurn: async (sessionId, turnId, status, at, error) => {
+        await service.endTurn(sessionId, turnId, status, at, error);
+        if (this.deps.feed.turnEnd(sessionId, turnId)?.edge !== 'ended') {
+          throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The Journal did not record the confirmed turn end', 409);
+        }
+      },
     };
   }
 
@@ -233,7 +246,8 @@ export class DispatchFeed {
     const base = { sequence: mark.seq, sessionId, type, nativeId: turnMetaId(mark.turnId, 'ended'), nativeTurnId: mark.turnId, createdAt: mark.at };
     const events: NativeWorkbenchEvent[] = [];
     const commandId = runId ? this.commandOf(runId) : undefined;
-    const data = { ...(chat ? { nativeSessionId: chat } : {}), outcomeRevision: mark.revision, ...detail };
+    const data = { ...(chat ? { nativeSessionId: chat } : {}), outcomeRevision: mark.revision,
+      ...(mark.status === 'interrupted' ? { turnEndStatus: mark.status } : {}), ...detail };
     if (commandId) events.push({ ...base, runId: runId!, data: { commandId, ...data } });
     if (chat) events.push({ ...base, data });
     return events;

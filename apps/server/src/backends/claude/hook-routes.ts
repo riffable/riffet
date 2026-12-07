@@ -3,11 +3,11 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { NativeContext, NativeStatus, NativeTurnTarget, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import { findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './transcript-files.js';
 import { claudeFailureText, stripPastedContent } from './rows.js';
 import { ClaudeTranscriptChanges } from './transcript-source.js';
 import { claudeNativeContext } from './context.js';
-import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal, type ClaudeTurnOrigin, type Transition } from './session-state.js';
+import { activeTurnOf, type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
 import { string, asRecord, configDirOf } from './launch.js';
 import { ClaudeInteractions } from './interactions.js';
 import { ReadyGate } from './ready-gate.js';
@@ -31,12 +31,6 @@ function editedPath(payload: Record<string, unknown>, fallbackCwd?: string): str
 
 /** A prompt as the CLI echoes it back: without the paste wrapper newer versions add, and trimmed. */
 function shellPrompt(value: string): string { return stripPastedContent(value).replace(/\r\n/g, '\n').trim(); }
-
-/** Who opened the turn, as the hook payload names it; a prompt that names nobody was typed. */
-function originOf(payload: Record<string, unknown>): ClaudeTurnOrigin {
-  const kind = string(asRecord(payload.origin)?.kind);
-  return kind === undefined || kind === 'human' ? 'human' : kind === 'task-notification' ? 'task-notification' : kind === 'peer' ? 'peer' : 'other';
-}
 
 function isInside(root: string, target: string): boolean {
   const rel = relative(resolve(root), resolve(target));
@@ -79,7 +73,7 @@ export interface ClaudeHookRoutesDeps {
   disposed(): boolean;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
   session(): Session;
-  state(): ClaudeSessionState;
+  state(): ClaudeHookState;
   status(): NativeStatus;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   emit(message: NativeControlMessage): void;
@@ -232,7 +226,7 @@ export class ClaudeHookRoutes {
     if (promptId && this.deps.nativeTurn()?.turnId === promptId && !claimant) return {};
     if (promptId) this.deps.sends.rememberPrompt(promptId);
     this.deps.dispatchSignal({
-      type: 'prompt', source: 'hook', ...(promptId ? { promptId } : {}), origin: originOf(payload),
+      type: 'prompt', ...(promptId ? { promptId } : {}),
       ...(/^\/compact(?:\s|$)/.test(text) ? { compact: true } : {}), ...(text.startsWith('/') ? { slash: true } : {}),
     }, { ...this.deps.status(), approval: this.deps.binding.adoptApproval(payload.permission_mode) });
     if (claimant) {
@@ -252,7 +246,9 @@ export class ClaudeHookRoutes {
     // Our Stop hook is one of several the CLI runs side by side; the turn is over once the slowest returns and
     // none sent the model on, which the transcript's Stop summary says. A turn the transcript has not shown (or
     // cannot) would never see that summary taken as its own, so the hook ends it.
-    if (event === 'Stop' && this.deps.transcript.state === 'ok' && activeTurnOf(this.deps.state().mainTurn)?.transcriptSeen) return {};
+    const live = activeTurnOf(this.deps.state().mainTurn);
+    const journal = this.deps.reads.journalTurn;
+    if (event === 'Stop' && live?.promptId && (journal?.promptId === live.promptId || journal?.turnId === live.promptId)) return {};
     this.deps.dispatchSignal({
       type: 'turn_end', source: 'hook', reason: event === 'Stop' ? 'stop' : 'stop_failure', ...(hookPromptId ? { promptId: hookPromptId } : {}),
       ...(event === 'StopFailure' ? { error: claudeFailureText(string(payload.last_assistant_message)) } : {}),
@@ -269,7 +265,7 @@ export class ClaudeHookRoutes {
 
   /**
    * A tool hook of a prompt nobody announced proves a turn this process missed the start of. A prompt
-   * that already ended is remembered, so a late hook of it opens nothing. A tool hook of the running
+   * that already ended is checked against the Journal, so a late hook of it opens nothing. A tool hook of the running
    * prompt publishes it as the guidance target if nothing is published; a `PreToolUse` that does so
    * is already one guidance waits on (`onPreToolUse` reads the target after this).
    */

@@ -15,7 +15,6 @@ import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packag
 import { activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
 import { type LaneWriter, type TurnEndStatus } from '../../journal/ingest.js';
 import { canSettleCompaction, ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from './activity.js';
-import { activeTurnOf, initialState, reduce } from './session-state.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
 import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, isClearCommandRow, leadingRowType, MAPPED_TYPES, parseRow, promptIdOf, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
@@ -69,7 +68,34 @@ export const NO_TIME = new Date(0).toISOString();
 export const EMPTY = Buffer.alloc(0);
 
 /** The journal turn rows go to. `c`: opened by `/compact`; `s`: by another slash command; `p`: the CLI's prompt id. */
-export interface Turn { k: string; open: boolean; p?: string; c?: 1; s?: 1; a?: 1; b?: 1; output?: 1 }
+export interface Turn {
+  k: string; open: boolean; p?: string; c?: 1; s?: 1; a?: 1; b?: 1; output?: 1;
+  /** Where this turn opened, for distinguishing history from the generation of CLI now in the terminal. */
+  file?: number; offset?: number;
+}
+
+/** Interpret a named JSONL boundary against the open turn's prompt and command kind. */
+export function applyClaudeTurnBoundary(turn: Turn, signal: ReturnType<typeof claudeRowSignals>[number]): { status: TurnEndStatus; error?: string } | undefined {
+  if (!turn.open) return undefined;
+  switch (signal.type) {
+    case 'stop_blocked':
+      turn.b = 1;
+      return undefined;
+    case 'compact_boundary':
+      return turn.c ? { status: 'completed' } : undefined;
+    case 'command_output':
+      return turn.c ? { status: 'failed' } : turn.s ? { status: 'completed' } : undefined;
+    case 'turn_end': {
+      if (signal.promptId !== undefined && turn.p !== undefined && signal.promptId !== turn.p) return undefined;
+      if (signal.reason === 'interrupted') return { status: 'cancelled' };
+      if (signal.reason === 'stop_failure') return { status: 'failed', ...(signal.error ? { error: signal.error } : {}) };
+      if (turn.c) return undefined;
+      if (signal.reason === 'stop' && turn.b) { delete turn.b; return undefined; }
+      return { status: 'completed' };
+    }
+    default: return undefined;
+  }
+}
 
 /**
  * A write outside a commit (a turn mark, an activity state), made right after the commit of the row that
@@ -507,7 +533,7 @@ export class LaneRead {
       const compact = prompt?.type === 'prompt' && prompt.compact === true || /^\/compact(?:\s|$)/.test(typed);
       const slash = prompt?.type === 'prompt' && prompt.slash === true || typed.startsWith('/');
       const promptId = m.nativeTurnId ?? m.turnPromptId;
-      this.open(m.nativeTurnId ?? m.turnId, uuid, at, { ...(promptId ? { p: promptId } : {}), ...(compact ? { c: 1 } : {}), ...(slash ? { s: 1 } : {}) });
+      this.open(m.nativeTurnId ?? m.turnId, uuid, at, start, { ...(promptId ? { p: promptId } : {}), ...(compact ? { c: 1 } : {}), ...(slash ? { s: 1 } : {}) });
     }
     if (signals.some(signal => signal.type === 'auto_mode_unchecked')) this.metadata.autoCheckUnchecked = true;
     if (this.firstHumanAllowed) this.metadata.firstHuman ??= firstHumanMessage(visible);
@@ -521,23 +547,14 @@ export class LaneRead {
       }
     }
     this.meter?.add(row, visible);
-    this.place(visible, activities, uuid, at);
+    this.place(visible, activities, uuid, at, start);
     // `/clear` is recorded in the new transcript and has no Stop or duration row of its own.
     if (clear && m.turnId !== before) this.end('completed', at);
     for (const signal of signals) {
       const turn = this.turn;
       if (!turn?.open) break;
-      if (!['turn_end', 'stop_blocked', 'compact_boundary', 'command_output'].includes(signal.type)) continue;
-      // The runtime and durable reader use the same end rules, including a Stop hook which sends
-      // the model on. Only the current turn is needed; queue/background state belongs elsewhere.
-      const transition = reduce({ ...initialState('alive'), mainTurn: {
-        kind: turn.c ? 'compacting' : 'running', promptId: turn.p, origin: 'other', slash: turn.s === 1,
-        transcriptSeen: true, ...(turn.b ? { stopBlocked: true } : {}),
-      } }, signal);
-      if (activeTurnOf(transition.state.mainTurn)?.stopBlocked) turn.b = 1; else delete turn.b;
-      const ended = transition.ended;
-      if (ended) this.end(ended.reason === 'stop_failure' || ended.reason === 'command' && ended.compact ? 'failed'
-        : ended.reason === 'interrupted' ? 'cancelled' : 'completed', at, ended.error);
+      const ended = applyClaudeTurnBoundary(turn, signal);
+      if (ended) this.end(ended.status, at, ended.error);
     }
   }
 
@@ -551,8 +568,8 @@ export class LaneRead {
     if (settles !== undefined) this.settled = settles;
     const marker = row.type === 'user' && claudeRowOwesStep(row) === false;
     const { visible, activities, at } = this.map(row, start, length);
-    if (m.turnId !== before && !marker && m.turnId) this.open(m.turnId, uuid, at, {});
-    this.place(visible, activities, uuid, at);
+    if (m.turnId !== before && !marker && m.turnId) this.open(m.turnId, uuid, at, start, {});
+    this.place(visible, activities, uuid, at, start);
     const failure = claudeApiFailure(row);
     if (failure && this.turn?.open) this.end('failed', at, failure);
     else if (marker && this.turn?.open) this.end('cancelled', at);
@@ -645,11 +662,11 @@ export class LaneRead {
   }
 
   /** Puts a row's events into the turn they belong to (G3), and lists the activity states it changed (G10). */
-  private place(visible: ReadonlyArray<Omit<NativeWorkbenchEvent, 'sequence'>>, activities: readonly string[], uuid: string, at: string): void {
+  private place(visible: ReadonlyArray<Omit<NativeWorkbenchEvent, 'sequence'>>, activities: readonly string[], uuid: string, at: string, start: number): void {
     // Anything shown after its turn ended (a late result, work after an answer) opens a turn of its own (G6).
     if (visible.length && !this.turn?.open) {
       const promptId = this.mapper.nativeTurnId ?? this.mapper.turnPromptId;
-      this.open(`claude-turn:${uuid}`, uuid, at, { a: 1, ...(promptId ? { p: promptId } : {}) });
+      this.open(`claude-turn:${uuid}`, uuid, at, start, { a: 1, ...(promptId ? { p: promptId } : {}) });
     }
     const turn = this.turn;
     if (turn) {
@@ -662,14 +679,14 @@ export class LaneRead {
   }
 
   /** Turn `key` begins with this row; the turn before it ends here if nothing ended it (a prompt after a prompt). */
-  private open(key: string, uuid: string, at: string, flags: Omit<Turn, 'k' | 'open'>): void {
+  private open(key: string, uuid: string, at: string, start: number, flags: Pick<Turn, 'p' | 'c' | 's' | 'a'>): void {
     if (key === this.turn?.k && this.turn.open) return;
     const unique = key === this.turn?.k || this.recent.includes(key) ? `claude-turn:${uuid}` : key;
     if (this.turn?.open) {
       const prior = !this.serving ? this.w.scratch?.turnEnd(this.turn.k) : undefined;
       this.end(prior?.status ?? 'completed', prior?.at ?? at, prior?.error);
     }
-    this.turn = { k: unique, open: true, ...flags };
+    this.turn = { k: unique, open: true, ...flags, ...(this.main ? { file: this.f, offset: start } : {}) };
     this.recent = [...this.recent, unique].slice(-RECENT_TURNS);
     if (this.main) this.source.live?.opened(unique);
   }

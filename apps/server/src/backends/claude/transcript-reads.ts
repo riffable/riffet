@@ -1,18 +1,18 @@
 import type { NativeActivity, NativeStatus, Session } from '../../../../../packages/contracts/src/index.js';
 import { activityId, isLiveActivity } from '../../journal/activity.js';
-import { servingKey, turnMetaId } from '../../journal/ingest.js';
+import { servingKey, turnMetaId, type TurnEndStatus } from '../../journal/ingest.js';
 import { laneKey } from '../../journal/journal.js';
 import type { NativeBackendHost } from '../types.js';
 import { cursorTurn, decode } from './lane-read.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
-import type { ClaudeSessionState, ClaudeSignal } from './session-state.js';
+import type { ClaudeHookState, ClaudeSignal } from './session-state.js';
 
 interface ClaudeTranscriptReadsDeps {
   host: NativeBackendHost;
   nativeSessionId: string;
   session(): Session;
   disposed(): boolean;
-  state(): ClaudeSessionState;
+  state(): ClaudeHookState;
   dispatchSignal(signal: ClaudeSignal): void;
   compactionStarted(): void;
   changed(): void;
@@ -43,18 +43,20 @@ export class ClaudeTranscriptReads {
 
   get state(): NonNullable<NativeStatus['transcript']> { return this.cursor ? 'ok' : 'unavailable'; }
   get metadata() { return this.cursor?.s.metadata; }
-  get tailPosition(): { offset: number; inode?: number } | undefined {
+  get tailPosition(): { file: number; offset: number; inode?: number } | undefined {
     const cursor = this.cursor;
-    return cursor && { offset: cursor.o, inode: cursor.i };
+    return cursor && { file: cursor.f, offset: cursor.o, inode: cursor.i };
   }
   get turn() { const state = this.cursor?.s; return state && cursorTurn(state); }
-  endStatus(turnId: string): string | undefined {
+  turnEnd(turnId: string): { status: TurnEndStatus; error?: string } | undefined {
     const journal = this.deps.host.journal;
-    if (!journal) return undefined;
+    if (!journal || !this.cursor) return undefined;
     const { key } = servingKey(journal, this.deps.session().id, 'main');
     const row = journal.entity(key, turnMetaId(turnId, 'ended'));
-    return row?.kind === 'meta.turn_ended' ? (row.payload as { status?: string }).status : undefined;
+    return row?.kind === 'meta.turn_ended' ? row.payload as { status: TurnEndStatus; error?: string } : undefined;
   }
+
+  endStatus(turnId: string): TurnEndStatus | undefined { return this.turnEnd(turnId)?.status; }
 
   get journalTurn() {
     const turn = this.turn;
@@ -107,7 +109,7 @@ export class ClaudeTranscriptReads {
         return source.compactionHooked(w, activityId('claude', `compaction:${deliveryId}`), trigger, at, promptId);
       }
     });
-    if (outcome !== 'ended') this.deps.dispatchSignal({ type: 'compact_start', origin: trigger === 'manual' ? 'human' : 'other' });
+    if (outcome !== 'ended') this.deps.dispatchSignal({ type: 'compact_start' });
     this.deps.changed();
   }
 

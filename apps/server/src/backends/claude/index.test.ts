@@ -862,12 +862,16 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     await h.open();
     await h.deliverSessionStart('default');
     await startBackgroundAgent(h);
-    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' }));
+    const configured = await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' });
+    const oldControl = h.adapter.status(h.host, h.getSession()).runtimeControl;
+    h.store.update({ ...configured, configRevision: (h.getSession().configRevision ?? 0) + 1 });
+    h.adapter.afterConfigure(h.host, h.getSession());
     const control = h.adapter.status(h.host, h.getSession()).runtimeControl;
     expect(control?.notice?.action?.id).toBe('apply-config');
+    expect(control?.revision).not.toBe(oldControl?.revision);
     const launches = h.launches.length, stops = h.terminals.stopped.length;
 
-    await expect(h.adapter.runtimeAction!(h.host, h.getSession(), h.profile, { action: 'apply-config', revision: 'stale' })).rejects.toMatchObject({ code: 'RUNTIME_CONTROL_UNAVAILABLE' });
+    await expect(h.adapter.runtimeAction!(h.host, h.getSession(), h.profile, { action: 'apply-config', revision: oldControl!.revision })).rejects.toMatchObject({ code: 'RUNTIME_CONTROL_UNAVAILABLE' });
     expect(h.launches).toHaveLength(launches);
 
     await h.adapter.runtimeAction!(h.host, h.getSession(), h.profile, { action: 'apply-config', revision: control!.revision });
@@ -2343,6 +2347,37 @@ describe('Claude takeover of a live terminal', () => {
     expect(h.launches).toHaveLength(0);
   });
 
+  it('does not target transcript history flushed after the prelaunch pull', async () => {
+    const h = await makeHarness({ savedTerminal: 'exited' });
+    const journal = h.host.journal!;
+    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    let pulls = 0;
+    h.host.transcript = {
+      activities: id => ingest.activities(id),
+      pullMainTail: async id => {
+        await ingest.pullMainTail(id);
+        // The previous process's last row reaches disk after the launch's Journal pull.
+        if (++pulls === 2) await appendRows(h, humanRow('abandoned', 'the previous process'));
+      },
+      drain: id => ingest.drain(id),
+      endTurn: (id, turnId, status, at, error) => ingest.endTurn(id, turnId, status, at, error),
+      withSource: (id, task) => ingest.control(id, task),
+      wake: () => undefined,
+    };
+    cleaning.push(async () => ingest.close());
+    const opened = await h.open();
+    expect(opened.terminalId).not.toBe(h.savedTerminalId);
+    await h.deliverSessionStart('default');
+    await h.read();
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'idle' });
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toBeUndefined();
+    expect(rowsOf(h.host.journal!, h.getSession().id).some(row => row.kind === 'meta.turn_ended')).toBe(false);
+
+    await appendRows(h, humanRow('current-process', 'started here'));
+    await h.read();
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'busy', activeTurn: { turnId: 'current-process' } });
+  });
+
   it('projects a journal-only main turn and refuses an unverified stop', async () => {
     const h = await makeHarness();
     const journal = new Journal(new DatabaseSync(':memory:'));
@@ -2571,7 +2606,7 @@ describe('Claude sending while background work is tracked', () => {
     h.terminals.screens.set(h.getSession().terminalId!, frame);
     await appendRows(h, ...['b1', 'b2'].map(id => ({ type: 'queue-operation', operation: 'enqueue',
       content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>` })));
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { state: { cliQueue: unknown[] }; refreshScreenState(): Promise<void>; convergeBackground(screen: string): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; convergeBackground(screen: string): Promise<void> }> }).runtimes.get(h.getSession().id)!;
     await h.read();
     await runtime.refreshScreenState();
     await runtime.convergeBackground(frame);
@@ -2738,6 +2773,56 @@ describe('Claude sending while background work is tracked', () => {
     expect(outcomes).toMatchObject([{ turnId: 'p-slow', status: 'cancelled' }]);
     expect(messages.flatMap(message => message.type === 'append' ? message.events : [])
       .filter(event => ['run_completed', 'run_cancelled'].includes(event.type))).toEqual([]);
+  });
+
+  it('fails closed when the real Journal transaction rejects a recordless Escape', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: 'recordless', prompt: 'old task' });
+    await appendRows(h, humanRow('recordless', 'old task'));
+    await h.read();
+    const journal = h.host.journal!;
+    const append = journal.append.bind(journal);
+    const fail = vi.spyOn(journal, 'append').mockImplementation((key, entries, options) => {
+      if (entries.some(entry => entry.kind === 'meta.turn_ended')) throw new Error('injected Journal write failure');
+      return append(key, entries, options);
+    });
+    const onConfirmed = vi.fn();
+    const keys: string[][] = [];
+    h.host.terminal.sendKeys = async (_id, pressed) => { keys.push(pressed); };
+    try {
+      await expect(h.adapter.interrupt(h.host, session, h.profile, {
+        expectedStop: { requestId: 'journal-fault', nativeSessionId: session.nativeSessionId!, turnId: 'recordless' },
+        onConfirmed,
+      })).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+      expect(keys).toEqual([['Escape']]);
+      expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'interrupted', turnId: 'recordless' });
+      expect(rowsOf(journal, session.id).filter(row => row.kind === 'meta.turn_ended')).toEqual([]);
+      expect(h.adapter.status(h.host, session).phase).toBe('busy');
+      expect(h.control.pastes).toEqual([]);
+    } finally { fail.mockRestore(); }
+  });
+
+  it('returns the completed Journal outcome when Claude finishes while Escape is in flight', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: 'finishing', prompt: 'old task' });
+    await appendRows(h, humanRow('finishing', 'old task'));
+    const keys: string[][] = [];
+    h.host.terminal.sendKeys = async (_id, pressed) => {
+      keys.push(pressed);
+      await appendRows(h, durationRow());
+    };
+    await expect(h.adapter.interrupt(h.host, session, h.profile, {
+      expectedStop: { requestId: 'natural-end', nativeSessionId: session.nativeSessionId!, turnId: 'finishing' },
+    })).resolves.toEqual({ kind: 'already_ended', turnId: 'finishing', status: 'completed' });
+    expect(keys).toEqual([['Escape']]);
+    expect(rowsOf(h.host.journal!, session.id).filter(row => row.kind === 'meta.turn_ended').map(row => row.payload))
+      .toEqual([{ turnId: 'finishing', status: 'completed' }]);
   });
 
   // The CLI moved on to another prompt without its Stop reaching us: nothing was heard to end the first turn (T8).
@@ -3146,7 +3231,9 @@ describe('Claude hook guidance', () => {
     const session = h.getSession();
     const terminal = await h.host.terminal.get(session.terminalId!);
     await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: { requestId: 'cold-stop', nativeSessionId: session.nativeSessionId!,
-      terminalId: terminal.id, terminalEpoch: terminal.epoch } })).resolves.toBeUndefined();
+      terminalId: terminal.id, terminalEpoch: terminal.epoch } })).resolves.toEqual({
+      kind: 'interrupted', turnId: request.target.turnId, journaled: true,
+    });
   });
 
   it('publishes a cold-replayed turn once one of its tool hooks reaches this service', async () => {

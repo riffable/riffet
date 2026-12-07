@@ -5,7 +5,7 @@ import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { randomUUID } from 'node:crypto';
 import { rm, stat, utimes } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AGENT_CALL_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import { AppError, sessionInTerminal } from '../../errors.js';
 import { activityId } from '../../journal/activity.js';
@@ -14,10 +14,10 @@ import { claudeContextProjection } from './context-transcript.js';
 import { leadsWithCommand, leadWithInlineSkill, probeClaudeSlashItems } from './slash.js';
 import { slashTokens } from '../shared/slash-tokens.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
-import { readClaudeShare } from '../shared/share-read.js';
+import { readClaudeShare } from './share-read.js';
 import { launchSource, modelSourceOf } from '../shared/model-source.js';
 import { materializeNativeInput } from '../attachments.js';
-import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
+import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { WarmPool } from '@riffet/plugin-api/kit';
@@ -25,7 +25,7 @@ import { warmTerminals } from '../shared/warm-terminals.js';
 import { claudeWarmKey, sessionClaudeWarmKey, startClaudeWarm, stopClaudeWarm, type ClaudeWarm } from './warm.js';
 import type { UsageTranscript } from '../../stats/types.js';
 import { ClaudeStepMetering, claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
-import { findClaudeTranscript, forkClaudeTranscript } from './history.js';
+import { findClaudeTranscript, forkClaudeTranscript } from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';
 import { readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
@@ -375,7 +375,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       if (current.nativeSessionId && (current.quickExitCount ?? 0) >= QUICK_EXIT_LIMIT) {
         // `--resume` keeps failing at once, so the saved conversation is what the CLI chokes on. Start
         // under a new id instead, and keep the old ones on the session: their transcripts still lead
-        // the conversation the reader sees (see `ClaudeTranscript`).
+        // the conversation the reader sees (see `ClaudeTranscriptSource`).
         const previousId = current.nativeSessionId;
         // A watch can still be attaching to the exited CLI. Drain before retiring its input fences.
         await this.creating.get(session.id)?.catch(() => undefined);
@@ -479,11 +479,11 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     return await host.withSessionLock(request.session.id, () => runtime.steer(request, rendered.text));
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; hasTargets?: boolean; expectedStop?: NativeStopRequest }): Promise<void> {
-    await host.withSessionLock(session.id, async () => {
+  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Omit<NativeInterruptOptions, 'checkTarget'>): Promise<NativeInterruptOutcome> {
+    return host.withSessionLock(session.id, async () => {
       const runtime = this.runtimes.get(session.id)
         ?? await this.ensureRuntime(host, session, host.getProject(session.projectId), profile, false);
-      await runtime.interrupt(options);
+      return runtime.interrupt(options);
     });
   }
 
@@ -577,6 +577,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     });
   }
 
+  afterConfigure(_host: NativeBackendHost, session: Session): void {
+    this.runtimes.get(session.id)?.refreshStatus();
+  }
+
   invalidateModels(): void { gatewayCatalogs.clear(); }
 
   async listModels(_host: NativeBackendHost, _project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<ModelInfo[]> {
@@ -616,7 +620,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         return row.type === 'user' && (row.isMeta !== true || peer || row.turnOrigin === 'scheduled');
       };
       for await (const { row, line } of contextTranscriptRows(file, claudeContextProjection, { ...options, allowAppend: true, overflowProjection }, budget, eligible)) {
-        for (const event of mapRow(row, line, { ...session, nativeSessionId: id }, state, { unbounded: true, skipSubagents: true })) {
+        for (const event of mapRow(row, line, { ...session, nativeSessionId: id }, state, { unbounded: true })) {
           if (event.type !== 'user_message_chunk' && event.type !== 'agent_message_chunk') continue;
           if (events.length >= SESSION_REFERENCE_BUDGET.scanRows) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'The native transcript projection exceeds the scan budget', 409);
           events.push({ ...event, sequence: ++sequence });

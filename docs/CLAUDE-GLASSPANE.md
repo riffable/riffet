@@ -1,6 +1,6 @@
 # Glasspane：Claude Code TUI 驱动架构（v2）
 
-状态：已立项（2026-12-07），Phase 1（`6bc82e9`）与 Phase 2 已落地，Phase 3 待实施。本文是 [TURN-LIFECYCLE.md](TURN-LIFECYCLE.md)（T1–T10）与 [DELIVERY.md](DELIVERY.md)（S1–S3）在 Claude Code TUI 驱动上的正式落地规格。
+状态：已全部完成（Phase 1–3）。Phase 1 为 `6bc82e9`，Phase 2 为 `f56741c`。本文是 [TURN-LIFECYCLE.md](TURN-LIFECYCLE.md)（T1–T10）与 [DELIVERY.md](DELIVERY.md)（S1–S3）在 Claude Code TUI 驱动上的正式落地规格。
 
 在 Claude Code 的结构化协议（[CLAUDE-STRUCTURED-DRIVER.md](CLAUDE-STRUCTURED-DRIVER.md)）尚不具备完整替代能力前，Riffet 坚持把 TUI 路线做到极致：**拆掉在 CLI 外部靠历史事件累加出来的“影子状态机”，改成按键看当下终端、历史归属查 Journal、Run 结算走具名回执。**
 
@@ -8,7 +8,7 @@
 
 两起连续事故暴露的不是个别条件缺失，而是四套信源（读屏、两份独立 JSONL 解析、Hook、内存状态机）互相越权的结构性缺陷：
 
-1. **内容在刷、状态说没跑（会话 `4c372c56`）**：服务重启后，Runtime 自己维护的第二份全量 JSONL 解析器（`apps/server/src/backends/claude/history.ts`）与内存状态机停在 `idle`，`sends.ts#awaitReceipt` 死等 90 秒超时；与此同时 Journal 的 `ClaudeTranscriptSource` 一直在正常读盘并持续 9 分钟输出 37 条工具调用。用户点「停止并发送」时 `stops.ts` 盲信内存 `idle` 没按 Esc 直接返回成功，上层写入伪 `meta.turn_ended`，后续消息被吸收（`absorbed_mid_turn`）又被误结单为 `run_completed`（`2ef764b` 已做局部止血）。
+1. **内容在刷、状态说没跑（会话 `4c372c56`）**：服务重启后，Runtime 自己维护的第二份全量 JSONL 解析器（原 `apps/server/src/backends/claude/history.ts`）与内存状态机停在 `idle`，`sends.ts#awaitReceipt` 死等 90 秒超时；与此同时 Journal 的 `ClaudeTranscriptSource` 一直在正常读盘并持续 9 分钟输出 37 条工具调用。用户点「停止并发送」时 `stops.ts` 盲信内存 `idle` 没按 Esc 直接返回成功，上层写入伪 `meta.turn_ended`，后续消息被吸收（`absorbed_mid_turn`）又被误结单为 `run_completed`（`2ef764b` 已做局部止血）。
 2. **终端空闲、切提供商却 119 次失败死锁（会话 `6109fd37`）**：429 限流导致 iOS 子 Agent 退出，它生前启动的 2 个后台任务完成后往主 JSONL 写了 2 条永远不会被消费的 `queue-operation: enqueue`（`<task-notification>`），导致边沿累加的 `state.cliQueue.length === 2` 永久残留。同时 `apps/server/src/adapters/cli/claude-code.ts#claudeScreenBusy` 向上回扫滚屏区，把 `⏺ API Error: Request rejected (429)…`（无 `✻ Worked for …` 收尾行）误判成 `busy=true`，使屏幕收敛连续 17 分钟无法清空 `cliQueue`。用户切换提供商（`configPending: true`）再发消息时，`reconfigure()` 被 `quiet()` 里的 `cliQueue.length === 0` 连续拒绝 119 次，`ensure()` 把软阻塞写成了 `Session.state = 'failed'`，3 分钟后把没发出的消息也判 `failed`。
 
 根因只有一句：**终端本身靠当下画面（水平触发）天然自愈；Riffet 在外面硬造了一套靠历史日志累加（边沿触发）的影子状态机，又给了它一票否决权。**
@@ -31,7 +31,7 @@
 
 ## 3. 五条硬不变量（GP-1 – GP-5）
 
-- **GP-1 单一读盘**：主进程内只允许 `ClaudeTranscriptSource` 读取 Claude JSONL；禁止另起全量解析器或内存镜像状态机。
+- **GP-1 单一摄取**：`ClaudeTranscriptSource` 是运行时摄取 Claude JSONL 的唯一入口。分享请求复用行解码器做一次性只读解析，结果随请求释放。
 - **GP-2 无累加门闩**：`send`、`reconfigure`、`interrupt` 禁止以边沿累加计数器（`cliQueue`、`seen`、`endedPrompts`）作为硬阻塞条件；任何阻塞只能来自当前可观测事实（当下 pane 状态、在途写入、待答交互、存活后台）。
 - **GP-3 未知即明示**：读屏按三轴（`keyboard`、`foreground`、`background`）输出结果，无法证明时返回 `unknown`；`unknown` 与软阻塞绝不盲按、绝不每 1.5s 死循环重派、绝不写 `Session.state = 'failed'`，而是单次暴露阻塞原因与可操作入口。
 - **GP-4 写与等分离**：`send()` 持有会话锁与 PTY 写租约的窗口仅覆盖「复核 → 提交栅栏 → paste → 验证后 Enter」；回执等待全部放在锁外由 `SessionActor` + Journal Feed 驱动。
@@ -70,7 +70,7 @@
 - **验收**：45 MB + 8 子 Agent 冷重启下前台判忙与停止不等待完整导入；无客户端订阅仍认领迟到回执；`/clear`、同文消息、重启后 `meta.input` 位置与 usage 准确。
 
 ### Phase 3：具名停止协议 & 彻底清场
-- **改造**：`interrupt()` 返回具名停止结果，具名中断先幂等写 Journal 再由 `DispatchFeed` 结算；将 `readClaudeShare()` 迁移至已完成导入的 Journal 或共享只读解码器。
+- **落地**：`interrupt()` 返回具名停止结果。停止回执先记录确认，再幂等写 Journal，由 `DispatchFeed` 结算。落盘失败时回执保持 `pending`，同请求重试核对原回合，期间保持队列栅栏。自然完成或失败以 Journal 为准。分享由独立的 `share-read.ts` 复用只读解码器，保留前序会话和子车道。
 - **删除**：`replayedTurn`、`journalTurnAtLaunch`、剩余 `session-state.ts` 影子 reducer（JSONL 规则内聚到 `LaneRead`），以及整个 `ClaudeTranscript` 类。
 - **验收**：跑通 `scripts/cli-compat/tck.ts` 全场景与崩溃注入（Esc 已生效、Journal 提交前进程退出，恢复后不重贴、不提前放行替换、不篡改自然结局）。
 

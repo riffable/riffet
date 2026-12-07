@@ -6,7 +6,9 @@ import { AppError } from '../errors.js';
 import { Store } from '../store.js';
 import { NativeDispatcher, type DispatchObservation, type NativeDispatcherBackend } from './dispatch.js';
 import { buildSessionControlSnapshot } from './control.js';
-import type { NativeBackendTraits } from '../backends/types.js';
+import { turnMetaId } from '../journal/ingest.js';
+import { readStopReceipt } from './stop-receipt.js';
+import type { NativeBackendTraits, NativeInterruptOptions, NativeInterruptOutcome } from '../backends/types.js';
 import { CLAUDE_TRAITS } from '../backends/claude/index.js';
 import { CODEX_TRAITS } from '../backends/codex/index.js';
 import { DSH_TRAITS } from '../backends/dsh/index.js';
@@ -2417,6 +2419,75 @@ describe('message recovery and targeted stop', () => {
     } finally { await dispatcher.close(); store.close(); }
   });
 
+  it.each(['journal-failure', 'natural-completion'] as const)('keeps the durable stop order for %s', async scenario => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { backendId: 'claude', nativeSessionId: 'claude-chat' });
+    const run = accept(session.id, 'original', 'old task');
+    seedDeliveredRun(store, session, run.id, 'observed');
+    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'claude-chat', nativeTurnId: 'claude-turn' });
+    const stop = { requestId: 'glasspane-stop', nativeSessionId: 'claude-chat', turnId: 'claude-turn' };
+    const endId = turnMetaId(stop.turnId, 'ended');
+    const appendEnd = (status: 'completed' | 'cancelled') => store.journal.append(session.id, [{
+      kind: 'meta.turn_ended', nativeId: endId, turnId: stop.turnId, payload: { turnId: stop.turnId, status }, at: new Date().toISOString(),
+    }]);
+    let writeFails = scenario === 'journal-failure';
+    const backend = Object.assign(new FakeNative(store), {
+      canReleaseInput: async () => true,
+      interrupt: async (_session: Session, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome> => {
+        backend.interruptCalls++;
+        backend.setStatus(session.id, { phase: 'idle' });
+        if (scenario === 'natural-completion') {
+          appendEnd('completed');
+          return { kind: 'already_ended', turnId: stop.turnId, status: 'completed' };
+        }
+        const outcome = { kind: 'interrupted', turnId: stop.turnId } as const;
+        options?.onConfirmed?.(outcome);
+        await backend.endTurn();
+        return { ...outcome, journaled: true };
+      },
+      endTurn: async () => {
+        if (writeFails) throw new Error('injected meta.turn_ended write failure');
+        appendEnd('cancelled');
+      },
+      turnEndEvents: () => {
+        const end = store.journal.entity(session.id, endId);
+        if (!end) return [];
+        const status = (end.payload as { status: string }).status;
+        return [{ ...makeEvent(session.id, end.seq, status === 'completed' ? 'run_completed' : 'run_cancelled', ''),
+          nativeTurnId: stop.turnId, data: { nativeSessionId: stop.nativeSessionId } }];
+      },
+    });
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: stop.nativeSessionId, turnId: stop.turnId } };
+    let send = new NativeDispatcher(store, backend as never, makeRuntime(), workspace as never);
+    const submit = vi.fn(() => accept(session.id, 'replacement', 'next task'));
+    const replace = () => send.interruptAndSend(session.id, 'replacement', submit, stop, 'same-payload');
+    try {
+      if (writeFails) {
+        await expect(replace()).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+        expect(readStopReceipt(store, session.id, stop)).toMatchObject({ state: 'pending', outcome: { kind: 'interrupted', turnId: stop.turnId } });
+        expect(store.getRun(run.id).state).toBe('running');
+        expect(store.journal.entity(session.id, endId)).toBeUndefined();
+        expect(submit).not.toHaveBeenCalled();
+        expect(backend.writes).toEqual([]);
+        await send.close();
+        send = new NativeDispatcher(store, backend as never, makeRuntime(), workspace as never);
+        await expect(replace()).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+        writeFails = false;
+      }
+      const accepted = await replace();
+      expect((await replace()).id).toBe(accepted.id);
+      expect(submit).toHaveBeenCalledOnce();
+      expect(backend.interruptCalls).toBe(1);
+      expect(readStopReceipt(store, session.id, stop)?.state).toBe('completed');
+      expect(store.getRun(run.id).state).toBe(scenario === 'natural-completion' ? 'completed' : 'interrupted');
+      expect(store.journal.entity(session.id, endId)?.payload).toMatchObject({
+        status: scenario === 'natural-completion' ? 'completed' : 'cancelled',
+      });
+      await until(() => backend.writes.length > 0, 'the replacement input');
+      expect(backend.writes).toEqual([{ sessionId: session.id, text: 'next task' }]);
+    } finally { await send.close(); store.close(); }
+  });
+
   it('recovers a named run stop from its stored target when the driver had no active turn id', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession(), run = accept(session.id, 'call', 'agent call');
@@ -2463,7 +2534,9 @@ describe('message recovery and targeted stop', () => {
 
   it('never repeats a stop whose provider response was lost', async () => {
     const { store, createSession, workspace, makeRuntime } = setup();
-    const session = createSession(), backend = new FakeNative(store);
+    const session = store.updateSession(createSession().id, { terminalId: 'original-terminal' });
+    const terminal = saveNativeTerminal(store, session);
+    const backend = new FakeNative(store);
     const stop = { requestId: 'stop-unknown', nativeSessionId: session.cursorSessionId!, turnId: 'original' };
     backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: stop.nativeSessionId, turnId: stop.turnId } };
     backend.interruptOperation = async () => { throw new Error('connection lost after stop'); };
@@ -2471,7 +2544,8 @@ describe('message recovery and targeted stop', () => {
     try {
       await expect(dispatcher.interrupt(session.id, stop)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
       await expect(dispatcher.interrupt(session.id, stop)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
-      backend.currentStatus = { phase: 'idle' };
+      backend.currentStatus = { phase: 'offline' };
+      store.saveTerminal({ ...terminal, state: 'exited' });
       await expect(dispatcher.interrupt(session.id, stop)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
       backend.events = [{ ...makeEvent(session.id, 1, 'run_cancelled', ''), nativeTurnId: stop.turnId, data: { nativeSessionId: stop.nativeSessionId } }];
       await dispatcher.interrupt(session.id, stop);

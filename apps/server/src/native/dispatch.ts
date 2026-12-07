@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import type { NativeBackendTraits, NativeControlMessage, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
+import type { NativeBackendTraits, NativeControlMessage, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
 import { admission, queueOf } from './lane.js';
@@ -38,6 +38,7 @@ export interface NativeDispatcherBackend {
   /** Passive journal corrections, including ends corrected after the ordinary observer closed. */
   subscribeCorrections?(listener: (sessionId: string, message: DispatchObservation) => void): () => void;
   snapshot(sessionId: string): Promise<DispatchSnapshot>;
+  turnEndEvents?(sessionId: string, turnIds: readonly string[]): NativeWorkbenchEvent[];
   reconcile?(sessionId: string): Promise<void>;
   canReleaseAfterLaterTurn?(session: Session, run: Run): Promise<boolean>;
   canReleaseInput?(session: Session, run: Run): Promise<boolean>;
@@ -62,9 +63,9 @@ export interface NativeDispatcherBackend {
   deliverNow?(session: Session, text: string, beforeWrite: DeliverFence): Promise<void>;
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */
   requestInterrupt?(sessionId: string): void;
-  interrupt(session: string | Session, options?: NativeInterruptOptions): Promise<void>;
+  interrupt(session: string | Session, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome | void>;
   /** Journal `meta.turn_ended` for a turn a confirmed stop just closed, without waiting for the CLI's own hook. */
-  endTurn?(sessionId: string, turnId: string, status: 'interrupted', at: string): Promise<void>;
+  endTurn?(sessionId: string, turnId: string, status: 'interrupted' | 'completed' | 'failed' | 'cancelled', at: string, error?: string): Promise<void>;
 }
 
 interface NativeDispatcherRuntime {

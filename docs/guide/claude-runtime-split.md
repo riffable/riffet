@@ -1,5 +1,6 @@
 # Claude 驱动拆分方案
 
+这篇文档记录早期拆分过程。当前实现见 [Glasspane](../CLAUDE-GLASSPANE.md)。Phase 3 已移除旧转录类。
 [AI 友好工程机制](aif.md) §6 的 P1 项，做法沿用 [Codex 驱动拆分方案](codex-runtime-split.md)。本文定拆分的顺序、边界和验收；每一步可以单独回退。六步已全部完成，结果见 §7；§1、§2 是拆分前的状态。
 
 ## 1. 拆分前
@@ -7,7 +8,7 @@
 | 文件 | 行数 | 说明 |
 |---|---|---|
 | `apps/server/src/backends/claude/runtime.ts` | 2756 | `ClaudeSessionRuntime`，每个会话一个；75 个字段、104 个方法 |
-| `apps/server/src/backends/claude/history.ts` | 1916 | 转录行到事件，§8 单独处理 |
+| 原 `apps/server/src/backends/claude/history.ts` | 1916 | 转录行到事件，§8 单独处理 |
 
 已经拆出的协作对象：`ComposerDriver`、`ClaudeHookOverlay`、`LaunchCrashGuard`、`ReadyGate`、`TranscriptAdoption`、`DeferredSteerInputs`、`ClaudeStepMetering`。它们的接线方式是本方案沿用的约定：构造参数是一个依赖对象，成员全是取值函数和回调，不传 `this`。
 

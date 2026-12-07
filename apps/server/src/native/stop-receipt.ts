@@ -1,4 +1,5 @@
 import type { NativeDeliveryState, NativeStopRequest, TerminalInfo } from '../../../../packages/contracts/src/index.js';
+import type { NativeInterruptOutcome } from '../backends/types.js';
 import type { Store } from '../store.js';
 import { AppError } from '../errors.js';
 
@@ -7,6 +8,7 @@ export interface StopReceipt {
   request: NativeStopRequest; operation: string; state: 'pending' | 'completed';
   runId?: string; createdAt: string; replacementFingerprint?: string;
   targets?: Array<[string, NativeDeliveryState]>; terminalId?: string; terminalEpoch?: number;
+  outcome?: NativeInterruptOutcome;
   error?: { code?: string; message: string };
 }
 
@@ -37,4 +39,26 @@ export function assertStopBinding(store: Store, sessionId: string, stop: NativeS
     || (receipt && session.terminalId && !terminalId)) {
     throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
   }
+}
+
+
+export function needsStopJournal(outcome: NativeInterruptOutcome | undefined): boolean {
+  return outcome?.kind === 'interrupted' ? !outcome.journaled
+    : outcome?.kind === 'already_ended' && outcome.journaled === false;
+}
+
+/** A confirmed stop holds dispatch until its durable end can be reconciled. */
+export function pendingStopWrite(store: Store, sessionId: string, exceptRequestId?: string): boolean {
+  const session = store.getSession(sessionId);
+  const receipts = store.getSetting<Record<string, StopReceipt>>(`native-stops:${sessionId}`, {});
+  return Object.values(receipts).some(receipt => {
+    const outcome = receipt.outcome;
+    const turnId = outcome && 'turnId' in outcome ? outcome.turnId ?? receipt.request.turnId : receipt.request.turnId;
+    if (receipt.state !== 'pending' || !turnId || !needsStopJournal(outcome)
+      || receipt.request.requestId === exceptRequestId || receipt.request.nativeSessionId !== (session.nativeSessionId ?? '')
+      || receipt.terminalId !== session.terminalId) return false;
+    if (receipt.terminalId === undefined || receipt.terminalEpoch === undefined) return true;
+    try { return store.getTerminal(receipt.terminalId).epoch === receipt.terminalEpoch; }
+    catch { return false; }
+  });
 }

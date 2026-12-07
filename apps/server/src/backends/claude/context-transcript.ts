@@ -83,23 +83,3 @@ export function trimClaudeReadingRow(row: ClaudeRow): void {
   });
   delete row.toolUseResult;
 }
-
-/** Legacy runtime mapping displays a preview; duplicated native stdout and stderr stay on disk. */
-export function trimClaudeRuntimeResult(row: ClaudeRow, previewLimit: number): void {
-  const result = record(row.toolUseResult);
-  if (result) {
-    delete result.stdout;
-    delete result.stderr;
-  }
-  const content = row.message?.content;
-  if (!Array.isArray(content)) return;
-  for (const item of content) {
-    const block = record(item);
-    if (block?.type !== 'tool_result') continue;
-    if (typeof block.content === 'string' && block.content.length > previewLimit) {
-      const half = previewLimit / 2;
-      // The first part feeds the preview. Launch reports may put the saved-output path at the end.
-      block.content = `${block.content.slice(0, half)}\n…\n${block.content.slice(-half)}`;
-    }
-  }
-}

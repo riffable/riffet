@@ -1,12 +1,14 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SERVER_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import * as droidHistory from '../droid/history.js';
-import * as claudeHistory from '../claude/history.js';
+import * as claudeFiles from '../claude/transcript-files.js';
+import { readClaudeShare } from '../claude/share-read.js';
+import { ClaudeSubagentDiscovery } from '../claude/subagents.js';
 import { contextTranscriptRows, projectTranscript } from './context-transcript.js';
-import { readClaudeShare, readDroidShare } from './share-read.js';
+import { readDroidShare } from './share-read.js';
 import { ClaudeBackendAdapter } from '../claude/index.js';
 import { PiBackendAdapter } from '../pi/index.js';
 
@@ -77,7 +79,7 @@ describe('strict static Droid history', () => {
       JSON.stringify({ type: 'user', uuid: `${id}-u`, timestamp: '2026-10-23T10:00:00Z', message: { role: 'user', content: `Question ${index}` } }),
       JSON.stringify({ type: 'assistant', uuid: `${id}-a`, timestamp: '2026-10-23T10:00:01Z', message: { model: `model-${index}`, role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: `Answer ${index}` }], apiKey: 'secret' } }),
     ]).join('\n') + '\n');
-    vi.spyOn(claudeHistory, 'findClaudeTranscript').mockResolvedValue(file);
+    vi.spyOn(claudeFiles, 'findClaudeTranscript').mockResolvedValue(file);
     const result = await readClaudeShare({ id: 'session', nativeSessionId: 'native-session' } as never, directory, { messagesOnly: true });
     const answers = result.events.filter(event => event.type === 'agent_message_chunk');
     expect(answers.map(event => result.modelInfo?.[event.nativeId]?.model)).toEqual(['model-0', 'model-1']);
@@ -127,5 +129,101 @@ describe('strict static Droid history', () => {
       return file;
     });
     await expect(readDroidShare(host, session, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('static Claude history', () => {
+  const previous = '11111111-1111-4111-8111-111111111111';
+  const current = '22222222-2222-4222-8222-222222222222';
+  const lines = (rows: unknown[]) => rows.map(row => JSON.stringify(row) + '\n').join('');
+  const prompt = (uuid: string, content: unknown) => ({ type: 'user', uuid, promptId: uuid, origin: { kind: 'human' }, message: { role: 'user', content } });
+  const answer = (uuid: string, text: string, fields = {}) => ({
+    type: 'assistant', uuid, message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] }, ...fields,
+  });
+  async function fixture() {
+    const configDir = await mkdtemp(join(tmpdir(), 'riffet-share-claude-'));
+    directories.push(configDir);
+    const projectDir = join(configDir, 'projects', '-project');
+    await mkdir(projectDir, { recursive: true });
+    const session = { id: 'session', updatedAt: '2026-10-23T10:00:00Z', nativeSessionId: current } as import('../../../../../packages/contracts/src/index.js').Session;
+    return { configDir, projectDir, session, file: join(projectDir, `${current}.jsonl`) };
+  }
+
+  it('keeps earlier messages, tool bodies, end facts and child ownership in a complete share', async () => {
+    const { configDir, projectDir, session, file } = await fixture();
+    const oldFile = join(projectDir, `${previous}.jsonl`);
+    const childRoot = join(projectDir, previous, 'subagents');
+    const detail = '完整工具输出'.repeat(10_000);
+    const previousRows = [
+      prompt('old', 'First question'),
+      { type: 'assistant', uuid: 'launch', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'agent-call', name: 'Agent', input: { description: 'Explore' } }] } },
+      { type: 'user', uuid: 'result', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'agent-call', content: detail }] } },
+      answer('old-answer', 'First answer'),
+      { type: 'system', uuid: 'end-old', subtype: 'turn_duration', promptId: 'old' },
+      answer('foreign', 'Foreign content', { agentId: 'stranger' }),
+    ];
+    await mkdir(childRoot, { recursive: true });
+    await writeFile(oldFile, lines(previousRows));
+    await writeFile(join(childRoot, 'agent-child.meta.json'), JSON.stringify({ toolUseId: 'agent-call', agentType: 'Explore' }));
+    await writeFile(join(childRoot, 'agent-child.jsonl'), lines([
+      answer('child-answer', 'Child answer', { agentId: 'child', isSidechain: true, promptId: 'old' }),
+      answer('other-child', 'Other child content', { agentId: 'stranger', isSidechain: true }),
+    ]));
+    await writeFile(file, lines([
+      prompt('next', 'Next question'),
+      { type: 'user', uuid: 'stop-next', promptId: 'next', message: { role: 'user', content: '[Request interrupted by user]' } },
+      { type: 'system', uuid: 'late-duration', subtype: 'turn_duration', promptId: 'next' },
+    ]));
+    session.previousNativeSessionIds = [previous];
+
+    const full = await readClaudeShare(session, configDir);
+    expect(full.events.filter(event => event.type === 'user_message_chunk').map(event => event.data.content)).toEqual([
+      { type: 'text', text: 'First question' }, { type: 'text', text: 'Next question' },
+    ]);
+    expect(full.events.find(event => event.type === 'tool_call_update')?.data.content).toEqual([{ type: 'content', content: { type: 'text', text: detail } }]);
+    expect(full.events.filter(event => event.type.startsWith('run_')).map(event => [event.nativeTurnId, event.type])).toEqual([
+      ['old', 'run_completed'], ['next', 'run_cancelled'],
+    ]);
+    expect(full.subagents).toMatchObject([{ toolCallId: 'agent-call', agentId: 'child', subagentType: 'Explore',
+      events: [{ type: 'agent_message_chunk', data: { content: { type: 'text', text: 'Child answer' } } }],
+    }]);
+    expect(full.subagents[0]?.events[0]?.nativeTurnId).toBeUndefined();
+    expect(JSON.stringify(full)).not.toContain('Foreign content');
+
+    const discover = vi.spyOn(ClaudeSubagentDiscovery.prototype, 'read');
+    const reading = await readClaudeShare(session, configDir, { messagesOnly: true });
+    expect(reading.subagents).toEqual([]);
+    expect(reading.events.filter(event => event.type.endsWith('message_chunk'))).toEqual(full.events.filter(event => event.type.endsWith('message_chunk')));
+    expect(reading.events.find(event => event.type === 'tool_call_update')?.data.content).toBeUndefined();
+    expect(discover).not.toHaveBeenCalled();
+    session.previousNativeSessionIds = [current, '33333333-3333-4333-8333-333333333333'];
+    await expect(readClaudeShare(session, configDir)).rejects.toMatchObject({ code: 'SHARE_HISTORY_UNAVAILABLE' });
+  });
+
+  it('decodes the text alongside oversized inline media in a reading share', async () => {
+    const { configDir, session, file } = await fixture();
+    await writeFile(file, lines([prompt('question', [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(SERVER_BUDGET.transcriptLineBytes) } },
+      { type: 'text', text: 'Describe this image.' },
+    ])]));
+    await expect(readClaudeShare(session, configDir)).rejects.toMatchObject({ code: 'SHARE_HISTORY_TOO_LARGE' });
+    const reading = await readClaudeShare(session, configDir, { messagesOnly: true });
+    expect(reading.events).toContainEqual(expect.objectContaining({
+      type: 'user_message_chunk', data: expect.objectContaining({ content: { type: 'text', text: 'Describe this image.' } }),
+    }));
+  });
+
+  it('retries a read that changes between the main and child histories', async () => {
+    const { configDir, session, file } = await fixture();
+    await writeFile(file, lines([prompt('first', 'First question')]));
+    const discover = vi.spyOn(ClaudeSubagentDiscovery.prototype, 'read').mockImplementationOnce(async () => {
+      await appendFile(file, lines([answer('answer', 'Stable answer')]));
+      return [];
+    });
+    const share = await readClaudeShare(session, configDir);
+    expect(discover).toHaveBeenCalledTimes(2);
+    expect(share.events.at(-1)?.data.content).toEqual({ type: 'text', text: 'Stable answer' });
+    discover.mockImplementation(async () => { await appendFile(file, '\n'); return []; });
+    await expect(readClaudeShare(session, configDir)).rejects.toMatchObject({ code: 'SHARE_HISTORY_CHANGED' });
   });
 });

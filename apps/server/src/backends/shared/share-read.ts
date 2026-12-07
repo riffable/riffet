@@ -2,10 +2,8 @@ import { stat } from 'node:fs/promises';
 import type { Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { ClaudeTranscript, findClaudeTranscript } from '../claude/history.js';
 import { findDroidTranscript, readDroidTranscript, projectDroidChain } from '../droid/history.js';
 import type { NativeBackendHost, NativeShareReadOptions, NativeShareTranscript } from '../types.js';
-import { shareModelInfo } from './share-model.js';
 import { SHARE_MAX_CHILDREN as MAX_CHILDREN, shareChildReferences as childReferences, shareUnavailable as unavailable } from '../../../../../packages/plugin-api/src/kit/share-read.js';
 
 // The generic part of a share read lives in the kit; the old names stay for the readers that use them.
@@ -81,58 +79,4 @@ export async function readDroidShare(host: NativeBackendHost, session: Session, 
   if (pending.length > MAX_CHILDREN) warnings.push('部分子 Agent 的历史不可用');
   signal.throwIfAborted();
   return { events, subagents, warnings };
-}
-
-export async function readClaudeShare(session: Session, configDir: string, options: NativeShareReadOptions = {}): Promise<NativeShareTranscript> {
-  const deadline = AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
-  signal.throwIfAborted();
-  const nativeId = session.nativeSessionId;
-  if (!nativeId) return { events: [], subagents: [] };
-  const files: string[] = [];
-  for (const id of [...(session.previousNativeSessionIds ?? []), nativeId]) {
-    signal.throwIfAborted();
-    const file = await findClaudeTranscript(configDir, id, undefined, signal);
-    signal.throwIfAborted();
-    if (!file) throw unavailable('The Claude Code conversation history file is incomplete');
-    files.push(file);
-  }
-  const file = files.at(-1)!;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    signal.throwIfAborted();
-    const before = await Promise.all(files.map(fileStamp));
-    const modelInfo: NonNullable<NativeShareTranscript['modelInfo']> = Object.create(null);
-    const transcript = new ClaudeTranscript(session, nativeId, {
-      precedingConfigDir: configDir, unbounded: true, skipSubagents: options.messagesOnly,
-      onMessageModel: (id, model) => { const info = shareModelInfo(model, 'claude', 'history'); if (info) modelInfo[id] = info; },
-    }, { messagesOnly: options.messagesOnly, signal });
-    try { await transcript.setFile(file); } catch (error) {
-      if (error instanceof AppError && error.code === 'NATIVE_HISTORY_CHANGED') continue;
-      throw error;
-    }
-    signal.throwIfAborted();
-    if (transcript.state !== 'ok') throw unavailable('The Claude Code conversation history could not be parsed');
-    const events = transcript.allEvents(), subagents: NativeShareTranscript['subagents'] = [];
-    const warnings: string[] = [];
-    for (const frame of options.messagesOnly ? [] : transcript.subagentFrames()) {
-      signal.throwIfAborted();
-      const pages = [frame.events];
-      let history = frame.history;
-      while (history?.hasMore) {
-        signal.throwIfAborted();
-        if (!history.cursor || history.contextIncomplete) throw unavailable('The Claude Code subagent history is incomplete');
-        const page = transcript.subagentHistory(frame.toolCallId, history.cursor, history.generation);
-        if (page.history.generation !== history.generation) throw unavailable('The Claude Code subagent history changed');
-        pages.push(page.events);
-        history = page.history;
-      }
-      subagents.push({ toolCallId: frame.toolCallId, agentId: frame.agentId, ...(frame.subagentType ? { subagentType: frame.subagentType } : {}), events: pages.reverse().flat() });
-    }
-    const loaded = new Set(subagents.map(child => child.agentId));
-    if (!options.messagesOnly) for (const child of childReferences(events)) if (!loaded.has(child.agentId)) warnings.push(`子 Agent ${child.agentId} 的历史不可用`);
-    const after = await Promise.all(files.map(fileStamp));
-    signal.throwIfAborted();
-    if (before.every((stamp, index) => stamp === after[index])) return { events, subagents, warnings, modelInfo };
-  }
-  throw new AppError('SHARE_HISTORY_CHANGED', 'The conversation is still being written; try sharing again shortly', 409);
 }

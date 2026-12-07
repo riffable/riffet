@@ -5,8 +5,7 @@ import { samePromptText } from '../../../../../packages/contracts/src/prompt-mat
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
 import { MEDIA_MAX_BYTES } from '../../timeline/media.js';
 import { INLINE_IMAGE_LIMIT } from '../shared/tool-images.js';
-import { type ClaudeSignal, type ClaudeTurnOrigin } from './session-state.js';
-import { compactedOutput, localCommandOutput, shellInputOf, shellOutputOf, taskNotification } from './activity.js';
+import { compactedOutput, localCommandOutput, shellInputOf, shellOutputOf } from './activity.js';
 
 export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -245,10 +244,19 @@ export function claudeRowOwesStep(row: ClaudeRow): boolean | undefined {
   return !text.trimStart().startsWith(INTERRUPTED_MARKER);
 }
 
+type ClaudeTurnOrigin = 'human' | 'task-notification' | 'peer' | 'other';
+
+type ClaudeRowSignal =
+  | { type: 'prompt'; source: 'transcript'; promptId?: string; origin: ClaudeTurnOrigin; compact?: boolean; slash?: boolean; uuid?: string }
+  | { type: 'turn_end'; source: 'transcript'; reason: 'stop' | 'stop_failure' | 'duration' | 'interrupted'; promptId?: string; error?: string }
+  | { type: 'compact_boundary' | 'command_output' | 'stop_blocked' | 'auto_mode_unchecked' };
+
+export function isNotificationText(text: string): boolean {
+  return /^\s*<task-notification\b/i.test(text) || /^Background agent ".*" (?:was|has been) /.test(text.trim());
+}
+
 /**
- * What one main-thread transcript row says about the conversation's state, in the vocabulary of
- * `session-state.ts`. Only rows that open or close something produce a signal; the order they appear in
- * the file is the order they are applied.
+ * Turn boundaries and metadata from one main-thread transcript row, applied by LaneRead in file order.
  *
  * A prompt is a `user` row that carries an `origin` (human, task-notification, peer) — or the bare
  * `/compact` the CLI writes for the command itself. A peer can open a turn while its message stays
@@ -256,10 +264,9 @@ export function claudeRowOwesStep(row: ClaudeRow): boolean | undefined {
  * command's output are the same turn's furniture, not prompts. Transcript-only task reports
  * still settle background work, but open no turn. A turn is closed by the summary of its Stop hooks, by
  * `turn_duration` or by the interruption marker (which names the prompt it interrupted) — unless a Stop hook
- * blocked first, which sends the model on (`stop_blocked`); `compact_boundary` closes a
- * compaction, and `agents_killed` ends every background agent at once.
+ * blocked first, which sends the model on (`stop_blocked`); `compact_boundary` closes a compaction.
  */
-export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, activePromptId?: string): ClaudeSignal[] {
+export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, activePromptId?: string): ClaudeRowSignal[] {
   if (row.isSidechain === true || row.agentId !== undefined) return [];
   // System end records carry their parent row rather than a prompt id. A delayed duration can
   // follow the next prompt in file order while still pointing to the previous Stop summary.
@@ -274,15 +281,6 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
     parents.set(row.uuid, owner);
     while (parents.size > 256) parents.delete(parents.keys().next().value!);
   }
-  if (row.type === 'queue-operation') {
-    const operation = string(row.operation);
-    const text = string(row.content);
-    const reason = string(row.reason);
-    if (operation === 'enqueue' || operation === 'dequeue' || operation === 'remove') {
-      return [{ type: 'queue', operation, ...(text ? { text } : {}), ...(reason ? { reason } : {}) }];
-    }
-    return operation === 'popAll' ? [{ type: 'queue', operation: 'clear' }] : [];
-  }
   if (row.type === 'system') {
     if (row.subtype === 'turn_duration') return [{ type: 'turn_end', source: 'transcript', reason: 'duration', ...(owner ? { promptId: owner } : {}) }];
     // Written once every Stop hook has returned, which is when the CLI is done; `turn_duration` can be held back
@@ -291,7 +289,6 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
       return Array.isArray(row.hookAdditionalContext) && row.hookAdditionalContext.length ? [] : [{ type: 'turn_end', source: 'transcript', reason: 'stop', ...(owner ? { promptId: owner } : {}) }];
     }
     if (row.subtype === 'compact_boundary') return [{ type: 'compact_boundary' }];
-    if (row.subtype === 'agents_killed') return [{ type: 'agents_killed' }];
     if (row.subtype === 'informational' && string(row.content)?.startsWith(AUTO_MODE_UNCHECKED)) return [{ type: 'auto_mode_unchecked' }];
     return [];
   }
@@ -320,16 +317,14 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
   }
   if (row.isMeta !== true && shellOutputOf(text) !== undefined) return row.turnOrigin === undefined ? [{ type: 'command_output' }] : [];
   const kind = string(record(row.origin)?.kind);
-  const notice = kind === 'task-notification' ? taskNotification(content) : undefined;
-  const signals: ClaudeSignal[] = notice?.toolUseId && notice.status !== 'running' ? [{ type: 'background_done', toolUseId: notice.toolUseId }] : [];
-  if (row.isMeta === true || row.isCompactSummary === true || isTranscriptOnly(row)) return signals;
+  if (row.isMeta === true || row.isCompactSummary === true || isTranscriptOnly(row)) return [];
   const compact = /^\/compact(?:\s|$)/.test(text);
-  if (kind === undefined && !compact) return signals;
+  if (kind === undefined && !compact) return [];
   const origin: ClaudeTurnOrigin = kind === 'human' ? 'human' : kind === 'task-notification' ? 'task-notification' : kind === 'peer' ? 'peer' : compact ? 'human' : 'other';
   return [{
     type: 'prompt', source: 'transcript', origin, ...(promptId ? { promptId } : {}), ...(compact ? { compact } : {}),
     ...(text.startsWith('/') ? { slash: true } : {}), ...(string(row.uuid) ? { uuid: string(row.uuid)! } : {}),
-  }, ...signals];
+  }];
 }
 
 export function rowText(content: unknown): string {

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import type { NativeDeliveryState, NativeRunInput, NativeStatus, NativeStopRequest, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
+import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome } from '../backends/types.js';
 import { AppError, runFailure } from '../errors.js';
 import { launchArgAccepted } from '../terminal/launch-args.js';
 import type { DispatchSnapshot, NativeDispatcherBackend } from './dispatch.js';
@@ -376,12 +376,12 @@ export class ExecutionAdapter {
    * Stop the foreground turn. A driver is interrupted by session id; a PTY backend by the session
    * record. With neither a live terminal nor a driver, a stop that still has targets cannot be confirmed.
    */
-  async stopTurn(session: Session, { hasTargets, ...options }: NativeInterruptOptions & { hasTargets: boolean }): Promise<void> {
+  async stopTurn(session: Session, { hasTargets, ...options }: NativeInterruptOptions & { hasTargets: boolean }): Promise<NativeInterruptOutcome | void> {
     const driver = this.hasDriverSend();
     if (!session.terminalId && hasTargets && !driver) {
       throw new AppError('TERMINAL_NOT_RUNNING', 'Could not confirm whether the current turn stopped', 409);
     }
-    await this.native.interrupt(driver ? session.id : session, driver && hasTargets ? { ...options, hasTargets } : options);
+    return this.native.interrupt(driver ? session.id : session, driver && hasTargets ? { ...options, hasTargets } : options);
   }
 
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */
@@ -399,28 +399,40 @@ export class ExecutionAdapter {
     return this.native.steerRun(session, run, commitDispatchFence);
   }
 
-  /** Journal ends for the turns a confirmed stop just settled. A missing hook must not keep the queue waiting. */
+  async endConfirmedTurn(sessionId: string, turnId: string, outcome: NativeInterruptOutcome): Promise<void> {
+    const status = outcome.kind === 'interrupted' ? 'cancelled' : outcome.kind === 'already_ended' ? outcome.status : undefined;
+    if (!status || !this.native.endTurn) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The confirmed outcome could not be recorded in the Journal', 409);
+    await this.endTurn(sessionId, turnId, status, outcome.kind === 'already_ended' ? outcome.error : undefined);
+  }
+
+  /** Persist the ends a legacy backend confirmed before changing Runs or admitting its replacement. */
   async endInterruptedTurns(sessionId: string, targets: Map<string, NativeDeliveryState>, stop?: NativeStopRequest, fallbackTurnId?: string): Promise<void> {
-    const endTurn = this.native.endTurn;
-    if (!endTurn) return;
+    if (!this.native.endTurn) return;
     const turnIds = new Set<string>();
+    const nativeSessionId = stop?.nativeSessionId ?? this.store.getSession(sessionId).nativeSessionId;
     if (stop?.turnId) turnIds.add(stop.turnId);
     for (const [runId, initialDelivery] of targets) {
       if (initialDelivery === 'preparing') continue;
-      const native = this.store.getRun(runId).native;
-      if (!native?.nativeTurnId) continue;
-      if (native.stage !== 'interrupted' && native.stage !== 'steer_stopped') continue;
+      const { native, state } = this.store.getRun(runId);
+      if (!native?.nativeTurnId || (nativeSessionId && native.nativeSessionId !== nativeSessionId)) continue;
+      if (state === 'completed' || state === 'failed') continue;
       turnIds.add(native.nativeTurnId);
     }
     if (!turnIds.size && fallbackTurnId) turnIds.add(fallbackTurnId);
-    const nativeSessionId = stop?.nativeSessionId ?? this.store.getSession(sessionId).nativeSessionId;
-    const at = new Date().toISOString();
     for (const turnId of turnIds) {
       if (nativeSessionId) {
         const owner = this.store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId).find(run => !run.native?.intent);
         if (owner && (owner.state === 'completed' || owner.state === 'failed')) continue;
       }
-      await endTurn(sessionId, turnId, 'interrupted', at).catch(() => undefined);
+      await this.endTurn(sessionId, turnId, 'interrupted');
+    }
+  }
+
+  private async endTurn(sessionId: string, turnId: string, status: 'interrupted' | 'cancelled' | 'completed' | 'failed', error?: string): Promise<void> {
+    try {
+      await this.native.endTurn!(sessionId, turnId, status, new Date().toISOString(), error);
+    } catch (cause) {
+      throw Object.assign(new AppError('NATIVE_STOP_UNCONFIRMED', 'The stop was confirmed but its Journal end could not be saved', 409), { cause });
     }
   }
 }

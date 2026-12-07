@@ -5,7 +5,7 @@ import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
 import type { TracePromptBlock, TraceRequests, TraceToolDefinition } from '../../../../../packages/contracts/src/trace.js';
 import type { Session } from '../../../../../packages/contracts/src/index.js';
 import { contentText, isRecord, noRequests, readRecordLines, stringOf, TraceRequestsBuilder, TraceRetained } from '../shared/trace-requests.js';
-import { findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './transcript-files.js';
 
 /*
  * Claude Code's request records (docs/TRACE.md §2.1), written into its transcript beside the conversation:

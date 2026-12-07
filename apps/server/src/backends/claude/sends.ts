@@ -7,7 +7,7 @@ import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
 import { claudeComposer, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused, claudeScreenBusy, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
 import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { claudePromptKey, claudeSamePrompt, stripPastedContent } from './rows.js';
-import { type ClaudeSessionState } from './session-state.js';
+import { type ClaudeHookState } from './session-state.js';
 import { string, backendId, asRecord, pause } from './launch.js';
 import { ComposerDriver, FOOTER_KEY_MS, checkSendInterrupt, type PendingSend } from './composer.js';
 import { READY_GATE_MS } from './ready-gate.js';
@@ -87,7 +87,7 @@ export interface ClaudeSendsDeps {
   disposed(): boolean;
   session(): Session;
   started(): boolean;
-  state(): ClaudeSessionState;
+  state(): ClaudeHookState;
   status(): NativeStatus;
   terminalId(): string | undefined;
   assertExpectedStop(stop: NativeStopRequest, terminalId: string, allowEnded?: boolean, stopping?: NativeTurnTarget): Promise<void>;
@@ -166,7 +166,7 @@ export class ClaudeSends {
       }
     }
     if (this.deps.status().phase === 'attention') throw new AppError('CLI_INTERACTION_REQUIRED', 'Resolve the pending Claude interaction before sending another message', 409);
-    if (this.deps.state().mainTurn.kind !== 'idle' || this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+    if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
     const { deliverText } = options;
     const { text } = await materializeNativeInput(this.deps.host, deliverText === undefined ? request.input : { ...request.input, text: deliverText });
     // `/compact` is a turn: it runs for a while, ends with its own record, and is the Run's to wait for.
@@ -199,8 +199,8 @@ export class ClaudeSends {
             this.deps.logSurface('send', surface.keyboard === 'unknown' ? 'surface_unknown' : 'interaction', surface);
             throw new AppError('CLI_INTERACTION_REQUIRED', 'Claude Code is not at its input prompt; check its terminal', 409);
           }
-          // Recheck after taking the terminal lease: a hook or the journal can name a turn meanwhile.
-          if (this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+          // Recheck after taking the terminal lease: a live hook can report a turn meanwhile.
+          if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
           if (!claudeComposerVisible(screen)) {
             const surface = this.deps.inspect(screen ?? '', info);
             this.deps.observeSurface(surface);
@@ -252,7 +252,7 @@ export class ClaudeSends {
             catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
           }
           const terminal = await this.deps.host.terminal.get(terminalId);
-          if (this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+          if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
           if (terminal.epoch !== surface.epoch) throw new AppError('TERMINAL_INTERACTION_STALE', 'Claude Code terminal control changed before sending', 409);
           const tail = this.deps.transcript.tailPosition;
           if (inputFile?.size && this.deps.host.journal && (tail?.offset !== inputFile.size || tail.inode !== inputFile.ino)) {
@@ -330,7 +330,7 @@ export class ClaudeSends {
    * `boxRequired`: the caller takes an empty box as proof that the CLI dropped a message, so a box that
    * cannot be read is no proof of anything.
    */
-  async clearOwnInput(terminalId: string, boxRequired = false, expectedStop?: NativeStopRequest, stopping?: NativeTurnTarget): Promise<void> {
+  async clearOwnInput(terminalId: string, boxRequired = false, expectedStop?: NativeStopRequest, stopping?: NativeTurnTarget): Promise<string | undefined> {
     if (!this.recentSends.length && !boxRequired) return;
     const cleared = await this.deps.composer.interact(terminalId, async control => {
       const screen = await control.screen();
@@ -347,9 +347,10 @@ export class ClaudeSends {
       }
       return held;
     });
-    for (const send of cleared) {
-      if (!send.promptSeen) this.emitRunTerminal('run_cancelled', { commandId: send.commandId, runId: send.runId }, undefined, 'The message was cleared from the Claude Code input box before it was submitted.');
-    }
+    const send = cleared.at(-1);
+    if (!send || send.promptSeen || this.closedCommands.has(send.commandId)) return undefined;
+    this.emitRunTerminal('run_cancelled', { commandId: send.commandId, runId: send.runId }, undefined, 'The message was cleared from the Claude Code input box before it was submitted.');
+    return send.commandId;
   }
 
   /**

@@ -1,5 +1,6 @@
 import { opendir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { captureTranscriptFile, transcriptChunks, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { projectOversizedClaudeRow } from './context-transcript.js';
@@ -41,6 +42,14 @@ export interface ClaudeSubagentMeta {
   fork?: Fork;
 }
 
+/** A static share records every file read while discovering the owning tool calls. */
+type KeepStamp = (path: string, stamp: TranscriptFileStamp) => void;
+
+function checkReadFailure(error: unknown, signal?: AbortSignal, keepStamp?: KeepStamp): void {
+  signal?.throwIfAborted();
+  if (keepStamp && error instanceof AppError && error.code === 'NATIVE_HISTORY_CHANGED') throw error;
+}
+
 interface Scan {
   stamp: TranscriptFileStamp; offset: number; probe: Buffer;
   valid: boolean;
@@ -48,7 +57,7 @@ interface Scan {
   forks: Map<string, Fork | null>;
 }
 
-async function metadata(path: string, stamp: TranscriptFileStamp, signal?: AbortSignal): Promise<Record<string, unknown> | undefined> {
+async function metadata(path: string, stamp: TranscriptFileStamp, signal?: AbortSignal, keepStamp?: KeepStamp): Promise<Record<string, unknown> | undefined> {
   if (stamp.size > SERVER_BUDGET.transcriptLineBytes) return undefined;
   try {
     const chunks: Buffer[] = [];
@@ -66,7 +75,7 @@ async function metadata(path: string, stamp: TranscriptFileStamp, signal?: Abort
       fields[key] = value.slice(0, SERVER_BUDGET.transcriptIdChars);
     }
     return { ...fields, finished: data.finished === true, stoppedByUser: data.stoppedByUser === true };
-  } catch { signal?.throwIfAborted(); return undefined; }
+  } catch (error) { checkReadFailure(error, signal, keepStamp); return undefined; }
 }
 
 /**
@@ -87,7 +96,7 @@ export class ClaudeSubagentDiscovery {
     return this.bindings.has(agentId) && this.bindings.get(agentId) !== toolUseId;
   }
 
-  async read(file: string, signal?: AbortSignal, allowAppend = true): Promise<ClaudeSubagentMeta[]> {
+  async read(file: string, signal?: AbortSignal, allowAppend = true, keepStamp?: KeepStamp): Promise<ClaudeSubagentMeta[]> {
     if (this.file !== file) { this.clear(); this.file = file; }
     const root = join(dirname(file), basename(file).replace(/\.jsonl$/, ''), 'subagents');
     const pending = await opendir(root).catch(() => undefined);
@@ -105,10 +114,11 @@ export class ClaudeSubagentDiscovery {
       const path = join(root, `agent-${agentId}.meta.json`);
       const info = await captureTranscriptFile(path).catch(() => undefined);
       if (!info) { values.push({ agentId, value: {}, at: NO_TIME, metadata: false }); continue; }
+      keepStamp?.(path, info);
       const stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
       let held = this.metas.get(path);
       if (!held || held.stamp !== stamp) {
-        const value = await metadata(path, info, signal);
+        const value = await metadata(path, info, signal, keepStamp);
         this.metas.set(path, held = { stamp, value });
       }
       // A partial metadata file cannot tell us which parent owns a nested child yet.
@@ -124,7 +134,7 @@ export class ClaudeSubagentDiscovery {
     const complete = new Set<string>();
     for (const [owner, parent] of owners) {
       if (signal?.aborted) return [];
-      if (await this.scan(owner, parent, signal, allowAppend)) complete.add(owner);
+      if (await this.scan(owner, parent, signal, allowAppend, keepStamp)) complete.add(owner);
     }
     if (signal?.aborted) return [];
     const metas: ClaudeSubagentMeta[] = [];
@@ -160,9 +170,10 @@ export class ClaudeSubagentDiscovery {
       .sort((a, b) => a.depth - b.depth || (a.meta.agentId < b.meta.agentId ? -1 : a.meta.agentId > b.meta.agentId ? 1 : 0)).map(({ meta }) => meta);
   }
 
-  private async scan(file: string, parentAgentId: string | undefined, signal: AbortSignal | undefined, allowAppend: boolean): Promise<boolean> {
+  private async scan(file: string, parentAgentId: string | undefined, signal: AbortSignal | undefined, allowAppend: boolean, keepStamp?: KeepStamp): Promise<boolean> {
     try {
       const stamp = await captureTranscriptFile(file);
+      keepStamp?.(file, stamp);
       const read = { stamp, signal, allowAppend };
       let previous = this.scans.get(file);
       if (previous) {
@@ -202,7 +213,7 @@ export class ClaudeSubagentDiscovery {
       }
       this.scans.set(file, scan);
       return scan.valid && scan.offset === stamp.size;
-    } catch { signal?.throwIfAborted(); this.scans.delete(file); return false; }
+    } catch (error) { checkReadFailure(error, signal, keepStamp); this.scans.delete(file); return false; }
   }
 
   private row(scan: Scan, row: Record<string, unknown>, parentAgentId: string | undefined): void {
