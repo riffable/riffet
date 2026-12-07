@@ -29,6 +29,8 @@ const TRAILING_MS = 300;
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 10_000;
 const MAX_STREAM_FAILURES = 5;
+/** Cap how long final card delivery waits for COT closure so a slow COT outage never stalls the answer. */
+const COT_CLOSE_WAIT_MS = 2500;
 
 /** Edit counts of the whole process in the last two minutes, per chat and overall. */
 export class PatchBudget {
@@ -153,6 +155,7 @@ const OUTCOME: Record<TurnView['status'], CotOutcome> = {
 class FeishuTurnSurface implements TurnSurface {
   private view: TurnView;
   private mode: AnswerMode;
+  private cotClosing?: Promise<void>;
   private messageId?: string;
   private extra: string[] = [];
   private sentLength = 0;
@@ -183,6 +186,24 @@ class FeishuTurnSurface implements TurnSurface {
 
   private get budget(): PatchBudget { return this.deps.budget ?? sharedBudget; }
 
+  private closeCot(view: TurnView, outcome: CotOutcome, error?: string): Promise<void> | undefined {
+    if (!this.cot) return undefined;
+    if (!this.cotClosing) {
+      try { this.cot.sync(view.steps, true); } catch (err) { this.deps.log.warn('feishu process sync failed', { error: String(err) }); }
+      this.cotClosing = this.cot.finish(outcome, error).catch(err => this.deps.log.warn('feishu process close failed', { error: String(err) }));
+    }
+    return this.cotClosing;
+  }
+
+  private async waitCotClose(limitMs = COT_CLOSE_WAIT_MS): Promise<void> {
+    if (!this.cotClosing) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.cotClosing,
+      new Promise<void>(resolve => { timer = setTimeout(resolve, limitMs); timer.unref?.(); }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+  }
+
   state(): SurfaceState {
     const data: SurfaceData = {
       v: 1, sessionId: this.view.sessionId, runId: this.view.runId, chatId: this.chatId,
@@ -199,13 +220,18 @@ class FeishuTurnSurface implements TurnSurface {
   update(view: TurnView): void {
     if (this.finishing || this.done) return;
     this.view = view;
-    try { this.cot?.sync(view.steps); } catch (error) { this.deps.log.warn('feishu process sync failed', { error: String(error) }); }
+    if (this.cot && !this.cotClosing) {
+      try { this.cot.sync(view.steps); } catch (error) { this.deps.log.warn('feishu process sync failed', { error: String(error) }); }
+      // Close COT early only when visible answer text starts and no tool or subagent is still running.
+      const busy = view.steps.some(step => step.state === 'running') || Boolean(view.subagents?.some(sub => sub.state === 'running'));
+      if (view.answer.trim() && !busy) void this.closeCot(view, 'done');
+    }
     this.schedule();
   }
 
-  /** The card is created with the first answer text (or at once for a turn started elsewhere). */
+  /** With COT active, wait for real answer text (except turns started elsewhere); without COT, open the card immediately for status/stop controls. */
   async start(): Promise<void> {
-    if (this.view.source === 'other-client') await this.runExclusive(() => this.createCard());
+    if (this.view.source === 'other-client' || !this.cot) await this.runExclusive(() => this.createCard());
     this.update(this.view);
   }
 
@@ -214,7 +240,7 @@ class FeishuTurnSurface implements TurnSurface {
     if (this.working || this.finishing || this.failures >= MAX_STREAM_FAILURES) return;
     const length = this.view.answer.length;
     if (!this.messageId) {
-      if (!this.view.answer.trim() && this.view.source !== 'other-client') return;
+      if (!this.view.answer.trim() && this.view.source !== 'other-client' && this.cot) return;
       this.timer = setTimeout(() => void this.runExclusive(() => this.createCard()), 0);
       return;
     }
@@ -247,6 +273,7 @@ class FeishuTurnSurface implements TurnSurface {
 
   private async createCard(): Promise<void> {
     if (this.messageId) return;
+    if (this.cotClosing) await this.waitCotClose();
     const view = this.view;
     const state = { mode: this.mode };
     try {
@@ -289,9 +316,9 @@ class FeishuTurnSurface implements TurnSurface {
     this.view = view;
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     await this.working?.catch(() => undefined);
-    // Final tool results, trailing thoughts and tools still open go out before the run ends.
-    try { this.cot?.sync(view.steps, true); } catch (error) { this.deps.log.warn('feishu process sync failed', { error: String(error) }); }
-    const closing = this.cot?.finish(OUTCOME[view.status], view.error).catch(error => this.deps.log.warn('feishu process close failed', { error: String(error) }));
+    // Give COT a short window to settle cleanly above the final answer card without letting a COT outage stall delivery.
+    const closing = this.closeCot(view, OUTCOME[view.status], view.error);
+    await this.waitCotClose();
     try {
       await this.renderFinal(view);
     } catch (error) {
@@ -354,7 +381,7 @@ function parseData(state: SurfaceState): SurfaceData | undefined {
 
 export async function openTurnSurface(deps: SurfaceDeps, address: ChannelAddress, view: TurnView, anchor?: ReplyAnchor): Promise<TurnSurface> {
   const target = replyTarget(address, anchor);
-  // No process surface when the COT cannot be created: the turn still gets its answer card.
+  // Open the COT right away so the user sees ONE live process card from t=0; the answer card waits until answer text arrives or finish().
   const cot = view.card.process ? await CotRun.open(deps.api, { chatId: address.chatId, ...(target ? { originMessageId: target } : {}) }, view.runId, view.sessionId) : undefined;
   if (view.card.process && !cot) deps.log.warn('feishu process message unavailable for this turn', { chatId: address.chatId });
   const surface = new FeishuTurnSurface(deps, address.chatId, target, cot, view);

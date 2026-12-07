@@ -2726,16 +2726,6 @@
         }
       }
     },
-    "把事件订阅改为长连接": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch event subscription to long connection"
-          }
-        }
-      }
-    },
     "授权失败": {
       "localizations": {
         "en": {
@@ -17550,6 +17540,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Graphite"
+          }
+        }
+      }
+    },
+    "确认事件订阅使用长连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm event subscription uses long connection"
           }
         }
       }

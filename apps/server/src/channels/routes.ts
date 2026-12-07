@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { ChannelAccessDecision, ChannelAccountInput, ChannelChatInput, ChannelRegistrationInput } from '../../../../packages/contracts/src/channels.js';
+import type { ChannelAccessDecision, ChannelAccountInput, ChannelBindCandidateDecision, ChannelChatInput, ChannelRegistrationInput } from '../../../../packages/contracts/src/channels.js';
 import { AppError } from '../errors.js';
 import type { ChannelService } from './service.js';
 
@@ -15,6 +15,7 @@ export function registerChannelRoutes(app: FastifyInstance, deps: { channels: Ch
   app.patch<{ Params: { id: string } }>('/api/channels/accounts/:id', async request => channels.updateAccount(request.params.id, body<Partial<ChannelAccountInput>>(request.body)));
   app.delete<{ Params: { id: string } }>('/api/channels/accounts/:id', async request => { await channels.deleteAccount(request.params.id); return { ok: true }; });
   app.post<{ Params: { id: string } }>('/api/channels/accounts/:id/bind-code', async request => channels.bindCode(request.params.id));
+  app.post<{ Params: { id: string } }>('/api/channels/bind-candidates/:id', async request => { channels.decideBindCandidate(request.params.id, body<ChannelBindCandidateDecision>(request.body)); return { ok: true }; });
   app.delete<{ Params: { id: string } }>('/api/channels/identities/:id', async request => { channels.unbind(request.params.id); return { ok: true }; });
   app.patch<{ Params: { key: string } }>('/api/channels/chats/:key', async request => channels.patchChat(request.params.key, body<ChannelChatInput>(request.body)));
   app.delete<{ Params: { key: string } }>('/api/channels/chats/:key', async request => { channels.deleteChat(request.params.key); return { ok: true }; });

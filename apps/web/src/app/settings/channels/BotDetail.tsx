@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { ChannelAccessRequest, ChannelAccountInfo, ChannelChat, ChannelGrant, ChannelHealth, ChannelProviderInfo, ChannelsState } from '@contracts';
+import type { ChannelAccessRequest, ChannelAccountInfo, ChannelBindCandidate, ChannelChat, ChannelGrant, ChannelHealth, ChannelProviderInfo, ChannelsState } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { IconArrowLeft, IconChevronRight, IconCopy, IconEllipsis, IconExternalLink, IconKey, IconMessagesSquare, IconRefreshCw, IconRotateCcw, IconTrash2, IconUser } from '@/components/icons';
 import { Select, Switch } from '@/components/ui/controls';
@@ -14,7 +14,7 @@ import { localizedText } from '@/lib/plugins';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from '../SettingsLayout';
 import type { AddBotMode } from './AddBotDialog';
 import { RulesFields, useChatSummary } from './RulesFields';
-import { BindCodeView, BotAvatar, botName, CheckItem, providerName, providerOf, useChannelHealth } from './shared';
+import { BindCandidateRow, BindCodeView, BotAvatar, botName, CheckItem, providerName, providerOf, useChannelHealth } from './shared';
 import { Tip } from '@/components/ui/tooltip';
 
 const external = (href: string | undefined) => href ? { href, target: '_blank', rel: 'noreferrer' } : undefined;
@@ -41,6 +41,7 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onOpe
   const chats = state.chats.filter((item) => item.account === account.id);
   const requests = state.requests.filter((item) => item.account === account.id);
   const grants = state.grants.filter((item) => item.account === account.id);
+  const bindCandidates = useMemo(() => (state.bindCandidates ?? []).filter((item) => item.account === account.id), [state.bindCandidates, account.id]);
   const open = external(account.links.open);
   const consoleLink = external(account.links.console);
   const hasCardSettings = Boolean(provider?.card && Object.values(provider.card).some(Boolean));
@@ -102,9 +103,12 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onOpe
       platform={platform}
       health={health}
       bound={bound}
+      candidates={bindCandidates}
+      busy={busy}
       loading={loading}
       onRefresh={() => void refresh()}
       onBind={() => setBindOpen(true)}
+      onDecideCandidate={(id, decision) => void run(() => api.decideChannelBindCandidate(id, { decision }), decision === 'confirm' ? t`无法绑定` : t`无法忽略`)}
       onEditConfig={hasManualFields ? () => onDialog({ kind: 'replace', account, expandAdvanced: true }) : undefined}
     />}
 
@@ -228,15 +232,18 @@ function GrantRow({ grant, chatName, busy, onRemove }: { grant: ChannelGrant; ch
 }
 
 /** The server's live self-check; hidden once everything passes. */
-function Checklist({ account, provider, platform, health, bound, loading, onRefresh, onBind, onEditConfig }: {
+function Checklist({ account, provider, platform, health, bound, candidates, busy, loading, onRefresh, onBind, onDecideCandidate, onEditConfig }: {
   account: ChannelAccountInfo;
   provider?: ChannelProviderInfo;
   platform: string;
   health: ChannelHealth;
   bound: boolean;
+  candidates: ChannelBindCandidate[];
+  busy: boolean;
   loading: boolean;
   onRefresh: () => void;
   onBind: () => void;
+  onDecideCandidate: (id: string, decision: 'confirm' | 'dismiss') => void;
   onEditConfig?: () => void;
 }) {
   const { t, i18n } = useLingui();
@@ -262,13 +269,25 @@ function Checklist({ account, provider, platform, health, bound, loading, onRefr
       detail={missing.length ? <span className="select-text font-mono">{missing.join(' ')}</span> : undefined}
       action={missing.length > 0 && grant && <Button asChild size="sm"><a {...grant}><Trans>去申请</Trans><IconExternalLink /></a></Button>}
     />}
-    {health.needsLongConnection && manualStepText && <CheckItem state="bad" title={manualStepText} action={consoleLink && <Button asChild size="sm"><a {...consoleLink}><Trans>打开开发者后台</Trans><IconExternalLink /></a></Button>} />}
-    <CheckItem
-      state={bound ? 'ok' : 'todo'}
-      title={<Trans>绑定你的 {platform} 账号</Trans>}
-      detail={bound ? undefined : t`未绑定的账号发来的消息会被忽略`}
-      action={!bound && <Button size="sm" onClick={onBind}><Trans>生成绑定码</Trans></Button>}
-    />
+    {health.needsLongConnection && manualStepText && <CheckItem state="todo" title={manualStepText} action={consoleLink && <Button asChild size="sm"><a {...consoleLink}><Trans>打开开发者后台</Trans><IconExternalLink /></a></Button>} />}
+    <div className="flex flex-col">
+      <CheckItem
+        state={bound ? 'ok' : 'todo'}
+        title={<Trans>绑定你的 {platform} 账号</Trans>}
+        detail={bound || candidates.length > 0 ? undefined : t`私聊机器人发一条消息即可在此确认，或使用绑定码`}
+        action={!bound && <Button size="sm" variant={candidates.length > 0 ? 'ghost' : 'secondary'} onClick={onBind}><Trans>生成绑定码</Trans></Button>}
+      />
+      {!bound && candidates.length > 0 && <div className="mb-3 ml-7 flex flex-col rounded-control bg-muted px-3 max-md:ml-0 [&>*+*]:edge-t">
+        {candidates.map((candidate) => (
+          <BindCandidateRow
+            key={candidate.id}
+            candidate={candidate}
+            busy={busy}
+            onDecide={(decision) => onDecideCandidate(candidate.id, decision)}
+          />
+        ))}
+      </div>}
+    </div>
     <CheckItem state={lastEventAt ? 'ok' : 'todo'} title={<Trans>收到第一条消息</Trans>} detail={lastEventAt ? undefined : t`在 ${platform} 私聊机器人发一条消息`} />
   </SettingsGroup>;
 }

@@ -785,10 +785,6 @@ msgid "上一章"
 msgstr "Previous chapter"
 
 #: src/app/settings/channels/CardSettings.tsx
-msgid "上下文"
-msgstr "Context"
-
-#: src/app/settings/channels/CardSettings.tsx
 msgid "上下文占用"
 msgstr "Context use"
 
@@ -4935,6 +4931,10 @@ msgstr "Shortcuts, focus order"
 msgid "快捷键录入"
 msgstr "Shortcut recorder"
 
+#: src/app/settings/channels/shared.tsx
+msgid "忽略"
+msgstr "Dismiss"
+
 #: src/app/design/mac/StyleMiniature.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "思考"
@@ -5770,6 +5770,10 @@ msgstr "Collapse"
 msgid "收起侧边栏"
 msgstr "Collapse sidebar"
 
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "收起绑定码"
+msgstr "Hide bind code"
+
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "改了 3 个文件"
 msgstr "Changed 3 files"
@@ -5809,6 +5813,10 @@ msgstr "Done — it lives in <0>ThemeCanvas.tsx</0>."
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "改源：index.css 或 packages/contracts"
 msgstr "Change the source: index.css or packages/contracts"
+
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "改用绑定码"
+msgstr "Use bind code instead"
 
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/catalog.tsx
@@ -6246,6 +6254,11 @@ msgstr "Couldn't turn on the plugin"
 msgid "无法开始统计"
 msgstr "Could not start the scan"
 
+#: src/app/settings/channels/AddBotDialog.tsx
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法忽略"
+msgstr "Couldn't dismiss"
+
 #: src/app/settings/TitleRulesSection.tsx
 msgid "无法恢复标题规则"
 msgstr "Couldn't restore the rule"
@@ -6313,6 +6326,11 @@ msgstr "Couldn't remove the chat"
 #: src/app/settings/DevicesSection.tsx
 msgid "无法移除设备"
 msgstr "Couldn't remove the device"
+
+#: src/app/settings/channels/AddBotDialog.tsx
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法绑定"
+msgstr "Couldn't bind"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法解绑"
@@ -6808,10 +6826,6 @@ msgstr "Not detected"
 #: src/app/design/components/InputsChapter.tsx
 msgid "未登录"
 msgstr "Not signed in"
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "未绑定的账号发来的消息会被忽略"
-msgstr "Messages from unbound accounts are ignored"
 
 #: src/app/design/patterns/KeyboardChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
@@ -8242,6 +8256,10 @@ msgstr "Confirmation and input"
 msgid "确认按钮写出结果"
 msgstr "The confirm button states the result"
 
+#: src/app/settings/channels/shared.tsx
+msgid "确认是我"
+msgstr "Confirm it's me"
+
 #: src/app/design/android/OverlayChapter.tsx
 msgid "确认框"
 msgstr "Confirmation"
@@ -8330,6 +8348,10 @@ msgstr "Does the web version work offline?"
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "离线的地位"
 msgstr "The role of offline"
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "私聊机器人发一条消息即可在此确认，或使用绑定码"
+msgstr "Send a direct message to the bot to confirm here, or use a bind code"
 
 #: src/app/settings/channels/shared.tsx
 msgid "私聊机器人发送 <0>{command}</0>"

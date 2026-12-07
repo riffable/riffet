@@ -785,10 +785,6 @@ msgid "上一章"
 msgstr ""
 
 #: src/app/settings/channels/CardSettings.tsx
-msgid "上下文"
-msgstr ""
-
-#: src/app/settings/channels/CardSettings.tsx
 msgid "上下文占用"
 msgstr ""
 
@@ -4935,6 +4931,10 @@ msgstr ""
 msgid "快捷键录入"
 msgstr ""
 
+#: src/app/settings/channels/shared.tsx
+msgid "忽略"
+msgstr ""
+
 #: src/app/design/mac/StyleMiniature.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "思考"
@@ -5770,6 +5770,10 @@ msgstr ""
 msgid "收起侧边栏"
 msgstr ""
 
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "收起绑定码"
+msgstr ""
+
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "改了 3 个文件"
 msgstr ""
@@ -5808,6 +5812,10 @@ msgstr ""
 
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "改源：index.css 或 packages/contracts"
+msgstr ""
+
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "改用绑定码"
 msgstr ""
 
 #: src/app/design/android/StylesChapter.tsx
@@ -6246,6 +6254,11 @@ msgstr ""
 msgid "无法开始统计"
 msgstr ""
 
+#: src/app/settings/channels/AddBotDialog.tsx
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法忽略"
+msgstr ""
+
 #: src/app/settings/TitleRulesSection.tsx
 msgid "无法恢复标题规则"
 msgstr ""
@@ -6312,6 +6325,11 @@ msgstr ""
 
 #: src/app/settings/DevicesSection.tsx
 msgid "无法移除设备"
+msgstr ""
+
+#: src/app/settings/channels/AddBotDialog.tsx
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法绑定"
 msgstr ""
 
 #: src/app/settings/channels/BotDetail.tsx
@@ -6807,10 +6825,6 @@ msgstr ""
 
 #: src/app/design/components/InputsChapter.tsx
 msgid "未登录"
-msgstr ""
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "未绑定的账号发来的消息会被忽略"
 msgstr ""
 
 #: src/app/design/patterns/KeyboardChapter.tsx
@@ -8240,6 +8254,10 @@ msgstr ""
 msgid "确认按钮写出结果"
 msgstr ""
 
+#: src/app/settings/channels/shared.tsx
+msgid "确认是我"
+msgstr ""
+
 #: src/app/design/android/OverlayChapter.tsx
 msgid "确认框"
 msgstr ""
@@ -8327,6 +8345,10 @@ msgstr ""
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "离线的地位"
+msgstr ""
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "私聊机器人发一条消息即可在此确认，或使用绑定码"
 msgstr ""
 
 #: src/app/settings/channels/shared.tsx

@@ -138,7 +138,7 @@ export const feishuProvider: ImChannelProvider = {
       credentialSource: { 'zh-Hans': '从开放平台应用凭证页获取 App ID 与 App Secret', en: 'Copy App ID and App Secret from the Developer Console' },
       credentialUrl: 'https://open.feishu.cn/app',
       credentialLinkLabel: { 'zh-Hans': '打开开放平台', en: 'Developer Console' },
-      manualSetupStep: { 'zh-Hans': '把事件订阅改为长连接', en: 'Switch event subscription to long connection' },
+      manualSetupStep: { 'zh-Hans': '确认事件订阅使用长连接', en: 'Confirm event subscription uses long connection' },
       deleteNote: { 'zh-Hans': '飞书里的应用不会被删除', en: 'The app in Feishu will not be deleted' },
     },
   },

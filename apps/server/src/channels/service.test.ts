@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { createPairingCode } from '../pairing.js';
+import { projectTurn } from './projector.js';
 import type { AccessRequestView, ChannelConnection, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -420,5 +421,110 @@ describe('channel core', () => {
     store.acceptNativeRun(session.id, 'web-cmd-1', { text: 'private follow-up from web', attachmentIds: [], context: [] }, { model: session.model, mode: session.mode, approval: session.approval });
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(openedTurns).toHaveLength(2);
+  });
+
+  it('collects private-chat bind candidates only while unbound, confirms once without replaying, and ignores strangers once bound', async () => {
+    const { channels, store, account, inbound, message, sent, useProject } = await boot();
+    await useProject();
+
+    // Group messages and bot messages never become bind candidates.
+    inbound(message('g1', 'hi group', 'ou_group_user', 'group'));
+    inbound({ ...message('b1', 'hi bot', 'ou_bot'), sender: { id: 'ou_bot', bot: true } });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(channels.state().bindCandidates).toEqual([]);
+
+    // Private messages from unbound senders create candidates; repeat messages from the same sender update in place.
+    inbound(message('p1', 'first hi', 'ou_me'));
+    await vi.waitFor(() => expect(channels.state().bindCandidates).toHaveLength(1));
+    const firstId = channels.state().bindCandidates![0]!.id;
+    inbound(message('p2', 'second hi', 'ou_me'));
+    await vi.waitFor(() => expect(channels.state().bindCandidates?.[0]?.preview).toBe('second hi'));
+    expect(channels.state().bindCandidates).toHaveLength(1);
+    expect(channels.state().bindCandidates![0]!.id).toBe(firstId);
+
+    // Another sender creates a separate candidate; dismissing removes only that one without binding.
+    inbound({ ...message('p3', 'stranger ping', 'ou_other'), address: { account: account.id, chatId: 'oc_2', chatType: 'p2p', threadKey: 'p3' } });
+    await vi.waitFor(() => expect(channels.state().bindCandidates).toHaveLength(2));
+    const other = channels.state().bindCandidates!.find(item => item.userId === 'ou_other')!;
+    channels.decideBindCandidate(other.id, { decision: 'dismiss' });
+    expect(channels.state().bindCandidates?.map(item => item.userId)).toEqual(['ou_me']);
+    expect(channels.state().identities).toHaveLength(0);
+
+    // Confirming binds the sender, records the p2p chat, replies bound without starting a turn, and clears candidates.
+    channels.decideBindCandidate(firstId, { decision: 'confirm' });
+    expect(channels.state().identities).toEqual([expect.objectContaining({ account: account.id, userId: 'ou_me' })]);
+    expect(channels.state().chats).toEqual([expect.objectContaining({ account: account.id, chatId: 'oc_1', peerId: 'ou_me' })]);
+    expect(channels.state().bindCandidates).toEqual([]);
+    await vi.waitFor(() => expect(sent).toEqual(['已绑定']));
+    expect(store.listSessions()).toHaveLength(0);
+
+    // Confirming the same candidate a second time is rejected.
+    expect(() => channels.decideBindCandidate(firstId, { decision: 'confirm' })).toThrow(/expired|handled/i);
+
+    // Once at least one identity is bound, private messages from other strangers never create bind candidates.
+    inbound({ ...message('p4', 'later stranger', 'ou_stranger_2'), address: { account: account.id, chatId: 'oc_3', chatType: 'p2p', threadKey: 'p4' } });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(channels.state().bindCandidates).toEqual([]);
+    expect(store.listSessions()).toHaveLength(0);
+  });
+
+  it('holds trailing unphased assistant text while COT is active, promotes earlier ones to narration, and streams explicit final_answer', () => {
+    const session = { id: 's1', projectId: 'p1', title: 'demo', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' } as never;
+    const runOf = (state: 'running' | 'completed') => ({ id: 'r1', sessionId: 's1', state, prompt: 'hi', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:05Z' }) as never;
+    const running = runOf('running');
+    const completed = runOf('completed');
+    const card = { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } };
+    const assistant = (key: string, text: string, phase?: 'commentary' | 'final_answer') => ({ key, turn: 1, kind: 'assistant', text, ...(phase ? { phase } : {}) }) as never;
+    const tool = (key: string) => ({ key, turn: 1, kind: 'tool', event: { data: { kind: 'read', title: 'Read a.ts', status: 'completed' } } }) as never;
+
+    // Mid-turn unphased trailing assistant text is held so no premature answer card opens.
+    const held = projectTurn({ session, run: running, rows: [assistant('a1', '先看下文档')], source: 'channel', card });
+    expect(held.answer).toBe('');
+    expect(held.steps).toEqual([]);
+
+    // Once a tool follows it, that unphased row becomes narration in COT; the next trailing row is held.
+    const mid = projectTurn({ session, run: running, rows: [assistant('a1', '先看下文档'), tool('t1'), assistant('a2', '最终答案')], source: 'channel', card });
+    expect(mid.answer).toBe('');
+    expect(mid.steps.map(step => [step.kind, step.text])).toEqual([['narration', '先看下文档'], ['tool', '']]);
+
+    // At turn end, the trailing row becomes the final answer without duplicating in steps.
+    const done = projectTurn({ session, run: completed, rows: [assistant('a1', '先看下文档'), tool('t1'), assistant('a2', '最终答案')], source: 'channel', card });
+    expect(done.answer).toBe('最终答案');
+    expect(done.steps.map(step => [step.kind, step.text])).toEqual([['narration', '先看下文档'], ['tool', '']]);
+
+    // An explicit final_answer streams immediately even while running.
+    const explicit = projectTurn({ session, run: running, rows: [assistant('a1', '先看下文档'), tool('t1'), assistant('a2', '流式正文', 'final_answer')], source: 'channel', card });
+    expect(explicit.answer).toBe('流式正文');
+    expect(explicit.steps.map(step => step.kind)).toEqual(['narration', 'tool']);
+
+    // Subagent tool rows enrich both the COT step output and TurnView.subagents from lane metadata + child tools.
+    const subRow = {
+      key: 'sub1', turn: 1, kind: 'tool',
+      event: { data: { kind: 'agent', title: 'Agent', status: 'completed' }, createdAt: '2026-01-01T00:00:00Z', lastAt: '2026-01-01T00:00:14Z' },
+      subagent: {
+        lane: 'sub:sub1', agentId: 'ag-1', running: false, title: 'Inspect workspace', subagentType: 'explore', model: 'gemini-4-neon',
+        rows: 5, status: 'completed', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:00:14Z',
+        changes: [{ path: 'a.ts', added: 10, removed: 2, created: false }],
+      },
+    } as never;
+    const childTools = [
+      { key: 'c1', turn: 1, kind: 'tool', event: { data: { kind: 'read', title: 'Read AGENTS.md', status: 'completed' } } } as never,
+      { key: 'c2', turn: 1, kind: 'tool', event: { data: { kind: 'search', title: 'Search SKILL.md', status: 'completed' } } } as never,
+    ];
+    const withSub = projectTurn({ session, run: completed, rows: [subRow, assistant('a3', 'done')], subagentRows: new Map([['sub1', { rows: childTools, truncated: false }]]), source: 'channel', card });
+    expect(withSub.subagents).toEqual([expect.objectContaining({
+      id: 'ag-1', title: 'Inspect workspace', type: 'explore', model: 'gemini-4-neon', state: 'done', steps: 2, elapsedMs: 14_000,
+      changes: { added: 10, removed: 2 }, recentTools: ['Read · AGENTS.md', 'Search · SKILL.md'],
+    })]);
+    expect(withSub.steps[0]).toMatchObject({
+      kind: 'tool', toolName: 'Agent', toolIcon: 'task', title: 'Agent · explore · Inspect workspace',
+      output: expect.stringContaining('gemini-4-neon · 2 步 · 14s · +10 −2'),
+    });
+
+    // A trailing thought after the final assistant row never demotes the final answer into narration.
+    const trailingThought = { key: 'th1', turn: 1, kind: 'thought', text: 'trailing', channel: 'thinking' } as never;
+    const withThought = projectTurn({ session, run: completed, rows: [assistant('a1', '最终答复'), trailingThought], source: 'channel', card });
+    expect(withThought.answer).toBe('最终答复');
+    expect(withThought.steps.some(step => step.kind === 'narration')).toBe(false);
   });
 });

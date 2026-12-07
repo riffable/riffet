@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, type AgentMember, type NativeBackendCatalogEntry, type NativeInteraction, type NativeSessionInput, type Project, type Run } from '../../../../packages/contracts/src/index.js';
 import type {
-  ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRules, ChannelRulesPatch,
+  ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRules, ChannelRulesPatch,
   ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
 } from '../../../../packages/contracts/src/channels.js';
 import { AppError } from '../errors.js';
@@ -172,6 +172,7 @@ export class ChannelService {
       chats: this.bindings.chats(),
       grants: this.bindings.grants(),
       requests: this.access.list(),
+      bindCandidates: this.identities.candidates(),
     };
   }
 
@@ -181,6 +182,7 @@ export class ChannelService {
   updateAccount(id: string, patch: Partial<ChannelAccountInput>): Promise<ChannelAccountInfo> { return this.accounts.updateAccount(id, patch); }
   async deleteAccount(id: string): Promise<void> {
     await this.accounts.deleteAccount(id);
+    this.identities.clearCandidates(id);
     this.access.forgetAccount(id);
     for (const key of this.held.keys()) if (key.startsWith(`${id}:`)) this.held.delete(key);
   }
@@ -190,6 +192,22 @@ export class ChannelService {
   cancelRegistration(id: string): void { this.accounts.cancelRegistration(id); }
 
   bindCode(accountId: string): ChannelBindCode { this.accounts.account(accountId); return this.identities.issueCode(accountId); }
+  decideBindCandidate(id: string, input: ChannelBindCandidateDecision): void {
+    if (input.decision !== 'confirm' && input.decision !== 'dismiss') throw new AppError('INVALID_INPUT', 'decision must be confirm or dismiss');
+    const item = this.identities.takeCandidate(id);
+    if (!item) throw new AppError('CHANNEL_BIND_CANDIDATE_NOT_FOUND', 'This binding request has expired or was already handled', 404);
+    if (input.decision === 'confirm') {
+      this.accounts.account(item.view.account);
+      // Persist dedupe on the triggering message so a restart or redelivery cannot replay it as a new turn.
+      this.bindings.claim(`${item.view.account}:${item.message.messageId}`, Date.now());
+      const name = item.view.name ?? this.deps.owner.get().name;
+      this.identities.bindKnown(item.view.account, { id: item.view.userId, ...(name ? { name } : {}) });
+      this.touch(item.message, this.bindings.chat(chatKey(item.view.account, item.message.address.chatId)));
+      const connection = this.connectionOf(item.view.account);
+      if (connection) void this.reply(connection, item.message.address, item.message.anchor, REPLY.bound);
+    }
+    this.changed();
+  }
   unbind(identityId: string): void {
     if (!this.identities.remove(identityId)) throw new AppError('CHANNEL_IDENTITY_NOT_FOUND', 'No such bound account', 404);
     this.changed();
@@ -327,7 +345,13 @@ export class ChannelService {
     if (m.address.chatType === 'group' && !this.triggered(rules, m)) return;
     if (!bound) {
       const mode = m.address.chatType === 'p2p' ? rules.access : rules.groupAccess;
-      if (mode === 'owners') return;
+      if (mode === 'owners') {
+        this.bindings.claim(key, now);
+        if (m.address.chatType === 'p2p' && !this.identities.hasAny(m.account)) {
+          if (this.identities.noteCandidate(m)) this.changed();
+        }
+        return;
+      }
       chat = this.touch(m, chat);
       if (mode === 'request' && !this.access.granted(m.account, m.sender.id, chat.key)) {
         if (this.bindings.claim(key, now)) await this.access.ask(m, chat, connection);

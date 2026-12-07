@@ -415,7 +415,7 @@ private struct ChannelProgressStep: View {
                 detail: connected ? nil : account?.status.error
             )
             if needsLongConnection {
-                ChannelCheckRow(mark: .todo, title: String(localized: "把事件订阅改为长连接")) {
+                ChannelCheckRow(mark: .todo, title: String(localized: "确认事件订阅使用长连接")) {
                     if let link = account?.links.console, let url = URL(string: link) {
                         Button("打开开发者后台") { NSWorkspace.shared.open(url) }
                     }

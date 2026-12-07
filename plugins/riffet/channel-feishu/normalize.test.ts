@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { TurnView } from '@riffet/plugin-api';
 import { normalizeCardAction, toCallbackResponse } from './actions.js';
 import { normalizeMessageEvent, type NormalizeDeps } from './connection.js';
-import { callbackValue, formSubmitName } from './cards.js';
+import { callbackValue, formSubmitName, formatTokens, turnCard } from './cards.js';
+import { CotRun, type CotEvent } from './cot.js';
+import type { FeishuApi } from './openapi.js';
+import { openTurnSurface } from './surface.js';
 
 const deps: NormalizeDeps = { account: 'acc', botOpenId: 'ou_bot', download: async () => ({ data: Buffer.from('x'), mimeType: 'image/png' }) };
 
@@ -85,5 +89,150 @@ describe('feishu card callbacks', () => {
   it('drops a callback without a ref or an operator', () => {
     expect(normalizeCardAction({ ...base, event: { ...base.event, action: { value: {} } } }, 'acc')).toBeUndefined();
     expect(normalizeCardAction({ header: { event_id: 'e' }, event: { action: { value: callbackValue('r', 'a') } } }, 'acc')).toBeUndefined();
+  });
+});
+
+function fakeApi() {
+  const calls: Array<{ method: string; path: string; body?: Record<string, unknown> }> = [];
+  const api: FeishuApi = {
+    appId: 'cli_test',
+    call: async (method, path, opts) => {
+      calls.push({ method, path, ...(opts?.body ? { body: opts.body as Record<string, unknown> } : {}) });
+      if (method === 'POST' && path === '/open-apis/im/v1/message_cot') return { cot_id: 'cot_1', message_id: 'om_cot' };
+      return {};
+    },
+    callRaw: async () => ({}),
+    botInfo: async () => ({ openId: 'ou_bot' }),
+    sendCard: async () => 'om_card',
+    replyCard: async () => 'om_card',
+    patchCard: async () => undefined,
+    addReaction: async () => 'r1',
+    removeReaction: async () => undefined,
+    downloadResource: async () => ({ data: Buffer.alloc(0), mimeType: 'text/plain' }),
+  };
+  return { api, calls };
+}
+
+describe('feishu COT protocol and card footer', () => {
+  it('omits private thought, keeps narration as native text, holds empty task rows until output arrives, closes code fences, and flushes terminal events separately', async () => {
+    const { api, calls } = fakeApi();
+    const run = (await CotRun.open(api, { chatId: 'oc_1', originMessageId: 'om_u' }, 'run_1', 'sess_1'))!;
+    run.sync([
+      { id: 't1', kind: 'thought', text: '**Investigating Alien Card Definition**\nChecking section 2.', state: 'done' },
+      { id: 'n1', kind: 'narration', text: '\n\n先查一下代码：\n```ts\nconst x = 1', state: 'done' },
+      { id: 'tool1', kind: 'tool', title: 'Run · git status', toolName: 'Run', toolIcon: 'bash', text: '', state: 'done', output: 'clean' },
+      { id: 'plan1', kind: 'plan', title: '计划', text: '[x] inspect', state: 'done' },
+      // Subagent marked done before lane summary arrives stays open until output or final sync.
+      { id: 'sub1', kind: 'tool', title: 'Agent · explore · scan', toolName: 'Agent', toolIcon: 'task', text: '', state: 'done' },
+      { id: 'tool2', kind: 'tool', title: 'Agent · explore', toolName: 'Agent', toolIcon: 'task', text: '', state: 'running' },
+    ]);
+    run.sync([
+      { id: 'sub1', kind: 'tool', title: 'Agent · explore · scan', toolName: 'Agent', toolIcon: 'task', text: '', state: 'done', output: '2 步 · 14s\n· Read · AGENTS.md' },
+      { id: 'tool2', kind: 'tool', title: 'Agent · explore', toolName: 'Agent', toolIcon: 'task', text: '', state: 'running' },
+    ]);
+    await run.finish('interrupted');
+
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      path: '/open-apis/im/v1/message_cot',
+      body: { receive_id: 'oc_1', origin_message_id: 'om_u', reply_in_thread: true, enable_badge: true, update_feed_rank: true, cot_hidden: false },
+    });
+    const puts = calls.filter(item => item.method === 'PUT' && item.path === '/open-apis/im/v1/message_cot');
+    expect(puts.length).toBeGreaterThanOrEqual(2);
+    const allEvents = puts.flatMap(put => (put.body?.events as CotEvent[]) ?? []);
+    const lastBatch = (puts.at(-1)?.body?.events as CotEvent[]) ?? [];
+    expect(lastBatch.map(item => item.event_type)).toEqual(['RUN_FINISHED']);
+    expect(JSON.parse(lastBatch[0]!.content)).toMatchObject({ status: 'interrupted' });
+
+    const payloads = allEvents.map(item => ({ type: item.event_type, body: JSON.parse(item.content) as Record<string, unknown> }));
+    expect(payloads.some(item => item.type.startsWith('REASONING_MESSAGE'))).toBe(false);
+    expect(payloads.some(item => item.body.toolCallId === 't1')).toBe(false);
+    expect(payloads.find(item => item.type === 'TOOL_CALL_START' && item.body.toolCallId === 'tool1')?.body).toMatchObject({ icon: 'bash', toolCallName: 'Run', title: 'Run · git status' });
+    expect(payloads.find(item => item.type === 'TOOL_CALL_RESULT' && item.body.toolCallId === 'tool1')?.body).toMatchObject({ content: { type: 'text', text: '$ clean' } });
+    expect(payloads.find(item => item.type === 'TOOL_CALL_RESULT' && item.body.toolCallId === 'sub1')?.body).toMatchObject({ content: { type: 'text', text: '2 步 · 14s\n· Read · AGENTS.md' } });
+    expect(payloads.find(item => item.type === 'TOOL_CALL_RESULT' && item.body.toolCallId === 'tool2')?.body).toMatchObject({ status: 'error', isError: true, content: { type: 'text', text: '已中断' } });
+    const textDeltas = payloads.filter(item => item.type === 'TEXT_MESSAGE_CONTENT').map(item => String(item.body.delta));
+    expect(textDeltas.join('')).toBe('先查一下代码：\n```ts\nconst x = 1\n```**计划**\n[x] inspect');
+  });
+
+  it('opens only the COT card at turn start, then closes COT before sending the final answer card', async () => {
+    const order: string[] = [];
+    const { api } = fakeApi();
+    const baseCall = api.call;
+    api.call = async (method, path, opts) => {
+      if (method === 'POST' && path === '/open-apis/im/v1/message_cot') order.push('cot-open');
+      if (method === 'POST' && path.startsWith('/open-apis/im/v1/message_cot/complete/')) order.push('cot-complete');
+      return baseCall(method, path, opts);
+    };
+    api.replyCard = async () => { order.push('card-send'); return 'om_card'; };
+    api.sendCard = async () => { order.push('card-send'); return 'om_card'; };
+
+    const view: TurnView = {
+      sessionId: 's1', runId: 'r1', title: 'hi', status: 'running', source: 'channel', steps: [], answer: '',
+      card: { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } },
+      footer: {},
+    };
+    const surface = await openTurnSurface({ api, log: { info: () => undefined, warn: () => undefined } }, { account: 'a', chatId: 'oc_1', chatType: 'p2p', threadKey: 'om_1' }, view);
+    expect(order).toEqual(['cot-open']);
+
+    await surface.finish({ ...view, status: 'completed', answer: 'final answer' });
+    expect(order).toEqual(['cot-open', 'cot-complete', 'card-send']);
+  });
+
+  it('renders agent name with model and compact threshold-colored token context in card footer', () => {
+    expect(formatTokens(5200)).toBe('5.2k');
+    expect(formatTokens(1_048_576)).toBe('1M');
+    const base: TurnView = {
+      sessionId: 's1', runId: 'r1', title: 'demo', status: 'completed', source: 'channel', steps: [], answer: 'done',
+      card: { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } },
+      footer: { agent: 'Cursor', model: 'Gemini 4 Neon', modelMarks: ['high'], context: { used: 5200, size: 1_000_000 }, elapsedMs: 20_000 },
+    };
+    const low = JSON.stringify(turnCard(base));
+    expect(low).toContain('Cursor · Gemini 4 Neon · high');
+    expect(low).toContain("<font color='grey'>5.2k/1M</font>");
+    expect(low).not.toContain('(1%)');
+
+    const warn = JSON.stringify(turnCard({ ...base, footer: { ...base.footer, context: { used: 164_000, size: 200_000 } } }));
+    expect(warn).toContain("<font color='orange'>164k/200k (82%)</font>");
+
+    const critical = JSON.stringify(turnCard({ ...base, footer: { ...base.footer, context: { used: 194_000, size: 200_000 } } }));
+    expect(critical).toContain("<font color='red'>194k/200k (97%)</font>");
+  });
+
+  it('embeds a default-collapsed subagents summary panel on finished cards and omits it in window mode', () => {
+    const view: TurnView = {
+      sessionId: 's1', runId: 'r1', title: 'demo', status: 'completed', source: 'channel', steps: [], answer: 'done',
+      subagents: [
+        { id: 'a1', title: 'Inspect workspace', type: 'explore', model: 'Gemini 4 Neon', state: 'done', steps: 3, elapsedMs: 14_000, recentTools: ['Read · AGENTS.md', 'List · .claude'] },
+        { id: 'a2', title: 'Audit routes', type: 'general', state: 'failed', steps: 2, elapsedMs: 9_000, changes: { added: 12, removed: 3 } },
+      ],
+      card: { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } },
+      footer: { agent: 'Cursor', model: 'Gemini 4 Neon', elapsedMs: 25_000 },
+    };
+    const built = turnCard(view) as { body: { elements: Array<Record<string, unknown>> } };
+    const panel = built.body.elements.find(el => el.tag === 'collapsible_panel');
+    expect(panel).toBeDefined();
+    expect(panel?.expanded).toBe(false);
+    expect(panel?.header).toMatchObject({ icon: { tag: 'standard_icon', token: 'down_outlined' }, icon_position: 'follow_text', icon_expanded_angle: -180 });
+    const json = JSON.stringify(panel);
+    expect(json).toContain('子任务 · 1/2 完成 · 1 失败 · +12 −3');
+    expect(json).toContain('**1. explore · Inspect workspace**');
+    expect(json).toContain('↳ Read · AGENTS.md → List · .claude');
+    expect(json).toContain('**2. general · Audit routes**');
+
+    const degraded = turnCard(view, 'single') as { body: { elements: Array<Record<string, unknown>> } };
+    expect(degraded.body.elements.some(el => el.tag === 'collapsible_panel')).toBe(false);
+
+    // More than 10 non-done subagents stay capped at 10 without leaking completed items via slice(-0).
+    const overflow = turnCard({
+      ...view,
+      subagents: [
+        ...Array.from({ length: 11 }, (_, i) => ({ id: `f${i}`, title: `fail-${i}`, state: 'failed' as const })),
+        { id: 'd1', title: 'done-should-not-leak', state: 'done' as const },
+      ],
+    }) as { body: { elements: Array<Record<string, unknown>> } };
+    const overflowJson = JSON.stringify(overflow.body.elements.find(el => el.tag === 'collapsible_panel'));
+    expect(overflowJson).not.toContain('done-should-not-leak');
+    expect(overflowJson).toContain('其余 2 个已省略');
   });
 });

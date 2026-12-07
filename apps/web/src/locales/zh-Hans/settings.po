@@ -785,10 +785,6 @@ msgid "上一章"
 msgstr "上一章"
 
 #: src/app/settings/channels/CardSettings.tsx
-msgid "上下文"
-msgstr "上下文"
-
-#: src/app/settings/channels/CardSettings.tsx
 msgid "上下文占用"
 msgstr "上下文占用"
 
@@ -4935,6 +4931,10 @@ msgstr "快捷键、焦点顺序"
 msgid "快捷键录入"
 msgstr "快捷键录入"
 
+#: src/app/settings/channels/shared.tsx
+msgid "忽略"
+msgstr "忽略"
+
 #: src/app/design/mac/StyleMiniature.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "思考"
@@ -5770,6 +5770,10 @@ msgstr "收起"
 msgid "收起侧边栏"
 msgstr "收起侧边栏"
 
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "收起绑定码"
+msgstr "收起绑定码"
+
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "改了 3 个文件"
 msgstr "改了 3 个文件"
@@ -5809,6 +5813,10 @@ msgstr "改好了，入口在 <0>ThemeCanvas.tsx</0>。"
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "改源：index.css 或 packages/contracts"
 msgstr "改源：index.css 或 packages/contracts"
+
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "改用绑定码"
+msgstr "改用绑定码"
 
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/catalog.tsx
@@ -6246,6 +6254,11 @@ msgstr "无法开启插件"
 msgid "无法开始统计"
 msgstr "无法开始统计"
 
+#: src/app/settings/channels/AddBotDialog.tsx
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法忽略"
+msgstr "无法忽略"
+
 #: src/app/settings/TitleRulesSection.tsx
 msgid "无法恢复标题规则"
 msgstr "无法恢复标题规则"
@@ -6313,6 +6326,11 @@ msgstr "无法移除聊天"
 #: src/app/settings/DevicesSection.tsx
 msgid "无法移除设备"
 msgstr "无法移除设备"
+
+#: src/app/settings/channels/AddBotDialog.tsx
+#: src/app/settings/channels/BotDetail.tsx
+msgid "无法绑定"
+msgstr "无法绑定"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法解绑"
@@ -6808,10 +6826,6 @@ msgstr "未检测到"
 #: src/app/design/components/InputsChapter.tsx
 msgid "未登录"
 msgstr "未登录"
-
-#: src/app/settings/channels/BotDetail.tsx
-msgid "未绑定的账号发来的消息会被忽略"
-msgstr "未绑定的账号发来的消息会被忽略"
 
 #: src/app/design/patterns/KeyboardChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
@@ -8242,6 +8256,10 @@ msgstr "确认与输入"
 msgid "确认按钮写出结果"
 msgstr "确认按钮写出结果"
 
+#: src/app/settings/channels/shared.tsx
+msgid "确认是我"
+msgstr "确认是我"
+
 #: src/app/design/android/OverlayChapter.tsx
 msgid "确认框"
 msgstr "确认框"
@@ -8330,6 +8348,10 @@ msgstr "离线时 Web 端还能用吗？"
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "离线的地位"
 msgstr "离线的地位"
+
+#: src/app/settings/channels/BotDetail.tsx
+msgid "私聊机器人发一条消息即可在此确认，或使用绑定码"
+msgstr "私聊机器人发一条消息即可在此确认，或使用绑定码"
 
 #: src/app/settings/channels/shared.tsx
 msgid "私聊机器人发送 <0>{command}</0>"

@@ -4,7 +4,7 @@
  * with RUN_STARTED must end with RUN_FINISHED or RUN_ERROR and then be completed, otherwise the
  * client shows a spinner forever; that is why `finish` always runs, even after the circuit breaks.
  */
-import type { TurnStep } from '@riffet/plugin-api';
+import type { TurnStep, TurnToolIcon } from '@riffet/plugin-api';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 
 /** The endpoint counts UTF-8 bytes, not characters, and a CJK character is three. */
@@ -24,7 +24,7 @@ const TITLE_MAX_CHARS = 120;
 export interface CotEvent { event_type: string; content: string; timestamp: number }
 export interface CotHandle { cotId: string; messageId: string }
 
-type ToolIcon = 'search' | 'bash' | 'read' | 'write' | 'edit' | 'doc' | 'task' | 'default';
+type ToolIcon = TurnToolIcon;
 
 const STATUS_TEXT = {
   thinking: { zh_cn: '正在思考', en_us: 'Thinking' },
@@ -75,23 +75,64 @@ function truncate(text: string, max: number): string {
 }
 
 function toolIcon(name: string): ToolIcon {
-  switch (name.toLowerCase()) {
-    case 'bash': case 'shell': case 'run': case 'exec': case 'command': return 'bash';
-    case 'read': case 'ls': case 'cat': return 'read';
+  const lower = name.trim().toLowerCase();
+  switch (lower) {
+    case 'bash': case 'shell': case 'run': case 'exec': case 'execute': case 'terminal': case 'command': case 'git': return 'bash';
+    case 'read': case 'ls': case 'list': case 'cat': return 'read';
     case 'write': return 'write';
-    case 'edit': case 'multiedit': case 'patch': case 'apply_patch': return 'edit';
+    case 'edit': case 'multiedit': case 'patch': case 'apply_patch': case 'delete': case 'move': return 'edit';
     case 'grep': case 'glob': case 'find': case 'search': case 'websearch': case 'webfetch': case 'fetch': return 'search';
-    case 'task': case 'agent': return 'task';
-    default: return 'default';
+    case 'task': case 'agent': case 'explore': return 'task';
+    case 'plan': case 'document': return 'doc';
+    default: break;
   }
+  if (/calendar|日程/.test(lower)) return 'calendar';
+  if (/meeting|会议|vc[_-]/.test(lower)) return 'meeting';
+  if (/doc|sheet|wiki|bitable|drive|slide/.test(lower)) return 'doc';
+  return 'default';
 }
 
-function resultContent(output: string): unknown {
+function resultContent(output: string, icon?: ToolIcon): unknown {
   const text = fitJsonBytes(truncate(stripAnsi(output).trim(), RESULT_MAX_CHARS), RESULT_MAX_BYTES);
+  if (icon === 'task') return { type: 'text', text };
   if (/^[[{]/.test(text)) {
     try { JSON.parse(text); return { type: 'code', language: 'json', code: text }; } catch { /* plain text below */ }
   }
-  return text.split('\n').length > 3 ? { type: 'code', language: 'text', code: text } : { type: 'text', text };
+  if (text.split('\n').length > 3) return { type: 'code', language: 'text', code: text };
+  const prefix = icon === 'bash' && !text.startsWith('$ ') ? '$ ' : '';
+  return { type: 'text', text: `${prefix}${text}` };
+}
+
+const FENCE_LINE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+
+/** Tracks whether the currently open text/reasoning group ends inside an unclosed fenced code block. */
+class FenceTracker {
+  private fence?: { char: string; len: number };
+  private tail = '';
+
+  push(chunk: string): void {
+    const lines = (this.tail + chunk).split('\n');
+    this.tail = lines.pop() ?? '';
+    for (const line of lines) this.consume(line);
+  }
+
+  private consume(line: string): void {
+    const match = FENCE_LINE.exec(line);
+    if (!match) return;
+    const mark = match[1]!;
+    if (!this.fence) this.fence = { char: mark[0]!, len: mark.length };
+    else if (mark[0] === this.fence.char && mark.length >= this.fence.len && line.trim() === mark) this.fence = undefined;
+  }
+
+  /** Closing fence suffix to emit right before closing the group, or "" if balanced. */
+  closeSuffix(): string {
+    if (this.tail) { this.consume(this.tail); this.tail = ''; }
+    const suffix = this.fence ? `\n${this.fence.char.repeat(this.fence.len)}` : '';
+    this.fence = undefined;
+    return suffix;
+  }
+
+  reset(): void { this.fence = undefined; this.tail = ''; }
 }
 
 const event = (type: string, payload: unknown): CotEvent => ({ event_type: type, content: JSON.stringify(payload), timestamp: Date.now() });
@@ -105,7 +146,13 @@ export async function createCot(api: FeishuApi, target: CotTarget): Promise<CotH
     const data = await api.call('POST', '/open-apis/im/v1/message_cot', {
       query: { receive_id_type: 'chat_id' },
       // `reply_in_thread` requires a real origin message; without one the COT is a plain chat message.
-      body: { receive_id: target.chatId, ...(target.originMessageId ? { origin_message_id: target.originMessageId, reply_in_thread: true } : {}) },
+      body: {
+        receive_id: target.chatId,
+        enable_badge: true,
+        update_feed_rank: true,
+        cot_hidden: false,
+        ...(target.originMessageId ? { origin_message_id: target.originMessageId, reply_in_thread: true } : {}),
+      },
       label: 'cot-create',
     });
     return typeof data.cot_id === 'string' && typeof data.message_id === 'string' && data.cot_id && data.message_id
@@ -116,8 +163,8 @@ export async function createCot(api: FeishuApi, target: CotTarget): Promise<CotH
   }
 }
 
-/** 10001 "content too long" (or a malformed event): the rejection that a smaller request can fix. */
-const isOversized = (error: unknown): boolean => error instanceof FeishuApiError && error.code === 10001;
+/** `10001 … content too long`: the one rejection that splitting or shrinking can fix. */
+const isOversized = (error: unknown): boolean => error instanceof FeishuApiError && error.code === 10001 && /content too long/i.test(error.message);
 
 /** Cuts the longest string of an event's payload in half; undefined when nothing is left to cut. */
 function shrinkEvent(item: CotEvent): CotEvent | undefined {
@@ -180,6 +227,7 @@ export async function completeCot(api: FeishuApi, handle: CotHandle, reason: 'do
 
 interface StepProgress {
   kind: TurnStep['kind'];
+  icon?: ToolIcon;
   /** Text sent so far (UTF-16 length) / for a tool: whether its end was sent. */
   sent: number;
   /** Which group of this step is open or last used; a step re-opens under a new id after a tool cut it. */
@@ -203,8 +251,11 @@ export interface CotRunState {
 
 export type CotOutcome = 'done' | 'interrupted' | 'failed';
 
+const isPublicTextStep = (kind: TurnStep['kind']): boolean => kind === 'narration' || kind === 'plan';
+
 export class CotRun {
   private readonly progress = new Map<string, StepProgress>();
+  private readonly fences = new FenceTracker();
   private openGroup?: string;
   private queue: CotEvent[] = [];
   private chain: Promise<void> = Promise.resolve();
@@ -245,7 +296,7 @@ export class CotRun {
 
   private groupId(stepId: string, generation: number): string { return `${stepId}#${generation}`; }
 
-  /** Turns the difference between the steps already sent and these into events; `final` ends tools still open. */
+  /** Turns the difference between the steps already sent and these into events; `final` ends tools and thoughts still open. */
   sync(steps: readonly TurnStep[], final = false): void {
     if (this.finished || this.finishing) return;
     const events: CotEvent[] = [];
@@ -254,13 +305,16 @@ export class CotRun {
       if (step.kind === 'tool') {
         if (!progress) {
           this.closeGroup(events);
-          progress = { kind: 'tool', sent: 0, generation: 0, open: false, started: true, ended: false };
-          this.progress.set(step.id, progress);
           const label = (step.title ?? '').trim();
-          const name = label.split(/\s+/)[0] || 'tool';
-          events.push(event('TOOL_CALL_START', { toolCallId: step.id, icon: toolIcon(name), toolCallName: truncate(name, 80), title: truncate(label || name, TITLE_MAX_CHARS) }));
+          const name = (step.toolName ?? (label.split(/\s+/)[0] || 'tool')).trim() || 'tool';
+          const icon = step.toolIcon ?? toolIcon(name);
+          progress = { kind: 'tool', icon, sent: 0, generation: 0, open: false, started: true, ended: false };
+          this.progress.set(step.id, progress);
+          events.push(event('TOOL_CALL_START', { toolCallId: step.id, icon, toolCallName: truncate(name, 80), title: truncate(label || name, TITLE_MAX_CHARS) }));
         }
-        if (!progress.ended && (final || step.state !== 'running')) {
+        // For subagents, wait for the lane summary/output to arrive (or `final`) so we don't close early with an empty result.
+        const readyToEnd = final || (step.state !== 'running' && (progress.icon !== 'task' || step.state === 'failed' || Boolean(step.output?.trim())));
+        if (!progress.ended && readyToEnd) {
           this.closeGroup(events);
           progress.ended = true;
           events.push(event('TOOL_CALL_END', { toolCallId: step.id }));
@@ -270,28 +324,41 @@ export class CotRun {
             events.push(event('TOOL_CALL_RESULT', {
               messageId: `${step.id}-result`, toolCallId: step.id, role: 'tool',
               status: step.state === 'failed' ? 'error' : 'completed', ...(step.state === 'failed' ? { isError: true } : {}),
-              content: resultContent(shown),
+              content: resultContent(shown, progress.icon),
             }));
           }
         }
         continue;
       }
+      // Private model chain-of-thought stays off the COT wire: Feishu expands REASONING inline and counts TOOL_CALL as tool invocations.
+      if (step.kind === 'thought') continue;
       if (!progress) {
         progress = { kind: step.kind, sent: 0, generation: 0, open: false, started: false, ended: false };
         this.progress.set(step.id, progress);
       }
       if (step.text.length <= progress.sent) continue;
-      const reasoning = step.kind !== 'narration';
-      if (this.openGroup !== step.id) {
+      const rawDelta = step.text.slice(progress.sent);
+      const isOpening = this.openGroup !== step.id;
+      const cleaned = isOpening ? rawDelta.replace(/^(?:[ \t]*\n)+/, '') : rawDelta;
+      if (!cleaned) {
+        progress.sent = step.text.length;
+        continue;
+      }
+      const textToSend = step.kind === 'plan' && progress.sent === 0
+        ? `**${step.title || '计划'}**\n${cleaned}`
+        : cleaned;
+      if (isOpening) {
         this.closeGroup(events);
         // A step cut by a tool continues under a new id, so the client does not hoist it above the tool.
         if (progress.sent > 0) progress.generation += 1;
-        events.push(event(reasoning ? 'REASONING_MESSAGE_START' : 'TEXT_MESSAGE_START', { messageId: this.groupId(step.id, progress.generation), role: reasoning ? 'reasoning' : 'assistant' }));
+        this.fences.reset();
+        events.push(event('TEXT_MESSAGE_START', { messageId: this.groupId(step.id, progress.generation), role: 'assistant' }));
         progress.open = true;
         this.openGroup = step.id;
       }
-      for (const delta of chunkByBytes(step.text.slice(progress.sent))) {
-        events.push(event(reasoning ? 'REASONING_MESSAGE_CHUNK' : 'TEXT_MESSAGE_CONTENT', { messageId: this.groupId(step.id, progress.generation), delta }));
+      for (const delta of chunkByBytes(textToSend)) {
+        this.fences.push(delta);
+        events.push(event('TEXT_MESSAGE_CONTENT', { messageId: this.groupId(step.id, progress.generation), delta }));
       }
       progress.sent = step.text.length;
     }
@@ -303,9 +370,15 @@ export class CotRun {
     if (!id) return;
     const progress = this.progress.get(id);
     this.openGroup = undefined;
-    if (!progress) return;
+    if (!progress) { this.fences.reset(); return; }
+    const messageId = this.groupId(id, progress.generation);
+    const publicText = isPublicTextStep(progress.kind);
+    const suffix = this.fences.closeSuffix();
+    if (suffix) {
+      events.push(event(publicText ? 'TEXT_MESSAGE_CONTENT' : 'REASONING_MESSAGE_CHUNK', { messageId, delta: suffix }));
+    }
     progress.open = false;
-    events.push(event(progress.kind === 'narration' ? 'TEXT_MESSAGE_END' : 'REASONING_MESSAGE_END', { messageId: this.groupId(id, progress.generation) }));
+    events.push(event(publicText ? 'TEXT_MESSAGE_END' : 'REASONING_MESSAGE_END', { messageId }));
   }
 
   private push(...events: CotEvent[]): void {
@@ -336,12 +409,31 @@ export class CotRun {
       const events: CotEvent[] = [];
       this.closeGroup(events);
       for (const [id, progress] of this.progress) {
-        if (progress.kind === 'tool' && !progress.ended) { progress.ended = true; events.push(event('TOOL_CALL_END', { toolCallId: id })); }
+        if (progress.kind === 'tool' && progress.started && !progress.ended) {
+          progress.ended = true;
+          events.push(event('TOOL_CALL_END', { toolCallId: id }));
+          if (outcome !== 'done') {
+            events.push(event('TOOL_CALL_RESULT', {
+              messageId: `${id}-result`,
+              toolCallId: id,
+              role: 'tool',
+              status: 'error',
+              isError: true,
+              content: { type: 'text', text: outcome === 'interrupted' ? '已中断' : '失败' },
+            }));
+          }
+        }
       }
-      events.push(outcome === 'failed'
+      // Flush process events respecting the circuit breaker; then always force-send the run-closing event in its own batch.
+      if (this.failures >= BREAK_AFTER_FAILURES) {
+        this.queue = [];
+      } else {
+        this.queue.push(...events);
+        await this.flush(false);
+      }
+      this.queue.push(outcome === 'failed'
         ? event('RUN_ERROR', { threadId: this.threadId, runId: this.runId, message: truncate(message || '执行失败', 400) })
         : event('RUN_FINISHED', { threadId: this.threadId, runId: this.runId, status: outcome === 'interrupted' ? 'interrupted' : 'done' }));
-      this.queue.push(...events);
       await this.flush(true);
       await completeCot(this.api, this.handle, outcome === 'failed' ? 'error' : 'done');
       this.finished = true;

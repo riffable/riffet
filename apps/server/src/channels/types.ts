@@ -8,7 +8,7 @@ import type { ChannelKind, LocalizedText } from '../../../../packages/contracts/
 export type {
   AccessRequestView, ActionReply, ChannelAccount, ChannelAccountIdentity, ChannelAddress, ChannelCardCapabilities, ChannelConnection, ChannelConnectionStatus, ChannelContext, ChannelFieldSpec, ChannelKind, ChannelProviderHints, ChannelProviderMeta, CommandPanelView,
   ImChannelProvider, InboundAction, InboundAttachment, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView,
-  ProviderHealth, ProviderRegistration, ReplyAnchor, SentRef, SurfaceState, TurnFooter, TurnStep, TurnSurface, TurnView,
+  ProviderHealth, ProviderRegistration, ReplyAnchor, SentRef, SurfaceState, TurnFooter, TurnStep, TurnSubagent, TurnSurface, TurnToolIcon, TurnView,
 } from '@riffet/plugin-api';
 
 /** A platform as the core uses it: the provider with the declaration id and title its accounts are stored under. */

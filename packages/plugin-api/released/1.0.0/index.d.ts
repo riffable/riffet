@@ -319,6 +319,17 @@ export interface GatewayModelsRequest {
     /** Read the standard model directory of this protocol at `baseUrl` (its path, key header and entry shape); absent means `GET /v1/models`. */
     protocol?: GatewayProtocol;
 }
+export interface GatewayTextRequest {
+    url: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    maxBytes?: number;
+    signal?: AbortSignal;
+}
+export interface GatewayTextResponse {
+    status: number;
+    text: string;
+}
 export interface PluginHost {
     readonly id: PluginManifest['id'];
     /** Bounded, attributed host logs; implementations redact configured secrets before persisting. */
@@ -344,6 +355,8 @@ export interface PluginHost {
     gateway: {
         /** Throws on an unreachable or rejecting gateway; an empty directory is an empty list. */
         fetchModels(request: GatewayModelsRequest): Promise<ModelInfo[]>;
+        /** Read-only HTTP GET to an authorized gateway endpoint (no redirects, bounded size). */
+        fetchText?(request: GatewayTextRequest): Promise<GatewayTextResponse>;
         /** `baseUrl` with a version segment, unless it already ends in one. */
         baseUrl(url: string, segment?: string): string;
         /** `url` without a trailing version segment. */

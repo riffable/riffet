@@ -1,4 +1,5 @@
 import type { NativeInteraction, NativeStatus, Run } from '../../../../packages/contracts/src/index.js';
+import type { TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
 import { accountRules, chatKey, effectiveRules } from './bindings.js';
 import { followSession } from './follow.js';
@@ -6,7 +7,7 @@ import { isTerminalRun, projectTurn } from './projector.js';
 import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelModelPicker } from './model-picker.js';
 import {
-  errorMessage, MIB, MODEL_NAMES_FINAL_WAIT_MS, PERSIST_EVERY_MS, PUSH_DELAY_MS,
+  errorMessage, KIB, MIB, MODEL_NAMES_FINAL_WAIT_MS, PERSIST_EVERY_MS, PUSH_DELAY_MS,
   type ChannelSharedState, type SessionFollow, type Tracker,
 } from './shared.js';
 import type { ChannelAddress, ChannelConnection, InteractionView, ReplyAnchor, TurnSurface, TurnView } from './types.js';
@@ -69,8 +70,10 @@ export class ChannelTurnTracker {
           rows: () => { for (const id of created.trackers) { const item = this.state.trackers.get(id); if (item) this.schedule(item); } },
           status: status => this.onStatus(created, status),
           context: context => {
+            const next = context && context.size > 0 && context.used > 0 ? { used: context.used, size: context.size } : undefined;
             const percent = context && context.size > 0 ? Math.max(0, Math.min(100, Math.round(context.used / context.size * 100))) : undefined;
-            if (percent === created.contextPercent) return;
+            if (percent === created.contextPercent && next?.used === created.context?.used && next?.size === created.context?.size) return;
+            created.context = next;
             created.contextPercent = percent;
             for (const id of created.trackers) { const item = this.state.trackers.get(id); if (item) this.schedule(item); }
           },
@@ -100,12 +103,22 @@ export class ChannelTurnTracker {
     const session = store.getSession(tracker.sessionId);
     const turn = timeline.outline(session.id, 'main', 10).turns.find(item => item.runId === run.id);
     const rows = turn ? timeline.page(session.id, 'main', { from: turn.startPos, rows: 500, bytes: MIB }).rows.filter(row => row.turn === turn.turn) : [];
+    const subagentRows = new Map<string, { rows: TimelineRow[]; truncated: boolean }>();
+    for (const row of rows) {
+      if (row.kind !== 'tool' || !row.subagent?.lane) continue;
+      if (!final && row.subagent.running) continue;
+      const page = timeline.page(session.id, row.subagent.lane, { before: Number.MAX_SAFE_INTEGER, rows: 24, bytes: 64 * KIB });
+      subagentRows.set(row.key, { rows: page.rows, truncated: page.hasBefore });
+    }
     const finalAnswer = final && turn && run.state === 'completed' ? timeline.turnText(session.id, turn.turn)?.answer : undefined;
+    const agentName = this.models.backendName(session);
     const modelName = this.models.modelName(session);
     const models = this.models.modelEntry(session)?.models;
-    const contextPercent = this.state.follows.get(session.id)?.contextPercent;
+    const follow = this.state.follows.get(session.id);
+    const context = follow?.context;
+    const contextPercent = follow?.contextPercent;
     const redactions: OutboundRedaction['hits'] = {};
-    const view = projectTurn({ redactions, session, run, rows, source: tracker.source, root: this.state.projectOf(session.projectId)?.cwd, waiting: this.state.follows.get(session.id)?.waiting, stopRef: tracker.stopRef, card: this.cardOf(tracker.address), ...(modelName ? { modelName } : {}), ...(models?.length ? { models } : {}), ...(contextPercent !== undefined ? { contextPercent } : {}), ...(finalAnswer ? { finalAnswer } : {}) });
+    const view = projectTurn({ redactions, session, run, rows, ...(subagentRows.size ? { subagentRows } : {}), source: tracker.source, root: this.state.projectOf(session.projectId)?.cwd, waiting: follow?.waiting, stopRef: tracker.stopRef, card: this.cardOf(tracker.address), ...(agentName ? { agentName } : {}), ...(modelName ? { modelName } : {}), ...(models?.length ? { models } : {}), ...(context ? { context } : {}), ...(contextPercent !== undefined ? { contextPercent } : {}), ...(finalAnswer ? { finalAnswer } : {}) });
     if (final) logOutboundRedaction('im', session.id, redactions);
     return view;
   }
@@ -155,6 +168,14 @@ export class ChannelTurnTracker {
     try {
       await this.state.deps.ingest.read(tracker.sessionId)?.catch(() => undefined);
       await this.state.deps.timeline.ready(tracker.sessionId, 'main').catch(() => undefined);
+      try {
+        const turn = this.state.deps.timeline.outline(tracker.sessionId, 'main', 10).turns.find(item => item.runId === tracker.runId);
+        if (turn) {
+          const rows = this.state.deps.timeline.page(tracker.sessionId, 'main', { from: turn.startPos, rows: 500, bytes: MIB }).rows.filter(row => row.turn === turn.turn);
+          const lanes = [...new Set(rows.flatMap(row => row.kind === 'tool' && row.subagent?.lane ? [row.subagent.lane] : []))];
+          if (lanes.length) await Promise.allSettled(lanes.map(lane => this.state.deps.timeline.ready(tracker.sessionId, lane)));
+        }
+      } catch { /* best-effort subagent lane catch-up */ }
       try {
         const loading = this.models.modelEntry(this.state.deps.store.getSession(tracker.sessionId))?.loading;
         if (loading) {

@@ -6,7 +6,7 @@
  * `standard_icon` tokens are limited to ones confirmed in Feishu's official list: an unknown token
  * in a header or button fails the whole card (200621), and no icon is better than a guess.
  */
-import type { AccessRequestView, CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnView } from '@riffet/plugin-api';
+import type { AccessRequestView, CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnSubagent, TurnView } from '@riffet/plugin-api';
 import { renderMarkdown, type CardElement, type TableMode } from './markdown.js';
 import { HERO, SUB, STRONG, buttonRow, callbackValue, card as kitCard, commandGroup, md, note, oneLine, plain, safe, select, selectBlock, simpleCard, surface, type Card, type CallbackValue } from './kit.js';
 
@@ -22,6 +22,7 @@ const NAME_MAX = 100;
 
 const ICON_LOADING = { tag: 'standard_icon', token: 'loading_outlined', color: 'grey' };
 const ICON_STOP = { tag: 'standard_icon', token: 'stop_outlined' };
+const ICON_CHEVRON = { tag: 'standard_icon', token: 'down_outlined', color: 'grey', size: '14px 14px' };
 
 const byteLength = (value: unknown): number => Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
 const grey = note;
@@ -58,6 +59,19 @@ export function formatElapsed(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** Compact token count: 850 → "850", 5200 → "5.2k", 200000 → "200k", 1000000 / 1048576 → "1M". */
+export function formatTokens(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '0';
+  if (n < 1000) return String(Math.round(n));
+  if (n < 999_500) {
+    const k = n / 1000;
+    const text = k >= 100 ? String(Math.round(k)) : k.toFixed(1).replace(/\.0$/, '');
+    return `${text}k`;
+  }
+  const m = n / 1_000_000;
+  return `${m.toFixed(1).replace(/\.0$/, '')}M`;
 }
 
 // ── The answer, at the degrade level the surface has reached ──
@@ -102,16 +116,35 @@ const greyText = (text: string, align?: 'right'): CardElement => ({
   tag: 'markdown', content: `<font color='grey'>${text}</font>`, text_size: 'notation', ...(align ? { text_align: align } : {}),
 });
 
-/** Model on the left; changes, context use and elapsed time on the right. Either side may be absent. */
+function formatContext(footer: TurnView['footer']): string | undefined {
+  if (footer.context && footer.context.size > 0 && footer.context.used > 0) {
+    const pct = Math.min(100, Math.round((footer.context.used / footer.context.size) * 100));
+    const color = pct >= 95 ? 'red' : pct >= 80 ? 'orange' : 'grey';
+    const text = `${formatTokens(footer.context.used)}/${formatTokens(footer.context.size)}${pct >= 50 ? ` (${pct}%)` : ''}`;
+    return `<font color='${color}'>${text}</font>`;
+  }
+  if (footer.contextPercent !== undefined) {
+    const pct = Math.min(100, Math.max(0, Math.round(footer.contextPercent)));
+    const color = pct >= 95 ? 'red' : pct >= 80 ? 'orange' : 'grey';
+    return `<font color='${color}'>上下文 ${pct}%</font>`;
+  }
+  return undefined;
+}
+
+/** Agent and model on the left; changes, context use and elapsed time on the right. Either side may be absent. */
 function footerElement(view: TurnView): CardElement | undefined {
   const { footer: shown } = view.card;
   const { footer } = view;
-  const left = shown.model && footer.model ? oneLine([footer.model, ...(footer.modelMarks ?? [])].join(' · '), 120) : '';
+  const agent = footer.agent && !footer.model?.toLowerCase().startsWith(footer.agent.toLowerCase()) ? footer.agent : undefined;
+  const left = shown.model && (agent || footer.model)
+    ? oneLine([agent, footer.model, ...(footer.modelMarks ?? [])].filter(Boolean).join(' · '), 120)
+    : '';
   const right: string[] = [];
   if (shown.changes && footer.changes && (footer.changes.added || footer.changes.removed)) {
     right.push(`<font color='green'>+${footer.changes.added}</font> <font color='red'>−${footer.changes.removed}</font>`);
   }
-  if (shown.context && footer.contextPercent !== undefined) right.push(`<font color='grey'>上下文 ${Math.round(footer.contextPercent)}%</font>`);
+  const contextText = shown.context ? formatContext(footer) : undefined;
+  if (contextText) right.push(contextText);
   if (shown.elapsed && footer.elapsedMs !== undefined) right.push(`<font color='grey'>${formatElapsed(footer.elapsedMs)}</font>`);
   const rightText = right.join("<font color='grey'> · </font>");
   if (!left && !rightText) return undefined;
@@ -122,7 +155,109 @@ function footerElement(view: TurnView): CardElement | undefined {
   return { tag: 'column_set', flex_mode: 'none', background_style: 'default', horizontal_spacing: 'default', columns };
 }
 
-function trailingElements(view: TurnView, hasContent: boolean): CardElement[] {
+const MAX_SUBAGENTS_SHOWN = 10;
+const MAX_SUBAGENT_PANEL_BYTES = 4000;
+
+function subagentStatusText(state: TurnSubagent['state']): string {
+  switch (state) {
+    case 'failed': return "<font color='red'>失败</font>";
+    case 'cancelled': return "<font color='orange'>已中断</font>";
+    case 'running': return "<font color='grey'>进行中</font>";
+    default: return "<font color='grey'>已完成</font>";
+  }
+}
+
+/**
+ * Default-collapsed subagent summary embedded on the final answer card: zero extra messages,
+ * minimalist grey typography (`↳` tool trails), and omitted under `'single'` / `'window'` or
+ * when oversized so it never crowds out or breaks the answer body.
+ */
+function subagentsPanel(view: TurnView, mode: AnswerMode): CardElement | undefined {
+  const list = view.subagents;
+  if (RUNNING.has(view.status) || mode === 'single' || mode === 'window' || !list?.length) return undefined;
+
+  let doneCount = 0;
+  let failedCount = 0;
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  for (const item of list) {
+    if (item.state === 'done') doneCount += 1;
+    else if (item.state === 'failed') failedCount += 1;
+    if (item.changes) { totalAdded += item.changes.added; totalRemoved += item.changes.removed; }
+  }
+
+  let headerText: string;
+  if (list.length === 1) {
+    const only = list[0]!;
+    const prefix = only.type && !only.title.toLowerCase().startsWith(only.type.toLowerCase()) ? `${only.type} · ` : '';
+    const bits = [
+      `子任务 · ${prefix}${oneLine(only.title, 42)}`,
+      only.state === 'failed' ? '失败' : only.state === 'cancelled' ? '已中断' : undefined,
+      only.steps ? `${only.steps} 步` : undefined,
+      only.elapsedMs !== undefined && only.elapsedMs >= 1000 ? formatElapsed(only.elapsedMs) : undefined,
+    ].filter(Boolean);
+    headerText = safe(bits.join(' · '), 100);
+  } else {
+    const bits = [
+      `子任务 · ${doneCount}/${list.length} 完成`,
+      failedCount ? `${failedCount} 失败` : undefined,
+      totalAdded || totalRemoved ? `+${totalAdded} −${totalRemoved}` : undefined,
+    ].filter(Boolean);
+    headerText = safe(bits.join(' · '), 100);
+  }
+
+  const active = list.filter(item => item.state !== 'done');
+  const completed = list.filter(item => item.state === 'done');
+  const remain = Math.max(0, MAX_SUBAGENTS_SHOWN - active.length);
+  const shown = list.length <= MAX_SUBAGENTS_SHOWN
+    ? list
+    : [...active.slice(0, MAX_SUBAGENTS_SHOWN), ...(remain > 0 ? completed.slice(-remain) : [])];
+  const hiddenCount = list.length - shown.length;
+
+  const lines: string[] = [];
+  const numbered = shown.length > 1 || hiddenCount > 0;
+  shown.forEach((item, index) => {
+    const prefix = item.type && !item.title.toLowerCase().startsWith(item.type.toLowerCase()) ? `${item.type} · ` : '';
+    const title = safe(`${prefix}${item.title}`, 80);
+    const meta: string[] = [subagentStatusText(item.state)];
+    if (item.model) meta.push(`<font color='grey'>${safe(item.model, 40)}</font>`);
+    if (item.steps) meta.push(`<font color='grey'>${item.steps} 步</font>`);
+    if (item.elapsedMs !== undefined && item.elapsedMs >= 1000) meta.push(`<font color='grey'>${formatElapsed(item.elapsedMs)}</font>`);
+    if (item.changes && (item.changes.added || item.changes.removed)) {
+      meta.push(`<font color='green'>+${item.changes.added}</font> <font color='red'>−${item.changes.removed}</font>`);
+    }
+    const label = numbered ? `${index + 1}. ${title}` : title;
+    lines.push(`**${label}**　${meta.join("<font color='grey'> · </font>")}`);
+    if (item.recentTools?.length) {
+      const trail = item.recentTools.slice(-4).map(tool => safe(tool, 48)).join(' → ');
+      lines.push(`<font color='grey'>↳ ${trail}</font>`);
+    }
+  });
+  if (hiddenCount > 0) {
+    const hiddenLabel = active.length > MAX_SUBAGENTS_SHOWN ? `其余 ${hiddenCount} 个已省略` : `其余 ${hiddenCount} 个已完成`;
+    lines.push(`<font color='grey'>${hiddenLabel}</font>`);
+  }
+
+  const panel: CardElement = {
+    tag: 'collapsible_panel',
+    expanded: false,
+    background_color: 'default',
+    header: {
+      title: { tag: 'markdown', content: `<font color='grey'>${headerText}</font>` },
+      icon: ICON_CHEVRON,
+      icon_position: 'follow_text',
+      icon_expanded_angle: -180,
+      vertical_align: 'center',
+      padding: '2px 0px 2px 0px',
+    },
+    vertical_spacing: '0px',
+    padding: '0px 0px 0px 0px',
+    elements: [{ tag: 'markdown', content: lines.join('\n'), text_size: 'notation' }],
+  };
+  return byteLength(panel) <= MAX_SUBAGENT_PANEL_BYTES ? panel : undefined;
+}
+
+function trailingElements(view: TurnView, hasContent: boolean, mode: AnswerMode): CardElement[] {
   if (RUNNING.has(view.status)) {
     const columns: CardElement[] = [{
       tag: 'column', width: 'weighted', weight: 1, vertical_align: 'center',
@@ -139,16 +274,18 @@ function trailingElements(view: TurnView, hasContent: boolean): CardElement[] {
   const status = view.status === 'failed'
     ? [{ tag: 'markdown', content: `<font color='red'>${oneLine(view.error ? `失败：${view.error}` : '失败', 300)}</font>` }]
     : view.status === 'completed' ? [] : [grey('已中断')];
+  const panel = subagentsPanel(view, mode);
   const footer = footerElement(view);
-  const body = [...status, ...(footer ? [footer] : [])];
-  return body.length && (hasContent || status.length) ? [{ tag: 'hr' }, ...body] : body;
+  const tail = [...status, ...(footer ? [footer] : [])];
+  const footerPart = tail.length && (hasContent || Boolean(panel) || status.length) ? [{ tag: 'hr' }, ...tail] : tail;
+  return [...(panel ? [panel] : []), ...footerPart];
 }
 
 const headerOf = (view: TurnView) => view.card.header ? { title: oneLine(view.title, 60) || 'Riffet' } : undefined;
 
 export function turnCard(view: TurnView, mode: AnswerMode = 'native', answerOverride?: string): Card {
   const content = [...promptBlock(view), ...answerElements(answerOverride ?? view.answer, mode)];
-  return card([...content, ...trailingElements(view, content.length > 0)], headerOf(view));
+  return card([...content, ...trailingElements(view, content.length > 0, mode)], headerOf(view));
 }
 
 const tableCount = (elements: CardElement[]): number => elements.filter(element => element.tag === 'table').length;
@@ -225,7 +362,7 @@ function splitTable(element: CardElement, maxBytes: number): CardElement[] {
  */
 export function finalCards(view: TurnView, mode: AnswerMode = 'native'): Card[] {
   const lead = promptBlock(view);
-  const trail = trailingElements(view, lead.length > 0 || view.answer.trim().length > 0);
+  const trail = trailingElements(view, lead.length > 0 || view.answer.trim().length > 0, mode);
   const header = headerOf(view);
   const answer = answerElements(view.answer, mode).flatMap(element =>
     element.tag === 'markdown' ? splitMarkdown(element, CARD_SAFE_BYTES / 2) : element.tag === 'table' ? splitTable(element, CARD_SAFE_BYTES / 2) : [element]);

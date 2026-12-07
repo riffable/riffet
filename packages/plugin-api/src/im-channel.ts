@@ -104,12 +104,29 @@ export interface ActionReply {
   redraw?: InteractionView | ProjectPickerView | PanelView;
 }
 
+/** Canonical tool category a channel provider maps to its own icon set. */
+export type TurnToolIcon =
+  | 'read'
+  | 'write'
+  | 'edit'
+  | 'search'
+  | 'bash'
+  | 'doc'
+  | 'calendar'
+  | 'meeting'
+  | 'task'
+  | 'default';
+
 /** One step of the process, keyed by the timeline row it came from; text only ever grows. */
 export interface TurnStep {
   id: string;
   kind: 'thought' | 'narration' | 'tool' | 'plan';
-  /** Tool: its one-line label ("Read src/app.ts"); plan: "计划". */
+  /** Tool: its one-line label ("Read · src/app.ts"); plan: "计划". */
   title?: string;
+  /** Tool: short verb or canonical tool name ("Read", "Run", "Agent"), separate from its target detail. */
+  toolName?: string;
+  /** Tool: canonical icon hint derived from the tool's structured kind. */
+  toolIcon?: TurnToolIcon;
   text: string;
   state: 'running' | 'done' | 'failed';
   /** Tool output, already trimmed and redacted by the core. */
@@ -118,15 +135,38 @@ export interface TurnStep {
 
 /** What the card's footer may show; the provider lays it out and `card.footer` picks the parts. */
 export interface TurnFooter {
+  /** The Agent's display name ("Claude Code", "Cursor", "Codex"). */
+  agent?: string;
   /** The model's display name ("Opus 5.5"), never the raw selection string. */
   model?: string;
   /** Marks of the model selection worth showing beside it: "fast", an effort like "high". */
   modelMarks?: string[];
   elapsedMs?: number;
+  /** Context window use in tokens, when the backend reports it. */
+  context?: { used: number; size: number };
   /** Context window use, 0-100, when the backend reports it. */
   contextPercent?: number;
   /** Lines added / removed by the turn's edits, when it made any. */
   changes?: { added: number; removed: number };
+}
+
+/** Summary of one subagent spawned during the turn, for COT details and card disclosure. */
+export interface TurnSubagent {
+  id: string;
+  /** Display name or short task description ("Inspect workspace layout and skills"). */
+  title: string;
+  /** Subagent role or type when reported ("explore", "general", "plan"). */
+  type?: string;
+  /** Model display name or id used by the subagent, when reported. */
+  model?: string;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  /** Number of steps/rows recorded on the subagent's lane, when available. */
+  steps?: number;
+  elapsedMs?: number;
+  /** Net lines added / removed by the subagent's edits, when it made any. */
+  changes?: { added: number; removed: number };
+  /** Recent key tool calls inside the subagent (compact one-line labels, bounded). */
+  recentTools?: string[];
 }
 
 /** Everything a provider needs to draw one turn. Rebuilt whole on every change; providers diff. */
@@ -139,6 +179,8 @@ export interface TurnView {
   source: 'channel' | 'other-client';
   prompt?: string;
   steps: TurnStep[];
+  /** Subagents spawned during this turn, in appearance order; absent when none. */
+  subagents?: TurnSubagent[];
   /** Markdown. */
   answer: string;
   error?: string;

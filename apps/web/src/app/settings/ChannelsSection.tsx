@@ -38,7 +38,7 @@ export function ChannelsSection() {
   }, [revision, t]);
 
   // The list's "待完成 N 项" needs each bot's checks; they are few, so each is read as it appears or changes.
-  const watched = useMemo(() => state?.accounts.map((account) => `${account.id}:${account.status.state}:${account.enabled}`).join(',') ?? '', [state]);
+  const watched = useMemo(() => state?.accounts.map((account) => `${account.id}:${account.status.state}:${account.enabled}:${Boolean(account.status.lastEventAt)}`).join(',') ?? '', [state]);
   useEffect(() => {
     const controller = new AbortController();
     for (const account of state?.accounts ?? []) {

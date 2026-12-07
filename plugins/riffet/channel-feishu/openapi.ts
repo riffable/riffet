@@ -42,8 +42,8 @@ export class FeishuApiError extends Error {
   isRateLimit(): boolean { return this.httpStatus === 429 || this.code === 230020; }
   isCardElementLimit(): boolean { return this.code !== undefined && CARD_LIMIT_CODES.has(this.code) && ELEMENT_LIMIT.test(this.text()); }
   isCardTableLimit(): boolean { return this.code !== undefined && CARD_LIMIT_CODES.has(this.code) && TABLE_LIMIT.test(this.text()); }
-  /** 200800 is wrapped in 230099 like the limits, but is no size problem. */
-  isCardBuildFailure(): boolean { return this.code === 230099 && BUILD_FAILURE.test(this.text()); }
+  /** 200800 is wrapped in 230099 like the limits, but is no size problem. 200621 is an invalid card icon/header token. */
+  isCardBuildFailure(): boolean { return (this.code === 230099 && BUILD_FAILURE.test(this.text())) || this.code === 200621; }
   isInvalidImageKey(): boolean { return (this.code === 230099 || this.code === 200570) && BAD_IMAGE_KEY.test(this.text()); }
   /** Whether trying again later could work; a malformed payload never will. */
   isTransient(): boolean { return this.isRateLimit() || this.httpStatus >= 500 || this.httpStatus === 0; }

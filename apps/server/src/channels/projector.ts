@@ -1,11 +1,12 @@
 import { catalogEntry, catalogParams, paramKind, parseSelection, resolveCatalogSelection, type ModelInfo, type ModelParam, type Run, type Session } from '../../../../packages/contracts/src/index.js';
 import type { TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import { contentDiffStats } from '../../../../packages/timeline/src/lineDiff.js';
-import { stripRoot, toolDataKind, toolTitleOf } from '../../../../packages/timeline/src/toolTitle.js';
+import { describeToolRow, type ToolRowPresentation } from '../../../../packages/timeline/src/toolPresentation.js';
+import { stripRoot } from '../../../../packages/timeline/src/toolTitle.js';
 import { isRecord, str } from '../../../../packages/timeline/src/values.js';
 import { mergeRedactionHits, redactOutbound, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
-import type { ModelPickerView, TurnFooter, TurnStep, TurnView } from './types.js';
+import type { ModelPickerView, TurnFooter, TurnStep, TurnSubagent, TurnToolIcon, TurnView } from './types.js';
 
 /*
  * Folds the timeline rows of one turn into the platform-free `TurnView` every provider draws
@@ -23,6 +24,8 @@ export interface ProjectInput {
   run: Run;
   /** The turn's rows in order; empty while the run is still queued. */
   rows: TimelineRow[];
+  /** Bounded recent rows of each subagent lane, keyed by the parent tool row's `key`. */
+  subagentRows?: ReadonlyMap<string, { rows: TimelineRow[]; truncated?: boolean }>;
   source: TurnView['source'];
   /** The project directory, stripped from paths in tool titles and output. */
   root?: string;
@@ -33,12 +36,16 @@ export interface ProjectInput {
   stopRef?: string;
   /** The bot's merged card options, read when the view is built. */
   card: ChannelCardOptions;
+  /** The Agent's display name ("Claude Code", "Cursor", "Codex"). */
+  agentName?: string;
   /** The selection's display name from the model catalog, when it is known. */
   modelName?: string;
   /** The cached catalog, so a native variant id in the session's model shows its effort. */
   models?: ModelInfo[];
   /** Filled with the credential redactions of this view (`settings/outbound-redaction.ts`) when given. */
   redactions?: OutboundRedaction['hits'];
+  /** Latest `used` / `size` tokens of the context meter, when reported. */
+  context?: { used: number; size: number };
   /** Latest `used / size` of the context meter, in percent. */
   contextPercent?: number;
   now?: number;
@@ -74,6 +81,145 @@ function toolState(row: Extract<TimelineRow, { kind: 'tool' }>): TurnStep['state
 
 function planText(entries: Record<string, unknown>[]): string {
   return entries.map(entry => `${entry.status === 'completed' ? '[x]' : '[ ]'} ${str(entry.content) ?? str(entry.step) ?? ''}`.trimEnd()).join('\n');
+}
+
+function toolStepIcon(p: ToolRowPresentation, rawName: string): TurnToolIcon {
+  if (p.verb === 'Write') return 'write';
+  switch (p.icon) {
+    case 'read': return 'read';
+    case 'edit': case 'delete': case 'move': return 'edit';
+    case 'search': case 'fetch': return 'search';
+    case 'execute': case 'git': return 'bash';
+    case 'agent': return 'task';
+    case 'plan': case 'message': return 'doc';
+    default: break;
+  }
+  const haystack = `${rawName} ${p.primary}`;
+  if (/calendar|日程/i.test(haystack)) return 'calendar';
+  if (/meeting|会议|vc[_-]/i.test(haystack)) return 'meeting';
+  if (/doc|sheet|wiki|bitable|drive|slide/i.test(haystack)) return 'doc';
+  return 'default';
+}
+
+function formatShortElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function projectSubagent(
+  row: Extract<TimelineRow, { kind: 'tool' }>,
+  presented: { toolName: string; toolIcon: TurnToolIcon; title: string },
+  childSample: { rows: readonly TimelineRow[]; truncated?: boolean } | undefined,
+  models: ModelInfo[] | undefined,
+  root: string | undefined,
+  terminal: boolean,
+  runState: Run['state'],
+  now: number,
+  redacted: (text: string) => string,
+): TurnSubagent {
+  const sub = row.subagent;
+  const rawInput = row.event.data.rawInput ?? row.event.data.input;
+  const input = isRecord(rawInput) ? rawInput : undefined;
+  const type = (sub?.subagentType ?? str(input?.subagent_type) ?? str(input?.type))?.trim() || undefined;
+  const fallbackTitle = presented.title.replace(/^Agent\s*·\s*/i, '').trim() || '子任务';
+  const rawTitle = (sub?.title ?? str(input?.description) ?? fallbackTitle).replace(/\s+/g, ' ').trim();
+  const title = redacted(clip(stripRoot(rawTitle, root), 100));
+  const rawModel = (sub?.model ?? str(input?.model))?.trim();
+  const model = rawModel
+    ? (catalogEntry(models ?? [], parseSelection(readSelection(models, rawModel)).model)?.name ?? parseSelection(rawModel).model)
+    : undefined;
+
+  let state: TurnSubagent['state'];
+  if (sub) {
+    if (sub.running) state = 'running';
+    else if (sub.status === 'failed') state = 'failed';
+    else if (sub.status === 'cancelled' || sub.status === 'interrupted') state = 'cancelled';
+    else state = 'done';
+  } else {
+    state = toolState(row);
+  }
+  if (terminal && state === 'running') state = runState === 'completed' ? 'done' : 'cancelled';
+
+  const startMs = Date.parse(sub?.startedAt ?? row.event.createdAt);
+  const endMs = state === 'running' ? now : Date.parse(sub?.endedAt ?? row.event.lastAt);
+  const subResult = isRecord(row.event.data.subagentResult) ? row.event.data.subagentResult : undefined;
+  const reportedMs = typeof subResult?.durationMs === 'number' && Number.isFinite(subResult.durationMs) && subResult.durationMs > 0 ? subResult.durationMs : undefined;
+  const elapsedMs = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs ? endMs - startMs : reportedMs;
+
+  let added = 0;
+  let removed = 0;
+  for (const change of sub?.changes ?? []) { added += change.added; removed += change.removed; }
+  const changes = added || removed ? { added, removed } : undefined;
+
+  const toolRows = (childSample?.rows ?? []).filter((child): child is Extract<TimelineRow, { kind: 'tool' }> => child.kind === 'tool');
+  const recentTools = toolRows.slice(-6).map(child => redacted(clip(projectToolStep(child.event.data, root).title, 80)));
+  // Only trust the tail sample's tool count when the child lane was not truncated; otherwise keep the lane's full row count.
+  const steps = !childSample?.truncated && toolRows.length > 0
+    ? toolRows.length
+    : (sub?.rows && sub.rows > 0 ? sub.rows : (toolRows.length > 0 ? toolRows.length : undefined));
+
+  return {
+    id: sub?.agentId || row.key,
+    title,
+    ...(type ? { type: redacted(clip(type, 32)) } : {}),
+    ...(model ? { model } : {}),
+    state,
+    ...(steps !== undefined ? { steps } : {}),
+    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(changes ? { changes } : {}),
+    ...(recentTools.length ? { recentTools } : {}),
+  };
+}
+
+function cleanSubagentOutput(raw: string | undefined): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const unwrapped = raw
+    .replace(/^response:\s*\n?/i, '')
+    .replace(/<response>\s*([\s\S]*?)\s*<\/response>/i, '$1')
+    .replace(/\n*Agent ID:\s*[^\n]+$/i, '')
+    .trim();
+  return unwrapped || undefined;
+}
+
+function formatSubagentCotOutput(sub: TurnSubagent, rawOutput: string | undefined, terminal: boolean): string {
+  const trimmed = cleanSubagentOutput(rawOutput);
+  // Mid-turn, wait until real child tool history or result text lands so we do not prematurely close the COT row with only metadata.
+  if (!terminal && !sub.recentTools?.length && !trimmed) return '';
+  const meta: string[] = [];
+  if (sub.model) meta.push(sub.model);
+  if (sub.steps) meta.push(`${sub.steps} 步`);
+  if (sub.elapsedMs !== undefined && sub.elapsedMs >= 1000) meta.push(formatShortElapsed(sub.elapsedMs));
+  if (sub.changes && (sub.changes.added || sub.changes.removed)) meta.push(`+${sub.changes.added} −${sub.changes.removed}`);
+  const lines: string[] = [];
+  if (meta.length) lines.push(meta.join(' · '));
+  for (const tool of (sub.recentTools ?? []).slice(-5)) lines.push(`· ${tool}`);
+  if (trimmed) lines.push(lines.length ? clip(trimmed, 300) : trimmed);
+  return lines.join('\n');
+}
+
+function projectToolStep(data: Record<string, unknown>, root: string | undefined): { toolName: string; toolIcon: TurnToolIcon; title: string } {
+  const p = describeToolRow(data, '工具调用', root);
+  const rawName = str(data.toolName) ?? str(data.name) ?? '';
+  const toolIcon = toolStepIcon(p, rawName);
+  if (p.verb === 'MCP') {
+    const toolName = p.primary || 'MCP';
+    const detail = p.secondary?.trim();
+    return { toolName, toolIcon, title: detail ? `${toolName} · ${detail}` : toolName };
+  }
+  const toolName = p.verb;
+  const detail = [
+    p.prefix,
+    p.primary,
+    p.secondary,
+    p.lineRange,
+    p.extraCommands ? `+${p.extraCommands}` : undefined,
+    p.extraFiles ? `+${p.extraFiles} files` : undefined,
+  ].filter(Boolean).join(' ').trim();
+  const title = detail && detail !== toolName ? `${toolName} · ${detail}` : toolName;
+  return { toolName, toolIcon, title };
 }
 
 /** A stored selection read through the catalog, so a flat native variant id keeps its effort and fast. */
@@ -175,30 +321,69 @@ export function projectTurn(input: ProjectInput): TurnView {
   // Everything a card shows leaves the server. Hits go to the caller's tally, so the finished turn is logged once.
   const redacted = (text: string) => { const result = redactOutbound(text); if (input.redactions) mergeRedactionHits(input.redactions, result.hits); return result.text; };
   const steps: TurnStep[] = [];
+  const subagents: TurnSubagent[] = [];
   const answers: Array<Extract<TimelineRow, { kind: 'assistant' }>> = [];
   const failures: string[] = [];
   let added = 0;
   let removed = 0;
   let edits = 0;
-  for (const row of rows) {
+  const now = input.now ?? Date.now();
+  const hasFinalAnswer = rows.some(row => row.kind === 'assistant' && row.phase === 'final_answer' && Boolean(row.text.trim()));
+  let lastContentIndex = -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === 'tool' || row.kind === 'plan' || (row.kind === 'assistant' && row.text.trim())) lastContentIndex = i;
+  }
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     switch (row.kind) {
       case 'thought':
         if (row.text.trim()) steps.push({ id: row.key, kind: 'thought', text: redacted(row.text), state: 'done' });
         break;
       case 'assistant':
         if (!row.text.trim()) break;
-        if (row.phase === 'commentary') steps.push({ id: row.key, kind: 'narration', text: redacted(row.text), state: 'done' });
-        else answers.push(row);
+        // Commentary is always narration; an unphased assistant row followed by later steps (or superseded by an explicit final_answer) is confirmed narration too.
+        if (row.phase === 'commentary' || (row.phase === undefined && (hasFinalAnswer || i < lastContentIndex))) {
+          steps.push({ id: row.key, kind: 'narration', text: redacted(row.text), state: 'done' });
+        } else {
+          answers.push(row);
+        }
         break;
       case 'tool': {
         const stats = toolDiffStats(session.id, row);
         if (stats) { added += stats.added; removed += stats.removed; edits += 1; }
-        const { title } = toolTitleOf(row.event.data, '工具调用', root);
-        const output = toolOutput(row);
-        const kind = toolDataKind(row.event.data);
-        const label = redacted(kind === 'agent' ? `子任务 · ${title}` : title);
+        const presented = projectToolStep(row.event.data, root);
+        const rawOutput = toolOutput(row);
+        const clippedOutput = rawOutput ? redacted(clip(stripRoot(rawOutput, root), OUTPUT_LIMIT)) : undefined;
+        if (row.subagent || presented.toolIcon === 'task') {
+          const sub = projectSubagent(row, presented, input.subagentRows?.get(row.key), input.models, root, terminal, run.state, now, redacted);
+          subagents.push(sub);
+          const prefix = sub.type && !sub.title.toLowerCase().startsWith(sub.type.toLowerCase()) ? `${sub.type} · ` : '';
+          const title = `Agent · ${prefix}${sub.title}`;
+          const summaryOutput = formatSubagentCotOutput(sub, clippedOutput, terminal);
+          steps.push({
+            id: row.key,
+            kind: 'tool',
+            title,
+            toolName: 'Agent',
+            toolIcon: 'task',
+            text: '',
+            state: sub.state === 'running' ? 'running' : sub.state === 'failed' ? 'failed' : 'done',
+            ...(summaryOutput ? { output: summaryOutput } : {}),
+          });
+          break;
+        }
         // Clipped before redaction so a huge output is not scanned whole on every push.
-        steps.push({ id: row.key, kind: 'tool', title: label, text: '', state: toolState(row), ...(output ? { output: redacted(clip(stripRoot(output, root), OUTPUT_LIMIT)) } : {}) });
+        steps.push({
+          id: row.key,
+          kind: 'tool',
+          title: redacted(presented.title),
+          toolName: redacted(presented.toolName),
+          toolIcon: presented.toolIcon,
+          text: '',
+          state: toolState(row),
+          ...(clippedOutput ? { output: clippedOutput } : {}),
+        });
         break;
       }
       case 'plan':
@@ -215,9 +400,10 @@ export function projectTurn(input: ProjectInput): TurnView {
   if (!terminal && last && last.kind !== 'tool' && last.kind !== 'plan') last.state = 'running';
   if (terminal) for (const step of steps) if (step.state === 'running') step.state = 'done';
 
-  // Mid-turn, a phase-less assistant row followed by more rows is interim narration, not the answer yet.
-  const plain = answers.findLast(row => row.phase === undefined);
-  const streamed = (answers.findLast(row => row.phase === 'final_answer') ?? (terminal || plain === rows.at(-1) ? plain : undefined))?.text ?? '';
+  // When COT owns the process surface, hold a trailing unphased assistant row until turn end so we do not open the answer card prematurely on interim narration.
+  const explicitFinal = answers.findLast(row => row.phase === 'final_answer');
+  const trailingPlain = answers.findLast(row => row.phase === undefined);
+  const streamed = (explicitFinal ?? (terminal || !input.card.process ? trailingPlain : undefined))?.text ?? '';
   // Only a finished turn has a settled answer; an interrupted one keeps what was streamed, never the thoughts.
   const answer = redacted(run.state === 'completed' && input.finalAnswer?.trim() ? input.finalAnswer : streamed);
   const error = run.state === 'completed' ? undefined : redacted(run.error ?? failures.at(-1) ?? '').trim() || undefined;
@@ -227,16 +413,18 @@ export function projectTurn(input: ProjectInput): TurnView {
   const selection = session.model ? parseSelection(readSelection(input.models, session.model)) : undefined;
   const marks = selection ? modelMarks(selection.params) : [];
   const footer: TurnFooter = {
+    ...(input.agentName ? { agent: input.agentName } : {}),
     ...(selection?.model ? { model: input.modelName ?? selection.model } : {}),
     ...(marks.length ? { modelMarks: marks } : {}),
     ...(Number.isFinite(elapsedMs) ? { elapsedMs } : {}),
+    ...(input.context && input.context.size > 0 && input.context.used > 0 ? { context: input.context } : {}),
     ...(input.contextPercent !== undefined ? { contextPercent: input.contextPercent } : {}),
     ...(edits ? { changes: { added, removed } } : {}),
   };
   return {
     sessionId: session.id, runId: run.id, title: session.displayTitle ?? session.title, status, source: input.source,
     ...(input.source === 'other-client' ? { prompt: clip(run.prompt, PROMPT_LIMIT) } : {}),
-    steps, answer, ...(error ? { error } : {}),
+    steps, ...(subagents.length ? { subagents } : {}), answer, ...(error ? { error } : {}),
     card: input.card, footer,
     ...(!terminal && input.stopRef ? { stopRef: input.stopRef } : {}),
   };
