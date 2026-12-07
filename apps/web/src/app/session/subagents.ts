@@ -277,7 +277,11 @@ export class NativeJobStore {
 export interface SubagentTarget { toolCallId: string; running?: boolean; event?: WorkbenchEvent; }
 
 /** Opens a subagent's own transcript in a dialog when the conversation can provide one. */
-export interface SubagentRenderer { open: (target: SubagentTarget) => void; }
+export interface SubagentRenderer {
+  open: (target: SubagentTarget) => void;
+  /** The subagent shown beside the conversation, whose row there is marked as the one on screen. */
+  current?: string | undefined;
+}
 
 export const SubagentContext = createContext<SubagentRenderer | null>(null);
 export const SubagentStoreContext = createContext<SubagentStore | null>(null);

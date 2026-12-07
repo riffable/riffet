@@ -10,6 +10,8 @@ export const DOCK_MIN = 160, DOCK_MAX = 560, DOCK_DEFAULT = 280;
 /** The defaults are the widths the layout's breakpoints were drawn for. */
 export const SIDEBAR_MIN = 208, SIDEBAR_MAX = 400, SIDEBAR_DEFAULT = 280;
 export const PANEL_MIN = 320, PANEL_MAX = 720, PANEL_DEFAULT = 380;
+/** A subagent's transcript opened beside the conversation rather than over it. */
+export const SUBAGENT_MIN = 400, SUBAGENT_MAX = 760, SUBAGENT_DEFAULT = 480;
 /** Whatever width was stored, the sidebar never takes more of the window than this. */
 const SIDEBAR_SHARE = 0.4;
 /** On tall portrait displays, let the bottom shell dock grow up to 60% of the viewport height. */
@@ -39,10 +41,10 @@ export function sidebarMaxWidth() {
  * Pane widths reach the layout as CSS variables on the root, so a drag restyles the panes each
  * frame without rendering the workbench; the store only learns the width once the drag settles.
  */
-export function paintPaneWidth(pane: 'sidebar' | 'panel', width: number) {
+export function paintPaneWidth(pane: 'sidebar' | 'panel' | 'subagent', width: number) {
   const style = document.documentElement.style;
   if (pane === 'sidebar') style.setProperty('--sidebar-w', `min(${width}px, ${SIDEBAR_SHARE * 100}vw)`);
-  else style.setProperty('--panel-w', `${width}px`);
+  else style.setProperty(pane === 'panel' ? '--panel-w' : '--subagent-w', `${width}px`);
 }
 
 /** Where a floating context panel sits in its container, and which container edges it stays attached to. */
@@ -107,6 +109,12 @@ export interface UiState {
   dockHeight: number;
   sidebarWidth: number;
   panelWidth: number;
+  subagentWidth: number;
+  /**
+   * How the reader last chose to see a subagent: beside the conversation, or over it as a page.
+   * Only the reader's own toggle writes it; a session too narrow for the column shows the page without changing it.
+   */
+  subagentSplit: boolean;
   selectedTerminalId: string;
   /** A provider to open or pre-select for creation when 设置 › 模型提供商 mounts. */
   pendingProviderTarget?: ProviderSettingsTarget;
@@ -149,6 +157,8 @@ export function createUiStore() {
     dockHeight: Math.min(dockMaxHeight(), Math.max(DOCK_MIN, Number(readStored(STORAGE_KEYS.dock)) || DOCK_DEFAULT)),
     sidebarWidth: storedWidth(STORAGE_KEYS.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, SIDEBAR_DEFAULT),
     panelWidth: storedWidth(STORAGE_KEYS.panelWidth, PANEL_MIN, PANEL_MAX, PANEL_DEFAULT),
+    subagentWidth: storedWidth(STORAGE_KEYS.subagentWidth, SUBAGENT_MIN, SUBAGENT_MAX, SUBAGENT_DEFAULT),
+    subagentSplit: readStored(STORAGE_KEYS.subagentPage) !== '1',
     selectedTerminalId: '',
     paletteOpen: false,
     searchOpen: false,

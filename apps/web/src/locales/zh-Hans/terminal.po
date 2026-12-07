@@ -557,6 +557,10 @@ msgstr "请打开终端继续。"
 msgid "请重新选择文件"
 msgstr "请重新选择文件"
 
+#: src/app/terminal/NativeSession.tsx
+msgid "调整子 Agent 宽度"
+msgstr "调整子 Agent 宽度"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "调整终端高度"
 msgstr "调整终端高度"

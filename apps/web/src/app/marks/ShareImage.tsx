@@ -14,6 +14,7 @@ import { NARROW_CODE_CHARS, prefersWide, shareExcerpt, shareScale } from './shar
 import { Markdown } from '../session/Markdown';
 import { PrintRenderingContext } from '../session/printRendering';
 import { findQuote, rangeAt } from '../session/textQuote';
+import { timelineItemTime, type TimelineItem } from '../session/model';
 
 /** The turn an answer belongs to: the prompt it replied to and the model that wrote it (a display name). */
 export interface ShareTurn { prompt?: string; model?: string }
@@ -46,6 +47,22 @@ export interface ShareSession {
   turnBefore: (at: string | undefined) => ShareTurn;
 }
 export const ShareSessionContext = createContext<ShareSession | undefined>(undefined);
+
+/**
+ * The prompt an answer at [at] replied to: the last one sent at or before it. A follow-up still on its way has no
+ * answer yet, so it is not the question, even though the store already stamped it with an earlier time. A
+ * conversation and a subagent's transcript both pick the question this way.
+ */
+export function promptBefore(timeline: readonly TimelineItem[], at: string | undefined): Extract<TimelineItem, { kind: 'user' }> | undefined {
+  let found: Extract<TimelineItem, { kind: 'user' }> | undefined;
+  if (at) for (const item of timeline) {
+    if (item.kind !== 'user') continue;
+    if (item.run?.native && ['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'].includes(item.run.native.delivery)) continue;
+    if (timelineItemTime(item) > at) break;
+    found = item;
+  }
+  return found;
+}
 
 /** A model selection value as people read it: the catalog's name when there is one, else the bare id. */
 export function shareModelName(value: string | undefined, catalog?: readonly ModelInfo[]): string | undefined {

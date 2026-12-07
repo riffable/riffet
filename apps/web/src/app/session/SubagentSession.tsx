@@ -1,22 +1,27 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { WorkbenchEvent } from '@contracts';
-import { IconArrowLeft, IconBot, IconChevronRight } from '@/components/icons';
+import type { NativeActivity, WorkbenchEvent } from '@contracts';
+import { IconArrowLeft, IconBot, IconChevronDown, IconChevronRight, IconColumns2, IconMaximize, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { StatusDot } from '@/components/ui/controls';
+import { Spinner, StatusDot } from '@/components/ui/controls';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { useNow } from '@/lib/use-now';
-import { isRecord, str } from '@/lib/utils';
+import { cn, isRecord, str } from '@/lib/utils';
 import { buildTimeline } from './buildTimeline';
 import { activeToolStates, toolView } from './toolView';
 import type { EarlierLoad } from './useEarlierHistory';
 import { projectEvents } from './projectEvents';
 import { formatDuration, promptFromTranscript, transcriptDuration } from './SessionWorkActions';
-import { SubagentContext, SubagentStoreContext, specificSubagentLabel, useSubagentTranscript, type SubagentRenderer, type SubagentTarget } from './subagents';
+import { NativeJobStoreContext, SubagentContext, SubagentStoreContext, specificSubagentLabel, subagentList, subagentTitle, useSubagentTranscript, type SubagentBrief, type SubagentRenderer, type StoredSubagent, type SubagentStore, type SubagentTarget } from './subagents';
 import { ToolContents, WorkingIndicator } from './Timeline';
 import { TranscriptView } from './TranscriptView';
 import { useTranscriptResources } from './transcriptResources';
 import { showsRunningCompaction } from './Activities';
+import { SessionAside } from './SessionAside';
+import type { SessionOutput } from './sessionAsideModel';
+import { useTimelineDigest } from './useSessionTranscript';
+import { promptBefore, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 
 /** Project the real spawning task before the current native window, without storing a fake event. */
 export function subagentEvents(events: WorkbenchEvent[], toolCallId: string, prompt?: string, sessionId?: string): WorkbenchEvent[] {
@@ -53,20 +58,37 @@ function subagentCall(event: WorkbenchEvent | undefined, root?: string) {
 }
 
 /**
- * A subagent's transcript, opened like a session page: the same transcript view as the main agent,
- * read-only, under a bar that leads back to the conversation (or the parent subagent) it came from.
+ * A subagent's transcript: the same transcript view as the main agent, read-only. It opens as a page
+ * over the conversation, under a bar that leads back to it (or to the parent subagent), or as a column
+ * beside it, whose bar switches among the conversation's subagents. The caller keeps it in one place
+ * in the tree for both, so changing between them keeps the transcript where the reader was.
  *
  * `stack` holds subagents opened from inside one another; a nested child's spawning call lives in
  * its parent's transcript, so the target carries it when the parent's page opened it.
  */
-export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, sessionId, sessionTitle, pendingConfirmation, root, onOpenPath, onRevealPath }: {
+export function SubagentSession({ stack, presentation, aside, projectId, outputs, onOpenOutputDiff, onPresentationChange, onBack, onClose, onOpen, onSwitch, briefs, findEvent, sessionId, sessionTitle, pendingConfirmation, root, onOpenPath, onRevealPath }: {
   stack: readonly SubagentTarget[];
+  presentation: 'page' | 'split';
+  /**
+   * The side column beside the page, decided the way the conversation's is (`useSessionLayout`). It
+   * holds this subagent's own plan, outline, work and outputs, never the conversation's.
+   */
+  aside: boolean;
+  projectId: string;
+  /** 产出, as the conversation's column shows it. */
+  outputs: boolean;
+  onOpenOutputDiff?: ((output: SessionOutput) => void) | undefined;
+  /** Into the other presentation; absent while the session has no room for the column. */
+  onPresentationChange?: (() => void) | undefined;
   /** One level up: the parent subagent, or the main conversation. */
   onBack: () => void;
   /** Straight back to the main conversation. */
   onClose: () => void;
   /** Opens a nested subagent on top of this one. */
   onOpen: (target: SubagentTarget) => void;
+  /** Shows another of the conversation's subagents in this one's place. */
+  onSwitch: (target: SubagentTarget) => void;
+  briefs?: ReadonlyMap<string, SubagentBrief> | undefined;
   findEvent: (toolCallId: string) => WorkbenchEvent | undefined;
   sessionId: string;
   sessionTitle: string;
@@ -97,6 +119,25 @@ export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, ses
   const events = useMemo(() => (lanes ? transcript?.events ?? [] : subagentEvents(transcript?.events ?? [], target.toolCallId, call?.prompt || transcript?.prompt, sessionId)),
     [lanes, transcript, call?.prompt, sessionId, target.toolCallId]);
   const timeline = useMemo(() => transcript?.timeline ?? buildTimeline(projectEvents(events), []), [transcript?.timeline, events]);
+  // Read the way the conversation's timeline is: its todo list, its calls' titles and the calls it made.
+  const digest = useTimelineDigest(timeline, events.length, root);
+  // The plan moves into the column as the conversation's does; with no column (and no composer dock) it stays in the transcript.
+  const visibleTimeline = useMemo(() => (aside && digest.todos ? timeline.filter((item) => item.kind !== 'plan') : timeline), [aside, digest.todos, timeline]);
+  const [outlineSlot, setOutlineSlot] = useState<HTMLDivElement | null>(null);
+  // A picture of one of its answers is titled with the subagent and asked by its own prompt, on its own model.
+  const conversationShare = useContext(ShareSessionContext);
+  const model = transcript?.model || call?.model;
+  const latestTimeline = useRef(timeline);
+  latestTimeline.current = timeline;
+  const share = useMemo<ShareSession | undefined>(() => conversationShare && {
+    ...conversationShare, title,
+    turnBefore: (at) => {
+      const prompt = promptBefore(latestTimeline.current, at)?.text;
+      const name = shareModelName(model);
+      return { ...(prompt ? { prompt } : {}), ...(name ? { model: name } : {}) };
+    },
+  }, [conversationShare, title, model]);
+  const jobStore = useContext(NativeJobStoreContext);
   const loadEarlier = useCallback(async (): Promise<EarlierLoad> => (lanes && !resources ? lanes.loadEarlier(target.toolCallId) : 'none'), [lanes, resources, target.toolCallId]);
 
   const now = useNow(live === true);
@@ -121,37 +162,71 @@ export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, ses
 
   const nested = useMemo<SubagentRenderer>(() => ({ open: onOpen }), [onOpen]);
   const fallback = call && call.view.contents.length ? <ToolContents view={call.view} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} /> : null;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-1 edge-b max-md:bg-bg md:bg-transparent px-1.5 md:px-3">
-        <Tip label={parent ? t`返回上一级子 Agent` : t`返回主会话`}>
-          <Button ref={backRef} size="icon-sm" variant="quiet" aria-label={parent ? t`返回上一级子 Agent` : t`返回主会话`} className="shrink-0 max-md:size-11" onClick={onBack}><IconArrowLeft className="size-4" /></Button>
+  const tone = live === true ? 'accent' : transcript?.status === 'failed' ? 'danger' : live === false ? 'success' : 'idle';
+  const statusLabel = live === true ? t`运行中` : transcript?.status === 'failed' ? t`失败` : live === false ? t`已结束` : t`同步中`;
+  const backLabel = parent ? t`返回上一级子 Agent` : t`返回主会话`;
+  // Each button names and draws what it turns into.
+  const pageLabel = t`整页显示`;
+  const splitLabel = t`并排显示`;
+  const header = presentation === 'split' ? (
+    <div className="flex h-11 shrink-0 items-center gap-1 edge-b px-1.5">
+      {parent && (
+        <Tip label={backLabel}>
+          <Button ref={backRef} size="icon-sm" variant="quiet" aria-label={backLabel} className="shrink-0" onClick={onBack}><IconArrowLeft className="size-4" /></Button>
         </Tip>
-        <button type="button" onClick={onClose} className="hidden min-w-0 max-w-[30%] shrink truncate rounded-md px-1 text-sm text-fg-3 hover:text-fg-2 sm:block">{sessionTitle}</button>
-        {stack.length > 2 && <><IconChevronRight className="hidden size-3.5 shrink-0 text-fg-4 sm:block" /><span className="hidden text-sm text-fg-4 sm:block">…</span></>}
-        {parentTitle && <><IconChevronRight className="hidden size-3.5 shrink-0 text-fg-4 sm:block" /><button type="button" onClick={onBack} className="hidden min-w-0 max-w-[25%] shrink truncate rounded-md px-1 text-sm text-fg-3 hover:text-fg-2 sm:block">{parentTitle}</button></>}
-        <IconChevronRight className="hidden size-3.5 shrink-0 text-fg-4 sm:block" />
-        <span className="flex min-w-0 flex-1 items-center gap-2 px-1">
-          <IconBot className="size-4 shrink-0 text-fg-3" />
-          <span className="min-w-0 truncate text-sm font-medium text-fg">{title}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-2 pl-2 text-xs text-fg-3">
-          {type && <span className="hidden md:inline">{type}</span>}
-          {(transcript?.model || call?.model) && <span className="hidden lg:inline">{transcript?.model || call?.model}</span>}
-          {duration && <span className="tabular-nums">{duration}</span>}
-          <span className="flex items-center gap-1.5"><StatusDot tone={live === true ? 'accent' : transcript?.status === 'failed' ? 'danger' : live === false ? 'success' : 'idle'} pulse={live === true} />{live === true ? <Trans>运行中</Trans> : transcript?.status === 'failed' ? <Trans>失败</Trans> : live === false ? <Trans>已结束</Trans> : <Trans>同步中</Trans>}</span>
-        </span>
-        {pendingConfirmation && <Tip label={t`返回主会话`}>
-          <Button size="xs" variant="quiet" className="shrink-0 gap-1.5 text-warning" onClick={onClose}>
-            <StatusDot tone="warning" /><Trans context="terminal-awaiting-confirmation">等待确认</Trans>
-          </Button>
-        </Tip>}
-      </div>
+      )}
+      <SubagentSwitcher store={parent ? null : store} current={target.toolCallId} briefs={briefs} onSwitch={onSwitch}
+        lead={live === true ? <Spinner className="size-3.5 text-fg-3" /> : <StatusDot tone={tone} />} title={title} statusLabel={statusLabel} />
+      {duration && <span className="shrink-0 px-1 text-xs tabular-nums text-fg-3">{duration}</span>}
+      {onPresentationChange && (
+        <Tip label={pageLabel}>
+          <Button size="icon-sm" variant="quiet" aria-label={pageLabel} className="shrink-0" onClick={onPresentationChange}><IconMaximize className="size-3.5" /></Button>
+        </Tip>
+      )}
+      <Tip label={t`关闭`}>
+        <Button ref={parent ? undefined : backRef} size="icon-sm" variant="quiet" aria-label={t`关闭`} className="shrink-0" onClick={onClose}><IconX className="size-4" /></Button>
+      </Tip>
+    </div>
+  ) : (
+    <div className="flex h-11 shrink-0 items-center gap-1 edge-b max-md:bg-bg md:bg-transparent px-1.5 md:px-3">
+      <Tip label={backLabel}>
+        <Button ref={backRef} size="icon-sm" variant="quiet" aria-label={backLabel} className="shrink-0 max-md:size-11" onClick={onBack}><IconArrowLeft className="size-4" /></Button>
+      </Tip>
+      <button type="button" onClick={onClose} className="hidden min-w-0 max-w-[30%] shrink truncate rounded-md px-1 text-sm text-fg-3 hover:text-fg-2 sm:block">{sessionTitle}</button>
+      {stack.length > 2 && <><IconChevronRight className="hidden size-3.5 shrink-0 text-fg-4 sm:block" /><span className="hidden text-sm text-fg-4 sm:block">…</span></>}
+      {parentTitle && <><IconChevronRight className="hidden size-3.5 shrink-0 text-fg-4 sm:block" /><button type="button" onClick={onBack} className="hidden min-w-0 max-w-[25%] shrink truncate rounded-md px-1 text-sm text-fg-3 hover:text-fg-2 sm:block">{parentTitle}</button></>}
+      <IconChevronRight className="hidden size-3.5 shrink-0 text-fg-4 sm:block" />
+      <SubagentSwitcher store={parent ? null : store} current={target.toolCallId} briefs={briefs} onSwitch={onSwitch}
+        lead={<IconBot className="size-4 text-fg-3" />} title={title} />
+      <span className="flex shrink-0 items-center gap-2 pl-2 text-xs text-fg-3">
+        {type && <span className="hidden md:inline">{type}</span>}
+        {(transcript?.model || call?.model) && <span className="hidden lg:inline">{transcript?.model || call?.model}</span>}
+        {duration && <span className="tabular-nums">{duration}</span>}
+        <span className="flex items-center gap-1.5"><StatusDot tone={tone} pulse={live === true} />{statusLabel}</span>
+      </span>
+      {onPresentationChange && (
+        <Tip label={splitLabel}>
+          <Button size="icon-sm" variant="quiet" aria-label={splitLabel} className="ml-1 shrink-0" onClick={onPresentationChange}><IconColumns2 className="size-3.5" /></Button>
+        </Tip>
+      )}
+      {pendingConfirmation && <Tip label={t`返回主会话`}>
+        <Button size="xs" variant="quiet" className="shrink-0 gap-1.5 text-warning" onClick={onClose}>
+          <StatusDot tone="warning" /><Trans context="terminal-awaiting-confirmation">等待确认</Trans>
+        </Button>
+      </Tip>}
+    </div>
+  );
+  return (
+    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {header}
       <SubagentContext.Provider value={nested}>
+      <ShareSessionContext.Provider value={share}>
         <TranscriptView
           sessionId={`${sessionId}:subagent:${target.toolCallId}`}
-          timeline={timeline}
+          timeline={visibleTimeline}
           timelineVersion={events.length}
+          outlineTarget={aside ? outlineSlot : null}
           resetVersion={transcript?.resetVersion ?? 0}
           loaded={lanes ? Boolean(transcript?.synced) : Boolean(transcript) || live === false}
           running={live === true}
@@ -171,7 +246,95 @@ export function SubagentSession({ stack, onBack, onClose, onOpen, findEvent, ses
             </div>
           )}
         />
+      </ShareSessionContext.Provider>
       </SubagentContext.Provider>
     </div>
+    {aside && store && jobStore && (
+      // Inside this subagent's opener, so a child listed there opens on top of it, as from its transcript.
+      <SubagentContext.Provider value={nested}>
+      <SessionAside
+        projectId={projectId}
+        sessionId={sessionId}
+        outlineRef={setOutlineSlot}
+        todos={digest.todos}
+        subagentStore={store}
+        jobStore={jobStore}
+        backgroundTasks={NO_TASKS}
+        reportedBackground={0}
+        subagentBriefs={digest.briefs}
+        calls={digest.calls}
+        timeline={timeline}
+        timelineVersion={events.length}
+        {...(root ? { root } : {})}
+        {...(onOpenPath ? { onOpenPath } : {})}
+        {...(onOpenOutputDiff ? { onOpenOutputDiff } : {})}
+        outputs={outputs}
+      />
+      </SubagentContext.Provider>
+    )}
+    </div>
+  );
+}
+
+const NO_TASKS: readonly NativeActivity[] = [];
+
+/** The menu stops here; older subagents are still reached from their rows in the conversation. */
+const SWITCHER_LIMIT = 20;
+const NO_ENTRIES: readonly StoredSubagent[] = [];
+const noSubscribe = () => () => undefined;
+const noEntries = () => NO_ENTRIES;
+
+/**
+ * The column's title. With more than one subagent in the conversation it is a menu of them, newest
+ * first, so the reader moves among a batch without going back to the conversation for each.
+ */
+function SubagentSwitcher({ store, current, briefs, onSwitch, lead, title, statusLabel }: {
+  /** Absent for a nested subagent: its siblings are its parent's, not the conversation's. */
+  store: SubagentStore | null;
+  current: string;
+  briefs?: ReadonlyMap<string, SubagentBrief> | undefined;
+  onSwitch: (target: SubagentTarget) => void;
+  lead: ReactNode;
+  title: string;
+  /** Said to a screen reader when the lead is only a status mark. */
+  statusLabel?: string;
+}) {
+  const entries = useSyncExternalStore(store?.subscribeAll ?? noSubscribe, store?.getSnapshot ?? noEntries, store?.getSnapshot ?? noEntries);
+  const { shown } = useMemo(() => subagentList(entries, SWITCHER_LIMIT), [entries]);
+  const label = (
+    <>
+      <span className="grid size-4 shrink-0 place-items-center">{lead}</span>
+      {statusLabel && <span className="sr-only">{statusLabel}</span>}
+      <span className="min-w-0 truncate text-sm font-medium text-fg">{title}</span>
+    </>
+  );
+  if (shown.length < 2) return <span className="flex min-w-0 flex-1 items-center gap-2 px-1.5">{label}</span>;
+  return (
+    <span className="flex min-w-0 flex-1">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="flex h-8 min-w-0 max-w-full items-center gap-2 rounded-control px-1.5 text-left transition-colors hover:bg-hover">
+            {label}
+            <IconChevronDown className="size-3.5 shrink-0 text-fg-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="w-72 max-w-[calc(100vw-16px)]">
+          <DropdownMenuRadioGroup value={current} onValueChange={(id) => {
+            const entry = shown.find((item) => item.toolCallId === id);
+            if (entry) onSwitch({ toolCallId: id, ...(entry.transcript.running !== undefined ? { running: entry.transcript.running } : {}) });
+          }}>
+            {shown.map((entry) => {
+              const running = entry.transcript.running === true;
+              return (
+                <DropdownMenuRadioItem key={entry.toolCallId} value={entry.toolCallId}>
+                  <span className="grid size-4 shrink-0 place-items-center">{running ? <Spinner className="size-3.5 text-fg-3" /> : <StatusDot tone={entry.transcript.status === 'failed' ? 'danger' : entry.transcript.running === false ? 'success' : 'idle'} />}</span>
+                  <span className={cn('min-w-0 flex-1 truncate', running ? 'text-fg' : 'text-fg-2')}>{subagentTitle(entry, briefs?.get(entry.toolCallId))}</span>
+                </DropdownMenuRadioItem>
+              );
+            })}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
   );
 }

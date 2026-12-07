@@ -23,6 +23,8 @@ export const STORAGE_KEYS = {
   dock: 'riffet.dockHeight',
   sidebarWidth: 'riffet.sidebarWidth.v1',
   panelWidth: 'riffet.panelWidth',
+  subagentWidth: 'riffet.subagentWidth',
+  subagentPage: 'riffet.subagentPage',
   backend: 'riffet.selectedBackend',
   settingsSection: 'riffet.settingsSection.v1',
   councilDiscussion: 'riffet.councilDiscussion.v1',

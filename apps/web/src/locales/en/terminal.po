@@ -557,6 +557,10 @@ msgstr "Open the terminal to continue."
 msgid "请重新选择文件"
 msgstr "Select the file again"
 
+#: src/app/terminal/NativeSession.tsx
+msgid "调整子 Agent 宽度"
+msgstr "Adjust subagent width"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "调整终端高度"
 msgstr "Adjust terminal height"

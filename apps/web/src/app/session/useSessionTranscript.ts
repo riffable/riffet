@@ -19,7 +19,7 @@ const sameGoal = (a: SessionGoal | undefined, b: SessionGoal | undefined) => a =
 const sameBriefs = (a: ReadonlyMap<string, SubagentBrief>, b: ReadonlyMap<string, SubagentBrief>) => sameMap(a, b, (x, y) => x.title === y.title && x.detail === y.detail);
 
 /** One tool call's parse, kept per event: a row's event is replaced whenever the row changes. */
-interface ToolDigest { brief: readonly [string, SubagentBrief] | null }
+interface ToolDigest { id: string | undefined; brief: readonly [string, SubagentBrief] | null }
 
 /**
  * Everything the composer dock and the side column read off the timeline, in one walk: the
@@ -33,18 +33,51 @@ function digestTimeline(timeline: readonly TimelineItem[], digestOf: (event: Tim
   let planIndex = -1;
   let lastUserIndex = -1;
   const briefs = new Map<string, SubagentBrief>();
+  const calls = new Set<string>();
   for (let index = 0; index < timeline.length; index += 1) {
     const item = timeline[index]!;
     if (item.kind === 'user') lastUserIndex = index;
     else if (item.kind === 'plan') planIndex = index;
     if (item.kind !== 'tool') continue;
-    const { brief } = digestOf(item.event);
+    const { id, brief } = digestOf(item.event);
+    if (id) calls.add(id);
     if (brief) briefs.set(brief[0], brief[1]);
   }
   const plan = planIndex < 0 ? undefined : timeline[planIndex] as Extract<TimelineItem, { kind: 'plan' }>;
   return {
     todos: plan ? todoPlanForDock(plan.entries, lastUserIndex > planIndex) : undefined,
     briefs,
+    calls,
+  };
+}
+
+/**
+ * The todo list, what each Task call asked for, and which calls the transcript made, read off a
+ * timeline. A session and a subagent's transcript both go through here, so the side column follows
+ * one set of rules for either.
+ */
+export function useTimelineDigest(timeline: readonly TimelineItem[], timelineVersion: number, root: string | undefined) {
+  const toolDigests = useRef<{ root?: string; byEvent: WeakMap<object, ToolDigest> }>({ byEvent: new WeakMap() });
+  const digest = useMemo(() => {
+    if (toolDigests.current.root !== root) toolDigests.current = { root, byEvent: new WeakMap() };
+    const cache = toolDigests.current.byEvent;
+    return digestTimeline(timeline, (event) => {
+      let entry = cache.get(event);
+      if (!entry) {
+        const view = toolView(event, root);
+        const input = isRecord(view.rawInput) ? view.rawInput : undefined;
+        const title = str(input?.description)?.trim();
+        const detail = str(input?.prompt)?.trim();
+        entry = { id: view.id, brief: title ? [view.id, { title, ...(detail ? { detail } : {}) }] : null };
+        cache.set(event, entry);
+      }
+      return entry;
+    });
+  }, [timeline, timelineVersion, root]);
+  return {
+    todos: digest.todos,
+    briefs: useStable(digest.briefs, sameBriefs),
+    calls: useStable(digest.calls, sameSet),
   };
 }
 
@@ -119,27 +152,11 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
    * title, so children are named by what they are doing instead of by their type name). The list and
    * the briefs come from one walk of the timeline; each is held stable while its contents are.
    */
-  const toolDigests = useRef<{ root?: string; byEvent: WeakMap<object, ToolDigest> }>({ byEvent: new WeakMap() });
-  const digest = useMemo(() => {
-    if (toolDigests.current.root !== root) toolDigests.current = { root, byEvent: new WeakMap() };
-    const cache = toolDigests.current.byEvent;
-    return digestTimeline(timeline, (event) => {
-      let entry = cache.get(event);
-      if (!entry) {
-        const view = toolView(event, root);
-        const input = isRecord(view.rawInput) ? view.rawInput : undefined;
-        const title = str(input?.description)?.trim();
-        const detail = str(input?.prompt)?.trim();
-        entry = { brief: title ? [view.id, { title, ...(detail ? { detail } : {}) }] : null };
-        cache.set(event, entry);
-      }
-      return entry;
-    });
-  }, [timeline, timelineVersion, root]);
+  const digest = useTimelineDigest(timeline, timelineVersion, root);
   const todoEntries = digest.todos;
   /** The server keeps the goal on the session; held stable so a session frame that did not change it re-renders nothing. */
   const goal = useStable(sessionGoal, sameGoal);
-  const subagentBriefs = useStable(digest.briefs, sameBriefs);
+  const subagentBriefs = digest.briefs;
   // A queued message is waiting for its turn, and a plan is a live checklist rather than a message,
   // so both are shown once — in the dock above the composer — exactly like the CLI's own inbox.
   // Keeping them out of the transcript also keeps the turn rail and the message timeline agreeing

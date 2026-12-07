@@ -667,6 +667,7 @@ msgstr ""
 #: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ImageViewer.tsx
 #: src/app/session/messageCommands.tsx
+#: src/app/session/SubagentSession.tsx
 msgid "关闭"
 msgstr ""
 
@@ -1449,6 +1450,10 @@ msgstr ""
 msgid "并排对比（最多 {0} 个）"
 msgstr ""
 
+#: src/app/session/SubagentSession.tsx
+msgid "并排显示"
+msgstr ""
+
 #: src/app/session/Attempts.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "并行尝试"
@@ -1770,6 +1775,10 @@ msgstr ""
 #: src/app/session/DictationBar.tsx
 #: src/app/session/HoldToTalk.tsx
 msgid "放弃"
+msgstr ""
+
+#: src/app/session/SubagentSession.tsx
+msgid "整页显示"
 msgstr ""
 
 #: src/app/session/ComposerMenus.tsx

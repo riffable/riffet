@@ -10,6 +10,7 @@ import { FeedbackNotice, FeedbackNotices } from '@/components/ui/feedback-notice
 import { Collapse } from '@/components/ui/collapse';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import type { ForkSessionResult, PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
@@ -29,11 +30,11 @@ import { RunnerDock } from '@/components/runner/RunnerDock';
 import { PlanDock } from '../work-items/PlanDock';
 import { pickerBlockReason } from '../session/pickers';
 import { useSessionTranscript } from '../session/useSessionTranscript';
-import { timelineItemTime, type SlashCommand } from '../session/model';
+import type { SlashCommand } from '../session/model';
 import { SessionAside } from '../session/SessionAside';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { MemberRunDetailDialog, MemberRunReportsDock, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
-import { ContentColumn, useSessionLayout } from '../session/sessionLayout';
+import { ContentColumn, SESSION_SPLIT_READING_MIN, useSessionLayout } from '../session/sessionLayout';
 import { ShareDialog } from '../shares/ShareDialog';
 import { SessionMarksContext, useSessionMarks } from '../session/marks';
 import { useSessionReturn } from '../session/useSessionReturn';
@@ -54,9 +55,10 @@ import { useSessionSync } from '../session/useSessionSync';
 import { useSlashCatalog } from '../session/useSlashCatalog';
 import { HandoffDialog, SaveAutomationDialog } from '../session/SessionHandoff';
 import { AttemptStrip } from '../session/Attempts';
-import { shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
+import { promptBefore, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 import { MessageCommandsContext } from '../session/messageCommands';
-import { useLists, useStores } from '../state/stores';
+import { useLists, useStores, useUi } from '../state/stores';
+import { paintPaneWidth, SUBAGENT_DEFAULT, SUBAGENT_MAX, SUBAGENT_MIN } from '../state/uiStore';
 import { useServerAvailability } from '../state/serverAvailability';
 import { AgentCallsProvider } from '../session/agentCalls';
 import { ViewDots, useViewShortcuts } from '../session/ViewDots';
@@ -179,7 +181,17 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const [inspectedMemberRun, setInspectedMemberRun] = useState<AssistantRunSummary>();
   const activeMemberRuns = memberRuns.some(runIsActive);
   const overview = useViewPrefs((state) => state.side === 'overview');
-  const { containerRef: sessionRef, columnRef: sessionColumnRef, layout } = useSessionLayout(!mobileViewport && overview);
+  const [subagentStack, setSubagentStack] = useState<SubagentTarget[]>([]);
+  useEffect(() => setSubagentStack([]), [session.id]);
+  const subagentOpen = subagentStack.length > 0;
+  // A subagent opens beside the conversation when the reader last chose that and the session has room
+  // for both; otherwise as a page over it. Width only picks the page for now, it never changes the choice.
+  const subagentSplitChosen = useUi((state) => state.subagentSplit);
+  const subagentWidth = useUi((state) => state.subagentWidth);
+  const { containerRef: sessionRef, columnRef: sessionColumnRef, layout, split: subagentSplit, splitFits } = useSessionLayout(!mobileViewport && overview, subagentOpen && subagentSplitChosen && !mobileViewport);
+  /** The subagent covers the conversation: everything of the conversation's own steps aside. */
+  const subagentPage = subagentOpen && !subagentSplit;
+  const subagentColumnRef = useRef<HTMLDivElement>(null);
   const [chosenView, setView] = useState<SessionView>(initialView ?? 'chat');
   const { readingColumnRef, dotsShift, dotsPlaced } = useViewDotsShift(chosenView, mobileViewport, sessionColumnRef);
   // A phone has no switcher to leave a plugin's view by, so there it is the transcript.
@@ -323,18 +335,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const shareSession = useMemo<ShareSession>(() => ({
     title: session.title || t`未命名会话`, backendId, ...(projectName ? { projectName } : {}),
     turnBefore: (at) => {
-      let prompt: string | undefined;
-      let model = session.model;
-      if (at) for (const item of timelineRef.current) {
-        if (item.kind !== 'user') continue;
-        // A follow-up still on its way has no answer yet: it is not the question this one replied to,
-        // even though the store already stamped it with an earlier time.
-        if (item.run?.native && ['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'].includes(item.run.native.delivery)) continue;
-        if (timelineItemTime(item) > at) break;
-        prompt = item.text;
-        model = item.run?.native?.resolvedConfig?.model ?? item.run?.native?.config.model ?? session.model;
-      }
-      const name = shareModelName(model, catalog);
+      const item = promptBefore(timelineRef.current, at);
+      const prompt = item?.text;
+      const name = shareModelName(item?.run?.native?.resolvedConfig?.model ?? item?.run?.native?.config.model ?? session.model, catalog);
       return { ...(prompt ? { prompt } : {}), ...(name ? { model: name } : {}) };
     },
   }), [session.title, session.model, backendId, projectName, catalog, t]);
@@ -352,15 +355,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const delegatedAgents = phase === 'idle' ? Math.max(runningSubagents, runningOf('agent')) : 0;
   const delegatedWorkflows = phase === 'idle' ? runningOf('workflow') : 0;
 
-  const [subagentStack, setSubagentStack] = useState<SubagentTarget[]>([]);
   const [outlineSlot, setOutlineSlot] = useState<HTMLDivElement | null>(null);
-  useEffect(() => setSubagentStack([]), [session.id]);
-  const subagentOpen = subagentStack.length > 0;
   // One overlay layer for the whole stack: each browser Back pops one level.
   useOverlayState({ open: subagentOpen, onOpenChange: (open) => { if (!open) setSubagentStack((stack) => stack.slice(0, -1)); } });
-  const renderer = useMemo<SubagentRenderer>(() => ({ open: (target) => setSubagentStack([target]) }), []);
-  /** The reader asked for the terminal: it opens over a subagent page as well. */
-  const openTerminal = useCallback(() => { setSubagentStack([]); openDrawer(); }, [openDrawer]);
+  const openSubagent = useCallback((target: SubagentTarget) => setSubagentStack([target]), []);
+  const currentSubagent = subagentSplit ? subagentStack[0]?.toolCallId : undefined;
+  const renderer = useMemo<SubagentRenderer>(() => ({ open: openSubagent, current: currentSubagent }), [openSubagent, currentSubagent]);
+  /** The reader asked for the terminal: it opens over a subagent page as well; one beside the conversation stays. */
+  const openTerminal = useCallback(() => { if (!subagentSplit) setSubagentStack([]); openDrawer(); }, [openDrawer, subagentSplit]);
   const openNestedSubagent = useCallback((target: SubagentTarget) => setSubagentStack((stack) => (
     stack.at(-1)?.toolCallId === target.toolCallId ? stack : [...stack, target].slice(-8)
   )), []);
@@ -550,14 +552,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   // A phone switches views from its menu; a subagent's transcript has no views of its own.
   const viewIds = visibleViews(prefs, offered, (id) => id !== 'terminal' || supportsTerminal);
   const views = viewIds.flatMap((id) => offered.filter((entry) => entry.id === id));
-  const switcher = !mobileViewport && !subagentOpen && views.length > 1;
+  const switcher = !mobileViewport && !subagentPage && views.length > 1;
   const viewsKey = viewIds.join();
   useViewShortcuts(viewIds, changeView, switcher && paneActive);
   const header = useNativeSessionHeader({
     renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working,
     silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction: Boolean(knownRequiredAction), recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal,
     approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, stop, switchView, setDialog,
-    view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
+    view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen: subagentPage, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
     imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
   });
@@ -671,8 +673,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       <div ref={sessionRef} className="@container relative flex min-h-0 flex-1">
       {/* Clipped sideways only: a column sliding after a step (`useSessionLayout`) stays off the aside,
           while menus opening above the composer still reach out. */}
-      <div ref={readingColumnRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip">
-      <div className={cn('pointer-events-none absolute inset-x-0 top-2 z-20', (subagentOpen || composerFullscreen) && 'hidden')}>
+      <div ref={readingColumnRef} className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip', subagentPage && 'hidden')}>
+      <div className={cn('pointer-events-none absolute inset-x-0 top-2 z-20', composerFullscreen && 'hidden')}>
         <ContentColumn outside><FeedbackNotices scope={feedbackScope} messages={transientNotices} floating /></ContentColumn>
       </div>
       <ActivityContext.Provider value={activityControls}>
@@ -690,11 +692,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           transcript the wheel deltas its own draft cannot spend through the session's explicit
           scroll handle, so the transcript coordinates reader intent and position together.
         */}
-        {session.origin?.kind === 'attempt' && !subagentOpen && (
+        {session.origin?.kind === 'attempt' && (
           <AttemptStrip session={session} findSession={findSession} onOpenSession={onOpenSession} onAdopted={onAttemptAdopted} onOpenGroup={onOpenAttemptGroup} onError={onError} />
         )}
         <div
-          className={cn('flex min-h-0 flex-1 flex-col', subagentOpen && 'hidden')}
+          className="flex min-h-0 flex-1 flex-col"
           inert={composerFullscreen || undefined}
           aria-hidden={composerFullscreen || undefined}
         >
@@ -716,7 +718,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           resetVersion={native.resetVersion}
           turns={visibleTurns}
           turnsVersion={native.turnsVersion}
-          outlineTarget={layout.nav === 'outline' && !subagentOpen ? outlineSlot : null}
+          outlineTarget={layout.nav === 'outline' && !subagentPage ? outlineSlot : null}
           loaded={native.loaded}
           catchingUp={native.catchingUp}
           historyLoad={historyLoad}
@@ -815,21 +817,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         </ShareSessionContext.Provider>
         </SessionMarksContext.Provider>
         </div>
-      {subagentOpen && (
-        <SubagentSession
-          stack={subagentStack}
-          onBack={() => setSubagentStack((stack) => stack.slice(0, -1))}
-          onClose={() => setSubagentStack([])}
-          onOpen={openNestedSubagent}
-          findEvent={findSubagentEvent}
-          sessionId={session.id}
-          sessionTitle={session.title}
-          pendingConfirmation={Boolean(interaction)}
-          root={root}
-          onOpenPath={onOpenPath}
-          onRevealPath={onRevealPath}
-        />
-      )}
       </NativeJobStoreContext.Provider>
       </AgentCallsProvider>
       </SubagentStoreContext.Provider>
@@ -840,7 +827,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       {/* Opened by the reader or by an agent waiting on the terminal; either way it grows in, and its
           bottom gap travels with it so the composer below never moves on its own. */}
       {!mobileViewport && (
-        <Collapse open={drawer && terminalLive} className={cn('shrink-0', subagentOpen && 'hidden')}>
+        <Collapse open={drawer && terminalLive} className="shrink-0">
           <ContentColumn outside className="flex h-[min(50dvh,720px)] flex-col pb-2">
             {terminalPane('min-h-0 flex-1 overflow-hidden rounded-card border border-line', (
               <Tip label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })}><Button size="icon-xs" variant="quiet" aria-label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })} onClick={closeDrawer}><IconMessagesSquare /></Button></Tip>
@@ -850,7 +837,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       )}
 
       {mobileViewport && (
-        <Dialog open={drawer && terminalLive && !subagentOpen} onOpenChange={(open) => { if (!open) closeDrawer(); }}>
+        <Dialog open={drawer && terminalLive && !subagentPage} onOpenChange={(open) => { if (!open) closeDrawer(); }}>
           <DialogContent mobileFullscreen hideClose aria-describedby={undefined} className="p-0">
             <DialogTitle className="sr-only"><Trans>{backendLabel} 终端</Trans></DialogTitle>
             {terminalPane('min-h-0 flex-1 overflow-hidden', (
@@ -860,7 +847,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         </Dialog>
       )}
 
-      <ContentColumn outside className={cn('relative flex flex-col gap-2 pb-3 md:pb-5', dots && !composerFullscreen && 'md:pb-1', subagentOpen && 'hidden')}>
+      <ContentColumn outside className={cn('relative flex flex-col gap-2 pb-3 md:pb-5', dots && !composerFullscreen && 'md:pb-1')}>
         <FeedbackNotice scope={feedbackScope} tone="warning"
           message={knownRequiredAction && requiredActionLabel}
           renderMessage={message => <>
@@ -899,9 +886,80 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       </ContentColumn>
       </ActivityContext.Provider>
       </div>
+      {/*
+        One place in the tree for both presentations, so switching between them (by the reader, or by
+        the session growing too narrow for the column) keeps the transcript where the reader was. As a
+        page it takes the conversation's place; as a column it takes the aside's.
+      */}
+      {subagentOpen && (
+        <div
+          ref={subagentColumnRef}
+          className={cn('relative flex min-h-0 min-w-0 flex-col', subagentSplit ? '@container shrink-0 edge-l' : 'flex-1')}
+          style={subagentSplit ? { width: `min(var(--subagent-w), calc(100% - ${SESSION_SPLIT_READING_MIN}px))` } : undefined}
+        >
+          {subagentSplit && (
+            <ResizeHandle
+              axis="x"
+              grow={-1}
+              value={subagentWidth}
+              min={SUBAGENT_MIN}
+              // Wider than this and the conversation beside it would drop below its own minimum.
+              max={() => Math.min(SUBAGENT_MAX, (subagentColumnRef.current?.parentElement?.clientWidth ?? 0) - SESSION_SPLIT_READING_MIN)}
+              label={t`调整子 Agent 宽度`}
+              onPreview={(width) => paintPaneWidth('subagent', width)}
+              onChange={(width) => stores.ui.set({ subagentWidth: width })}
+              onReset={() => stores.ui.set({ subagentWidth: SUBAGENT_DEFAULT })}
+              className="absolute inset-y-0 -left-1.5 w-3"
+            />
+          )}
+          <ActivityContext.Provider value={activityControls}>
+          <ImageSourceContext.Provider value={imageSource}>
+          <FileAccessContext.Provider value={fileAccess}>
+          <SubagentContext.Provider value={renderer}>
+          <SubagentStoreContext.Provider value={native.subagents}>
+          <AgentCallsProvider sessionId={session.id} projectId={session.projectId} onOpenSession={onOpenSession}>
+          <NativeJobStoreContext.Provider value={native.jobs}>
+          {/* The answer menu a subagent's transcript offers is the conversation's, less what cannot reach a
+              subagent's message: no 收藏 (it opens its message in the conversation), and no Run to fork or rewind. */}
+          <ShareSessionContext.Provider value={shareSession}>
+          <MessageCommandsContext.Provider value={messageCommands}>
+            <SubagentSession
+              stack={subagentStack}
+              presentation={subagentSplit ? 'split' : 'page'}
+              aside={subagentPage && layout.aside === 'column'}
+              projectId={session.projectId}
+              outputs={!assistant}
+              onOpenOutputDiff={onOpenOutputDiff}
+              onPresentationChange={subagentSplit ? () => stores.ui.set({ subagentSplit: false })
+                : splitFits && !mobileViewport ? () => stores.ui.set({ subagentSplit: true }) : undefined}
+              onBack={() => setSubagentStack((stack) => stack.slice(0, -1))}
+              onClose={() => setSubagentStack([])}
+              onOpen={openNestedSubagent}
+              onSwitch={openSubagent}
+              briefs={subagentBriefs}
+              findEvent={findSubagentEvent}
+              sessionId={session.id}
+              sessionTitle={session.title}
+              pendingConfirmation={subagentPage && Boolean(interaction)}
+              root={root}
+              onOpenPath={onOpenPath}
+              onRevealPath={onRevealPath}
+            />
+          </MessageCommandsContext.Provider>
+          </ShareSessionContext.Provider>
+          </NativeJobStoreContext.Provider>
+          </AgentCallsProvider>
+          </SubagentStoreContext.Provider>
+          </SubagentContext.Provider>
+          </FileAccessContext.Provider>
+          </ImageSourceContext.Provider>
+          </ActivityContext.Provider>
+        </div>
+      )}
       {/* The column follows the session's width alone: what the conversation holds, or a subagent
-          page covering it, never adds or removes it. */}
-      {layout.aside === 'column' && (
+          page covering it, never adds or removes it; a subagent beside the conversation takes its place, and a
+          subagent page brings its own, with the same rules and that subagent's contents. */}
+      {layout.aside === 'column' && !subagentPage && (
         <SubagentContext.Provider value={renderer}>
           <ActivityContext.Provider value={activityControls}>
           <SessionAside

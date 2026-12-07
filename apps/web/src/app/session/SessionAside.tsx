@@ -180,10 +180,13 @@ const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Se
 });
 
 /** Subagents and background tasks, the work running beside the conversation rather than in it, each in its own section. */
-const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackground, briefs, root }: { subagentStore: SubagentStore; jobStore: NativeJobStore; tasks: readonly NativeActivity[]; reportedBackground: number; briefs?: ReadonlyMap<string, SubagentBrief>; root?: string }) {
+const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackground, briefs, calls, root }: { subagentStore: SubagentStore; jobStore: NativeJobStore; tasks: readonly NativeActivity[]; reportedBackground: number; briefs?: ReadonlyMap<string, SubagentBrief>; calls?: ReadonlySet<string> | undefined; root?: string }) {
   const { t } = useLingui();
-  const subagents = useSyncExternalStore(subagentStore.subscribeAll, subagentStore.getSnapshot, subagentStore.getSnapshot);
-  const jobs = useSyncExternalStore(jobStore.subscribeAll, jobStore.getSnapshot, jobStore.getSnapshot);
+  const allSubagents = useSyncExternalStore(subagentStore.subscribeAll, subagentStore.getSnapshot, subagentStore.getSnapshot);
+  const allJobs = useSyncExternalStore(jobStore.subscribeAll, jobStore.getSnapshot, jobStore.getSnapshot);
+  // The stores are the session's; a subagent's column lists only what its own transcript started.
+  const subagents = useMemo(() => (calls ? allSubagents.filter((entry) => calls.has(entry.toolCallId)) : allSubagents), [allSubagents, calls]);
+  const jobs = useMemo(() => (calls ? allJobs.filter((job) => calls.has(job.toolCallId)) : allJobs), [allJobs, calls]);
   const opener = useContext(SubagentContext);
   const [expanded, setExpanded] = useState(false);
   const runningJobs = jobs.filter((job) => job.status === 'running');
@@ -316,7 +319,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
  * on screen is `useSessionLayout`'s call, never its contents': an empty column stays a column.
  */
 /** Streamed frames only reach `Outputs`: the plan and the work list keep their memo while the timeline moves. */
-export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, calledSessions, memberRuns, onOpenSession, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
+export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, calls, calledSessions, memberRuns, onOpenSession, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
   projectId: string;
   sessionId?: string;
   outlineRef: Ref<HTMLDivElement>;
@@ -327,6 +330,8 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
   backgroundTasks: readonly NativeActivity[];
   reportedBackground: number;
   subagentBriefs?: ReadonlyMap<string, SubagentBrief>;
+  /** The calls this transcript made, for a subagent's column: the work list keeps to them. A session lists all of its own. */
+  calls?: ReadonlySet<string> | undefined;
   calledSessions?: readonly Session[];
   memberRuns?: readonly AssistantRunSummary[];
   onOpenSession?: (sessionId: string) => void;
@@ -351,7 +356,7 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
       <div ref={outlineRef} className="contents" />
       {calledSessions && calledSessions.length > 0 && <Calls calls={calledSessions} onOpenSession={onOpenSession} />}
       {memberRuns && memberRuns.length > 0 && <AsideMemberRuns runs={memberRuns} onOpenSession={onOpenSession} onInspectRun={onInspectRun} />}
-      <Work subagentStore={subagentStore} jobStore={jobStore} tasks={backgroundTasks} reportedBackground={reportedBackground} briefs={subagentBriefs} root={root} />
+      <Work subagentStore={subagentStore} jobStore={jobStore} tasks={backgroundTasks} reportedBackground={reportedBackground} briefs={subagentBriefs} calls={calls} root={root} />
       {outputs && <Outputs key={sessionId ?? projectId} projectId={projectId} sessionId={sessionId} syncOutputs={syncOutputs} timeline={timeline} timelineVersion={timelineVersion} root={root} onOpenPath={onOpenPath} onOpenOutputDiff={onOpenOutputDiff} />}
     </aside>
   );

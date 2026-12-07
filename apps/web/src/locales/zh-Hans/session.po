@@ -667,6 +667,7 @@ msgstr "全部结束"
 #: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ImageViewer.tsx
 #: src/app/session/messageCommands.tsx
+#: src/app/session/SubagentSession.tsx
 msgid "关闭"
 msgstr "关闭"
 
@@ -1449,6 +1450,10 @@ msgstr "带回主会话"
 msgid "并排对比（最多 {0} 个）"
 msgstr "并排对比（最多 {0} 个）"
 
+#: src/app/session/SubagentSession.tsx
+msgid "并排显示"
+msgstr "并排显示"
+
 #: src/app/session/Attempts.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "并行尝试"
@@ -1771,6 +1776,10 @@ msgstr "放大聊天"
 #: src/app/session/HoldToTalk.tsx
 msgid "放弃"
 msgstr "放弃"
+
+#: src/app/session/SubagentSession.tsx
+msgid "整页显示"
+msgstr "整页显示"
 
 #: src/app/session/ComposerMenus.tsx
 msgid "文件"

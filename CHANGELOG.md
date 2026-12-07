@@ -7,6 +7,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - The Web permission menu shows the active permission reported by the agent, including custom Codex and TRAE CLI policies, and flags providers where Claude Code reported that Auto could not review actions.
+- A subagent now opens in a resizable column beside the conversation, with a menu to switch among the session's subagents; switch between the full page and side by side, and the last choice is remembered. Sessions too narrow for both still open the page, and a subagent's answers can be exported as an image or run through plugin commands such as Translate (Web).
 - When Antigravity falls back from Auto to Agent, the permission icon shows a warning and its menu shows the active work mode (Web).
 - Exporting a reply as an image raises the fallback truncation limit to 12,000 characters, breaks cleanly at block boundaries instead of splitting math blocks, diagrams, table headers, or unclosed code fences, and starts at 960 px wide (portrait) or 1080 px wide (wide) with adaptive scaling bounded by height and pixel area (Web).
 - Sending the first message in a new Antigravity conversation no longer briefly shows a folder-trust notice above the input box.

@@ -27,7 +27,7 @@ import { outputRateDescription, outputTokensPerSecond, formatTokensPerSecond } f
 import { useSessionViewShows } from './sessionViewPrefs';
 import { useTranscriptResources } from './transcriptResources';
 
-export function Disclosure({ icon, title, detail, inline, status, open, onToggle, children, expandable = true, tone, failed = false, opensPage, touchCompact = false }: {
+export function Disclosure({ icon, title, detail, inline, status, open, onToggle, children, expandable = true, tone, failed = false, opensPage, current = false, touchCompact = false }: {
   icon: ReactNode; title: ReactNode; detail?: ReactNode;
   /** Content that belongs with the title (a tool's diff counts): after the detail, ahead of the chevron. The row's state stays in `status`, at the right edge. */
   inline?: ReactNode;
@@ -36,6 +36,8 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
   failed?: boolean;
   /** The row leads to its own page (a subagent's transcript) instead of folding out. */
   opensPage?: boolean;
+  /** That page is open beside the conversation. */
+  current?: boolean;
   touchCompact?: boolean;
 }) {
   if (opensPage) {
@@ -43,8 +45,9 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
       <button
         type="button"
         data-slot="disclosure"
+        aria-current={current || undefined}
         onClick={onToggle}
-        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-control text-left text-sm text-fg-3 transition-colors hover:text-fg-2', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', tone === 'danger' && 'text-danger hover:text-danger')}
+        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-control text-left text-sm text-fg-3 transition-colors hover:text-fg-2', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', current && 'text-fg hover:text-fg', tone === 'danger' && 'text-danger hover:text-danger')}
       >
         <span className="grid size-4 shrink-0 place-items-center text-fg-4 [&_svg]:size-[15px]">{icon}</span>
         {failed && <span className="sr-only"><Trans>失败</Trans></span>}
@@ -56,7 +59,7 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
               : <span className="flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs text-fg-2">{detail}</span>)}
           </span>
           {inline}
-          <IconChevronRight className="size-3.5 shrink-0 text-fg-4 transition-[opacity,transform] duration-[var(--duration-base)] can-hover:opacity-0 can-hover:group-hover/row:translate-x-0.5 can-hover:group-hover/row:opacity-100" />
+          <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 transition-[opacity,transform] duration-[var(--duration-base)] can-hover:group-hover/row:translate-x-0.5 can-hover:group-hover/row:opacity-100', current ? 'text-fg-3' : 'can-hover:opacity-0')} />
         </span>
         {status && <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">{status}</span>}
       </button>

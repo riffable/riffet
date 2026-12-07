@@ -1550,3 +1550,11 @@
 - **否决**：直接修改 `@theme` 里的 `--radius-*` 为 `var(...)`（会破坏 `gen:theme` 与 `gen:styles` 对静态 `px` 的解析）；提供连续像素滑块（不同高度组件与嵌套关系容易失真）；连同胶囊一起改方（破坏胶囊与圆钮的识别度）；在未清理业务错位前直接切换圆角风格（会把不一致成倍放大）。
 - **范围**：Web（含内建与隔离插件视图）。Mac、Android、iPhone 的原生默认值保持各自现行规范，暂不跟进设置项。
 - **规则**：[基础](system/foundations.md) §4、§5、§11，[Riffet 风格](riffet-style.md) §3，设计规范页「圆角」一章。代码见 `packages/contracts/src/interface-styles.ts`（`WEB_CORNER_STYLES`）、`apps/web/src/styles/index.css`（`@theme inline`、`corner-styles` 生成区）、`apps/web/src/lib/display-settings.ts`、`apps/web/public/theme-init.js`、`apps/web/src/app/settings/AppearanceSections.tsx`。
+
+## 2026-12-07 · 子 Agent 默认在会话旁的分栏打开
+
+- **决定**：Web 桌面端打开子 Agent 时，会话宽度放得下两栏（阅读列至少 560 加子 Agent 列至少 400，即会话 ≥ 960）就在会话右侧的分栏打开，占侧列的位置，侧列让出后大纲和计划按窄会话的规则收到列边和输入框上方。分栏宽 400–760，默认 480，拖左缘调整，双击恢复，主对话始终留够 560。分栏标题是本会话子 Agent 的菜单（最近开始的在前），可直接切换；嵌套的子 Agent 在同一栏里换内容，带返回上一级。分栏可「整页显示」，整页可「并排显示」，两者是同一个开关，按钮画的是点后的样子（放大图标、两栏图标，14），不用「侧栏」一词（它指左侧会话列表），记住的是读者最后一次手动的选择（只存在这台设备）。会话宽度不够时只用整页，不改记住的选择，整页也不显示「并排显示」；宽度回来后按记住的选择恢复。分栏只是占了侧列的位置，不算侧列因宽度退位，所以页头不出替代侧列「产出」的胶囊（`WORKSPACE-PANES.md`）；关掉分栏，侧列和它的产出原样回来。两种形态在同一个挂载点切换，子 Agent 的转录和嵌套层级不丢。整页旁的侧列和主会话的侧列是同一个组件、同一套出现规则，内容换成这个子 Agent 自己的：它的计划（计划进侧列后不再留在转录里）、轮次大纲、它启动的子 Agent 和后台命令、它的产出；不显示主会话的任何内容。子 Agent 回答的菜单同理：主会话菜单里能作用于子 Agent 消息的都给（复制、导出为图片、插件命令如翻译），只去掉够不到的（收藏、另开会话、回退代码）。兄弟子 Agent 之间的切换只在标题菜单里，整页和分栏相同。分栏打开时，主对话里发起它的那一行标为当前。手机只用整页。
+- **原因**：子 Agent 运行时，读者常要同时看着主对话：补充指令、处理确认、对照主对话怎么用它的结果；并行开的几个子 Agent 要来回看。整页盖住主对话，这些都要先返回。整页仍保留，用来细读长输出和 diff。
+- **否决**：整页旁继续显示主会话的侧列（大纲缺失，子 Agent 列表和产出都是主会话的，看起来像在说这个子 Agent）；为子 Agent 另做一套侧列；在设置里加「页面 / 分栏」开关（同一个会话里时而盯着看、时而细读，全局开关会被频繁覆盖；宽度不够时开关也做不到）；把子 Agent 放进项目级的侧边面板做一个页签（侧边面板跟着项目，子 Agent 属于会话）；每个子 Agent 一栏并排（宽度不够，切换菜单已满足来回看）。
+- **范围**：Web。Mac 为 W 类，后续原生跟进；iPhone、Android 只有整页，不变。
+- **规则**：[界面](system/surfaces.md) §1.1「子 Agent 分栏」、§1.4；代码见 `apps/web/src/app/session/sessionLayout.tsx`（`SESSION_SPLIT_MIN_WIDTH`）、`session/SubagentSession.tsx`、`terminal/NativeSession.tsx`，宽度与偏好在 `state/uiStore.ts`（`SUBAGENT_*`、`subagentSplit`）。

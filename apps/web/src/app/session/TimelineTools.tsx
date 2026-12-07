@@ -397,6 +397,7 @@ const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onReveal
     <Disclosure
       touchCompact
       opensPage={opensPage}
+      current={opensPage && subagents?.current === view.id}
       expandable={expandable}
       failed={failed}
       icon={running ? <Spinner className="size-3.5" /> : <Icon className={cn(failed && 'text-danger')} />}

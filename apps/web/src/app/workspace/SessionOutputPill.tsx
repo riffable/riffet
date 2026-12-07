@@ -75,22 +75,23 @@ export const SessionOutputPill = memo(function SessionOutputPill({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-7 max-w-60 shrink-0 items-center gap-1.5 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-active data-[state=open]:text-fg"
+          // Quiet, like the header's other controls: no rim or fill of its own until hovered or open.
+          className="inline-flex h-7 max-w-60 shrink-0 items-center gap-1.5 rounded-control px-2 text-xs text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg"
         >
           {activeEditPath ? (
             <>
               <Spinner className="size-3 shrink-0 text-accent" />
               <span className="min-w-0 truncate font-mono text-xs text-fg">{activeEditName}</span>
               {total > 0 && (
-                <span className="shrink-0 font-mono text-2xs tabular-nums text-fg-3">· {total}</span>
+                <span className="shrink-0 tabular-nums">· {total}</span>
               )}
             </>
           ) : (
             <>
-              <IconGitCompare className="size-3.5 shrink-0 text-fg-3" aria-hidden />
-              <span className="shrink-0 tabular-nums text-fg-2">{t`${total} 个文件`}</span>
+              <IconGitCompare className="size-3.5 shrink-0" aria-hidden />
+              <span className="shrink-0 tabular-nums">{t`${total} 个文件`}</span>
               {(totalAdded > 0 || totalRemoved > 0) && (
-                <span className="flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
+                <span className="flex shrink-0 items-center gap-1 tabular-nums">
                   {totalAdded > 0 && <span className="text-[var(--diff-add-marker)]">+{totalAdded}</span>}
                   {totalRemoved > 0 && <span className="text-[var(--diff-del-marker)]">−{totalRemoved}</span>}
                 </span>

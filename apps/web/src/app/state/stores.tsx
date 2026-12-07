@@ -14,7 +14,7 @@ import { createCouncilStore, type CouncilState } from './councilStore';
 import { createWorkItemsStore, type WorkItemsState, type WorkItemsStore } from './workItemsStore';
 import { createNavStore, STORAGE_KEYS, type NavState } from './navStore';
 import { createSettingsStore } from './settingsStore';
-import { createUiStore, paintPaneWidth, PANEL_DEFAULT, SIDEBAR_DEFAULT, type UiState } from './uiStore';
+import { createUiStore, paintPaneWidth, PANEL_DEFAULT, SIDEBAR_DEFAULT, SUBAGENT_DEFAULT, type UiState } from './uiStore';
 import { createWorkspaceStore } from '../workspace/workspaceStore';
 import { useStore } from '@/lib/store';
 import type { SessionAction } from '../Sidebar';
@@ -130,6 +130,8 @@ export function WorkbenchEffects() {
   const dockHeight = useStore(ui, (state) => state.dockHeight);
   const sidebarWidth = useStore(ui, (state) => state.sidebarWidth);
   const panelWidth = useStore(ui, (state) => state.panelWidth);
+  const subagentWidth = useStore(ui, (state) => state.subagentWidth);
+  const subagentSplit = useStore(ui, (state) => state.subagentSplit);
 
   // The conversation on screen while the window is visible and focused: what arrived in it is seen, on every device.
   // Activity comes in many small steps, so one report a second carries the latest.
@@ -191,6 +193,9 @@ export function WorkbenchEffects() {
   useLayoutEffect(() => { paintPaneWidth('panel', panelWidth); }, [panelWidth]);
   useEffect(() => { writeStored(STORAGE_KEYS.sidebarWidth, sidebarWidth === SIDEBAR_DEFAULT ? undefined : String(sidebarWidth)); }, [sidebarWidth]);
   useEffect(() => { writeStored(STORAGE_KEYS.panelWidth, panelWidth === PANEL_DEFAULT ? undefined : String(panelWidth)); }, [panelWidth]);
+  useLayoutEffect(() => { paintPaneWidth('subagent', subagentWidth); }, [subagentWidth]);
+  useEffect(() => { writeStored(STORAGE_KEYS.subagentWidth, subagentWidth === SUBAGENT_DEFAULT ? undefined : String(subagentWidth)); }, [subagentWidth]);
+  useEffect(() => { writeStored(STORAGE_KEYS.subagentPage, subagentSplit ? undefined : '1'); }, [subagentSplit]);
 
   return null;
 }

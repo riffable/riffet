@@ -80,6 +80,8 @@ interface NativeHeaderInput {
   viewsKey: string;
   offered: ViewEntry[];
   subagentOpen: boolean;
+  /** A subagent shown beside the conversation, in the side column's place. */
+  subagentSplit: boolean;
   composerFullscreen: boolean;
   returnAction: ReturnType<typeof useSessionReturn>;
   liveOutputItems: readonly SessionOutput[];
@@ -111,7 +113,7 @@ interface NativeHeaderInput {
  * the 会话信息 panel and the ⋯ menu. Kept in one memo so a streamed frame, which the header does not
  * read, does not re-render it.
  */
-export function useNativeSessionHeader({ renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working, silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction, recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal, approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, stop, switchView, setDialog, view, changeView, switcher, placement, viewsKey, offered, subagentOpen, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun, imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenPath, onOpenOutputDiff, onOpenFollowDiff }: NativeHeaderInput) {
+export function useNativeSessionHeader({ renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working, silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction, recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal, approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, stop, switchView, setDialog, view, changeView, switcher, placement, viewsKey, offered, subagentOpen, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun, imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenPath, onOpenOutputDiff, onOpenFollowDiff }: NativeHeaderInput) {
   const { t } = useLingui();
   const tabChrome = useContext(TabChromeContext);
   const runtimeControl = native.status.runtimeControl;
@@ -181,7 +183,8 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
       : <StatusPill label={t`待恢复`} actionLabel={t({ message: '恢复', context: 'terminal-resume-session' })} icon={<IconSleep />} actionIcon={<IconPlay className="size-3" />} title={pickerBlocked} disabled={reopenDisabled} busy={repairingNativeModel} onAction={() => void reopen()} />
     : null;
   // A phone switches views from its menu; a subagent's transcript has no views of its own.
-  const showHeaderOutputPill = layout.aside === 'none' && !assistant && !mobileViewport && Boolean(onOpenOutputDiff) && (liveOutputItems.length > 0 || editingPaths.length > 0);
+  // It stands in for a side column the width left out; a subagent beside the conversation only borrows the column's place.
+  const showHeaderOutputPill = layout.aside === 'none' && !subagentSplit && !assistant && !mobileViewport && Boolean(onOpenOutputDiff) && (liveOutputItems.length > 0 || editingPaths.length > 0);
   // A different alert is a new arrival; the same one re-rendering is not.
   const alertsKey = `${showHeaderOutputPill ? 'outputs' : ''}|${tabbedAlert ? headerStatus : ''}|${runtimeProgressShown ? 'progress' : runtimeNotice ? `${runtimeNotice.tone}:${runtimeNotice.action?.id ?? ''}` : ''}`;
   const modelFallback = native.control?.modelFallback ?? native.status.modelFallback;
