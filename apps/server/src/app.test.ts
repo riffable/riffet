@@ -40,6 +40,8 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
   if (previousClaudeDir === undefined) process.env.CLAUDE_CONFIG_DIR = join(stateDir, 'claude-config');
   if (previousCodexHome === undefined) process.env.CODEX_HOME = join(stateDir, 'codex-home');
   if (savedSettings) await writeFile(join(stateDir, 'settings.json'), JSON.stringify(savedSettings), { mode: 0o600 });
+  // Tests pass a nonexistent CLI path to isolate from the host; keep the plugin agent backends enabled unless overridden.
+  if (!plugins) await writeFile(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' }, 'riffet.antigravity': { enablement: 'on' } } }), { mode: 0o600 });
   if (webHtml !== undefined) await writeFile(join(projectDir, 'index.html'), webHtml);
   const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
   cleanups.push(async () => {

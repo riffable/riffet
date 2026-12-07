@@ -39,18 +39,26 @@ async function doctorChecks(host: PluginHost, versions: AntigravityBackend['cliV
   ];
 }
 
+/** Enable automatically when `agy` is installed or the user has saved an Antigravity profile. */
+async function detect(host: PluginHost): Promise<boolean> {
+  const profiles = host.agentProfiles?.('antigravity') ?? [];
+  if (profiles.length > 0) return true;
+  return Boolean(host.resolveCli('agy'));
+}
+
 export const antigravity: Plugin = {
   manifest: {
     id: 'riffet.antigravity',
     vendor: 'riffet',
     name: 'antigravity',
     apiVersion: PLUGIN_API_VERSION,
-    defaultEnabled: true,
+    defaultEnabled: 'auto',
     version: '0.1.0',
     title: { en: 'Antigravity', 'zh-Hans': 'Antigravity' },
     description: { 'zh-Hans': '运行 Antigravity Agent 会话，管理模型提供商与 CLI。', en: 'Run Antigravity Agent sessions and manage model providers and the CLI.' },
     contributes: { agentBackends: [{ id: 'antigravity', title: { en: 'Antigravity', 'zh-Hans': 'Antigravity' } }] },
   },
+  detect,
   async activate(host) {
     const backend = new AntigravityBackend({ stateDir: await host.stateDir() });
     return {

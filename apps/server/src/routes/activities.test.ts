@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,8 +11,11 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 async function boot() {
   const root = await mkdtemp(join(tmpdir(), 'riffet-activities-'));
   const cwd = join(root, 'project');
+  const stateDir = join(root, 'state');
   await mkdir(cwd);
-  const { app, store } = await createApp({ stateDir: join(root, 'state'), auth: false, cliPath: '/nonexistent/cursor-agent' });
+  await mkdir(stateDir);
+  await writeFile(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' } } }), { mode: 0o600 });
+  const { app, store } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent' });
   cleanups.push(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
   const auth = await app.inject({ url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
   const headers = { host: '127.0.0.1:4317', cookie: String(auth.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': auth.json().csrfToken as string };

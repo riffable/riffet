@@ -8,7 +8,7 @@ import { PLUGIN_API_VERSION, type Plugin } from '@riffet/plugin-api';
 
 export const canvas: Plugin = {
   manifest: {
-    id: 'riffet.canvas', vendor: 'riffet', name: 'canvas', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, version: '1.0.0',
+    id: 'riffet.canvas', vendor: 'riffet', name: 'canvas', apiVersion: PLUGIN_API_VERSION, defaultEnabled: false, version: '1.0.0',
     title: { 'zh-Hans': '画布', en: 'Canvas' },
     description: { 'zh-Hans': '以流程图查看会话消息与分支。', en: 'View conversation messages and branches as a flowchart.' },
     contributes: {

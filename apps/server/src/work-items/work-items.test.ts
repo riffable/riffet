@@ -13,6 +13,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 async function boot() {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-work-items-'));
   const projectDir = await mkdtemp(join(tmpdir(), 'riffet-work-items-project-'));
+  writeFileSync(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' } } }), { mode: 0o600 });
   const { app, store, settings, dispatch, nativeBackends, workItems, riffetMcp, assistant } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent' });
   cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true }); await rm(projectDir, { recursive: true, force: true }); });
   vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);

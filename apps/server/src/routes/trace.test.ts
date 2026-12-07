@@ -19,7 +19,7 @@ describe('session trace routes', () => {
     const auth = await app.inject({ url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
     const headers = { host: '127.0.0.1:4317', cookie: String(auth.headers['set-cookie']).split(';')[0]! };
     const project = store.createProject(root, 'Trace');
-    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', title: 'Traced' });
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', title: 'Traced' });
     const output = 'x'.repeat(10_000);
     const call = (status: string, content?: string) => ({
       type: status === 'in_progress' ? 'tool_call' : 'tool_call_update', runId: 'run-1',

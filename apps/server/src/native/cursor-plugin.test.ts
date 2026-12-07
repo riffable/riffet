@@ -41,7 +41,7 @@ const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 /** `directory` reuses a state of an earlier boot (a second server); `chats` points the plugin at a config directory of its own, where the chat stores are written. */
-async function boot(cli?: string, options: { directory?: string; chats?: boolean; plugins?: Plugin[] } = {}) {
+async function boot(cli?: string, options: { directory?: string; chats?: boolean; plugins?: Plugin[]; enableCursor?: boolean } = {}) {
   const directory = options.directory ?? realpathSync(mkdtempSync(join(tmpdir(), 'riffet-cursor-plugin-')));
   const projectDir = join(directory, 'project');
   if (!existsSync(projectDir)) await mkdir(projectDir);
@@ -53,6 +53,9 @@ async function boot(cli?: string, options: { directory?: string; chats?: boolean
   // These conversations start on the default Agent; the test's own Cursor is the one to use, not whichever CLI this machine has.
   await mkdir(stateDir, { recursive: true });
   if (!existsSync(join(stateDir, 'settings.json'))) writeFileSync(join(stateDir, 'settings.json'), JSON.stringify({ defaultBackendId: 'cursor' }), { mode: 0o600 });
+  if (options.enableCursor && !existsSync(join(stateDir, 'plugins.json'))) {
+    writeFileSync(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' } } }), { mode: 0o600 });
+  }
   const services = await createApp({ stateDir, auth: false, cliPath: executable, ...(options.plugins ? { plugins: options.plugins } : {}) });
   cleanups.push(async () => {
     // The panes outlive the server by design; a test must not leave its CLI and tmux server behind.
@@ -70,15 +73,21 @@ async function boot(cli?: string, options: { directory?: string; chats?: boolean
 }
 
 describe('Cursor as the official plugin', () => {
+  it('stays off under auto when no CLI or saved Cursor config exists', async () => {
+    const { call } = await boot('/nonexistent/cursor-agent');
+    const refused = await call('GET', '/api/cursor/capabilities');
+    expect([refused.statusCode, refused.json().error.code]).toEqual([503, 'NATIVE_BACKEND_UNAVAILABLE']);
+  });
+
   it('reports the launch values it resolved and the cause of an unreadable catalog, as the core did', async () => {
-    const { call, executable } = await boot('/nonexistent/cursor-agent');
+    const { call, executable } = await boot('/nonexistent/cursor-agent', { enableCursor: true });
     expect((await call('GET', '/api/backends/cursor/profiles')).json().profiles[0]).toMatchObject({ id: 'default', executable, disableAutoUpdate: false });
     const models = await call('GET', '/api/cursor/models');
     expect([models.statusCode, models.json().error]).toEqual([503, { code: 'MODEL_CATALOG_UNAVAILABLE', message: 'The CLI model catalog could not be read; check the CLI and try again shortly' }]);
   });
 
   it('is withdrawn with the reason when its integration is off', async () => {
-    const { call, plugins, store, project } = await boot('/nonexistent/cursor-agent');
+    const { call, plugins, store, project } = await boot('/nonexistent/cursor-agent', { enableCursor: true });
     await plugins.update('riffet.cursor', { enablement: 'off' });
     const refused = await call('GET', '/api/cursor/capabilities');
     expect([refused.statusCode, refused.json().error.code, refused.json().error.details]).toEqual([503, 'NATIVE_BACKEND_UNAVAILABLE', { backendId: 'cursor', reason: 'plugin riffet.cursor is off' }]);
@@ -104,7 +113,7 @@ describe('Cursor as the official plugin', () => {
   });
 
   it('keeps a run queued before a restart waiting while the plugin is still starting, and does not fail it for the backend\'s absence', async () => {
-    const first = await boot('/nonexistent/cursor-agent');
+    const first = await boot('/nonexistent/cursor-agent', { enableCursor: true });
     const session = first.store.createSession({ projectId: first.project.id, kind: 'native', backendId: 'cursor', mode: 'agent', model: 'auto' });
     const run = first.store.acceptNativeRun(session.id, 'queued-before-restart', { text: '/clear', attachmentIds: [], context: [] }, { model: 'auto', mode: 'agent' });
     await first.app.close();

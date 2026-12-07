@@ -28,9 +28,22 @@ export function legacyStateRoot(pluginDir: string): string {
   return basename(dirname(pluginDir)) === 'plugin-data' ? root : pluginDir;
 }
 
+/** Enable automatically when Cursor CLI is installed or the user has saved Cursor settings/profiles. */
+async function detect(host: PluginHost): Promise<boolean> {
+  const profiles = host.agentProfiles?.('cursor') ?? [];
+  if (profiles.some(profile => profile.id !== 'default' || Object.keys(profile.config).some(key => key !== 'cliPath'))) {
+    return true;
+  }
+  const defaultConfig = (profiles.find(profile => profile.isDefault) ?? profiles[0])?.config ?? {};
+  const cliPath = typeof defaultConfig.cliPath === 'string' && defaultConfig.cliPath.trim()
+    ? defaultConfig.cliPath.trim()
+    : (process.env.RIFFET_CLI?.trim() || 'cursor-agent');
+  return Boolean(host.resolveCli(cliPath));
+}
+
 export const cursor: Plugin = {
   manifest: {
-    id: 'riffet.cursor', vendor: 'riffet', name: 'cursor', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, version: '0.1.0',
+    id: 'riffet.cursor', vendor: 'riffet', name: 'cursor', apiVersion: PLUGIN_API_VERSION, defaultEnabled: 'auto', version: '0.1.0',
     title: { en: 'Cursor', 'zh-Hans': 'Cursor' },
     description: { 'zh-Hans': '运行 Cursor Agent 会话，管理提供商与 CLI。', en: 'Run Cursor Agent sessions and manage providers and the CLI.' },
     contributes: {
@@ -43,6 +56,7 @@ export const cursor: Plugin = {
       ],
     },
   },
+  detect,
   async activate(host) {
     const backend = new CursorBackend({ stateDir: legacyStateRoot(await host.stateDir()), profiles: () => host.agentProfiles?.('cursor') ?? [], clock: awakeClock() });
     return {

@@ -236,7 +236,7 @@ describe('server links', () => {
 
   it('exposes remote_list and remote_exec to Riffet MCP only for explicitly granted linked servers', async () => {
     const project = a.store.createProject(tmpdir(), 'local');
-    const session = a.store.createSession({ projectId: project.id, kind: 'native', title: 'remote mcp' });
+    const session = a.store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', title: 'remote mcp' });
     const spec = a.riffetMcp.server(session.id)!;
     const token = (JSON.parse(await readFile(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;
     const mcp = async (method: string, params?: Record<string, unknown>) => {

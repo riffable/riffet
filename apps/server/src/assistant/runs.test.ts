@@ -374,6 +374,7 @@ describe('assistant background runs', () => {
   it('launches cursor background consolidation with dontAsk and drops phantom sessionIds on pre-session launch failure', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-cursor-runs-'));
     const server = await boot(stateDir);
+    await server.plugins.update('riffet.cursor', { enablement: 'on' });
     cleanups.push(async () => {
       await server.app.close();
       await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
