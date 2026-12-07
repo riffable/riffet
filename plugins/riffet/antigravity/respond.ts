@@ -5,6 +5,7 @@ import type { NativeInteractionResponse, NativeInteractionResult } from '@contra
 import type { AgentContext, AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { readJson, writeJson } from './bridge.js';
 import { sha } from './composer.js';
+import { rememberPermission } from './config.js';
 import { answerOf, answered, fingerprint, interactionOf } from './interactions.js';
 import { attach, required } from './lifecycle.js';
 import type { AgyRecord } from './protocol.js';
@@ -74,6 +75,13 @@ export async function respond(
     answer = answerOf(target, response);
   } catch {
     throw host.error('INTERACTION_STALE', 'The Antigravity interaction changed or the answer is unsupported', 409);
+  }
+  // Saved before anything is recorded: a failure leaves the request open for another choice.
+  const grant = response.action === 'allow-always' ? answer.permission?.persistGrants?.allow?.[0] : undefined;
+  if (typeof grant === 'string') {
+    await rememberPermission(runtime.launch.geminiDir, grant).catch(() => {
+      throw host.error('AGY_SETTINGS_UNWRITABLE', 'Antigravity settings could not be updated. Choose another option.', 409);
+    });
   }
   const receipt = {
     fingerprint: hash,

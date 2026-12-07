@@ -247,6 +247,46 @@ async function write(path: string, value: unknown): Promise<void> {
   }
 }
 
+/**
+ * What agy's own "Persist to settings.json" choice saves: the grant under `permissions.allow` in the data root's
+ * settings, which every later conversation reads. A managed dotfile link stays a link; the file it points to is
+ * replaced. Settings that cannot be read or hold another shape are not overwritten.
+ */
+export async function rememberPermission(geminiDir: string, grant: string): Promise<void> {
+  const link = join(geminiDir, 'antigravity-cli', 'settings.json');
+  const path = await realpath(link).catch(() => link);
+  const info = await stat(path);
+  let saved: Record<string, unknown> = {};
+  if (info) {
+    let value: unknown;
+    try {
+      value = JSON.parse((await fileBytes(path)).toString('utf8'));
+    } catch {
+      throw new Error('Antigravity settings are unreadable');
+    }
+    if (!agyRecord(value)) throw new Error('Antigravity settings are unreadable');
+    saved = value;
+  }
+  const permissions = saved.permissions === undefined ? {} : saved.permissions;
+  if (!agyRecord(permissions) || (permissions.allow !== undefined && !Array.isArray(permissions.allow)))
+    throw new Error('Antigravity permission settings have an unsupported shape');
+  const allow: unknown[] = permissions.allow ?? [];
+  if (allow.includes(grant)) return;
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, info ? info.mode & 0o777 : 0o600);
+    try {
+      await handle.writeFile(JSON.stringify({ ...saved, permissions: { ...permissions, allow: [...allow, grant] } }, null, 2) + '\n');
+    } finally {
+      await handle.close();
+    }
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 const ONBOARDING_FIELDS = ['onboardingComplete', 'consumerOnboardingComplete', 'enterpriseOnboardingComplete'] as const;
 // agy records onboarding in this cache from 1.5.18. Copying it is inferred setup state, so it runs only on versions
 // the compatibility suite verified (`cliCapabilityMode`); an untested agy keeps its own onboarding screens.

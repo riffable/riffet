@@ -1,8 +1,8 @@
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agyProfileEnvironment, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile, prepareAgySession } from './config.js';
+import { agyProfileEnvironment, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile, prepareAgySession, rememberPermission } from './config.js';
 import { agyLaunchModel, parseAgyModels } from './models.js';
 const roots: string[] = [];
 afterEach(async () => {
@@ -34,6 +34,27 @@ async function fixture() {
     }),
   };
 }
+describe('Antigravity saved permissions', () => {
+  it('adds a grant to the settings a dotfile link points to, once, and leaves other shapes alone', async () => {
+    const f = await fixture();
+    const managed = join(f.root, 'dotfiles', 'agy-settings.json');
+    await mkdir(dirname(managed), { recursive: true });
+    await writeFile(managed, JSON.stringify({ colorScheme: 'dark', permissions: { allow: ['command(printf)'], deny: ['command(rm)'] } }));
+    await mkdir(join(f.source, 'antigravity-cli'), { recursive: true });
+    await symlink(managed, join(f.source, 'antigravity-cli', 'settings.json'));
+    await rememberPermission(f.source, 'command(sleep)');
+    await rememberPermission(f.source, 'command(sleep)');
+    expect((await lstat(join(f.source, 'antigravity-cli', 'settings.json'))).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await readFile(managed, 'utf8'))).toEqual({
+      colorScheme: 'dark',
+      permissions: { allow: ['command(printf)', 'command(sleep)'], deny: ['command(rm)'] },
+    });
+    await writeFile(managed, JSON.stringify({ permissions: { allow: 'command(*)' } }));
+    await expect(rememberPermission(f.source, 'command(sleep)')).rejects.toThrow();
+    expect(JSON.parse(await readFile(managed, 'utf8'))).toEqual({ permissions: { allow: 'command(*)' } });
+  });
+});
+
 describe('Antigravity launch configuration', () => {
   it('keeps profile credentials out of serialization and rejects ambiguous provider settings', () => {
     const profile = parseAgyProfile({

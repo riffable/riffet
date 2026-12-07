@@ -48,4 +48,36 @@ describe('Antigravity interaction target and native receipt', () => {
     s.steps[0]!.requestedInteraction.askQuestion.questions.push({ question: 'Again', options: [] });
     expect(interactionOf(s)).toBeUndefined();
   });
+  it('offers the command grant agy recorded on 1.5.25 and matches its receipt, grant included', () => {
+    const s = snapshot();
+    // Recorded on agy 1.5.25: the request, and the response its dialog stored for "always allow in this conversation".
+    s.steps[0]!.requestedInteraction = {
+      permission: {
+        resource: { action: 'command', target: 'sleep 75 && echo probe-a' },
+        persistSuggestionType: 'PERSIST_SUGGESTION_TYPE_SUGGESTED',
+        suggestedPersistPattern: 'sleep',
+        actionDescription: 'Run sleep and echo command',
+        triggerSource: { type: 'TYPE_DEFAULT_GRANT', detail: 'command(*)' },
+        shellName: 'zsh',
+      },
+    };
+    const target = interactionOf(s)!;
+    expect(target.view.actions.map(action => action.id)).toEqual(['allow', 'allow-conversation', 'allow-always', 'deny']);
+    const reply = (action: string) => answerOf(target, { interactionId: target.view.id, revision: target.view.revision, requestId: 'request', action });
+    const grant = reply('allow-conversation');
+    expect(grant.permission).toEqual({ allow: true, persistGrants: { allow: ['command(sleep)'] } });
+    expect(reply('allow-always').permission).toEqual(grant.permission);
+    s.steps[0]!.completedInteractions = [{
+      request: target.request,
+      response: { trajectoryId: tid, stepIndex: 0, permission: { allow: true, persistGrants: { allow: ['command(sleep)'] } } },
+    }];
+    expect(answered(s, target, grant)).toBe('same');
+    expect(answered(s, target, reply('allow'))).toBe('different');
+    // A request without a suggestion (a file outside the workspace) keeps two choices; a grant cannot be forged.
+    const file = snapshot();
+    file.steps[0]!.requestedInteraction = { permission: { resource: { action: 'write_file', target: '/tmp/note.txt' } } };
+    const plain = interactionOf(file)!;
+    expect(plain.view.actions.map(action => action.id)).toEqual(['allow', 'deny']);
+    expect(() => answerOf(plain, { interactionId: plain.view.id, revision: plain.view.revision, requestId: 'request', action: 'allow-always' })).toThrow();
+  });
 });
