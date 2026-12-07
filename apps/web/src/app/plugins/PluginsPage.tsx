@@ -560,7 +560,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   };
   return (
     <PageScaffold
-      title={<Trans>插件</Trans>}
+      title={<Trans>插件中心</Trans>}
       meta={<>
         <span className="min-w-0 truncate text-xs text-fg-4 max-lg:hidden">{window.location.host}</span>
         <PluginsScopeMenu {...navProps} />

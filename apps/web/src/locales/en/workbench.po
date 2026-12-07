@@ -1567,6 +1567,10 @@ msgid "打开扩展管理"
 msgstr "Open extensions"
 
 #: src/app/workbenchPalette.tsx
+msgid "打开插件中心"
+msgstr "Open plugins"
+
+#: src/app/workbenchPalette.tsx
 msgid "打开收藏夹"
 msgstr "Open favorites"
 
@@ -1688,7 +1692,6 @@ msgstr "Provide model sources"
 
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
-#: src/app/sidebarDestinations.ts
 #: src/app/Workbench.tsx
 msgid "插件"
 msgstr "Plugins"
@@ -1700,6 +1703,12 @@ msgstr "Plugin ID"
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件不可用"
 msgstr "Plugin unavailable"
+
+#: src/app/plugins/PluginsPage.tsx
+#: src/app/sidebarDestinations.ts
+#: src/app/Workbench.tsx
+msgid "插件中心"
+msgstr "Plugins"
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件已不可用，当前内容会保留到关闭"
@@ -3027,7 +3036,6 @@ msgid "管理互联…"
 msgstr "Manage linked servers…"
 
 #: src/app/Workbench.tsx
-#: src/app/workbenchPalette.tsx
 msgid "管理插件"
 msgstr "Manage plugins"
 

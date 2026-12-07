@@ -13,7 +13,7 @@ export const SIDEBAR_DESTINATION_META: Record<WebSidebarDestination, { label: Me
   automations: { label: msg`自动化`, icon: IconCalendarClock },
   council: { label: msg`模型协作`, icon: IconMessagesSquare },
   marks: { label: msg`收藏夹`, icon: IconBookmark },
-  plugins: { label: msg`插件`, icon: IconPuzzle },
+  plugins: { label: msg`插件中心`, icon: IconPuzzle },
   extensions: { label: msg`扩展管理`, icon: IconWrench },
   stats: { label: msg`数据统计`, icon: IconChartColumn },
 };

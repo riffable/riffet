@@ -1567,6 +1567,10 @@ msgid "打开扩展管理"
 msgstr "打开扩展管理"
 
 #: src/app/workbenchPalette.tsx
+msgid "打开插件中心"
+msgstr "打开插件中心"
+
+#: src/app/workbenchPalette.tsx
 msgid "打开收藏夹"
 msgstr "打开收藏夹"
 
@@ -1688,7 +1692,6 @@ msgstr "提供模型源"
 
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
-#: src/app/sidebarDestinations.ts
 #: src/app/Workbench.tsx
 msgid "插件"
 msgstr "插件"
@@ -1700,6 +1703,12 @@ msgstr "插件 ID"
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件不可用"
 msgstr "插件不可用"
+
+#: src/app/plugins/PluginsPage.tsx
+#: src/app/sidebarDestinations.ts
+#: src/app/Workbench.tsx
+msgid "插件中心"
+msgstr "插件中心"
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件已不可用，当前内容会保留到关闭"
@@ -3027,7 +3036,6 @@ msgid "管理互联…"
 msgstr "管理互联…"
 
 #: src/app/Workbench.tsx
-#: src/app/workbenchPalette.tsx
 msgid "管理插件"
 msgstr "管理插件"
 

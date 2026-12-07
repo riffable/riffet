@@ -68,7 +68,8 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
       { id: 'open-council', label: t`打开模型协作`, keywords: 'council debate prism insight 模型协作 讨论 辩论 审阅', icon: <IconMessagesSquare className="size-4 shrink-0 text-fg-3" />, run: () => openPage('council') },
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-marks', label: t`打开收藏夹`, keywords: 'marks bookmarks highlights saved 收藏 收藏夹 高亮 书签', icon: <IconBookmark className="size-4 shrink-0 text-fg-3" />, run: () => openPage('marks') },
-      { id: 'open-plugins', label: t`管理插件`, keywords: 'plugins install packages', icon: <IconPuzzle className="size-4 shrink-0 text-fg-3" />, run: () => openPage('plugins') },
+      // i18n-ignore: search keywords in both languages, not interface text
+      { id: 'open-plugins', label: t`打开插件中心`, keywords: 'plugins install packages market 插件 管理 市场', icon: <IconPuzzle className="size-4 shrink-0 text-fg-3" />, run: () => openPage('plugins') },
       ...mainViews.map((view) => {
         const Icon = viewIcon(view);
         return { id: `open-view:${view.id}`, label: view.title, keywords: `plugin view ${view.id} ${view.title}`, icon: <Icon className="size-4 shrink-0 text-fg-3" />, run: () => openMainView(view.id) };
