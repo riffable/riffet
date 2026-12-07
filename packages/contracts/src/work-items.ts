@@ -10,7 +10,8 @@ import type { NativeBackendId } from './agent-ids.js';
  */
 
 /** `done` is only ever set by the owner; an agent can at most ask for review. */
-export const WORK_ITEM_STATUSES = ['todo', 'doing', 'watching', 'review', 'done', 'cancelled'] as const;
+/** The main line first (todo → doing → review → done), then the two side states: on hold and cancelled. */
+export const WORK_ITEM_STATUSES = ['todo', 'doing', 'review', 'done', 'watching', 'cancelled'] as const;
 export type WorkItemStatus = typeof WORK_ITEM_STATUSES[number];
 
 /** Optional observation settings while a task sits in `watching` (docs/TASK-BOARD.md §4.1). */

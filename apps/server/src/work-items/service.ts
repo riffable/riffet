@@ -385,7 +385,7 @@ export class WorkItemService {
       this.items.update(next);
       return next;
     });
-    // A prerequisite already closed as 无需关注 would hold it forever: that is the owner's call now.
+    // A prerequisite already cancelled would hold it forever: that is the owner's call now.
     this.holdIfDropped(queued);
     return this.get(id);
   }
@@ -405,16 +405,16 @@ export class WorkItemService {
     return Boolean(item.startQueued) && item.status === 'doing' && item.assignee.kind === 'agent' && !this.starting.has(item.id) && !this.sessionsOf(item.id).length;
   }
 
-  /** A waiting item with a prerequisite closed as 无需关注 goes to the inbox once. */
+  /** A waiting item with a prerequisite cancelled goes to the inbox once. */
   private holdIfDropped(item: WorkItem): boolean {
     const dropped = this.openPrerequisites(item).find(other => other.status === 'cancelled');
     if (!dropped) return false;
-    if (!item.stuck) this.markStuck(item.id, `前置任务 #${dropped.number} 已标为无需关注，这个任务没有开始。`);
+    if (!item.stuck) this.markStuck(item.id, `前置任务 #${dropped.number} 已取消，这个任务没有开始。`);
     return true;
   }
 
   /**
-   * [id] changed status. Done: each item waiting on it whose prerequisites are now all done starts. Closed as 无需关注:
+   * [id] changed status. Done: each item waiting on it whose prerequisites are now all done starts. Cancelled:
    * each item waiting on it goes to the inbox as 推不动, since whether to go on without it is the owner's call.
    */
   private async releaseDependents(id: string): Promise<void> {

@@ -397,6 +397,11 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ changes" } }
       }
     },
+    "暂缓" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "On hold" } }
+      }
+    },
     "待验收" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Ready for review" } }

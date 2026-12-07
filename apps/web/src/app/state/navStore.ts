@@ -59,7 +59,7 @@ export interface VisitState {
   transcript?: { sessionId: string; messageId?: string; offset?: number; following: boolean };
   search?: { query: string; mode: 'title' | 'content'; scope?: string; serverFilter?: string; selectedKey?: string };
   inbox?: { query: string; filter: 'unread' | 'all'; scrollTop?: number };
-  taskBoard?: { query: string; projectId: string; filters: string[]; view: 'board' | 'list'; scrollTop: number; panelScrollTop?: number; doneExpanded: boolean };
+  taskBoard?: { query: string; projectId: string; filters: string[]; view: 'board' | 'list'; scrollTop: number; panelScrollTop?: number; /** Sections showing past their first rows: `inbox`, `watching`, `board:<status>`, `list:<status>`. */ expanded: string[] };
   settingsQuery?: string;
   settingsProviderBackend?: NativeBackendId;
   pluginsQuery?: string;

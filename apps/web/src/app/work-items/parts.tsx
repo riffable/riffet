@@ -15,16 +15,16 @@ export function useStatusLabel(): (status: WorkItemStatus) => string {
   return (status) => ({
     todo: t({ message: '待办', context: 'work-item-status' }),
     doing: t({ message: '进行中', context: 'work-item-status' }),
-    watching: t({ message: '观测中', context: 'work-item-status' }),
+    watching: t({ message: '暂缓', context: 'work-item-status' }),
     review: t({ message: '待验收', context: 'work-item-status' }),
     done: t({ message: '完成', context: 'work-item-status' }),
-    cancelled: t({ message: '无需关注', context: 'work-item-status' }),
+    cancelled: t({ message: '已取消', context: 'work-item-status' }),
   })[status];
 }
 
 /**
  * A ring that fills as the work advances, each status in its own colour: blue while an agent works,
- * neutral ink while watching, amber while the owner is to review, green once done, grey slash once dismissed.
+ * neutral ink while on hold, amber while the owner is to review, green once done, grey slash once cancelled.
  */
 export const STATUS_TONE: Record<WorkItemStatus, string> = {
   todo: 'var(--fg-4)',

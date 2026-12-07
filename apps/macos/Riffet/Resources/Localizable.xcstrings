@@ -141,22 +141,12 @@
         }
       }
     },
-    "观测中": {
+    "暂缓": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Watching"
-          }
-        }
-      }
-    },
-    "无需关注": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No longer needed"
+            "value": "On hold"
           }
         }
       }

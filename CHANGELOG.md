@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Task statuses are renamed: Watching is now On hold and No longer needed is now Canceled, and the status menu lists the main flow first with On hold and Canceled below a divider. The task board's inbox, On hold section, columns and list groups show their first 10 items, with Show N more to expand (Web, Mac, Android, iPhone).
 - A long prompt shown as a preview, such as the first message of a forked conversation, keeps Show all inside its bubble instead of at the far side of the column, and the button reads Collapse once expanded. Start another conversation from here uses the branch icon, as on Mac (Web).
 - The Web permission menu shows the active permission reported by the agent, including custom Codex and TRAE CLI policies, and flags providers where Claude Code reported that Auto could not review actions.
 - A subagent now opens in a resizable column beside the conversation, with a menu to switch among the session's subagents; switch between the full page and side by side, and the last choice is remembered. Sessions too narrow for both still open the page, and a subagent's answers can be exported as an image or run through plugin commands such as Translate (Web).

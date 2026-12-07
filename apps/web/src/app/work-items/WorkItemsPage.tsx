@@ -10,7 +10,7 @@ import { listRowClass, RowActions, rowConceal } from '@/components/ui/list-row';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { SearchField } from '@/components/ui/search-field';
 import { Tip } from '@/components/ui/tooltip';
-import { IconCheck, IconChevronDown, IconChevronRight, IconEye, IconList, IconListFilter, IconListTodo, IconMessageSquareText, IconPlay, IconPlus, IconSlash, IconSquareKanban } from '@/components/icons';
+import { IconCheck, IconChevronDown, IconChevronRight, IconCirclePause, IconList, IconListFilter, IconListTodo, IconMessageSquareText, IconPlay, IconPlus, IconSlash, IconSquareKanban } from '@/components/icons';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
 import { toast } from '@/lib/toast';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
@@ -34,7 +34,8 @@ const FILTERS_KEY = 'riffet.workItems.filters';
 const INBOX_OPEN_KEY = 'riffet.workItems.inboxOpen';
 const WATCHING_OPEN_KEY = 'riffet.workItems.watchingOpen';
 const ALL = '';
-const DONE_CARD_LIMIT = 10;
+/** Rows or cards a section shows before 显示其余 N 项; a search shows every match. */
+const SECTION_LIMIT = 10;
 
 function readFilters(): Set<string> {
   const raw = readStored(FILTERS_KEY);
@@ -76,11 +77,12 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
     projectId: readStored(PROJECT_KEY) ?? ALL,
     filters: [...readFilters()],
     query: '',
-    doneExpanded: false,
+    expanded: [] as string[],
     scrollTop: 0,
   }));
   const board = savedBoard ?? defaultBoard;
-  const { view: chosenView, projectId, query, doneExpanded } = board;
+  const { view: chosenView, projectId, query } = board;
+  const expanded = useMemo(() => new Set(board.expanded), [board.expanded]);
   const filters = useMemo(() => new Set(board.filters), [board.filters]);
   const boardScroll = useRef<HTMLDivElement>(null);
   const detailScroll = useRef<HTMLDivElement>(null);
@@ -149,6 +151,16 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
     writeStored(FILTERS_KEY, next.size ? JSON.stringify([...next]) : undefined);
   };
   const clearFilters = () => { updateBoard({ filters: [] }); writeStored(FILTERS_KEY, undefined); };
+  const toggleExpanded = (key: string) => {
+    const next = new Set(expanded);
+    if (!next.delete(key)) next.add(key);
+    updateBoard({ expanded: [...next] });
+  };
+  /** The first [SECTION_LIMIT] of a section unless it is expanded or a search is on. */
+  const limited = (key: string, entries: WorkItemView[]) => needle || expanded.has(key) ? entries : entries.slice(0, SECTION_LIMIT);
+  const moreToggle = (key: string, total: number, className?: string) => !needle && total > SECTION_LIMIT
+    ? <MoreToggle hidden={total - SECTION_LIMIT} expanded={expanded.has(key)} onToggle={() => toggleExpanded(key)} className={className} />
+    : null;
   const toggleInbox = () => setInboxOpen((open) => { const next = !open; writeStored(INBOX_OPEN_KEY, next ? undefined : '0'); return next; });
   const toggleWatching = () => setWatchingOpen((open) => { const next = !open; writeStored(WATCHING_OPEN_KEY, next ? undefined : '0'); return next; });
 
@@ -254,8 +266,8 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                 dropTarget === 'watching' ? 'border-line-strong bg-hover text-fg' : 'border-line text-fg-3',
               )}
             >
-              <IconEye className="size-3.5" />
-              <Trans>拖到这里转入观测中</Trans>
+              <IconCirclePause className="size-3.5" />
+              <Trans>拖到这里暂缓</Trans>
             </div>
           ) : (
             <span className="flex-1 max-md:hidden" />
@@ -312,7 +324,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
             </CollapsibleHeader>
             <Collapse open={inboxOpen} keep>
               <div className="rounded-card p-1 shadow-[inset_0_0_0_1px_var(--line)]">
-                {inbox.map((entry) => (
+                {limited('inbox', inbox).map((entry) => (
                   <InboxRow
                     key={entry.item.id}
                     entry={entry}
@@ -325,6 +337,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                     onDismiss={() => void workItems.update(entry.item.id, { status: 'cancelled' })}
                   />
                 ))}
+                {moreToggle('inbox', inbox.length, 'm-1')}
               </div>
             </Collapse>
           </section>
@@ -343,11 +356,11 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
             }}
           >
             <CollapsibleHeader open={watchingOpen} onToggle={toggleWatching}>
-              <SectionHeading icon={<StatusIcon status="watching" />} count={watching.length}><Trans>观测中</Trans></SectionHeading>
+              <SectionHeading icon={<StatusIcon status="watching" />} count={watching.length}>{statusLabel('watching')}</SectionHeading>
             </CollapsibleHeader>
             <Collapse open={watchingOpen} keep>
               <div className="rounded-card p-1 shadow-[inset_0_0_0_1px_var(--line)]">
-                {watching.map((entry) => (
+                {limited('watching', watching).map((entry) => (
                   <WatchingRow
                     key={entry.item.id}
                     entry={entry}
@@ -361,6 +374,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                     onDismiss={() => void workItems.update(entry.item.id, { status: 'cancelled' })}
                   />
                 ))}
+                {moreToggle('watching', watching.length, 'm-1')}
               </div>
             </Collapse>
           </section>
@@ -372,11 +386,14 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
               {BOARD_STATUSES.map((status) => {
                 const isDoneColumn = status === 'done';
                 const now = Date.now();
-                const allColumn = isDoneColumn
+                const column = isDoneColumn
                   ? shown.filter(({ item }) => (item.status === 'done' || item.status === 'cancelled') && (Boolean(needle) || now - Date.parse(item.statusAt) < DONE_SHOWN_MS)).sort(bySettled)
                   : shown.filter(({ item }) => item.status === status).sort(byAttention);
-                const visibleColumn = isDoneColumn && !needle && !doneExpanded ? allColumn.slice(0, DONE_CARD_LIMIT) : allColumn;
-                const hiddenDone = allColumn.length - visibleColumn.length;
+                // 进行中 lists the active ones above the idle ones, so the limit keeps the active first.
+                const allIdle = status === 'doing' ? column.filter((entry) => entry.live === undefined) : [];
+                const allColumn = status === 'doing' ? [...column.filter((entry) => entry.live !== undefined), ...allIdle] : column;
+                const sectionKey = `board:${status}`;
+                const visibleColumn = limited(sectionKey, allColumn);
                 const activeDoing = status === 'doing' ? visibleColumn.filter((entry) => entry.live !== undefined) : [];
                 const idleDoing = status === 'doing' ? visibleColumn.filter((entry) => entry.live === undefined) : [];
                 const splitDoing = status === 'doing' && activeDoing.length > 0 && idleDoing.length > 0;
@@ -427,21 +444,12 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                         {activeDoing.map(renderCard)}
                         <div className="mt-1 flex items-center gap-2 px-1 text-2xs text-fg-4">
                           <span><Trans>停下待处理</Trans></span>
-                          <span className="tabular-nums">{idleDoing.length}</span>
+                          <span className="tabular-nums">{allIdle.length}</span>
                           <span className="h-px flex-1 bg-line" />
                         </div>
                         {idleDoing.map(renderCard)}
                       </> : visibleColumn.map(renderCard)}
-                      {isDoneColumn && !needle && allColumn.length > DONE_CARD_LIMIT && (
-                        <Button
-                          size="xs"
-                          variant="quiet"
-                          className="self-start text-fg-3"
-                          onClick={() => updateBoard({ doneExpanded: !doneExpanded })}
-                        >
-                          {doneExpanded ? t`收起` : t`显示其余 ${hiddenDone} 项`}
-                        </Button>
-                      )}
+                      {moreToggle(sectionKey, allColumn.length)}
                     </div>
                   </section>
                 );
@@ -457,7 +465,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                 <section key={status}>
                   <SectionHeading icon={<StatusIcon status={status} />} count={group.length}>{statusLabel(status)}</SectionHeading>
                   <div className="rounded-card p-1 shadow-[inset_0_0_0_1px_var(--line)]">
-                    {group.map((entry) => (
+                    {limited(`list:${status}`, group).map((entry) => (
                       <ListRow
                         key={entry.item.id}
                         entry={entry}
@@ -466,6 +474,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
                         onOpen={() => open(entry.item.id)}
                       />
                     ))}
+                    {moreToggle(`list:${status}`, group.length, 'm-1')}
                   </div>
                 </section>
               );
@@ -562,7 +571,7 @@ export function InboxRow({
     : live === 'failed' ? liveSession?.error?.split('\n')[0] || t`失败`
     : entry.question && !(liveSession && liveSession.id !== entry.question.sessionId) ? entry.question.text.split('\n')[0]
       : live === 'waiting' ? t({ message: '待确认', context: 'workbench-session-pending' })
-      : watchDue ? (item.watch?.note?.split('\n')[0] || t`观测到期`)
+      : watchDue ? (item.watch?.note?.split('\n')[0] || t`暂缓到期`)
       : item.status === 'review' ? (live === 'running' ? t`运行中 · 待验收` : reviewClue || statusLabel('review'))
       : statusLabel(item.status);
 
@@ -604,15 +613,15 @@ export function InboxRow({
             )
             : (
               <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
-                <Tip label={t`恢复进行中`} disabled={server.offline}>
-                  <Button size="icon-xs" variant="secondary" aria-label={t`恢复进行中`} disabled={server.offline} onClick={onResume}><IconPlay /></Button>
+                <Tip label={t`继续`} disabled={server.offline}>
+                  <Button size="icon-xs" variant="secondary" aria-label={t`继续`} disabled={server.offline} onClick={onResume}><IconPlay /></Button>
                 </Tip>
               </OfflineActionTip>
             )
         )}
         <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
-          <Tip label={t`无需关注`} disabled={server.offline}>
-            <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
+          <Tip label={t`取消任务`} disabled={server.offline}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`取消任务`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
           </Tip>
         </OfflineActionTip>
       </AttentionRowEnd>
@@ -641,7 +650,7 @@ function WatchingRow({
   if (item.watch?.delegationId) metaParts.push(t`自动追踪`);
   if (item.watch?.until) metaParts.push(watchDue ? t`已到期` : formatDateTime(item.watch.until));
   if (item.watch?.note) metaParts.push(item.watch.note.split('\n')[0]!);
-  const meta = metaParts.join(' · ') || t`持续观测`;
+  const meta = metaParts.join(' · ') || t`未设提醒`;
 
   return (
     <div
@@ -666,8 +675,8 @@ function WatchingRow({
       <span className="min-w-0 flex-1 truncate">{title}</span>
       <AttentionRowEnd assignee={item.assignee} time={item.statusAt} tone={watchDue ? 'text-warning' : 'text-fg-3'} reason={meta}>
         <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
-          <Tip label={t`恢复进行中`} disabled={server.offline}>
-            <Button size="icon-xs" variant="quiet" aria-label={t`恢复进行中`} disabled={server.offline} onClick={onResume}><IconPlay /></Button>
+          <Tip label={t`继续`} disabled={server.offline}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`继续`} disabled={server.offline} onClick={onResume}><IconPlay /></Button>
           </Tip>
         </OfflineActionTip>
         <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
@@ -676,8 +685,8 @@ function WatchingRow({
           </Tip>
         </OfflineActionTip>
         <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
-          <Tip label={t`无需关注`} disabled={server.offline}>
-            <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
+          <Tip label={t`取消任务`} disabled={server.offline}>
+            <Button size="icon-xs" variant="quiet" aria-label={t`取消任务`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
           </Tip>
         </OfflineActionTip>
       </AttentionRowEnd>
@@ -707,5 +716,16 @@ function ListRow({ entry, projectName, selected, onOpen }: { entry: WorkItemView
       <AssigneeMark assignee={item.assignee} />
       <span className="w-12 shrink-0 text-right text-xs tabular-nums text-fg-3">{relativeTime(closed ? item.statusAt : item.updatedAt)}</span>
     </div>
+  );
+}
+
+/** Ends a section cut to [SECTION_LIMIT]: shows the rest, then folds them away again. */
+function MoreToggle({ hidden, expanded, onToggle, className }: { hidden: number; expanded: boolean; onToggle: () => void; className?: string }) {
+  const { t } = useLingui();
+  return (
+    <Button size="xs" variant="quiet" className={cn('self-start text-fg-3', className)} aria-expanded={expanded} onClick={onToggle}>
+      <IconChevronDown className={expanded ? 'rotate-180' : undefined} />
+      {expanded ? t`收起` : t`显示其余 ${hidden} 项`}
+    </Button>
   );
 }

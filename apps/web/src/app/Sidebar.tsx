@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -237,7 +237,7 @@ function TaskStatusSub({ workItemId }: { workItemId: string }) {
   return (
     <MenuSub icon={<StatusIcon status={status} className="size-4" />} label={t`修改状态`} value={statusLabel(status)}>
       <DropdownMenuRadioGroup value={status} onValueChange={(value) => { if (value !== status) void workItems.update(workItemId, { status: value as WorkItemStatus }); }}>
-        {WORK_ITEM_STATUSES.map((entry) => <DropdownMenuRadioItem key={entry} value={entry}><StatusIcon status={entry} className="size-4" />{statusLabel(entry)}</DropdownMenuRadioItem>)}
+        {WORK_ITEM_STATUSES.map((entry) => <Fragment key={entry}>{entry === 'watching' && <DropdownMenuSeparator />}<DropdownMenuRadioItem value={entry}><StatusIcon status={entry} className="size-4" />{statusLabel(entry)}</DropdownMenuRadioItem></Fragment>)}
       </DropdownMenuRadioGroup>
     </MenuSub>
   );

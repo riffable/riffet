@@ -372,7 +372,7 @@ describe('work items', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(store.listSessions().filter(session => session.workItemId === docs.id)).toHaveLength(0);
 
-    // A prerequisite closed as 无需关注: the waiting task does not start and asks the owner.
+    // A prerequisite cancelled: the waiting task does not start and asks the owner.
     const spec = await make('w-spec', 'Write the spec');
     const impl = await make('w-impl', 'Implement the spec', { blockedBy: [spec.id] });
     await call('POST', `/api/work-items/${impl.id}/start`);

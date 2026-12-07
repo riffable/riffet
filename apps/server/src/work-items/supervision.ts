@@ -136,7 +136,7 @@ export class Supervision {
     return {
       number: item.number,
       title: item.title,
-      status: { todo: '待办', doing: '进行中', watching: '观测中', review: '待验收', done: '完成', cancelled: '无需关注' }[item.status],
+      status: { todo: '待办', doing: '进行中', watching: '暂缓', review: '待验收', done: '完成', cancelled: '已取消' }[item.status],
       criteria: item.criteria?.length ? item.criteria.map((line, index) => `${index + 1}. ${line}`).join('\n') : '（没有写验收标准）',
       // The check rides in `submission`: a brief queued before checks existed has no other variable for it.
       submission: submission ? `${submission.at.slice(0, 16).replace('T', ' ')}：${clip(submission.summary, 2_000)}（逐条说明和证据用 task_get 看）\n\n核验（另一个 Agent 读过仓库后的结论）：${verificationNote(item)}` : '（还没有交付）',

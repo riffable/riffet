@@ -1,6 +1,6 @@
 import { useState, type DragEvent } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconCheck, IconEye, IconMessageSquareText, IconSlash } from '@/components/icons';
+import { IconCheck, IconCirclePause, IconMessageSquareText, IconSlash } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/controls';
 import { RowActions, rowConceal } from '@/components/ui/list-row';
@@ -91,8 +91,8 @@ export function WorkItemCard({
             {!closed && <>
               {item.status !== 'watching' && (
                 <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
-                  <Tip label={t`转入观测`} disabled={server.offline}>
-                    <Button size="icon-xs" variant="quiet" aria-label={t`转入观测`} disabled={server.offline} onClick={onWatch}><IconEye /></Button>
+                  <Tip label={t`暂缓`} disabled={server.offline}>
+                    <Button size="icon-xs" variant="quiet" aria-label={t`暂缓`} disabled={server.offline} onClick={onWatch}><IconCirclePause /></Button>
                   </Tip>
                 </OfflineActionTip>
               )}
@@ -102,8 +102,8 @@ export function WorkItemCard({
                 </Tip>
               </OfflineActionTip>
               <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
-                <Tip label={t`无需关注`} disabled={server.offline}>
-                  <Button size="icon-xs" variant="quiet" aria-label={t`无需关注`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
+                <Tip label={t`取消任务`} disabled={server.offline}>
+                  <Button size="icon-xs" variant="quiet" aria-label={t`取消任务`} disabled={server.offline} onClick={onDismiss}><IconSlash /></Button>
                 </Tip>
               </OfflineActionTip>
             </>}

@@ -43,8 +43,8 @@ internal fun taskStatusLabel(status: String): StringResource = when (status) {
 /**
  * A task's status (the web's `StatusIcon` in `work-items/parts.tsx`, drawn on the same 14-unit grid):
  * a ring that fills as the work advances, each status in its own colour. 待办 is a dashed grey ring,
- * 进行中 half filled in the accent, 观测中 a centre dot, 待验收 three quarters in amber, 完成 a green
- * disc with the check cut out of it in [background], 无需关注 a grey slash.
+ * 进行中 half filled in the accent, 暂缓 a centre dot, 待验收 three quarters in amber, 完成 a green
+ * disc with the check cut out of it in [background], 已取消 a grey slash.
  *
  * [running]: a conversation of the task is running. The ring becomes an open arc that turns around
  * the still mark, so a row needs no second spinner; with animations off the arc stands still.

@@ -1,6 +1,6 @@
 import {
   Clock, Blocks, Link, Unlink, Activity, Archive, ArchiveRestore, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRightLeft, ArrowUp, ArrowUpRight, AtSign, Binary, Bookmark, BookmarkMinus, BookmarkPlus,
-  BookOpen, Bot, Brain, CaseSensitive, ChartColumn, ChevronRight, ChevronsDownUp, Circle, CircleDashed, CircleHelp, Columns2, Copy, CornerDownLeft,
+  BookOpen, Bot, Brain, CaseSensitive, ChartColumn, ChevronRight, ChevronsDownUp, Circle, CircleDashed, CirclePause, CircleHelp, Columns2, Copy, CornerDownLeft,
   CornerUpRight, Cpu, Database, Dices, Download, Ellipsis, ExternalLink, Eye, EyeOff, File, FileCode2, FileCog, FilePenLine, FilePlus,
   FileText, FoldHorizontal, Folder, FolderArchive, FolderClosed, FolderCode, FolderCog, FolderDot, FolderKanban, FolderOpen, FolderPlus, Gauge, GitBranch, GitCommitHorizontal, GitCompare, GitFork,
   GitMerge, GitPullRequest, Globe, GripVertical, Hand, HardDriveDownload, History, Highlighter, Home, Image, ImageDown, Infinity, Info,
@@ -41,6 +41,7 @@ export const IconCalendarClock = icon(Clock);
 export const IconChevronRight = icon(ChevronRight);
 export const IconCircle = icon(Circle);
 export const IconCircleDashed = icon(CircleDashed);
+export const IconCirclePause = icon(CirclePause);
 export const IconCircleHelp = icon(CircleHelp);
 export const IconCopy = icon(Copy);
 export const IconCompress = icon(Shrink);

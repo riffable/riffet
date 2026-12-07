@@ -296,10 +296,10 @@ struct WorkItemStatusIcon: View {
         switch status {
         case "todo": String(localized: "待办")
         case "doing": String(localized: "进行中")
-        case "watching": String(localized: "观测中")
+        case "watching": String(localized: "暂缓")
         case "review": String(localized: "待验收")
         case "done": String(localized: "完成")
-        case "cancelled": String(localized: "无需关注")
+        case "cancelled": String(localized: "已取消")
         default: status
         }
     }

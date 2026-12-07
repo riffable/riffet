@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { WORK_ITEM_LIMITS, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type NativeBackendCatalogEntry, type WorkItem, type WorkItemCommand, type WorkItemEvent, type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { Notice } from '@/components/ui/notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
-import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconEllipsis, IconEye, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
+import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconCirclePause, IconEllipsis, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
 import { api } from '@/lib/api';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
@@ -108,7 +108,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
               <Tip label={t`更多操作`}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger></Tip>
               <DropdownMenuContent align="end">
                 {!item.parentId && onNewChild && <DropdownMenuItem onSelect={() => onNewChild?.(item)}><IconListTodo /><Trans>新建子任务</Trans></DropdownMenuItem>}
-                {item.status !== 'cancelled' && <DropdownMenuItem onSelect={() => update({ status: 'cancelled' })}><IconSlash /><Trans>无需关注</Trans></DropdownMenuItem>}
+                {item.status !== 'cancelled' && <DropdownMenuItem onSelect={() => update({ status: 'cancelled' })}><IconSlash /><Trans>取消任务</Trans></DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="danger" onSelect={() => void remove()}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
               </DropdownMenuContent>
@@ -125,7 +125,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             <dd className="flex min-h-7 items-center gap-2">
               <ValueMenu label={<><StatusIcon status={item.status} />{statusLabel(item.status)}</>}>
                 <DropdownMenuRadioGroup value={item.status} onValueChange={(value) => update({ status: value as WorkItemStatus })}>
-                  {WORK_ITEM_STATUSES.map((status) => <DropdownMenuRadioItem key={status} value={status}><StatusIcon status={status} />{statusLabel(status)}</DropdownMenuRadioItem>)}
+                  {WORK_ITEM_STATUSES.map((status) => <Fragment key={status}>{status === 'watching' && <DropdownMenuSeparator />}<DropdownMenuRadioItem value={status}><StatusIcon status={status} />{statusLabel(status)}</DropdownMenuRadioItem></Fragment>)}
                 </DropdownMenuRadioGroup>
               </ValueMenu>
               {live && <span className="inline-flex items-center gap-1.5 text-xs text-fg-3"><LiveMark live={live} words={false} />{liveLabel(live)}</span>}
@@ -279,6 +279,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
   onAccepted: (item: WorkItem) => void;
 }) {
   const { t } = useLingui();
+  const statusLabel = useStatusLabel();
   const [note, setNote] = useState(item.watch?.note ?? '');
   const [delegation, setDelegation] = useState<AssistantDelegation>();
   const [addingTrack, setAddingTrack] = useState(false);
@@ -358,8 +359,8 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
   return (
     <section className="mb-4 rounded-card bg-subtle p-3 shadow-[inset_0_0_0_1px_var(--line)]">
       <div className="mb-2 flex items-center gap-2 text-xs text-fg-3">
-        <IconEye className="size-3.5 shrink-0" />
-        <span className="font-medium text-fg-2"><Trans>观测设置</Trans></span>
+        <IconCirclePause className="size-3.5 shrink-0" />
+        <span className="font-medium text-fg-2">{statusLabel('watching')}</span>
         {item.watch?.until && (
           <span className={cn('ml-auto inline-flex items-center gap-1 tabular-nums', watchDue ? 'text-warning' : 'text-fg-3')}>
             <IconCalendarClock className="size-3" />
@@ -369,8 +370,8 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
       </div>
 
       <Input
-        aria-label={t`观测备注`}
-        placeholder={t`记录在等什么，或要观测的指标…`}
+        aria-label={t`暂缓备注`}
+        placeholder={t`在等什么…`}
         value={note}
         maxLength={WORK_ITEM_LIMITS.watchNote}
         onChange={(event) => setNote(event.target.value)}
@@ -627,7 +628,7 @@ function CommandLine({ command }: { command: WorkItemCommand }) {
   );
 }
 
-/** 开始 / 观测中 / 完成 / 返工 / 无需关注 / 再开一个会话. Only the owner marks an item done. */
+/** 开始 / 暂缓 / 完成 / 返工 / 取消任务 / 再开一个会话. Only the owner marks an item done. */
 function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDone, onDismiss, onRework }: {
   item: WorkItem;
   hasSessions: boolean;
@@ -646,7 +647,7 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2">
       {item.status === 'todo' && agent && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
-      {item.status === 'watching' && wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onResume}><IconPlay /><Trans>恢复进行中</Trans></Button>)}
+      {item.status === 'watching' && wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onResume}><IconPlay /><Trans>继续</Trans></Button>)}
       {item.status === 'review' && <>
         {wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
         {hasSessions && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onRework}><IconRotateCcw /><Trans>返工</Trans></Button>)}
@@ -654,9 +655,9 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
       {item.status === 'doing' && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
       {item.status === 'watching' && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
       {!closed && item.status !== 'watching' && wrap(
-        <Button size="sm" variant={item.status === 'doing' ? 'secondary' : 'ghost'} disabled={server.offline} onClick={onWatch}><IconEye /><Trans>观测中</Trans></Button>,
+        <Button size="sm" variant={item.status === 'doing' ? 'secondary' : 'ghost'} disabled={server.offline} onClick={onWatch}><IconCirclePause /><Trans>暂缓</Trans></Button>,
       )}
-      {!closed && wrap(<Button size="sm" variant="ghost" disabled={server.offline} onClick={onDismiss}><IconSlash /><Trans>无需关注</Trans></Button>)}
+      {!closed && wrap(<Button size="sm" variant="ghost" disabled={server.offline} onClick={onDismiss}><IconSlash /><Trans>取消任务</Trans></Button>)}
       {closed && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onResume}><IconRotateCcw /><Trans>重新打开</Trans></Button>)}
       {(item.status === 'doing' || item.status === 'review' || item.status === 'watching') && agent && wrap(
         <Button size="sm" variant="ghost" disabled={server.offline} busy={starting} onClick={onStart}><IconPlus /><Trans>再开一个会话</Trans></Button>,

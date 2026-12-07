@@ -248,6 +248,12 @@ msgstr "Send answer"
 msgid "取消"
 msgstr "Cancel"
 
+#: src/app/work-items/WorkItemCard.tsx
+#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "取消任务"
+msgstr "Cancel task"
+
 #: src/app/work-items/QuestionCard.tsx
 msgid "回答"
 msgstr "Answer"
@@ -265,6 +271,10 @@ msgstr "Show in Finder"
 #: src/app/work-items/AssistantSetup.tsx
 msgid "在 Finder 中显示 {0}"
 msgstr "Show {0} in Finder"
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "在等什么…"
+msgstr "What is it waiting on…"
 
 #: src/app/work-items/parts.tsx
 #: src/app/work-items/WorkItemPanel.tsx
@@ -327,6 +337,11 @@ msgstr "Edited"
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "已到期"
 msgstr "Due"
+
+#: src/app/work-items/parts.tsx
+msgctxt "work-item-status"
+msgid "已取消"
+msgstr "Canceled"
 
 #: src/app/work-items/AssistantSetup.tsx
 msgctxt "delegation"
@@ -392,11 +407,6 @@ msgstr "Forget “{title}”"
 msgid "忘掉「{title}」？"
 msgstr "Forget “{title}”?"
 
-#: src/app/work-items/WorkItemPanel.tsx
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "恢复进行中"
-msgstr "Resume"
-
 #: src/app/work-items/AssistantSetup.tsx
 msgid "恢复默认"
 msgstr "Reset to default"
@@ -434,12 +444,8 @@ msgid "执行者"
 msgstr "Assignee"
 
 #: src/app/work-items/WorkItemsPage.tsx
-msgid "拖到这里转入观测中"
-msgstr "Drop here to watch"
-
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "持续观测"
-msgstr "Watching"
+msgid "拖到这里暂缓"
+msgstr "Drop here to put on hold"
 
 #. placeholder {0}: event.note
 #: src/app/work-items/WorkItemPanel.tsx
@@ -566,17 +572,6 @@ msgstr "Could not read memory"
 msgid "无法返工"
 msgstr "Couldn't send it back"
 
-#: src/app/work-items/WorkItemCard.tsx
-#: src/app/work-items/WorkItemPanel.tsx
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "无需关注"
-msgstr "No longer needed"
-
-#: src/app/work-items/parts.tsx
-msgctxt "work-item-status"
-msgid "无需关注"
-msgstr "No longer needed"
-
 #: src/app/work-items/NewWorkItemDialog.tsx
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "无项目"
@@ -587,8 +582,26 @@ msgid "明天 9:00"
 msgstr "Tomorrow 9:00"
 
 #: src/app/work-items/WorkItemsPage.tsx
-msgid "显示其余 {hiddenDone} 项"
-msgstr "Show {hiddenDone} more"
+msgid "显示其余 {hidden} 项"
+msgstr "Show {hidden} more"
+
+#: src/app/work-items/WorkItemCard.tsx
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "暂缓"
+msgstr "Put on hold"
+
+#: src/app/work-items/parts.tsx
+msgctxt "work-item-status"
+msgid "暂缓"
+msgstr "On hold"
+
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "暂缓到期"
+msgstr "Hold ended"
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "暂缓备注"
+msgstr "Hold note"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "更多操作"
@@ -605,6 +618,10 @@ msgstr "Unread"
 #: src/app/work-items/InboxPage.tsx
 msgid "未处理 ({unreadTotal})"
 msgstr "Unread ({unreadTotal})"
+
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "未设提醒"
+msgstr "No reminder"
 
 #: src/app/work-items/InboxPage.tsx
 msgid "未读"
@@ -780,6 +797,11 @@ msgid "结果未知"
 msgstr "Result unknown"
 
 #: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "继续"
+msgstr "Continue"
+
+#: src/app/work-items/WorkItemPanel.tsx
 msgid "编辑描述"
 msgstr "Edit description"
 
@@ -819,28 +841,6 @@ msgstr "What to change"
 msgid "要新增或修改，直接告诉个人助理"
 msgstr "To add or change one, tell the personal assistant"
 
-#: src/app/work-items/WorkItemPanel.tsx
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "观测中"
-msgstr "Watching"
-
-#: src/app/work-items/parts.tsx
-msgctxt "work-item-status"
-msgid "观测中"
-msgstr "Watching"
-
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "观测到期"
-msgstr "Watch due"
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "观测备注"
-msgstr "Watch note"
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "观测设置"
-msgstr "Watching"
-
 #: src/app/work-items/AssistantSetup.tsx
 msgid "规则"
 msgstr "Rules"
@@ -848,10 +848,6 @@ msgstr "Rules"
 #: src/app/work-items/AssistantSetup.tsx
 msgid "记下的事"
 msgstr "Notes"
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "记录在等什么，或要观测的指标…"
-msgstr "What are you waiting on or watching for…"
 
 #: src/app/work-items/AssistantSetup.tsx
 msgid "记忆"
@@ -874,10 +870,6 @@ msgstr "Follow-up: {0}"
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "跟进返工：{0}"
 msgstr "Follow-up rework: {0}"
-
-#: src/app/work-items/WorkItemCard.tsx
-msgid "转入观测"
-msgstr "Watch"
 
 #: src/app/work-items/parts.tsx
 #: src/app/work-items/WorkItemOverview.tsx
