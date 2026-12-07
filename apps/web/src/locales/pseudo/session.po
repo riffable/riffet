@@ -1748,6 +1748,7 @@ msgstr ""
 #: src/app/session/MemberBackgroundRuns.tsx
 #: src/app/session/SessionAside.tsx
 #: src/app/session/SideDiscussion.tsx
+#: src/app/session/TranscriptRowView.tsx
 msgid "收起"
 msgstr ""
 

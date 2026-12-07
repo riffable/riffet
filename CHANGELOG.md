@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A long prompt shown as a preview, such as the first message of a forked conversation, keeps Show all inside its bubble instead of at the far side of the column, and the button reads Collapse once expanded. Start another conversation from here uses the branch icon, as on Mac (Web).
 - The Web permission menu shows the active permission reported by the agent, including custom Codex and TRAE CLI policies, and flags providers where Claude Code reported that Auto could not review actions.
 - A subagent now opens in a resizable column beside the conversation, with a menu to switch among the session's subagents; switch between the full page and side by side, and the last choice is remembered. Sessions too narrow for both still open the page, and a subagent's answers can be exported as an image or run through plugin commands such as Translate (Web).
 - When Antigravity falls back from Auto to Agent, the permission icon shows a warning and its menu shows the active work mode (Web).

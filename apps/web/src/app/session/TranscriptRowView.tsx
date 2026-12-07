@@ -332,7 +332,7 @@ export function parseCallDelivery(text: string): ParsedCallDelivery | undefined 
 }
 
 /** Under a row the server sent cut to a preview: fetches the rest when asked. */
-function TruncatedMore({ item, expand }: { item: TimelineItem; expand?: (key: string) => Promise<boolean> }) {
+function TruncatedMore({ item, expand, className = 'mt-1 self-start' }: { item: TimelineItem; expand?: (key: string) => Promise<boolean>; className?: string }) {
   const { t } = useLingui();
   const [busy, setBusy] = useState(false);
   const control = useRef<HTMLButtonElement>(null);
@@ -346,18 +346,18 @@ function TruncatedMore({ item, expand }: { item: TimelineItem; expand?: (key: st
   const full = Boolean(release && !preview);
   if (!expand || (!preview && !full)) return null;
   return (
-    <Button ref={control} size="xs" variant="quiet" className="mt-1 self-start text-fg-3" busy={busy} aria-pressed={full} onClick={() => {
+    <Button ref={control} size="xs" variant="quiet" className={cn(className, 'text-fg-3')} busy={busy} aria-expanded={full} onClick={() => {
       if (full) { release?.(); return; }
       setBusy(true);
       void expand(item.key).finally(() => setBusy(false));
     }}>
-      <IconChevronDown className={full ? 'rotate-180' : undefined} />{t`显示全部`}
+      <IconChevronDown className={full ? 'rotate-180' : undefined} />{full ? t`收起` : t`显示全部`}
     </Button>
   );
 }
 
-function toolTruncationControl(item: TimelineItem, expand: RowContext['onExpandRow']) {
-  return expand && (truncationOf(item) || releaseRowExpansionOf(item)) ? <TruncatedMore item={item} expand={expand} /> : undefined;
+function truncationControl(item: TimelineItem, expand: RowContext['onExpandRow'], className?: string) {
+  return expand && (truncationOf(item) || releaseRowExpansionOf(item)) ? <TruncatedMore item={item} expand={expand} className={className} /> : undefined;
 }
 
 /**
@@ -402,7 +402,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
   const tools = useMemo(() => run.filter(isToolRunItem), [run]);
   const grouped = useMemo(() => groupAdjacentToolRunEntries(run, root), [run, root]);
   const moreOf = useCallback(
-    (entry: Extract<TimelineItem, { kind: 'tool' }>) => toolTruncationControl(entry, onExpandRow),
+    (entry: Extract<TimelineItem, { kind: 'tool' }>) => truncationControl(entry, onExpandRow),
     [onExpandRow],
   );
   const firstKey = items[start]!.key;
@@ -523,7 +523,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
             }
             let inner: ReactNode = null;
             switch (item.kind) {
-              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={toolTruncationControl(item, context.onExpandRow)} />; break;
+              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={truncationControl(item, context.onExpandRow)} />; break;
               case 'thought': inner = <ThoughtRow text={item.text} channel={item.channel} running={running && itemIndex === lastOutputIndex} />; break;
               case 'assistant': inner = <AssistantMessage text={item.text} showActions={false} streaming={running && itemIndex === lastOutputIndex} mark={markTargetOf(item, row.runId)} />; break;
               case 'plan': inner = <PlanBlock entries={item.entries} />; break;
@@ -552,8 +552,9 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
   }
   const { item, settled } = row;
   let content: ReactNode = null;
+  const userDivider = item.kind === 'user' && Boolean(context.newTopicDivider) && isSettledNewTopic(item);
   if (item.kind === 'user') {
-    if (context.newTopicDivider && isSettledNewTopic(item)) {
+    if (userDivider) {
       content = (
         <TopicDivider
           time={timelineItemTime(item) || undefined}
@@ -581,7 +582,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
         : context.callSender
           ? (isCallerTurn ? context.callSender : { kind: 'owner' as const, owner: context.owner })
           : undefined;
-      content = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} onOpenTerminal={context.onOpenTerminal} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
+      content = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} onOpenTerminal={context.onOpenTerminal} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
     }
   }
   else if (item.kind === 'assistant') {
@@ -604,7 +605,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
     content = (
       <div className="group/message flex min-w-0 flex-col gap-2.5">
         <RememberedScope.Provider value={item.key}><MarkSourceContext.Provider value={item.event}>
-          <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={row.footer !== 'held'} more={toolTruncationControl(item, context.onExpandRow)} />
+          <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={row.footer !== 'held'} more={truncationControl(item, context.onExpandRow)} />
           {hasTurnFooter && <MessageFooter text={row.answerText} showActions={settled} stopped={row.stopped && settled} time={settled ? timelineItemTime(item) || undefined : undefined} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} {...footerProgress} />}
         </MarkSourceContext.Provider></RememberedScope.Provider>
       </div>
@@ -634,7 +635,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
       className={cn('-ml-1.5 min-w-0 pl-1.5', hasTurnFooter && 'turn-footer-row can-hover:-ml-5.5 can-hover:-mr-4 can-hover:pl-5.5 can-hover:pr-4', row.gap, highlighted && 'timeline-focus-hit', isFresh(fresh, item.key, row.key) && enter)}
     >
       {content}
-      {item.kind !== 'task_notification' && item.kind !== 'tool' && <TruncatedMore item={item} expand={context.onExpandRow} />}
+      {item.kind !== 'task_notification' && item.kind !== 'tool' && !(item.kind === 'user' && !userDivider) && <TruncatedMore item={item} expand={context.onExpandRow} />}
     </div>
   );
 });

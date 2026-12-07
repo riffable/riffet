@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useMemo, type ReactNode }
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitFork, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert } from '@/components/icons';
+import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert } from '@/components/icons';
 import type { AgentMember, CapturedSessionReference, NativeBackendId, NativeRunRecovery, Run, RunMetrics } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
@@ -96,7 +96,7 @@ export function AnswerActions({ text, runId, onTurnAction, mark, at, pluginItems
         {share.available && <DropdownMenuItem onSelect={share.open}><IconImageDown /><Trans>导出为图片</Trans></DropdownMenuItem>}
         {pluginItems.map(({ command, run }) => { const Icon = commandIcon(command.icon); return <DropdownMenuItem key={command.id} onSelect={run}><Icon />{command.title}</DropdownMenuItem>; })}
         {turn && (text || mark) && <DropdownMenuSeparator />}
-        {turn && <DropdownMenuItem onSelect={() => turn.onTurnAction('fork', turn.runId)}><IconGitFork /><Trans>从此处另开会话</Trans></DropdownMenuItem>}
+        {turn && <DropdownMenuItem onSelect={() => turn.onTurnAction('fork', turn.runId)}><IconGitBranch /><Trans>从此处另开会话</Trans></DropdownMenuItem>}
         {turn && <DropdownMenuItem onSelect={() => turn.onTurnAction('rewind', turn.runId)}><IconRotateCcw /><Trans>回退代码到本轮开始前</Trans></DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -179,7 +179,7 @@ function CallResultMarkdown({ text, worktreeRoot }: { text: string; worktreeRoot
   return <FileAccessContext.Provider value={worktreeFiles}><Markdown text={text} /></FileAccessContext.Provider>;
 }
 
-export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, time, footerPinned, metaSlot, dimmed, run, failureShown = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
+export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
   /** The turn stopped with nothing after this prompt, so the prompt is where 已停止 is told. */
   stopShown?: boolean;
   /** Same-turn agent output already follows this prompt, proving the CLI received it. */
@@ -199,6 +199,8 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   references?: CapturedSessionReference[];
   recipientSessionId?: string;
   onOpenSession?: (id: string) => void;
+  /** Control for a prompt the server sent cut to a preview; sits at the end of the bubble it continues. */
+  more?: ReactNode;
   time?: string;
   footerPinned?: boolean;
   metaSlot?: ReactNode;
@@ -268,6 +270,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
             sessions={references ?? run?.native?.contextSnapshots}
           />
         )}
+        {more && <div className="mt-1 flex whitespace-normal">{more}</div>}
       </div>
       <MessageQuotes quotes={quoted.quotes} />
       <MessageAttachments attachments={attachments} />
